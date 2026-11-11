@@ -1496,6 +1496,10 @@
 1495=Deschiderea capacului trezește consola. Repausul cu capacul închis consumă mai multă baterie.
 1496=La închiderea capacului HyperSleep: doar butonul de pornire o trezește.
 1497=EXPERIMENTAL
+1498=Mai puține sloturi de salvare?
+1499=Salvările din sloturile {0} până la {1} rămân pe cardul SD, dar nu vor fi accesibile din listă până când nu crești din nou această limită.
+1500=Redu
+1501=Salvarea din slotul {0} rămâne pe cardul SD, dar nu va fi accesibilă din listă până când nu crești din nou această limită.
 1502=Descarcă suportul pe 32 de biți
 1503=Elimină suportul pe 32 de biți
 1504=Necesar porturilor făcute pentru sisteme pe 32 de biți, circa {0}

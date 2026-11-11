@@ -1496,6 +1496,10 @@
 1495=Otwarcie klapki wybudza konsolę. Uśpienie z zamkniętą klapką zużywa więcej baterii.
 1496=Po zamknięciu klapki HyperSleep: budzi ją tylko przycisk zasilania.
 1497=EKSPERYMENTALNE
+1498=Mniej miejsc zapisu?
+1499=Zapisy w miejscach od {0} do {1} pozostają na karcie SD, ale nie będą dostępne z listy, dopóki nie zwiększysz ponownie tego limitu.
+1500=Zmniejsz
+1501=Zapis w miejscu {0} pozostaje na karcie SD, ale nie będzie dostępny z listy, dopóki nie zwiększysz ponownie tego limitu.
 1502=Pobierz obsługę 32 bitów
 1503=Usuń obsługę 32 bitów
 1504=Potrzebna portom stworzonym dla systemów 32-bitowych, około {0}

@@ -1496,6 +1496,10 @@
 1495=Mở nắp sẽ đánh thức máy. Ngủ khi đóng nắp tốn pin hơn.
 1496=Đóng nắp dùng HyperSleep: chỉ nút nguồn mới đánh thức được.
 1497=THỬ NGHIỆM
+1498=Giảm số ô lưu?
+1499=Các tệp lưu trong ô {0} đến {1} vẫn còn trên thẻ SD, nhưng sẽ không truy cập được từ danh sách ô cho đến khi bạn tăng lại giới hạn này.
+1500=Giảm
+1501=Tệp lưu trong ô {0} vẫn còn trên thẻ SD, nhưng sẽ không truy cập được từ danh sách ô cho đến khi bạn tăng lại giới hạn này.
 1502=Tải hỗ trợ 32-bit
 1503=Gỡ hỗ trợ 32-bit
 1504=Cần cho các port làm cho hệ 32-bit, khoảng {0}

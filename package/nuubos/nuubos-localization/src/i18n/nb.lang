@@ -1496,6 +1496,10 @@
 1495=Når lokket åpnes, våkner konsollen. Hvilemodus med lukket lokk bruker mer batteri.
 1496=Lukket lokk bruker HyperSleep: bare av/på-knappen vekker den.
 1497=EKSPERIMENTELT
+1498=Færre lagringsplasser?
+1499=Lagringer i plass {0} til {1} blir liggende på SD-kortet, men er ikke tilgjengelige fra plasslisten før du øker denne grensen igjen.
+1500=Reduser
+1501=Lagringen i plass {0} blir liggende på SD-kortet, men er ikke tilgjengelig fra plasslisten før du øker denne grensen igjen.
 1502=Last ned 32-bitsstøtte
 1503=Fjern 32-bitsstøtte
 1504=Trengs av porter laget for 32-bitssystemer, omtrent {0}
