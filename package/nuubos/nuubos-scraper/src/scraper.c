@@ -900,27 +900,49 @@ static int progress_cb(void *p, curl_off_t a, curl_off_t b, curl_off_t c, curl_o
 	return cancelled ? 1 : 0;
 }
 
-/* GET url into b; returns the HTTP status, or -1 on transport failure. */
+/* GET url into b; returns the HTTP status, or -1 on transport failure.
+ * A slow link is not a failure (Discord report 2026-11-25: sessions on a
+ * weak connection stopped as failed): no total timeout, only a stalled
+ * transfer (below 512 B/s for 30 s, or 5 min in all) gives up, and a
+ * transport error, 429 or 5xx is tried up to three times. */
 static long http_get(const char *url, struct buffer *b)
 {
-	CURL *curl = curl_easy_init();
+	static const unsigned waits[] = { 2, 5 };
 	long status = -1;
 
-	if (!curl)
-		return -1;
-	curl_easy_setopt(curl, CURLOPT_URL, url);
-	curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT);
-	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_to_buffer);
-	curl_easy_setopt(curl, CURLOPT_WRITEDATA, b);
-	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
-	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress_cb);
-	if (curl_easy_perform(curl) == CURLE_OK)
-		curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-	curl_easy_cleanup(curl);
-	return status;
+	for (unsigned attempt = 0;; attempt++) {
+		CURL *curl = curl_easy_init();
+		CURLcode res;
+
+		if (!curl)
+			return -1;
+		status = -1;
+		b->len = 0;
+		if (b->data)
+			b->data[0] = '\0';
+		curl_easy_setopt(curl, CURLOPT_URL, url);
+		curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT);
+		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_to_buffer);
+		curl_easy_setopt(curl, CURLOPT_WRITEDATA, b);
+		curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+		curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 512L);
+		curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
+		curl_easy_setopt(curl, CURLOPT_TIMEOUT, 300L);
+		curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+		curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+		curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+		curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress_cb);
+		res = curl_easy_perform(curl);
+		if (res == CURLE_OK)
+			curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+		curl_easy_cleanup(curl);
+		/* A write error is the size limit or no memory: no retry. */
+		if (cancelled || res == CURLE_WRITE_ERROR || (status >= 0 && status != 429 && status < 500) ||
+		    attempt >= sizeof(waits) / sizeof(waits[0]))
+			return status;
+		for (unsigned s = 0; s < waits[attempt] && !cancelled; s++)
+			sleep(1);
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -2235,6 +2257,11 @@ static void scrape_batch(int provider, const struct game_info *games, size_t cou
 			memset(&fresh, 0, sizeof(fresh));
 			if (libretro_lookup(items[i].g, clean[0] ? clean : items[i].g->stem, &fresh) == SCRAPED)
 				o = apply(items[i].g, mode, &olds[i], &fresh);
+			/* The libretro fallback's failures never stop the run
+			 * either (Discord report 2026-11-25: with
+			 * thumbnails.libretro.com answering 404, the first game
+			 * found nowhere ended every session as failed). */
+			stop_reason = "";
 		}
 		if (o == SCRAPED || o == REVIEW)
 			(*scraped)++;
