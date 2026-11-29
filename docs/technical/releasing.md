@@ -45,11 +45,15 @@ tools/ota/add-image.sh ~/nuubos-release
   compresses `rootfs.ext4` into the payload and signs the manifest. The notes file
   is plain text, at most 4000 bytes, one item per line: it appears on the console
   under Software Update → What's New.
-- `add-image.sh` adds the flashable `.img.xz`, `legal-info` (split into 1900 MB
-  parts, below GitHub's 2 GiB asset limit; without `host-sources`, the build tools
-  that never reach the image, and without the linux-firmware source tarball: only binary
-  firmware ships, its licenses stay), the third-party notices and
-  `SHA256SUMS`.
+- `add-image.sh` adds the flashable `.img.xz`, the `legal-info` tar (licenses,
+  manifests, the patches of every package, the sources of nuubOS' own programs and
+  `SOURCES.txt`, which lists every upstream source archive with its SHA-256), the
+  third-party notices and `SHA256SUMS`. The upstream source archives that a license
+  asks for go to `~/nuubos-release/sources/`: `publish-sf.sh` uploads the new ones
+  to the shared SourceForge folder `sources/`, where every release finds them
+  (since 1.0.0-rc.6; never delete a folder there while a release using it is
+  offered). Archives under permissive terms only, the binary-only firmware and the
+  build tools are not published; their licenses are.
 - Optional: `~/nuubos-release/github-notes.md` becomes the GitHub release text
   (installation steps, checksums). Without it, the console notes are used.
 
@@ -82,7 +86,9 @@ automated actions on release day).
 - Check from a device on the channel: Settings → System → Software Update → Check.
 - Update the wiki pages that changed (Known Issues, Release Notes).
 
-## Rejoining legal-info
+## Legal-info of older releases
+
+Up to 1.0.0-rc.5 the legal-info came in parts with all sources inside:
 
 ```sh
 cat nuubOS-<version>-legal-info.tar.part* | tar -xf -
@@ -112,13 +118,21 @@ nuubOS uses [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`.
   performance work. `1.0.0-rc.4` was released ahead of its 2026-11-02 target
   (maintainer decision, 2026-10-30); features freeze after it. `1.0.0-rc.5`, the
   last RC, brings bug fixes plus one exception: a reorganization of Settings
-  (docs/dev/open-items.md); then `1.0.0`.
+  (docs/dev/open-items.md). `1.0.0-rc.6` (maintainer decision, 2026-11-29): the
+  candidate for `1.0.0`, bug fixes plus a smaller legal-info (shared sources); a
+  week of community testing with no regressions, then `1.0.0`.
 - Qualification (maintainer decision, 2026-10-27): "Tested" = the maintainer's
   RG40XX-V, RG CubeXX and RG35XX Pro; every other board stays "Community tested"
   or "Supported, not tested", also for 1.0.0, until more people officially join
   the development team.
 - `PATCH` = bug fixes only, `MINOR` = new features, `MAJOR` = an incompatible change
   (a new SD card layout, a reflash needed).
+- Codenames (maintainer decision, 2026-11-29): every `MAJOR.MINOR` gets a codename,
+  in alphabetical order: 1.0 Atlas, 1.1 Beacon, then Compass, Driftwood, Ember…
+  The version number stays what consoles compare; the codename names the release
+  ("nuubOS 1.1.0 Beacon") and the development branch of that version (`beacon`,
+  no date: the date is only in the nightly builds' version). `main` carries the
+  current version and its bug fixes; features for the next one go to its branch.
 - `VERSION` holds the release in preparation: `1.0.0-rc.1` while RC 1 of 1.0.0 is
   being prepared, `1.0.0` for the stable release. Bump it in the commit that cuts
   the release (`1.0.0-rc.1` → `1.0.0-rc.2` → `1.0.0` → `1.0.1-rc.1` or `1.1.0-rc.1`).
