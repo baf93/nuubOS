@@ -10,6 +10,9 @@
 # (NUUBOS_SF_PROJECT, default nuubos), served by downloads.sourceforge.net:
 #   <tag>/                   payload, image, legal-info, SHA256SUMS, README.txt
 #   channel-<channel>/       nuubos-update.manifest(.sig)
+#   sources/<pkg>-<version>/ upstream source archives, shared by every release
+#                            (OUTDIR/sources/ from tools/ota/add-image.sh);
+#                            only new ones go up, existing ones never change
 # The release files go up before the manifest that points to them. Needs
 # rsync and the maintainer's SSH key added to the SourceForge account.
 
@@ -26,6 +29,15 @@ DEST="$NUUBOS_SF_USER@frs.sourceforge.net:/home/frs/project/$PROJECT"
 # The release notes, shown by SourceForge under the folder's file list.
 if [ -f "$OUT/release-notes.txt" ]; then
     { echo "nuubOS $VERSION ($CHANNEL channel)"; echo; cat "$OUT/release-notes.txt"; } > "$OUT/$TAG/README.txt"
+fi
+if [ -d "$OUT/sources" ]; then
+    # An archive already there with other content would change what older
+    # releases point to: stop instead of replacing it.
+    echo "Checking the shared sources..."
+    CHANGED="$(rsync -rcn --existing --out-format='%n' -e ssh "$OUT/sources/" "$DEST/sources/" | grep -v '/$')"
+    [ -z "$CHANGED" ] || { echo "[FAIL] shared sources differ on SourceForge:" >&2; echo "$CHANGED" >&2; exit 1; }
+    echo "Uploading new shared sources..."
+    rsync -rtv --ignore-existing --partial --progress -e ssh "$OUT/sources/" "$DEST/sources/" || exit 1
 fi
 echo "Uploading $TAG..."
 rsync -rtv --partial --progress -e ssh "$OUT/$TAG/" "$DEST/$TAG/" || exit 1
