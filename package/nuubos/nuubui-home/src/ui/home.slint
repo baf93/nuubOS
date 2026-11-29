@@ -2841,6 +2841,16 @@ export component HomeWindow inherits Window {
      * 1:1; the accent pill animates on the track (logical px). */
     in-out property <bool> lifecycle-on: true;
     in-out property <string> transition-mode: "boot";
+    /* Release easter egg (src/atlas.rs): one pixel per dot, scaled
+     * pixelated under a mask of rounded dots. */
+    in-out property <bool> atlas-open: false;
+    in-out property <image> atlas-frame;
+    in-out property <image> atlas-mask;
+    in-out property <color> atlas-background: #0d0e10;
+    in-out property <length> atlas-x;
+    in-out property <length> atlas-y;
+    in-out property <length> atlas-w;
+    in-out property <length> atlas-h;
     in-out property <image> splash-image;
     in-out property <image> splash-base;
     in-out property <float> splash-top-alpha: 1.0;
@@ -7892,6 +7902,34 @@ export component HomeWindow inherits Window {
                 ActionHint { kind: "face"; face-position: root.select-face-position; label: root.i18n-strings[82]; }
                 ActionHint { kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[619]; }
             }
+        }
+    }
+
+    /* Release easter egg (src/atlas.rs), over Settings, under the
+     * lifecycle splash. */
+    if root.atlas-open && root.settings-open && root.settings-view == 21: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        z: 990;
+        background: root.atlas-background;
+        Image {
+            x: root.atlas-x;
+            y: root.atlas-y;
+            width: root.atlas-w;
+            height: root.atlas-h;
+            source: root.atlas-frame;
+            image-fit: fill;
+            image-rendering: pixelated;
+        }
+        Image {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            source: root.atlas-mask;
+            image-fit: fill;
         }
     }
 

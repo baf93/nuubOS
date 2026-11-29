@@ -120,7 +120,10 @@ nuubOS uses [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`.
   last RC, brings bug fixes plus one exception: a reorganization of Settings
   (docs/dev/open-items.md). `1.0.0-rc.6` (maintainer decision, 2026-11-29): the
   candidate for `1.0.0`, bug fixes plus a smaller legal-info (shared sources); a
-  week of community testing with no regressions, then `1.0.0`.
+  week of community testing with no regressions, then `1.0.0`. `1.0.0` itself may
+  differ from RC6 by small bug fixes found that week (maintainer decision,
+  2026-11-29) and by one exception: the release's easter egg (Atlas, a dot-matrix
+  globe on the splash panel, from System Information).
 - Qualification (maintainer decision, 2026-10-27): "Tested" = the maintainer's
   RG40XX-V, RG CubeXX and RG35XX Pro; every other board stays "Community tested"
   or "Supported, not tested", also for 1.0.0, until more people officially join

@@ -1,4 +1,5 @@
 mod apppage;
+mod atlas;
 mod bus;
 mod castui;
 mod datetime;
@@ -4805,6 +4806,13 @@ fn handle_settings_action(
 ) {
     play_ui_sound(action);
     let view = ui.get_settings_view();
+    /* The release easter egg covers System Information; back closes it. */
+    if atlas::is_open(ui) {
+        if action == "menu_back" {
+            atlas::close(ui);
+        }
+        return;
+    }
     if ui.get_datetime_picker_open(){datetime::action(ui,action);return;}
     if ui.get_notes_open() {
         gameui::notes_action(ui, action);
@@ -5462,8 +5470,13 @@ fn handle_settings_action(
                 );
                 update_system_info_scroll(ui);
             }
-            /* System Information is read-only by design. */
-            "menu_confirm" => {}
+            /* System Information is read-only by design; five presses on
+             * the nuubOS row open the release easter egg (atlas.rs). */
+            "menu_confirm" => {
+                if ui.get_system_info_index() == 0 {
+                    atlas::tap(ui);
+                }
+            }
             _ => {}
         },
         27 => match action {
