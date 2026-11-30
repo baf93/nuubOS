@@ -66,14 +66,17 @@ pub fn tool(bin: &str, args: &[&str], stdin: Option<&str>) -> Result<String, Str
     }
 }
 
+/* NUUBOS_ROOT (empty on the console) also prefixes the product tools, so a
+ * host test can put fakes in its root (tests/qa web op test). */
 pub fn bin(name: &str) -> String {
+    let root = crate::root();
     for dir in ["/usr/bin", "/usr/sbin"] {
-        let p = format!("{dir}/{name}");
+        let p = format!("{root}{dir}/{name}");
         if std::path::Path::new(&p).exists() {
             return p;
         }
     }
-    format!("/usr/bin/{name}")
+    format!("{root}/usr/bin/{name}")
 }
 
 pub fn tool_ok(name: &str, args: &[&str]) -> Result<String, String> {

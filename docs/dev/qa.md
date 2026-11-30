@@ -1,0 +1,211 @@
+# QA and regression tests
+
+Design started 2026-11-30 (user: "a test suite worthy of the name, to stop breaking things at every release"). Where and how it runs (CI, a LAN box, the maintainer PC) is decided later; this file fixes WHAT is tested, at which release level, and the safety rules. Status per test in the catalogue (`todo` / `wip` / `done`).
+
+## Why (regressions that reached users)
+| Release | Regression | Caught by (this suite) |
+|---|---|---|
+| RC4 | RG35XX Plus black screen after the OTA (one-off, cause unknown) | OTA-3 OTA from the previous release on every device |
+| RC5 | Wi-Fi dead on the RG34XX SP (kernel SDIO SDR50) | NET-1..3 on every board family, KER-2 |
+| RC5 | Consoles saw no update while SourceForge answered 404 (client counted it as an answer) | OTA-1 live check of every channel, host `sources.sh` |
+| RC5 | Scraper session ends at the first source failure | SCR-1 host test with failing sources (now in scraper.py) |
+| RC6? | "Web Administration no longer works" (Discord 2026-11-29, under investigation) | WEB-1..4 |
+| RC6 | SourceForge serves everything from master.dl at ~80 KB/s (OTA ~1.5 h) | OTA-2 download speed budget |
+
+## Release levels
+Each level includes the one below. Times are targets for one device.
+- **nightly** (~10 min, automatic, gate before a nightly is published): the build is sane, the console boots clean, the core services and the main user paths work. Host + image + device smoke on ONE device (CubeXX).
+- **rc** (~1 h per device, automatic + a short manual list, gate before an RC): every area's important paths, OTA from the previous release, all main emulators, sleep/wake, every Tested device (RG40XX-V, CubeXX, RG35XX Pro).
+- **stable** (several hours + a manual pass, gate before X.Y.Z): everything, soak and stress, every resolution (640x480, 720x720, 720x480, 1080p HDMI), fresh flash + first setup, rollback, community/Thiago devices (RG SP, RG34XX SP) for the "Community tested" boards.
+
+## Layers
+- **H** host tests: the package tests (`package/nuubos/*/tests/`, 27 today) + `cargo test`, run in the `nuubos-dev:0.5` container. No device.
+- **I** image checks: static checks on `output/h700/` after the build (kernel config, rootfs contents, strings, sizes, signatures). No device.
+- **D** device tests: shell over SSH on a real console, through the runner (below). Read-mostly; anything they change is restored.
+- **U** UI tests: `tools/ui-shot` golden images on the host; on the device `uinput-nav` input + `drm-grab` screen captures.
+- **M** manual checklist: what needs hands and eyes (buttons, lid, rumble, LEDs, HDMI plug, headphones, picture quality). Printed by the runner as a checklist in the report.
+
+## Safety rules (every D/U test)
+The test consoles are also used to play (the RG40XX-V is Eli's console). The runner enforces:
+1. **Idle gate**: `nuubos-emuctl status` = `state=idle` before the run and before every test that launches or restarts anything; abort otherwise. Never quit or kill a session the runner did not start (pid check).
+2. **QA profile**: launches, states, favorites and history happen ONLY in a temporary profile "QA" that the runner creates and activates at the start, and at the end it reactivates the user's profile and deletes QA (trap on exit and on Ctrl+C). The user's `/userdata/users/<id>/` is never written. The QA profile has no Syncthing.
+3. **Shared data stays untouched**: no new ROMs, no scans that add or drop catalog entries, no scraping on the device (metadata/covers are shared): those areas are host-tested; on the device only read-only checks (catalog line count and checksum before = after).
+4. **Settings restored**: every setting a test changes (web on/off, SMB, volume, brightness, Wi-Fi) is read first and written back in a trap, single keys only (never restore a whole file).
+5. **No outward actions**: no GitHub/SourceForge/Discord writes, no account sign-ins with real credentials.
+6. **Battery**: abort under 30 % (and the OTA tests need what the updater needs).
+7. **Report what was touched**: the report lists every user-visible change made and restored.
+
+## Runner
+- `tests/qa/run.sh --level nightly|rc|stable [--target root@IP] [--profile rg40xx-v|rgcubexx|rg35xx-pro] [--only ID,...] [--list] [--host-only]`; profiles reuse `tests/platform/profiles/*.conf`.
+- Tests are files `tests/qa/<area>/<ID>.sh` with a header (`# level: nightly`, `# layer: D`, `# needs: wifi|hdmi|sd2|battery|clamshell`, `# changes: web,qa-profile`); a missing need = SKIP with the reason, never a silent pass.
+- Output: TAP-like lines on the terminal, report `output/qa/<UTC>-<device>-<level>/report.md` (+ logs, captures, dmesg) with PASS/FAIL/SKIP per test, the device, version and build, and the manual checklist to tick for rc/stable.
+- Helpers in `tests/qa/lib/`: `qa.sh` (one SSH master connection per run, `remote`/`remote_sh`, `check`, `qa_needs`, `qa_restore` = console commands the runner runs after the test even on failure/timeout, `qa_touched` = line in the report, `qa_secret` = device credential kept in a 0600 file of the run and deleted at the end, `web_on`/`web_login`/`web_curl`), `profile.sh` (QA profile: `usersctl create QA` + `activate`, teardown reactivates the user's profile, puts back default user and login mode, `delete` and checks `/userdata/users/<qa>` is gone; also run from the EXIT trap).
+- Device profiles `tests/qa/profiles/<device>.conf`: default target, fixed capabilities, processes and sockets that must exist, EMU smoke systems. CubeXX and RG35XX Pro files are derived from the RG40XX-V one: verify their process lists on the devices.
+- Expectations under `tests/qa/expect/` (cores list, kernel options): a change there is a reviewed decision. `tests/qa/manual/{rc,stable}.md` are appended to the report.
+- Maintainer's consoles are password-only: `NUUBOS_ASKPASS=~/.config/nuubos-dev/askpass-43 NUUBOS_QA_SSH=~/.config/nuubos-dev/ssh tests/qa/run.sh --level nightly --profile rg40xx-v`.
+
+## Status (2026-11-30)
+- Done and run on the RG40XX-V: IMG-1, IMG-2 (only packages enabled in `output/h700/.config`), KER-1, L10N-1, HOST-1, BOOT-1..3, KER-2 (device: `mmc1: new high speed SDIO card` in dmesg; on RC5 it fails with "UHS-I speed SDR50", the RC5 regression), NET-1, NET-2, SSH-1, WEB-1, WEB-2, OTA-1, BT-1 (sysfs + daemons: `bluetoothctl` prints nothing without a tty), SMB-1, STO-1, EMU-1 (written, first run in the QA profile on RC6).
+- RC5 baseline on the RG40XX-V (2026-11-30): every nightly device test passes (web too), KER-2 fails as expected.
+- HOST-1 first run: 24/26; `scraper.py` failed "libraryd shows metadata + cover" (a race in the test: libraryd adds the cover ~0.1 s after the job; fixed with a wait, it fails before 9e440ad too), `cast.py` needs `NUUBOS_CAST_SESSION` (a host build of nuubos-cast-session: build it in the container; SKIP until then).
+- Next: UI-1 (needs uinput-nav/drm-grab on the console: in the image or pushed by the runner to /tmp), HOST-2/3 (cargo test, ui-shot goldens), WEB-H, OTA-3 with the release key, PWR-1 (only on a dev console: a HyperSleep wake needs the power key), DIAG-1 (no CLI to create the report yet: find what the UI calls).
+
+## Coverage (user 2026-11-30: as fast as possible, close to 100 %, the suite evolves with every change)
+- Measured, not estimated: `tests/qa/coverage/inventory.py` extracts the product surface from the code: web topics (admind `topic()`), web ops (`"x.y" =>` in api.rs), C daemon socket commands (`strcmp(line,"CMD"` in `package/nuubos/*/src/*d.c`), init scripts of enabled packages, libretro cores (expect/cores.txt), systems (systems.conf). 731 items on 2026-11-30.
+- A test claims items with `# covers:` (globs allowed); a package host test counts for the daemon commands it sends; `coverage/extra.map` for the rest. Existence is not coverage: a core counts only when a test launches it, an op only when a test calls it and checks its effect.
+- COV-1 (nightly, host): fails on a new uncovered item and on stale lines in `coverage/debt.txt` (the accepted gap, may only shrink). Baseline 2026-11-30: 165/731 = 22 % (services 100 %, web topics 66 %, daemon commands 27 %, web ops 0 %, systems 3 %, cores 0 %).
+- Not yet in the inventory (to add): CLI subcommands, Settings rows (string ids per page), Rust daemons' commands (admind ops are covered through the web), Quick Menu rows, OOB steps.
+- Speed rules: one SSH master per run; one remote script per test instead of many calls; host tests in parallel (`xargs -P nproc`: HOST-1 110 s -> 61 s, bounded by files.sh); polling with a deadline, never fixed sleeps; devices run in parallel (one runner per device); expensive work (OTA, soak, every core) only at rc/stable.
+
+## Host harnesses (2026-11-30)
+- **Daemon sandbox** `tests/qa/lib/sandbox.py`: a C daemon, unmodified, compiled on the host with gcc from its sources and `-l` flags as listed in the package `.mk` (cached in `.cache/nuubos/qa-daemons`), run in bubblewrap: own user/pid/net/ipc namespaces (`--unshare-all`, no network), root uid inside with CAP_SYS_ADMIN/CHOWN/FOWNER/DAC_OVERRIDE valid only in the namespace (usersd bind-mounts), `/run /state /userdata /media /tmp /var` = folders of a temporary root, `/usr` and `/etc` = host entries bound one by one (an overlay cannot take new mount points) with `/usr/share/nuubos` and `/etc/nuubos` from `output/h700/target`, empty `/dev/input`, a private dbus-daemon as system bus for daemons including `dbus.h`. `fakes={console path: script}` replaces a whole directory (e.g. `/etc/init.d/S05nuubos-storage`, calls logged), so never fake into `/usr/bin` or `/sbin` (a symlink there). `restart()` keeps the folders (persistence tests). Nothing reaches the host's systemd, D-Bus, network or files.
+- **DAEMONS-1** (`host/daemons.py`): every inventory command of every daemon, bare and with 5 junk argument sets: answered within 4 s, daemon alive. 17 daemons run in the sandbox; lightingd (no socket of its own), rgbd (exits without RGB hardware), wifid (needs wlan0) are console-only. First run: no crash, no hang.
+- **Functional per daemon** `host/d_<daemon>.py` (run in parallel by D-HOST, `# covers:` line in the file): d_usersd (28 checks), d_streamd (51), d_systemd (41: every SET validated + persisted across a restart, RESET SYSTEM SETTINGS restores the defaults and attempts the 5 other owners; never run on the console). mediad without a profile and a player only shows its guards (no-session): playback = MED-1 with the real player.
+- **WEB-OPS** (`host/web_ops.py`): the real nuubos-admind (host build: `cargo build --offline --release --target-dir /workspace/.cache/nuubos/qa-host-target` in `package/nuubos/nuubos-remote/src`, inside nuubos-dev:0.5 with `CARGO_HOME=/workspace/dl/br-cargo-home PATH=/workspace/output/h700/host/bin:/usr/bin:/bin`, ~60 s) with fake daemon sockets, fake tools in `$NUUBOS_ROOT/usr/bin` and a private D-Bus whose fake services answer any method. Every action of `api.rs action()` is parsed from the source: arguments from its validators, the expected backend (socket + literal command prefix, tool, job, D-Bus method) from its arm; valid call = HTTP 200 + exactly that backend; first one_of/int/flag argument set to a bad value = 409 + no backend call (`unwrap_or` fallbacks excluded). Every socket/tool/file topic: 200 + JSON + the backend. 146 actions + 37 topics in 7 s; the 7 D-Bus topics must be in WEB-2's covers (checked). Needed a test hook: `svc::bin()` prefixes `NUUBOS_ROOT` (empty on the console: same paths), 2026-11-30.
+- Inventory rules learnt: daemon commands = literals compared with the received line (`line|command|cmd|verb|op|l`), not followed by `=` (config-file keys) and not ending in `_` (prefix matches); `coverage/not-items.txt` = reviewed exceptions (RetroArch/RetroAchievements replies). 2026-11-30 (evening): 625 items, 66 % functional (web 100 %, services 100 %, daemon commands 62 % functional / 97 % robust, systems 19 %, cores 26 %); earlier the same day: 605 items, 58 % functional (web 100 %, services 100 %, daemon commands 54 %, systems 3 %, cores 0 %), daemon commands robust 96 %.
+
+## Test games (user 2026-11-30: free games, heavy enough to test, never in the image)
+- `tests/qa/fixtures/roms.tsv` (system, file, URL, pinned sha256, source, why) + `fetch.sh` -> `.cache/nuubos/qa-roms/<system>/` (gitignored; never in the repo or the image). Sources and terms: RetroBrews (retrobrews.github.io: free, each game approved by its owner, not for sale; licence txt per game in its repo), mamedev.org free ROMs (downloaded from mamedev.org itself, non-commercial: nothing is redistributed), GitHub releases under MIT (Saymond/PSP-apps Cornell Box ray tracer = heavy PSP VFPU load, 7.9 fps on the RG40XX-V; kkzero241/bunnygarden NDS 3D). Not usable: projects without a licence (Counter-Strike DS), itch.io-only downloads (240p Test Suite: GPL, sources for N64/Saturn/NeoGeo/PCE/X68000/Dreamcast: build it ourselves), PDRoms (no site-wide terms: game-by-game check only).
+- Runner resource `needs: fixtures` (`lib/fixtures.sh`): copied once per run to `roms/<system>/qa-fixtures/`, scanned, removed at the end with `libraryctl delete` (file + catalog entry), then `rm -rf` of the folders and a rescan; the sorted catalog must be identical to before (checked; on the RG40XX-V the md5 too). 2026-11-30 first run: 17 test games, all at full speed but the PSP ray tracer, catalog identical.
+- BIOS: many systems need a copyrighted BIOS that the tests cannot ship; `qa_bios_missing SYSTEM` (biosctl `missing`) makes EMU-2/EMU-4 skip them with the reason. Full system coverage needs a test console with the maintainer's own BIOS files.
+- Coverage rule (COV-1): a system with a test game in roms.tsv or a self-built ROM (fixtures/src Makefile) is covered by EMU-4; the cores cores.conf lists for it are covered by EMU-2 (which tries every bundled core of the system). Not counted (2026-11-30 correction, they had been): games marked "needs the ... BIOS" in roms.tsv (c64, coleco: always skipped on the RG40XX-V) and Amiga (no Kickstart: the core starts, our disk does not run); they count once a BIOS-equipped run is tracked.
+- Third round (2026-11-30, evening): 22 more downloads, explicit licence each (roms.tsv `source` column): N64brew Game Jam 2024 (MIT, 12 MB, both N64 cores), richstokes/dreamcast-homebrew gravity-wave.cdi (MIT; rolling `continuous` release: re-pin when it changes), VUEngine Platformer Demo (MIT), Stargunner NGPC (MIT), Kaiju Siege PCE (MIT), Westen House MSX (Apache-2.0), HexGL 32X (MIT), klukji Tetris XEX for atari800 + atarixe (MIT), Deathtrap Pokémon Mini (gameblabla licence: redistribution allowed), Moon Knight Vectrex (GPL-3.0), TIC-80 bunnymark (official repo, MIT), Lutro IYFCT (GPLv3 + CC BY 3.0), Portal Golf PICO-8 (BBS tag CC4-BY-NC-SA; Celeste is "No License" there: not used), Defender Atari ST (BSD-2), Waternet Game Gear + Mega Duck (MIT), Timmy Time Adventure DOS (GPL-3.0), Lure of the Temptress ScummVM (freeware from scummvm.org), the PS1 240p Test Suite (GPL-2.0) + `QA Two Discs.m3u` (the same disc twice: EMU-6 multi-disc), alienar.zip also as `fbneo`. `fetch.sh` 7th column: `member:` (one file of a zip), `unzip:` (a folder), `repack` (GitHub archive -> .lutro), `text:` (.scummvm id, .m3u). Rejected: no licence file (WonderCell, Super Uwol SG-1000, Celeste 2), itch.io-only (Backrooms 32X, 240p Neo Geo/PCE builds).
+- Self-built test ROMs (`tests/qa/fixtures/src`, our own code, `build.sh` in the `nuubos-qa-fixtures:1` container: cc65/ca65, SDCC sdasz80, NASM, Python image writers in `mkrom.py`; rebuilt when a source is newer than a ROM): Lynx (cc65 TGI), Supervision (cc65), Atari 7800 (ca65; MARIA needs DMA on with an empty display list or the screen stays black), WonderSwan (NASM, 128 KB, header + checksum), SG-1000 and Amstrad CPC (.sna v1) and SAM Coupé (boot sector at track 4 + "BOOT", palette via CLUT port 0xF8) in Z80, PC Engine CD (HuC6280 code in the IPL sector: the 2 boot sectors are HuC's `ipl-scd.dat`, pce-devel/huc Boost licence, fetched pinned by build.sh), Amiga (boot block + empty OFS volume). Each one changes the whole picture every frame: EMU-4 takes 3 captures 0.7 s apart and needs > 10 % of the screen's centre to change (notifications and the overlay strip excluded; a blinking "PUSH RUN BUTTON" stays below). That check caught three false passes while writing it (7800 black screen with only the overlay changing, Amiga, PCE-CD "LOAD ERROR").
+- PC Engine CD: the System Card waits for RUN, pressed by `tests/qa/device/evdev-press` (pushed like the other tools): it writes EV_KEY into the built-in controller's evdev node (`gpio-keys-gamepad` on the RG40XX-V, `QA_PAD_NAME` otherwise), which inputd reads as a real player-1 press; the uinput bench pad is player 2 and shows a connect/disconnect notification.
+- Left on the RG40XX-V: Neo Geo (own cart with ngdevkit's header + security code and a nullsound-like Z80 stays on the MVS crosshatch; FBNeo checks every ROM CRC, so `neogeo` needs a real set such as the 240p suite's), Sharp X1 (boot disk not written), CPS1/2/3 (no free content: approved exception), and the 33 systems without their BIOS on that console.
+- Limit: emud's fps counts frames, so a core showing an error screen (FBNeo "romset is missing files") passes the fps check of a downloaded game; the picture check covers the self-built ROMs only.
+- `QA_FIXTURE_SYSTEMS="sys ..."` limits EMU-4 to those systems (while working on them).
+
+## RC6 run on the RG40XX-V (2026-11-30)
+- OTA RC4 -> RC5 (GitHub, 73 s) -> RC6 (SourceForge ~90 min: master.dl only), slot A confirmed. nightly + rc device levels green: BOOT, KER-2 (high speed SDIO), NET-1/2, SSH, SMB, BT, WEB-1/2, OTA-1, STO-1, EMU-1..4 (12 cores with the console's games, 17 test games). Eli's profile active again after every run, QA profile and test games gone, catalog md5 unchanged.
+- Harness lessons: `remote` (ssh) eats the stdin of a `while read` loop (read from fd 3); the SSH ControlPath must be short (`$XDG_RUNTIME_DIR/nuubos-qa-%C`); emud measures fps only with the performance overlay on (turned on in the QA profile only, `qa_emu_overlay_on` checks the active profile first); the console has no `timeout`, `nc`, `curl`, `date +%N`.
+- Sandbox lessons: `/etc` is a writable copy (regionald replaces /etc/localtime and /etc/timezone; a bound host file there gives EBUSY); folders with more than 200 entries on the way to a fake become a tmp overlay (bwrap allows 9000 arguments); fakes can live anywhere, e.g. `/usr/lib/nuubos/nuubos-tailscale-get`.
+- Findings: (1) WEB-2 audio topic timed out once ~40 s after boot (WEB-3 on the CubeXX); (2) tsd answers `ERR unknown` to CANCEL without a running install (the UI only offers it during one; a clearer reason for 1.1); (3) SourceForge serves everything from master.dl at ~80 KB/s.
+
+## Building on macOS (Thiago, 2026-11-30)
+`docker/development/Dockerfile` is multi-arch (linux/arm64 native on Apple Silicon) and has a `builder` user (uid 1000); `scripts/dev-mac.sh` keeps output/, dl/, .cache/ and the home in Docker volumes (case-sensitive, fast) and `--export` copies the images out; docs/technical/building.md "Building on macOS". Built and checked on linux/amd64 only (tag removed after the check); arm64 first run = Thiago.
+
+## Second round (2026-11-30, afternoon)
+- Console tests added (RG40XX-V, RC6, all green): WEB-3 (restart, every web topic right after boot: the morning's audio 503 did not come back), PWR-1 (3 product Sleep + RTC wake cycles via /sys/class/rtc/rtc1/wakealarm; HyperSleep off for the test and back; poll for "unreachable", entering sleep takes >8 s), AUD-1 (every audio setting written back unchanged, volume key, short sounds, lifecycle park/resume), AUD-2 (reset-defaults, then every value back; the reset writes the AUDIO_SYSTEM_*_ENABLED lines that were implicit), REG-1/REG-2 (time zone/keyboard written back, manual time = now then automatic + sync), TERM-1, RGB-1 (the user's effect re-applied through lightingd after; an animated effect re-activates rgbd at once after OFF), PORT-1 (real PortMaster download+install, a test port: sandbox hides /userdata and /state, mount helper bind/umount/squashfs, pause/resume/quit, launch as a library game, PortMaster's interface; then removed; a scanned port stays in the catalog as unavailable when its file goes: delete it with libraryctl AFTER the rescan), EMU-5 (NDS layout/corner via raw commands, hotkey, advanced menu, overlay text, card lost for SD1 and SD2 games, RetroArch reset in the QA profile; `emuctl menu` is the menu WITHOUT a game), TS-1 (stable: real Tailscale install, sign-in link, logout, remove).
+- Host daemon tests added: d_mediad (fake mpv speaking mpv's JSON IPC, `lib/fake_mpv.py`: each command checked in mediad's state and in the mpv command), d_libraryd, d_portsd, d_inputd (pads released when the owner connection closes), d_castd (fake session + OpenH264 downloader), plus the earlier ones: 13 daemons, ~420 checks.
+- `tests/qa/device/qa-sock.c`: one raw line to a service socket (the console has no nc); built by `tests/qa/device/build.sh` with the Buildroot cross gcc in the container into `.cache/nuubos/qa-sock`; the runner copies it to /tmp for the run and removes it.
+- Sandbox: fakes are bound file by file (a fake folder replaced all of /usr/bin once: exit 127).
+- Restores must be idempotent (`... && {...}; true`): they also run after a test that already cleaned up.
+- Inventory noise removed (reviewed in coverage/not-items.txt): config/app-file keys (jobd, libraryd, emud achievements), lines a daemon receives from others (portsd HOTKEY, lightingd POST/UPDATE/DISMISS, emud NETPLAY/SET_CORE_OPTION), an rgbctl message word; ctl literals count only when the ctl opens that daemon's socket (jellyfinctl talks to Jellyfin).
+- Status: 492/604 = 81 %: web 100 %, services 100 %, daemon commands 240/241 (DISC needs a multi-disc test game), systems 17/85, cores 15/57. What is left is test games: ~33 systems runnable on the RG40XX-V without a missing BIOS, ~30 need a BIOS it does not have, CPS1/2/3 have no free content at all (only commercial boards).
+- Console leftover to clean by hand: `/userdata/roms/ports/.nuubos/home/.config/retroarch/retroarch.cfg` (26 bytes, `video_fullscreen = "true"`, created by the first PORT-1 run; my rm was blocked by the safety classifier). PORT-1 now removes the session home it creates.
+
+## UI (user 2026-11-30: "all of the UI must be tested")
+- Host, UI-H (nightly; every language at stable): `tools/ui-shot` renders 253 scenes x 5 resolutions (1265 PNG, 26 s) and compares their sha256 with `tests/qa/expect/ui-shot/<lang>.sha256`; changed or vanished scenes fail, new ones are listed. Look at `output/ui-shot/<lang>/<scene>_<WxH>.png` against `.cache/nuubos/ui-golden/<lang>/` (local references, 65 MB per language), then `tests/qa/ui/approve.sh <lang>`.
+- ui-shot made deterministic and fast (2026-11-30): a mock clock (`Platform::duration_since_start`, advanced by `shot()`) replaces the real 220 ms sleep per image (5 min -> 25 s), and each snapshot starts on a 60 s boundary of it so endless animations (progress bars, spinners, caret) land on the same frame. Scenes build on the state the previous ones left: UI-H always renders the whole list in order (one scene alone can differ).
+- 13 views had no scene and got one (Wi-Fi saved networks 3 and network detail 4, Bluetooth devices 7 / known 8 / pairing 9, Player Assignment 11, Controllers 12 and detail 13, System Information 21, profile avatar 26, BIOS Files empty 53, Collections 71); shared models added for them (saved networks, Bluetooth devices, controllers, player assignments), which changed connectivity/controllers/rumble/cast scenes (reviewed, approved).
+- Inventory `ui.view:<id>`: views in home.slint (`settings-view == N`) + Home's Rust (calls, constants); covered when ui-shot sets it. View 70 (old Find a Game page) is dead: no code opens it (Find is the Home overlay): not-items, remove in 1.1. Static analysis cannot prove the others reachable (Home computes some view numbers): the console layer does.
+- Console tools `uinput-nav` and `drm-grab` are cross-built by `tests/qa/device/build.sh` and copied to /tmp for a run. `lib/ui.sh`: ONE persistent pad (`/tmp/uinput-nav @` fed through a FIFO, kept open by a `sleep`; kill with `pkill -f "uinput-nav [@]"`, `"sleep 10000[0]"`: the plain pattern matches the killing shell itself), `ui_shot` (PPM of the scanout to the host), `ui_shot_check` (not blank; differs from the previous screen), `ui_ctx` (/run/nuubos/ui-context). Captures hold personal data (profile, network names): they stay in output/qa.
+- UI-1 (Start opens Settings, every rail category and its page, back to Home, nuubui-home pid unchanged), UI-2 (Quick Menu: Menu key -> inputd `menu_open=1`, Down/Up, B and Menu close; NEVER A/Left/Right there: the focused row can be a volume/brightness slider, Sleep or Power Off), UI-3 (Home in the QA profile: rows, cards, system grid, A = Play starts the game in the QA profile, quit). All green on the RG40XX-V RC6; nightly console level 13 tests in 2 min 18 s.
+- Finding: the first game in a new profile shows RetroArch's OSD "Saved config to /userdata/users/<id>/appdata/retroarch/retroarch.cfg" (a technical path in front of the user): 1.1.
+- Next: every row of every Settings page on the console (Down only, captures), Quick Menu in a game (QA profile), Game Details and start sheet actions, on-screen keyboard, text-overflow check on the ui-shot images (all languages), OOB on a dev console (needs a fresh setup), uinput-nav for the remaining inputs (hotkeys, volume keys with restore).
+
+## Findings from the test games (2026-11-30, open-items.md item 7)
+- FIXED 2026-11-30 (emulation.md "Platform by the BIOS present"): Amiga without a Kickstart started to a dark screen ("Kickstart ROM not found") although bios.conf says optional; Geolith with only neogeo.zip did not start (core default AES needs aes.zip). emud now picks, for the session, the Amiga model whose Kickstart is present (else AROS) and the Neo Geo system whose BIOS is present. AROS does not run our test boot block (light grey screen), so EMU-4 still checks the Amiga picture only with a Kickstart.
+- Lutro: the core creates only the folders a .lutro zip lists, so a zip without folder entries fails without a message (our first repack). Upstream behaviour, 1.1 at most.
+- PORT-1: removing PortMaster recreates `<ports>/.nuubos/home` (empty); its restore now removes it when the user had none.
+- Runner: a console on the charger may start down to 10 % (30 % on battery).
+
+## Coverage at the end of 2026-11-30
+596/655 = 91.0 % (CPS1/2/3 approved exceptions in `coverage/not-items.txt`, user 2026-11-30): web 100 %, services 100 %, daemon commands 241/241, ui.view 54/54, systems 43/82, cores 37/57. BIOS-dependent systems: after the user collects the BIOS files. Last device run (RG40XX-V, RC6): EMU-4 (51 test games: 2 BIOS skips, Amiga picture check skipped), EMU-6, PORT-1 green, console identical afterwards.
+
+## Catalogue
+Level: N = nightly, R = rc, S = stable. Status todo unless noted.
+
+### Build and image (I)
+| ID | Level | Check |
+|---|---|---|
+| IMG-1 | N | version, build id and default update channel match the level being released |
+| IMG-2 | N | rootfs: every nuubOS daemon, init script and CLI present and executable; expected libretro cores list (diff against a committed list) |
+| KER-1 | N | kernel config guards: KFENCE off, debug options off, required drivers built (list committed) |
+| KER-2 | N | kernel patches/DT: SDIO speed mode and other "known dangerous" settings match the committed expectation |
+| L10N-1 | N | every string id used by UI/web/daemons exists in the catalog; no language missing ids (or the gap is listed and accepted) |
+| IMG-3 | R | sizes: image, payload, legal-info under budget (budget committed, a jump = fail) |
+| IMG-4 | R | release artefacts: manifest format, signature verifies with the public key, payload sha256 / image sha256 match |
+| LIC-1 | S | legal-info: every package has license texts; sources present (or in the shared `sources/`) where the license needs them |
+
+### Host (H)
+| ID | Level | Check |
+|---|---|---|
+| HOST-1 | N | all package tests (`package/nuubos/*/tests/*`) in Docker, one command, a summary per test |
+| HOST-2 | N | `cargo test` for the Rust workspaces; `node --check` / lint of the web panel JS |
+| HOST-3 | R | `tools/ui-shot` at 640x480, 720x720, 720x480, 1280x720, 1080p in en: pixel diff against approved goldens (a change needs approval) |
+| HOST-4 | S | ui-shot in every language: no text overflow/clipping (detector on the label boxes) |
+| WEB-H | R | web panel against a fake admind (headless browser): sign-in, every page renders without JS errors |
+
+### Boot and base system (D)
+| ID | Level | Check |
+|---|---|---|
+| BOOT-1 | N | clean boot: Home reached within the budget, no unclean-start record, every service running (`S*` list per device profile) |
+| BOOT-2 | N | dmesg after boot: no oops/WARN/BUG, no panfrost faults, no iommu page faults, no new error lines vs. the device's baseline |
+| BOOT-3 | N | slot status: running slot confirmed, `result=ok` |
+| BOOT-4 | S | reboot loop x10: each boot clean, boot time stable |
+| STO-1 | R | SD1 and SD2 state, free space, rw test file inside a QA folder (deleted), exFAT and ext4 |
+| DIAG-1 | R | Diagnostics report: created, contains the expected logs, redaction (no credentials, no Wi-Fi keys) |
+| REC-1 | S | Safe Mode entry/exit (manual parts listed) |
+
+### Network and services (D)
+| ID | Level | Check |
+|---|---|---|
+| NET-1 | N | Wi-Fi associated, IP, DNS, HTTPS fetch to SourceForge and GitHub |
+| NET-2 | R | throughput LAN (host <-> console) both ways, no rtw88/SDIO errors in dmesg during it |
+| NET-3 | S | Wi-Fi soak (`tools/wifi-soak.sh`) 30 min + reconnect after an AP drop (manual) |
+| WEB-1 | N | web admin: enable (state saved), 80 -> 308, 443 TLS answers, certificate valid, sign-in with the device credential, restore state |
+| WEB-2 | N | web API: GET every topic, SSE stream sends a first snapshot, static assets load (status 200, CSP header) |
+| WEB-3 | R | web actions that are safe to toggle and restore (a setting round trip), session ends after Regenerate is NOT tested (changes the user's password) |
+| WEB-4 | R | web from a second LAN host (not only from the console itself) |
+| SSH-1 | N | SSH with the credential (implicit), SFTP lands in /userdata |
+| SMB-1 | R | SMB enable, `smbclient -L` and a read, restore state |
+| BT-1 | R | bluetoothd up, adapter powered, a scan sees something (or SKIP) |
+| SYNC-1 | R | Syncthing daemon status read-only (no changes) |
+
+### Updates (D)
+| ID | Level | Check |
+|---|---|---|
+| OTA-1 | N | `nuubos-updatectl check` on every channel answers (no `ERR`), from SourceForge and from the GitHub fallback |
+| OTA-2 | R | download speed of the payload from the real backend over budget (> 1 MB/s) |
+| OTA-3 | R | full OTA from the previous release to the candidate (download job, install job, reboot, confirm, version) on every Tested device; then back to the user's state is not needed (newer is fine) |
+| OTA-4 | S | rollback: a slot that does not confirm returns to the old one with STATE restored |
+| OTA-5 | S | low battery refuses the install; pre-update backup to SD2 restorable |
+Open design point: an OTA test BEFORE publishing needs the candidate on a source the console trusts. Plan: a LAN mirror with the candidate manifest signed by the release key (the key is only on the maintainer PC) and a test-only source override on the console (code change, 1.1).
+
+### Emulation (D, QA profile)
+| ID | Level | Check |
+|---|---|---|
+| EMU-1 | N | one game per smoke system from the console's catalog: running, fps > 0, quit clean |
+| EMU-2 | R | every bundled core runs a real game (per-game core override), running core = the one asked |
+| EMU-3 | R | pause/resume, slots, save/load state, fast forward, reset, screenshot, states list |
+| EMU-4 | R | every test game (downloads + self-built ROMs) runs; self-built ones: the picture changes; catalog identical after |
+| EMU-5 | R | NDS layout/corner, hotkeys, RetroArch menus, overlay text, RetroArch reset, games card lost |
+| EMU-6 | R | multi-disc: two discs listed, DISC changes disc through the tray, game still running, bad index refused |
+| (planned) | S | 1 h soak per heavy core (PSP, N64, NDS, DC): no crash, temperature and fps logged |
+
+### UI on the device (U)
+| ID | Level | Check |
+|---|---|---|
+| UI-1 | N | Home reachable, Settings opens, every top-level Settings page opens by uinput navigation and the UI stays alive (pid unchanged) |
+| UI-2 | R | captures of the main screens compared to the ui-shot goldens of that resolution |
+| UI-3 | S | every Settings page and Quick Menu page on every resolution, manual visual pass |
+
+### Power and hardware (D + M)
+| ID | Level | Check |
+|---|---|---|
+| PWR-1 | R | sleep/wake x3 (rtc wake), services and Wi-Fi back, no dmesg errors |
+| PWR-2 | S | sleep/wake x20, HyperSleep, overnight drain (super standby baseline) |
+| HW-1 | R | `tests/platform` quick on the device (display, audio, input, storage, power) |
+| HW-2 | S | `tests/platform` full |
+| MAN-1 | R | manual: buttons, sticks, volume/brightness keys, headphones, one game played 2 min |
+| MAN-2 | S | manual: lid (clamshells), rumble, RGB, HDMI plug/unplug, BT controller, USB-C audio, fresh flash + first setup, every resolution |
+
+### Other areas
+| ID | Level | Check |
+|---|---|---|
+| PORT-1 | R | portsd sandbox starts a harmless fixture port (shipped by the runner in a QA folder, removed after) |
+| SCR-1 | N | scraper host test incl. failing sources (exists: `scraper.py`) |
+| MED-1 | S | media player: play a fixture video and audio file |
+| STR-1 | S | Moonlight/Steam Link/cast: daemons present; manual session on the maintainer's setup |

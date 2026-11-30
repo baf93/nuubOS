@@ -1,0 +1,17 @@
+## Manual checks (stable), tick on this device
+- [ ] MAN-1 All buttons, D-pad, sticks (incl. L3/R3 where present) in the input tester
+- [ ] MAN-1 Volume and brightness keys, the overlay shows and the level changes
+- [ ] MAN-1 Headphones in/out: sound moves and comes back to the speaker
+- [ ] MAN-1 Play one game 2 min with sound: picture, sound, controls normal
+- [ ] MAN-1 Quick Menu in game: save state, load state, quit
+- [ ] MAN-1 Power key: press = sleep, wake, the game resumes
+- [ ] OTA-3 Update from the previous release through Settings → Software Update
+- [ ] MAN-2 Fresh flash of the image + first setup (language, Wi-Fi, profile, confirm button)
+- [ ] MAN-2 Lid close/open (clamshells), Open Lid to Wake on and off
+- [ ] MAN-2 Rumble test, RGB lighting modes
+- [ ] MAN-2 HDMI: plug in on Home and in a game, picture and sound move, unplug comes back
+- [ ] MAN-2 Bluetooth controller pair + play; Bluetooth headphones
+- [ ] MAN-2 USB-C audio (headset or DAC)
+- [ ] MAN-2 Settings and Quick Menu look right at 640x480, 720x720, 720x480 and 1080p (HDMI)
+- [ ] MAN-2 Web Administration from a phone and from a PC browser: sign-in, Library, upload one file
+- [ ] MAN-2 Steam Link / Moonlight session 5 min (maintainer's setup)

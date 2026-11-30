@@ -1,0 +1,29 @@
+# Inventory lines that are not product surface (reviewed): item  # reason
+daemon:emud:GET_FPS         # RetroArch stdin command emud sends, not a socket command
+daemon:emud:DATA_ON         # RetroAchievements reply field parsed by emud
+daemon:emud:DATA_STATE      # RetroAchievements reply field parsed by emud
+daemon:emud:TOKEN           # RetroAchievements login reply field
+daemon:emud:USERNAME        # RetroAchievements login reply field
+daemon:emud:USER_NAME       # RetroAchievements reply field
+daemon:jobd:ARGS            # key of the .job definition files
+daemon:jobd:COMMAND         # key of the .job definition files
+daemon:jobd:NOTIFY          # key of the .job definition files
+daemon:jobd:SCOPE           # key of the .job definition files
+daemon:lightingd:POST       # notifyd events lightingd follows as a subscriber, not commands it serves
+daemon:lightingd:UPDATE     # same
+daemon:lightingd:DISMISS    # same
+daemon:libraryd:NAME         # key of the application files libraryd reads
+daemon:libraryd:ICON         # same
+daemon:libraryd:ORDER        # same
+daemon:portsd:HOTKEY        # line portsd receives from inputd (game hotkey), not a command it serves
+daemon:emud:ENABLED          # key of the RetroAchievements config file emud reads
+daemon:emud:HARDCORE         # same
+daemon:emud:OFFLINE          # same
+daemon:emud:NETPLAY          # RetroArch reply line emud parses
+daemon:emud:SET_CORE_OPTION  # RetroArch reply line emud parses
+daemon:rgbd:RGB             # word of an rgbctl error message, not a command
+ui.view:70                  # dead: no code opens it (Find moved to the Home overlay, home_find); remove in 1.1
+# Approved coverage exceptions (product surface that cannot be tested; user decision 2026-11-30):
+system:cps1                 # no free CPS1 content exists (only commercial boards); FBNeo itself is covered (fbneo, arcade)
+system:cps2                 # no free CPS2 content exists (only commercial boards)
+system:cps3                 # no free CPS3 content exists (only commercial boards)

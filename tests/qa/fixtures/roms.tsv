@@ -1,0 +1,55 @@
+# QA test games (docs/dev/qa.md "Test games"). NEVER in the repo or the image:
+# tests/qa/fixtures/fetch.sh downloads them into .cache/nuubos/qa-roms; the
+# runner copies them to the console for EMU tests and removes them after.
+# Only games whose authors/owners allow free download; terms per source:
+#   retrobrews  https://retrobrews.github.io "approved by its owner as allowed to be shared", free, not for sale; per-game licence txt in the repo
+#   github-mit  open-source project releases under the MIT licence (link in the row)
+#   mamedev     https://www.mamedev.org/roms/ "approved for free distribution only on this site": downloaded from mamedev.org itself, non-commercial
+#   github-*    open-source game repositories, the licence named in the column (LICENSE file of the repository, checked 2026-11-30)
+#   scummvm     https://www.scummvm.org/games/ freeware releases, downloaded from scummvm.org itself (licence file in the zip)
+#   pico8-bbs   lexaloffle.com BBS cart tagged by its author "License: CC4-BY-NC-SA"
+# system	file	url	sha256 ("-" = pinned at the first download)	source	why	preparation (fetch.sh; empty = the file itself)
+snes	furryrpg.sfc	https://raw.githubusercontent.com/retrobrews/snes-games/master/furryrpg.sfc	20d73987555f7baf7d342b2dd1edd61576faa590c1cc11bddc6a95ab96edb12a	retrobrews	6 MB, the largest SNES homebrew
+snes	nwarpdaisakusen.smc	https://raw.githubusercontent.com/retrobrews/snes-games/master/nwarpdaisakusen.smc	ee928ab95b7075d7c50b4fb01af35a62da3920bdd19b7ffd08686dca9cd54c82	retrobrews	2 MB action
+nes	nomolos.nes	https://raw.githubusercontent.com/retrobrews/nes-games/master/nomolos.nes	2169f854e82e5a44449a35ee1606d87dc0c3961a5225c6ebe1a6186cfa2120b7	retrobrews	512 KB mapper game
+nes	twindragons.nes	https://raw.githubusercontent.com/retrobrews/nes-games/master/twindragons.nes	d4a6ed71a12c9674546d310c473d3c0e49a5a922f4be5ce8d34efed95dafa01b	retrobrews	platformer
+gba	awerewolftale.gba	https://raw.githubusercontent.com/retrobrews/gba-games/master/awerewolftale.gba	1a828f15fe53d77852bd4037fafbe0564ce6066d24791d2ffea94cf0beabf6e0	retrobrews	7 MB
+gba	goodboyadvance.gba	https://raw.githubusercontent.com/retrobrews/gba-games/master/goodboyadvance.gba	d97af7cc03d809c3cc10da26e6a4051242136b8fef73988e3763b0a4977b6d1f	retrobrews	scrolling platformer
+gbc	ucity.gbc	https://raw.githubusercontent.com/retrobrews/gbc-games/master/ucity.gbc	39a254f95672c3dafe8ae0e12763366b990bc9993fab13bd0c8283b0459be102	retrobrews	GBC, 128 KB
+gb	blastah.gb	https://raw.githubusercontent.com/retrobrews/gbc-games/master/blastah.gb	bba10e19e78d85b51e36c5b409dafd5340918ceb59494386eb1d9c4738530be7	retrobrews	DMG
+megadrive	cavestory.bin	https://raw.githubusercontent.com/retrobrews/md-games/master/cavestory.bin	c382ea2df75108e4ba6bc20c9bf4cdf0fba6a3308707a44a94903c114905ea5a	retrobrews	4 MB, heavy scrolling
+megadrive	papicommandoremix.bin	https://raw.githubusercontent.com/retrobrews/md-games/master/papicommandoremix.bin	1f866f3b99d0a293b4e167d5b65f7e35da25b2743043e7b61bd7b3adf80048d7	retrobrews	3.6 MB
+mastersystem	baythirddungeon.sms	https://raw.githubusercontent.com/retrobrews/sms-games/master/baythirddungeon.sms	ddfcdd4116c65ecd73bfa74430d1fbb16a145a3abfc0348bee93a0e3c0100082	retrobrews	512 KB
+mastersystem	silvervalley.sms	https://raw.githubusercontent.com/retrobrews/sms-games/master/silvervalley.sms	9ff1ecfe8a387e50b6d18751350e66997ec9453dd6ffc9c06338755ecc49230c	retrobrews	256 KB
+mame	robby.zip	https://www.mamedev.org/roms/robby/robby.zip	d3f7ae3afeeedb7d2476ea05e326a6a6f6e851c969f07a1de36133fcb4d0a8d8	mamedev	Robby Roto (Bally/Midway)
+mame	gridlee.zip	https://www.mamedev.org/roms/gridlee/gridlee.zip	df977ceba0ae1c8d0ecf489ae8423390ff5c7c76ce95f5ee6ba9bc892b18056e	mamedev	Gridlee
+arcade	alienar.zip	https://www.mamedev.org/roms/alienar/alienar.zip	cc0e0f7e284d6ec8d3c5e3c161e8ff330bf345bfa7ddf45df917ec9fbd772152	mamedev	Alien Arena
+psp	CornellBox/EBOOT.PBP	https://github.com/Saymond/PSP-apps/releases/download/v3.0/EBOOT.PBP	41ea2a11b560952786ea95f98573ea508a3a2bd9a83722f73f06b08929530f00	github-mit	VFPU ray tracing (Saymond/PSP-apps, MIT): heavy PSP CPU/VFPU load
+nds	bunnygarden.nds	https://github.com/kkzero241/bunnygarden/releases/download/1.0/bunnygarden.nds	bdbf40737727d3c1eee241eb438a6ae020dee4a469a80036560a0a86c081a6e2	github-mit	3D platforms (kkzero241/bunnygarden, MIT, Nitro Engine): NDS 3D engine load
+atari2600	sandcastles.bin	https://raw.githubusercontent.com/retrobrews/atari2600-games/master/sandcastles.bin	22aa8def41765e2a87fbcf4cd5303d4a2f25ef3ebbe505dd2fd4b48cc3eddd60	retrobrews	32 KB bank-switched
+zxspectrum	ninjajar.tap	https://raw.githubusercontent.com/retrobrews/zxspectrum-games/master/ninjajar.tap	ee8cdca157ed8870fd183d863bb8ded3e81276993aa7915be6c00327bb8cca2a	retrobrews	128K game, tape loading
+coleco	princessquest.rom	https://raw.githubusercontent.com/retrobrews/colecovision-games/master/princessquest.rom	28dfbcf59ca3ce2b3f7ccae8fdf25e47d16805d0c8bf12c7792a63e8ac08e28a	retrobrews	256 KB (needs the ColecoVision BIOS)
+c64	uwolquestformoney.d64	https://raw.githubusercontent.com/retrobrews/c64-games/master/uwolquestformoney.d64	d4ef44346b2e3a40608f302a3912d9cc87498671c8f665938c3734865a1acbc5	retrobrews	disk image (needs the C64 ROMs)
+n64	gamejam2024.z64	https://github.com/n64brew/N64brew-GameJam2024/releases/download/1.2.1/gamejam2024.z64	6856206289fbfc9a79cae73c19f51fec9e383de550e058556e26dead925cfae1	github-MIT	N64brew Game Jam 2024 (libdragon, 12 MB): 3D minigames, RDP/RSP load
+dreamcast	gravitywave.cdi	https://github.com/richstokes/dreamcast-homebrew/releases/download/continuous/gravity-wave.cdi	4a6df3230b1e5905b15224bdcfe722a88eaa3b3560bcd60f3caa5d54a6ad7960	github-MIT	richstokes/dreamcast-homebrew (KallistiOS, 16 MB); rolling release: re-pin when it changes
+virtualboy	platformerdemo.vb	https://github.com/VUEngine/VUEngine-Platformer-Demo/releases/download/v20180905/vuengine-platformer-demo-release-2018-09-05.zip	5682e2390f8805c9968244ca974323aae84f7bb7a6fcd0479232d67466a55cc4	github-MIT	VUEngine Platformer Demo, 2 MB	member:VUEngine Platformer Demo (Release) (2018-09-05).vb
+ngp	stargunner.ngc	https://raw.githubusercontent.com/Tixul/Stargunner/67324771976a8d4a510788fcb041112c1d7ef7b8/Stargunner.ngc	089e2d9520dc2f84d34a33b1dfa1710eb9a429d90b3b0a195a06ccab89c9022f	github-MIT	NGPC shmup, DMA background
+pcengine	kaijusiege.pce	https://raw.githubusercontent.com/xenocide21/Kaiju-Siege-Manhattan/63996ed202fd0c8a0ef93887700ca11a5993981a/rom/kaiju_siege_manhattan.pce	bcbe1c0881e858750dd8cf16e437fe6b47801069b55d29bd857f6f3934ce8a09	github-MIT	256 KB HuCard pinball
+msx	westen.rom	https://github.com/santiontanon/westen/releases/download/v1.3.1/westen1.3.1.rom	e50dbcdd682d531544d62a55d3548ebb48662c0d2b387d29b97666af5ea29ed6	github-Apache-2.0	Westen House, 48 KB MSX1 cartridge
+sega32x	hexgl.32x	https://github.com/haroldo-ok/hexgl-32x/releases/download/v0.0.1/hexgl32x.0.0.1.32x.zip	bb33c17a666f472e65a8cfd99559a98e908a59b99f8920be71830e274bfbdd2a	github-MIT	HexGL 32X: 3D racer on both SH-2	member:hexgl32x.0.0.1.32x
+atari800	tetris.xex	https://raw.githubusercontent.com/kred/klukji/782764661a2b5a866bf11978f2aa74c83e06c7b7/dist/tetris-atari.xex	df9fba372a19b5e83f89d6fb178027416c5ea6a337f915f7e1ed4b34243944a8	github-MIT	klukji Tetris, XEX executable
+atarixe	tetris.xex	https://raw.githubusercontent.com/kred/klukji/782764661a2b5a866bf11978f2aa74c83e06c7b7/dist/tetris-atari.xex	df9fba372a19b5e83f89d6fb178027416c5ea6a337f915f7e1ed4b34243944a8	github-MIT	same XEX as atari800, run as XE
+pokemini	deathtrap.min	https://raw.githubusercontent.com/gameblabla/deathtrap-pm/13c6c326b37da52d52771a8d29944403086d6335/deathtrap.min	2fb473ff049068008465272f5c5b3e2d58175b07ce92c7bd6cf715537cbadd9c	github-gameblabla-simple-licence	redistribution allowed by its COPYRIGHT file
+vectrex	moonknight.vec	https://raw.githubusercontent.com/Bilalscape12/MoonKnightForVectrex/76902e793169f42486f12ea04b0429d52881d65b/MKnight_0.bin	60c6789bd63acdf8a6a6990ee94d7e244a852bcf172efd2949ae45bbc0f7f3b9	github-GPL-3.0	Moon Knight vector game
+tic80	bunny.tic	https://raw.githubusercontent.com/nesbox/TIC-80/9ebada57ed7556c1f49727ead56149981a4de5bd/templates/nim/demo/bunny.tic	ae0393d63970e21d7cd2452a2949adf2216dc03c7d72eebd6a36f34362324d8c	github-MIT	TIC-80 bunnymark (official repo): sprite load
+lutro	iyfct.lutro	https://github.com/libretro/lutro-iyfct/archive/3eebc13766b33c1daf803f8241359b2ff3927ce7.zip	d16b4951ec90fe555d4fadcdbb7063ebe5978346c1f8e5c21f4140b3e487a7a4	github-GPL-3.0	IYFCT (code GPLv3, assets CC BY 3.0)	repack
+pico8	portalgolf.p8.png	https://www.lexaloffle.com/bbs/cposts/po/portal_golf-3.p8.png	3c1a95e2d75e1a5c192cdb26667c8192043682363bf592bfb444c2b202d99b8d	pico8-bbs	Portal Golf (CC4-BY-NC-SA)
+atarist	defender.st	https://github.com/therealsark02/defender/releases/download/v1.02/defender.st	2ce95961ae465dc18f04e700a03f7c79c0aa02476fcdd25d45f4a1e247e2d721	github-BSD-2-Clause	Defender port, 720 KB floppy (boots with EmuTOS)
+gamegear	waternet.gg	https://github.com/joyrider3774/waternet/releases/download/v1.0/Waternet.Sega.Game.Gear.zip	16a06f51168717c252b08687abe6dd5980a4090d5cbe228f5e01d4ed28579fee	github-MIT	Waternet puzzle (GBDK)	member:waternet.gg
+megaduck	waternet.bin	https://github.com/joyrider3774/waternet/releases/download/v1.0/Waternet.Mega.Duck.zip	e344ffb59d05c5b1d5f6329c16e8cf42b014447b14379c0fe3ce3d9bcd924df9	github-MIT	Waternet, Mega Duck build	member:waternet.duck
+fbneo	alienar.zip	https://www.mamedev.org/roms/alienar/alienar.zip	cc0e0f7e284d6ec8d3c5e3c161e8ff330bf345bfa7ddf45df917ec9fbd772152	mamedev	same set as arcade: FinalBurn Neo system folder
+dos	timmy.zip	https://github.com/warrior-rockk/timmy-time-adventure/releases/download/v1.9/Timmy.Time.Adventure.v1.9.zip	e0ae994f5e430164671979798b23bd1709d368245ecd4aab5f531b37d3f673f7	github-GPL-3.0	Timmy Time Adventure (DJGPP/Allegro platformer)
+scummvm	lure	https://downloads.scummvm.org/frs/extras/Lure%20of%20the%20Temptress/lure-1.1.zip	f3178245a1483da1168c3a11e70b65d33c389f1f5df63d4f3a356886c1890108	scummvm	Lure of the Temptress, freeware (5.7 MB)	unzip:lure
+scummvm	lure/lure.scummvm	-	-	scummvm	ScummVM game id file	text:lure
+psx	240p	https://github.com/filipalac/240pTestSuite-PS1/releases/download/19122020/240pTestSuitePS1-EMU.zip	63f64dcd61bd35d277f9164d17563afc2de8e1adcd316a8e0a45ea753bfbf542	github-GPL-2.0	240p Test Suite PS1 (emulator build), a CD image	unzip:.
+psx	240p/QA Two Discs.m3u	-	-	github-GPL-2.0	the same disc twice: a two-disc game for the Disc row (EMU-6)	text:240pTestSuitePS1-EMU.cue\n240pTestSuitePS1-EMU.cue

@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""D-PORTSD: nuubos-portsd (ports, PortMaster) in the host sandbox with a fake
+PortMaster downloader: check/install/remove/rollback/cancel and auto update,
+location (console / SD2 refused without a card), per-port media access
+(persisted), session commands refused without a session, launches of
+missing ports or games refused. Real port sessions (sandbox, mounts,
+pause/resume) are the console's (PORT-1)."""
+# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER
+import os, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
+import sandbox  # noqa: E402
+
+FAILS = 0
+def check(what, cond):
+    global FAILS
+    print(('ok   ' if cond else 'FAIL ') + what)
+    FAILS += 0 if cond else 1
+
+def kv(text, key):
+    v = [l.split('=', 1)[1] for l in text.splitlines() if l.startswith(key + '=')]
+    return v[0] if v else None
+
+GET = '''case "$1" in
+check) echo "latest=2026.06.23" ;;
+install) [ -e /run/qa-slow ] && sleep 30; mkdir -p "$2/PortMaster" && echo '#!/bin/sh' > "$2/PortMaster/PortMaster.sh" && echo 2026.06.23 > "$2/PortMaster/version" ;;
+remove) rm -rf "$2/PortMaster" ;;
+esac
+exit 0'''
+d = sandbox.Daemon('portsd', fakes={'/usr/lib/nuubos/nuubos-portmaster-get': GET})
+ports = '/userdata/roms/ports'
+os.makedirs(d.path(ports), exist_ok=True)
+open(d.path(ports + '/QA Game.sh'), 'w').write('#!/bin/bash\nsleep 5\n')
+
+def wait(key, val, secs=5):
+    for _ in range(secs * 10):
+        if kv(d.cmd('STATUS'), key) == val:
+            return True
+        time.sleep(0.1)
+    return False
+
+try:
+    d.start()
+    c = lambda *a, **k: d.cmd('\t'.join(a), **k)
+    st = c('STATUS')
+    check('STATUS idle, PortMaster absent', kv(st, 'state') == 'idle' and kv(st, 'portmaster') == 'absent')
+    check('MEDIA_ACCESS default off', c('MEDIA_ACCESS', 'QA Game.sh') == 'OK 0\n')
+    check('MEDIA_ACCESS on', c('MEDIA_ACCESS', 'QA Game.sh', '1') == 'OK\n' and c('MEDIA_ACCESS', 'QA Game.sh') == 'OK 1\n')
+    check('media access persisted', 'QA Game.sh' in open(d.path('/state/ports/media-access.conf')).read())
+    check('PM_CHECK', c('PM_CHECK') == 'OK\n' and wait('portmaster_job', 'idle'))
+    open(d.path('/run/qa-slow'), 'w').close()
+    check('PM_INSTALL (slow) starts', c('PM_INSTALL') == 'OK\n' and not wait('portmaster_job', 'idle', 1))
+    check('second install while busy refused', c('PM_INSTALL').startswith('ERR busy'))
+    check('PM_CANCEL', c('PM_CANCEL') == 'OK\n' and wait('portmaster_job', 'idle') and kv(c('STATUS'), 'portmaster') == 'absent')
+    os.unlink(d.path('/run/qa-slow'))
+    check('PM_INSTALL', c('PM_INSTALL') == 'OK\n' and wait('portmaster', 'installed'))
+    check('version shown', kv(c('STATUS'), 'portmaster_version') == '2026.06.23')
+    check('downloader called with the ports folder', any('install ' + ports in l for l in d.fake_calls()))
+    check('PM_AUTO_UPDATE 0', c('PM_AUTO_UPDATE', '0') == 'OK\n')
+    check('PM_ROLLBACK without a previous version refused', c('PM_ROLLBACK').startswith('ERR unavailable'))
+    check('LOCATION console', c('LOCATION', 'console') == 'OK\n')
+    check('LOCATION sd2 without a card refused', c('LOCATION', 'sd2').startswith('ERR card'))
+    check('LOCATION bad value refused', c('LOCATION', 'moon').startswith('ERR location'))
+    check('REFRESH', c('REFRESH') == 'OK\n')
+    for cmd in ('PAUSE', 'RESUME', 'QUIT'):
+        check('%s without a session refused' % cmd, c(cmd).startswith('ERR no-session'))
+    check('LAUNCH a missing port refused', c('LAUNCH', 'nope.sh').startswith('ERR'))
+    check('LAUNCH_GAME unknown game refused', c('LAUNCH_GAME', '0123456789abcdef').startswith('ERR game'))
+    check('PRE_POWER sleep', c('PRE_POWER', 'sleep') == 'OK\n')
+    d.restart()
+    check('after restart: PortMaster installed, media access kept', kv(d.cmd('STATUS'), 'portmaster') == 'installed' and d.cmd('MEDIA_ACCESS\tQA Game.sh') == 'OK 1\n')
+    check('PM_REMOVE', d.cmd('PM_REMOVE') == 'OK\n' and wait('portmaster', 'absent'))
+    check('SUBSCRIBE first snapshot', 'state=' in d.cmd('SUBSCRIBE', timeout=1))
+    check('still running', d.alive())
+finally:
+    d.stop()
+sys.exit(1 if FAILS else 0)

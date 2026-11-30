@@ -1,0 +1,36 @@
+# title: Audio reset to defaults, then every user value put back exactly (status, sound toggles and nuubos.conf identical)
+# level: rc
+# layer: D
+# needs: qa-sock
+# timeout: 120
+# covers: daemon:audiod:RESET
+qa_needs qa-sock
+qa_require_idle
+st0="$(remote 'nuubos-audioctl status')"
+conf0="$(remote 'grep "^AUDIO_" /state/config/nuubos.conf | sort')"
+nav="$(qsock audiod 'SYSTEM NAVIGATION GET' | tr -d '\r\n')"; pow="$(qsock audiod 'SYSTEM POWER GET' | tr -d '\r\n')"; ntf="$(qsock audiod 'SYSTEM NOTIFY GET' | tr -d '\r\n')"
+check "sound toggles readable (navigation $nav, power $pow, notify $ntf)" test -n "$nav" -a -n "$pow" -a -n "$ntf"
+mode="$(kv mode <<<"$st0" | tr 'A-Z' 'a-z')"
+restore="nuubos-audioctl output $mode"
+for dev in speaker headphones bluetooth usb; do restore="$restore; nuubos-audioctl volume $dev $(kv volume.$dev <<<"$st0")"; done
+restore="$restore; nuubos-audioctl system-volume $(kv volume.system <<<"$st0"); nuubos-audioctl home-music-volume $(kv volume.home_music <<<"$st0")"
+restore="$restore; /tmp/qa-sock audiod 'APPLICATIONS VOLUME SET $(kv volume.applications <<<"$st0")'"
+restore="$restore; /tmp/qa-sock audiod 'SYSTEM NAVIGATION SET $nav'; /tmp/qa-sock audiod 'SYSTEM POWER SET $pow'; /tmp/qa-sock audiod 'SYSTEM NOTIFY SET $ntf'"
+qa_restore "$restore"
+qa_touched "audio reset to defaults for a few seconds, every value put back"
+check "reset-defaults" bash -c "remote 'nuubos-audioctl reset-defaults' | grep -q '^OK'"
+st1="$(remote 'nuubos-audioctl status')"
+qa_log "after reset: speaker $(kv volume.speaker <<<"$st1"), system $(kv volume.system <<<"$st1"), applications $(kv volume.applications <<<"$st1"), mode $(kv mode <<<"$st1")"
+check "output back to auto" test "$(kv mode <<<"$st1")" = auto
+check "applications volume back to its default (100)" test "$(kv volume.applications <<<"$st1")" = 100
+remote "$restore" >/dev/null
+st2="$(remote 'nuubos-audioctl status')"
+conf2="$(remote 'grep "^AUDIO_" /state/config/nuubos.conf | sort')"
+for k in mode volume.speaker volume.headphones volume.bluetooth volume.usb volume.system volume.applications volume.home_music system.navigation_enabled system.power_enabled volume.step; do
+    check "$k back ($(kv "$k" <<<"$st0") -> $(kv "$k" <<<"$st2"))" test "$(kv "$k" <<<"$st0")" = "$(kv "$k" <<<"$st2")"
+done
+check "notification sounds back ($ntf)" test "$(qsock audiod 'SYSTEM NOTIFY GET' | tr -d '\r\n')" = "$ntf"
+# A missing sound toggle line means its default (1): the reset writes it out.
+norm() { { cat; printf 'AUDIO_SYSTEM_NAVIGATION_ENABLED=1\nAUDIO_SYSTEM_NOTIFY_ENABLED=1\nAUDIO_SYSTEM_POWER_ENABLED=1\n'; } | sort -t= -k1,1 -u -s; }
+check "AUDIO_* settings of nuubos.conf identical (missing toggle = default 1)" test "$(norm <<<"$conf0")" = "$(norm <<<"$conf2")"
+qa_done

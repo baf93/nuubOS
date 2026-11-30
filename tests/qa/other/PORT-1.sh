@@ -1,0 +1,79 @@
+# title: A real port session: sandboxed (no /userdata, no /state), mount helper bind/umount, pause, resume, quit; port removed after
+# level: rc
+# layer: D
+# timeout: 600
+# covers: system:ports daemon:portsd:PM_INSTALL daemon:portsd:SQUASHFS daemon:portsd:LAUNCH_GAME daemon:portsd:OPEN daemon:portsd:LAUNCH daemon:portsd:PAUSE daemon:portsd:RESUME daemon:portsd:QUIT daemon:portsd:BIND daemon:portsd:UMOUNT
+qa_require_idle
+root="$(remote 'nuubos-libraryctl status' | kv ports_root)"; root="${root:-/userdata/roms/ports}"
+qa_log "ports folder $root"
+remote 'grep -v "^#" /userdata/library/catalog.tsv' | sort > "$QA_RUN/port.catalog.before"
+w() { for _ in $(seq 1 "$3"); do [ "$(remote 'nuubos-portsctl status' | kv "$1")" = "$2" ] && return 0; sleep 1; done; return 1; }
+# portsd gives a session (and the PortMaster removal) an (empty) home in
+# <ports>/.nuubos: when the user had none, it goes too.
+had_home=0; remote "[ -e '$root/.nuubos' ]" && had_home=1
+# Ports run through PortMaster: install it for the test when absent (the
+# real download from its official source), remove it after.
+if [ "$(remote 'nuubos-portsctl status' | kv portmaster)" != installed ]; then
+    qa_restore "nuubos-portsctl status | grep -q '^portmaster=installed' && { nuubos-portsctl portmaster remove; sleep 5; nuubos-libraryctl scan; }; [ $had_home = 1 ] || rm -rf '$root/.nuubos'; true"
+    qa_touched "PortMaster installed for the test, removed after"
+    check "PortMaster install starts" bash -c "remote 'nuubos-portsctl portmaster install' | grep -q '^OK'"
+    check "PortMaster installed (real download)" w portmaster installed 300
+    qa_log "PortMaster $(remote 'nuubos-portsctl status' | kv portmaster_version)"
+fi
+# A scanned port stays in the catalog as unavailable when its file goes
+# (scans never delete): its entry is removed with the official delete first.
+cleanup="rm -rf '$root/QA Port Test.sh' '$root/qa-port'; [ $had_home = 1 ] || rm -rf '$root/.nuubos'; nuubos-libraryctl scan; i=0; while [ \$i -lt 60 ] && nuubos-libraryctl status | grep -q '^scanning=1'; do sleep 1; i=\$((i+1)); done; for id in \$(grep -F 'QA Port Test.sh' /userdata/library/catalog.tsv | cut -f1); do nuubos-libraryctl delete \$id confirm; done"
+qa_restore "$cleanup"
+qa_touched "test port 'QA Port Test.sh' in $root, removed after (catalog compared)"
+remote "mkdir -p '$root/qa-port/a' '$root/qa-port/b' && echo qa > '$root/qa-port/a/file' && cat > '$root/QA Port Test.sh'" <<'PORT'
+#!/bin/bash
+# nuubOS QA test port: proves the sandbox, the mount helper, then waits.
+d=/roms/ports/qa-port
+{ echo "ran=1"
+  [ -e /userdata/library ] && echo "userdata=visible" || echo "userdata=hidden"
+  [ -e /state/remote/credential ] && echo "state=visible" || echo "state=hidden"
+  echo "uid=$(id -u)"
+  mount --bind "$d/a" "$d/b" && [ -e "$d/b/file" ] && echo "bind=ok" || echo "bind=failed"
+  umount "$d/b" && [ ! -e "$d/b/file" ] && echo "umount=ok" || echo "umount=failed"
+  mkdir -p "$d/rt"
+  mount "$d/rt.squashfs" "$d/rt" && grep -q 'qa squashfs ok' "$d/rt/hello.txt" && echo "squashfs=ok" || echo "squashfs=failed"
+  umount "$d/rt"
+} > "$d/result" 2>&1
+sleep 120
+PORT
+remote "chmod +x '$root/QA Port Test.sh'"
+remote "cat > '$root/qa-port/rt.squashfs'" < "$REPO/.cache/nuubos/qa-port.squashfs"
+out="$(remote "nuubos-portsctl launch 'QA Port Test.sh'")"
+check "launch ($out)" grep -q '^OK' <<<"$out"
+check "session running" w state running 15
+for _ in $(seq 1 15); do remote "[ -s '$root/qa-port/result' ] && grep -q squashfs= '$root/qa-port/result'" && break; sleep 1; done
+res="$(remote "cat '$root/qa-port/result' 2>/dev/null")"
+qa_log "$(tr '\n' ' ' <<<"$res")"
+check "port ran" grep -q '^ran=1' <<<"$res"
+check "sandbox hides /userdata" grep -q '^userdata=hidden' <<<"$res"
+check "sandbox hides /state (credentials)" grep -q '^state=hidden' <<<"$res"
+check "mount helper: bind inside the ports folder" grep -q '^bind=ok' <<<"$res"
+check "mount helper: umount" grep -q '^umount=ok' <<<"$res"
+check "mount helper: squashfs image (read-only runtime)" grep -q '^squashfs=ok' <<<"$res"
+remote 'nuubos-portsctl pause' >/dev/null;  check "pause (cgroup frozen)" w paused 1 5
+remote 'nuubos-portsctl resume' >/dev/null; check "resume" w paused 0 5
+remote 'nuubos-portsctl quit' >/dev/null;   check "quit, back to idle" w state idle 15
+# The port as a library game (Home), then PortMaster's own interface.
+remote 'nuubos-libraryctl scan' >/dev/null
+for _ in $(seq 1 60); do [ "$(remote 'nuubos-libraryctl status' | kv scanning)" = 0 ] && break; sleep 1; done
+pid="$(remote 'grep -v "^#" /userdata/library/catalog.tsv' | awk -F'\t' '$2=="ports" && $3 ~ /QA Port Test/ && $NF==1 {print $1; exit}')"
+check "test port in the library (ports)" test -n "$pid"
+if [ -n "$pid" ]; then
+    check "launch-game" bash -c "remote 'nuubos-portsctl launch-game $pid' | grep -q '^OK'"
+    check "session of the game running" w session_game "$pid" 15
+    remote 'nuubos-portsctl quit' >/dev/null; check "quit, idle" w state idle 15
+fi
+check "PortMaster interface opens" bash -c "remote 'nuubos-portsctl open' | grep -q '^OK'"
+check "PortMaster session running" w state running 20
+remote 'nuubos-portsctl quit' >/dev/null; check "PortMaster closed" w state idle 20
+sleep 2
+remote "$cleanup" >/dev/null
+remote 'grep -v "^#" /userdata/library/catalog.tsv' | sort > "$QA_RUN/port.catalog.after"
+check "catalog identical after removing the test port" diff -q "$QA_RUN/port.catalog.before" "$QA_RUN/port.catalog.after"
+check "no test files left in the ports folder" bash -c "remote \"[ ! -e '$root/QA Port Test.sh' ] && [ ! -e '$root/qa-port' ] && { [ $had_home = 1 ] || [ ! -e '$root/.nuubos' ]; }\""
+qa_done

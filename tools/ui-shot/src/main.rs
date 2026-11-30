@@ -8,10 +8,21 @@ use slint::platform::{Platform, WindowAdapter};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
+/* Mock clock (tests/qa UI-H): Slint's time moves only when shot() advances
+ * it, so every snapshot is identical from run to run (finite animations end,
+ * endless ones land on the same frame) and no real time is spent waiting. */
+static MOCK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn advance_clock(ms: u64) {
+    MOCK_MS.fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
+}
+
 struct P(Rc<MinimalSoftwareWindow>);
 impl Platform for P {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
         Ok(self.0.clone())
+    }
+    fn duration_since_start(&self) -> core::time::Duration {
+        core::time::Duration::from_millis(MOCK_MS.load(std::sync::atomic::Ordering::SeqCst))
     }
 }
 
@@ -99,9 +110,16 @@ fn output_scale(w: u32, h: u32) -> f32 {
 fn shot(win: &Rc<MinimalSoftwareWindow>, w: u32, h: u32, name: &str) {
     win.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: output_scale(w, h) });
     win.set_size(slint::PhysicalSize::new(w, h));
-    // Let 180 ms Home scroll animations settle.
-    std::thread::sleep(std::time::Duration::from_millis(220));
+    // Every snapshot starts on a 60 s boundary of the mock clock, so endless
+    // animations show the same frame whatever scenes come before it; then
+    // 180 ms Home scroll animations settle (mock time: no real wait).
+    let now = MOCK_MS.load(std::sync::atomic::Ordering::SeqCst);
+    MOCK_MS.store((now / 60_000 + 1) * 60_000, std::sync::atomic::Ordering::SeqCst);
     slint::platform::update_timers_and_animations();
+    for _ in 0..4 {
+        advance_clock(250);
+        slint::platform::update_timers_and_animations();
+    }
     win.request_redraw();
     let mut buf = vec![PremultipliedRgbaColor::default(); (w * h) as usize];
     win.draw_if_needed(|r| {
@@ -574,6 +592,35 @@ fn main() {
     ];
     ui.set_wifi_networks(ModelRc::from(Rc::new(VecModel::from(nets))));
 
+    /* Models for the views tests/qa UI-H added (2026-11-30): saved Wi-Fi
+     * networks, Bluetooth devices, controllers, player assignment. */
+    let wn = |ssid: &str, sec: &str, dbm: i32, saved: bool, current: bool| WifiNetworkEntry {
+        ssid: ssid.into(), security: sec.into(), signal_dbm: dbm, saved, current };
+    ui.set_wifi_saved_networks(ModelRc::from(Rc::new(VecModel::from(vec![
+        wn("MyHome-5G", "WPA2", -48, true, true), wn("Office", "WPA3", -67, true, false), wn("Garden AP", "WPA2", -80, true, false)]))));
+    let bt = |addr: &str, name: &str, kind: &str, paired: bool, connected: bool, rssi: i32| BluetoothDeviceEntry {
+        address: addr.into(), name: name.into(), kind: kind.into(), paired, connected, trusted: paired, rssi };
+    ui.set_bluetooth_devices(ModelRc::from(Rc::new(VecModel::from(vec![
+        bt("AA:BB:CC:00:11:22", "Xbox Wireless Controller", "gamepad", false, false, -52),
+        bt("AA:BB:CC:00:11:23", "Beats Studio3", "headphones", false, false, -61),
+        bt("AA:BB:CC:00:11:24", "Keyboard K380", "keyboard", false, false, -75)]))));
+    ui.set_bluetooth_known_devices(ModelRc::from(Rc::new(VecModel::from(vec![
+        bt("AA:BB:CC:00:22:01", "8BitDo Pro 2", "gamepad", true, true, -50),
+        bt("AA:BB:CC:00:22:02", "JBL Go 3", "audio", true, false, 0)]))));
+    let ce = |id: &str, name: &str, tr: &str, conn: bool, builtin: bool, pref: i32, eff: i32| ControllerEntry {
+        id: id.into(), name: name.into(), transport: tr.into(), connected: conn, builtin, preferred_player: pref, effective_player: eff };
+    ui.set_controllers(ModelRc::from(Rc::new(VecModel::from(vec![
+        ce("builtin", "Built-in Controls", "builtin", true, true, 1, 1),
+        ce("usb-045e-028e", "Xbox 360 Controller", "usb", true, false, 0, 2),
+        ce("bt-8bitdo", "8BitDo Pro 2", "bluetooth", false, false, 3, 0)]))));
+    let pa = |p: i32, id: &str, name: &str, av: bool| PlayerAssignmentEntry {
+        player: p, controller_id: id.into(), controller_name: name.into(), available: av };
+    ui.set_player_assignments(ModelRc::from(Rc::new(VecModel::from((1..=8).map(|p| match p {
+        1 => pa(1, "builtin", "Built-in Controls", true),
+        2 => pa(2, "usb-045e-028e", "Xbox 360 Controller", true),
+        3 => pa(3, "bt-8bitdo", "8BitDo Pro 2", false),
+        n => pa(n, "", "", false) }).collect::<Vec<_>>()))));
+
     let sizes = [(640u32, 480u32), (720, 720), (720, 480), (1280, 720), (1920, 1080)];
     let mut scenes: Vec<(&str, Box<dyn Fn(&HomeWindow)>)> = vec![
         ("home", Box::new(|ui| { ui.set_settings_open(false); })),
@@ -589,6 +636,29 @@ fn main() {
             ui.set_settings_selected_index(1); ui.set_settings_view(1); ui.set_connectivity_selected_index(9); ui.set_connectivity_scroll(6);
         })),
         ("wifi_list", Box::new(|ui| { ui.set_settings_view(2); ui.set_wifi_network_index(2); ui.set_wifi_network_scroll_offset(0); })),
+        ("wifi_saved", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(1); ui.set_settings_view(3); ui.set_wifi_saved_index(1); })),
+        ("wifi_detail", Box::new(|ui| {
+            ui.set_settings_selected_index(1); ui.set_settings_view(4); ui.set_wifi_selected_ssid("MyHome-5G".into()); ui.set_wifi_selected_security("WPA2".into());
+            ui.set_wifi_selected_saved(true); ui.set_wifi_selected_current(true); ui.set_wifi_ip_mode("manual".into());
+            ui.set_wifi_ip_address("192.168.1.42".into()); ui.set_wifi_ip_gateway("192.168.1.1".into()); ui.set_wifi_ip_dns("1.1.1.1".into());
+            ui.set_wifi_ip_prefix(24); ui.set_wifi_detail_index(4); ui.set_wifi_detail_scroll_offset(0);
+        })),
+        ("bt_devices", Box::new(|ui| { ui.set_settings_selected_index(1); ui.set_settings_view(7); ui.set_bluetooth_enabled(true); ui.set_bluetooth_device_index(0); ui.set_bluetooth_device_scroll_offset(0); })),
+        ("bt_known", Box::new(|ui| { ui.set_settings_selected_index(1); ui.set_settings_view(8); ui.set_bluetooth_enabled(true); ui.set_bluetooth_known_index(0); ui.set_bluetooth_known_scroll_offset(0); })),
+        ("bt_pairing", Box::new(|ui| { ui.set_settings_selected_index(1); ui.set_settings_view(9); ui.set_bluetooth_enabled(true); })),
+        ("players", Box::new(|ui| { ui.set_settings_selected_index(2); ui.set_settings_view(11); ui.set_player_assignment_index(1); ui.set_player_assignment_scroll_offset(0); })),
+        ("controllers_list", Box::new(|ui| { ui.set_settings_selected_index(2); ui.set_settings_view(12); ui.set_controller_list_index(1); ui.set_controller_list_scroll_offset(0); })),
+        ("controller_detail", Box::new(|ui| { ui.set_settings_selected_index(2); ui.set_settings_view(13); ui.set_controller_list_index(1); ui.set_controller_detail_index(0); })),
+        ("system_info", Box::new(|ui| { ui.set_settings_selected_index(7); ui.set_settings_view(21); ui.set_system_info_index(0); ui.set_system_info_scroll_offset(0); })),
+        ("profile_avatar", Box::new(|ui| { ui.set_settings_selected_index(0); ui.set_settings_view(26); ui.set_profile_index(0); })),
+        ("bios_empty", Box::new(|ui| { ui.set_settings_selected_index(4); ui.set_settings_view(53); })),
+        ("collections", Box::new(|ui| {
+            /* Library → Collections (findui.rs view 71). */
+            ui.set_settings_selected_index(4); ui.set_settings_view(71); ui.set_gen_index(1); ui.set_gen_scroll(0);
+            ui.set_gen_section(s(ui, 537).to_uppercase().into()); ui.set_gen_select(true); ui.set_gen_split(0); ui.set_gen_split2(0);
+            ui.set_gen_rows(gen(&[(&s(ui, 538), "", "", true, -1), ("Favorites of the year", "12 games", "", true, -1),
+                ("Platformers", "5 games", "", true, -1), ("Couch co-op", &s(ui, 401), "", true, -1)]));
+        })),
         ("keyboard", Box::new(|ui| {
             /* System keyboard bottom sheet (settings-view 6) entering a Wi-Fi password. */
             let row = |keys: &[&str]| -> ModelRc<SharedString> {

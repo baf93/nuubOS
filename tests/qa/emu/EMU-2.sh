@@ -1,0 +1,45 @@
+# title: Every bundled core runs a real game (per-game core override in the QA profile)
+# level: rc
+# layer: D
+# needs: qa-profile fixtures
+# timeout: 2400
+# covers: daemon:emud:GAME_SET daemon:emud:GAME_RESET daemon:emud:GAME_SETTINGS
+qa_require_idle
+check "performance overlay on in the QA profile (emud measures fps only then)" qa_emu_overlay_on || qa_done
+cores="$(remote 'ls /usr/lib/libretro/' | sed -n 's/_libretro\.so$//p')"
+conf="$REPO/package/nuubos/nuubos-emulation/src/cores.conf"
+tested="" untested=""
+while IFS='|' read -r sys list <&3; do
+    case "$sys" in ''|'#'*) continue ;; esac
+    # A test game of the system first, else one of the console's own.
+    game="$(qa_fixture_games "$sys" | head -n1 | cut -f1)"
+    [ -n "$game" ] || game="$(remote "nuubos-libraryctl games system:$sys" | sed -n 's/^game=//p' | head -n1 | cut -f1)"
+    for core in $(tr ',' ' ' <<<"$list"); do
+        grep -qx "$core" <<<"$cores" || continue
+        if [ -z "$game" ]; then untested="$untested $core($sys)"; continue; fi
+        if qa_bios_missing "$sys"; then untested="$untested $core($sys:no-BIOS)"; continue; fi
+        case " $tested " in *" $core "*) continue ;; esac
+        qa_require_idle
+        remote "nuubos-emuctl game-set $game $sys core $core" >/dev/null
+        out="$(remote "nuubos-emuctl launch $game new")"
+        fps=0 run=0
+        for i in $(seq 1 25); do
+            st="$(remote 'nuubos-emuctl status')"
+            if [ "$(kv state <<<"$st")" = running ]; then
+                fps="$(kv fps <<<"$st")"; [ "${fps%.*}" -gt 0 ] 2>/dev/null && run=$((run+1))
+                [ "$run" -ge 4 ] && break
+            fi
+            sleep 1
+        done
+        real="$(kv core <<<"$st")"
+        check "$core on $sys (fps $fps, running core ${real:-?})" test "$run" -ge 4 -a "${real%_libretro*}" = "$core"
+        remote 'nuubos-emuctl quit' >/dev/null
+        for _ in $(seq 1 20); do qa_idle && break; sleep 1; done
+        remote "nuubos-emuctl game-reset $game" >/dev/null
+        tested="$tested $core"
+    done
+done 3< "$conf"
+echo "$tested" | tr ' ' '\n' | sed '/^$/d' | sort -u > "$QA_RUN/emu2-cores.txt"
+qa_log "cores tested: $(wc -l < "$QA_RUN/emu2-cores.txt")"
+[ -n "$untested" ] && qa_log "no game on this console for:$untested"
+qa_done

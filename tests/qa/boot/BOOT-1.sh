@@ -1,0 +1,19 @@
+# title: Clean boot: services running, sockets present, no unclean start
+# level: nightly
+# layer: D
+# timeout: 60
+# covers: service:*
+ps_list="$(remote 'ps -o comm=' | sort -u)"
+for p in $QA_PROCS; do
+    check "process $p" grep -qx "$p" <<<"$ps_list"
+done
+socks="$(remote 'ls /run/nuubos/')"
+for s in $QA_SOCKS; do
+    check "socket $s.sock" grep -qx "$s.sock" <<<"$socks"
+done
+# An unclean-start record written during this boot = the previous start
+# did not end cleanly (crash, freeze, power cut).
+unclean="$(remote 'b=$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) )); for f in /state/diagnostics/unclean/*.txt; do [ -e "$f" ] || continue; [ $(stat -c %Y "$f") -ge $b ] && echo "$f"; done')"
+check "no unclean-start record from this boot${unclean:+ ($unclean)}" test -z "$unclean"
+qa_log "uptime $(remote 'cut -d" " -f1 /proc/uptime')s"
+qa_done

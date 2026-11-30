@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# UI on the console (docs/dev/qa.md "UI"): one persistent virtual pad
+# (/tmp/uinput-nav @, fed through a FIFO: a single "controller connected"),
+# screen captures (/tmp/drm-grab), Home's ui-context.
+
+ui_ctx() { remote 'cat /run/nuubos/ui-context 2>/dev/null' </dev/null; }
+ui_pid() { remote 'pidof nuubui-home' </dev/null; }
+
+ui_pad_start() {
+    remote 'rm -f /tmp/qa-nav; mkfifo /tmp/qa-nav; (sleep 100000 > /tmp/qa-nav &) ; (/tmp/uinput-nav @ < /tmp/qa-nav > /tmp/qa-nav.log 2>&1 &)' </dev/null
+    sleep 2   # the pad appears, its toast goes
+}
+# ui_press PATTERN [INTERVAL_MS]: R L U D A B N W S E M + - [ ] Q (uinput-nav)
+ui_press() { remote "echo '$1 ${2:-250}' > /tmp/qa-nav" </dev/null; sleep "$(python3 -c "print(${#1} * ${2:-250} / 1000 + 0.6)")"; }
+ui_pad_stop() {
+    remote 'pkill -f "uinput-nav [@]"; pkill -f "sleep 10000[0]"; rm -f /tmp/qa-nav' </dev/null
+}
+ui_wait_ctx() {  # ui_wait_ctx CONTEXT SECONDS
+    for _ in $(seq 1 "$2"); do [ "$(ui_ctx)" = "$1" ] && return 0; sleep 1; done; return 1
+}
+# ui_shot NAME: what is on the screen -> $QA_RUN/shots/NAME.ppm
+ui_shot() {
+    mkdir -p "$QA_RUN/shots"
+    remote "/tmp/drm-grab /dev/dri/card0 /tmp/qa-shot-$1 >/dev/null 2>&1; cat /tmp/qa-shot-$1-crtc0.ppm; rm -f /tmp/qa-shot-$1-*" </dev/null > "$QA_RUN/shots/$1.ppm"
+    [ -s "$QA_RUN/shots/$1.ppm" ]
+}
+# ui_shot_check NAME [PREVIOUS]: not blank, and different from PREVIOUS.
+ui_shot_check() {
+    python3 - "$QA_RUN/shots/$1.ppm" "${2:+$QA_RUN/shots/$2.ppm}" <<'PY'
+import sys
+def load(p):
+    d = open(p, 'rb').read()
+    parts = d.split(b'\n', 3)
+    w, h = map(int, parts[1].split()); px = parts[3]
+    return w, h, px
+w, h, px = load(sys.argv[1])
+step = max(1, len(px) // 3 // 20000)
+samples = [px[i*3:i*3+3] for i in range(0, len(px)//3, step)]
+distinct = len(set(samples))
+lum = sum(sum(s) for s in samples) / (3 * len(samples))
+ok = distinct > 8 and lum > 3
+msg = '%dx%d, %d distinct colours, mean level %.0f' % (w, h, distinct, lum)
+if len(sys.argv) > 2 and sys.argv[2]:
+    w2, h2, px2 = load(sys.argv[2])
+    if (w2, h2) == (w, h):
+        diff = sum(1 for i in range(0, len(px)//3, step) if px[i*3:i*3+3] != px2[i*3:i*3+3]) / len(samples)
+        msg += ', %.0f%% differs from the previous screen' % (diff * 100)
+        ok = ok and diff > 0.01
+print(msg)
+sys.exit(0 if ok else 1)
+PY
+}
+export -f ui_ctx ui_pid ui_press ui_wait_ctx ui_shot ui_shot_check

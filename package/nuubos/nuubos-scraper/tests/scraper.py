@@ -181,7 +181,12 @@ try:
     check('user language, The in front', 'lang="it"' in ini and 'theInFront="true"' in ini)
     check('no credentials on the command line', 'p"w' not in c and 'abcdef' not in c)
     check('scratch folder removed', not os.listdir(ud + '/library/cache/skyscraper-out'))
-    d = libcmd('DETAILS\t' + ids['Mario'])
+    # libraryd picks up the new cover a moment after the job ends.
+    for _ in range(50):
+        d = libcmd('DETAILS\t' + ids['Mario'])
+        if '/library/covers/snes/Mario.png' in d:
+            break
+        time.sleep(0.1)
     check('libraryd shows metadata + cover', 'meta_genre=Platform' in d and '/library/covers/snes/Mario.png' in d)
 
     check('matched game skipped without force', 'matched' in job('game', ids['Mario']))
