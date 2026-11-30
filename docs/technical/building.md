@@ -6,7 +6,8 @@ does not matter.
 
 ## Requirements
 
-- Linux host with Docker, about 80 GB of free disk space and 16 GB of RAM.
+- Linux host with Docker, about 80 GB of free disk space and 16 GB of RAM, or a
+  Mac with Docker Desktop (see "Building on macOS").
 - Network access for the first build (sources are cached in `dl/`).
 
 ## First build
@@ -41,6 +42,45 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/workspace/.docker-home \
   -e BR2_DL_DIR=/workspace/dl -e BR2_CCACHE_DIR=/workspace/.cache/nuubos/buildroot-ccache \
   -v "$PWD:/workspace" -w /workspace nuubos-dev:0.5 ./scripts/compile.sh
 ```
+
+## Building on macOS
+
+The same container runs natively on Apple Silicon (linux/arm64) and on Intel
+Macs (linux/amd64); Buildroot builds its own cross toolchain, so the image that
+comes out is the same as on Linux.
+
+1. Install Docker Desktop. In Settings > Resources give it at least 16 GB of
+   memory, 8 CPUs if you can, and 120 GB of disk.
+2. Clone the repository and fetch Buildroot:
+
+   ```sh
+   git clone https://github.com/baf93/nuubOS.git
+   cd nuubOS
+   ./scripts/bootstrap-buildroot.sh
+   ```
+
+3. Build and enter the container, or run a command in it:
+
+   ```sh
+   ./scripts/dev-mac.sh                              # shell in the container
+   ./scripts/dev-mac.sh ./scripts/compile.sh         # full build
+   ./scripts/dev-mac.sh ./scripts/compile.sh nuubui-home-rebuild
+   ./scripts/dev-mac.sh --export                     # copy the images to ./images-out
+   ```
+
+Differences from Linux, and why:
+
+- `output/`, `dl/`, `.cache/` and the container's home are Docker volumes
+  (`nuubos-output`, `nuubos-dl`, `nuubos-cache`, `nuubos-home`), not folders of
+  the checkout. macOS file systems are case-insensitive by default, and the kernel
+  and several packages have files whose names differ only in case; volumes live
+  on a case-sensitive file system inside Docker's VM and are also much faster
+  than shared folders. Use `--export` to get the images out. The volumes survive
+  `docker` restarts; `docker volume rm nuubos-output` throws away the build.
+- The build runs as the container user `builder` (uid 1000) instead of your Mac
+  user id.
+- The first build takes several hours; with less than 16 GB of memory for
+  Docker, Mesa, Qt and RetroArch may fail to link.
 
 ## Incremental builds
 

@@ -48,3 +48,4 @@ __pycache__/
 # Docker development state
 .docker-home/
 .cache/
+images-out/
