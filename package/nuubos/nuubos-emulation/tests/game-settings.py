@@ -17,20 +17,23 @@ t = tempfile.mkdtemp()
 run, ud, share, state = t + '/run', t + '/userdata', t + '/share', t + '/state/users'
 emu_share, cores = t + '/emushare', t + '/cores'
 user = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', share, emu_share + '/shaders', cores,
+for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/bios', share, emu_share + '/shaders', cores,
           state + '/' + user + '/secrets', t + '/inc/nuubos'):
     os.makedirs(d, exist_ok=True)
 open(share + '/systems.conf', 'w').write(open(lib + '/systems.conf').read())
 open(run + '/user/active', 'w').write(user + '\n')
 open(ud + '/roms/snes/Mario.sfc', 'w').write('x' * 64)
 open(ud + '/roms/psx/Crash.chd', 'w').write('x' * 64)
+open(ud + '/roms/amiga/Disk.adf', 'w').write('x' * 64)
+open(ud + '/roms/amiga/Whd.lha', 'w').write('x' * 64)
+open(ud + '/roms/geolith/Neo.neo', 'w').write('x' * 64)
 # NES: a PAL-only dump (its headerless CRC32 in nes-pal.conf) and another.
 import zlib
 nes_header = b'NES\x1a\x02\x01\x01' + b'\0' * 9
 open(ud + '/roms/nes/Pal.nes', 'wb').write(nes_header + b'P' * 4096)
 open(ud + '/roms/nes/Ntsc.nes', 'wb').write(nes_header + b'N' * 4096)
-open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64_nuubos\ndreamcast|flycast_nuubos\n')
-for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64_nuubos', 'flycast_nuubos'):
+open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64_nuubos\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\n')
+for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64_nuubos', 'flycast_nuubos', 'puae', 'geolith'):
     open(cores + '/%s_libretro.so' % c, 'w').write('')
 open(emu_share + '/retroarch.cfg', 'w').write(
     'aspect_ratio_index = "22"\nvideo_smooth = "false"\nvideo_shader_enable = "true"\n'
@@ -335,6 +338,55 @@ try:
     open(copts, 'w').write(opts)
     check('nes chosen region kept', nes_region('Pal') == '"NTSC"')
     open(copts, 'w').write(opts.replace('fceumm_region = "NTSC"', 'fceumm_region = "Auto"'))
+
+    # Platform by the BIOS present (QA 2026-11-30): Amiga model/Kickstart
+    # and Geolith AES/MVS for the session only; a user's choice stays.
+    games = dict((l.split('\t')[2], l.split('=')[1].split('\t')[0])
+                 for sysname in ('amiga', 'geolith')
+                 for l in cmd('libraryd.sock', 'GAMES\tsystem:' + sysname).splitlines() if l.startswith('game='))
+    def session_opts(name, keys):
+        ok = cmd('emud.sock', 'LAUNCH\t' + games[name]).startswith('OK')
+        ok = ok and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS'))
+        opts = dict(l.split(' = ', 1) for l in open(copts).read().splitlines() if ' = ' in l)
+        cmd('emud.sock', 'QUIT')
+        ok = ok and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+        return ok and tuple(opts.get(k) for k in keys)
+    bios = ud + '/bios/'
+    amiga = ('puae_model_fd', 'puae_model_hd', 'puae_kickstart')
+    check('amiga no kickstart: AROS', session_opts('Disk', amiga) == ('"A500"', None, '"aros"'))
+    check('amiga options restored', 'puae_kickstart = "auto"\n' in open(copts).read())
+    open(bios + 'kick40068.A1200', 'w').write('k')
+    check('amiga only KS 3.1: floppy on A1200', session_opts('Disk', amiga) == ('"A1200"', None, '"auto"'))
+    check('amiga only KS 3.1: hard disk as is', session_opts('Whd', amiga) == ('"A500"', '"A1200"', '"auto"'))
+    open(bios + 'amiga-os-204.rom', 'w').write('k')
+    check('amiga KS 2.04 (Amiga Forever name) before 3.1', session_opts('Disk', amiga)[0] == '"A500PLUS"')
+    os.remove(bios + 'kick40068.A1200')
+    check('amiga hard disk without KS 3.1: AROS', session_opts('Whd', amiga) == ('"A500"', '"A1200"', '"aros"'))
+    open(bios + 'kick34005.A500', 'w').write('k')
+    check('amiga KS 1.3 present: untouched', session_opts('Disk', amiga) == ('"A500"', '"A1200"', '"auto"'))
+    os.remove(bios + 'kick34005.A500')
+    opts = open(copts).read()
+    open(copts, 'w').write(opts.replace('puae_model = "auto"', 'puae_model = "A600"'))
+    check('amiga chosen model kept', session_opts('Disk', amiga) == ('"A500"', '"A1200"', '"auto"'))
+    open(copts, 'w').write(opts)
+    os.remove(bios + 'amiga-os-204.rom')
+    neo = ('geolith_system_type',)
+    check('geolith no BIOS: AES as is', session_opts('Neo', neo) == ('"aes"',))
+    open(bios + 'neogeo.zip', 'w').write('z')
+    check('geolith only neogeo.zip: MVS', session_opts('Neo', neo) == ('"mvs"',))
+    check('geolith option restored', 'geolith_system_type = "aes"\n' in open(copts).read())
+    opts = open(copts).read()
+    open(copts, 'w').write(opts.replace('geolith_system_type = "aes"', 'geolith_system_type = "uni"'))
+    check('geolith Universe BIOS kept', session_opts('Neo', neo) == ('"uni"',))
+    open(copts, 'w').write(opts.replace('geolith_system_type = "aes"', 'geolith_system_type = "mvs"'))
+    os.remove(bios + 'neogeo.zip')
+    open(bios + 'aes.zip', 'w').write('z')
+    check('geolith MVS chosen, only aes.zip: AES', session_opts('Neo', neo) == ('"aes"',))
+    open(bios + 'neogeo.zip', 'w').write('z')
+    check('geolith both BIOS: the choice stays', session_opts('Neo', neo) == ('"mvs"',))
+    open(copts, 'w').write(opts)
+    for f in ('aes.zip', 'neogeo.zip'):
+        os.remove(bios + f)
 
     # System Settings (GitHub #12): a game's unset key follows its system.
     sysdir = '%s/users/%s/appdata/nuubos-emulation/systems' % (ud, user)

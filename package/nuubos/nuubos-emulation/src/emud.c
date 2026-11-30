@@ -1044,6 +1044,101 @@ static void restore_session_core_options(void)
 	session.opt_restore_count = 0;
 }
 
+static bool bios_present(const char *name)
+{
+	char path[PATH_MAX];
+
+	snprintf(path, sizeof(path), "%s/%s", BIOS_DIR, name);
+	return access(path, R_OK) == 0;
+}
+
+/* A core option's value, the core's default when RetroArch has not written
+ * it yet (then written, so session_core_option can restore it). */
+static void core_option_or_default(const char *path, const char *key, const char *def,
+				   char *out, size_t size)
+{
+	if (!read_core_option(path, key, out, size)) {
+		write_core_option(path, key, def);
+		copy_text(out, size, def);
+	}
+}
+
+/* Amiga (PUAE), QA 2026-11-30: with the model and Kickstart on
+ * Automatic, PUAE picks the model by the content (floppy A500, hard disk /
+ * WHDLoad A1200) and needs that model's Kickstart; a missing one left a dark
+ * screen ("Kickstart ROM not found") although bios.conf calls the Kickstart
+ * optional. For this session: the floppy model whose Kickstart is present
+ * (A500 KS 1.3, A500+ KS 2.04, A1200 KS 3.1, in that order; hard disks need
+ * KS 3.1), else the built-in AROS. A model or Kickstart the user chose stays. */
+static const struct {
+	const char *model;
+	const char *file;
+	const char *alt;
+} amiga_kickstarts[] = {
+	{ "A500", "kick34005.A500", "amiga-os-130.rom" },
+	{ "A500PLUS", "kick37175.A500", "amiga-os-204.rom" },
+	{ "A1200", "kick40068.A1200", "amiga-os-310-a1200.rom" },
+};
+#define AMIGA_KICKSTARTS (int)(sizeof(amiga_kickstarts) / sizeof(amiga_kickstarts[0]))
+
+static bool amiga_kickstart(int i)
+{
+	return bios_present(amiga_kickstarts[i].file) || bios_present(amiga_kickstarts[i].alt);
+}
+
+static void amiga_platform(const char *path)
+{
+	const char *ext = strrchr(session.content, '.');
+	bool hd = ext && (!strcasecmp(ext, ".hdf") || !strcasecmp(ext, ".hdz") || !strcasecmp(ext, ".lha"));
+	const char *key = hd ? "puae_model_hd" : "puae_model_fd";
+	char value[64];
+	int need = -1;
+
+	core_option_or_default(path, "puae_model", "auto", value, sizeof(value));
+	if (strcmp(value, "auto"))
+		return;
+	core_option_or_default(path, "puae_kickstart", "auto", value, sizeof(value));
+	if (strcmp(value, "auto"))
+		return;
+	core_option_or_default(path, key, hd ? "A1200" : "A500", value, sizeof(value));
+	if (!strcmp(value, "A500") || !strcmp(value, "A500OG") || !strcmp(value, "A2000OG"))
+		need = 0;
+	else if (!strcmp(value, "A500PLUS"))
+		need = 1;
+	else if (!strcmp(value, "A1200") || !strcmp(value, "A1200OG"))
+		need = 2;
+	if (need < 0 || amiga_kickstart(need))
+		return;	/* another model the user set, or its Kickstart is there */
+	for (int i = hd ? 2 : 0; i < AMIGA_KICKSTARTS; i++)
+		if (amiga_kickstart(i)) {
+			session_core_option(key, amiga_kickstarts[i].model);
+			log_msg("emud: amiga: no Kickstart for %s, %s for this session", value,
+				amiga_kickstarts[i].model);
+			return;
+		}
+	session_core_option("puae_kickstart", "aros");
+	log_msg("emud: amiga: no Kickstart, AROS for this session");
+}
+
+/* Neo Geo (Geolith), QA 2026-11-30: bios.conf accepts either BIOS, but the
+ * core starts the system its option names (default AES, aes.zip) and fails
+ * without that file. For this session: the system whose BIOS is present
+ * (MVS = neogeo.zip). The Universe BIOS or a system whose BIOS is there
+ * stays. */
+static void neogeo_platform(const char *path)
+{
+	char value[16];
+
+	core_option_or_default(path, "geolith_system_type", "aes", value, sizeof(value));
+	if (!strcmp(value, "aes") && !bios_present("aes.zip") && bios_present("neogeo.zip")) {
+		session_core_option("geolith_system_type", "mvs");
+		log_msg("emud: geolith: no aes.zip, MVS for this session");
+	} else if (!strcmp(value, "mvs") && !bios_present("neogeo.zip") && bios_present("aes.zip")) {
+		session_core_option("geolith_system_type", "aes");
+		log_msg("emud: geolith: no neogeo.zip, AES for this session");
+	}
+}
+
 /* Copies every file of src missing in dst (recursively). Existing files are
  * the user's and are never replaced. */
 static void seed_tree(const char *src, const char *dst)
@@ -4765,6 +4860,10 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			log_msg("emud: PAL-only NES dump, fceumm_region PAL for this session");
 		}
 	}
+	if (!strcmp(session.core, "puae"))
+		amiga_platform(path);
+	if (!strcmp(session.core, "geolith"))
+		neogeo_platform(path);
 
 	snprintf(path, sizeof(path), "%s/config/global.glslp", ra_dir);
 	(void)seed_file(DEFAULT_SHADER_PRESET, path);
