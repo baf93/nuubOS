@@ -14,6 +14,7 @@
 | connectivity | Wi-Fi, Bluetooth, remote, files, Syncthing | 24, 25, 37.19–20, 37.26 |
 | input | controllers, mapping | 26 |
 | emulation | RetroArch, game UX | 18, 37.13, 37.18 |
+| thin-shim-gl-implementacion | estado y decisiones de la implementación de `libgl_nuubos_shim.so` (v2.1) | — |
 | streaming-media | Moonlight, Steam Link, media, Web, screen casting | 37.14–15, 37.25, 37.27 |
 | open-items | known defects | 37.8 |
 | perf-power | performance/battery roadmap (GPU, Mesa/Panfrost, clocks), status per step | — |
