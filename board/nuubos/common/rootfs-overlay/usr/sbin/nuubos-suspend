@@ -128,8 +128,13 @@ resume_wifi()
 
 	if [ "$WPA_STATE" != "COMPLETED" ]; then
 		# One explicit request to the already-running supplicant. No daemon
-		# restart, driver reload/rebind, or retry loop.
-		wpa_cli -i wlan0 reconnect >/dev/null 2>&1 || true
+		# restart, driver reload/rebind, or retry loop. REASSOCIATE, not
+		# RECONNECT: RECONNECT only acts after an explicit DISCONNECT, and at
+		# resume the supplicant is SCANNING, so it was a no-op and reconnecting
+		# was left to the supplicant's own scan schedule (an RG SP made no
+		# attempt for 100 s, 2026-12-02). REASSOCIATE requests a connection
+		# and a scan at once.
+		wpa_cli -i wlan0 reassociate >/dev/null 2>&1 || true
 		suspend_log "Wi-Fi resume requested from existing wpa_supplicant"
 	fi
 
