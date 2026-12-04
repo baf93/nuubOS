@@ -70,6 +70,14 @@ if [ -n "$pid" ]; then
 fi
 check "PortMaster interface opens" bash -c "remote 'nuubos-portsctl open' | grep -q '^OK'"
 check "PortMaster session running" w state running 20
+# What is on the screen, not only the session (1.1, PR #56: labwc puts port
+# windows in fullscreen; a fixed-size SDL window forced to the screen size
+# can lose its surface and stay black, rc.xml 2026-10-27).
+if [[ " $QA_HAVE " == *" drm-grab "* ]]; then
+    sleep 8
+    ui_shot pm-ui && check "PortMaster interface drawn (not black)" ui_shot_check pm-ui
+    qa_log "PortMaster window: $(remote 'cat /run/nuubos/labwc.log 2>/dev/null | grep -i -E "fullscreen|nuubos-port" | tail -2' | tr '\n' ' ')"
+fi
 remote 'nuubos-portsctl quit' >/dev/null; check "PortMaster closed" w state idle 20
 sleep 2
 remote "$cleanup" >/dev/null
