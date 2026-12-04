@@ -183,6 +183,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | EMU-4 | R | every test game (downloads + self-built ROMs) runs; self-built ones: the picture changes; catalog identical after |
 | EMU-5 | R | NDS layout/corner, hotkeys, RetroArch menus, overlay text, RetroArch reset, games card lost |
 | EMU-6 | R | multi-disc: two discs listed, DISC changes disc through the tray, game still running, bad index refused |
+| EMU-7 | R | PSP GPU readback modes (1.1, PR #55): the PSP test game runs with `ppsspp_skip_gpu_readbacks` disabled, enabled and texture; the option keeps its value |
 | (planned) | S | 1 h soak per heavy core (PSP, N64, NDS, DC): no crash, temperature and fps logged |
 
 ### UI on the device (U)
