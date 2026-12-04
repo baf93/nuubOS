@@ -14,6 +14,7 @@
 | connectivity | Wi-Fi, Bluetooth, remote, files, Syncthing | 24, 25, 37.19–20, 37.26 |
 | input | controllers, mapping | 26 |
 | emulation | RetroArch, game UX | 18, 37.13, 37.18 |
+| gl-shim | desktop GL -> GLES shim for ports (MonoGame), bash-env.sh | — |
 | streaming-media | Moonlight, Steam Link, media, Web, screen casting | 37.14–15, 37.25, 37.27 |
 | open-items | known defects | 37.8 |
 | qa | test suite: levels nightly/rc/stable, safety rules, catalogue | — |

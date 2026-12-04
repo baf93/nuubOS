@@ -1,0 +1,83 @@
+# Desktop GL -> GLES thin shim (`libgl_nuubos_shim.so`)
+
+Origin: PR #57 by buffgwen (2026-11-25..27, spec "thin shim GL nuubOS v2.1",
+Spanish, kept in that PR), integrated into 1.1 "Beacon" on 2026-12-04 with our
+packaging (aarch64 in the image, armhf in the downloadable 32-bit runtime).
+Package `package/nuubos/gl-nuubos-shim`, source `src/nuubos_gl_shim.c`
+(GPL-3.0-or-later, ~7.7k lines, builds without warnings at `-Wall -Wextra`).
+
+## What it does
+PortMaster ports written for desktop OpenGL (MonoGame/FNA through MojoShader,
+GL 1.x/2.1 fixed function, GLSL 1.10/1.20) on a GPU that only has Mesa GLES 3.1
+(Panfrost, Mali-G31). Preloaded into port game sessions, it intercepts GL/EGL
+entry points and `dlopen`/`dlsym`. The GL work is active only in `mono*`
+processes or with `MONOGAME_PATCH` (native GLES ports stay untouched); the
+`RTLD_DEEPBIND` load protects Mesa's libLLVM from mono-sgen's static LLVM. It:
+- A: identity strings, advertised versions/extensions (with every advertised
+  ARB/EXT alias resolvable by `shim_lookup_gl`).
+- B: double -> float at the API boundary and in uniforms.
+- C: default framebuffer / draw-buffer emulation.
+- D: `glMapBuffer` -> `glMapBufferRange`.
+- E: 1D textures, BGRA swizzle (CPU by default, `NUUBOS_SHIM_BGRA_MODE=ext`
+  opt-in), `glGetTexImage` by FBO readback (RGBA8 level 0, 2D: the invisible
+  Stardew Valley farmer), CPU DXT decode as fallback only (Panfrost has S3TC).
+- F/G.2/H: legacy primitives (quads -> indexed triangles), immediate mode,
+  matrix stacks, fixed-function state through a `ShimFF` UBO
+  (`sizeof == 3808`, `_Static_assert`), GLSL 1.20 -> ES 300/310 rewrite,
+  push/pop attrib, alpha test, texenv, display lists (nesting <= 64).
+- G.3 (opt-in, `NUUBOS_SHIM_GEOM_EMU=1` / `NUUBOS_SHIM_TESS_EMU=1`): a closed
+  subset of geometry/tessellation emulation. Decision: not extended (no real
+  port needs it); unsupported cases are traced and not drawn.
+- gl4es redirect: PortMaster's bundled gl4es `libGL.so.1` is `dlopen`ed as
+  Mesa `libGLESv2.so.2` (gl4es on desktop GL drew a black window on nuubOS),
+  whatever `NUUBOS_SHIM_DESKTOP_GL` says (0 = no desktop identity, 1 = force,
+  unset = automatic). It also replaces the old Mono `mono-gl-fix` preload.
+- `/usr/lib/libGL.so.1` -> the shim: a `DT_NEEDED libGL.so.1` without its own
+  gl4es gets the desktop entry points. No GLX. Nothing else in the image uses
+  libGL.
+Debug: `NUUBOS_SHIM_DEBUG=1` (stderr, bounded traces; never left on).
+
+## Integration (nuubos-ports)
+- portsd sets `BASH_ENV=/usr/lib/nuubos/ports/bash-env.sh` for game sessions
+  (not `PortMaster.sh`). It adds the preload once (bare SONAME: each ABI's
+  ld.so finds its own copy), makes `EGL_PLATFORM` and `SDL_RENDER_DRIVER`
+  readonly without a value (PortMaster launchers export
+  `EGL_PLATFORM=surfaceless` / `SDL_RENDER_DRIVER=opengles2` after
+  `mod_nuubOS.txt`; a readonly name makes those late exports fail and the
+  child never sees them) and pins `SDL3SHIM_SDL2_VIDEODRIVER=wayland` for the
+  SDL3 -> SDL2 shim.
+- Lesson of the 2026-11-26 regression (Stardew Valley not starting, a
+  black screen in another port, a slow 3DS emulator port): `bash-env.sh` had
+  also made `SDL_VIDEODRIVER` readonly (it clashed with `mod_nuubOS.txt`,
+  "readonly variable") and set Wayland scaling hints and
+  `force_s3tc_enable`. Keep `bash-env.sh` to the three items above; never
+  make a variable readonly that `mod_nuubOS.txt` or a launcher must set.
+- The shim calls `setenv("force_s3tc_enable", "true", 0)` (never overwrite:
+  spec decision, confirmed by buffgwen's tests).
+- A port script with `set -e` that exports `EGL_PLATFORM` or
+  `SDL_RENDER_DRIVER` stops at that line: none seen so far; check this
+  first when a port exits right after start.
+
+## Known limitations (accepted)
+- Stardew Valley: visual glitches on the loading screen and in the first bus
+  scene (partial sky, a flat grey area, a striped layer). Not caused by the
+  shim: A/B without gl4es, without the `glGetTexImage` hook, with mipmaps off,
+  BGRA ext, clamp-to-edge and highp all identical.
+- No geometry/tessellation beyond the G.3 subset; no `glBindFragDataLocation`,
+  `glTexGen`, point parameters or double vertex attributes.
+
+## Bugs fixed during the PR work (for whoever touches the code)
+`glCompressedTexImage2D` with `data == NULL` (storage only) crashed in the DXT
+decoder; quads: index capacity counted in indices vs bytes, a dangling scratch
+pointer after `realloc`, in-place widening over unread input indices;
+`glTexParameter{i,f}v` treated every pname as a vector (only
+`GL_TEXTURE_BORDER_COLOR` is); the BGRA swizzle reset the unpack state before
+reading it; `GL_GENERATE_MIPMAP` never ran (`ff_has_mipmap_id(0)`);
+`ensure_scratch_key` raced between threads (now `pthread_once`).
+
+## Status in Beacon (2026-12-04)
+- aarch64 build in the image (`BR2_PACKAGE_GL_NUUBOS_SHIM`, selected by
+  nuubos-ports); armhf build: in the downloadable 32-bit runtime
+  (ports.md "32-bit runtime").
+- buffgwen validated it with Mesa 26.2.7 (PR #54); Beacon still has Mesa
+  25.0.6: re-check the MonoGame ports on it before 1.1.

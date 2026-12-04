@@ -42,6 +42,8 @@ define NUUBOS_PORTS_INSTALL_TARGET_CMDS
 	ln -sfn mount $(TARGET_DIR)/usr/lib/nuubos/ports/bin/umount
 	$(INSTALL) -D -m 0644 $(@D)/portmaster/mod_nuubOS.txt \
 		$(TARGET_DIR)/usr/share/nuubos/ports/mod_nuubOS.txt
+	$(INSTALL) -D -m 0644 $(@D)/portmaster/bash-env.sh \
+		$(TARGET_DIR)/usr/lib/nuubos/ports/bash-env.sh
 	$(INSTALL) -D -m 0755 $(@D)/S49nuubos-portsd $(TARGET_DIR)/etc/init.d/S49nuubos-portsd
 	$(INSTALL) -D -m 0755 $(@D)/57-ports \
 		$(TARGET_DIR)/usr/lib/nuubos/lifecycle-hooks/pre-power.d/57-ports

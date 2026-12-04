@@ -1,0 +1,9 @@
+config BR2_PACKAGE_GL_NUUBOS_SHIM
+	bool "nuubOS Desktop GL -> GLES thin shim"
+	depends on !BR2_STATIC_LIBS
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	help
+	  libgl_nuubos_shim.so translates Desktop OpenGL calls to OpenGL ES 3.x
+	  for PortMaster games (MonoGame and other desktop GL ports). Preloaded
+	  by bash-env.sh in port game sessions only. The armhf build is part of
+	  the downloadable 32-bit runtime. docs/dev/gl-shim.md.

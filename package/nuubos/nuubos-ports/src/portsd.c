@@ -140,6 +140,9 @@ static const char *in_ports(const char *sub)
 #define SB_BIN "/usr/lib/nuubos/ports/bin"
 #define BWRAP "/usr/bin/bwrap"
 #define BASH "/bin/bash"
+/* Read by every non-interactive bash of a port session: launchers export
+ * graphics hints after mod_nuubOS.txt, so pin them here instead. */
+#define BASH_ENV_FILE "/usr/lib/nuubos/ports/bash-env.sh"
 
 #define CGROUP_ROOT "/sys/fs/cgroup"
 #define CGROUP_DIR CGROUP_ROOT "/nuubos-ports"
@@ -1084,6 +1087,12 @@ static void sandbox_exec(const char *script)
 	setenv("SDL_JOYSTICK_HIDAPI", "0", 1);
 	setenv("LANG", "C.UTF-8", 1);
 	setenv("TERM", "linux", 1);
+	/* PortMaster launchers export EGL_PLATFORM=surfaceless and
+	 * SDL_RENDER_DRIVER=opengles2 after mod_nuubOS.txt is sourced. Make
+	 * those two names readonly-without-value in bash so the late exports
+	 * cannot reach the game; children inherit the SDL3 shim's hint. */
+	if (strcmp(port, "PortMaster.sh"))
+		setenv("BASH_ENV", BASH_ENV_FILE, 1);
 	execv(BWRAP, argv);
 }
 
