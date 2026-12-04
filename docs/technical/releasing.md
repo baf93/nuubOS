@@ -147,7 +147,8 @@ nuubOS uses [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`.
   services, RetroArch, emulators and libretro cores) is brought to its latest
   upstream release, one block at a time with the QA suite after each, and the
   nuubOS patches are re-checked (dropped when upstream has them, ported
-  otherwise). The inventory of pinned versions against upstream comes first.
+  otherwise). The inventory of pinned versions against upstream comes first:
+  `tools/versions/check.sh` (table in `output/versions/versions.md`).
 - `VERSION` holds the release in preparation: `1.0.0-rc.1` while RC 1 of 1.0.0 is
   being prepared, `1.0.0` for the stable release. Bump it in the commit that cuts
   the release (`1.0.0-rc.1` → `1.0.0-rc.2` → `1.0.0` → `1.0.1-rc.1` or `1.1.0-rc.1`).
