@@ -9,12 +9,13 @@ nuubOS boots straight into a controller-first home screen, plays games through
 RetroArch, streams from your PC, plays music and video, and keeps itself up to date
 with signed, rollback-safe updates.
 
-> **Status: release candidate (1.0.0-rc.6), the candidate for 1.0.0 "Atlas".** Bug fixes only until 1.0.0; nightly
-> images are for testers. Keep a backup of your saves. See [Known issues](https://github.com/baf93/nuubOS/wiki/Known-Issues).
+> **nuubOS 1.0 "Atlas" is here: the first stable release.** Known bugs and what comes
+> next: the [Roadmap](ROADMAP.md) and [Known issues](https://github.com/baf93/nuubOS/wiki/Known-Issues).
 
 **[Download](https://sourceforge.net/projects/nuubos/files/)** ·
 **[User guide (wiki)](https://github.com/baf93/nuubOS/wiki)** ·
 **[Discord](https://discord.gg/VHfUANfVvX)** ·
+**[Roadmap](ROADMAP.md)** ·
 **[Technical documentation](docs/technical/README.md)** ·
 **[Licensing](LICENSING.md)**
 

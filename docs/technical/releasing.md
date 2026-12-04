@@ -136,6 +136,11 @@ nuubOS uses [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`.
   ("nuubOS 1.1.0 Beacon") and the development branch of that version (`beacon`,
   no date: the date is only in the nightly builds' version). `main` carries the
   current version and its bug fixes; features for the next one go to its branch.
+- Branches (maintainer decision, 2026-12-04): from 1.0.0 on, `main` is the stable
+  release: only what ships (the current version and its `PATCH` fixes). Every new
+  version is developed in its own codename branch, opened from `main`, and merged
+  into `main` when it is released; the next codename branch opens then. `main` is
+  protected on GitHub (ruleset "main": no force push, no deletion).
 - `VERSION` holds the release in preparation: `1.0.0-rc.1` while RC 1 of 1.0.0 is
   being prepared, `1.0.0` for the stable release. Bump it in the commit that cuts
   the release (`1.0.0-rc.1` → `1.0.0-rc.2` → `1.0.0` → `1.0.1-rc.1` or `1.1.0-rc.1`).

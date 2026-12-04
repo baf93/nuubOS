@@ -1,0 +1,84 @@
+# nuubOS roadmap
+
+Where nuubOS is going: the known bugs of the current release and the features planned
+for the next ones. There are no dates: a version is released when it is ready.
+
+How it works:
+
+- `main` is the stable release. Bug fixes for it come as `1.0.x` updates.
+- Every new version is developed in its own branch, named after its codename
+  (1.1 "Beacon" = `beacon`), and merged into `main` when it is released.
+- Codenames go in alphabetical order: Atlas (1.0), Beacon (1.1), Compass, Driftwood,
+  Ember…
+- Requests and reports: [GitHub issues](https://github.com/baf93/nuubOS/issues) or the
+  [Discord](https://discord.gg/VHfUANfVvX) forums (#bug-reports, #feature-requests).
+  For a bug, attach a diagnostic report: Settings → System → Troubleshooting →
+  Diagnostics.
+
+## 1.0 "Atlas" (current stable)
+
+The first stable release. What it can do: [README](README.md#highlights).
+
+### Known bugs (fixes planned in 1.0.x)
+
+| Area | Bug | Status |
+|---|---|---|
+| RG28XX | No picture on some units ([#50](https://github.com/baf93/nuubOS/issues/50)) | Investigating: waiting for more reports |
+| Ports | GPU timeouts and graphics faults in some 3D scenes of native ports ([#44](https://github.com/baf93/nuubOS/issues/44)) | Investigating; a newer Mesa is planned for 1.1 |
+| Nintendo DS | Graphics glitches in some games ([#34](https://github.com/baf93/nuubOS/issues/34)) | Investigating |
+| PSP | With automatic frameskip and a frameskip value, some games run too fast | Investigating |
+| PlayStation | Some games are not smooth on the RG40XX-V ([#41](https://github.com/baf93/nuubOS/issues/41)) | Waiting for details |
+| Arcade | Some CPS games show a wrong name | Confirmed |
+| Scraper | Some PlayStation games get no cover or information | Waiting for a log |
+| Sleep | RG35XX SP: after a whole night of sleep, once no sound and a frozen game | Waiting for a diagnostic report |
+| Wi-Fi | RG34XX SP: Wi-Fi does not connect on some units | Waiting for a diagnostic report |
+| Web Administration | The Audio page can fail in the first seconds after the console starts | Investigating |
+| PortMaster | The file patcher's animated background shakes ([#40](https://github.com/baf93/nuubOS/issues/40)) | Cosmetic, low priority |
+
+More, with workarounds: [Known Issues](https://github.com/baf93/nuubOS/wiki/Known-Issues)
+on the wiki.
+
+## 1.1 "Beacon" (in development, branch `beacon`)
+
+### Planned
+
+- **32-bit ports**: an armhf runtime for PortMaster's 32-bit ports, and MonoGame games
+  ([#53](https://github.com/baf93/nuubOS/issues/53), PR
+  [#57](https://github.com/baf93/nuubOS/pull/57)); PortMaster detects nuubOS by itself.
+- **Graphics**: Mesa 26 for the H700 GPU, for more stable 3D in ports and emulators
+  (PR [#54](https://github.com/baf93/nuubOS/pull/54)); ports drawn straight to the
+  screen (PR [#56](https://github.com/baf93/nuubOS/pull/56)); a PSP option for games
+  that read back the picture (PR [#55](https://github.com/baf93/nuubOS/pull/55)).
+- **Library**: a list view next to the cards
+  ([#48](https://github.com/baf93/nuubOS/issues/48)); start a game fresh, without
+  resuming from the last save state ([#49](https://github.com/baf93/nuubOS/issues/49)).
+- **Quick Menu**: Wi-Fi and Bluetooth on/off.
+- **Nintendo DS**: the two screens swap by themselves when a game needs it.
+- **Save states**: confirmation before lowering the number of slots, so states in the
+  dropped slots are not hidden by surprise (PR
+  [#59](https://github.com/baf93/nuubOS/pull/59)).
+- **Emulator performance and battery life**, system by system (Nintendo DS,
+  Dreamcast, Saturn, PSP, N64, PlayStation).
+
+### Being considered
+
+- Standalone emulators next to RetroArch, such as PSP and PS2
+  ([#46](https://github.com/baf93/nuubOS/issues/46)).
+- Launching external apps from Applications, such as save sync tools
+  ([#36](https://github.com/baf93/nuubOS/issues/36)).
+- Themes with your own images and music, beyond the colour Moods.
+- A text editor in the file manager, for configuration files and scripts.
+- Access to a native app's own menu when the Home button belongs to nuubOS.
+- Full game titles instead of file names for MAME, arcade and Atomiswave games.
+- Saves and states in a folder per emulator.
+- LCD-grid overlays for handheld systems.
+- New defaults for the CRT look and scaling.
+
+## Later
+
+Ideas collected for after 1.1, not yet planned for a version:
+
+- Other handhelds than the Anbernic H700 family, once the H700 version is complete.
+- AirPlay audio and screen.
+- Rumble on controllers that do not support it in the kernel yet, and rumble sent to
+  the PC while streaming.
