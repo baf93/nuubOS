@@ -74,6 +74,8 @@ BR2_PACKAGE_UTIL_LINUX_BINARIES=y
 BR2_PACKAGE_HOST_GENIMAGE=y
 BR2_PACKAGE_HOST_MTOOLS=y
 BR2_PACKAGE_HOST_DOSFSTOOLS=y
+# mksquashfs for tools/armhf-runtime (the downloadable 32-bit runtime); host only.
+BR2_PACKAGE_HOST_SQUASHFS=y
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_NUUBOS_PATH)/board/nuubos/common/post-image.sh support/scripts/genimage.sh"
 BR2_ROOTFS_POST_SCRIPT_ARGS="-c $(BR2_EXTERNAL_NUUBOS_PATH)/board/nuubos/platform/h700/genimage.cfg"
 BR2_LINUX_KERNEL_INSTALL_TARGET=y

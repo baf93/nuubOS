@@ -1,0 +1,150 @@
+# Files of the 32-bit runtime (tools/armhf-runtime/build.sh): the closure
+# buffgwen chose and tested in PR #57 (SDL2 ports, Mesa/Panfrost EGL+GLES,
+# libstdc++). f = file, l = symlink -> target. Paths inside the squashfs,
+# which portsd mounts on /usr/lib/arm-linux-gnueabihf (usr/share/glvnd too).
+f usr/lib/arm-linux-gnueabihf/ld-linux-armhf.so.3
+l usr/lib/arm-linux-gnueabihf/libEGL.so.1 -> libEGL.so.1.1.0
+f usr/lib/arm-linux-gnueabihf/libEGL.so.1.1.0
+l usr/lib/arm-linux-gnueabihf/libEGL_mesa.so.0 -> libEGL_mesa.so.0.0.0
+f usr/lib/arm-linux-gnueabihf/libEGL_mesa.so.0.0.0
+l usr/lib/arm-linux-gnueabihf/libFLAC.so.12 -> libFLAC.so.12.1.0
+f usr/lib/arm-linux-gnueabihf/libFLAC.so.12.1.0
+l usr/lib/arm-linux-gnueabihf/libGLESv2.so.2 -> libGLESv2.so.2.1.0
+f usr/lib/arm-linux-gnueabihf/libGLESv2.so.2.1.0
+l usr/lib/arm-linux-gnueabihf/libGLdispatch.so.0 -> libGLdispatch.so.0.0.0
+f usr/lib/arm-linux-gnueabihf/libGLdispatch.so.0.0.0
+f usr/lib/arm-linux-gnueabihf/libLLVM.so.20.1
+l usr/lib/arm-linux-gnueabihf/libSDL2-2.0.so.0 -> libSDL2-2.0.so.0.3000.0
+f usr/lib/arm-linux-gnueabihf/libSDL2-2.0.so.0.3000.0
+l usr/lib/arm-linux-gnueabihf/libX11-xcb.so.1 -> libX11-xcb.so.1.0.0
+f usr/lib/arm-linux-gnueabihf/libX11-xcb.so.1.0.0
+l usr/lib/arm-linux-gnueabihf/libX11.so.6 -> libX11.so.6.4.0
+f usr/lib/arm-linux-gnueabihf/libX11.so.6.4.0
+l usr/lib/arm-linux-gnueabihf/libXau.so.6 -> libXau.so.6.0.0
+f usr/lib/arm-linux-gnueabihf/libXau.so.6.0.0
+l usr/lib/arm-linux-gnueabihf/libXcursor.so.1 -> libXcursor.so.1.0.2
+f usr/lib/arm-linux-gnueabihf/libXcursor.so.1.0.2
+l usr/lib/arm-linux-gnueabihf/libXdmcp.so.6 -> libXdmcp.so.6.0.0
+f usr/lib/arm-linux-gnueabihf/libXdmcp.so.6.0.0
+l usr/lib/arm-linux-gnueabihf/libXext.so.6 -> libXext.so.6.4.0
+f usr/lib/arm-linux-gnueabihf/libXext.so.6.4.0
+l usr/lib/arm-linux-gnueabihf/libXfixes.so.3 -> libXfixes.so.3.1.0
+f usr/lib/arm-linux-gnueabihf/libXfixes.so.3.1.0
+l usr/lib/arm-linux-gnueabihf/libXi.so.6 -> libXi.so.6.1.0
+f usr/lib/arm-linux-gnueabihf/libXi.so.6.1.0
+l usr/lib/arm-linux-gnueabihf/libXrandr.so.2 -> libXrandr.so.2.2.0
+f usr/lib/arm-linux-gnueabihf/libXrandr.so.2.2.0
+l usr/lib/arm-linux-gnueabihf/libXrender.so.1 -> libXrender.so.1.3.0
+f usr/lib/arm-linux-gnueabihf/libXrender.so.1.3.0
+l usr/lib/arm-linux-gnueabihf/libXss.so.1 -> libXss.so.1.0.0
+f usr/lib/arm-linux-gnueabihf/libXss.so.1.0.0
+l usr/lib/arm-linux-gnueabihf/libapparmor.so.1 -> libapparmor.so.1.17.2
+f usr/lib/arm-linux-gnueabihf/libapparmor.so.1.17.2
+l usr/lib/arm-linux-gnueabihf/libasound.so.2 -> libasound.so.2.0.0
+f usr/lib/arm-linux-gnueabihf/libasound.so.2.0.0
+l usr/lib/arm-linux-gnueabihf/libasyncns.so.0 -> libasyncns.so.0.3.1
+f usr/lib/arm-linux-gnueabihf/libasyncns.so.0.3.1
+l usr/lib/arm-linux-gnueabihf/libbsd.so.0 -> libbsd.so.0.12.1
+f usr/lib/arm-linux-gnueabihf/libbsd.so.0.12.1
+f usr/lib/arm-linux-gnueabihf/libc.so.6
+l usr/lib/arm-linux-gnueabihf/libcap.so.2 -> libcap.so.2.66
+f usr/lib/arm-linux-gnueabihf/libcap.so.2.66
+l usr/lib/arm-linux-gnueabihf/libdbus-1.so.3 -> libdbus-1.so.3.32.4
+f usr/lib/arm-linux-gnueabihf/libdbus-1.so.3.32.4
+l usr/lib/arm-linux-gnueabihf/libdecor-0.so.0 -> libdecor-0.so.0.200.2
+f usr/lib/arm-linux-gnueabihf/libdecor-0.so.0.200.2
+f usr/lib/arm-linux-gnueabihf/libdl.so.2
+l usr/lib/arm-linux-gnueabihf/libdrm.so.2 -> libdrm.so.2.125.0
+f usr/lib/arm-linux-gnueabihf/libdrm.so.2.125.0
+l usr/lib/arm-linux-gnueabihf/libdrm_amdgpu.so.1 -> libdrm_amdgpu.so.1.125.0
+f usr/lib/arm-linux-gnueabihf/libdrm_amdgpu.so.1.125.0
+l usr/lib/arm-linux-gnueabihf/libedit.so.2 -> libedit.so.2.0.72
+f usr/lib/arm-linux-gnueabihf/libedit.so.2.0.72
+f usr/lib/arm-linux-gnueabihf/libelf-0.190.so
+l usr/lib/arm-linux-gnueabihf/libelf.so.1 -> libelf-0.190.so
+l usr/lib/arm-linux-gnueabihf/libexpat.so.1 -> libexpat.so.1.9.1
+f usr/lib/arm-linux-gnueabihf/libexpat.so.1.9.1
+l usr/lib/arm-linux-gnueabihf/libffi.so.8 -> libffi.so.8.1.4
+f usr/lib/arm-linux-gnueabihf/libffi.so.8.1.4
+f usr/lib/arm-linux-gnueabihf/libgallium-25.2.8-0ubuntu0.24.04.5.so
+l usr/lib/arm-linux-gnueabihf/libgbm.so.1 -> libgbm.so.1.0.0
+f usr/lib/arm-linux-gnueabihf/libgbm.so.1.0.0
+f usr/lib/arm-linux-gnueabihf/libgcc_s.so.1
+l usr/lib/arm-linux-gnueabihf/libgcrypt.so.20 -> libgcrypt.so.20.4.3
+f usr/lib/arm-linux-gnueabihf/libgcrypt.so.20.4.3
+l usr/lib/arm-linux-gnueabihf/libgpg-error.so.0 -> libgpg-error.so.0.34.0
+f usr/lib/arm-linux-gnueabihf/libgpg-error.so.0.34.0
+l usr/lib/arm-linux-gnueabihf/libicudata.so.74 -> libicudata.so.74.2
+f usr/lib/arm-linux-gnueabihf/libicudata.so.74.2
+l usr/lib/arm-linux-gnueabihf/libicuuc.so.74 -> libicuuc.so.74.2
+f usr/lib/arm-linux-gnueabihf/libicuuc.so.74.2
+l usr/lib/arm-linux-gnueabihf/liblz4.so.1 -> liblz4.so.1.9.4
+f usr/lib/arm-linux-gnueabihf/liblz4.so.1.9.4
+l usr/lib/arm-linux-gnueabihf/liblzma.so.5 -> liblzma.so.5.4.5
+f usr/lib/arm-linux-gnueabihf/liblzma.so.5.4.5
+f usr/lib/arm-linux-gnueabihf/libm.so.6
+l usr/lib/arm-linux-gnueabihf/libmd.so.0 -> libmd.so.0.1.0
+f usr/lib/arm-linux-gnueabihf/libmd.so.0.1.0
+l usr/lib/arm-linux-gnueabihf/libmp3lame.so.0 -> libmp3lame.so.0.0.0
+f usr/lib/arm-linux-gnueabihf/libmp3lame.so.0.0.0
+l usr/lib/arm-linux-gnueabihf/libmpg123.so.0 -> libmpg123.so.0.48.2
+f usr/lib/arm-linux-gnueabihf/libmpg123.so.0.48.2
+l usr/lib/arm-linux-gnueabihf/libogg.so.0 -> libogg.so.0.8.5
+f usr/lib/arm-linux-gnueabihf/libogg.so.0.8.5
+l usr/lib/arm-linux-gnueabihf/libopus.so.0 -> libopus.so.0.9.0
+f usr/lib/arm-linux-gnueabihf/libopus.so.0.9.0
+f usr/lib/arm-linux-gnueabihf/libpthread.so.0
+l usr/lib/arm-linux-gnueabihf/libpulse.so.0 -> libpulse.so.0.24.2
+f usr/lib/arm-linux-gnueabihf/libpulse.so.0.24.2
+l usr/lib/arm-linux-gnueabihf/libsamplerate.so.0 -> libsamplerate.so.0.2.2
+f usr/lib/arm-linux-gnueabihf/libsamplerate.so.0.2.2
+l usr/lib/arm-linux-gnueabihf/libsensors.so.5 -> libsensors.so.5.0.0
+f usr/lib/arm-linux-gnueabihf/libsensors.so.5.0.0
+l usr/lib/arm-linux-gnueabihf/libsndfile.so.1 -> libsndfile.so.1.0.37
+f usr/lib/arm-linux-gnueabihf/libsndfile.so.1.0.37
+l usr/lib/arm-linux-gnueabihf/libstdc++.so.6 -> libstdc++.so.6.0.33
+f usr/lib/arm-linux-gnueabihf/libstdc++.so.6.0.33
+l usr/lib/arm-linux-gnueabihf/libsystemd.so.0 -> libsystemd.so.0.38.0
+f usr/lib/arm-linux-gnueabihf/libsystemd.so.0.38.0
+l usr/lib/arm-linux-gnueabihf/libtinfo.so.6 -> libtinfo.so.6.4
+f usr/lib/arm-linux-gnueabihf/libtinfo.so.6.4
+l usr/lib/arm-linux-gnueabihf/libvorbis.so.0 -> libvorbis.so.0.4.9
+f usr/lib/arm-linux-gnueabihf/libvorbis.so.0.4.9
+l usr/lib/arm-linux-gnueabihf/libvorbisenc.so.2 -> libvorbisenc.so.2.0.12
+f usr/lib/arm-linux-gnueabihf/libvorbisenc.so.2.0.12
+l usr/lib/arm-linux-gnueabihf/libwayland-client.so.0 -> libwayland-client.so.0.22.0
+f usr/lib/arm-linux-gnueabihf/libwayland-client.so.0.22.0
+l usr/lib/arm-linux-gnueabihf/libwayland-cursor.so.0 -> libwayland-cursor.so.0.22.0
+f usr/lib/arm-linux-gnueabihf/libwayland-cursor.so.0.22.0
+l usr/lib/arm-linux-gnueabihf/libwayland-egl.so.1 -> libwayland-egl.so.1.22.0
+f usr/lib/arm-linux-gnueabihf/libwayland-egl.so.1.22.0
+l usr/lib/arm-linux-gnueabihf/libxcb-dri3.so.0 -> libxcb-dri3.so.0.1.0
+f usr/lib/arm-linux-gnueabihf/libxcb-dri3.so.0.1.0
+l usr/lib/arm-linux-gnueabihf/libxcb-present.so.0 -> libxcb-present.so.0.0.0
+f usr/lib/arm-linux-gnueabihf/libxcb-present.so.0.0.0
+l usr/lib/arm-linux-gnueabihf/libxcb-randr.so.0 -> libxcb-randr.so.0.1.0
+f usr/lib/arm-linux-gnueabihf/libxcb-randr.so.0.1.0
+l usr/lib/arm-linux-gnueabihf/libxcb-shm.so.0 -> libxcb-shm.so.0.0.0
+f usr/lib/arm-linux-gnueabihf/libxcb-shm.so.0.0.0
+l usr/lib/arm-linux-gnueabihf/libxcb-sync.so.1 -> libxcb-sync.so.1.0.0
+f usr/lib/arm-linux-gnueabihf/libxcb-sync.so.1.0.0
+l usr/lib/arm-linux-gnueabihf/libxcb-xfixes.so.0 -> libxcb-xfixes.so.0.0.0
+f usr/lib/arm-linux-gnueabihf/libxcb-xfixes.so.0.0.0
+l usr/lib/arm-linux-gnueabihf/libxcb.so.1 -> libxcb.so.1.1.0
+f usr/lib/arm-linux-gnueabihf/libxcb.so.1.1.0
+l usr/lib/arm-linux-gnueabihf/libxkbcommon.so.0 -> libxkbcommon.so.0.0.0
+f usr/lib/arm-linux-gnueabihf/libxkbcommon.so.0.0.0
+l usr/lib/arm-linux-gnueabihf/libxml2.so.2 -> libxml2.so.2.9.14
+f usr/lib/arm-linux-gnueabihf/libxml2.so.2.9.14
+l usr/lib/arm-linux-gnueabihf/libxshmfence.so.1 -> libxshmfence.so.1.0.0
+f usr/lib/arm-linux-gnueabihf/libxshmfence.so.1.0.0
+l usr/lib/arm-linux-gnueabihf/libz.so.1 -> libz.so.1.3
+f usr/lib/arm-linux-gnueabihf/libz.so.1.3
+l usr/lib/arm-linux-gnueabihf/libzstd.so.1 -> libzstd.so.1.5.5
+f usr/lib/arm-linux-gnueabihf/libzstd.so.1.5.5
+l usr/lib/arm-linux-gnueabihf/dri/kms_swrast_dri.so -> libdril_dri.so
+f usr/lib/arm-linux-gnueabihf/dri/libdril_dri.so
+l usr/lib/arm-linux-gnueabihf/dri/panfrost_dri.so -> libdril_dri.so
+l usr/lib/arm-linux-gnueabihf/dri/swrast_dri.so -> libdril_dri.so
+f usr/lib/arm-linux-gnueabihf/pulseaudio/libpulsecommon-16.1.so
+f usr/share/glvnd/egl_vendor.d/50_mesa.json
