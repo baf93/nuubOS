@@ -5,6 +5,9 @@
 #
 #   tools/ota/publish.sh OUTDIR
 #
+# NUUBOS_RELEASE_TITLE: the GitHub release title (default "nuubOS <version>";
+# with the codename for a MAJOR.MINOR release: 'nuubOS 1.0.0 "Atlas"').
+#
 # Needs the GitHub CLI (gh), logged in with write access to the repository.
 # 1. release <tag> (versioned, kept) with every file in OUTDIR/<tag>/ (the
 #    payload, plus the image, legal-info, notices and SHA256SUMS when
@@ -45,7 +48,7 @@ else
     else set -- --notes "nuubOS $VERSION, $CHANNEL channel."; fi
     # shellcheck disable=SC2086
     gh release create "$TAG" $ASSETS --repo "$REPO" --target "$COMMIT" $PRE \
-        --title "nuubOS $VERSION" "$@" || exit 1
+        --title "${NUUBOS_RELEASE_TITLE:-nuubOS $VERSION}" "$@" || exit 1
 fi
 if ! gh release view "channel-$CHANNEL" --repo "$REPO" >/dev/null 2>&1; then
     gh release create "channel-$CHANNEL" --repo "$REPO" --target "$COMMIT" --prerelease --latest=false \
