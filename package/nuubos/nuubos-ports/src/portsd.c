@@ -1070,6 +1070,12 @@ static void sandbox_exec(const char *script)
 	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
 	setenv("PIPEWIRE_RUNTIME_DIR", RUN_ROOT "/pipewire", 1);
 	setenv("SDL_VIDEODRIVER", "wayland", 1);
+	/* SDL2 2.32.10 has no SDL_APP_ID hint: its Wayland backend uses this
+	 * variable as xdg_toplevel.app_id. labwc matches it to put port
+	 * windows in fullscreen, where wlroots can scan them out directly.
+	 * The PortMaster interface itself is not a game. */
+	if (strcmp(port, "PortMaster.sh"))
+		setenv("SDL_VIDEO_WAYLAND_WMCLASS", "nuubos-port", 1);
 	/* No window frames (labwc draws none, rc.xml): SDL would draw its own
 	 * with libdecor, a desktop title bar over the port. */
 	setenv("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", "0", 1);
