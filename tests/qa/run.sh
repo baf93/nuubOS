@@ -116,6 +116,17 @@ trap teardown EXIT
 trap 'echo; echo "interrupted"; exit 130' INT TERM
 
 # --- Pre-flight -----------------------------------------------------------
+# The console-side test tools live in /tmp: a test that restarts the console
+# (WEB-3, needs reboot-ok) wipes them, so they are pushed again after every
+# test when missing (2026-12-04: EMU-4/5 and the UI tests all failed after
+# WEB-3 with "/tmp/qa-sock: not found").
+push_tools() {
+    local tool
+    for tool in qa-sock uinput-nav drm-grab evdev-press; do
+        [ -x "$REPO/.cache/nuubos/$tool" ] || continue
+        remote "[ -x /tmp/$tool ] || { cat > /tmp/$tool && chmod 755 /tmp/$tool; }" < "$REPO/.cache/nuubos/$tool"
+    done
+}
 QA_HAVE="${QA_PROFILE_HAVE:-}"
 if [ "$NEED_DEVICE" = 1 ]; then
     if ! remote true; then echo "cannot reach $QA_TARGET" >&2; exit 2; fi
@@ -140,12 +151,10 @@ EOF
         min=30; [ "$(echo "$INFO" | kv charging)" = Charging ] && min=10
         if [ "$bat" -lt "$min" ]; then echo "battery $bat % (< $min %): not starting" >&2; exit 2; fi
     fi
-    # Test client for raw service commands, in /tmp for this run only.
     # Console-side test tools (tests/qa/device/build.sh), in /tmp for this run only.
+    push_tools
     for tool in qa-sock uinput-nav drm-grab evdev-press; do
-        if [ -x "$REPO/.cache/nuubos/$tool" ]; then
-            remote "cat > /tmp/$tool && chmod 755 /tmp/$tool" < "$REPO/.cache/nuubos/$tool" && QA_HAVE="$QA_HAVE $tool"
-        fi
+        [ -x "$REPO/.cache/nuubos/$tool" ] && QA_HAVE="$QA_HAVE $tool"
     done
     export QA_DMESG_START="$(echo "$INFO" | kv dmesg_lines)"
 fi
@@ -177,6 +186,7 @@ for t in "${SELECTED[@]}"; do
     rc=$?
     wait
     run_restores "$QA_RUN/restore.$id"
+    [ "$NEED_DEVICE" = 1 ] && remote true 2>/dev/null && push_tools
     d=$(( $(date +%s) - s ))
     case $rc in
         0) RESULT[$id]=PASS; PASS=$((PASS+1)) ;;

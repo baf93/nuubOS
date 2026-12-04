@@ -16,12 +16,18 @@ while IFS='|' read -r sys list <&3; do
     [ -n "$game" ] || game="$(remote "nuubos-libraryctl games system:$sys" | sed -n 's/^game=//p' | head -n1 | cut -f1)"
     for core in $(tr ',' ' ' <<<"$list"); do
         grep -qx "$core" <<<"$cores" || continue
-        if [ -z "$game" ]; then untested="$untested $core($sys)"; continue; fi
+        # Mupen64Plus-Next does not boot recent libdragon homebrew (the N64
+        # test game; wiki Known Issues): one of the console's games for it.
+        g="$game"
+        if [ "$core" = mupen64plus_next_nuubos ]; then
+            g="$(remote "nuubos-libraryctl games system:$sys" | sed -n 's/^game=//p' | head -n1 | cut -f1)"
+        fi
+        if [ -z "$g" ]; then untested="$untested $core($sys)"; continue; fi
         if qa_bios_missing "$sys"; then untested="$untested $core($sys:no-BIOS)"; continue; fi
         case " $tested " in *" $core "*) continue ;; esac
         qa_require_idle
-        remote "nuubos-emuctl game-set $game $sys core $core" >/dev/null
-        out="$(remote "nuubos-emuctl launch $game new")"
+        remote "nuubos-emuctl game-set $g $sys core $core" >/dev/null
+        out="$(remote "nuubos-emuctl launch $g new")"
         fps=0 run=0
         for i in $(seq 1 25); do
             st="$(remote 'nuubos-emuctl status')"
@@ -35,7 +41,7 @@ while IFS='|' read -r sys list <&3; do
         check "$core on $sys (fps $fps, running core ${real:-?})" test "$run" -ge 4 -a "${real%_libretro*}" = "$core"
         remote 'nuubos-emuctl quit' >/dev/null
         for _ in $(seq 1 20); do qa_idle && break; sleep 1; done
-        remote "nuubos-emuctl game-reset $game" >/dev/null
+        remote "nuubos-emuctl game-reset $g" >/dev/null
         tested="$tested $core"
     done
 done 3< "$conf"
