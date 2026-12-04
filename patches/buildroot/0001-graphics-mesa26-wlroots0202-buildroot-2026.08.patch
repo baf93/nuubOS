@@ -58,6 +58,41 @@ index af066287e2..0000000000
 --- 
 -2.55.0
 -
+diff --git a/package/mesa3d/Config.in b/package/mesa3d/Config.in
+index e184039150..6456124ca0 100644
+--- a/package/mesa3d/Config.in
++++ b/package/mesa3d/Config.in
+@@ -21,11 +21,10 @@ if BR2_PACKAGE_MESA3D
+ config BR2_PACKAGE_MESA3D_NEEDS_ELFUTILS
+ 	bool
+ 
++# The precompiled CL kernels are built by host-mesa3d (mesa_clc,
++# panfrost_compile): the target needs neither LLVM nor OpenCL for them.
+ config BR2_PACKAGE_MESA3D_NEEDS_PRECOMP_COMPILER
+ 	bool
+-	select BR2_PACKAGE_MESA3D_OPENCL
+-	select BR2_PACKAGE_SPIRV_LLVM_TRANSLATOR
+-	select BR2_PACKAGE_SPIRV_TOOLS
+ 
+ config BR2_PACKAGE_MESA3D_LLVM
+ 	bool "llvm support"
+@@ -207,16 +206,12 @@ config BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_NOUVEAU
+ config BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_PANFROST
+ 	bool "Gallium panfrost driver"
+ 	depends on BR2_TOOLCHAIN_HAS_SYNC_4 || !BR2_PACKAGE_XORG7 # libxshmfence
+-	depends on BR2_PACKAGE_MESA3D_LLVM
+ 	select BR2_PACKAGE_MESA3D_GALLIUM_DRIVER
+ 	select BR2_PACKAGE_MESA3D_NEEDS_PRECOMP_COMPILER
+ 	select BR2_PACKAGE_MESA3D_RUSTICL_SUPPORTED_DRIVER
+ 	help
+ 	  Mesa driver for ARM Mali Midgard and Bifrost GPUs.
+ 
+-comment "panfrost driver needs llvm"
+-	depends on !BR2_PACKAGE_MESA3D_LLVM
+-
+ config BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_R300
+ 	bool "Gallium Radeon R300 driver"
+ 	depends on BR2_i386 || BR2_x86_64
 diff --git a/package/mesa3d/mesa3d.hash b/package/mesa3d/mesa3d.hash
 index dc7776488a..fe931e787e 100644
 --- a/package/mesa3d/mesa3d.hash
@@ -73,7 +108,7 @@ index dc7776488a..fe931e787e 100644
  sha256  0d1a0472ecc81830e75c20d59b0ea02841e3db21255e0ebad97ab682c54d6615  docs/license.rst
  sha256  323c587d0ccf10e376f8bf9a7f31fb4ca6078105194b42e0b1e0ee2bc9bde71f  licenses/MIT
 diff --git a/package/mesa3d/mesa3d.mk b/package/mesa3d/mesa3d.mk
-index 87c7f427e4..c501441542 100644
+index 87c7f427e4..db0f422f8c 100644
 --- a/package/mesa3d/mesa3d.mk
 +++ b/package/mesa3d/mesa3d.mk
 @@ -5,7 +5,7 @@
@@ -117,6 +152,19 @@ index 87c7f427e4..c501441542 100644
  	-Dgallium-drivers=$(subst $(space),$(comma),$(MESA3D_GALLIUM_DRIVERS-y)) \
  	-Dgallium-extra-hud=true
  endif
+@@ -180,7 +177,11 @@ endif
+ 
+ ifeq ($(BR2_PACKAGE_MESA3D_NEEDS_PRECOMP_COMPILER),y)
+ MESA3D_CONF_OPTS += -Dmesa-clc=system -Dprecomp-compiler=system
+-MESA3D_DEPENDENCIES += host-mesa3d spirv-llvm-translator spirv-tools
++MESA3D_DEPENDENCIES += host-mesa3d
++ifeq ($(BR2_PACKAGE_MESA3D_LLVM),)
++# Without LLVM nothing on the target compiles CL: no SPIRV-Tools either.
++MESA3D_CONF_OPTS += -Dspirv-tools=disabled
++endif
+ endif
+ 
+ ifeq ($(BR2_PACKAGE_MESA3D_VULKAN_DRIVER),)
 diff --git a/package/wlroots/wlroots.hash b/package/wlroots/wlroots.hash
 index cd1b83e6e4..1d151b4f8a 100644
 --- a/package/wlroots/wlroots.hash
