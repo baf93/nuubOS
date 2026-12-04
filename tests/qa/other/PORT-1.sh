@@ -38,6 +38,10 @@ d=/roms/ports/qa-port
   mkdir -p "$d/rt"
   mount "$d/rt.squashfs" "$d/rt" && grep -q 'qa squashfs ok' "$d/rt/hello.txt" && echo "squashfs=ok" || echo "squashfs=failed"
   umount "$d/rt"
+  # bash-env.sh (docs/dev/gl-shim.md): the GL shim preloaded once, and the
+  # late launcher exports of EGL_PLATFORM refused (readonly, no value).
+  case ":$LD_PRELOAD:" in *libgl_nuubos_shim.so*) echo "preload=shim" ;; *) echo "preload=none" ;; esac
+  ( export EGL_PLATFORM=surfaceless ) 2>/dev/null && echo "egl_platform=writable" || echo "egl_platform=pinned"
 } > "$d/result" 2>&1
 sleep 120
 PORT
@@ -55,6 +59,8 @@ check "sandbox hides /state (credentials)" grep -q '^state=hidden' <<<"$res"
 check "mount helper: bind inside the ports folder" grep -q '^bind=ok' <<<"$res"
 check "mount helper: umount" grep -q '^umount=ok' <<<"$res"
 check "mount helper: squashfs image (read-only runtime)" grep -q '^squashfs=ok' <<<"$res"
+check "GL shim preloaded in the game session (bash-env.sh)" grep -q '^preload=shim' <<<"$res"
+check "EGL_PLATFORM pinned against late launcher exports" grep -q '^egl_platform=pinned' <<<"$res"
 remote 'nuubos-portsctl pause' >/dev/null;  check "pause (cgroup frozen)" w paused 1 5
 remote 'nuubos-portsctl resume' >/dev/null; check "resume" w paused 0 5
 remote 'nuubos-portsctl quit' >/dev/null;   check "quit, back to idle" w state idle 15
