@@ -32,8 +32,10 @@
          fullscreen client leaves a single scene entry that wlroots can
          scan out directly; SetFullscreen is idempotent (a port may already
          have asked for fullscreen). The Quick Menu is a layer surface, so
-         it only forces composition while it is visible. -->
-    <windowRule identifier="nuubos-port">
+         it only forces composition while it is visible. Resizable windows
+         only, like Maximize below: a fixed-size SDL window forced to the
+         screen size loses its surface (software renderers stay black). -->
+    <windowRule identifier="nuubos-port" type="normal">
       <action name="SetFullscreen" />
     </windowRule>
     <windowRule title="*" type="normal">

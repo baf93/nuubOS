@@ -14,10 +14,9 @@
 
 export SDL_VIDEODRIVER="wayland"
 
-# SDL2 2.32.10 maps this to xdg_toplevel.app_id (there is no SDL_APP_ID
-# hint in 2.32). labwc matches it and makes the port window fullscreen so
-# wlroots can scan it out directly; the Quick Menu is a layer surface on top.
-export SDL_VIDEO_WAYLAND_WMCLASS="nuubos-port"
+# The port windows' app id (SDL_VIDEO_WAYLAND_WMCLASS=nuubos-port, labwc's
+# fullscreen rule) comes from portsd, for port sessions only: not here, as
+# PortMaster's own interface sources this file too (pm_launch.txt).
 
 # westonwrap.sh (the weston_pkg runtime of Godot 4 and other ports) sources this file
 # too. nuubOS has its own Wayland compositor on Panfrost, as ROCKNIX on Panfrost: take
