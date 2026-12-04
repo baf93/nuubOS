@@ -50,7 +50,6 @@ with signed, rollback-safe updates.
   time when the first card is small.
 - **HDMI output** at up to 1080p, with automatic switching between the TV and the
   built-in screen.
-- **TV box mode**: runs without its battery and screen, powered from USB on your TV.
 - **Updates**: an A/B system with signed updates. If an update does not boot, the
   console rolls back automatically. Pick the Nightly, RC or Stable channel.
 - **29 languages.** nuubOS sends no telemetry: see [privacy](docs/privacy.md).
