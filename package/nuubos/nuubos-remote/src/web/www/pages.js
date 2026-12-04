@@ -1617,7 +1617,7 @@ page('system', 'settings', () => C(8, 'System'), async (path) => {
     /* Clamshells only. */
     s['lifecycle.lid'] && s['lifecycle.lid'] !== 'none' ? row({ key: 'lidwake', title: C(1494, 'Open Lid to Wake'), toggle: s.lid_wake !== '0',
       detail: s.lid_wake !== '0' ? C(1495, 'Opening the lid wakes the console. Sleep with the lid closed uses more battery.') : C(1496, 'Closing the lid uses HyperSleep: only the power button wakes it.'),
-      set: (v) => act('system.lidwake', { v: v ? '1' : '0' }, { topics: ['system'] }) }) : null))];
+      set: (v) => act('system.lidwake', { v: v ? '1' : '0' }, { topics: ['system'] }) }) : null)];
   return { title: C(8, 'System'), nodes, topics: ['system'] };
 });
 

@@ -48,7 +48,7 @@ The test consoles are also used to play (the RG40XX-V is Eli's console). The run
 - Done and run on the RG40XX-V: IMG-1, IMG-2 (only packages enabled in `output/h700/.config`), KER-1, L10N-1, HOST-1, BOOT-1..3, KER-2 (device: `mmc1: new high speed SDIO card` in dmesg; on RC5 it fails with "UHS-I speed SDR50", the RC5 regression), NET-1, NET-2, SSH-1, WEB-1, WEB-2, OTA-1, BT-1 (sysfs + daemons: `bluetoothctl` prints nothing without a tty), SMB-1, STO-1, EMU-1 (written, first run in the QA profile on RC6).
 - RC5 baseline on the RG40XX-V (2026-11-30): every nightly device test passes (web too), KER-2 fails as expected.
 - HOST-1 first run: 24/26; `scraper.py` failed "libraryd shows metadata + cover" (a race in the test: libraryd adds the cover ~0.1 s after the job; fixed with a wait, it fails before 9e440ad too), `cast.py` needs `NUUBOS_CAST_SESSION` (a host build of nuubos-cast-session: build it in the container; SKIP until then).
-- Next: UI-1 (needs uinput-nav/drm-grab on the console: in the image or pushed by the runner to /tmp), HOST-2/3 (cargo test, ui-shot goldens), WEB-H, OTA-3 with the release key, PWR-1 (only on a dev console: a HyperSleep wake needs the power key), DIAG-1 (no CLI to create the report yet: find what the UI calls).
+- Next: UI-1 (needs uinput-nav/drm-grab on the console: in the image or pushed by the runner to /tmp), HOST-2/3 (cargo test, ui-shot goldens), OTA-3 with the release key, PWR-1 (only on a dev console: a HyperSleep wake needs the power key), DIAG-1 (no CLI to create the report yet: find what the UI calls).
 
 ## Coverage (user 2026-11-30: as fast as possible, close to 100 %, the suite evolves with every change)
 - Measured, not estimated: `tests/qa/coverage/inventory.py` extracts the product surface from the code: web topics (admind `topic()`), web ops (`"x.y" =>` in api.rs), C daemon socket commands (`strcmp(line,"CMD"` in `package/nuubos/*/src/*d.c`), init scripts of enabled packages, libretro cores (expect/cores.txt), systems (systems.conf). 731 items on 2026-11-30.
@@ -136,7 +136,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | HOST-2 | N | `cargo test` for the Rust workspaces; `node --check` / lint of the web panel JS |
 | HOST-3 | R | `tools/ui-shot` at 640x480, 720x720, 720x480, 1280x720, 1080p in en: pixel diff against approved goldens (a change needs approval) |
 | HOST-4 | S | ui-shot in every language: no text overflow/clipping (detector on the label boxes) |
-| WEB-H | R | web panel against a fake admind (headless browser): sign-in, every page renders without JS errors |
+| WEB-H | N | web panel against an empty fake admind (`tests/qa/lib/fake_web.py`, headless Chromium: `QA_CHROME`, PATH or Playwright's headless shell): every page route loads with no uncaught JS error and the rail lists every `page()`; added 2026-12-04 after RC6 shipped a `pages.js` SyntaxError the API tests could not see |
 
 ### Boot and base system (D)
 | ID | Level | Check |
