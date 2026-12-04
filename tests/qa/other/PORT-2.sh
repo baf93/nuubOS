@@ -1,7 +1,7 @@
 # title: 32-bit ports: a 32-bit-only port is refused without the runtime (ERR armhf), the runtime downloads (SourceForge, SHA-256), the port then runs with SDL2/EGL/GLES from it, the runtime is unmounted after and removed
 # level: rc
 # layer: D
-# timeout: 900
+# timeout: 1800
 # covers: daemon:portsd:RT_INSTALL daemon:portsd:RT_REMOVE
 # docs/dev/ports-armhf.md (1.1 "Beacon", PR #57). The test program is
 # tests/qa/device/qa-armhf.c (tests/qa/device/build.sh).
@@ -46,7 +46,7 @@ PORT
 out="$(remote "nuubos-portsctl launch 'QA Port 32.sh'")"
 check "without the runtime: refused with ERR armhf ($out)" grep -q '^ERR armhf' <<<"$out"
 check "runtime download starts" bash -c "remote 'nuubos-portsctl armhf install' | grep -q '^OK'"
-check "runtime downloaded and verified (real download)" w armhf installed 600
+check "runtime downloaded and verified (real download)" w armhf installed 1500
 st="$(remote 'nuubos-portsctl status')"
 check "no download error ($(kv armhf_error <<<"$st"))" test -z "$(kv armhf_error <<<"$st")"
 check "the downloaded file has the size the image announces" bash -c \

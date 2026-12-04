@@ -91,7 +91,9 @@ cmd_lock() {
     grep '^bin|' "$LOCK.tmp" | cut -d'|' -f4,5 | sort -u | while IFS='|' read -r src sver; do
         apt-get source -qq --print-uris "$src=$sver" | awk -F"'" '/^\x27/ {print $2" "$0}' |
         while read -r url rest; do
-            file="${url##*/}"; sha="$(sed -n 's/.*SHA256:\([0-9a-f]*\).*/\1/p' <<<"$rest")"
+            # apt prints names URL-encoded (%2b, %7e): the real name, as
+            # SourceForge refuses "%" in file names.
+            file="${url##*/}"; file="$(printf '%b' "${file//%/\\x}")"; sha="$(sed -n 's/.*SHA256:\([0-9a-f]*\).*/\1/p' <<<"$rest")"
             [ -n "$sha" ] || { curl -fsSL -o "$w/$file" "$url"; sha="$(sha256sum "$w/$file" | cut -d' ' -f1)"; }
             echo "src|$src|$sver|$file|$url|$sha"
         done
@@ -152,6 +154,7 @@ cmd_build() {
         [ "$kind" = src ] || continue
         # No Debian epoch ("1:2.66") in the folder name: SourceForge
         # refuses ":" in paths.
+        file="$(printf '%b' "${file//%/\\x}")"  # locks written before the decode
         mkdir -p "$OUT/sources/$src-${sver#*:}"
         fetch "$url" "$sha" "$OUT/sources/$src-${sver#*:}/$file"
     done < "$LOCK"
