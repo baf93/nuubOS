@@ -29,6 +29,7 @@ static void usage(void)
 		"  launch-game ID                 the port of a library game\n"
 		"  pause | resume | quit\n"
 		"  portmaster check|install|cancel|remove|rollback\n"
+		"  armhf install|remove|cancel      the 32-bit runtime for armhf ports\n"
 		"  auto-update 0|1\n"
 		"  pre-power sleep|restart|poweroff\n");
 }
@@ -70,6 +71,11 @@ int main(int argc, char **argv)
 			upper[i] = (char)(argv[2][i] - 'a' + 'A');
 		upper[i] = '\0';
 		snprintf(command, sizeof(command), "PM_%s\n", upper);
+	} else if (!strcmp(verb, "armhf") && argc == 3 &&
+		   (!strcmp(argv[2], "install") || !strcmp(argv[2], "remove") || !strcmp(argv[2], "cancel"))) {
+		/* The downloadable 32-bit runtime (docs/dev/ports-armhf.md). */
+		snprintf(command, sizeof(command), "RT_%s\n",
+			 argv[2][0] == 'i' ? "INSTALL" : argv[2][0] == 'r' ? "REMOVE" : "CANCEL");
 	} else if (!strcmp(verb, "auto-update") && argc == 3) {
 		snprintf(command, sizeof(command), "PM_AUTO_UPDATE\t%s\n", argv[2]);
 	} else if (!strcmp(verb, "pre-power") && argc == 3) {

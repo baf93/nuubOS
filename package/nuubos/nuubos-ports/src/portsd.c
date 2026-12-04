@@ -14,6 +14,14 @@
  * (inputd connection); PAUSE/RESUME freeze and thaw it, QUIT ends it,
  * Restart/Power Off end it first (PRE_POWER); Sleep keeps it.
  *
+ * 32-bit ports (1.1, docs/dev/ports-armhf.md): RT_INSTALL downloads the
+ * 32-bit runtime (one squashfs in <ports>/.nuubos, SHA-256 pinned in the
+ * image), RT_REMOVE deletes it, RT_CANCEL stops the download; STATUS
+ * armhf=, armhf_job=, armhf_progress=, armhf_error=. A port session gets it
+ * mounted read-only on /usr/lib/arm-linux-gnueabihf; LAUNCH/LAUNCH_GAME of
+ * a port with only 32-bit ARM programs answers "ERR armhf" while it is
+ * missing (Home then offers the download).
+ *
  * Every session runs in a sandbox (bubblewrap) that cannot touch the rest of
  * the device, at native speed (kernel namespaces, no emulation): its own
  * user namespace (root inside, no capability at all), its own PID namespace
@@ -45,6 +53,7 @@
  */
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -182,6 +191,8 @@ enum job_kind {
 	JOB_REMOVE,   /* nuubos-portmaster-get remove */
 	JOB_ROLLBACK, /* nuubos-portmaster-get rollback */
 	JOB_MOVE,     /* nuubos-ports-move: Ports on SD2 switched */
+	JOB_RT_INSTALL, /* nuubos-portmaster-get runtime-install (32-bit runtime) */
+	JOB_RT_REMOVE,  /* nuubos-portmaster-get runtime-remove */
 	JOB_SESSION,  /* bwrap: PortMaster or a port */
 };
 
@@ -238,6 +249,18 @@ static char pm_version[32];   /* installed release, "" when absent */
 static char pm_latest[32];    /* the stable channel's release, once checked */
 static int pm_progress = -1;  /* download percent while installing */
 static char pm_error[16];     /* last install failure */
+/* The downloadable 32-bit runtime (docs/dev/ports-armhf.md): one squashfs in
+ * <ports>/.nuubos, mounted at RT_MOUNT for a port session only (never kept
+ * open: an SD2 card with the ports must stay ejectable). */
+#ifndef ARMHF_RUNTIME_FILE
+#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-1.squashfs"
+#endif
+#define RT_MOUNT "/run/nuubos/ports-armhf"
+#define RT_LIB "/usr/lib/arm-linux-gnueabihf"
+#define RT_GLVND "/usr/share/glvnd"
+static int rt_progress = -1;
+static char rt_error[16];
+static bool rt_mounted;
 static char pm_previous[32];  /* release kept for a rollback, "" when none */
 static bool pm_auto_update = true;
 
@@ -607,6 +630,19 @@ static int pm_job(void)
 	return -1;
 }
 
+static int rt_job(void)
+{
+	for (int i = 0; i < MAX_JOBS; i++)
+		if (jobs[i].kind == JOB_RT_INSTALL || jobs[i].kind == JOB_RT_REMOVE)
+			return i;
+	return -1;
+}
+
+static bool rt_present(void)
+{
+	return ports_root[0] && access(in_ports("/.nuubos/" ARMHF_RUNTIME_FILE), R_OK) == 0;
+}
+
 static const char *pm_job_name(void)
 {
 	int i = pm_job();
@@ -669,6 +705,14 @@ static char *build_status(size_t *len_out)
 	APPEND("portmaster_error=%s\n", pm_error);
 	APPEND("portmaster_previous=%s\n", pm_previous);
 	APPEND("portmaster_auto_update=%d\n", pm_auto_update ? 1 : 0);
+	{
+		int r = rt_job();
+
+		APPEND("armhf=%s\narmhf_job=%s\narmhf_progress=%d\narmhf_error=%s\n",
+		       rt_present() ? "installed" : "absent",
+		       r < 0 ? "idle" : jobs[r].kind == JOB_RT_INSTALL ? "installing" : "removing",
+		       rt_progress, rt_error);
+	}
 	/* Ports on SD2 (GitHub #21): offered with a card slot; "ready" = the
 	 * folder is there (its card in). */
 	APPEND("ports_location=%s\nports_ready=%d\nports_sd2_slot=%d\nports_conflicts=%d\n",
@@ -1011,6 +1055,11 @@ static void sandbox_exec(const char *script)
 	}
 	/* The system, read-only. */
 	ARG3("--ro-bind", "/usr", "/usr");
+	/* The 32-bit runtime over its empty mount points (ports only). */
+	if (rt_mounted) {
+		ARG3("--ro-bind", RT_MOUNT RT_LIB, RT_LIB);
+		ARG3("--ro-bind-try", RT_MOUNT RT_GLVND, RT_GLVND);
+	}
 	ARG3("--ro-bind", "/bin", "/bin");
 	ARG3("--ro-bind", "/sbin", "/sbin");
 	ARG3("--ro-bind", "/lib", "/lib");
@@ -1241,6 +1290,85 @@ static int free_job(void)
 	return -1;
 }
 
+static void rt_mount(void);
+static void rt_umount(void);
+
+/* A port that ships only 32-bit ARM programs needs the 32-bit runtime. Its
+ * folder comes from the script's GAMEDIR ("/$directory/ports/<name>", the
+ * PortMaster convention); every ELF there (3 levels, 4000 entries at most)
+ * is looked at: ARM 32-bit executables and no AArch64 one = armhf only. A
+ * script without GAMEDIR is not judged (it fails on its own if it is). */
+static void scan_elves(const char *dir, int depth, int *budget, bool *arm32, bool *arm64)
+{
+	DIR *d;
+	struct dirent *e;
+
+	if (depth > 3 || (d = opendir(dir)) == NULL)
+		return;
+	while ((e = readdir(d)) && (*budget)-- > 0 && !*arm64) {
+		char path[PATH_MAX];
+		struct stat st;
+
+		if (e->d_name[0] == '.')
+			continue;
+		if (snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) >= (int)sizeof(path) ||
+		    lstat(path, &st) != 0)
+			continue;
+		if (S_ISDIR(st.st_mode)) {
+			scan_elves(path, depth + 1, budget, arm32, arm64);
+		} else if (S_ISREG(st.st_mode) && st.st_size >= 64) {
+			unsigned char h[20];
+			int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+			ssize_t n = fd >= 0 ? read(fd, h, sizeof(h)) : -1;
+
+			if (fd >= 0)
+				close(fd);
+			/* ELF, little endian, an executable or a PIE (type 2 or 3
+			 * with an exec bit: libraries do not decide). */
+			if (n != (ssize_t)sizeof(h) || memcmp(h, "\177ELF", 4) != 0 || h[5] != 1)
+				continue;
+			if (!(h[16] == 2 || (h[16] == 3 && (st.st_mode & 0111))))
+				continue;
+			if (h[4] == 1 && h[18] == 40)
+				*arm32 = true;
+			else if (h[4] == 2 && h[18] == 183)
+				*arm64 = true;
+		}
+	}
+	closedir(d);
+}
+
+static bool port_needs_armhf(const char *script)
+{
+	char line[512], name[256], dir[PATH_MAX];
+	bool arm32 = false, arm64 = false;
+	int budget = 4000;
+	FILE *f = fopen(script, "re");
+
+	name[0] = '\0';
+	while (f && !name[0] && fgets(line, sizeof(line), f)) {
+		char *p = strstr(line, "GAMEDIR=");
+		char *q = p ? strstr(p, "/ports/") : NULL;
+		size_t len;
+
+		if (!q)
+			continue;
+		q += 7;
+		len = strcspn(q, "\"' \t\r\n/");
+		if (len > 0 && len < sizeof(name) && q[0] != '.') {
+			memcpy(name, q, len);
+			name[len] = '\0';
+		}
+	}
+	if (f)
+		fclose(f);
+	if (!name[0] || strchr(name, '$'))
+		return false;
+	snprintf(dir, sizeof(dir), "%s/%s", ports_root, name);
+	scan_elves(dir, 0, &budget, &arm32, &arm64);
+	return arm32 && !arm64;
+}
+
 static const char *launch_session(const char *port)
 {
 	char script[PATH_MAX];
@@ -1273,6 +1401,9 @@ static const char *launch_session(const char *port)
 		if (stat(host, &st) != 0 || !S_ISREG(st.st_mode))
 			return "port";
 		snprintf(script, sizeof(script), SB_PORTS "/%s", port);
+		/* Home offers the 32-bit runtime download on this answer. */
+		if (!rt_present() && port_needs_armhf(host))
+			return "armhf";
 	} else {
 		snprintf(script, sizeof(script), SB_PORTS "/PortMaster/PortMaster.sh");
 	}
@@ -1291,11 +1422,14 @@ static const char *launch_session(const char *port)
 	battery_refresh();
 	write_os_release();
 	retroarch_fullscreen();
+	if (port)
+		rt_mount();
 	panel_native(true);
 	pid = fork();
 	if (pid < 0) {
 		reset_session();
 		panel_native(false);
+		rt_umount();
 		return "spawn";
 	}
 	if (pid == 0) {
@@ -1489,6 +1623,53 @@ static int loop_attach(int image, char *dev, size_t size)
 	}
 	close(control);
 	return -1;
+}
+
+/* The 32-bit runtime on RT_MOUNT in the system's namespace, for the next
+ * sandbox (bwrap binds it). Read-only, nosuid, nodev; the loop device goes
+ * away with the mount (autoclear). A failure only leaves 32-bit ports
+ * without it. */
+static void rt_mount(void)
+{
+	char dev[32];
+	int image, loop, fs, mfd = -1;
+
+	if (rt_mounted || !rt_present())
+		return;
+	if (mkdir_p(RT_MOUNT) != 0)
+		return;
+	image = open(in_ports("/.nuubos/" ARMHF_RUNTIME_FILE), O_RDONLY | O_CLOEXEC);
+	if (image < 0)
+		return;
+	loop = loop_attach(image, dev, sizeof(dev));
+	close(image);
+	if (loop < 0) {
+		log_msg("portsd: 32-bit runtime: no loop device");
+		return;
+	}
+	fs = fsopen("squashfs", FSOPEN_CLOEXEC);
+	if (fs >= 0 && fsconfig(fs, FSCONFIG_SET_STRING, "source", dev, 0) == 0 &&
+	    fsconfig(fs, FSCONFIG_SET_FLAG, "ro", NULL, 0) == 0 &&
+	    fsconfig(fs, FSCONFIG_CMD_CREATE, NULL, NULL, 0) == 0)
+		mfd = fsmount(fs, FSMOUNT_CLOEXEC, MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV);
+	if (fs >= 0)
+		close(fs);
+	close(loop);
+	if (mfd >= 0 && move_mount(mfd, "", AT_FDCWD, RT_MOUNT, MOVE_MOUNT_F_EMPTY_PATH) == 0)
+		rt_mounted = true;
+	else
+		log_msg("portsd: 32-bit runtime: mount failed: %s", strerror(errno));
+	if (mfd >= 0)
+		close(mfd);
+}
+
+static void rt_umount(void)
+{
+	if (!rt_mounted)
+		return;
+	if (umount2(RT_MOUNT, MNT_DETACH) != 0)
+		log_msg("portsd: 32-bit runtime: umount: %s", strerror(errno));
+	rt_mounted = false;
 }
 
 /*
@@ -1722,6 +1903,16 @@ static bool start_pm_job(enum job_kind kind)
 		argv[2] = ports_root;
 		timeout = REMOVE_TIMEOUT_MS;
 		break;
+	case JOB_RT_INSTALL:
+		/* No overall limit: the helper aborts a stalled download. */
+		argv[1] = (char *)"runtime-install";
+		argv[2] = ports_root;
+		break;
+	case JOB_RT_REMOVE:
+		argv[1] = (char *)"runtime-remove";
+		argv[2] = ports_root;
+		timeout = REMOVE_TIMEOUT_MS;
+		break;
 	case JOB_MOVE:
 		/* No overall limit: gigabytes of ports on a slow card. */
 		argv[0] = (char *)PORTS_MOVE;
@@ -1783,9 +1974,10 @@ static void handle_job_line(int slot, char *line)
 		j->error[len] = '\0';
 	} else if (!strncmp(line, "@progress ", 10)) {
 		int percent = atoi(line + 10);
+		int *progress = j->kind == JOB_RT_INSTALL ? &rt_progress : &pm_progress;
 
-		if (percent != pm_progress) {
-			pm_progress = percent;
+		if (percent != *progress) {
+			*progress = percent;
 			notify_subscribers();
 		}
 	} else if (!strncmp(line, "@latest ", 8) || !strncmp(line, "@done", 5)) {
@@ -1890,6 +2082,15 @@ static void finish_job(int slot, int status)
 		log_msg("portsd: ports move %s -> %s status=%d error=%s conflicts=%d", move_from, move_to, status,
 			j->error[0] ? j->error : "-", move_conflicts);
 		break;
+	case JOB_RT_INSTALL:
+	case JOB_RT_REMOVE:
+		rt_progress = -1;
+		if (!(j->ok && exited_ok) && strcmp(j->error, "cancelled") != 0)
+			copy_text(rt_error, sizeof(rt_error), j->error[0] ? j->error : "write");
+		log_msg("portsd: 32-bit runtime %s status=%d error=%s present=%d",
+			j->kind == JOB_RT_INSTALL ? "install" : "remove", status,
+			j->error[0] ? j->error : "-", rt_present() ? 1 : 0);
+		break;
 	case JOB_ROLLBACK:
 	case JOB_REMOVE:
 		read_portmaster();
@@ -1921,6 +2122,7 @@ static void finish_job(int slot, int status)
 			break;
 		}
 		panel_native(false);
+		rt_umount();
 		release_sd2_mount();
 		/* PortMaster may have updated itself. */
 		read_portmaster();
@@ -2102,7 +2304,7 @@ static void handle_command(struct client *c, char *line)
 		enum job_kind kind = line[3] == 'I' ? JOB_INSTALL : line[3] == 'R' && line[4] == 'E' ?
 				     JOB_REMOVE : JOB_ROLLBACK;
 
-		if (pm_job() >= 0 || session.state != SESSION_IDLE) {
+		if (pm_job() >= 0 || rt_job() >= 0 || session.state != SESSION_IDLE) {
 			reply(c, "ERR busy\n");
 			return;
 		}
@@ -2125,6 +2327,39 @@ static void handle_command(struct client *c, char *line)
 		pm_progress = kind == JOB_INSTALL ? 0 : -1;
 		reply(c, "OK\n");
 		notify_subscribers();
+	} else if (!strcmp(line, "RT_INSTALL") || !strcmp(line, "RT_REMOVE")) {
+		/* The 32-bit runtime (docs/dev/ports-armhf.md): one helper job
+		 * at a time with PortMaster's, never under a session (its file
+		 * is mounted then). */
+		bool install = line[3] == 'I';
+
+		if (pm_job() >= 0 || rt_job() >= 0 || session.state != SESSION_IDLE) {
+			reply(c, "ERR busy\n");
+			return;
+		}
+		refresh_ports_root();
+		if (!ports_root[0] || (install && mkdir_p(ports_root) != 0)) {
+			reply(c, "ERR card\n");
+			notify_subscribers();
+			return;
+		}
+		if (!start_pm_job(install ? JOB_RT_INSTALL : JOB_RT_REMOVE)) {
+			reply(c, "ERR spawn\n");
+			return;
+		}
+		rt_error[0] = '\0';
+		rt_progress = install ? 0 : -1;
+		reply(c, "OK\n");
+		notify_subscribers();
+	} else if (!strcmp(line, "RT_CANCEL")) {
+		int i = rt_job();
+
+		if (i >= 0 && jobs[i].kind == JOB_RT_INSTALL && !jobs[i].term_sent) {
+			kill(-jobs[i].pid, SIGTERM);
+			jobs[i].term_sent = true;
+			jobs[i].deadline_ms = monotonic_ms() + KILL_TIMEOUT_MS;
+		}
+		reply(c, "OK\n");
 	} else if (!strcmp(line, "PM_CANCEL")) {
 		int i = pm_job();
 
@@ -2145,7 +2380,7 @@ static void handle_command(struct client *c, char *line)
 			reply(c, "ERR location\n");
 			return;
 		}
-		if (pm_job() >= 0 || session.state != SESSION_IDLE) {
+		if (pm_job() >= 0 || rt_job() >= 0 || session.state != SESSION_IDLE) {
 			reply(c, "ERR busy\n");
 			return;
 		}

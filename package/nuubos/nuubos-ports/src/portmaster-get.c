@@ -16,6 +16,10 @@
  *                          back twice returns to the newer release)
  *   nuubos-portmaster-get remove <root>
  *       @done
+ *   nuubos-portmaster-get runtime-install <root>
+ *       @progress <percent>... then @done <file>
+ *   nuubos-portmaster-get runtime-remove <root>
+ *       @done
  *
  * Failures print "@error network|space|archive|checksum|write" and exit
  * non-zero.
@@ -57,6 +61,19 @@
 #define MOD_FILE "mod_nuubOS.txt"
 #define MOD_SOURCE "/usr/share/nuubos/ports/" MOD_FILE
 #define PYTHON "/usr/bin/python3"
+/* The 32-bit runtime for armhf ports (1.1, docs/dev/ports-armhf.md): built by
+ * tools/armhf-runtime from pinned Ubuntu packages, published on SourceForge;
+ * name and SHA-256 come from nuubos-ports.mk. Kept as one squashfs file in
+ * <root>/.nuubos, mounted read-only by nuubos-portsd for port sessions. */
+#ifndef ARMHF_RUNTIME_FILE
+#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-1.squashfs"
+#endif
+#ifndef ARMHF_RUNTIME_SHA256
+#define ARMHF_RUNTIME_SHA256 ""
+#endif
+#define ARMHF_RUNTIME_URL "https://downloads.sourceforge.net/project/nuubos/runtime/" ARMHF_RUNTIME_FILE
+/* 71 MB file, plus room to spare on the card. */
+#define ARMHF_MIN_FREE_BYTES (160ULL * 1024 * 1024)
 /* ~25 MB download, ~45 MB extracted next to the installed tree. */
 #define MIN_FREE_BYTES (256ULL * 1024 * 1024)
 
@@ -94,6 +111,7 @@ struct release {
 	char version[32];
 	char url[512];
 	char md5[33];
+	char sha256[65];   /* when set, checked instead of md5 */
 };
 
 static size_t text_write(char *ptr, size_t size, size_t nmemb, void *user)
@@ -268,7 +286,7 @@ static const char *download(const struct release *r, const char *path)
 	struct download d = { .fd = -1, .percent = -1 };
 	unsigned char digest[EVP_MAX_MD_SIZE];
 	unsigned int digest_len = 0;
-	char hex[33];
+	char hex[65];
 	CURL *curl;
 	CURLcode rc;
 
@@ -277,7 +295,7 @@ static const char *download(const struct release *r, const char *path)
 		return "write";
 	d.md5 = EVP_MD_CTX_new();
 	curl = new_request(r->url);
-	if (!d.md5 || !curl || EVP_DigestInit_ex(d.md5, EVP_md5(), NULL) != 1) {
+	if (!d.md5 || !curl || EVP_DigestInit_ex(d.md5, r->sha256[0] ? EVP_sha256() : EVP_md5(), NULL) != 1) {
 		EVP_MD_CTX_free(d.md5);
 		if (curl)
 			curl_easy_cleanup(curl);
@@ -302,9 +320,10 @@ static const char *download(const struct release *r, const char *path)
 		return d.error;
 	if (rc != CURLE_OK)
 		return "network";
-	for (unsigned int i = 0; i < digest_len && i < 16; i++)
+	for (unsigned int i = 0; i < digest_len && i < 32; i++)
 		snprintf(hex + 2 * i, 3, "%02x", digest[i]);
-	if (digest_len != 16 || strcmp(hex, r->md5) != 0)
+	if (r->sha256[0] ? (digest_len != 32 || strcmp(hex, r->sha256) != 0)
+			 : (digest_len != 16 || strcmp(hex, r->md5) != 0))
 		return "checksum";
 	return NULL;
 }
@@ -632,6 +651,70 @@ static int remove_app(const char *root)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* 32-bit runtime                                                      */
+/* ------------------------------------------------------------------ */
+
+static int runtime_install(const char *root)
+{
+	char dir[PATH_MAX], part[PATH_MAX], dest[PATH_MAX];
+	struct release r = { .url = ARMHF_RUNTIME_URL, .sha256 = ARMHF_RUNTIME_SHA256 };
+	struct statvfs vfs;
+	const char *err;
+
+	if (strlen(ARMHF_RUNTIME_SHA256) != 64)
+		return fail("unavailable");
+	snprintf(dir, sizeof(dir), "%s/.nuubos", root);
+	snprintf(part, sizeof(part), "%s/%s.part", dir, ARMHF_RUNTIME_FILE);
+	snprintf(dest, sizeof(dest), "%s/%s", dir, ARMHF_RUNTIME_FILE);
+	if (mkdir_p(dir) != 0)
+		return fail("write");
+	if (statvfs(dir, &vfs) == 0 && (unsigned long long)vfs.f_bavail * vfs.f_frsize < ARMHF_MIN_FREE_BYTES)
+		return fail("space");
+	err = download(&r, part);
+	if (err) {
+		unlink(part);
+		return fail(err);
+	}
+	/* exFAT: the data must reach the card before the rename (see
+	 * close_synced in emud), or a crash leaves an empty runtime. */
+	{
+		int fd = open(part, O_RDONLY | O_CLOEXEC);
+
+		if (fd < 0 || fsync(fd) != 0 || close(fd) != 0 || rename(part, dest) != 0) {
+			if (fd >= 0)
+				close(fd);
+			unlink(part);
+			return fail("write");
+		}
+	}
+	event("@progress %s", "100");
+	event("@done %s", ARMHF_RUNTIME_FILE);
+	return 0;
+}
+
+static int runtime_remove(const char *root)
+{
+	char path[PATH_MAX];
+	DIR *d;
+	struct dirent *e;
+
+	/* Every runtime version and partial download: only one is current. */
+	snprintf(path, sizeof(path), "%s/.nuubos", root);
+	d = opendir(path);
+	if (d) {
+		while ((e = readdir(d))) {
+			if (!strncmp(e->d_name, "nuubos-armhf-runtime-", 21)) {
+				snprintf(path, sizeof(path), "%s/.nuubos/%s", root, e->d_name);
+				unlink(path);
+			}
+		}
+		closedir(d);
+	}
+	event("@done %s", "");
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	struct sigaction sa;
@@ -666,6 +749,15 @@ int main(int argc, char **argv)
 		return remove_app(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "rollback") && argv[2][0] == '/')
 		return rollback(argv[2]);
-	fprintf(stderr, "usage: nuubos-portmaster-get check | install <root> | rollback <root> | remove <root>\n");
+	if (argc == 3 && !strcmp(argv[1], "runtime-install") && argv[2][0] == '/') {
+		curl_global_init(CURL_GLOBAL_DEFAULT);
+		rc = runtime_install(argv[2]);
+		curl_global_cleanup();
+		return rc;
+	}
+	if (argc == 3 && !strcmp(argv[1], "runtime-remove") && argv[2][0] == '/')
+		return runtime_remove(argv[2]);
+	fprintf(stderr, "usage: nuubos-portmaster-get check | install <root> | rollback <root> | remove <root>"
+		" | runtime-install <root> | runtime-remove <root>\n");
 	return 2;
 }

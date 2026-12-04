@@ -12,10 +12,17 @@ NUUBOS_PORTS_LICENSE_FILES = LICENSE
 NUUBOS_PORTS_DEPENDENCIES = bubblewrap python3 sdl2 sdl2_image sdl2_ttf sdl2_mixer sdl2_gfx openal libvorbis \
 	libtheora libcurl openssl
 
+# The downloadable 32-bit runtime (docs/dev/ports-armhf.md): its file on
+# SourceForge (runtime/) and SHA-256, from tools/armhf-runtime/build.sh.
+NUUBOS_PORTS_ARMHF_FILE = nuubos-armhf-runtime-1.squashfs
+NUUBOS_PORTS_ARMHF_SHA256 = 3c84da4c07299708a6719ea5d5540ee9313acedd0a1708633f10374bb6c0cdff
+NUUBOS_PORTS_ARMHF_DEFS = -DARMHF_RUNTIME_FILE='"$(NUUBOS_PORTS_ARMHF_FILE)"' \
+	-DARMHF_RUNTIME_SHA256='"$(NUUBOS_PORTS_ARMHF_SHA256)"'
+
 define NUUBOS_PORTS_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-format-truncation \
-		$(@D)/portsd.c -o $(@D)/nuubos-portsd
+		$(NUUBOS_PORTS_ARMHF_DEFS) $(@D)/portsd.c -o $(@D)/nuubos-portsd
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror \
 		$(@D)/portsctl.c -o $(@D)/nuubos-portsctl
@@ -24,7 +31,7 @@ define NUUBOS_PORTS_BUILD_CMDS
 		$(@D)/ports-mount.c -o $(@D)/nuubos-ports-mount
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-format-truncation \
-		$(@D)/portmaster-get.c -o $(@D)/nuubos-portmaster-get -lcurl -lcrypto
+		$(NUUBOS_PORTS_ARMHF_DEFS) $(@D)/portmaster-get.c -o $(@D)/nuubos-portmaster-get -lcurl -lcrypto
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-format-truncation \
 		$(@D)/ports-move.c -o $(@D)/nuubos-ports-move
@@ -54,6 +61,14 @@ define NUUBOS_PORTS_INSTALL_TARGET_CMDS
 	# 1.1); 1.2 renamed it .so.2 and keeps every th_* symbol it uses
 	# under the same libtheoradec_1.0 version.
 	ln -sfn libtheoradec.so.2 $(TARGET_DIR)/usr/lib/libtheoradec.so.1
+	# 32-bit ports: mount points of the downloadable runtime (portsd binds
+	# it there in the sandbox only) and the loader armhf ELFs name in
+	# PT_INTERP. The empty directory also tells PortMaster the console
+	# runs armhf ports, so they can be installed before the download.
+	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/lib/arm-linux-gnueabihf \
+		$(TARGET_DIR)/usr/share/glvnd/egl_vendor.d
+	ln -sfn /usr/lib/arm-linux-gnueabihf/ld-linux-armhf.so.3 \
+		$(TARGET_DIR)/lib/ld-linux-armhf.so.3
 endef
 
 $(eval $(generic-package))
