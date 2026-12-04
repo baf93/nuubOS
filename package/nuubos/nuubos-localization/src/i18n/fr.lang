@@ -1496,3 +1496,10 @@
 1495=Ouvrir le clapet réveille la console. La veille clapet fermé consomme plus de batterie.
 1496=Clapet fermé, HyperSleep : seul le bouton d'alimentation la réveille.
 1497=EXPÉRIMENTAL
+1502=Télécharger la prise en charge 32 bits
+1503=Supprimer la prise en charge 32 bits
+1504=Requise par les ports conçus pour les systèmes 32 bits, environ {0}
+1505=Les ports conçus pour les systèmes 32 bits en ont besoin pour démarrer
+1506=Téléchargement de la prise en charge 32 bits
+1507=Ce port nécessite la prise en charge 32 bits : téléchargez-la ici
+1508=Impossible de télécharger la prise en charge 32 bits

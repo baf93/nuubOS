@@ -1496,3 +1496,10 @@
 1495=Når låget åbnes, vågner konsollen. Dvale med lukket låg bruger mere strøm.
 1496=Med lukket låg bruges HyperSleep: kun tænd/sluk-knappen vækker den.
 1497=EKSPERIMENTELT
+1502=Download 32-bit-understøttelse
+1503=Fjern 32-bit-understøttelse
+1504=Kræves af ports lavet til 32-bit-systemer, cirka {0}
+1505=Ports lavet til 32-bit-systemer skal bruge den for at starte
+1506=Downloader 32-bit-understøttelse
+1507=Denne port kræver 32-bit-understøttelse: download den her
+1508=32-bit-understøttelse kunne ikke downloades

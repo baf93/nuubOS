@@ -1496,3 +1496,10 @@
 1495=När locket öppnas vaknar konsolen. Viloläge med stängt lock drar mer batteri.
 1496=Stängt lock använder HyperSleep: bara strömknappen väcker den.
 1497=EXPERIMENTELLT
+1502=Ladda ned 32-bitarsstöd
+1503=Ta bort 32-bitarsstöd
+1504=Behövs för portar gjorda för 32-bitarssystem, cirka {0}
+1505=Portar gjorda för 32-bitarssystem behöver det för att starta
+1506=Laddar ned 32-bitarsstöd
+1507=Den här porten behöver 32-bitarsstöd: ladda ned det här
+1508=32-bitarsstödet kunde inte laddas ned

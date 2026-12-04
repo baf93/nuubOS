@@ -1496,3 +1496,10 @@
 1495=Openklappen wekt de console. Slaapstand met gesloten klep verbruikt meer batterij.
 1496=Dichtklappen gebruikt HyperSleep: alleen de aan/uit-knop wekt hem.
 1497=EXPERIMENTEEL
+1502=32-bitsondersteuning downloaden
+1503=32-bitsondersteuning verwijderen
+1504=Nodig voor ports die voor 32-bitsystemen zijn gemaakt, ongeveer {0}
+1505=Ports voor 32-bitsystemen hebben dit nodig om te starten
+1506=32-bitsondersteuning downloaden
+1507=Deze port heeft 32-bitsondersteuning nodig: download die hier
+1508=32-bitsondersteuning kon niet worden gedownload

@@ -150,8 +150,10 @@ cmd_build() {
     # Corresponding sources (GPL/LGPL): the Ubuntu source packages.
     while IFS='|' read -r kind src sver file url sha; do
         [ "$kind" = src ] || continue
-        mkdir -p "$OUT/sources/$src-$sver"
-        fetch "$url" "$sha" "$OUT/sources/$src-$sver/$file"
+        # No Debian epoch ("1:2.66") in the folder name: SourceForge
+        # refuses ":" in paths.
+        mkdir -p "$OUT/sources/$src-${sver#*:}"
+        fetch "$url" "$sha" "$OUT/sources/$src-${sver#*:}/$file"
     done < "$LOCK"
     chown -R "$OWNER" "$OUT" "$CACHE"
     echo "built $(basename "$sq"): $(du -h "$sq" | cut -f1), $(cut -d' ' -f1 "$sq.sha256")"

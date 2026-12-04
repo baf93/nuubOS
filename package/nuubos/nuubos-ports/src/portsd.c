@@ -17,10 +17,10 @@
  * 32-bit ports (1.1, docs/dev/ports-armhf.md): RT_INSTALL downloads the
  * 32-bit runtime (one squashfs in <ports>/.nuubos, SHA-256 pinned in the
  * image), RT_REMOVE deletes it, RT_CANCEL stops the download; STATUS
- * armhf=, armhf_job=, armhf_progress=, armhf_error=. A port session gets it
- * mounted read-only on /usr/lib/arm-linux-gnueabihf; LAUNCH/LAUNCH_GAME of
- * a port with only 32-bit ARM programs answers "ERR armhf" while it is
- * missing (Home then offers the download).
+ * armhf=, armhf_job=, armhf_progress=, armhf_error=, armhf_size= (bytes).
+ * A port session gets it mounted read-only on /usr/lib/arm-linux-gnueabihf;
+ * LAUNCH/LAUNCH_GAME of a port with only 32-bit ARM programs answers
+ * "ERR armhf" while it is missing (Home then offers the download).
  *
  * Every session runs in a sandbox (bubblewrap) that cannot touch the rest of
  * the device, at native speed (kernel namespaces, no emulation): its own
@@ -254,6 +254,10 @@ static char pm_error[16];     /* last install failure */
  * open: an SD2 card with the ports must stay ejectable). */
 #ifndef ARMHF_RUNTIME_FILE
 #define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-1.squashfs"
+#endif
+/* Its download size, shown before the download (bytes). */
+#ifndef ARMHF_RUNTIME_SIZE
+#define ARMHF_RUNTIME_SIZE 0ULL
 #endif
 #define RT_MOUNT "/run/nuubos/ports-armhf"
 #define RT_LIB "/usr/lib/arm-linux-gnueabihf"
@@ -708,10 +712,10 @@ static char *build_status(size_t *len_out)
 	{
 		int r = rt_job();
 
-		APPEND("armhf=%s\narmhf_job=%s\narmhf_progress=%d\narmhf_error=%s\n",
+		APPEND("armhf=%s\narmhf_job=%s\narmhf_progress=%d\narmhf_error=%s\narmhf_size=%llu\n",
 		       rt_present() ? "installed" : "absent",
 		       r < 0 ? "idle" : jobs[r].kind == JOB_RT_INSTALL ? "installing" : "removing",
-		       rt_progress, rt_error);
+		       rt_progress, rt_error, (unsigned long long)ARMHF_RUNTIME_SIZE);
 	}
 	/* Ports on SD2 (GitHub #21): offered with a card slot; "ready" = the
 	 * folder is there (its card in). */
@@ -2085,7 +2089,9 @@ static void finish_job(int slot, int status)
 	case JOB_RT_INSTALL:
 	case JOB_RT_REMOVE:
 		rt_progress = -1;
-		if (!(j->ok && exited_ok) && strcmp(j->error, "cancelled") != 0)
+		/* A cancel is no error (also when the helper died before it
+		 * could say so). */
+		if (!(j->ok && exited_ok) && !j->term_sent && strcmp(j->error, "cancelled") != 0)
 			copy_text(rt_error, sizeof(rt_error), j->error[0] ? j->error : "write");
 		log_msg("portsd: 32-bit runtime %s status=%d error=%s present=%d",
 			j->kind == JOB_RT_INSTALL ? "install" : "remove", status,

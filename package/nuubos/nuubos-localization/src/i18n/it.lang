@@ -1496,3 +1496,10 @@
 1495=Aprire lo sportello riattiva la console. La sospensione a sportello chiuso consuma più batteria.
 1496=A sportello chiuso usa HyperSleep: solo il tasto di accensione la riattiva.
 1497=SPERIMENTALI
+1502=Scarica il supporto 32 bit
+1503=Rimuovi il supporto 32 bit
+1504=Serve ai port creati per sistemi a 32 bit, circa {0}
+1505=Serve ai port creati per sistemi a 32 bit per avviarsi
+1506=Download del supporto 32 bit
+1507=Questo port richiede il supporto 32 bit: scaricalo qui
+1508=Impossibile scaricare il supporto 32 bit

@@ -1457,6 +1457,13 @@ pub fn launch_with_mode(ui: &HomeWindow, id: &str, available: bool, mode: &str) 
             if reason != "busy" {
                 hide_launch_screen(&ui);
             }
+            /* portsd: a 32-bit port and no 32-bit runtime yet: the
+             * PortMaster page on its Download row. */
+            if reason == "armhf" && port {
+                play_ui_sound("error");
+                crate::portmasterui::open_armhf(&ui);
+                return;
+            }
             let text = match reason.as_str() {
                 /* A double press while the game is starting. */
                 "busy" => return,

@@ -1496,3 +1496,10 @@
 1495=Otevření víka konzoli probudí. Spánek při zavřeném víku spotřebuje víc baterie.
 1496=Po zavření víka HyperSleep: probudí ji jen tlačítko napájení.
 1497=EXPERIMENTÁLNÍ
+1502=Stáhnout podporu 32 bitů
+1503=Odebrat podporu 32 bitů
+1504=Potřebují ji porty vytvořené pro 32bitové systémy, asi {0}
+1505=Porty vytvořené pro 32bitové systémy ji potřebují ke spuštění
+1506=Stahování podpory 32 bitů
+1507=Tento port potřebuje podporu 32 bitů: stáhněte ji zde
+1508=Podporu 32 bitů se nepodařilo stáhnout

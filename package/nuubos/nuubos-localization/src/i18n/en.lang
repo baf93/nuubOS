@@ -1496,3 +1496,10 @@
 1495=Opening the lid wakes the console. Sleep with the lid closed uses more battery.
 1496=Closing the lid uses HyperSleep: only the power button wakes it.
 1497=EXPERIMENTAL
+1502=Download 32-bit Support
+1503=Remove 32-bit Support
+1504=Ports made for 32-bit systems need it, about {0}
+1505=Ports made for 32-bit systems need it to start
+1506=Downloading 32-bit support
+1507=This port needs 32-bit support: download it here
+1508=32-bit support could not be downloaded

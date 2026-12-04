@@ -1496,3 +1496,10 @@
 1495=Abrir a tampa desperta o console. A suspensão com a tampa fechada gasta mais bateria.
 1496=Ao fechar a tampa usa HyperSleep: só o botão liga/desliga desperta.
 1497=EXPERIMENTAL
+1502=Baixar suporte a 32 bits
+1503=Remover suporte a 32 bits
+1504=Necessário para ports feitos para sistemas de 32 bits, cerca de {0}
+1505=Os ports feitos para sistemas de 32 bits precisam dele para iniciar
+1506=Baixando suporte a 32 bits
+1507=Este port precisa do suporte a 32 bits: baixe-o aqui
+1508=Não foi possível baixar o suporte a 32 bits

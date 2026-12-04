@@ -17,6 +17,10 @@
  * before the download): portsd moves the ports and PortMaster to the SD2
  * card's ports folder (off: back to the console's card) as a job with
  * progress, A cancels; a port already at the destination keeps that copy.
+ * 32-bit Support (1.1, docs/dev/ports-armhf.md; installed state): portsd
+ * downloads the 32-bit runtime (RT_INSTALL, progress, A cancels) or removes
+ * it (second press). A port that needs it and finds it missing opens this
+ * page on that row (open_armhf, from library.rs's "ERR armhf").
  */
 
 use crate::{
@@ -40,6 +44,8 @@ const PORTS_SOCKET: &str = "/run/nuubos/portsd.sock";
 pub static ACTIVE: AtomicBool = AtomicBool::new(false);
 /* The page's Remove is armed (second press removes). */
 static REMOVE_ARMED: AtomicBool = AtomicBool::new(false);
+/* The 32-bit Support row's Remove is armed. */
+static RT_REMOVE_ARMED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Default)]
 pub struct Snapshot {
@@ -57,12 +63,19 @@ pub struct Snapshot {
     pub sd2_slot: bool,
     /* Ports the last move left on the other card (-1: no move yet). */
     pub conflicts: i32,
+    /* The 32-bit runtime: present, its job (idle|installing|removing),
+     * download percent, last error, download size in bytes. */
+    pub armhf: bool,
+    pub armhf_job: String,
+    pub armhf_progress: i32,
+    pub armhf_error: String,
+    pub armhf_size: u64,
 }
 
 pub static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
 
 pub fn parse(block: &str) -> Snapshot {
-    let mut s = Snapshot { progress: -1, ..Default::default() };
+    let mut s = Snapshot { progress: -1, armhf_progress: -1, ..Default::default() };
     for line in block.lines() {
         let Some((key, value)) = line.split_once('=') else { continue };
         match key {
@@ -78,6 +91,11 @@ pub fn parse(block: &str) -> Snapshot {
             "ports_ready" => s.ready = value == "1",
             "ports_sd2_slot" => s.sd2_slot = value == "1",
             "ports_conflicts" => s.conflicts = value.parse().unwrap_or(-1),
+            "armhf" => s.armhf = value == "installed",
+            "armhf_job" => s.armhf_job = value.to_owned(),
+            "armhf_progress" => s.armhf_progress = value.parse().unwrap_or(-1),
+            "armhf_error" => s.armhf_error = value.to_owned(),
+            "armhf_size" => s.armhf_size = value.parse().unwrap_or(0),
             _ => {}
         }
     }
@@ -97,7 +115,7 @@ fn update_available(s: &Snapshot) -> bool {
 /* Actions of the page, in page order. */
 fn page_actions(s: &Snapshot) -> Vec<&'static str> {
     let mut keys = match page_state(s) {
-        "installing" | "moving" => return vec!["cancel"],
+        "installing" | "moving" | "rt_installing" => return vec!["cancel"],
         "installed" => vec!["open", "update", "auto"],
         _ => vec!["download"],
     };
@@ -105,6 +123,7 @@ fn page_actions(s: &Snapshot) -> Vec<&'static str> {
         keys.push("location");
     }
     if page_state(s) == "installed" {
+        keys.push("armhf");
         if !s.previous.is_empty() {
             keys.push("restore");
         }
@@ -118,11 +137,38 @@ fn page_state(s: &Snapshot) -> &'static str {
         "installing"
     } else if s.job == "moving" {
         "moving"
+    } else if s.armhf_job == "installing" {
+        "rt_installing"
     } else if s.installed {
         "installed"
     } else {
         "absent"
     }
+}
+
+/* The 32-bit Support row (download or remove) and its caption. */
+fn armhf_action(ui: &HomeWindow, s: &Snapshot, actions: &mut Vec<DetailAction>, captions: &mut Vec<SharedString>) {
+    if s.armhf {
+        let armed = RT_REMOVE_ARMED.load(Ordering::SeqCst);
+        let mut remove = action(10, tr(ui, 1503, "Remove 32-bit Support"), false);
+        remove.armed = armed;
+        remove.busy = s.armhf_job == "removing";
+        actions.push(remove);
+        captions.push(if armed {
+            tr(ui, 191, "Press again to confirm").into()
+        } else {
+            tr(ui, 1505, "Ports made for 32-bit systems need it to start").into()
+        });
+    } else {
+        actions.push(action(4, tr(ui, 1502, "Download 32-bit Support"), false));
+        let size = format!("{:.0} MB", s.armhf_size as f64 / 1e6);
+        captions.push(tr_arg(ui, 1504, "Ports made for 32-bit systems need it, about {0}", &size).into());
+    }
+}
+
+/* The index of a page row, by key. */
+fn row_index(s: &Snapshot, key: &str) -> i32 {
+    page_actions(s).iter().position(|k| *k == key).map_or(0, |i| i as i32)
 }
 
 fn row_count(s: &Snapshot) -> i32 {
@@ -182,6 +228,7 @@ pub fn apply(ui: &HomeWindow, s: Snapshot) {
     if ui.get_gen_index() >= count {
         ui.set_gen_index(count - 1);
         REMOVE_ARMED.store(false, Ordering::SeqCst);
+        RT_REMOVE_ARMED.store(false, Ordering::SeqCst);
     }
     refresh(ui);
 }
@@ -212,6 +259,13 @@ pub fn refresh(ui: &HomeWindow) {
             actions.push(action(7, tr(ui, 482, "Press to cancel"), true));
             captions.push(SharedString::new());
         }
+        "rt_installing" => {
+            let percent = s.armhf_progress.max(0);
+            progress = percent as f32 / 100.0;
+            progress_label = format!("{} • {}%", tr(ui, 1506, "Downloading 32-bit support"), percent);
+            actions.push(action(7, tr(ui, 482, "Press to cancel"), true));
+            captions.push(SharedString::new());
+        }
         "moving" => {
             let percent = s.progress.max(0);
             progress = percent as f32 / 100.0;
@@ -231,6 +285,15 @@ pub fn refresh(ui: &HomeWindow) {
             if !s.error.is_empty() {
                 chips.push(DetailChip { icon: 13, text: error_text(ui, &s.error).into(), warn: true });
             }
+            /* A 32-bit Support download that failed. */
+            if !s.armhf_error.is_empty() {
+                let text = match s.armhf_error.as_str() {
+                    "space" => tr(ui, 493, "Not enough free space"),
+                    "network" => tr(ui, 494, "Check the network connection"),
+                    _ => tr(ui, 1508, "32-bit support could not be downloaded"),
+                };
+                chips.push(DetailChip { icon: 13, text: text.into(), warn: true });
+            }
             actions.push(action(0, tr(ui, 1362, "Open PortMaster"), true));
             captions.push(tr(ui, 1363, "Browse, install and update ports over Wi-Fi").into());
             let update = if update_available(&s) {
@@ -247,6 +310,7 @@ pub fn refresh(ui: &HomeWindow) {
             if s.sd2_slot {
                 location_action(ui, &s, &mut actions, &mut captions);
             }
+            armhf_action(ui, &s, &mut actions, &mut captions);
             if !s.previous.is_empty() {
                 actions.push(action(9, tr_arg(ui, 853, "Restore Version {0}", &s.previous), false));
                 captions.push(SharedString::new());
@@ -295,6 +359,7 @@ pub fn refresh(ui: &HomeWindow) {
 pub fn open(ui: &HomeWindow) {
     ACTIVE.store(true, Ordering::SeqCst);
     REMOVE_ARMED.store(false, Ordering::SeqCst);
+    RT_REMOVE_ARMED.store(false, Ordering::SeqCst);
     ui.set_portmaster_active(true);
     ui.set_gen_index(0);
     ui.set_gen_notice("".into());
@@ -311,6 +376,18 @@ pub fn open(ui: &HomeWindow) {
             send("PM_CHECK".into());
         }
     }
+}
+
+/* A port needs 32-bit Support (portsd "ERR armhf"): this page on its
+ * Download row, with a notice that says why. */
+pub fn open_armhf(ui: &HomeWindow) {
+    open(ui);
+    let s = SNAPSHOT.lock().unwrap().clone().unwrap_or_default();
+    if page_state(&s) == "installed" {
+        ui.set_gen_index(row_index(&s, "armhf"));
+    }
+    ui.set_gen_notice(tr(ui, 1507, "This port needs 32-bit support: download it here").into());
+    refresh(ui);
 }
 
 /* Back to Home (also when the user picker takes over). */
@@ -374,6 +451,7 @@ pub fn handle_action(ui: &HomeWindow, action: &str) {
             let back = action == "menu_up" || action == "menu_left";
             ui.set_gen_index(move_model_selection(index, count, if back { -1 } else { 1 }));
             REMOVE_ARMED.store(false, Ordering::SeqCst);
+            RT_REMOVE_ARMED.store(false, Ordering::SeqCst);
             ui.set_gen_notice("".into());
             refresh(ui);
             return;
@@ -392,6 +470,14 @@ pub fn handle_action(ui: &HomeWindow, action: &str) {
         ("absent", _) if s.on_sd2 && !s.ready => {}
         ("absent", _) => send("PM_INSTALL".into()),
         ("installing" | "moving", _) => send("PM_CANCEL".into()),
+        ("rt_installing", _) => send("RT_CANCEL".into()),
+        (_, "armhf") if s.armhf_job != "idle" => {}
+        (_, "armhf") if !s.armhf => send("RT_INSTALL".into()),
+        (_, "armhf") if RT_REMOVE_ARMED.load(Ordering::SeqCst) => {
+            RT_REMOVE_ARMED.store(false, Ordering::SeqCst);
+            send("RT_REMOVE".into());
+        }
+        (_, "armhf") => RT_REMOVE_ARMED.store(true, Ordering::SeqCst),
         (_, "open") => launch(ui),
         (_, "update") if update_available(&s) => send("PM_INSTALL".into()),
         (_, "update") => send("PM_CHECK".into()),

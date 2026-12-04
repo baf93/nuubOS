@@ -78,6 +78,6 @@ reading it; `GL_GENERATE_MIPMAP` never ran (`ff_has_mipmap_id(0)`);
 ## Status in Beacon (2026-12-04)
 - aarch64 build in the image (`BR2_PACKAGE_GL_NUUBOS_SHIM`, selected by
   nuubos-ports); armhf build: in the downloadable 32-bit runtime
-  (ports.md "32-bit runtime").
+  (ports-armhf.md).
 - buffgwen validated it with Mesa 26.2.7 (PR #54); Beacon still has Mesa
   25.0.6: re-check the MonoGame ports on it before 1.1.

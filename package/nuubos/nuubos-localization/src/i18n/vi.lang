@@ -1496,3 +1496,10 @@
 1495=Mở nắp sẽ đánh thức máy. Ngủ khi đóng nắp tốn pin hơn.
 1496=Đóng nắp dùng HyperSleep: chỉ nút nguồn mới đánh thức được.
 1497=THỬ NGHIỆM
+1502=Tải hỗ trợ 32-bit
+1503=Gỡ hỗ trợ 32-bit
+1504=Cần cho các port làm cho hệ 32-bit, khoảng {0}
+1505=Các port làm cho hệ 32-bit cần nó để khởi động
+1506=Đang tải hỗ trợ 32-bit
+1507=Port này cần hỗ trợ 32-bit: tải về tại đây
+1508=Không thể tải hỗ trợ 32-bit

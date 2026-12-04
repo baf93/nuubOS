@@ -207,6 +207,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | ID | Level | Check |
 |---|---|---|
 | PORT-1 | R | portsd sandbox starts a harmless fixture port (shipped by the runner in a QA folder, removed after) |
+| PORT-2 | R | 32-bit ports: ERR armhf without the runtime, real runtime download (SourceForge), a 32-bit test program loads SDL2/EGL/GLES from it, unmounted after, removed (a user's runtime set aside and put back) |
 | SCR-1 | N | scraper host test incl. failing sources (exists: `scraper.py`) |
 | MED-1 | S | media player: play a fixture video and audio file |
 | STR-1 | S | Moonlight/Steam Link/cast: daemons present; manual session on the maintainer's setup |

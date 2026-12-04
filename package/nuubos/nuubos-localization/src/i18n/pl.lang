@@ -1496,3 +1496,10 @@
 1495=Otwarcie klapki wybudza konsolę. Uśpienie z zamkniętą klapką zużywa więcej baterii.
 1496=Po zamknięciu klapki HyperSleep: budzi ją tylko przycisk zasilania.
 1497=EKSPERYMENTALNE
+1502=Pobierz obsługę 32 bitów
+1503=Usuń obsługę 32 bitów
+1504=Potrzebna portom stworzonym dla systemów 32-bitowych, około {0}
+1505=Porty stworzone dla systemów 32-bitowych potrzebują jej do uruchomienia
+1506=Pobieranie obsługi 32 bitów
+1507=Ten port wymaga obsługi 32 bitów: pobierz ją tutaj
+1508=Nie udało się pobrać obsługi 32 bitów

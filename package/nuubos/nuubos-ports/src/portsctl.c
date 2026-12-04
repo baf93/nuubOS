@@ -74,8 +74,8 @@ int main(int argc, char **argv)
 	} else if (!strcmp(verb, "armhf") && argc == 3 &&
 		   (!strcmp(argv[2], "install") || !strcmp(argv[2], "remove") || !strcmp(argv[2], "cancel"))) {
 		/* The downloadable 32-bit runtime (docs/dev/ports-armhf.md). */
-		snprintf(command, sizeof(command), "RT_%s\n",
-			 argv[2][0] == 'i' ? "INSTALL" : argv[2][0] == 'r' ? "REMOVE" : "CANCEL");
+		snprintf(command, sizeof(command), "%s\n",
+			 argv[2][0] == 'i' ? "RT_INSTALL" : argv[2][0] == 'r' ? "RT_REMOVE" : "RT_CANCEL");
 	} else if (!strcmp(verb, "auto-update") && argc == 3) {
 		snprintf(command, sizeof(command), "PM_AUTO_UPDATE\t%s\n", argv[2]);
 	} else if (!strcmp(verb, "pre-power") && argc == 3) {

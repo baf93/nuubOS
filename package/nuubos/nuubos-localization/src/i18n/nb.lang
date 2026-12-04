@@ -1496,3 +1496,10 @@
 1495=Når lokket åpnes, våkner konsollen. Hvilemodus med lukket lokk bruker mer batteri.
 1496=Lukket lokk bruker HyperSleep: bare av/på-knappen vekker den.
 1497=EKSPERIMENTELT
+1502=Last ned 32-bitsstøtte
+1503=Fjern 32-bitsstøtte
+1504=Trengs av porter laget for 32-bitssystemer, omtrent {0}
+1505=Porter laget for 32-bitssystemer trenger den for å starte
+1506=Laster ned 32-bitsstøtte
+1507=Denne porten trenger 32-bitsstøtte: last den ned her
+1508=32-bitsstøtten kunne ikke lastes ned

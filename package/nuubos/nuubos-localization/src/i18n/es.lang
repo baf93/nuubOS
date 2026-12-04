@@ -1496,3 +1496,10 @@
 1495=Al abrir la tapa la consola se activa. La suspensión con la tapa cerrada usa más batería.
 1496=Al cerrar la tapa usa HyperSleep: solo el botón de encendido la activa.
 1497=EXPERIMENTAL
+1502=Descargar soporte de 32 bits
+1503=Eliminar soporte de 32 bits
+1504=Lo necesitan los ports hechos para sistemas de 32 bits, unos {0}
+1505=Los ports hechos para sistemas de 32 bits lo necesitan para iniciarse
+1506=Descargando soporte de 32 bits
+1507=Este port necesita soporte de 32 bits: descárgalo aquí
+1508=No se pudo descargar el soporte de 32 bits

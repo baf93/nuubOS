@@ -1496,3 +1496,10 @@
 1495=A fedél kinyitása felébreszti a konzolt. Csukott fedéllel az alvás több akkumulátort használ.
 1496=Csukott fedélnél HyperSleep: csak a bekapcsológomb ébreszti.
 1497=KÍSÉRLETI
+1502=32 bites támogatás letöltése
+1503=32 bites támogatás eltávolítása
+1504=A 32 bites rendszerekre készült portokhoz kell, kb. {0}
+1505=A 32 bites rendszerekre készült portok indításához szükséges
+1506=32 bites támogatás letöltése folyamatban
+1507=Ehhez a porthoz 32 bites támogatás kell: itt töltheted le
+1508=A 32 bites támogatást nem sikerült letölteni

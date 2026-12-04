@@ -1496,3 +1496,10 @@
 1495=Kapağı açmak konsolu uyandırır. Kapak kapalıyken uyku daha fazla pil kullanır.
 1496=Kapak kapanınca HyperSleep: yalnızca güç düğmesi uyandırır.
 1497=DENEYSEL
+1502=32 bit desteğini indir
+1503=32 bit desteğini kaldır
+1504=32 bit sistemler için yapılmış portlar buna ihtiyaç duyar, yaklaşık {0}
+1505=32 bit sistemler için yapılmış portların başlaması için gerekir
+1506=32 bit desteği indiriliyor
+1507=Bu port 32 bit desteği gerektiriyor: buradan indir
+1508=32 bit desteği indirilemedi

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """D-PORTSD: nuubos-portsd (ports, PortMaster) in the host sandbox with a fake
 PortMaster downloader: check/install/remove/rollback/cancel and auto update,
-location (console / SD2 refused without a card), per-port media access
+location (console / SD2 refused without a card), the 32-bit runtime
+(download with progress, cancel, remove), per-port media access
 (persisted), session commands refused without a session, launches of
 missing ports or games refused. Real port sessions (sandbox, mounts,
 pause/resume) are the console's (PORT-1)."""
-# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER
+# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER daemon:portsd:RT_INSTALL daemon:portsd:RT_CANCEL daemon:portsd:RT_REMOVE
 import os, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
 import sandbox  # noqa: E402
@@ -24,6 +25,9 @@ GET = '''case "$1" in
 check) echo "latest=2026.06.23" ;;
 install) [ -e /run/qa-slow ] && sleep 30; mkdir -p "$2/PortMaster" && echo '#!/bin/sh' > "$2/PortMaster/PortMaster.sh" && echo 2026.06.23 > "$2/PortMaster/version" ;;
 remove) rm -rf "$2/PortMaster" ;;
+runtime-install) echo "@progress 40"; [ -e /run/qa-slow ] && sleep 30
+    mkdir -p "$2/.nuubos" && echo qa > "$2/.nuubos/nuubos-armhf-runtime-1.squashfs" && echo "@done nuubos-armhf-runtime-1.squashfs" ;;
+runtime-remove) rm -f "$2/.nuubos/nuubos-armhf-runtime-"* ;;
 esac
 exit 0'''
 d = sandbox.Daemon('portsd', fakes={'/usr/lib/nuubos/nuubos-portmaster-get': GET})
@@ -55,6 +59,20 @@ try:
     check('PM_INSTALL', c('PM_INSTALL') == 'OK\n' and wait('portmaster', 'installed'))
     check('version shown', kv(c('STATUS'), 'portmaster_version') == '2026.06.23')
     check('downloader called with the ports folder', any('install ' + ports in l for l in d.fake_calls()))
+    # The 32-bit runtime (docs/dev/ports-armhf.md).
+    st = c('STATUS')
+    # (armhf_size comes from nuubos-ports.mk: 0 in this host build)
+    check('32-bit runtime absent, size field', kv(st, 'armhf') == 'absent' and kv(st, 'armhf_job') == 'idle'
+          and (kv(st, 'armhf_size') or '').isdigit())
+    open(d.path('/run/qa-slow'), 'w').close()
+    check('RT_INSTALL (slow) starts, progress shown', c('RT_INSTALL') == 'OK\n' and wait('armhf_progress', '40'))
+    check('PortMaster install while the runtime downloads refused', c('PM_INSTALL').startswith('ERR busy'))
+    check('RT_CANCEL', c('RT_CANCEL') == 'OK\n' and wait('armhf_job', 'idle') and kv(c('STATUS'), 'armhf') == 'absent'
+          and kv(c('STATUS'), 'armhf_error') == '')
+    os.unlink(d.path('/run/qa-slow'))
+    check('RT_INSTALL', c('RT_INSTALL') == 'OK\n' and wait('armhf', 'installed'))
+    check('runtime downloader called with the ports folder', any('runtime-install ' + ports in l for l in d.fake_calls()))
+    check('RT_REMOVE', c('RT_REMOVE') == 'OK\n' and wait('armhf', 'absent'))
     check('PM_AUTO_UPDATE 0', c('PM_AUTO_UPDATE', '0') == 'OK\n')
     check('PM_ROLLBACK without a previous version refused', c('PM_ROLLBACK').startswith('ERR unavailable'))
     check('LOCATION console', c('LOCATION', 'console') == 'OK\n')

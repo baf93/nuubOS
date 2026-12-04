@@ -1496,3 +1496,10 @@
 1495=Membuka tutup membangunkan konsol. Tidur dengan tutup tertutup memakai lebih banyak baterai.
 1496=Menutup tutup memakai HyperSleep: hanya tombol daya yang membangunkannya.
 1497=EKSPERIMENTAL
+1502=Unduh Dukungan 32-bit
+1503=Hapus Dukungan 32-bit
+1504=Diperlukan port yang dibuat untuk sistem 32-bit, sekitar {0}
+1505=Port yang dibuat untuk sistem 32-bit memerlukannya untuk berjalan
+1506=Mengunduh dukungan 32-bit
+1507=Port ini memerlukan dukungan 32-bit: unduh di sini
+1508=Dukungan 32-bit tidak dapat diunduh

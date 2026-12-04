@@ -1496,3 +1496,10 @@
 1495=Deschiderea capacului trezește consola. Repausul cu capacul închis consumă mai multă baterie.
 1496=La închiderea capacului HyperSleep: doar butonul de pornire o trezește.
 1497=EXPERIMENTAL
+1502=Descarcă suportul pe 32 de biți
+1503=Elimină suportul pe 32 de biți
+1504=Necesar porturilor făcute pentru sisteme pe 32 de biți, circa {0}
+1505=Porturile făcute pentru sisteme pe 32 de biți au nevoie de el ca să pornească
+1506=Se descarcă suportul pe 32 de biți
+1507=Acest port are nevoie de suportul pe 32 de biți: descarcă-l aici
+1508=Suportul pe 32 de biți nu a putut fi descărcat
