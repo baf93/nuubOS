@@ -42,6 +42,8 @@ RESUME_MODE_QUICK=0x5170c0de
 # practice.
 LID_SWITCH_DEVICE=/sys/devices/platform/gpio-keys-lid
 LID_WAKEUP="$LID_SWITCH_DEVICE/power/wakeup"
+# Written by nuubos-wifid while the user's Disconnect or Wi-Fi off stands.
+WIFI_USER_DISCONNECT=/run/nuubos/wifi-user-disconnected
 
 suspend_log()
 {
@@ -126,7 +128,10 @@ resume_wifi()
 
 	WPA_STATE="$(wpa_cli -i wlan0 status 2>/dev/null | awk -F= '/^wpa_state=/ { print $2; exit }')"
 
-	if [ "$WPA_STATE" != "COMPLETED" ]; then
+	# REASSOCIATE would undo a Disconnect the user asked for.
+	if [ -e "$WIFI_USER_DISCONNECT" ]; then
+		suspend_log "Wi-Fi left disconnected (user request)"
+	elif [ "$WPA_STATE" != "COMPLETED" ]; then
 		# One explicit request to the already-running supplicant. No daemon
 		# restart, driver reload/rebind, or retry loop. REASSOCIATE, not
 		# RECONNECT: RECONNECT only acts after an explicit DISCONNECT, and at
