@@ -228,6 +228,13 @@ struct State {
     actionable: Vec<bool>,
     /* The destructive row waiting for its confirming press. */
     armed: String,
+    /* The action waiting on the generic settings_dialog's confirm press
+     * ("hardcore", or "slots:<value>" for a Save State Slots decrease -
+     * see dialog_action()). Whatever opens the dialog sets it first; it
+     * is cleared on Back/confirm, but closing Settings closes the dialog
+     * from home.slint without clearing it, so a stale value can remain
+     * until the next opener overwrites it. */
+    dialog_pending: String,
     busy: bool,
     /* Where Back goes from pages 52-54, 63 and 66. */
     back: i32,
@@ -1942,7 +1949,34 @@ pub fn apply_choice(ui: &HomeWindow, context: &str, value: String) {
         "game-resolution" => game_set(ui, "resolution", value),
         "game-frameskip" => game_set(ui, "frameskip", value),
         c if c.starts_with("game-remap:") => game_set(ui, &format!("remap_{}", &c[11..]), value),
-        "emu-slots" => emu_set(ui, "slots", value),
+        "emu-slots" => {
+            let current: i32 = STATE.with(|st| emu_get(&st.borrow(), "slots")).parse().unwrap_or(0);
+            let next: i32 = value.parse().unwrap_or(0);
+            /* A lower limit doesn't delete any save, but it drops slots
+             * above it out of the Quick Menu's slot list until the limit
+             * is raised again, so this warns first (user request
+             * 2026-11-11). Slots are numbered from 0 as in the Quick Menu
+             * ("Slot 0"), so the ones dropped are next..current-1. */
+            if next > 0 && next < current {
+                STATE.with(|st| st.borrow_mut().dialog_pending = format!("slots:{value}"));
+                ui.set_settings_dialog_title(tr(ui, 1498, "Fewer Save State Slots?").into());
+                let body = if next == current - 1 {
+                    tr(ui, 1501, "The save state in slot {0} stays on the SD card, but won't be reachable from the slot list until you raise this limit again.")
+                } else {
+                    tr(ui, 1499, "Save states in slots {0} through {1} stay on the SD card, but won't be reachable from the slot list until you raise this limit again.")
+                };
+                ui.set_settings_dialog_body(
+                    body.replace("{0}", &next.to_string())
+                        .replace("{1}", &(current - 1).to_string())
+                        .into(),
+                );
+                ui.set_settings_dialog_confirm(tr(ui, 1500, "Reduce").into());
+                ui.set_settings_dialog_index(0);
+                ui.set_settings_dialog_open(true);
+            } else {
+                emu_set(ui, "slots", value);
+            }
+        }
         "emu-position" => emu_set(ui, "position", value),
         "game-fill" => start_bulk(ui, value),
         "update-channel" => {
@@ -3161,6 +3195,7 @@ fn page_confirm(ui: &HomeWindow, view: i32, key: &str) {
             });
             /* Turning Hardcore on first explains what it takes away. */
             if field == "hardcore" && on {
+                STATE.with(|st| st.borrow_mut().dialog_pending = "hardcore".into());
                 ui.set_settings_dialog_title(tr(ui, 907, "Turn On Hardcore Mode?").into());
                 ui.set_settings_dialog_body(tr(ui, 908, "Achievements are earned as on the original console, with no help. While Hardcore Mode is on, save states and fast-forward are off: every game starts from the beginning and only the game's own saves are kept. RetroArch also blocks cheats, rewind and slow motion. You can turn it off at any time.").into());
                 ui.set_settings_dialog_confirm(tr(ui, 909, "Turn On").into());
@@ -3328,18 +3363,28 @@ pub fn notes_action(ui: &HomeWindow, action: &str) {
     ui.set_notes_scroll(next.clamp(0.0, max));
 }
 
-/* Settings confirmation dialog (only Turn On Hardcore Mode for now):
- * left/right/up/down move between Cancel and the action, Back cancels. */
+/* Settings confirmation dialog (Turn On Hardcore Mode, Reduce Save State
+ * Slots): left/right/up/down move between Cancel and the action, Back
+ * cancels. The pending action itself is in STATE.dialog_pending, set by
+ * whoever opened the dialog. */
 pub fn dialog_action(ui: &HomeWindow, action: &str) {
     match action {
         "menu_left" | "menu_right" | "menu_up" | "menu_down" => {
             ui.set_settings_dialog_index(1 - ui.get_settings_dialog_index());
         }
-        "menu_back" => ui.set_settings_dialog_open(false),
+        "menu_back" => {
+            ui.set_settings_dialog_open(false);
+            STATE.with(|st| st.borrow_mut().dialog_pending.clear());
+        }
         "menu_confirm" => {
             ui.set_settings_dialog_open(false);
+            let pending = STATE.with(|st| std::mem::take(&mut st.borrow_mut().dialog_pending));
             if ui.get_settings_dialog_index() == 1 {
-                set_achievements(ui, "hardcore", true);
+                if let Some(value) = pending.strip_prefix("slots:") {
+                    emu_set(ui, "slots", value.to_owned());
+                } else if pending == "hardcore" {
+                    set_achievements(ui, "hardcore", true);
+                }
             }
         }
         _ => {}

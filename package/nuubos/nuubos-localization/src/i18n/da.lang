@@ -1496,6 +1496,10 @@
 1495=Når låget åbnes, vågner konsollen. Dvale med lukket låg bruger mere strøm.
 1496=Med lukket låg bruges HyperSleep: kun tænd/sluk-knappen vækker den.
 1497=EKSPERIMENTELT
+1498=Færre gemmeslots?
+1499=Gemte spil i slot {0} til {1} forbliver på SD-kortet, men er ikke tilgængelige fra slotlisten, før du hæver denne grænse igen.
+1500=Reducer
+1501=Det gemte spil i slot {0} forbliver på SD-kortet, men er ikke tilgængeligt fra slotlisten, før du hæver denne grænse igen.
 1502=Download 32-bit-understøttelse
 1503=Fjern 32-bit-understøttelse
 1504=Kræves af ports lavet til 32-bit-systemer, cirka {0}
