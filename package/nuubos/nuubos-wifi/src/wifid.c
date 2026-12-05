@@ -38,8 +38,9 @@
 #define WPA_CTRL_SOCKET "/var/run/wpa_supplicant/" WIFI_IFACE
 #define WPA_MONITOR_DIR "/run/nuubos"
 #define DHCP_LOG "/run/nuubos/wifi-dhcp.log"
-/* Present while the user's Disconnect (or Wi-Fi off) stands: nuubos-suspend must not
- * reassociate on resume. In /run: a reboot connects again. */
+/* Present while the user's Disconnect (or Wi-Fi off) stands:
+ * nuubos-suspend must not reassociate on resume, and a scan is not shown
+ * as connecting. In /run: a reboot connects again. */
 #define USER_DISCONNECT_FILE "/run/nuubos/wifi-user-disconnected"
 #define MAX_NETWORKS 64
 #define MAX_CAPTURE 32768
@@ -783,6 +784,10 @@ static void refresh_state(struct wifi_state *state)
 
     if (strcmp(wpa_state, "COMPLETED") == 0)
         copy_string(state->state, sizeof(state->state), "connected");
+    else if (strcmp(wpa_state, "INTERFACE_DISABLED") != 0 &&
+             access(USER_DISCONNECT_FILE, F_OK) == 0)
+        /* As statusd: a scan is not a connection attempt then. */
+        copy_string(state->state, sizeof(state->state), "disconnected");
     else if (strcmp(wpa_state, "SCANNING") == 0 ||
              strcmp(wpa_state, "AUTHENTICATING") == 0 ||
              strcmp(wpa_state, "ASSOCIATING") == 0 ||
