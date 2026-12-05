@@ -43,6 +43,8 @@ run DISCONNECTED disconnected
 run SCANNING disconnected
 run COMPLETED connected
 run INTERFACE_DISABLED off
-grep -q '^#define USER_DISCONNECT_FILE "/run/nuubos/wifi-user-disconnected"$' "$SRC" ||
-    { echo "[FAIL] marker path differs from wifid's"; FAIL=1; }
+WIFID="$HERE/../../nuubos-wifi/src/wifid.c"
+MARKER="$(grep '^#define USER_DISCONNECT_FILE ' "$SRC")"
+[ -n "$MARKER" ] && [ "$MARKER" = "$(grep '^#define USER_DISCONNECT_FILE ' "$WIFID")" ] ||
+    { echo "[FAIL] statusd and wifid disagree on the marker path"; FAIL=1; }
 exit "$FAIL"
