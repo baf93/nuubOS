@@ -31,8 +31,14 @@ define NUUBOS_BLUETOOTH_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/etc/init.d/S45nuubos-bluetoothd
 	$(INSTALL) -D -m 0644 $(@D)/org.nuubOS.Bluetooth.conf \
 		$(TARGET_DIR)/usr/share/dbus-1/system.d/org.nuubOS.Bluetooth.conf
-	$(INSTALL) -D -m 0644 $(@D)/main.conf \
+endef
+
+# BlueZ installs its own main.conf: ours replaces it at finalize, so a
+# later reinstall of bluez5_utils (e.g. a version bump) cannot undo it.
+define NUUBOS_BLUETOOTH_INSTALL_MAIN_CONF
+	$(INSTALL) -D -m 0644 $(NUUBOS_BLUETOOTH_SITE)/main.conf \
 		$(TARGET_DIR)/etc/bluetooth/main.conf
 endef
+NUUBOS_BLUETOOTH_TARGET_FINALIZE_HOOKS += NUUBOS_BLUETOOTH_INSTALL_MAIN_CONF
 
 $(eval $(generic-package))

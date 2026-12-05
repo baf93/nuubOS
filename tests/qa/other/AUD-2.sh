@@ -25,12 +25,19 @@ check "output back to auto" test "$(kv mode <<<"$st1")" = auto
 check "applications volume back to its default (100)" test "$(kv volume.applications <<<"$st1")" = 100
 remote "$restore" >/dev/null
 st2="$(remote 'nuubos-audioctl status')"
-conf2="$(remote 'grep "^AUDIO_" /state/config/nuubos.conf | sort')"
 for k in mode volume.speaker volume.headphones volume.bluetooth volume.usb volume.system volume.applications volume.home_music system.navigation_enabled system.power_enabled volume.step; do
     check "$k back ($(kv "$k" <<<"$st0") -> $(kv "$k" <<<"$st2"))" test "$(kv "$k" <<<"$st0")" = "$(kv "$k" <<<"$st2")"
 done
 check "notification sounds back ($ntf)" test "$(qsock audiod 'SYSTEM NOTIFY GET' | tr -d '\r\n')" = "$ntf"
 # A missing sound toggle line means its default (1): the reset writes it out.
 norm() { { cat; printf 'AUDIO_SYSTEM_NAVIGATION_ENABLED=1\nAUDIO_SYSTEM_NOTIFY_ENABLED=1\nAUDIO_SYSTEM_POWER_ENABLED=1\n'; } | sort -t= -k1,1 -u -s; }
+# audiod writes volumes 400 ms after the last change (debounce): poll.
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    conf2="$(remote 'grep "^AUDIO_" /state/config/nuubos.conf | sort')"
+    [ "$(norm <<<"$conf0")" = "$(norm <<<"$conf2")" ] && break
+    sleep 0.25
+done
+confdiff="$(diff <(norm <<<"$conf0") <(norm <<<"$conf2") | grep '^[<>]' | tr '\n' ' ')"
+[ -n "$confdiff" ] && qa_log "nuubos.conf AUDIO_* before (<) / after (>): $confdiff"
 check "AUDIO_* settings of nuubos.conf identical (missing toggle = default 1)" test "$(norm <<<"$conf0")" = "$(norm <<<"$conf2")"
 qa_done

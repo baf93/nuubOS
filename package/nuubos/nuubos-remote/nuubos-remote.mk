@@ -27,11 +27,16 @@ define NUUBOS_REMOTE_INSTALL_FILES
 	# The 0.1 CGI interface and its static files are replaced as a whole.
 	rm -rf $(TARGET_DIR)/usr/share/nuubos/web $(TARGET_DIR)/usr/lib/nuubos/web
 	cd $(@D)/web/www && find . -type f -exec $(INSTALL) -D -m 0644 {} $(TARGET_DIR)/usr/share/nuubos/web/{} \;
-	# lighttpd's own example init script is not used: nuubos-remotectl
-	# starts it only when Web administration is enabled.
-	rm -f $(TARGET_DIR)/etc/init.d/S50lighttpd
 endef
 NUUBOS_REMOTE_POST_INSTALL_TARGET_HOOKS += NUUBOS_REMOTE_INSTALL_FILES
+
+# lighttpd's own example init script is not used: nuubos-remotectl starts
+# it only when Web administration is enabled. Removed at finalize, so a
+# later reinstall of lighttpd (e.g. a version bump) cannot bring it back.
+define NUUBOS_REMOTE_REMOVE_LIGHTTPD_INIT
+	rm -f $(TARGET_DIR)/etc/init.d/S50lighttpd
+endef
+NUUBOS_REMOTE_TARGET_FINALIZE_HOOKS += NUUBOS_REMOTE_REMOVE_LIGHTTPD_INIT
 
 NUUBOS_REMOTE_DEPENDENCIES += host-python3
 define NUUBOS_REMOTE_INSTALL_NOTICES

@@ -1,0 +1,19 @@
+Mesa without target SPIRV-Tools when LLVM is off (nuubOS: Panfrost's CL
+kernels are precompiled on the host, docs/dev/perf-power.md).
+
+diff --git a/package/mesa3d/mesa3d.mk b/package/mesa3d/mesa3d.mk
+index 2796e9993a..09db9263f8 100644
+--- a/package/mesa3d/mesa3d.mk
++++ b/package/mesa3d/mesa3d.mk
+@@ -179,6 +179,11 @@ endif
+ ifeq ($(BR2_PACKAGE_MESA3D_NEEDS_PRECOMP_COMPILER),y)
+ MESA3D_CONF_OPTS += -Dmesa-clc=system -Dprecomp-compiler=system
+ MESA3D_DEPENDENCIES += host-mesa3d
++ifeq ($(BR2_PACKAGE_MESA3D_LLVM),)
++# Without LLVM nothing on the target compiles CL: no SPIRV-Tools either
++# (meson would otherwise pick it up from staging when it is there).
++MESA3D_CONF_OPTS += -Dspirv-tools=disabled
++endif
+ endif
+ 
+ ifeq ($(BR2_PACKAGE_MESA3D_VULKAN_DRIVER),)

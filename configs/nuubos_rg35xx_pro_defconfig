@@ -91,7 +91,7 @@ BR2_PACKAGE_LIBDRM=y
 # GPU userspace - Mesa/Panfrost
 BR2_TOOLCHAIN_BUILDROOT_CXX=y
 BR2_PACKAGE_MESA3D=y
-# Mesa 26.2.7 without target LLVM: Panfrost's CL kernels are precompiled by
+# Mesa 26.2 without target LLVM: Panfrost's CL kernels are precompiled by
 # host-mesa3d (host LLVM, -Dprecomp-compiler=system), so the console needs no
 # libLLVM/clang/SPIR-V (~200 MB, libLLVM ~58 MB resident in every GL process;
 # patches/buildroot/0001, docs/dev/perf-power.md).

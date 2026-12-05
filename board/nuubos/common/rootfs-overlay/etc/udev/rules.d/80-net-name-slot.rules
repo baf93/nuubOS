@@ -1,0 +1,4 @@
+# nuubOS keeps the kernel's interface names (wlan0): Wi-Fi, the UI and the
+# init scripts expect them. Overrides eudev's rule of the same name, which
+# since eudev 3.2.15 renames an interface with a MAC address (wlx...) even
+# when it has no onboard/slot/path name.

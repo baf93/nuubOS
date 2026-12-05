@@ -1,0 +1,101 @@
+OpenSSL 4.1.1 instead of Buildroot's 3.5 LTS (nuubOS: libssl.so.4 since 1.0);
+libkrb5 without PKINIT/k5tls, which do not build with OpenSSL 4.
+Buildroot's 0003 (serialized install) is upstream in 4.1.
+
+diff --git a/package/libkrb5/libkrb5.mk b/package/libkrb5/libkrb5.mk
+index 6bf08a2516..05d68165fc 100644
+--- a/package/libkrb5/libkrb5.mk
++++ b/package/libkrb5/libkrb5.mk
+@@ -57,12 +57,15 @@ else
+ LIBKRB5_CONF_OPTS += --without-ldap
+ endif
+ 
++# nuubOS: PKINIT (smart card / certificate preauth) and the k5tls plugin
++# (KDC over an HTTPS proxy) do not build with OpenSSL 4 (opaque
++# ASN1_STRING, const X509 names) and are not needed.
+ ifeq ($(BR2_PACKAGE_LIBOPENSSL),y)
+ LIBKRB5_CONF_OPTS += \
+-	--enable-pkinit \
++	--disable-pkinit \
+ 	--with-crypto-impl=openssl \
+ 	--with-spake-openssl \
+-	--with-tls-impl=openssl
++	--without-tls-impl
+ LIBKRB5_DEPENDENCIES += openssl
+ else
+ LIBKRB5_CONF_OPTS += \
+diff --git a/package/libopenssl/0003-Serialize-install-process-to-avoid-multiple-make-dep.patch b/package/libopenssl/0003-Serialize-install-process-to-avoid-multiple-make-dep.patch
+deleted file mode 100644
+index 176375c000..0000000000
+--- a/package/libopenssl/0003-Serialize-install-process-to-avoid-multiple-make-dep.patch
++++ /dev/null
+@@ -1,44 +0,0 @@
+-From 4562b002366535b3d387fae7fa1dbd8e315ae142 Mon Sep 17 00:00:00 2001
+-From: Neil Horman <nhorman@openssl.org>
+-Date: Mon, 14 Apr 2025 12:23:15 -0400
+-Subject: [PATCH] Serialize install process to avoid multiple make depend
+- operations
+-
+-If make install is run with a large -j value (make install -j N , where
+-N > 1)
+-
+-We can run into a situation in which the install fails because multiple
+-make depend operations are running in parallel, which will fail due to
+-makefile rewriting.
+-
+-Serialize the install process to guarantee that those operations don't
+-step on one another
+-
+-Fixes # 27074
+-
+-Upstream: https://github.com/openssl/openssl/pull/27388
+-Signed-off-by: Peter Korsgaard <peter@korsgaard.com>
+----
+- Configurations/unix-Makefile.tmpl | 6 +++++-
+- 1 file changed, 5 insertions(+), 1 deletion(-)
+-
+-diff --git a/Configurations/unix-Makefile.tmpl b/Configurations/unix-Makefile.tmpl
+-index 5bf397eba0..806084ac0c 100644
+---- a/Configurations/unix-Makefile.tmpl
+-+++ b/Configurations/unix-Makefile.tmpl
+-@@ -662,7 +662,11 @@ depend: Makefile
+- # Install helper targets #############################################
+- ##@ Installation
+- 
+--install: install_sw install_ssldirs {- "install_docs" if !$disabled{docs}; -} {- $disabled{fips} ? "" : "install_fips" -} ## Install software and documentation, create OpenSSL directories
+-+install: Makefile ## Install software and documentation, create OpenSSL directories
+-+	$(MAKE) install_sw
+-+	$(MAKE) install_ssldirs
+-+	{- "\$(MAKE) install_docs" if !$disabled{docs} -}
+-+	{- "\$(MAKE) install_fips" if !$disabled{fips} -}
+- 
+- uninstall: {- "uninstall_docs" if !$disabled{docs}; -} uninstall_sw {- $disabled{fips} ? "" : "uninstall_fips" -} ## Uninstall software and documentation
+- 
+--- 
+-2.39.5
+-
+diff --git a/package/libopenssl/libopenssl.hash b/package/libopenssl/libopenssl.hash
+index e9303cb085..ecf0905b7a 100644
+--- a/package/libopenssl/libopenssl.hash
++++ b/package/libopenssl/libopenssl.hash
+@@ -1,5 +1,5 @@
+-# From https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz.sha256
+-sha256  809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  openssl-3.5.10.tar.gz
++# From https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz.sha256
++sha256  cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62  openssl-4.1.1.tar.gz
+ 
+ # License files
+ sha256  7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a  LICENSE.txt
+diff --git a/package/libopenssl/libopenssl.mk b/package/libopenssl/libopenssl.mk
+index aab95d289f..f42eb9fc1b 100644
+--- a/package/libopenssl/libopenssl.mk
++++ b/package/libopenssl/libopenssl.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-LIBOPENSSL_VERSION = 3.5.10
++LIBOPENSSL_VERSION = 4.1.1
+ LIBOPENSSL_SITE = https://github.com/openssl/openssl/releases/download/openssl-$(LIBOPENSSL_VERSION)
+ LIBOPENSSL_SOURCE = openssl-$(LIBOPENSSL_VERSION).tar.gz
+ LIBOPENSSL_LICENSE = Apache-2.0

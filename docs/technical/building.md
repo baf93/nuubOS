@@ -15,7 +15,7 @@ does not matter.
 ```sh
 git clone https://github.com/baf93/nuubOS.git
 cd nuubOS
-./scripts/bootstrap-buildroot.sh   # clones Buildroot 2026.08 into external/buildroot
+./scripts/bootstrap-buildroot.sh   # clones Buildroot 2026.11 into external/buildroot
 ./scripts/dev.sh                   # builds nuubos-dev:0.5 and opens a shell in it
 ./scripts/compile.sh               # in the container
 ```

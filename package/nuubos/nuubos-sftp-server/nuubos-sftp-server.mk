@@ -20,7 +20,13 @@ endef
 define NUUBOS_SFTP_SERVER_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(OPENSSH_DIR)/sftp-server $(TARGET_DIR)/usr/libexec/sftp-server.bin
 	$(INSTALL) -D -m 0755 $(@D)/sftp-server $(TARGET_DIR)/usr/libexec/sftp-server
+endef
+
+# OpenSSH always installs its /etc/ssh configs: removed at finalize, so a
+# later reinstall of openssh (e.g. a version bump) cannot bring them back.
+define NUUBOS_SFTP_SERVER_REMOVE_SSH_CONFIG
 	$(RM) -rf $(TARGET_DIR)/etc/ssh
 endef
+NUUBOS_SFTP_SERVER_TARGET_FINALIZE_HOOKS += NUUBOS_SFTP_SERVER_REMOVE_SSH_CONFIG
 
 $(eval $(generic-package))

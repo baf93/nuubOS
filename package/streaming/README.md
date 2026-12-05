@@ -57,9 +57,10 @@ whole system 6-9 % of four cores including labwc composition.
 
 ## FFmpeg
 
-FFmpeg 7.1.5 (Buildroot bump in `patches/buildroot/0002-ffmpeg-7.1.5-*.patch`:
-version, hash, no `--disable-crystalhd`, Buildroot patches that are upstream
-or MIPS/x86/MMAL-only dropped) with `patches/packages/ffmpeg/7.1.5/`:
+FFmpeg 7.1.6 (`patches/buildroot/0002-ffmpeg-7.1.6-*.patch`: Buildroot
+2026.08's 7.1 package on Buildroot 2026.11, which ships 9.0: version, hash, no
+`--disable-crystalhd`, Buildroot patches that are upstream or MIPS/x86/MMAL-only
+dropped) with `patches/packages/ffmpeg/7.1.6/`:
 
 - 0001-0014: Jonas Karlman's V4L2 request API hwaccel series, branch
   `v4l2-request-n7.1.3` of github.com/Kwiboo/FFmpeg, unchanged. This series
@@ -85,7 +86,7 @@ programs, formats, filters, encoders or swscale; ~2 MB libavcodec).
 | enet (bundled in moonlight-common-c) | MIT | |
 | h264bitstream (bundled) | LGPL-2.1+ | |
 | SDL_GameControllerDB (bundled, installed) | Zlib | |
-| FFmpeg 7.1.5 + V4L2 request patches | LGPL-2.1+ | built without GPL components |
+| FFmpeg 7.1.6 + V4L2 request patches | LGPL-2.1+ | built without GPL components |
 | Opus | BSD-3-Clause | |
 | libcurl | curl (MIT-style) | |
 | Moonlight application icon | MIT (nuubOS original artwork, `nuubos-streaming/src/app/moonlight.svg`) | the Moonlight project logo is not shipped |

@@ -1,0 +1,359 @@
+FFmpeg 7.1.6 instead of Buildroot's 9.0 (nuubOS: Steam Link links libavcodec.so.61,
+the V4L2-request series is for 7.1): Buildroot 2026.08's ffmpeg package at 7.1.6.
+
+diff --git a/package/ffmpeg/0001-swscale-x86-yuv2rgb-Fix-build-without-SSSE3.patch b/package/ffmpeg/0001-swscale-x86-yuv2rgb-Fix-build-without-SSSE3.patch
+deleted file mode 100644
+index 5979b39035..0000000000
+--- a/package/ffmpeg/0001-swscale-x86-yuv2rgb-Fix-build-without-SSSE3.patch
++++ /dev/null
+@@ -1,43 +0,0 @@
+-From bf8eae2d30a205bb76ac625e04c0351106981b9e Mon Sep 17 00:00:00 2001
+-From: Parker Ernest <@>
+-Date: Sun, 23 Feb 2020 13:22:42 +0100
+-Subject: [PATCH] swscale/x86/yuv2rgb: Fix build without SSSE3
+-
+-commit fc6a5883d6af8cae0e96af84dda0ad74b360a084 breaks build on
+-x86_64 CPUs which do not have SSSE3, e.g. AMD Phenom-II
+-
+-Signed-off-by: Michael Niedermayer <michael@niedermayer.cc>
+-
+-Upstream: https://patchwork.ffmpeg.org/project/ffmpeg/patch/20200223122256.23402-1-michael@niedermayer.cc/
+-
+-[Bernd: rebased for 9.0.3]
+-Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
+-[yann.morin.1998@free.fr: fix reference top patchwork and SoB order]
+-Signed-off-by: Yann E. MORIN <yann.morin.1998@free.fr>
+----
+- libswscale/x86/yuv2rgb.c | 2 ++
+- 1 file changed, 2 insertions(+)
+-
+-diff --git a/libswscale/x86/yuv2rgb.c b/libswscale/x86/yuv2rgb.c
+-index 2291c84e53..d4e23dce45 100644
+---- a/libswscale/x86/yuv2rgb.c
+-+++ b/libswscale/x86/yuv2rgb.c
+-@@ -265,6 +265,7 @@ av_cold SwsFunc ff_yuv2rgb_init_x86(SwsInternal *c)
+-     int cpu_flags = av_get_cpu_flags();
+- 
+-     /* the converters need at least one block of 16 pixels */
+-+#if HAVE_SSSE3
+-     if (EXTERNAL_SSSE3(cpu_flags) && c->opts.dst_w >= 16) {
+-         switch (c->opts.dst_format) {
+-         case AV_PIX_FMT_RGB32:
+-@@ -297,6 +298,7 @@ av_cold SwsFunc ff_yuv2rgb_init_x86(SwsInternal *c)
+- #endif
+-         }
+-     }
+-+#endif
+- 
+- #endif /* HAVE_X86ASM */
+-     return NULL;
+--- 
+-2.26.2
+-
+diff --git a/package/ffmpeg/0002-avcodec-vaapi_h264-skip-decode-if-pic-has-no-slices.patch b/package/ffmpeg/0002-avcodec-vaapi_h264-skip-decode-if-pic-has-no-slices.patch
+index dfeb37b1e1..2892df9d81 100644
+--- a/package/ffmpeg/0002-avcodec-vaapi_h264-skip-decode-if-pic-has-no-slices.patch
++++ b/package/ffmpeg/0002-avcodec-vaapi_h264-skip-decode-if-pic-has-no-slices.patch
+@@ -10,19 +10,19 @@ Corresponding kodi bug: https://github.com/xbmc/xbmc/issues/15704
+ Downloaded from Kodi ffmpeg repo:
+ https://github.com/xbmc/FFmpeg/commit/2c6b3f357331e203ad87214984661c40704aceb7
+ 
+-Upstream: http://ffmpeg.org/pipermail/ffmpeg-devel/2019-March/240863.html
++Patch was sent upstream:
++http://ffmpeg.org/pipermail/ffmpeg-devel/2019-March/240863.html
+ 
+-[Bernd: rebased for 9.0]
+-Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
++Signed-off-by: Bernd Kuhls <bernd.kuhls@t-online.de>
+ ---
+  libavcodec/vaapi_h264.c | 5 +++++
+  1 file changed, 5 insertions(+)
+ 
+ diff --git a/libavcodec/vaapi_h264.c b/libavcodec/vaapi_h264.c
+-index 7f00da09fc..01bbb42dbd 100644
++index dd2a6571604..e521a05c4ff 100644
+ --- a/libavcodec/vaapi_h264.c
+ +++ b/libavcodec/vaapi_h264.c
+-@@ -323,6 +323,11 @@ static int vaapi_h264_end_frame(AVCodecContext *avctx)
++@@ -314,6 +314,11 @@ static int vaapi_h264_end_frame(AVCodecContext *avctx)
+      H264SliceContext *sl = &h->slice_ctx[0];
+      int ret;
+  
+@@ -34,6 +34,3 @@ index 7f00da09fc..01bbb42dbd 100644
+      ret = ff_vaapi_decode_issue(avctx, pic);
+      if (ret < 0)
+          goto finish;
+--- 
+-2.47.3
+-
+diff --git a/package/ffmpeg/0003-libavutil-Fix-mips-build.patch b/package/ffmpeg/0003-libavutil-Fix-mips-build.patch
+deleted file mode 100644
+index ce72514d67..0000000000
+--- a/package/ffmpeg/0003-libavutil-Fix-mips-build.patch
++++ /dev/null
+@@ -1,74 +0,0 @@
+-From e9d97f9d29ce57d7a5a62607c2a08e091a06de6e Mon Sep 17 00:00:00 2001
+-From: Bernd Kuhls <bernd.kuhls@t-online.de>
+-Date: Sun, 6 Jun 2021 08:54:53 +0200
+-Subject: [PATCH] libavutil: Fix mips build
+-
+-Check for sys/auxv.h because not all toolchains contain this header.
+-
+-Fixes https://trac.ffmpeg.org/ticket/9138
+-
+-Upstream: http://ffmpeg.org/pipermail/ffmpeg-devel/2021-June/281272.html
+-
+-[Bernd: rebased for 9.0]
+-Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
+-[Dario: make the patch to be applied with fuzz factor 0]
+-Signed-off-by: Dario Binacchi <dario.binacchi@amarulasolutions.com>
+----
+- configure            | 2 ++
+- libavutil/mips/cpu.c | 6 +++---
+- 2 files changed, 5 insertions(+), 3 deletions(-)
+-
+-diff --git a/configure b/configure
+-index 374bd5c151..fbb108506d 100755
+---- a/configure
+-+++ b/configure
+-@@ -2480,6 +2480,7 @@ HEADERS_LIST="
+-     malloc_h
+-     poll_h
+-     pthread_np_h
+-+    sys_auxv_h
+-     sys_hwprobe_h
+-     sys_param_h
+-     sys_resource_h
+-@@ -7088,6 +7089,7 @@ check_func_headers VideoToolbox/VideoToolbox.h VTPixelTransferSessionCreate -fra
+- check_func_headers VideoToolbox/VideoToolbox.h VTPixelRotationSessionCreate -framework VideoToolbox
+- check_headers windows.h
+- check_headers asm/types.h
+-+check_headers sys/auxv.h
+- 
+- # it seems there are versions of clang in some distros that try to use the
+- # gcc headers, which explodes for stdatomic
+-diff --git a/libavutil/mips/cpu.c b/libavutil/mips/cpu.c
+-index 2009c70f71..3e1d44c2ff 100644
+---- a/libavutil/mips/cpu.c
+-+++ b/libavutil/mips/cpu.c
+-@@ -19,7 +19,7 @@
+- #include "libavutil/cpu.h"
+- #include "libavutil/cpu_internal.h"
+- #include "config.h"
+--#if defined __linux__ || defined __ANDROID__
+-+#if (defined __linux__ || defined __ANDROID__) && HAVE_SYS_AUXV_H
+- #include <stdint.h>
+- #include <stdio.h>
+- #include <string.h>
+-@@ -28,7 +28,7 @@
+- #include "libavutil/avstring.h"
+- #endif
+- 
+--#if defined __linux__ || defined __ANDROID__
+-+#if (defined __linux__ || defined __ANDROID__) && HAVE_SYS_AUXV_H
+- 
+- #define HWCAP_LOONGSON_CPUCFG (1 << 14)
+- 
+-@@ -105,7 +105,7 @@ static int cpu_flags_cpuinfo(void)
+- 
+- int ff_get_cpu_flags_mips(void)
+- {
+--#if defined __linux__ || defined __ANDROID__
+-+#if (defined __linux__ || defined __ANDROID__) && HAVE_SYS_AUXV_H
+-     if (cpucfg_available())
+-         return cpu_flags_cpucfg();
+-     else
+--- 
+-2.34.1
+-
+diff --git a/package/ffmpeg/0004-avutil-arm-fix-armv5-build.patch b/package/ffmpeg/0004-avutil-arm-fix-armv5-build.patch
+deleted file mode 100644
+index 5f0a6bc325..0000000000
+--- a/package/ffmpeg/0004-avutil-arm-fix-armv5-build.patch
++++ /dev/null
+@@ -1,47 +0,0 @@
+-From d79bcb8ff738af8d15021cbe746c23cc245e03d6 Mon Sep 17 00:00:00 2001
+-From: Bernd Kuhls <bernd@kuhls.net>
+-Date: Fri, 30 Oct 2026 08:52:16 +0100
+-Subject: [PATCH] avutil/arm: fix armv5 build
+-MIME-Version: 1.0
+-Content-Type: text/plain; charset=UTF-8
+-Content-Transfer-Encoding: 8bit
+-
+-https://code.ffmpeg.org/FFmpeg/FFmpeg/commit/471db1d323aaed50ff922f0da76ecc8e45c4e817
+-
+-added armv6 optimizations and guarded the include with
+-
+-  #elif ARCH_ARM && HAVE_ARMV6
+-
+-but guarded the code only with
+-
+-  #elif ARCH_ARM
+-
+-causing a build error with armv5 toolchains:
+-
+-libavutil/pixelutils.c: In function ‘av_pixelutils_get_sad_fn’:
+-libavutil/pixelutils.c:102:5: error: implicit declaration of function
+- ‘ff_pixelutils_sad_init_arm’ [-Wimplicit-function-declaration]
+-
+-Upstream: https://code.ffmpeg.org/FFmpeg/FFmpeg/commit/6d1bfd760916ab52814b950692d1c1635d29f3c7
+-
+-Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
+----
+- libavutil/pixelutils.c | 2 +-
+- 1 file changed, 1 insertion(+), 1 deletion(-)
+-
+-diff --git a/libavutil/pixelutils.c b/libavutil/pixelutils.c
+-index 869af809eb..7631469163 100644
+---- a/libavutil/pixelutils.c
+-+++ b/libavutil/pixelutils.c
+-@@ -30,7 +30,7 @@
+- 
+- #if ARCH_AARCH64 && HAVE_NEON
+- #include "aarch64/pixelutils.h"
+--#elif ARCH_ARM && HAVE_ARMV6
+-+#elif ARCH_ARM
+- #include "arm/pixelutils.h"
+- #elif ARCH_MIPS && HAVE_MSA
+- #include "mips/pixelutils.h"
+--- 
+-2.47.3
+-
+diff --git a/package/ffmpeg/0004-configure-add-extralibs-to-extralibs_xxx.patch b/package/ffmpeg/0004-configure-add-extralibs-to-extralibs_xxx.patch
+new file mode 100644
+index 0000000000..050b34fd89
+--- /dev/null
++++ b/package/ffmpeg/0004-configure-add-extralibs-to-extralibs_xxx.patch
+@@ -0,0 +1,47 @@
++From 0c288853630b7b4e004774c39945d4a804afcfa8 Mon Sep 17 00:00:00 2001
++From: Fabrice Fontaine <fontaine.fabrice@gmail.com>
++Date: Fri, 6 Aug 2021 09:17:20 +0200
++Subject: [PATCH] configure: add extralibs to extralibs_xxx
++
++Add extralibs to extralibs_xxx (e.g. extralibs_avformat) to allow
++applications such as motion to retrieve ffmpeg dependencies such as
++-latomic through pkg-config
++
++Signed-off-by: Fabrice Fontaine <fontaine.fabrice@gmail.com>
++[Upstream status: not upstreamable]
++Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
++[rebased for 6.0]
++---
++ configure | 18 +++++++++---------
++ 1 file changed, 9 insertions(+), 9 deletions(-)
++
++diff --git a/configure b/configure
++index 0bb3a7cf2b..3bda99e415 100755
++--- a/configure
+++++ b/configure
++@@ -7986,14 +7986,14 @@
++ source_path=${source_path}
++ LIBPREF=${LIBPREF}
++ LIBSUF=${LIBSUF}
++-extralibs_avutil="$avutil_extralibs"
++-extralibs_avcodec="$avcodec_extralibs"
++-extralibs_avformat="$avformat_extralibs"
++-extralibs_avdevice="$avdevice_extralibs"
++-extralibs_avfilter="$avfilter_extralibs"
++-extralibs_postproc="$postproc_extralibs"
++-extralibs_swscale="$swscale_extralibs"
++-extralibs_swresample="$swresample_extralibs"
+++extralibs_avutil="$avutil_extralibs $extralibs"
+++extralibs_avcodec="$avcodec_extralibs $extralibs"
+++extralibs_avformat="$avformat_extralibs $extralibs"
+++extralibs_avdevice="$avdevice_extralibs $extralibs"
+++extralibs_avfilter="$avfilter_extralibs $extralibs"
+++extralibs_postproc="$postproc_extralibs $extralibs"
+++extralibs_swscale="$swscale_extralibs $extralibs"
+++extralibs_swresample="$swresample_extralibs $extralibs"
++ EOF
++ 
++ for lib in $LIBRARY_LIST; do
++-- 
++2.30.2
++
+diff --git a/package/ffmpeg/ffmpeg.hash b/package/ffmpeg/ffmpeg.hash
+index ccbb2fe66a..6c730baef4 100644
+--- a/package/ffmpeg/ffmpeg.hash
++++ b/package/ffmpeg/ffmpeg.hash
+@@ -1,6 +1,5 @@
+ # Locally calculated
+-sha256  ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da  ffmpeg-9.0.3.tar.xz
+-sha256  019ab331eac814e4995c65dcc8076cc433a64bb4a5d2aa6aef5516922dd691e6  001-ffmpeg-all-libpostproc-plugin.patch
++sha256  d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f  ffmpeg-7.1.6.tar.xz
+ sha256  8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  COPYING.GPLv2
+ sha256  246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30  COPYING.LGPLv2.1
+ sha256  cb48bf09a11f5fb576cddb0431c8f5ed0a60157a9ec942adffc13907cbe083f2  LICENSE.md
+diff --git a/package/ffmpeg/ffmpeg.mk b/package/ffmpeg/ffmpeg.mk
+index 770aca0d95..a610ea8d88 100644
+--- a/package/ffmpeg/ffmpeg.mk
++++ b/package/ffmpeg/ffmpeg.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-FFMPEG_VERSION = 9.0.3
++FFMPEG_VERSION = 7.1.6
+ FFMPEG_SOURCE = ffmpeg-$(FFMPEG_VERSION).tar.xz
+ FFMPEG_SITE = https://ffmpeg.org/releases
+ FFMPEG_INSTALL_STAGING = YES
+@@ -16,15 +16,6 @@ FFMPEG_LICENSE += and GPL-2.0+
+ FFMPEG_LICENSE_FILES += COPYING.GPLv2
+ endif
+ 
+-FFMPEG_EXTRA_DOWNLOADS = \
+-	https://github.com/xbmc/xbmc/raw/refs/tags/22.0rc1-Piers/tools/depends/target/ffmpeg/001-ffmpeg-all-libpostproc-plugin.patch
+-
+-define FFMPEG_APPLY_POSTPROC_PATCH
+-	$(APPLY_PATCHES) $(@D) $(FFMPEG_DL_DIR) \
+-		001-ffmpeg-all-libpostproc-plugin.patch
+-endef
+-FFMPEG_PRE_PATCH_HOOKS += FFMPEG_APPLY_POSTPROC_PATCH
+-
+ FFMPEG_CPE_ID_VENDOR = ffmpeg
+ 
+ FFMPEG_CONF_OPTS = \
+@@ -61,7 +52,9 @@ FFMPEG_CONF_OPTS = \
+ 	--disable-libvo-amrwbenc \
+ 	--disable-symver \
+ 	--disable-doc \
+-	--disable-mmal
++	--disable-mmal \
++	--disable-omx \
++	--disable-omx-rpi
+ 
+ FFMPEG_DEPENDENCIES += host-pkgconf
+ 
+@@ -244,7 +237,7 @@ FFMPEG_CONF_OPTS += --enable-gnutls --disable-openssl
+ FFMPEG_DEPENDENCIES += gnutls
+ else
+ FFMPEG_CONF_OPTS += --disable-gnutls
+-ifeq ($(BR2_PACKAGE_LIBOPENSSL),y)
++ifeq ($(BR2_PACKAGE_OPENSSL),y)
+ # openssl isn't license compatible with GPL
+ ifeq ($(BR2_PACKAGE_FFMPEG_GPL)x$(BR2_PACKAGE_FFMPEG_NONFREE),yx)
+ FFMPEG_CONF_OPTS += --disable-openssl
+@@ -591,10 +584,6 @@ FFMPEG_CONF_OPTS += --cpu="$(GCC_TARGET_ARCH)"
+ endif
+ 
+ FFMPEG_CFLAGS = $(TARGET_CFLAGS)
+-FFMPEG_LDFLAGS = $(TARGET_LDFLAGS)
+-
+-# workaround for static_assert on uclibc-ng < 1.0.42
+-FFMPEG_CFLAGS += -Dstatic_assert=_Static_assert
+ 
+ ifeq ($(BR2_TOOLCHAIN_HAS_GCC_BUG_85180),y)
+ FFMPEG_CONF_OPTS += --disable-optimizations
+@@ -610,11 +599,7 @@ ifeq ($(BR2_ARM_INSTRUCTIONS_THUMB),y)
+ FFMPEG_CFLAGS += -marm
+ endif
+ 
+-ifeq ($(BR2_i386),y)
+-FFMPEG_LDFLAGS += -Wl,-z,notext
+-endif
+-
+-FFMPEG_CONF_ENV += CFLAGS="$(FFMPEG_CFLAGS)" LDFLAGS="$(FFMPEG_LDFLAGS)"
++FFMPEG_CONF_ENV += CFLAGS="$(FFMPEG_CFLAGS)"
+ FFMPEG_CONF_OPTS += $(call qstrip,$(BR2_PACKAGE_FFMPEG_EXTRACONF))
+ 
+ # Override FFMPEG_CONFIGURE_CMDS: FFmpeg does not support --target and others

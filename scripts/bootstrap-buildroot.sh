@@ -3,7 +3,7 @@
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BR="$ROOT/external/buildroot"
 REPO="https://github.com/buildroot/buildroot.git"
-REF="2026.08"
+REF="2026.11"
 
 mkdir -p "$ROOT/external"
 

@@ -56,7 +56,7 @@ LINUX_FIRMWARE_LICENSE = Redistributable binary firmware (LICENCE.rtlwifi_firmwa
 # Mesa (Panfrost, the GL path of every core and of the UI) at -O3:
 # Buildroot's -O2 (BR2_OPTIMIZE_2) otherwise overrides meson's buildtype
 # (docs/dev/perf-power.md 5.1). The later -O3 wins.
-# LTO was dropped for Mesa 26.2.7: upstream now rejects it at configure time
+# LTO was dropped for Mesa 26.2: upstream now rejects it at configure time
 # unless -Dallow-broken-lto=true, because it causes random, unreproducible
 # bugs. On 25.0.6 its measured gain was marginal (85/87 -> 84/84 % on the
 # busiest thread); with the Panfrost faults fixed, one less variable is worth
