@@ -2042,6 +2042,43 @@ static void overrides_path(const char *user, const char *game, char *out, size_t
 	snprintf(out, size, USERS_DIR "/%s/" GAME_SETTINGS_SUBDIR "/%s.conf", user, game);
 }
 
+/* Bundled cores that lost their -nuubOS build when an update made all
+ * of nuubOS's patches unnecessary (emulation.md, naming): a game or
+ * system set to the old id gets the same emulator under its upstream id,
+ * and RetroArch's folders named after the old core name move once. */
+static const struct {
+	const char *old_id, *new_id, *old_name, *new_name;
+} renamed_cores[] = {
+	{ "parallel_n64_nuubos", "parallel_n64", "ParaLLEl N64-nuubOS", "ParaLLEl N64" },
+};
+
+static const char *renamed_core(const char *core)
+{
+	for (size_t i = 0; i < sizeof(renamed_cores) / sizeof(renamed_cores[0]); i++)
+		if (!strcmp(core, renamed_cores[i].old_id))
+			return renamed_cores[i].new_id;
+	return core;
+}
+
+/* config/<core name> (overrides) and config/remaps/<core name> under the
+ * user's RetroArch folder; a folder already there under the new name
+ * wins (left as it is). */
+static void move_renamed_core_dirs(const char *ra_dir)
+{
+	static const char *const subdirs[] = { "config", "config/remaps" };
+
+	for (size_t i = 0; i < sizeof(renamed_cores) / sizeof(renamed_cores[0]); i++)
+		for (size_t s = 0; s < 2; s++) {
+			char from[PATH_MAX];
+			char to[PATH_MAX];
+
+			snprintf(from, sizeof(from), "%s/%s/%s", ra_dir, subdirs[s], renamed_cores[i].old_name);
+			snprintf(to, sizeof(to), "%s/%s/%s", ra_dir, subdirs[s], renamed_cores[i].new_name);
+			if (access(from, F_OK) == 0 && access(to, F_OK) != 0 && rename(from, to) != 0)
+				log_msg("emud: cannot move %s: %s", from, strerror(errno));
+		}
+}
+
 static void load_overrides_at(const char *path, struct game_overrides *o)
 {
 	char line[PATH_MAX + 32];
@@ -2059,7 +2096,7 @@ static void load_overrides_at(const char *path, struct game_overrides *o)
 			continue;
 		*eq++ = '\0';
 		if (!strcmp(line, "core"))
-			copy_text(o->core, sizeof(o->core), eq);
+			copy_text(o->core, sizeof(o->core), renamed_core(eq));
 		else if (!strcmp(line, "aspect"))
 			copy_text(o->aspect, sizeof(o->aspect), eq);
 		else if (!strcmp(line, "scaling"))
@@ -4723,6 +4760,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	    mkdir_p(DOWNLOADED_CORES) != 0 || mkdir_p(CACHE_DIR) != 0 ||
 	    mkdir_p(BIOS_DIR) != 0)
 		return "storage";
+	move_renamed_core_dirs(ra_dir);
 	wait_system_seed(session.core);
 	place_bios(session.system);
 	snprintf(path, sizeof(path), "%s/retroarch.cfg", ra_dir);
@@ -5009,6 +5047,7 @@ static const char *prepare_user_retroarch(char *base, size_t base_size,
 	if (mkdir_p(path) != 0 || mkdir_p(DOWNLOADED_CORES) != 0 ||
 	    mkdir_p(CACHE_DIR) != 0 || mkdir_p(BIOS_DIR) != 0)
 		return "storage";
+	move_renamed_core_dirs(ra_dir);
 	snprintf(path, sizeof(path), "%s/retroarch.cfg", ra_dir);
 	if (seed_file(DEFAULT_RA_CFG, path) != 0)
 		return "storage";

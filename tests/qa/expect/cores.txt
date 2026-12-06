@@ -31,7 +31,7 @@ mupen64plus_next_nuubos_libretro.so
 neocd_libretro.so
 np2kai_libretro.so
 o2em_libretro.so
-parallel_n64_nuubos_libretro.so
+parallel_n64_libretro.so
 pcsx_rearmed_libretro.so
 picodrive_libretro.so
 pokemini_libretro.so

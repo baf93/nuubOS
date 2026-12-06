@@ -9,7 +9,7 @@
 # RDP/RSP and the bundled GLideN64 (desktop GL headers; Mupen64Plus-Next
 # already provides GLideN64). Pinned upstream commit; part of the default
 # H700 core matrix (package/libretro/README.md).
-LIBRETRO_PARALLEL_N64_VERSION = 862071a8b786224905a763e8b15bdcaf75739341
+LIBRETRO_PARALLEL_N64_VERSION = c994dee138110a7386e3539d94222c14730a2a50
 LIBRETRO_PARALLEL_N64_SITE = $(call github,libretro,parallel-n64,$(LIBRETRO_PARALLEL_N64_VERSION))
 LIBRETRO_PARALLEL_N64_LICENSE = GPL-2.0
 LIBRETRO_PARALLEL_N64_LICENSE_FILES = mupen64plus-core/LICENSES
@@ -21,11 +21,16 @@ define LIBRETRO_PARALLEL_N64_BUILD_CMDS
 		HAVE_PARALLEL=0 HAVE_PARALLEL_RSP=0 HAVE_GLIDEN64=0 GIT_VERSION=" $(LIBRETRO_PARALLEL_N64_VERSION)"
 endef
 
-# Bundled as ParaLLEl N64-nuubOS (parallel_n64_nuubos, the N64 default):
-# patch 0001 fixes the audio stream of games that poll AI_LEN, 0002 the
-# library_name; upstream ParaLLEl N64 remains a download.
+# Upstream ParaLLEl N64 as it is (the N64 default): since c994dee upstream
+# hands the audio over like our former patch 0001 did, so the core lost its
+# -nuubOS name (emulation.md, naming; emud maps parallel_n64_nuubos). The
+# buildbot's build of the same id crashes with GLES (unsupported-cores.conf):
+# the bundled one always wins. The rm drops the files of the old name.
 define LIBRETRO_PARALLEL_N64_INSTALL_TARGET_CMDS
-	$(call LIBRETRO_NUUBOS_CORE_INSTALL,parallel_n64,parallel_n64_nuubos,$(@D)/parallel_n64_libretro.so)
+	$(INSTALL) -D -m 0755 $(@D)/parallel_n64_libretro.so \
+		$(TARGET_DIR)/usr/lib/libretro/parallel_n64_libretro.so
+	rm -f $(TARGET_DIR)/usr/lib/libretro/parallel_n64_nuubos_libretro.so \
+		$(TARGET_DIR)/usr/share/libretro/info/parallel_n64_nuubos_libretro.info
 endef
 
 $(eval $(generic-package))

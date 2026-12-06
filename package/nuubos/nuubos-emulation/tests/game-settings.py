@@ -32,8 +32,8 @@ import zlib
 nes_header = b'NES\x1a\x02\x01\x01' + b'\0' * 9
 open(ud + '/roms/nes/Pal.nes', 'wb').write(nes_header + b'P' * 4096)
 open(ud + '/roms/nes/Ntsc.nes', 'wb').write(nes_header + b'N' * 4096)
-open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64_nuubos\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\n')
-for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64_nuubos', 'flycast_nuubos', 'puae', 'geolith'):
+open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\n')
+for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith'):
     open(cores + '/%s_libretro.so' % c, 'w').write('')
 open(emu_share + '/retroarch.cfg', 'w').write(
     'aspect_ratio_index = "22"\nvideo_smooth = "false"\nvideo_shader_enable = "true"\n'
@@ -233,7 +233,18 @@ try:
     os.makedirs(radir, exist_ok=True)
     open(radir + '/retroarch-core-options.cfg', 'w').write(
         'opt_a = "disabled"\nopt_b = "3"\nopt_c = "x"\n')
+    # A core that lost its -nuubOS name (ParaLLEl N64, 2026-12-06): its
+    # RetroArch folders move once; one already under the new name wins.
+    for sub in ('config', 'config/remaps'):
+        os.makedirs(radir + '/' + sub + '/ParaLLEl N64-nuubOS')
+        open(radir + '/' + sub + '/ParaLLEl N64-nuubOS/old.cfg', 'w').write('')
+    os.makedirs(radir + '/config/remaps/ParaLLEl N64')
     check('launch', cmd('emud.sock', 'LAUNCH\t' + game).startswith('OK'))
+    check('renamed core folder moved', os.path.exists(radir + '/config/ParaLLEl N64/old.cfg')
+          and not os.path.exists(radir + '/config/ParaLLEl N64-nuubOS'))
+    check('renamed core folder kept when the new one exists',
+          os.path.exists(radir + '/config/remaps/ParaLLEl N64-nuubOS/old.cfg')
+          and os.listdir(radir + '/config/remaps/ParaLLEl N64') == [])
     opts = open(radir + '/retroarch-core-options.cfg').read()
     check('core option update applied', 'opt_a = "2"\n' in opts)
     check('user core option kept', 'opt_b = "3"\n' in opts and 'opt_c = "x"\n' in opts)
@@ -414,6 +425,9 @@ try:
     check('system emulator is the game default', snes_ss.startswith('OK')
           and 'core_default=bsnes\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
     check('other system untouched', 'system_core=\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tn64' % game))
+    open(sysdir + '/n64.conf', 'w').write('core=parallel_n64_nuubos\n')
+    check('old core id read as its new one', 'system_core=parallel_n64\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tn64' % game))
+    os.remove(sysdir + '/n64.conf')
     check('system reset', cmd('emud.sock', 'SYSTEM_RESET\tpsx').startswith('OK')
           and cmd('emud.sock', 'SYSTEM_RESET\tsnes').startswith('OK') and os.listdir(sysdir) == [])
     cmd('emud.sock', 'GAME_RESET\t' + psx)
