@@ -1,0 +1,90 @@
+From: nuubOS <noreply@nuubos.invalid>
+Subject: [PATCH] preemptive frames: start after the first presented frame
+
+preempt_init() ran a core frame before the first frame of the run loop.
+That frame was presented while RetroArch still ignored the compositor's
+configure events (wayland ignore_configuration, cleared by the first GL
+resize), so the Wayland buffer kept its first size (810x540 on a 720x480
+panel at output scale 1.125) and every game launched with Preemptive
+Frames enabled came out zoomed in. The init now waits for the first frame
+the run loop presents, which is after that resize.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+---
+--- a/runahead.c
++++ b/runahead.c
+@@ -1413,6 +1413,10 @@
+       current_core->retro_set_input_state(runloop_st->retro_ctx.state_cb);
+ }
+ 
++/* nuubOS: preempt_init() was asked to start before the first frame
++ * and waits for the run loop to present one (see below). */
++bool preempt_init_pending = false;
++
+ /**
+  * preempt_init:
+  *
+@@ -1429,6 +1433,8 @@
+    unsigned run_ahead_frames     = settings->uints.run_ahead_frames;
+    bool run_ahead_hide_warnings  = settings->bools.run_ahead_hide_warnings;
+ 
++   preempt_init_pending          = false;
++
+    if (     runloop_st->preempt_data
+          || !preemptive_frames_enable
+          || !run_ahead_frames
+@@ -1446,10 +1452,17 @@
+    runloop_st->flags &= ~(RUNLOOP_FLAG_RUNAHEAD_AVAILABLE
+          | RUNLOOP_FLAG_RUNAHEAD_SECONDARY_CORE_AVAILABLE);
+ 
+-   /* Run at least one frame before attempting
+-    * retro_serialize_size or retro_serialize */
++   /* nuubOS: the frame needed before retro_serialize_size must be one
++    * the run loop presents. Run here, before the window has its final
++    * size, it left the Wayland buffer at its first size (810x540 on a
++    * 720x480 panel: picture zoomed in). Wait for the first loop frame. */
+    if (video_state_get_ptr()->frame_count == 0)
+-      runloop_st->current_core.retro_run();
++   {
++      runloop_st->flags |= RUNLOOP_FLAG_RUNAHEAD_AVAILABLE
++            | RUNLOOP_FLAG_RUNAHEAD_SECONDARY_CORE_AVAILABLE;
++      preempt_init_pending = true;
++      return false;
++   }
+ 
+    /* Allocate - same 'frames' setting as runahead */
+    if ((_msg = preempt_allocate(runloop_st, run_ahead_frames)))
+--- a/runloop.c
++++ b/runloop.c
+@@ -135,6 +135,7 @@
+ 
+ #ifdef HAVE_RUNAHEAD
+ #include "runahead.h"
++extern bool preempt_init_pending;
+ #endif
+ 
+ #ifdef HAVE_MENU
+@@ -7399,6 +7400,23 @@
+       want_runahead                     = want_runahead && !netplay_is_enabled;
+ #endif
+ 
++      /* nuubOS: preemptive frames start after the first presented frame;
++       * they replace run-ahead, which was decided above */
++      if (     preempt_init_pending
++            && video_state_get_ptr()->frame_count > 0)
++      {
++#ifdef HAVE_NETWORKING
++         /* Same rule as at content load: no preemptive frames in netplay */
++         if (netplay_is_enabled)
++            preempt_init_pending = false;
++         else
++#endif
++         {
++            preempt_init(runloop_st);
++            want_runahead = false;
++         }
++      }
++
+       if (want_runahead)
+          runahead_run(
+                runloop_st,
