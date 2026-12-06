@@ -1,0 +1,786 @@
+Beacon version update block 5a: point releases of Buildroot 2026.11 packages
+(PipeWire 1.6.12, WirePlumber 0.5.19, tzdata 2026f, glib 2.90.2, BlueZ 5.88, ...).
+Hashes: locally computed; glib, pango, cairo, kmod, sbc, bluez, linux-firmware,
+dbus and libevdev also checked against upstream checksum files.
+jpeg-turbo 0001 dropped: upstream in 3.2.1.
+
+diff --git a/package/bluez5_utils-headers/bluez5_utils-headers.mk b/package/bluez5_utils-headers/bluez5_utils-headers.mk
+index c4b230f367..32a1809aad 100644
+--- a/package/bluez5_utils-headers/bluez5_utils-headers.mk
++++ b/package/bluez5_utils-headers/bluez5_utils-headers.mk
+@@ -5,7 +5,7 @@
+ ################################################################################
+ 
+ # Keep the version and patches in sync with bluez5_utils
+-BLUEZ5_UTILS_HEADERS_VERSION = 5.87
++BLUEZ5_UTILS_HEADERS_VERSION = 5.88
+ BLUEZ5_UTILS_HEADERS_SOURCE = bluez-$(BLUEZ5_UTILS_VERSION).tar.xz
+ BLUEZ5_UTILS_HEADERS_SITE = $(BR2_KERNEL_MIRROR)/linux/bluetooth
+ BLUEZ5_UTILS_HEADERS_DL_SUBDIR = bluez5_utils
+diff --git a/package/bluez5_utils/bluez5_utils.hash b/package/bluez5_utils/bluez5_utils.hash
+index ca00a01207..efd3104c2c 100644
+--- a/package/bluez5_utils/bluez5_utils.hash
++++ b/package/bluez5_utils/bluez5_utils.hash
+@@ -1,5 +1,5 @@
+ # From https://www.kernel.org/pub/linux/bluetooth/sha256sums.asc:
+-sha256  26bdcf2cebd7310c6f598850606b037ef0c515fe6608ebc54d22c50c4c32b35f  bluez-5.87.tar.xz
++sha256  6952c39eb5f8b0ee712cc50ab3bcff03be17c410dd97ca640f4849d9a1653ba3  bluez-5.88.tar.xz
+ # Locally computed
+ sha256  b499eddebda05a8859e32b820a64577d91f1de2b52efa2a1575a2cb4000bc259  COPYING
+ sha256  ec60b993835e2c6b79e6d9226345f4e614e686eb57dc13b6420c15a33a8996e5  COPYING.LIB
+diff --git a/package/bluez5_utils/bluez5_utils.mk b/package/bluez5_utils/bluez5_utils.mk
+index 0d86fd1dcd..6a14b1638a 100644
+--- a/package/bluez5_utils/bluez5_utils.mk
++++ b/package/bluez5_utils/bluez5_utils.mk
+@@ -5,7 +5,7 @@
+ ################################################################################
+ 
+ # Keep the version and patches in sync with bluez5_utils-headers
+-BLUEZ5_UTILS_VERSION = 5.87
++BLUEZ5_UTILS_VERSION = 5.88
+ BLUEZ5_UTILS_SOURCE = bluez-$(BLUEZ5_UTILS_VERSION).tar.xz
+ BLUEZ5_UTILS_SITE = $(BR2_KERNEL_MIRROR)/linux/bluetooth
+ BLUEZ5_UTILS_INSTALL_STAGING = YES
+diff --git a/package/cairo/cairo.hash b/package/cairo/cairo.hash
+index 3c66c63f6d..9b8528f728 100644
+--- a/package/cairo/cairo.hash
++++ b/package/cairo/cairo.hash
+@@ -1,5 +1,5 @@
+ # From https://www.cairographics.org/releases/cairo-1.18.4.tar.xz.sha256sum
+-sha256  445ed8208a6e4823de1226a74ca319d3600e83f6369f99b14265006599c32ccb  cairo-1.18.4.tar.xz
++sha256  1c767308174337a74694da0f3ec069c271452163a1ef4540964c50c301f157d4  cairo-1.18.6.tar.xz
+ 
+ # Hash for license files:
+ sha256  67228a9f7c5f9b67c58f556f1be178f62da4d9e2e6285318d8c74d567255abdf  COPYING
+diff --git a/package/cairo/cairo.mk b/package/cairo/cairo.mk
+index 0c354c7414..6f7baa339a 100644
+--- a/package/cairo/cairo.mk
++++ b/package/cairo/cairo.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-CAIRO_VERSION = 1.18.4
++CAIRO_VERSION = 1.18.6
+ CAIRO_SOURCE = cairo-$(CAIRO_VERSION).tar.xz
+ CAIRO_LICENSE = LGPL-2.1 or MPL-1.1 (library)
+ CAIRO_LICENSE_FILES = COPYING COPYING-LGPL-2.1 COPYING-MPL-1.1
+diff --git a/package/dbus/dbus.hash b/package/dbus/dbus.hash
+index 3e4ee0d3e8..f548029533 100644
+--- a/package/dbus/dbus.hash
++++ b/package/dbus/dbus.hash
+@@ -1,7 +1,7 @@
+ # Locally calculated after checking pgp signature
+ # https://dbus.freedesktop.org/releases/dbus/dbus-1.16.2.tar.xz.asc
+ # using key 36EC5A6448A4F5EF79BEFE98E05AE1478F814C4F
+-sha256  0ba2a1a4b16afe7bceb2c07e9ce99a8c2c3508e5dec290dbb643384bd6beb7e2  dbus-1.16.2.tar.xz
++sha256  d08b05526c2cb7966a5fb79210d6112b1aca3d135f315c1b302e14b4b0297dac  dbus-1.16.4.tar.xz
+ 
+ # Locally calculated
+ sha256  150e5d08e1cb5e62b65967d7931acad2c42d98ec1bbb584bebb01921cbc853c2  COPYING
+diff --git a/package/dbus/dbus.mk b/package/dbus/dbus.mk
+index ef7cc767ad..da7fc30187 100644
+--- a/package/dbus/dbus.mk
++++ b/package/dbus/dbus.mk
+@@ -6,7 +6,7 @@
+ 
+ # When updating dbus, check if there are changes in session.conf and
+ # system.conf, and update the versions in the dbus-broker package accordingly.
+-DBUS_VERSION = 1.16.2
++DBUS_VERSION = 1.16.4
+ DBUS_SOURCE = dbus-$(DBUS_VERSION).tar.xz
+ DBUS_SITE = https://dbus.freedesktop.org/releases/dbus
+ DBUS_LICENSE = \
+diff --git a/package/exfatprogs/exfatprogs.hash b/package/exfatprogs/exfatprogs.hash
+index e73d9d884b..c5a6497a29 100644
+--- a/package/exfatprogs/exfatprogs.hash
++++ b/package/exfatprogs/exfatprogs.hash
+@@ -1,5 +1,5 @@
+ # From https://github.com/exfatprogs/exfatprogs/releases/download/1.2.9/exfatprogs-1.2.9.tar.xz.sha256
+-sha256  d9a42197c6ff9e6a8e923789413008e317415cf7a4ab85c486c5ffcaf49ca175  exfatprogs-1.2.9.tar.xz
++sha256  68464a07d90e9fda5475df68800b88eac2bc76076d157fd13cd8d936e0c369b0  exfatprogs-1.4.5.tar.xz
+ 
+ # Hash for license file
+ sha256  8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  COPYING
+diff --git a/package/exfatprogs/exfatprogs.mk b/package/exfatprogs/exfatprogs.mk
+index 638cb9caa4..febf34f5f3 100644
+--- a/package/exfatprogs/exfatprogs.mk
++++ b/package/exfatprogs/exfatprogs.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-EXFATPROGS_VERSION = 1.2.9
++EXFATPROGS_VERSION = 1.4.5
+ EXFATPROGS_SOURCE = exfatprogs-$(EXFATPROGS_VERSION).tar.xz
+ EXFATPROGS_SITE = https://github.com/exfatprogs/exfatprogs/releases/download/$(EXFATPROGS_VERSION)
+ EXFATPROGS_LICENSE = GPL-2.0+
+diff --git a/package/fcft/fcft.hash b/package/fcft/fcft.hash
+index 0a4c633f24..60cef34c36 100644
+--- a/package/fcft/fcft.hash
++++ b/package/fcft/fcft.hash
+@@ -1,3 +1,3 @@
+ # Locally computed
+-sha256  8dffe750027618e01dd4e6bc9aa9c889033c7abe4a661e9294192b58b4556264  fcft-3.3.2.tar.gz
++sha256  bb298772d625e7d917373d541456f34f1957a9e22b16f17f64158b2c3816563c  fcft-3.3.3.tar.gz
+ sha256  d534a23a31500a0ac958d9634b84f532bd73ff1aca1bb8f7debbcbebc16ff39a  LICENSE
+diff --git a/package/fcft/fcft.mk b/package/fcft/fcft.mk
+index 40b2d45a8f..cf9cfd86d5 100644
+--- a/package/fcft/fcft.mk
++++ b/package/fcft/fcft.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-FCFT_VERSION = 3.3.2
++FCFT_VERSION = 3.3.3
+ FCFT_SITE = https://codeberg.org/dnkl/fcft/releases/download/$(FCFT_VERSION)
+ FCFT_LICENSE = MIT
+ FCFT_LICENSE_FILES = LICENSE
+diff --git a/package/fontconfig/fontconfig.hash b/package/fontconfig/fontconfig.hash
+index e6f2e0771c..bcc6b372eb 100644
+--- a/package/fontconfig/fontconfig.hash
++++ b/package/fontconfig/fontconfig.hash
+@@ -1,5 +1,5 @@
+ # From https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/2.17.1/fontconfig-2.17.1.tar.xz.sha256sum
+-sha256  9f5cae93f4fffc1fbc05ae99cdfc708cd60dfd6612ffc0512827025c026fa541  fontconfig-2.17.1.tar.xz
++sha256  95013637eff5f81d4871dd16cd098c273264c16d0f9f0b27cc43b81b2794bee3  fontconfig-2.18.4.tar.xz
+ 
+ # Locally calculated
+ sha256  51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067  COPYING
+diff --git a/package/fontconfig/fontconfig.mk b/package/fontconfig/fontconfig.mk
+index 639f6ed51d..c44e8c1a8e 100644
+--- a/package/fontconfig/fontconfig.mk
++++ b/package/fontconfig/fontconfig.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-FONTCONFIG_VERSION = 2.17.1
++FONTCONFIG_VERSION = 2.18.4
+ FONTCONFIG_SITE = https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/$(FONTCONFIG_VERSION)
+ FONTCONFIG_SOURCE = fontconfig-$(FONTCONFIG_VERSION).tar.xz
+ FONTCONFIG_INSTALL_STAGING = YES
+diff --git a/package/freetype/freetype.hash b/package/freetype/freetype.hash
+index 9bd01d3ad6..7cc468e40b 100644
+--- a/package/freetype/freetype.hash
++++ b/package/freetype/freetype.hash
+@@ -1,6 +1,6 @@
+ # From https://sourceforge.net/projects/freetype/files/freetype2/2.14.3/
+-sha1  62e26b89a057ad4f1e28af977945d5c1975a8e67  freetype-2.14.3.tar.xz
+-sha256  36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f  freetype-2.14.3.tar.xz
++sha1  1cddd9a66c8ce2972c20890c07b7a75231c21787  freetype-2.15.0.tar.xz
++sha256  93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5  freetype-2.15.0.tar.xz
+ 
+ # Locally calculated
+ sha256  bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b  LICENSE.TXT
+diff --git a/package/freetype/freetype.mk b/package/freetype/freetype.mk
+index 634d9107fe..0e03b60edd 100644
+--- a/package/freetype/freetype.mk
++++ b/package/freetype/freetype.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-FREETYPE_VERSION = 2.14.3
++FREETYPE_VERSION = 2.15.0
+ FREETYPE_SOURCE = freetype-$(FREETYPE_VERSION).tar.xz
+ FREETYPE_SITE = https://download.savannah.gnu.org/releases/freetype
+ FREETYPE_INSTALL_STAGING = YES
+diff --git a/package/harfbuzz/harfbuzz.hash b/package/harfbuzz/harfbuzz.hash
+index 4bd6cf9bec..8f7acb2ad8 100644
+--- a/package/harfbuzz/harfbuzz.hash
++++ b/package/harfbuzz/harfbuzz.hash
+@@ -1,4 +1,4 @@
+ # From https://github.com/harfbuzz/harfbuzz/releases/tag/15.0.0
+-sha256  968536e9abd782f07f7954044c0c4020199fcdd39b41d221ec42d2a3be4a44df  harfbuzz-15.0.0.tar.xz
++sha256  e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb  harfbuzz-15.2.0.tar.xz
+ # Locally computed
+ sha256  ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64  COPYING
+diff --git a/package/harfbuzz/harfbuzz.mk b/package/harfbuzz/harfbuzz.mk
+index a68d8658b8..443896ca94 100644
+--- a/package/harfbuzz/harfbuzz.mk
++++ b/package/harfbuzz/harfbuzz.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-HARFBUZZ_VERSION = 15.0.0
++HARFBUZZ_VERSION = 15.2.0
+ HARFBUZZ_SITE = https://github.com/harfbuzz/harfbuzz/releases/download/$(HARFBUZZ_VERSION)
+ HARFBUZZ_SOURCE = harfbuzz-$(HARFBUZZ_VERSION).tar.xz
+ HARFBUZZ_LICENSE = MIT, ISC (ucdn library)
+diff --git a/package/hwdata/hwdata.hash b/package/hwdata/hwdata.hash
+index a698a26265..0ecc7d4279 100644
+--- a/package/hwdata/hwdata.hash
++++ b/package/hwdata/hwdata.hash
+@@ -1,4 +1,4 @@
+ # Locally calculated
+-sha256  f0c64cd7e31d70a5fb3a52e53ab50a61e74c0421a6381eaa45114eec3bde5fe7  hwdata-0.412.tar.gz
++sha256  553944a95d4ffedab13745a16a9fa552394f05b273b4a8318b11b0d456b23159  hwdata-0.414.tar.gz
+ sha256  8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  COPYING
+ sha256  21d0406f93e884a050426ebc21931839a45d56bfcbcbfdda7686d583f36f107f  LICENSE
+diff --git a/package/hwdata/hwdata.mk b/package/hwdata/hwdata.mk
+index 5858b821af..094d0a9eb5 100644
+--- a/package/hwdata/hwdata.mk
++++ b/package/hwdata/hwdata.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-HWDATA_VERSION = 0.412
++HWDATA_VERSION = 0.414
+ HWDATA_SITE = $(call github,vcrhonek,hwdata,v$(HWDATA_VERSION))
+ HWDATA_LICENSE = GPL-2.0+, BSD-3-Clause, XFree86 1.0
+ HWDATA_LICENSE_FILES = COPYING LICENSE
+diff --git a/package/jpeg-turbo/0001-libspng-Really-remove-gamma-correction-code.patch b/package/jpeg-turbo/0001-libspng-Really-remove-gamma-correction-code.patch
+deleted file mode 100644
+index 594e28f65c..0000000000
+--- a/package/jpeg-turbo/0001-libspng-Really-remove-gamma-correction-code.patch
++++ /dev/null
+@@ -1,113 +0,0 @@
+-From 0da22762971551462cfad8f0b11cfb037472a4e8 Mon Sep 17 00:00:00 2001
+-From: DRC <information@libjpeg-turbo.org>
+-Date: Thu, 16 Jul 2026 12:09:54 -0400
+-Subject: [PATCH] libspng: Really remove gamma correction code
+-
+-We really don't use it, and fpclassify() apparently introduces yet
+-another libm dependency in some cases (although I can't reproduce that.)
+-
+-Fixes #904
+-
+-Upstream: https://github.com/libjpeg-turbo/libjpeg-turbo/commit/0da22762971551462cfad8f0b11cfb037472a4e8
+-
+-Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
+----
+- src/spng/spng.c | 20 ++++++++++++++++++--
+- 1 file changed, 18 insertions(+), 2 deletions(-)
+-
+-diff --git a/src/spng/spng.c b/src/spng/spng.c
+-index 06249d68..aeadb67e 100644
+---- a/src/spng/spng.c
+-+++ b/src/spng/spng.c
+-@@ -353,9 +353,12 @@ struct spng_ctx
+-     int widest_pass;
+-     int last_pass; /* last non-empty pass */
+- 
+-+#if 0 /* libjpeg-turbo: Eliminate unused gamma correction code, which
+-+         introduces an unwanted libm dependency */
+-     uint16_t *gamma_lut; /* points to either _lut8 or _lut16 */
+-     uint16_t *gamma_lut16;
+-     uint16_t gamma_lut8[256];
+-+#endif
+-     unsigned char trns_px[8];
+-     union spng__decode_plte decode_plte;
+-     struct spng_sbit decode_sb;
+-@@ -1742,6 +1745,8 @@ static uint16_t sample_to_target(uint16_t sample, unsigned bit_depth, unsigned s
+-     return sample;
+- }
+- 
+-+#if 0 /* libjpeg-turbo: Eliminate unused gamma correction code, which
+-+         introduces an unwanted libm dependency */
+- static inline void gamma_correct_row(unsigned char *row, uint32_t pixels, int fmt, const uint16_t *gamma_lut)
+- {
+-     uint32_t i;
+-@@ -1785,6 +1790,7 @@ static inline void gamma_correct_row(unsigned char *row, uint32_t pixels, int fm
+-         }
+-     }
+- }
+-+#endif
+- 
+- /* Apply transparency to output row */
+- static inline void trns_row(unsigned char *row,
+-@@ -3302,7 +3308,10 @@ int spng_decode_scanline(spng_ctx *ctx, void *out, size_t len)
+-     const struct spng_subimage *sub = ctx->subimage;
+- 
+-     const struct spng_ihdr *ihdr = &ctx->ihdr;
+-+#if 0 /* libjpeg-turbo: Eliminate unused gamma correction code, which
+-+         introduces an unwanted libm dependency */
+-     const uint16_t *gamma_lut = ctx->gamma_lut;
+-+#endif
+-     unsigned char *trns_px = ctx->trns_px;
+-     const struct spng_sbit *sb = &ctx->decode_sb;
+-     const struct spng_plte_entry *plte = ctx->decode_plte.rgba;
+-@@ -3529,7 +3538,10 @@ int spng_decode_scanline(spng_ctx *ctx, void *out, size_t len)
+- 
+-     if(f.do_scaling) scale_row(out, width, fmt, processing_depth, sb);
+- 
+-+#if 0 /* libjpeg-turbo: Eliminate unused gamma correction code, which
+-+         introduces an unwanted libm dependency */
+-     if(f.apply_gamma) gamma_correct_row(out, width, fmt, gamma_lut);
+-+#endif
+- 
+-     /* The previous scanline is always defiltered */
+-     void *t = ctx->prev_scanline;
+-@@ -3768,6 +3780,8 @@ int spng_decode_image(spng_ctx *ctx, void *out, size_t len, int fmt, int flags)
+- 
+-     /*if(f.same_layout && !flags && !f.interlaced) f.zerocopy = 1;*/
+- 
+-+#if 0 /* libjpeg-turbo: Eliminate unused gamma correction code, which
+-+         introduces an unwanted libm dependency */
+-     uint16_t *gamma_lut = NULL;
+- 
+-     if(f.apply_gamma)
+-@@ -3807,15 +3821,14 @@ int spng_decode_image(spng_ctx *ctx, void *out, size_t len, int fmt, int flags)
+-         unsigned i;
+-         for(i=0; i < lut_entries; i++)
+-         {
+--#if 0 /* libjpeg-turbo: Eliminate libm dependency */
+-             float c = pow((float)i / max, exponent) * max;
+--#endif
+-             float c = 0.0f;
+-             if(c > max) c = max;
+- 
+-             gamma_lut[i] = (uint16_t)c;
+-         }
+-     }
+-+#endif
+- 
+-     struct spng_sbit *sb = &ctx->decode_sb;
+- 
+-@@ -5000,7 +5013,10 @@ void spng_ctx_free(spng_ctx *ctx)
+- 
+-     if(!ctx->user_owns_out_png) spng__free(ctx, ctx->out_png);
+- 
+-+#if 0 /* libjpeg-turbo: Eliminate unused gamma correction code, which
+-+         introduces an unwanted libm dependency */
+-     spng__free(ctx, ctx->gamma_lut16);
+-+#endif
+- 
+-     spng__free(ctx, ctx->row_buf);
+-     spng__free(ctx, ctx->scanline_buf);
+--- 
+-2.47.3
+-
+diff --git a/package/jpeg-turbo/jpeg-turbo.hash b/package/jpeg-turbo/jpeg-turbo.hash
+index 40314214f9..d1a5847d73 100644
+--- a/package/jpeg-turbo/jpeg-turbo.hash
++++ b/package/jpeg-turbo/jpeg-turbo.hash
+@@ -1,5 +1,5 @@
+ # From https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.0
+-sha256  6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e  libjpeg-turbo-3.2.0.tar.gz
++sha256  c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f  libjpeg-turbo-3.2.1.tar.gz
+ # Locally computed
+ sha256  ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579  LICENSE.md
+ sha256  75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6  README.ijg
+diff --git a/package/jpeg-turbo/jpeg-turbo.mk b/package/jpeg-turbo/jpeg-turbo.mk
+index 073a607188..a6b2cdd7af 100644
+--- a/package/jpeg-turbo/jpeg-turbo.mk
++++ b/package/jpeg-turbo/jpeg-turbo.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-JPEG_TURBO_VERSION = 3.2.0
++JPEG_TURBO_VERSION = 3.2.1
+ JPEG_TURBO_SOURCE = libjpeg-turbo-$(JPEG_TURBO_VERSION).tar.gz
+ JPEG_TURBO_SITE = https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/$(JPEG_TURBO_VERSION)
+ JPEG_TURBO_LICENSE = IJG (libjpeg), BSD-3-Clause (TurboJPEG), Zlib (SIMD)
+diff --git a/package/kmod/kmod.hash b/package/kmod/kmod.hash
+index c021efc1c7..6ceb80660d 100644
+--- a/package/kmod/kmod.hash
++++ b/package/kmod/kmod.hash
+@@ -1,5 +1,5 @@
+ # From https://www.kernel.org/pub/linux/utils/kernel/kmod/sha256sums.asc
+-sha256  985554de49c21a58abd68c6cda2251384e1e5bb08b3b14c7f02b51f4c90c2958  kmod-34.3.tar.xz
++sha256  4c7942dda4793d08f975270322db582c9701438afd4d76ed9e6e7cf4094cb967  kmod-34.4.tar.xz
+ 
+ # Locally calculated
+ sha256  6095e9ffa777dd22839f7801aa845b31c9ed07f3d6bf8a26dc5d2dec8ccc0ef3  libkmod/COPYING
+diff --git a/package/kmod/kmod.mk b/package/kmod/kmod.mk
+index a42b6daada..276261f406 100644
+--- a/package/kmod/kmod.mk
++++ b/package/kmod/kmod.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-KMOD_VERSION = 34.3
++KMOD_VERSION = 34.4
+ KMOD_SOURCE = kmod-$(KMOD_VERSION).tar.xz
+ KMOD_SITE = $(BR2_KERNEL_MIRROR)/linux/utils/kernel/kmod
+ KMOD_INSTALL_STAGING = YES
+diff --git a/package/ksmbd-tools/ksmbd-tools.hash b/package/ksmbd-tools/ksmbd-tools.hash
+index 3367886d55..72fa4c6d43 100644
+--- a/package/ksmbd-tools/ksmbd-tools.hash
++++ b/package/ksmbd-tools/ksmbd-tools.hash
+@@ -1,3 +1,3 @@
+ # Locally calculated
+-sha256  5da7fb4cb4368f9abf56f6f9fbc17b25e387876bed9ff7ee0d6f1140ef07c8d7  ksmbd-tools-3.5.2.tar.gz
++sha256  d8e532b2d032e3f447f3fd19e0f9ea0abeb355285f8d6871ce9036bc6393a5b2  ksmbd-tools-3.5.7.tar.gz
+ sha256  576540abf5e95029ad4ad90e32071385a5e95b2c30708c706116f3eb87b9a3de  COPYING
+diff --git a/package/ksmbd-tools/ksmbd-tools.mk b/package/ksmbd-tools/ksmbd-tools.mk
+index 261eddad7c..d7666d3d22 100644
+--- a/package/ksmbd-tools/ksmbd-tools.mk
++++ b/package/ksmbd-tools/ksmbd-tools.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-KSMBD_TOOLS_VERSION = 3.5.2
++KSMBD_TOOLS_VERSION = 3.5.7
+ KSMBD_TOOLS_SITE = https://github.com/cifsd-team/ksmbd-tools/releases/download/$(KSMBD_TOOLS_VERSION)
+ KSMBD_TOOLS_LICENSE = GPL-2.0+
+ KSMBD_TOOLS_LICENSE_FILES = COPYING
+diff --git a/package/libevdev/libevdev.hash b/package/libevdev/libevdev.hash
+index 3fe609d78a..89b5f262a3 100644
+--- a/package/libevdev/libevdev.hash
++++ b/package/libevdev/libevdev.hash
+@@ -1,6 +1,6 @@
+ # From https://lists.freedesktop.org/archives/input-tools/2025-October/001593.html
+-sha256  89918ae7b7c13936e6482604a77a2bfbbb74544c5d039fde01c3fa1bdf639987  libevdev-1.13.5.tar.xz
+-sha512  2ca066235c9d6729e965e2df1df192285b3d41a20aeb2bc4eb21d14dc469198d5270d1cd900dee0b6cf1bdf9efd3c47ec310bfbd9e4965b3bcc3ef440efba604  libevdev-1.13.5.tar.xz
++sha256  5a0966c7110648665983848bad696c7acba614a2160d2865d535397101007332  libevdev-1.14.0.tar.xz
++sha512  527a643ec805618f04967c88105347966fc54726edbd884631255eb8f71cd4fdcb661b2051cd724a979372dbc5a7e47c8ab68098fa8cd3fcdd9a5413db7e062c  libevdev-1.14.0.tar.xz
+ 
+ # Hash for license files:
+ sha256  6f13de7ce28e4948ba95170e0723ee1254c1978ce1f127af82aeca597b567cb9  COPYING
+diff --git a/package/libevdev/libevdev.mk b/package/libevdev/libevdev.mk
+index 24bd1609da..ccc74dfe9d 100644
+--- a/package/libevdev/libevdev.mk
++++ b/package/libevdev/libevdev.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-LIBEVDEV_VERSION = 1.13.5
++LIBEVDEV_VERSION = 1.14.0
+ LIBEVDEV_SITE = http://www.freedesktop.org/software/libevdev
+ LIBEVDEV_SOURCE = libevdev-$(LIBEVDEV_VERSION).tar.xz
+ LIBEVDEV_LICENSE = MIT
+diff --git a/package/libffi/libffi.hash b/package/libffi/libffi.hash
+index 2a98652d2d..110f0f23a7 100644
+--- a/package/libffi/libffi.hash
++++ b/package/libffi/libffi.hash
+@@ -1,4 +1,4 @@
+ # From https://github.com/libffi/libffi/releases/tag/v3.8.0
+-sha256  7da3e2d9a171eb0a038f592ecad3ff2bb2550f3496d87b3b29ad0cf4430c0db4  libffi-3.8.0.tar.gz
++sha256  ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2  libffi-3.8.3.tar.gz
+ # License files, locally calculated
+ sha256  17b64dc60f3b6897a60f971e288b973f655c2edcdf08b25f3c3dd5549857881c  LICENSE
+diff --git a/package/libffi/libffi.mk b/package/libffi/libffi.mk
+index e022304193..05bb2b7aca 100644
+--- a/package/libffi/libffi.mk
++++ b/package/libffi/libffi.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-LIBFFI_VERSION = 3.8.0
++LIBFFI_VERSION = 3.8.3
+ LIBFFI_SITE = \
+ 	https://github.com/libffi/libffi/releases/download/v$(LIBFFI_VERSION)
+ LIBFFI_LICENSE = MIT
+diff --git a/package/libglib2/libglib2.hash b/package/libglib2/libglib2.hash
+index b6203dd027..fafb84a798 100644
+--- a/package/libglib2/libglib2.hash
++++ b/package/libglib2/libglib2.hash
+@@ -1,4 +1,4 @@
+ # https://download.gnome.org/sources/glib/2.90/glib-2.90.1.sha256sum
+-sha256  93c941aa17d5eb1d53fe838365f29a8b4e539c222a256d974ec8f30fc413e396  glib-2.90.1.tar.xz
++sha256  edf473b4f5ee70a31d2410622ee605dc4a2c8c46dbc0ec53c9abbaf3960232fd  glib-2.90.2.tar.xz
+ # License files, locally calculated
+ sha256  fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb  LICENSES/LGPL-2.1-or-later.txt
+diff --git a/package/libglib2/libglib2.mk b/package/libglib2/libglib2.mk
+index 23f6643f10..ef70bf242f 100644
+--- a/package/libglib2/libglib2.mk
++++ b/package/libglib2/libglib2.mk
+@@ -5,7 +5,7 @@
+ ################################################################################
+ 
+ LIBGLIB2_VERSION_MAJOR = 2.90
+-LIBGLIB2_VERSION = $(LIBGLIB2_VERSION_MAJOR).1
++LIBGLIB2_VERSION = $(LIBGLIB2_VERSION_MAJOR).2
+ LIBGLIB2_SOURCE = glib-$(LIBGLIB2_VERSION).tar.xz
+ LIBGLIB2_SITE = https://download.gnome.org/sources/glib/$(LIBGLIB2_VERSION_MAJOR)
+ LIBGLIB2_LICENSE = LGPL-2.1+
+diff --git a/package/libvpx/libvpx.hash b/package/libvpx/libvpx.hash
+index 33d15fe108..a2c432294e 100644
+--- a/package/libvpx/libvpx.hash
++++ b/package/libvpx/libvpx.hash
+@@ -1,4 +1,4 @@
+ # Locally computed:
+-sha256  7a479a3c66b9f5d5542a4c6a1b7d3768a983b1e5c14c60a9396edc9b649e015c  libvpx-1.16.0.tar.gz
++sha256  1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a  libvpx-1.17.0.tar.gz
+ sha256  8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615  LICENSE
+ sha256  cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c  PATENTS
+diff --git a/package/libvpx/libvpx.mk b/package/libvpx/libvpx.mk
+index d6b84ffec3..4619f00189 100644
+--- a/package/libvpx/libvpx.mk
++++ b/package/libvpx/libvpx.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-LIBVPX_VERSION = 1.16.0
++LIBVPX_VERSION = 1.17.0
+ LIBVPX_SITE = $(call github,webmproject,libvpx,v$(LIBVPX_VERSION))
+ LIBVPX_LICENSE = BSD-3-Clause
+ LIBVPX_LICENSE_FILES = LICENSE PATENTS
+diff --git a/package/linux-firmware/linux-firmware.hash b/package/linux-firmware/linux-firmware.hash
+index 52397aaf09..fb36069923 100644
+--- a/package/linux-firmware/linux-firmware.hash
++++ b/package/linux-firmware/linux-firmware.hash
+@@ -1,5 +1,5 @@
+ # From https://mirrors.edge.kernel.org/pub/linux/kernel/firmware/sha256sums.asc
+-sha256  a10d1ab5baf2c74ba92e8c7cf313e691696c26bddfa6df00db795e48d70cd4ca  linux-firmware-20261019.tar.xz
++sha256  2cabe10253005f55bf4bbc0ebb25c0964d66f7c4121ffa47853ff1e70ea1aa54  linux-firmware-20261124.tar.xz
+ 
+ # Hash for license files
+ sha256  8116433f4004fc0c24d72b3d9e497808b724aa0e5e1cd63fc1bf66b715b1e2e9  LICENSES/LICENCE.Abilis
+@@ -50,7 +50,7 @@ sha256  8542aeabf2761935122d693561e16766ce1bcc2b0d003204f9040b7d6d929f2e  LICENS
+ sha256  be904cd28cb292b80cdb6cf412ab0d9159d431671e987ad433c1f62e0988a9bc  LICENSES/LICENSE.qcom
+ sha256  fc6223d4bfe9f2f9e2eddc44b9fe5721d0caf49f01cb08d602906add686d8c6f  LICENSES/LICENSE.radeon
+ sha256  2bdd2e716f05d9737d3f9a20f9a3a3c0caee0e866100ddb0673f1178e42f92b9  LICENSES/LICENSE.sdma_firmware
+-sha256  0dd59e46f1e5d33d112236b17cb6de9d8f46fbf8fd09685cb474eb70a55f4da1  WHENCE
++sha256  783450053f1668b80783e50dc84ddc1dc17379ee80cd3e7f55e8f77d5359cfdc  WHENCE
+ sha256  fa43e1b9a13b341a07adca9dbe73d0f9072d7966fdfe811c01f0dd2872d7309a  LICENSES/NOTICE.qcom
+ sha256  bef9c828e84f21e7835b4de7daf954a327e1ff777871b58e116039b684c0d604  LICENSES/LICENCE.e100
+ sha256  26b3c946f1f378ff25bb3bb7c365d108a2bc0bf08619e5e08bc0e4f9aaa6ee1e  LICENSES/LICENSE.xe
+diff --git a/package/linux-firmware/linux-firmware.mk b/package/linux-firmware/linux-firmware.mk
+index 86c6402cb1..25666cdcb8 100644
+--- a/package/linux-firmware/linux-firmware.mk
++++ b/package/linux-firmware/linux-firmware.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-LINUX_FIRMWARE_VERSION = 20261019
++LINUX_FIRMWARE_VERSION = 20261124
+ LINUX_FIRMWARE_SOURCE = linux-firmware-$(LINUX_FIRMWARE_VERSION).tar.xz
+ LINUX_FIRMWARE_SITE = $(BR2_KERNEL_MIRROR)/linux/kernel/firmware
+ LINUX_FIRMWARE_INSTALL_IMAGES = YES
+diff --git a/package/mpg123/mpg123.hash b/package/mpg123/mpg123.hash
+index 511be0b93f..8265006264 100644
+--- a/package/mpg123/mpg123.hash
++++ b/package/mpg123/mpg123.hash
+@@ -1,6 +1,6 @@
+ # From https://sourceforge.net/projects/mpg123/files/mpg123/1.33.7/
+-sha1  2922a9bb86f36c5d9082fad9baa3903aaeef7918  mpg123-1.33.7.tar.bz2
++sha1  9a5d1d9de7d550f0a816f909e686083fdc27f115  mpg123-1.34.1.tar.bz2
+ # Locally calculated
+-sha256  31d0e35a4ca567ec9b5ebda6c3062bb4435d6d3eacd6ef0d95cadd7854dc03ee  mpg123-1.33.7.tar.bz2
++sha256  e96ff1978a60511fa2e23c06bcd056d81f57e2a11de7d3dcbbaca71975fcb0ad  mpg123-1.34.1.tar.bz2
+ # License file
+ sha256  c22482728a634a8dfdb4ff72a96d4c1ed64cd8f3e79335c401751ac591609366  COPYING
+diff --git a/package/mpg123/mpg123.mk b/package/mpg123/mpg123.mk
+index e6c90ce685..cbc95bcc7e 100644
+--- a/package/mpg123/mpg123.mk
++++ b/package/mpg123/mpg123.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-MPG123_VERSION = 1.33.7
++MPG123_VERSION = 1.34.1
+ MPG123_SOURCE = mpg123-$(MPG123_VERSION).tar.bz2
+ MPG123_SITE = https://downloads.sourceforge.net/project/mpg123/mpg123/$(MPG123_VERSION)
+ MPG123_INSTALL_STAGING = YES
+diff --git a/package/openal/openal.hash b/package/openal/openal.hash
+index ea4664c492..31fabfbf2b 100644
+--- a/package/openal/openal.hash
++++ b/package/openal/openal.hash
+@@ -1,3 +1,3 @@
+ # Locally calculated
+-sha256  7e1fecdeb45e7f78722b776c5cf30bd33934b961d7fd2a11e0494e064cc631ce  openal-1.24.3.tar.gz
++sha256  fb27e5839aa11f0e5b9d33756965291fad5d6909ab928ea1f796f4a1a6877894  openal-1.25.2.tar.gz
+ sha256  d808ce217e5b611854da622b57ec29fe545584c48bc5352fae72a4b6e5074a15  COPYING
+diff --git a/package/openal/openal.mk b/package/openal/openal.mk
+index d01a6f4b2f..5fa608b8d4 100644
+--- a/package/openal/openal.mk
++++ b/package/openal/openal.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-OPENAL_VERSION = 1.24.3
++OPENAL_VERSION = 1.25.2
+ OPENAL_SITE = $(call github,kcat,openal-soft,$(OPENAL_VERSION))
+ OPENAL_LICENSE = LGPL-2.0+
+ OPENAL_LICENSE_FILES = COPYING
+diff --git a/package/pango/pango.hash b/package/pango/pango.hash
+index c5ca12c50b..8791fd9032 100644
+--- a/package/pango/pango.hash
++++ b/package/pango/pango.hash
+@@ -1,5 +1,5 @@
+ # From https://download.gnome.org/sources/pango/1.58/pango-1.58.0.sha256sum
+-sha256  bc5bad6213ad4886a47d1e80292fd850b64159b50db67917a43d9ea80ee2298a  pango-1.58.0.tar.xz
++sha256  bab2411e28bfa926997be9846761ca67f6eb333f57d3bd6ef27fc576f9a38aac  pango-1.58.3.tar.xz
+ 
+ # Locally computed
+ sha256  d245807f90032872d1438d741ed21e2490e1175dc8aa3afa5ddb6c8e529b58e5  COPYING
+diff --git a/package/pango/pango.mk b/package/pango/pango.mk
+index 69a68bc0ad..e278de08c2 100644
+--- a/package/pango/pango.mk
++++ b/package/pango/pango.mk
+@@ -5,7 +5,7 @@
+ ################################################################################
+ 
+ PANGO_VERSION_MAJOR = 1.58
+-PANGO_VERSION = $(PANGO_VERSION_MAJOR).0
++PANGO_VERSION = $(PANGO_VERSION_MAJOR).3
+ PANGO_SOURCE = pango-$(PANGO_VERSION).tar.xz
+ PANGO_SITE = https://download.gnome.org/sources/pango/$(PANGO_VERSION_MAJOR)
+ PANGO_INSTALL_STAGING = YES
+diff --git a/package/pipewire/pipewire.hash b/package/pipewire/pipewire.hash
+index 8e701bfd4b..7149e44953 100644
+--- a/package/pipewire/pipewire.hash
++++ b/package/pipewire/pipewire.hash
+@@ -1,4 +1,4 @@
+ # Locally calculated
+-sha256  2fdf073869bd171d29a92dc6857979864b53e3dc1a79ac76c15db78e5b12d9f8  pipewire-1.6.6.tar.bz2
++sha256  21f8e48f8cd0eaf9ade514c5088c267317d2e99c947277841a8480e721147e23  pipewire-1.6.12.tar.bz2
+ sha256  8909c319a7e27dbb33a15b9035f89ab3b7b2f6a12f8bcddc755206a8db1ada44  COPYING
+ sha256  be4be5d77424833edf31f53fc1f1cecb6996b9e2d747d9e6fb8f878362ebc92b  LICENSE
+diff --git a/package/pipewire/pipewire.mk b/package/pipewire/pipewire.mk
+index 9f66db0f55..46737fde00 100644
+--- a/package/pipewire/pipewire.mk
++++ b/package/pipewire/pipewire.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-PIPEWIRE_VERSION = 1.6.6
++PIPEWIRE_VERSION = 1.6.12
+ PIPEWIRE_SOURCE = pipewire-$(PIPEWIRE_VERSION).tar.bz2
+ PIPEWIRE_SITE = https://gitlab.freedesktop.org/pipewire/pipewire/-/archive/$(PIPEWIRE_VERSION)
+ PIPEWIRE_LICENSE = MIT, LGPL-2.1+ (libspa-alsa), GPL-2.0 (libjackserver)
+diff --git a/package/sbc/sbc.hash b/package/sbc/sbc.hash
+index 313551101a..13532d6b29 100644
+--- a/package/sbc/sbc.hash
++++ b/package/sbc/sbc.hash
+@@ -1,5 +1,5 @@
+ # From https://www.kernel.org/pub/linux/bluetooth/sha256sums.asc
+-sha256  426633cabd7c798236443516dfa8335b47e004b0ef37ff107e0c7ead3299fcc2  sbc-2.1.tar.xz
++sha256  a1ada76ef35e5af9c2fbd063754dc9e37a8d989417c6eb1ecebb089b1383ae9e  sbc-2.2.tar.xz
+ 
+ # sha256 locally computed
+ sha256  b499eddebda05a8859e32b820a64577d91f1de2b52efa2a1575a2cb4000bc259  COPYING
+diff --git a/package/sbc/sbc.mk b/package/sbc/sbc.mk
+index 2ee1a75ae8..f5919c3961 100644
+--- a/package/sbc/sbc.mk
++++ b/package/sbc/sbc.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-SBC_VERSION = 2.1
++SBC_VERSION = 2.2
+ SBC_SOURCE = sbc-$(SBC_VERSION).tar.xz
+ SBC_SITE = $(BR2_KERNEL_MIRROR)/linux/bluetooth
+ SBC_INSTALL_STAGING = YES
+diff --git a/package/seatd/seatd.hash b/package/seatd/seatd.hash
+index ce70480d50..0df25d347f 100644
+--- a/package/seatd/seatd.hash
++++ b/package/seatd/seatd.hash
+@@ -1,5 +1,5 @@
+ # Calculated locally
+-sha256  819979c922a0be258aed133d93920bce6a3d3565a60588d6d372ce9db2712cd3  0.9.1.tar.gz
++sha256  302564d54d8e28191fadfd734f2675ecb0c9e0615a58011b89ef15dfa4dbaa96  0.9.3.tar.gz
+ 
+ # License files
+ sha256  282a494803d666616bd726e0279636b5f6a31387ae19a707459074050f2600d3  LICENSE
+diff --git a/package/seatd/seatd.mk b/package/seatd/seatd.mk
+index c317d50016..09bdeff453 100644
+--- a/package/seatd/seatd.mk
++++ b/package/seatd/seatd.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-SEATD_VERSION = 0.9.1
++SEATD_VERSION = 0.9.3
+ SEATD_SOURCE = $(SEATD_VERSION).tar.gz
+ SEATD_SITE = https://git.sr.ht/~kennylevinsen/seatd/archive
+ SEATD_LICENSE = MIT
+diff --git a/package/tzdata/tzdata.hash b/package/tzdata/tzdata.hash
+index e2b278ddac..b75cb8a8e1 100644
+--- a/package/tzdata/tzdata.hash
++++ b/package/tzdata/tzdata.hash
+@@ -1,4 +1,4 @@
+ # From https://lists.iana.org/hyperkitty/list/tz-announce@iana.org/thread/VXIA4AU73OQL3OZ3ZBZHWIASIIVBGUJV/
+-sha512  5be2f875f73b75e5783c474bf7a6c768e433cc90283f8fc6a75e3d05bd92aec97936e8a55ccca5e880b5dacc18ba65932bab0e783e1ed5d2af4a3a4df95512be  tzdata2026e.tar.gz
++sha512  26189803c8b3e903dcc467404e2feefb7d190cb1870249a23577ce31e9dcbf187e4704e0b45c8d1366d1c501bb5b53a2e80f8e2828b2163be15e532f6acab52d  tzdata2026f.tar.gz
+ # Locally computed:
+ sha256  0613408568889f5739e5ae252b722a2659c02002839ad970a63dc5e9174b27cf  LICENSE
+diff --git a/package/tzdata/tzdata.mk b/package/tzdata/tzdata.mk
+index 221e34773d..7d4c5be458 100644
+--- a/package/tzdata/tzdata.mk
++++ b/package/tzdata/tzdata.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-TZDATA_VERSION = 2026e
++TZDATA_VERSION = 2026f
+ TZDATA_SOURCE = tzdata$(TZDATA_VERSION).tar.gz
+ TZDATA_SITE = https://www.iana.org/time-zones/repository/releases
+ TZDATA_SELINUX_MODULES = tzdata
+diff --git a/package/wireplumber/wireplumber.hash b/package/wireplumber/wireplumber.hash
+index b180d9d2be..4f3bc4323c 100644
+--- a/package/wireplumber/wireplumber.hash
++++ b/package/wireplumber/wireplumber.hash
+@@ -1,3 +1,3 @@
+ # Locally calculated
+-sha256  2807a9d1e97075ba10f8b7b8156e31175817d620fa7fc84442b5474123eff5db  wireplumber-0.5.14.tar.bz2
++sha256  e743070200e3788b8a46b5cd35438170dea4458302cfa3bb04ab4a9495ad14a4  wireplumber-0.5.19.tar.bz2
+ sha256  ff2eb9af5b05d92ac3a38cffcad27582ef555a31ff1781e1c1d4e087f77c9c81  LICENSE
+diff --git a/package/wireplumber/wireplumber.mk b/package/wireplumber/wireplumber.mk
+index 2fc9098108..109bea8794 100644
+--- a/package/wireplumber/wireplumber.mk
++++ b/package/wireplumber/wireplumber.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-WIREPLUMBER_VERSION = 0.5.14
++WIREPLUMBER_VERSION = 0.5.19
+ WIREPLUMBER_SOURCE = wireplumber-$(WIREPLUMBER_VERSION).tar.bz2
+ WIREPLUMBER_SITE = https://gitlab.freedesktop.org/pipewire/wireplumber/-/archive/$(WIREPLUMBER_VERSION)
+ WIREPLUMBER_LICENSE = MIT
+diff --git a/package/wpa_supplicant/wpa_supplicant.hash b/package/wpa_supplicant/wpa_supplicant.hash
+index bea1e99b1f..e9449f81fa 100644
+--- a/package/wpa_supplicant/wpa_supplicant.hash
++++ b/package/wpa_supplicant/wpa_supplicant.hash
+@@ -1,3 +1,3 @@
+ # Locally calculated
+-sha256  08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6  wpa_supplicant-2.12.tar.gz
++sha256  0685fa6cdc89e22e0c90d94f6ae90b12c8f52dbfc41178d61336950e3c8d23da  wpa_supplicant-2.12.1.tar.gz
+ sha256  83be1b142c59ccf0d6c5dde0695d8f84dfba109bea058e78ec2942389ccf327f  README
+diff --git a/package/wpa_supplicant/wpa_supplicant.mk b/package/wpa_supplicant/wpa_supplicant.mk
+index 93ac228947..1b764d1d5c 100644
+--- a/package/wpa_supplicant/wpa_supplicant.mk
++++ b/package/wpa_supplicant/wpa_supplicant.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-WPA_SUPPLICANT_VERSION = 2.12
++WPA_SUPPLICANT_VERSION = 2.12.1
+ WPA_SUPPLICANT_SITE = http://w1.fi/releases
+ WPA_SUPPLICANT_LICENSE = BSD-3-Clause
+ WPA_SUPPLICANT_LICENSE_FILES = README
+diff --git a/package/xz/xz.hash b/package/xz/xz.hash
+index 270ac748db..f93856fde3 100644
+--- a/package/xz/xz.hash
++++ b/package/xz/xz.hash
+@@ -1,5 +1,5 @@
+ # From https://github.com/tukaani-project/xz/releases/tag/v5.8.4
+-sha256  3340ae48f88665abc78d71dc43446fb3f7e70b48fd59844ac0e14958cef6e00b  xz-5.8.4.tar.bz2
++sha256  68510a9bfaf7ab6b76d2020dcbe1500d8d242b2f5fcb1402e18d31e3b8b58273  xz-5.8.5.tar.bz2
+ 
+ # Hash for license files
+ sha256  616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8  COPYING
+diff --git a/package/xz/xz.mk b/package/xz/xz.mk
+index c3232966ee..ab6f01353d 100644
+--- a/package/xz/xz.mk
++++ b/package/xz/xz.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-XZ_VERSION = 5.8.4
++XZ_VERSION = 5.8.5
+ XZ_SOURCE = xz-$(XZ_VERSION).tar.bz2
+ XZ_SITE = https://github.com/tukaani-project/xz/releases/download/v$(XZ_VERSION)
+ XZ_INSTALL_STAGING = YES

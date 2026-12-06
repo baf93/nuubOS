@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-SKYSCRAPER_VERSION = 3.21.0
+SKYSCRAPER_VERSION = 3.21.2
 SKYSCRAPER_SITE = $(call github,Gemba,skyscraper,$(SKYSCRAPER_VERSION))
 SKYSCRAPER_LICENSE = GPL-3.0+
 SKYSCRAPER_LICENSE_FILES = LICENSE

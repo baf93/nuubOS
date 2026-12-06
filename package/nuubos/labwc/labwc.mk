@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-LABWC_VERSION = 0.20.2
+LABWC_VERSION = 0.20.3
 LABWC_SITE = $(call github,labwc,labwc,$(LABWC_VERSION))
 LABWC_LICENSE = GPL-2.0+
 LABWC_LICENSE_FILES = LICENSE

@@ -8,6 +8,7 @@ PATCHES=(
     "$ROOT/patches/buildroot/0002-ffmpeg-7.1.6-buildroot-2026.11.patch"
     "$ROOT/patches/buildroot/0003-libopenssl-4.1.1-buildroot-2026.11.patch"
     "$ROOT/patches/buildroot/0004-wayland-protocols-1.50-buildroot-2026.11.patch"
+    "$ROOT/patches/buildroot/0005-point-releases-beacon-buildroot-2026.11.patch"
 )
 MODE="${1:-apply}"
 
