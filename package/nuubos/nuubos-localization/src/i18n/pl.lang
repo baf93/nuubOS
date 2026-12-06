@@ -1503,3 +1503,9 @@
 1506=Pobieranie obsługi 32 bitów
 1507=Ten port wymaga obsługi 32 bitów: pobierz ją tutaj
 1508=Nie udało się pobrać obsługi 32 bitów
+1509=Foldery zapisów gry
+1510=Grupuj zapisy gry według systemu lub rdzenia. Istniejące zapisy nie zostaną przeniesione.
+1511=Foldery zapisów stanu
+1512=Grupuj zapisy stanu według systemu lub rdzenia. Istniejące stany nie zostaną przeniesione.
+1513=Według systemu
+1514=Według rdzenia

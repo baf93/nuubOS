@@ -1503,3 +1503,9 @@
 1506=Laster ned 32-bitsstøtte
 1507=Denne porten trenger 32-bitsstøtte: last den ned her
 1508=32-bitsstøtten kunne ikke lastes ned
+1509=Mapper for lagringsfiler
+1510=Grupper lagringsfiler etter system eller etter kjerne. Eksisterende lagringer flyttes ikke.
+1511=Mapper for lagrede tilstander
+1512=Grupper lagrede tilstander etter system eller etter kjerne. Eksisterende tilstander flyttes ikke.
+1513=Etter system
+1514=Etter kjerne

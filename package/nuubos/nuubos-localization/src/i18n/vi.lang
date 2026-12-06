@@ -1503,3 +1503,9 @@
 1506=Đang tải hỗ trợ 32-bit
 1507=Port này cần hỗ trợ 32-bit: tải về tại đây
 1508=Không thể tải hỗ trợ 32-bit
+1509=Thư mục tệp lưu
+1510=Nhóm tệp lưu theo hệ máy hoặc theo lõi. Các bản lưu hiện có sẽ không bị di chuyển.
+1511=Thư mục lưu trạng thái
+1512=Nhóm trạng thái lưu theo hệ máy hoặc theo lõi. Các trạng thái hiện có sẽ không bị di chuyển.
+1513=Theo hệ máy
+1514=Theo lõi

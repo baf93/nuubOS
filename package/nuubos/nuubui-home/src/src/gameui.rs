@@ -1950,6 +1950,8 @@ pub fn apply_choice(ui: &HomeWindow, context: &str, value: String) {
         c if c.starts_with("game-remap:") => game_set(ui, &format!("remap_{}", &c[11..]), value),
         "emu-slots" => emu_set(ui, "slots", value),
         "emu-position" => emu_set(ui, "position", value),
+        "emu-save-sort" => emu_set(ui, "save_sort", value),
+        "emu-state-sort" => emu_set(ui, "state_sort", value),
         "game-fill" => start_bulk(ui, value),
         "update-channel" => {
             STATE.with(|st| st.borrow_mut().update_result.clear());
@@ -2281,6 +2283,13 @@ fn position_label(ui: &HomeWindow, v: &str) -> String {
     }
 }
 
+fn save_sort_label(ui: &HomeWindow, v: &str) -> String {
+    match v {
+        "core" => tr(ui, 1514, "By Core"),
+        _ => tr(ui, 1513, "By System"),
+    }
+}
+
 fn gaming_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
     let mut rows = Vec::new();
     let on = |k: &str| emu_get(st, k) == "1";
@@ -2292,6 +2301,13 @@ fn gaming_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
     rows.push(("slots".into(), nav(tr(ui, 769, "Save State Slots"), emu_get(st, "slots")), true));
     rows.push(("slot_rotation".into(), toggle(tr(ui, 770, "Rotate Save Slots"), on("slot_rotation"),
         tr(ui, 771, "Each save goes to the next slot, then starts again from slot 0")), true));
+    /* How save files and save states are grouped (by system or by core). */
+    rows.push(("save_sort".into(), GenRow { navigates: true, ..row(tr(ui, 1509, "Save File Folders"),
+        save_sort_label(ui, &emu_get(st, "save_sort")),
+        tr(ui, 1510, "Group save files by system or by core. Existing saves are not moved.")) }, true));
+    rows.push(("state_sort".into(), GenRow { navigates: true, ..row(tr(ui, 1511, "Save State Folders"),
+        save_sort_label(ui, &emu_get(st, "state_sort")),
+        tr(ui, 1512, "Group save states by system or by core. Existing states are not moved.")) }, true));
     rows.push(("overlay".into(), nav(tr(ui, 774, "Performance Overlay"),
         if on("overlay") { tr(ui, 222, "On") } else { tr(ui, 54, "Off") }), true));
     /* Where a picture lower than the screen sits (GitHub #13). */
@@ -2406,7 +2422,7 @@ fn start_bulk(ui: &HomeWindow, scope: String) {
 }
 
 /* Gaming's rows, in page order; every other row is Library's. */
-const GAMING_PAGE: [&str; 12] = ["systems", "position", "bezels", "crt", "slots", "slot_rotation", "sync", "sync-add",
+const GAMING_PAGE: [&str; 14] = ["systems", "position", "bezels", "crt", "slots", "slot_rotation", "save_sort", "state_sort", "sync", "sync-add",
     "ra", "boot_screens", "overlay", "retroarch_menu"];
 
 fn is_gaming_page(view: i32) -> bool {
@@ -2539,6 +2555,18 @@ pub fn handle_gaming(ui: &HomeWindow, action: &str) {
                     let current = STATE.with(|st| emu_get(&st.borrow(), "position"));
                     let options = ["top", "center", "bottom"].iter().map(|v| (v.to_string(), position_label(ui, v))).collect();
                     open_settings_choice(ui, "emu-position", &tr(ui, 1408, "Picture Position"), options, &current);
+                }
+                "save_sort" => {
+                    let current = STATE.with(|st| emu_get(&st.borrow(), "save_sort"));
+                    let current = if current == "core" { "core" } else { "system" };
+                    let options = ["system", "core"].iter().map(|v| (v.to_string(), save_sort_label(ui, v))).collect();
+                    open_settings_choice(ui, "emu-save-sort", &tr(ui, 1509, "Save File Folders"), options, current);
+                }
+                "state_sort" => {
+                    let current = STATE.with(|st| emu_get(&st.borrow(), "state_sort"));
+                    let current = if current == "core" { "core" } else { "system" };
+                    let options = ["system", "core"].iter().map(|v| (v.to_string(), save_sort_label(ui, v))).collect();
+                    open_settings_choice(ui, "emu-state-sort", &tr(ui, 1511, "Save State Folders"), options, current);
                 }
                 "overlay" => {
                     set_back(ui, GAMING_VIEW);

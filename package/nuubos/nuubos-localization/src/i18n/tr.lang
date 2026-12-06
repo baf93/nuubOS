@@ -1503,3 +1503,9 @@
 1506=32 bit desteği indiriliyor
 1507=Bu port 32 bit desteği gerektiriyor: buradan indir
 1508=32 bit desteği indirilemedi
+1509=Kayıt Dosyası Klasörleri
+1510=Kayıt dosyalarını sisteme veya çekirdeğe göre grupla. Mevcut kayıtlar taşınmaz.
+1511=Durum Kaydı Klasörleri
+1512=Durum kayıtlarını sisteme veya çekirdeğe göre grupla. Mevcut durumlar taşınmaz.
+1513=Sisteme göre
+1514=Çekirdeğe göre

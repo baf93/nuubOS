@@ -1503,3 +1503,9 @@
 1506=Téléchargement de la prise en charge 32 bits
 1507=Ce port nécessite la prise en charge 32 bits : téléchargez-la ici
 1508=Impossible de télécharger la prise en charge 32 bits
+1509=Dossiers des sauvegardes
+1510=Regrouper les sauvegardes par système ou par cœur. Les sauvegardes existantes ne sont pas déplacées.
+1511=Dossiers des états
+1512=Regrouper les états par système ou par cœur. Les états existants ne sont pas déplacés.
+1513=Par système
+1514=Par cœur

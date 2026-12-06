@@ -1503,3 +1503,9 @@
 1506=Downloader 32-bit-understøttelse
 1507=Denne port kræver 32-bit-understøttelse: download den her
 1508=32-bit-understøttelse kunne ikke downloades
+1509=Mapper til gemte spil
+1510=Gruppér gemte spil efter system eller efter kerne. Eksisterende gemte spil flyttes ikke.
+1511=Mapper til gemte tilstande
+1512=Gruppér gemte tilstande efter system eller efter kerne. Eksisterende tilstande flyttes ikke.
+1513=Efter system
+1514=Efter kerne

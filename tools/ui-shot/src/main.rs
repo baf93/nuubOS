@@ -739,20 +739,23 @@ fn main() {
         ("gaming_preview", Box::new(|ui| {
             ui.set_settings_open(true); ui.set_details_active(false);
             ui.set_settings_selected_index(3); ui.set_settings_view(0);
-            ui.set_gaming_split(1); ui.set_gaming_split2(4); ui.set_gaming_split3(7);
+            ui.set_gaming_split(1); ui.set_gaming_split2(4); ui.set_gaming_split3(9);
             ui.set_gaming_label0(s(ui, 703).into()); ui.set_gaming_label1(s(ui, 1481).into());
             ui.set_gaming_label2(s(ui, 1482).into()); ui.set_gaming_label3(s(ui, 1483).into());
             ui.set_gaming_scope(s(ui, 312).into()); ui.set_gaming_scroll(0);
             ui.set_gaming_rows(gen(&[(&s(ui, 1454), "", &s(ui, 1455), true, -1),
                 (&s(ui, 1408), &s(ui, 1411), &s(ui, 1409), true, -1), (&s(ui, 775), "", &s(ui, 776), false, 1),
                 (&s(ui, 777), "", &s(ui, 778), false, 1), (&s(ui, 769), "10", "", true, -1),
-                (&s(ui, 770), "", &s(ui, 771), false, 1), (&s(ui, 669), &s(ui, 54), "", true, -1),
+                (&s(ui, 770), "", &s(ui, 771), false, 1),
+                (&s(ui, 1509), &s(ui, 1513), &s(ui, 1510), true, -1),
+                (&s(ui, 1511), &s(ui, 1513), &s(ui, 1512), true, -1),
+                (&s(ui, 669), &s(ui, 54), "", true, -1),
                 (&s(ui, 584), "alice", "", true, -1), (&s(ui, 767), "", &s(ui, 768), false, 0),
                 (&s(ui, 774), &s(ui, 54), "", true, -1), (&s(ui, 1391), "", &s(ui, 1392), false, 0)]));
         })),
         ("gaming", Box::new(|ui| { ui.set_settings_selected_index(3); ui.set_settings_view(68); ui.set_gaming_index(0); ui.set_gaming_scroll(0); })),
         ("gaming_saves", Box::new(|ui| { ui.set_gaming_index(5); ui.set_gaming_scroll(2); })),
-        ("gaming_extras", Box::new(|ui| { ui.set_gaming_index(10); ui.set_gaming_scroll(6); })),
+        ("gaming_extras", Box::new(|ui| { ui.set_gaming_index(12); ui.set_gaming_scroll(8); })),
         ("library_preview", Box::new(|ui| {
             ui.set_settings_selected_index(4); ui.set_settings_view(0); ui.set_gaming_index(0); ui.set_gaming_scroll(0);
             ui.set_gaming_split(3); ui.set_gaming_split2(9); ui.set_gaming_split3(0);

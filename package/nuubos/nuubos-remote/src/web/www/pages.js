@@ -1390,6 +1390,7 @@ page('gaming', 'settings', () => C(702, 'Gaming'), async (path) => {
   const [emu, ra, sync] = await Promise.all([get('emu_settings'), get('ra'), get('sync').catch(() => ({}))]);
   const set = (key, value) => act('emu.set', { key, value }, { topics: ['emu_settings'] });
   const positions = { top: C(1410, 'Top'), center: C(1411, 'Center'), bottom: C(1412, 'Bottom') };
+  const sortModes = { system: C(1513, 'By System'), core: C(1514, 'By Core') };
   const nodes = [section(C(703, 'GAMING'), 'user'), group(
     row({ key: 'systems', title: C(1454, 'System Settings'), detail: C(1455, 'Emulator and picture for all the games of a system'), chevron: true, on: () => go('gaming/systems') })),
   section(C(1481, 'PICTURE'), 'user'), group(
@@ -1406,6 +1407,16 @@ page('gaming', 'settings', () => C(702, 'Gaming'), async (path) => {
       if (v) await set('slots', v);
     } }),
     row({ key: 'rot', title: C(770, 'Rotate Save Slots'), detail: C(771, 'Each save goes to the next slot, then starts again from slot 0'), toggle: on01(emu.slot_rotation), set: (v) => set('slot_rotation', v ? '1' : '0') }),
+    row({ key: 'save_sort', title: C(1509, 'Save File Folders'), detail: C(1510, 'Group save files by system or by core. Existing saves are not moved.'),
+      value: sortModes[emu.save_sort] || sortModes.system, chevron: true, on: async () => {
+        const v = await choose(C(1509, 'Save File Folders'), Object.entries(sortModes).map(([value, label]) => ({ value, label })), emu.save_sort || 'system');
+        if (v) await set('save_sort', v);
+      } }),
+    row({ key: 'state_sort', title: C(1511, 'Save State Folders'), detail: C(1512, 'Group save states by system or by core. Existing states are not moved.'),
+      value: sortModes[emu.state_sort] || sortModes.system, chevron: true, on: async () => {
+        const v = await choose(C(1511, 'Save State Folders'), Object.entries(sortModes).map(([value, label]) => ({ value, label })), emu.state_sort || 'system');
+        if (v) await set('state_sort', v);
+      } }),
     row({ key: 'sync', title: C(669, 'Syncthing'), value: on01(sync.enabled) ? C(222, 'On') : C(54, 'Off'),
         detail: C(670, 'Keeps your saves in sync with your other devices. It is not a backup.'), chevron: true, on: () => go('gaming/sync') })),
   section(C(1483, 'EXTRAS'), 'user'), group(

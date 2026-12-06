@@ -1503,3 +1503,9 @@
 1506=Se descarcă suportul pe 32 de biți
 1507=Acest port are nevoie de suportul pe 32 de biți: descarcă-l aici
 1508=Suportul pe 32 de biți nu a putut fi descărcat
+1509=Dosare pentru salvări
+1510=Grupează salvările după sistem sau după nucleu. Salvările existente nu sunt mutate.
+1511=Dosare pentru stări
+1512=Grupează stările după sistem sau după nucleu. Stările existente nu sunt mutate.
+1513=După sistem
+1514=După nucleu

@@ -1503,3 +1503,9 @@
 1506=A transferir suporte de 32 bits
 1507=Este port precisa do suporte de 32 bits: transfira-o aqui
 1508=Não foi possível transferir o suporte de 32 bits
+1509=Pastas de gravações
+1510=Agrupar gravações por sistema ou por núcleo. As gravações existentes não são movidas.
+1511=Pastas de estados
+1512=Agrupar estados por sistema ou por núcleo. Os estados existentes não são movidos.
+1513=Por sistema
+1514=Por núcleo

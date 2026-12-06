@@ -1503,3 +1503,9 @@
 1506=Stahování podpory 32 bitů
 1507=Tento port potřebuje podporu 32 bitů: stáhněte ji zde
 1508=Podporu 32 bitů se nepodařilo stáhnout
+1509=Složky uložených pozic
+1510=Seskupit uložené pozice podle systému nebo jádra. Stávající pozice se nepřesouvají.
+1511=Složky uložených stavů
+1512=Seskupit uložené stavy podle systému nebo jádra. Stávající stavy se nepřesouvají.
+1513=Podle systému
+1514=Podle jádra

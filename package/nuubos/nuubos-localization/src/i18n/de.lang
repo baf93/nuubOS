@@ -1503,3 +1503,9 @@
 1506=32-Bit-Unterstützung wird heruntergeladen
 1507=Dieser Port braucht die 32-Bit-Unterstützung: hier herunterladen
 1508=Die 32-Bit-Unterstützung konnte nicht heruntergeladen werden
+1509=Spielstand-Ordner
+1510=Spielstände nach System oder nach Core gruppieren. Vorhandene Spielstände werden nicht verschoben.
+1511=Speicherstand-Ordner
+1512=Savestates nach System oder nach Core gruppieren. Vorhandene Savestates werden nicht verschoben.
+1513=Nach System
+1514=Nach Core

@@ -1503,3 +1503,9 @@
 1506=Ladataan 32-bittistä tukea
 1507=Tämä portti tarvitsee 32-bittisen tuen: lataa se täältä
 1508=32-bittistä tukea ei voitu ladata
+1509=Tallennuskansiot
+1510=Ryhmittele tallennukset järjestelmän tai ytimen mukaan. Nykyisiä tallennuksia ei siirretä.
+1511=Pelitilakansiot
+1512=Ryhmittele tilat järjestelmän tai ytimen mukaan. Nykyisiä tiloja ei siirretä.
+1513=Järjestelmän mukaan
+1514=Ytimen mukaan
