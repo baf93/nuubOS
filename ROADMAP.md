@@ -13,7 +13,7 @@ How it works:
   Ember…
 - Requests and reports: [GitHub issues](https://github.com/baf93/nuubOS/issues) or the
   [Discord](https://discord.gg/VHfUANfVvX) forums (#bug-reports, #feature-requests).
-  For a bug, attach a diagnostic report: Settings → System → Troubleshooting →
+  For a bug, attach a diagnostic report: Settings → System →
   Diagnostics.
 
 ## 1.0 "Atlas" (current stable)
