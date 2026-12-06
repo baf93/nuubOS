@@ -38,6 +38,10 @@
 #define WPA_CTRL_SOCKET "/var/run/wpa_supplicant/" WIFI_IFACE
 #define WPA_MONITOR_DIR "/run/nuubos"
 #define DHCP_LOG "/run/nuubos/wifi-dhcp.log"
+/* Present while the user's Disconnect (or Wi-Fi off) stands:
+ * nuubos-suspend must not reassociate on resume, and a scan is not shown
+ * as connecting. In /run: a reboot connects again. */
+#define USER_DISCONNECT_FILE "/run/nuubos/wifi-user-disconnected"
 #define MAX_NETWORKS 64
 #define MAX_CAPTURE 32768
 #define SCAN_SESSION_INTERVAL_MS 5000ULL
@@ -663,6 +667,21 @@ static bool open_wpa_monitor(void)
     return false;
 }
 
+static void set_user_disconnected(bool disconnected)
+{
+    int fd;
+
+    if (!disconnected) {
+        (void)unlink(USER_DISCONNECT_FILE);
+        return;
+    }
+    fd = open(USER_DISCONNECT_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0)
+        fprintf(stderr, "nuubos-wifid: cannot record the disconnect\n");
+    else
+        (void)close(fd);
+}
+
 static bool ensure_wpa_running(void)
 {
     pid_t pid;
@@ -693,6 +712,8 @@ static bool ensure_wpa_running(void)
      * (wpa_supplicant_run), so it exists once the parent has exited. */
     if (!wpa_ping())
         return false;
+    /* A new instance connects on its own: an earlier Disconnect is gone. */
+    set_user_disconnected(false);
     /* A previous instance's monitor died with it. */
     close_wpa_monitor();
     if (!open_wpa_monitor())
@@ -763,6 +784,10 @@ static void refresh_state(struct wifi_state *state)
 
     if (strcmp(wpa_state, "COMPLETED") == 0)
         copy_string(state->state, sizeof(state->state), "connected");
+    else if (strcmp(wpa_state, "INTERFACE_DISABLED") != 0 &&
+             access(USER_DISCONNECT_FILE, F_OK) == 0)
+        /* As statusd: a scan is not a connection attempt then. */
+        copy_string(state->state, sizeof(state->state), "disconnected");
     else if (strcmp(wpa_state, "SCANNING") == 0 ||
              strcmp(wpa_state, "AUTHENTICATING") == 0 ||
              strcmp(wpa_state, "ASSOCIATING") == 0 ||
@@ -1252,6 +1277,7 @@ static bool connect_network(const char *ssid, const char *password, bool hidden,
             copy_string(error, error_size, "Unable to select saved network");
             return false;
         }
+        set_user_disconnected(false);
         return true;
     }
 
@@ -1294,6 +1320,7 @@ static bool connect_network(const char *ssid, const char *password, bool hidden,
         copy_string(error, error_size, "Unable to start connection");
         return false;
     }
+    set_user_disconnected(false);
     return true;
 
 setup_failed:
@@ -1747,6 +1774,7 @@ static bool set_enabled(bool enabled, char *error, size_t error_size)
     if (!enabled) {
         char *const disconnect[] = {"wpa_cli", "-i", WIFI_IFACE, "disconnect", NULL};
         (void)run_capture(disconnect, output, sizeof(output));
+        set_user_disconnected(true);
         (void)run_quiet(flush);
         (void)run_quiet(del_default);
         (void)write_resolv_conf("");
@@ -1770,6 +1798,7 @@ static bool set_enabled(bool enabled, char *error, size_t error_size)
         char *const reconnect[] = {"wpa_cli", "-i", WIFI_IFACE, "reconnect", NULL};
         (void)run_capture(reconnect, output, sizeof(output));
     }
+    set_user_disconnected(false);
     return true;
 }
 
@@ -1814,6 +1843,7 @@ static bool disconnect_current(char *error, size_t error_size)
         copy_string(error, error_size, "Unable to disconnect Wi-Fi");
         return false;
     }
+    set_user_disconnected(true);
     (void)run_quiet(flush);
     (void)run_quiet(del_default);
     (void)write_resolv_conf("");
@@ -1891,6 +1921,7 @@ static bool start_wps(const char *ssid, char *error, size_t error_size)
         copy_string(error, error_size, "WPS is not supported");
         return false;
     }
+    set_user_disconnected(false);
     return true;
 }
 

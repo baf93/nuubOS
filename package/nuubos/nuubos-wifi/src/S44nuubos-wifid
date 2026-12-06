@@ -56,6 +56,8 @@ ensure_wpa()
     # The regulatory domain follows the user's region (regionald); drop
     # the fixed country older releases wrote.
     (umask 077 && sed -i '/^country=/d' "$WPA_CONF") 2>/dev/null || true
+    # A new instance connects on its own: an earlier Disconnect is gone.
+    rm -f /run/nuubos/wifi-user-disconnected
     wpa_supplicant -B -D nl80211 -i wlan0 -c "$WPA_CONF" >/dev/null 2>&1 || true
 }
 

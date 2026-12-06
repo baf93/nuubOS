@@ -177,6 +177,9 @@ static void refresh_user(struct topbar_state *state)
         copy_text(state->user_name, sizeof(state->user_name), name);
 }
 
+/* Present while the user's Disconnect stands (written by nuubos-wifid). */
+#define USER_DISCONNECT_FILE "/run/nuubos/wifi-user-disconnected"
+
 static void refresh_wifi(struct topbar_state *state)
 {
     FILE *fp;
@@ -205,6 +208,11 @@ static void refresh_wifi(struct topbar_state *state)
 
     if (strcmp(wpa_state, "COMPLETED") == 0) {
         snprintf(state->wifi_state, sizeof(state->wifi_state), "connected");
+    } else if (strcmp(wpa_state, "INTERFACE_DISABLED") != 0 &&
+               access(USER_DISCONNECT_FILE, F_OK) == 0) {
+        /* A scan is not a connection attempt then, and no event follows
+         * it to correct a "connecting" read during one. */
+        snprintf(state->wifi_state, sizeof(state->wifi_state), "disconnected");
     } else if (strcmp(wpa_state, "SCANNING") == 0 ||
                strcmp(wpa_state, "AUTHENTICATING") == 0 ||
                strcmp(wpa_state, "ASSOCIATING") == 0 ||
