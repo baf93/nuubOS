@@ -5,7 +5,8 @@ for the next ones. There are no dates: a version is released when it is ready.
 
 How it works:
 
-- `main` is the stable release. Bug fixes for it come as `1.0.x` updates.
+- `main` is the stable release. Bug fixes go into the version in development: first in
+  its nightlies, then in the next stable (no separate hotfix releases).
 - Every new version is developed in its own branch, named after its codename
   (1.1 "Beacon" = `beacon`), and merged into `main` when it is released.
 - Codenames go in alphabetical order: Atlas (1.0), Beacon (1.1), Compass, Driftwood,
@@ -19,7 +20,7 @@ How it works:
 
 The first stable release. What it can do: [README](README.md#highlights).
 
-### Known bugs (fixes planned in 1.0.x)
+### Known bugs (fixed in 1.1: nightlies first, then the next stable)
 
 | Area | Bug | Status |
 |---|---|---|
@@ -27,12 +28,17 @@ The first stable release. What it can do: [README](README.md#highlights).
 | Ports | GPU timeouts and graphics faults in some 3D scenes of native ports ([#44](https://github.com/baf93/nuubOS/issues/44)) | Investigating; a newer Mesa is planned for 1.1 |
 | Nintendo DS | Graphics glitches in some games ([#34](https://github.com/baf93/nuubOS/issues/34)) | Investigating |
 | PSP | With automatic frameskip and a frameskip value, some games run too fast | Investigating |
-| PlayStation | Some games are not smooth on the RG40XX-V ([#41](https://github.com/baf93/nuubOS/issues/41)) | Waiting for details |
+| PlayStation | Some games are not smooth on the RG40XX-V ([#41](https://github.com/baf93/nuubOS/issues/41)) | Cause found: the default CRT effect; workaround: turn it off for that game |
 | Arcade | Some CPS games show a wrong name | Confirmed |
 | Scraper | Some PlayStation games get no cover or information | Waiting for a log |
 | Sleep | RG35XX SP: after a whole night of sleep, once no sound and a frozen game | Waiting for a diagnostic report |
 | Wi-Fi | RG34XX SP: Wi-Fi does not connect on some units | Waiting for a diagnostic report |
 | Web Administration | The Audio page can fail in the first seconds after the console starts | Investigating |
+| Battery | The charge limit (e.g. 90 %) is not respected: the console charged to 100 % with a game paused in the Quick Menu | Investigating |
+| Wi-Fi | After sleep, the console reconnects to a network you disconnected from | Fix in review (PR [#60](https://github.com/baf93/nuubOS/pull/60)) |
+| Emulators | "Get More Emulators" in a system's settings closes without doing anything (it works from a game's settings) | Investigating |
+| RetroArch | With Preemptive Frames, the picture is zoomed in after the emulator restarts | Fix in review (PR [#61](https://github.com/baf93/nuubOS/pull/61)) |
+| Keyboard | In the first setup, X does not change between lowercase and uppercase | Investigating |
 | PortMaster | The file patcher's animated background shakes ([#40](https://github.com/baf93/nuubOS/issues/40)) | Cosmetic, low priority |
 
 More, with workarounds: [Known Issues](https://github.com/baf93/nuubOS/wiki/Known-Issues)
@@ -57,13 +63,13 @@ on the wiki.
 - **Save states**: confirmation before lowering the number of slots, so states in the
   dropped slots are not hidden by surprise (PR
   [#59](https://github.com/baf93/nuubOS/pull/59)).
+- **Standalone emulators** next to RetroArch, starting with PSP
+  ([#46](https://github.com/baf93/nuubOS/issues/46)).
 - **Emulator performance and battery life**, system by system (Nintendo DS,
   Dreamcast, Saturn, PSP, N64, PlayStation).
 
 ### Being considered
 
-- Standalone emulators next to RetroArch, such as PSP and PS2
-  ([#46](https://github.com/baf93/nuubOS/issues/46)).
 - Launching external apps from Applications, such as save sync tools
   ([#36](https://github.com/baf93/nuubOS/issues/36)).
 - Themes with your own images and music, beyond the colour Moods.
@@ -79,6 +85,9 @@ on the wiki.
 Ideas collected for after 1.1, not yet planned for a version:
 
 - Other handhelds than the Anbernic H700 family, once the H700 version is complete.
+- PlayStation 2: evaluated in 2026, the H700 is too weak for it; it makes sense on
+  more powerful handhelds.
+- 120 Hz on the RG34XX line, for even lower input latency.
 - AirPlay audio and screen.
 - Rumble on controllers that do not support it in the kernel yet, and rumble sent to
   the PC while streaming.
