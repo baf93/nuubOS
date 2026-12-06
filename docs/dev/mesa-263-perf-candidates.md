@@ -89,6 +89,8 @@ Note: `git` metadata is absent from the build tree, so "present" is established 
 
 ## Prepared patch batch (built, deployed, measured, restored)
 
+Since Beacon (2026-12-06) nuubOS is on Mesa 26.3.1, which contains both commits: `0012` and `0013` no longer exist.
+
 Minimal first batch, both semantics-preserving. The patches are kept in the repo:
 
 - `patches/packages/mesa3d/26.2.7/0012-pan-bi-run-nir-opt-gcm-to-hoist-loop-invariant-code.patch` (upstream `d8c17bac`, 2026-09-08):

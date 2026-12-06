@@ -1,21 +1,19 @@
 From: nuubOS <nuubos@localhost>
 Subject: [PATCH] panfrost: a larger BO when a streamed texture goes linear
 
-Reduced rebase: upstream already allocates a larger BO, but asserts
-success, does not fall back to tiled, and does not refresh the CRC
-pointer or the descriptors. This patch adds those parts using the new
-field names (plane.layout.data_size_B, plane.base, image.props.format)
-and preserves all old BO flags except PAN_BO_DELAY_MMAP.
+Reduced rebase for Mesa 26.3.1: upstream already allocates a larger BO and
+keeps the old BO flags except PAN_BO_DELAY_MMAP, but asserts success, does
+not fall back to tiled, and does not refresh the CRC pointer or the
+descriptors. This patch adds those parts.
 
 Upstream-Status: Pending
 
 ---
-
 diff --git a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
-index 2044230..ff8c5ae 100644
+index 1c842c3..49a9bb5 100644
 --- a/src/gallium/drivers/panfrost/pan_resource.c
 +++ b/src/gallium/drivers/panfrost/pan_resource.c
-@@ -2427,23 +2427,45 @@ panfrost_ptr_unmap(struct pipe_context *pctx, struct pipe_transfer *transfer)
+@@ -2426,24 +2426,43 @@ panfrost_ptr_unmap(struct pipe_context *pctx, struct pipe_transfer *transfer)
                 panfrost_resource_setup(screen, prsrc, DRM_FORMAT_MOD_LINEAR,
                                         prsrc->image.props.format, 0);
  
@@ -24,19 +22,15 @@ index 2044230..ff8c5ae 100644
 +                * 1536 x 1080 bytes against 1488 x 1088, 0x195000 and
 +                * 0x18c000 in pages): it takes a larger BO then. */
                 if (prsrc->plane.layout.data_size_B > panfrost_bo_size(bo)) {
-+                  /* We copy into the new mapping right away, so don't
-+                   * request a delayed mmap, but keep the other flags. */
-+                  uint32_t flags = bo->flags & ~PAN_BO_DELAY_MMAP;
+                   uint32_t flags = bo->flags & ~PAN_BO_DELAY_MMAP;
                    struct panfrost_bo *newbo = panfrost_bo_create(
--                     dev, prsrc->plane.layout.data_size_B, 0, bo->label);
--
+                      dev, prsrc->plane.layout.data_size_B, flags, bo->label);
+ 
 -                  assert(newbo);
 -                  panfrost_bo_unreference(prsrc->bo);
 -                  prsrc->bo = newbo;
 -                  prsrc->plane.base = newbo->ptr.gpu;
 -                  bo = newbo;
-+                     dev, prsrc->plane.layout.data_size_B, flags, bo->label);
-+
 +                  if (newbo) {
 +                     panfrost_bo_unreference(bo);
 +                     bo = prsrc->bo = newbo;

@@ -15,9 +15,11 @@ Without the variable nothing changes.
 
 Signed-off-by: nuubOS
 ---
+diff --git a/src/egl/drivers/dri2/platform_wayland.c b/src/egl/drivers/dri2/platform_wayland.c
+index d33c209..0959e85 100644
 --- a/src/egl/drivers/dri2/platform_wayland.c
 +++ b/src/egl/drivers/dri2/platform_wayland.c
-@@ -1480,6 +1480,19 @@
+@@ -1606,6 +1606,19 @@ static const __DRIimageLoaderExtension image_loader_extension = {
     .getCapability = dri2_wl_get_capability,
  };
  
@@ -37,7 +39,7 @@ Signed-off-by: nuubOS
  static void
  wayland_throttle_callback(void *data, struct wl_callback *callback,
                            uint32_t time)
-@@ -1762,6 +1775,18 @@
+@@ -1935,6 +1948,18 @@ dri2_wl_swap_buffers(_EGLDisplay *disp, _EGLSurface *draw,
  
     wl_display_flush(dri2_dpy->wl_dpy);
  

@@ -8,12 +8,11 @@ panfrost_bo_free(), which requires a forward declaration.
 Upstream-Status: Pending
 
 ---
-
 diff --git a/src/gallium/drivers/panfrost/pan_bo.c b/src/gallium/drivers/panfrost/pan_bo.c
-index d0ce95c..f63cd04 100644
+index 995224a..207742a 100644
 --- a/src/gallium/drivers/panfrost/pan_bo.c
 +++ b/src/gallium/drivers/panfrost/pan_bo.c
-@@ -102,6 +102,8 @@ err_alloc:
+@@ -120,6 +120,8 @@ err_alloc:
     return NULL;
  }
  
@@ -22,17 +21,17 @@ index d0ce95c..f63cd04 100644
  static void
  panfrost_bo_free(struct panfrost_bo *bo)
  {
-@@ -111,6 +113,9 @@ panfrost_bo_free(struct panfrost_bo *bo)
-    struct pan_kmod_vm *vm = bo->dev->kmod.vm;
-    uint64_t gpu_va = bo->ptr.gpu;
+@@ -134,6 +136,9 @@ panfrost_bo_free(struct panfrost_bo *bo)
+     */
+    simple_mtx_destroy(&bo->lock);
  
 +   /* A cached BO keeps its CPU mapping until it is freed. */
 +   panfrost_bo_munmap(bo);
 +
     /* BO will be freed with the sparse array, but zero to indicate free */
-    memset(bo, 0, sizeof(*bo));
+    reset_bo_slot(bo);
  
-@@ -456,9 +461,11 @@ panfrost_bo_unreference(struct panfrost_bo *bo)
+@@ -444,9 +449,11 @@ panfrost_bo_unreference(struct panfrost_bo *bo)
      * the slot has been returned already.
      */
     if (bo->dev && p_atomic_read(&bo->refcnt) == 0) {

@@ -9,12 +9,11 @@ their content between frames.
 Upstream-Status: Pending
 
 ---
-
 diff --git a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
-index 2221186..2044230 100644
+index df0fa01..1c842c3 100644
 --- a/src/gallium/drivers/panfrost/pan_resource.c
 +++ b/src/gallium/drivers/panfrost/pan_resource.c
-@@ -848,8 +848,12 @@ panfrost_should_checksum(const struct panfrost_device *dev,
+@@ -801,8 +801,12 @@ panfrost_should_checksum(const struct panfrost_device *dev,
     unsigned bytes_per_pixel = MAX2(pres->base.nr_samples, 1) *
                                util_format_get_blocksize(pres->base.format);
  

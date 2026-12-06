@@ -9,9 +9,8 @@ changes.
 Upstream-Status: Pending
 
 ---
-
 diff --git a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
-index 30b59e2..2221186 100644
+index bc3f251..df0fa01 100644
 --- a/src/gallium/drivers/panfrost/pan_resource.c
 +++ b/src/gallium/drivers/panfrost/pan_resource.c
 @@ -15,6 +15,7 @@
@@ -21,8 +20,8 @@ index 30b59e2..2221186 100644
 +#include "util/u_debug.h"
  #include "util/u_debug_image.h"
  #include "util/u_drm.h"
- #include "util/u_gen_mipmap.h"
-@@ -1559,6 +1560,16 @@ panfrost_can_discard(struct pipe_resource *resource, const struct pipe_box *box,
+ #include "util/u_memory.h"
+@@ -1544,6 +1545,16 @@ panfrost_can_discard(struct pipe_resource *resource, const struct pipe_box *box,
             !(rsrc->bo->flags & PAN_BO_SHARED));
  }
  
@@ -39,7 +38,7 @@ index 30b59e2..2221186 100644
  static void *
  panfrost_ptr_map(struct pipe_context *pctx, struct pipe_resource *resource,
                   unsigned level,
-@@ -1591,6 +1602,24 @@ panfrost_ptr_map(struct pipe_context *pctx, struct pipe_resource *resource,
+@@ -1576,6 +1587,24 @@ panfrost_ptr_map(struct pipe_context *pctx, struct pipe_resource *resource,
     if (usage & PIPE_MAP_WRITE)
        rsrc->constant_stencil = false;
  
@@ -65,10 +64,10 @@ index 30b59e2..2221186 100644
     if (drm_is_afbc(rsrc->modifier) ||
         drm_is_afrc(rsrc->modifier)) {
 diff --git a/src/gallium/drivers/panfrost/pan_resource.h b/src/gallium/drivers/panfrost/pan_resource.h
-index bfd3343..a56b083 100644
+index 8ee8b42..8b6f715 100644
 --- a/src/gallium/drivers/panfrost/pan_resource.h
 +++ b/src/gallium/drivers/panfrost/pan_resource.h
-@@ -86,6 +86,9 @@ struct panfrost_resource {
+@@ -85,6 +85,9 @@ struct panfrost_resource {
     /* Used to decide when to convert to another modifier */
     uint16_t modifier_updates;
  
