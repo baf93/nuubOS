@@ -5646,13 +5646,19 @@ fn route_input_action(
         if matches!(
             action,
             "menu_up" | "menu_down" | "menu_left" | "menu_right" |
-            "menu_confirm" | "menu_back" | "face_west"
+            "menu_confirm" | "menu_back" | "face_west" | "face_north"
         ) {
             let action = action.to_owned();
             let weak = weak.clone();
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
+                    /* X is Shift on the on-screen keyboard (Discord
+                     * 2026-12-05: it did nothing in the setup); the other
+                     * setup pages keep ignoring it. */
+                    if action == "face_north" && ui.get_settings_view() != 6 {
+                        return;
+                    }
                     handle_oob_action(&ui, &action, &settings_active);
                 }
             });

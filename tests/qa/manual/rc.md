@@ -6,3 +6,5 @@
 - [ ] MAN-1 Quick Menu in game: save state, load state, quit
 - [ ] MAN-1 Power key: press = sleep, wake, the game resumes
 - [ ] OTA-3 Update from the previous release through Settings → Software Update, console confirms the new version
+- [ ] MAN-2 Settings → Gaming → System Settings → a system → Emulator → Get More Emulators: the list opens; an emulator downloaded there becomes the system's emulator (Discord 2026-12-05)
+- [ ] MAN-2 First setup (or any text field): X cycles lowercase → one uppercase letter → Caps Lock → lowercase on the on-screen keyboard (Discord 2026-12-05: X did nothing in the setup)

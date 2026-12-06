@@ -236,6 +236,10 @@ struct State {
     cores_loading: bool,
     core_job: String,
     core_progress: i32,
+    /* Where the list was asked for (settings view, System Settings), and
+     * the system whose emulator the download becomes (None: the game). */
+    core_offer_page: (i32, bool),
+    core_job_system: Option<String>,
     /* The libretro cheat collection (nuubos-libretroctl cheats status):
      * downloaded, when; its update job runs, its progress. */
     cheats_present: bool,
@@ -1704,7 +1708,9 @@ fn open_core_choice(ui: &HomeWindow) {
     let d = scope_details(ui);
     let mut options = vec![(String::new(), inherited_label(ui, &d.system_core, d.system_core.clone(), d.core_default.clone()))];
     options.extend(d.cores.iter().map(|c| (c.clone(), c.clone())));
-    if STATE.with(|st| { let st = st.borrow(); !st.sys_scope && !st.cores_loading && st.core_job.is_empty() }) {
+    /* Game and System Settings alike (Discord 2026-12-05: from System
+     * Settings it closed without doing anything). */
+    if STATE.with(|st| { let st = st.borrow(); !st.cores_loading && st.core_job.is_empty() }) {
         options.push(("__more".to_owned(), tr(ui, 1253, "Get More Emulators")));
     }
     open_settings_choice(ui, "game-core", &tr(ui, 525, "Emulator"), options, &d.core_override);
@@ -2630,19 +2636,27 @@ fn job_failure(ui: &HomeWindow, out: &str) -> String {
     }
 }
 
-/* Get More Emulators: the buildbot's cores for the game's system that are
+/* Get More Emulators: the buildbot's cores for the system of the page
+ * (the game's in Game Settings, the system's in System Settings) that are
  * not on the console (nuubos-libretroctl), as a dropdown. */
 fn open_core_offer(ui: &HomeWindow) {
-    let system = STATE.with(|st| {
+    let system = scope_details(ui).system;
+    let page = (ui.get_settings_view(), system_scope(ui));
+    STATE.with(|st| {
         let mut st = st.borrow_mut();
         st.cores_loading = true;
-        st.details.system.clone()
+        st.core_offer_page = page;
     });
     render(ui);
     tool_then(ui, "/usr/bin/nuubos-libretroctl", vec!["cores".into(), system], None, |ui, out| {
-        STATE.with(|st| st.borrow_mut().cores_loading = false);
+        let page = STATE.with(|st| {
+            let mut st = st.borrow_mut();
+            st.cores_loading = false;
+            st.core_offer_page
+        });
         render(ui);
-        if ui.get_settings_view() != 51 {
+        /* The user left the page meanwhile: no dropdown over another one. */
+        if (ui.get_settings_view(), system_scope(ui)) != page {
             return;
         }
         if !out.contains("end=1") {
@@ -2666,11 +2680,13 @@ fn open_core_offer(ui: &HomeWindow) {
 }
 
 /* Downloads the chosen core (job core-install, progress on its row), then
- * makes it the game's emulator. */
+ * makes it the emulator of the game or system the page was for. */
 fn install_core(ui: &HomeWindow, core: String) {
+    let system = system_scope(ui).then(|| STATE.with(|st| st.borrow().sys.system.clone()));
     notice(ui, String::new());
     STATE.with(|st| {
         let mut st = st.borrow_mut();
+        st.core_job_system = system;
         st.core_job = core.clone();
         st.core_progress = 0;
     });
@@ -2679,14 +2695,20 @@ fn install_core(ui: &HomeWindow, core: String) {
         STATE.with(|st| st.borrow_mut().core_progress = p);
         render(ui);
     }, |ui, out| {
-        let core = STATE.with(|st| std::mem::take(&mut st.borrow_mut().core_job));
+        let (core, system) = STATE.with(|st| {
+            let mut st = st.borrow_mut();
+            (std::mem::take(&mut st.core_job), st.core_job_system.take())
+        });
         if out.starts_with("ERR") {
             notice(ui, job_failure(ui, &out));
             render(ui);
             return;
         }
         notice(ui, tr(ui, 1256, "Emulator installed"));
-        game_set(ui, "core", core);
+        match &system {
+            Some(system) => system_command(ui, format!("SYSTEM_SET\t{system}\tcore\t{core}")),
+            None => game_set(ui, "core", core),
+        }
     });
 }
 
