@@ -8,7 +8,7 @@
 # default H700 core matrix (package/libretro/README.md). Bundled as
 # YabaSanshiro-nuubOS (yabasanshiro_nuubos) with H700 performance patches
 # (docs/dev/emulation.md "Saturn, PICO-8, overscan").
-LIBRETRO_YABASANSHIRO_VERSION = 09ed8e5b2e97e7a848ea2514545c34c7b809e399
+LIBRETRO_YABASANSHIRO_VERSION = 10f50efbbfed745757ce20d34ced7c80f06c68dd
 LIBRETRO_YABASANSHIRO_SITE = $(call github,libretro,yabause,$(LIBRETRO_YABASANSHIRO_VERSION))
 LIBRETRO_YABASANSHIRO_LICENSE = GPL-2.0
 LIBRETRO_YABASANSHIRO_LICENSE_FILES = LICENSE

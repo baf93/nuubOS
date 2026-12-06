@@ -9,7 +9,7 @@
 # Dragon, Gamate, Game.com, Sord M5, Super Vision 8000, TI-99/4A, TRS-80,
 # V.Smile, Super Cassette Vision, Oric, FM Towns). Arcade games use FBNeo
 # and MAME 2003-Plus. Every machine needs its own system ROMs from the user.
-LIBRETRO_MAME_VERSION = 9069f39340f2d2b1795df8e71bb1d3d0fbc76598
+LIBRETRO_MAME_VERSION = cbcc82810e126c0fdb6fbae4ecef66bf71ff3dde
 LIBRETRO_MAME_SITE = $(call github,libretro,mame,$(LIBRETRO_MAME_VERSION))
 LIBRETRO_MAME_LICENSE = GPL-2.0+
 LIBRETRO_MAME_LICENSE_FILES = COPYING

@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-LIBRETRO_CORE_INFO_VERSION = 5a74858ab2f7a50cebb5a6330895bc38899531c0
+LIBRETRO_CORE_INFO_VERSION = eac3a2784d428444aa2bd472039b5c5540141af1
 LIBRETRO_CORE_INFO_SITE = $(call github,libretro,libretro-core-info,$(LIBRETRO_CORE_INFO_VERSION))
 LIBRETRO_CORE_INFO_LICENSE = MIT
 LIBRETRO_CORE_INFO_LICENSE_FILES = COPYING

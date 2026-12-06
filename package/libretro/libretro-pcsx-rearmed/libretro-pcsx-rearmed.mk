@@ -6,7 +6,7 @@
 
 # PCSX ReARMed (PlayStation), ARM64 dynarec + NEON GPU. Pinned upstream commit; part of the
 # default H700 core matrix (package/libretro/README.md).
-LIBRETRO_PCSX_REARMED_VERSION = c8816799b50388e61cfe237fe2cdbb7d8175f20a
+LIBRETRO_PCSX_REARMED_VERSION = 921faa093e588c892d702b96419af2196f3d08dc
 LIBRETRO_PCSX_REARMED_SITE = https://github.com/libretro/pcsx_rearmed.git
 LIBRETRO_PCSX_REARMED_SITE_METHOD = git
 LIBRETRO_PCSX_REARMED_GIT_SUBMODULES = YES

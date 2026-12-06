@@ -8,7 +8,7 @@
 # (SCUMM, Sky, Queen, Lure, Sword1/2, Kyra, SCI, AGI, Gob, Tinsel... the
 # classic 2D engines; no 3D engines, no desktop OpenGL). Part of the default
 # H700 core matrix (package/libretro/README.md).
-LIBRETRO_SCUMMVM_VERSION = fcbce3ae815269dacdc309092bc92ccc6d3e13bb
+LIBRETRO_SCUMMVM_VERSION = e0ddc60bfabb1efdf1e135006c8914ca59d0596c
 LIBRETRO_SCUMMVM_SITE = $(call github,libretro,scummvm,$(LIBRETRO_SCUMMVM_VERSION))
 LIBRETRO_SCUMMVM_LICENSE = GPL-3.0+
 LIBRETRO_SCUMMVM_LICENSE_FILES = COPYING

@@ -30,9 +30,11 @@ Virtua Fighter 2 fight: 28 -> ~57 fps (with 0006 and 0007).
 
 Upstream-Status: Pending
 ---
+diff --git a/yabause/src/libretro/Makefile b/yabause/src/libretro/Makefile
+index 1b3cc8d..4af9153 100644
 --- a/yabause/src/libretro/Makefile
 +++ b/yabause/src/libretro/Makefile
-@@ -120,6 +120,10 @@
+@@ -120,6 +120,10 @@ else ifneq (,$(findstring arm64_cortex_a53_gles3,$(platform)))
  	USE_AARCH64_DRC = 1
  	DYNAREC_DEVMIYAX = 1
  	FLAGS += -DAARCH64 -march=armv8-a+crc+fp+simd -mcpu=cortex-a53 -mtune=cortex-a53
@@ -43,6 +45,8 @@ Upstream-Status: Pending
  
  # Amlogic S922X Odroid-N2 / A311D Khadas VIM3 (AMLG12B) - 32-bit userspace
  else ifneq (,$(findstring AMLG12B,$(platform)))
+diff --git a/yabause/src/libretro/libretro.c b/yabause/src/libretro/libretro.c
+index 98f111d..85c1c49 100644
 --- a/yabause/src/libretro/libretro.c
 +++ b/yabause/src/libretro/libretro.c
 @@ -13,6 +13,10 @@
@@ -56,7 +60,7 @@ Upstream-Status: Pending
  
  #include <file/file_path.h>
  
-@@ -210,7 +214,8 @@
+@@ -217,7 +221,8 @@ static int input_state_cb_wrapper(unsigned port, unsigned device, unsigned index
        return input_state_cb(port, device, index, id);
  }
  
@@ -66,7 +70,7 @@ Upstream-Status: Pending
  {
     unsigned i = 0;
  
-@@ -320,7 +325,11 @@
+@@ -327,7 +332,11 @@ static int PERLIBRETROHandleEvents(void)
                 break;
           }
     }
@@ -78,7 +82,7 @@ Upstream-Status: Pending
     if ( YabauseExec() != 0 )
        return -1;
     return 0;
-@@ -506,8 +515,285 @@
+@@ -513,8 +522,285 @@ void YuiErrorMsg(const char *string)
  
  static int first_ctx_reset = 1;
  
@@ -364,7 +368,7 @@ Upstream-Status: Pending
  #if !defined(_USEGLEW_)
    return glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
  #endif
-@@ -515,14 +801,28 @@
+@@ -522,14 +808,28 @@ int YuiUseOGLOnThisThread()
  
  int YuiRevokeOGLOnThisThread()
  {
@@ -372,7 +376,7 @@ Upstream-Status: Pending
  #if !defined(_USEGLEW_)
 -  return glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
 +  ret = glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
- #endif
++#endif
 +#if defined(YAB_ASYNC_RENDERING)
 +  /* The emulation thread keeps its context for its own GL calls. */
 +  if (pthread_equal(pthread_self(), main_thread) ||
@@ -380,7 +384,7 @@ Upstream-Status: Pending
 +    egl_use(egl_sub);
 +  else
 +    eglMakeCurrent(egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-+#endif
+ #endif
 +  return ret;
  }
  
@@ -394,7 +398,7 @@ Upstream-Status: Pending
  }
  
  void retro_reinit_av_info(void)
-@@ -562,10 +862,31 @@
+@@ -569,10 +869,31 @@ void retro_set_resolution()
           break;
     }
     VIDCore->Resize(0, 0, current_width, current_height, 0, FULL);
@@ -426,7 +430,7 @@ Upstream-Status: Pending
  void YuiSwapBuffers(void)
  {
     int prev_game_width = game_width;
-@@ -574,16 +895,61 @@
+@@ -581,12 +902,50 @@ void YuiSwapBuffers(void)
     if ((prev_game_width != game_width) || (prev_game_height != game_height))
        retro_set_resolution();
     audio_size = soundlen;
@@ -475,20 +479,23 @@ Upstream-Status: Pending
 +   egl_vdp = egl_create_shared();
 +#endif
  #if !defined(_USEGLEW_)
-    glsm_ctl(GLSM_CTL_STATE_CONTEXT_RESET, NULL);
+    glsm_ctx_proc_address_t proc_info;
+ 
+@@ -596,6 +955,13 @@ static void context_reset(void)
+       rglgen_resolve_symbols_custom((rglgen_proc_address_t)proc_info.addr,
+             rglgen_symbol_map_private);
     glsm_ctl(GLSM_CTL_STATE_SETUP, NULL);
- #endif
++#endif
 +#if defined(YAB_ASYNC_RENDERING)
 +   /* Ygl's objects are egl_vdp's (VdpProc may be waiting for it). */
 +   if (VdpProcRunning())
 +      VdpRevoke();
 +   egl_use(egl_vdp);
 +   out_create();
-+#endif
+ #endif
     if (first_ctx_reset == 1)
     {
-       first_ctx_reset = 0;
-@@ -599,13 +965,35 @@
+@@ -612,13 +978,35 @@ static void context_reset(void)
        renderer_running = true;
        retro_set_resolution();
     }
@@ -524,7 +531,7 @@ Upstream-Status: Pending
  #if !defined(_USEGLEW_)
     glsm_ctl(GLSM_CTL_STATE_CONTEXT_DESTROY, NULL);
  #endif
-@@ -865,8 +1253,17 @@
+@@ -878,8 +1266,17 @@ size_t retro_serialize_size(void)
     void *buffer;
     size_t size;
  
@@ -542,7 +549,7 @@ Upstream-Status: Pending
     ScspUnMuteAudio(SCSP_MUTE_SYSTEM);
  
     free(buffer);
-@@ -882,7 +1279,13 @@
+@@ -895,7 +1292,13 @@ bool retro_serialize(void *data, size_t size)
     void *buffer;
     size_t out_size;
  
@@ -556,7 +563,7 @@ Upstream-Status: Pending
  
     memcpy(data, buffer, size);
  
-@@ -895,14 +1298,23 @@
+@@ -908,14 +1311,23 @@ bool retro_unserialize(const void *data, size_t size)
     // Disabling savestates until they are safe
     if (!rendering_started)
        return true;
@@ -580,7 +587,7 @@ Upstream-Status: Pending
     CheatClearCodes();
  }
  
-@@ -912,6 +1324,9 @@
+@@ -925,6 +1337,9 @@ void retro_cheat_set(unsigned index, bool enabled, const char *code)
     (void)enabled;
     (void)code;
  
@@ -590,7 +597,7 @@ Upstream-Status: Pending
     if (CheatAddARCode(code) == 0)
        return;
  }
-@@ -1315,9 +1730,17 @@
+@@ -1341,9 +1756,17 @@ bool retro_load_game_special(unsigned game_type, const struct retro_game_info *i
  
  void retro_unload_game(void)
  {
@@ -608,7 +615,7 @@ Upstream-Status: Pending
  }
  
  unsigned retro_get_region(void)
-@@ -1347,8 +1770,14 @@
+@@ -1373,8 +1796,14 @@ void retro_deinit(void)
  
  void retro_reset(void)
  {
@@ -623,7 +630,7 @@ Upstream-Status: Pending
     // The following function crashes the core when you use "restart"
     //YabauseResetButton();
  }
-@@ -1375,10 +1804,17 @@
+@@ -1401,10 +1830,17 @@ void retro_run(void)
     bool updated  = false;
     rendering_started = true;
     one_frame_rendered = false;
@@ -641,7 +648,7 @@ Upstream-Status: Pending
        check_variables();
        // Unlike Kronos, this core dislike changing tesselation on the fly
        //VIDCore->SetSettingValue(VDP_SETTING_POLYGON_MODE, polygon_mode);
-@@ -1386,6 +1822,9 @@
+@@ -1412,6 +1848,9 @@ void retro_run(void)
        VIDCore->SetSettingValue(VDP_SETTING_RBG_USE_COMPUTESHADER, g_rbg_use_compute_shader);
        if(PERCore && (prev_multitap[0] != multitap[0] || prev_multitap[1] != multitap[1]))
           PERCore->Init();
@@ -651,7 +658,7 @@ Upstream-Status: Pending
     }
  
     if (environ_cb(RETRO_ENVIRONMENT_GET_FASTFORWARDING, &fastforward) && fastforward)
-@@ -1397,12 +1836,25 @@
+@@ -1423,12 +1862,25 @@ void retro_run(void)
     }
  
     //YabauseExec(); runs from handle events
@@ -677,124 +684,9 @@ Upstream-Status: Pending
  
     //reset_global_gl_state();
  }
---- a/yabause/src/vdp2.cpp
-+++ b/yabause/src/vdp2.cpp
-@@ -90,6 +90,20 @@
- YabEventQueue * vout_rcv_evqueue = NULL;
- static u64 syncticks = 0;       // CPU time sync for real time.
- static int vdp_proc_running = 0;
-+#if defined(YAB_ASYNC_RENDERING)
-+/* nuubOS: what the VDP thread composes frame N from, taken at its
-+ * VBlank-IN (nuub_vdp2view.h); the SH2s go on with frame N+1 meanwhile.
-+ * One composition in flight at a time: the next VBlank-IN waits for it
-+ * before it overwrites the copy. */
-+static Vdp2 vin_regs;
-+static Vdp2 vin_lines[270];
-+static int vin_inflight = 0;
-+extern "C" {
-+Vdp2 *nuub_vdp2_regs_view = NULL;
-+Vdp2 *nuub_vdp2_lines_view = NULL;
-+}
-+extern Vdp2 *fixVdp2Regs;
-+#endif
- YabMutex * vrammutex = NULL;
- int g_frame_count = 0;
- 
-@@ -480,6 +494,7 @@
-      vdp1_rcv_evqueue = YabThreadCreateQueue(8);
-    }
-    yabsys.wait_line_count = -1;
-+   vin_inflight = 0;
- #endif
- 
- }
-@@ -536,6 +551,8 @@
-       break;
-     }
-   }
-+  /* nuubOS: the context goes back before the thread ends. */
-+  YuiRevokeOGLOnThisThread();
-   return NULL;
- }
- 
-@@ -688,7 +705,21 @@
- 
- 
- //////////////////////////////////////////////////////////////////////////////
-+
- void vdp2VBlankIN(void) {
-+#if defined(YAB_ASYNC_RENDERING)
-+   nuub_vdp2_regs_view = &vin_regs;
-+   nuub_vdp2_lines_view = vin_lines;
-+   if (fixVdp2Regs >= Vdp2Lines && fixVdp2Regs < Vdp2Lines + 270)
-+      fixVdp2Regs = vin_lines + (fixVdp2Regs - Vdp2Lines);
-+   VIDCore->Vdp2DrawEnd();
-+   VIDCore->Sync();
-+   nuub_vdp2_regs_view = NULL;
-+   nuub_vdp2_lines_view = NULL;
-+   FRAMELOG("**** VIN(T) *****\n");
-+   YabAddEventQueue(rcv_evqueue, 0);
-+   return;
-+#endif
-    /* this should be done after a frame change or a plot trigger */
-    //Vdp1Regs->COPR = 0;
-    //printf("COPR = 0 at %d\n", __LINE__);
-@@ -725,12 +756,18 @@
-   }
- 
-   FrameProfileAdd("VIN event");
--  YabAddEventQueue(evqueue,VDPEV_VBLANK_IN);
--
--   // sync
--  //do {
-+  /* nuubOS: no wait for this frame's composition (it overlaps the next
-+   * frame); the previous one must be done before its copy is replaced. */
-+  if (vin_inflight) {
-     YabWaitEventQueue(rcv_evqueue);
--  //} while (YaGetQueueSize(rcv_evqueue) != 0);
-+    vin_inflight = 0;
-+  }
-+  vin_regs = *Vdp2Regs;
-+  memcpy(vin_lines, Vdp2Lines, sizeof(vin_lines));
-+  YabAddEventQueue(evqueue,VDPEV_VBLANK_IN);
-+  vin_inflight = 1;
-+  Vdp2Regs->TVSTAT |= 0x0008;
-+  ScuSendVBlankIN();
-    FrameProfileAdd("VIN sync");
- 
- #else
-@@ -912,6 +949,15 @@
-     //YabThreadUSleep(10000);
- 
-   }
-+  /* nuubOS: while the VDP thread has not read this frame's command list
-+   * yet (it may still be composing the previous frame), the SH2s go on
-+   * and look again 10 lines later, as the synchronous renderer does while
-+   * VDP1 is busy; they wait for it only before VBlank-IN. */
-+  if (yabsys.wait_line_count != -1 && yabsys.LineCount == yabsys.wait_line_count &&
-+      YaGetQueueSize(vdp1_rcv_evqueue) == 0 &&
-+      yabsys.LineCount + 10 < yabsys.VBlankLineCount) {
-+      yabsys.wait_line_count += 10;
-+  }
-   if (yabsys.wait_line_count != -1 && yabsys.LineCount == yabsys.wait_line_count) {
-       FRAMELOG("**WAIT START %d %d**", yabsys.wait_line_count, YaGetQueueSize(vdp1_rcv_evqueue));
-       YabWaitEventQueue(vdp1_rcv_evqueue); // sync VOUT
-@@ -2433,6 +2479,15 @@
- 
- 
- 
-+/* nuubOS: whether the VDP thread runs (libretro.c hands it the context). */
-+extern "C" int VdpProcRunning( void ){
-+#if defined(YAB_ASYNC_RENDERING)
-+  return vdp_proc_running;
-+#else
-+  return 0;
-+#endif
-+}
-+
- void VdpResume( void ){
- #if defined(YAB_ASYNC_RENDERING)
- 	YabAddEventQueue(evqueue,VDPEV_MAKECURRENT);
+diff --git a/yabause/src/nuub_vdp2view.h b/yabause/src/nuub_vdp2view.h
+new file mode 100644
+index 0000000..3dd7789
 --- /dev/null
 +++ b/yabause/src/nuub_vdp2view.h
 @@ -0,0 +1,32 @@
@@ -830,6 +722,140 @@ Upstream-Status: Pending
 +#define Vdp2Lines (nuub_vdp2_lines())
 +
 +#endif
+diff --git a/yabause/src/vdp2.cpp b/yabause/src/vdp2.cpp
+index acdb4e3..59532fa 100644
+--- a/yabause/src/vdp2.cpp
++++ b/yabause/src/vdp2.cpp
+@@ -90,6 +90,20 @@ YabEventQueue * vdp1_rcv_evqueue = NULL;
+ YabEventQueue * vout_rcv_evqueue = NULL;
+ static u64 syncticks = 0;       // CPU time sync for real time.
+ static int vdp_proc_running = 0;
++#if defined(YAB_ASYNC_RENDERING)
++/* nuubOS: what the VDP thread composes frame N from, taken at its
++ * VBlank-IN (nuub_vdp2view.h); the SH2s go on with frame N+1 meanwhile.
++ * One composition in flight at a time: the next VBlank-IN waits for it
++ * before it overwrites the copy. */
++static Vdp2 vin_regs;
++static Vdp2 vin_lines[270];
++static int vin_inflight = 0;
++extern "C" {
++Vdp2 *nuub_vdp2_regs_view = NULL;
++Vdp2 *nuub_vdp2_lines_view = NULL;
++}
++extern Vdp2 *fixVdp2Regs;
++#endif
+ YabMutex * vrammutex = NULL;
+ int g_frame_count = 0;
+ 
+@@ -480,6 +494,7 @@ void Vdp2Reset(void) {
+      vdp1_rcv_evqueue = YabThreadCreateQueue(8);
+    }
+    yabsys.wait_line_count = -1;
++   vin_inflight = 0;
+ #endif
+ 
+ }
+@@ -536,6 +551,8 @@ extern "C" void * VdpProc( void *arg ){
+       break;
+     }
+   }
++  /* nuubOS: the context goes back before the thread ends. */
++  YuiRevokeOGLOnThisThread();
+   return NULL;
+ }
+ 
+@@ -688,7 +705,21 @@ void VDP2genVRamCyclePattern() {
+ 
+ 
+ //////////////////////////////////////////////////////////////////////////////
++
+ void vdp2VBlankIN(void) {
++#if defined(YAB_ASYNC_RENDERING)
++   nuub_vdp2_regs_view = &vin_regs;
++   nuub_vdp2_lines_view = vin_lines;
++   if (fixVdp2Regs >= Vdp2Lines && fixVdp2Regs < Vdp2Lines + 270)
++      fixVdp2Regs = vin_lines + (fixVdp2Regs - Vdp2Lines);
++   VIDCore->Vdp2DrawEnd();
++   VIDCore->Sync();
++   nuub_vdp2_regs_view = NULL;
++   nuub_vdp2_lines_view = NULL;
++   FRAMELOG("**** VIN(T) *****\n");
++   YabAddEventQueue(rcv_evqueue, 0);
++   return;
++#endif
+    /* this should be done after a frame change or a plot trigger */
+    //Vdp1Regs->COPR = 0;
+    //printf("COPR = 0 at %d\n", __LINE__);
+@@ -725,12 +756,18 @@ void Vdp2VBlankIN(void) {
+   }
+ 
+   FrameProfileAdd("VIN event");
+-  YabAddEventQueue(evqueue,VDPEV_VBLANK_IN);
+-
+-   // sync
+-  //do {
++  /* nuubOS: no wait for this frame's composition (it overlaps the next
++   * frame); the previous one must be done before its copy is replaced. */
++  if (vin_inflight) {
+     YabWaitEventQueue(rcv_evqueue);
+-  //} while (YaGetQueueSize(rcv_evqueue) != 0);
++    vin_inflight = 0;
++  }
++  vin_regs = *Vdp2Regs;
++  memcpy(vin_lines, Vdp2Lines, sizeof(vin_lines));
++  YabAddEventQueue(evqueue,VDPEV_VBLANK_IN);
++  vin_inflight = 1;
++  Vdp2Regs->TVSTAT |= 0x0008;
++  ScuSendVBlankIN();
+    FrameProfileAdd("VIN sync");
+ 
+ #else
+@@ -912,6 +949,15 @@ void Vdp2HBlankOUT(void) {
+     //YabThreadUSleep(10000);
+ 
+   }
++  /* nuubOS: while the VDP thread has not read this frame's command list
++   * yet (it may still be composing the previous frame), the SH2s go on
++   * and look again 10 lines later, as the synchronous renderer does while
++   * VDP1 is busy; they wait for it only before VBlank-IN. */
++  if (yabsys.wait_line_count != -1 && yabsys.LineCount == yabsys.wait_line_count &&
++      YaGetQueueSize(vdp1_rcv_evqueue) == 0 &&
++      yabsys.LineCount + 10 < yabsys.VBlankLineCount) {
++      yabsys.wait_line_count += 10;
++  }
+   if (yabsys.wait_line_count != -1 && yabsys.LineCount == yabsys.wait_line_count) {
+       FRAMELOG("**WAIT START %d %d**", yabsys.wait_line_count, YaGetQueueSize(vdp1_rcv_evqueue));
+       YabWaitEventQueue(vdp1_rcv_evqueue); // sync VOUT
+@@ -2433,6 +2479,15 @@ void DisableAutoFrameSkip(void)
+ 
+ 
+ 
++/* nuubOS: whether the VDP thread runs (libretro.c hands it the context). */
++extern "C" int VdpProcRunning( void ){
++#if defined(YAB_ASYNC_RENDERING)
++  return vdp_proc_running;
++#else
++  return 0;
++#endif
++}
++
+ void VdpResume( void ){
+ #if defined(YAB_ASYNC_RENDERING)
+ 	YabAddEventQueue(evqueue,VDPEV_MAKECURRENT);
+diff --git a/yabause/src/vidogl.c b/yabause/src/vidogl.c
+index cf450a0..28823d6 100644
+--- a/yabause/src/vidogl.c
++++ b/yabause/src/vidogl.c
+@@ -55,6 +55,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
+ #include "ygl.h"
+ #include "yui.h"
+ #include "frameprofile.h"
++#include "nuub_vdp2view.h" /* nuubOS, last */
+ 
+ #define Y_MAX(a, b) ((a) > (b) ? (a) : (b))
+ #define Y_MIN(a, b) ((a) < (b) ? (a) : (b))
+diff --git a/yabause/src/ygles.c b/yabause/src/ygles.c
+index 1a9f9a7..b91a719 100644
 --- a/yabause/src/ygles.c
 +++ b/yabause/src/ygles.c
 @@ -25,6 +25,7 @@
@@ -840,19 +866,11 @@ Upstream-Status: Pending
  
  #define NUM_TEXTURE_BUFFER 1
  
---- a/yabause/src/vidogl.c
-+++ b/yabause/src/vidogl.c
-@@ -55,6 +55,7 @@
- #include "ygl.h"
- #include "yui.h"
- #include "frameprofile.h"
-+#include "nuub_vdp2view.h" /* nuubOS, last */
- 
- #define Y_MAX(a, b) ((a) > (b) ? (a) : (b))
- #define Y_MIN(a, b) ((a) < (b) ? (a) : (b))
+diff --git a/yabause/src/yglshaderes.c b/yabause/src/yglshaderes.c
+index 98eda6b..cebe59f 100644
 --- a/yabause/src/yglshaderes.c
 +++ b/yabause/src/yglshaderes.c
-@@ -26,6 +26,7 @@
+@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
  #include "yui.h"
  #include "vidshared.h"
  #include "shaders/FXAA_DefaultES.h"

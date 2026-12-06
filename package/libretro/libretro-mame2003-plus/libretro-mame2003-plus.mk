@@ -6,7 +6,7 @@
 
 # MAME 2003-Plus (arcade, MAME 0.78 sets). Pinned upstream commit; part of the
 # default H700 core matrix (package/libretro/README.md).
-LIBRETRO_MAME2003_PLUS_VERSION = a0ab0427b99ca7e0ece0d13d2ee39bd2a775fafb
+LIBRETRO_MAME2003_PLUS_VERSION = a4df20aee7e101304ee094c75a6fdf0c19782f65
 LIBRETRO_MAME2003_PLUS_SITE = $(call github,libretro,mame2003-plus-libretro,$(LIBRETRO_MAME2003_PLUS_VERSION))
 LIBRETRO_MAME2003_PLUS_LICENSE = MAME (non-commercial)
 LIBRETRO_MAME2003_PLUS_LICENSE_FILES = LICENSE.md

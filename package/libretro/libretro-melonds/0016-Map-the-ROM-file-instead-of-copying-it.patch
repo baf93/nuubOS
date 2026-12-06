@@ -10,10 +10,14 @@ the ROM by path (need_fullpath, no content override) and maps it
 privately (MAP_PRIVATE over a zeroed region of the power-of-two size):
 the pages are page cache, copied only where the emulator writes (secure
 area). Reset reloads from the path. Pokemon Black 2: RSS 210 MB.
+
+Rebased 2026-12-06: upstream (a194603) now loads the game from its path
+when the frontend gives no data, also for the GBA slot and on reset;
+only need_fullpath, no content override and the mapping are left here.
 ---
- src/NDSCart.cpp           | 72 ++++++++++++++++++++++++++++++++++-----
- src/libretro/libretro.cpp | 26 +++++++-------
- 2 files changed, 76 insertions(+), 22 deletions(-)
+  src/NDSCart.cpp           | 72 +++++++++++++++++++++++++++++++++++++++++------
+  src/libretro/libretro.cpp | 16 ++++-------
+  2 files changed, 69 insertions(+), 19 deletions(-)
 
 diff --git a/src/NDSCart.cpp b/src/NDSCart.cpp
 index d0affcb..a5de1c8 100644
@@ -133,10 +137,10 @@ index d0affcb..a5de1c8 100644
      u32 len = (u32)ftell(f);
  
 diff --git a/src/libretro/libretro.cpp b/src/libretro/libretro.cpp
-index 04c0f37..fa43fca 100644
+index d304166..d393adb 100644
 --- a/src/libretro/libretro.cpp
 +++ b/src/libretro/libretro.cpp
-@@ -156,7 +156,9 @@ void retro_get_system_info(struct retro_system_info *info)
+@@ -160,7 +160,9 @@ void retro_get_system_info(struct retro_system_info *info)
  #define GIT_VERSION ""
  #endif
     info->library_version  = MELONDS_VERSION GIT_VERSION;
@@ -147,7 +151,7 @@ index 04c0f37..fa43fca 100644
     info->valid_extensions = "nds|ids|dsi";
  }
  
-@@ -271,16 +273,8 @@ void retro_set_environment(retro_environment_t cb)
+@@ -275,16 +277,8 @@ void retro_set_environment(retro_environment_t cb)
     update_display_cb.callback = update_option_visibility;
     environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK, &update_display_cb);
  
@@ -166,37 +170,3 @@ index 04c0f37..fa43fca 100644
  
     if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logging))
        log_cb = logging.log;
-@@ -358,10 +352,12 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
-    log_cb(RETRO_LOG_INFO, "Plugging device %u into port %u.\n", device, port);
- }
- 
-+static std::string rom_path;
-+
- void retro_reset(void)
- {
-    NDS::Reset();
--   NDS::LoadROM((u8*)cached_info->data, cached_info->size, save_path.c_str(), Config::DirectBoot);
-+   NDS::LoadROM(rom_path.c_str(), save_path.c_str(), Config::DirectBoot);
- }
- 
- static void check_variables(bool init)
-@@ -1024,7 +1020,9 @@ static bool _handle_load_game(unsigned type, const struct retro_game_info *info)
-    SPU::SetInterpolation(Config::AudioInterp);
-    NDS::SetConsoleType(Config::ConsoleType);
-    Frontend::LoadBIOS();
--   NDS::LoadROM((u8*)info->data, info->size, save_path.c_str(), Config::DirectBoot);
-+   rom_path = info->path;
-+   if (!NDS::LoadROM(rom_path.c_str(), save_path.c_str(), Config::DirectBoot))
-+      return false;
-    
-    if (type == SLOT_1_2_BOOT)
-    {
-@@ -1039,7 +1037,7 @@ static bool _handle_load_game(unsigned type, const struct retro_game_info *info)
- 
-       gba_save_path = std::string(retro_saves_directory) + std::string(1, PLATFORM_DIR_SEPERATOR) + std::string(gba_game_name) + ".srm";
- 
--      NDS::LoadGBAROM((u8*)info[1].data, info[1].size, gba_game_name, gba_save_path.c_str());
-+      NDS::LoadGBAROM(info[1].path, gba_save_path.c_str());
-    }
- 
-    return true;

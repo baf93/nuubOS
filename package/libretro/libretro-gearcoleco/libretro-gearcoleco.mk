@@ -6,7 +6,7 @@
 
 # Gearcoleco (ColecoVision). Pinned upstream commit; part of the
 # default H700 core matrix (package/libretro/README.md).
-LIBRETRO_GEARCOLECO_VERSION = 5c889e3aed081ba69c6536a5e8fa3bed512cbb40
+LIBRETRO_GEARCOLECO_VERSION = bfe7d3109ca23b0f677362d45331985a67f5cad5
 LIBRETRO_GEARCOLECO_SITE = $(call github,drhelius,Gearcoleco,$(LIBRETRO_GEARCOLECO_VERSION))
 LIBRETRO_GEARCOLECO_LICENSE = GPL-3.0
 LIBRETRO_GEARCOLECO_LICENSE_FILES = LICENSE

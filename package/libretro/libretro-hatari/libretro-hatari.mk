@@ -8,7 +8,7 @@
 # CMake tree; boots the bundled EmuTOS when no TOS image is provided. IPF
 # (capsimage) support is off: its library is not free software. Part of the
 # default H700 core matrix (package/libretro/README.md).
-LIBRETRO_HATARI_VERSION = 5831f66e05ae19435bd9d8ef1c6f9c93998ff6f4
+LIBRETRO_HATARI_VERSION = 97182f74909036b99ac898f9fc6b6f420a6a7941
 LIBRETRO_HATARI_SITE = $(call github,libretro,hatari,$(LIBRETRO_HATARI_VERSION))
 LIBRETRO_HATARI_LICENSE = GPL-2.0+
 LIBRETRO_HATARI_LICENSE_FILES = gpl.txt

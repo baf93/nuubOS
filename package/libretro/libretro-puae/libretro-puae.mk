@@ -6,7 +6,7 @@
 
 # PUAE (Commodore Amiga), built-in AROS Kickstart replacement. Pinned upstream commit; part of the
 # default H700 core matrix (package/libretro/README.md).
-LIBRETRO_PUAE_VERSION = 6536174a80d74e6c325aaa5390ff091fac8761d0
+LIBRETRO_PUAE_VERSION = f239f06419b39829881cd3b4d4511ea4a54df4a3
 LIBRETRO_PUAE_SITE = $(call github,libretro,libretro-uae,$(LIBRETRO_PUAE_VERSION))
 LIBRETRO_PUAE_LICENSE = GPL-2.0
 LIBRETRO_PUAE_LICENSE_FILES = COPYING

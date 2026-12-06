@@ -6,7 +6,7 @@
 
 # Gambatte (Game Boy / Game Boy Color). Pinned upstream commit; part of the
 # default H700 core matrix (package/libretro/README.md).
-LIBRETRO_GAMBATTE_VERSION = d9d6cd06382d1ced30de34d56d3609452323dab1
+LIBRETRO_GAMBATTE_VERSION = b14881d382d251c75dcf465ccc9e0f1e1bb39ca9
 LIBRETRO_GAMBATTE_SITE = $(call github,libretro,gambatte-libretro,$(LIBRETRO_GAMBATTE_VERSION))
 LIBRETRO_GAMBATTE_LICENSE = GPL-2.0
 LIBRETRO_GAMBATTE_LICENSE_FILES = COPYING

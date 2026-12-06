@@ -6,7 +6,7 @@
 
 # VICE (Commodore 64, 128, Plus/4, VIC-20): one core per machine. Pinned upstream commit; part of the
 # default H700 core matrix (package/libretro/README.md).
-LIBRETRO_VICE_VERSION = f63b56688f3133a2bb17499db9eebb7ab81df5f5
+LIBRETRO_VICE_VERSION = 9dba3735d988a857a596cabcc0281ad20bcc90e4
 LIBRETRO_VICE_SITE = $(call github,libretro,vice-libretro,$(LIBRETRO_VICE_VERSION))
 LIBRETRO_VICE_LICENSE = GPL-2.0
 LIBRETRO_VICE_LICENSE_FILES = COPYING

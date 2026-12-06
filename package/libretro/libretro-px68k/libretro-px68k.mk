@@ -6,7 +6,7 @@
 
 # PX68K (Sharp X68000). Pinned upstream commit; part of the
 # default H700 core matrix (package/libretro/README.md).
-LIBRETRO_PX68K_VERSION = 0ad84d7058a12b7db4f7f7a906e87fad4e2f26f6
+LIBRETRO_PX68K_VERSION = a26398f5d09d627c4f6055eb9d525d5a4314bd19
 LIBRETRO_PX68K_SITE = $(call github,libretro,px68k-libretro,$(LIBRETRO_PX68K_VERSION))
 LIBRETRO_PX68K_LICENSE = GPL-2.0
 LIBRETRO_PX68K_LICENSE_FILES = COPYING

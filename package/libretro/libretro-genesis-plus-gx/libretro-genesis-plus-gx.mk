@@ -6,7 +6,7 @@
 
 # Genesis Plus GX (Master System / Game Gear / Mega Drive / Mega-CD). Pinned upstream commit; part of the
 # default H700 core matrix (package/libretro/README.md).
-LIBRETRO_GENESIS_PLUS_GX_VERSION = 58c341487e5bfcf979ea68413c7987633adb0c56
+LIBRETRO_GENESIS_PLUS_GX_VERSION = 51348f65738b0c75f4b8b4488fbc67645e3769af
 LIBRETRO_GENESIS_PLUS_GX_SITE = $(call github,libretro,Genesis-Plus-GX,$(LIBRETRO_GENESIS_PLUS_GX_VERSION))
 LIBRETRO_GENESIS_PLUS_GX_LICENSE = Genesis Plus GX (non-commercial)
 LIBRETRO_GENESIS_PLUS_GX_LICENSE_FILES = LICENSE.txt

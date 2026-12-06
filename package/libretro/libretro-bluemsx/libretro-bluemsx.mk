@@ -6,7 +6,7 @@
 
 # blueMSX (MSX/MSX2/MSX2+/turboR, SVI, ColecoVision), with C-BIOS. Pinned upstream commit; part of the
 # default H700 core matrix (package/libretro/README.md).
-LIBRETRO_BLUEMSX_VERSION = e3086eb5d36d77fa11704cf53dc176686e70127d
+LIBRETRO_BLUEMSX_VERSION = 75de53a3c851e1e951f09add6b59314cdf06b46b
 LIBRETRO_BLUEMSX_SITE = $(call github,libretro,blueMSX-libretro,$(LIBRETRO_BLUEMSX_VERSION))
 LIBRETRO_BLUEMSX_LICENSE = GPL-2.0
 LIBRETRO_BLUEMSX_LICENSE_FILES = license.txt

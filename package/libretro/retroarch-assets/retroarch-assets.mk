@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-RETROARCH_ASSETS_VERSION = d9f969054dc7fbb6fa89519036d2b971e0855b51
+RETROARCH_ASSETS_VERSION = 8c918e2872482139273374ef4cc6c7aff34d7585
 RETROARCH_ASSETS_SITE = $(call github,libretro,retroarch-assets,$(RETROARCH_ASSETS_VERSION))
 RETROARCH_ASSETS_LICENSE = CC-BY-4.0
 RETROARCH_ASSETS_LICENSE_FILES = COPYING

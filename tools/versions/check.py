@@ -37,6 +37,8 @@ ANITYA = {
     'libsoup3': 'libsoup', 'xutil_util-macros': None, 'udev': None, 'libudev': None,
     'skeleton-init-common': None, 'skeleton-init-sysv': None,
 }
+# GitHub repositories whose package follows another branch than the default.
+BRANCH = {'libretro/yabause': 'yabasanshiro'}
 
 
 def fetch(url, timeout=20):
@@ -74,8 +76,7 @@ def vkey(v, repo=''):
 
 def latest_github(repo, pinned):
     if SHA.match(pinned):
-        info = gh('repos/%s' % repo) or {}
-        branch = info.get('default_branch', 'master')
+        branch = BRANCH.get(repo) or (gh('repos/%s' % repo) or {}).get('default_branch', 'master')
         cmp = gh('repos/%s/compare/%s...%s' % (repo, pinned, branch))
         if not cmp:
             return '?', 'commit not found upstream'
