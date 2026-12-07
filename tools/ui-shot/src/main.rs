@@ -89,13 +89,20 @@ fn s(ui: &HomeWindow, i: usize) -> String {
     ui.get_i18n_strings().row_data(i).unwrap_or_default().to_string()
 }
 
+/* The strings by their number, as nuubui-home loads them (main.rs
+ * load_i18n_catalog): a number the file skips is empty, not the next line's
+ * string (en.lang has no 1498-1501, and every string after them was shown
+ * four places off). */
 fn strings() -> ModelRc<SharedString> {
     let lang = std::env::var("LANG_FILE").unwrap_or("/i18n/en.lang".into());
-    let v: Vec<SharedString> = std::fs::read_to_string(lang)
-        .unwrap()
-        .lines()
-        .filter_map(|l| l.split_once('=').map(|(_, v)| v.into()))
-        .collect();
+    let mut v: Vec<SharedString> = Vec::new();
+    for l in std::fs::read_to_string(lang).unwrap().lines() {
+        if l.trim().is_empty() || l.starts_with('#') { continue; }
+        let Some((k, s)) = l.split_once('=') else { continue };
+        let Ok(i) = k.trim().parse::<usize>() else { continue };
+        if v.len() <= i { v.resize(i + 1, SharedString::default()); }
+        v[i] = s.into();
+    }
     ModelRc::from(Rc::new(VecModel::from(v)))
 }
 
@@ -988,13 +995,13 @@ fn main() {
             ui.set_gen_split(0); ui.set_gen_notice("".into());
             ui.set_gen_section(s(ui, 1454).into());
             ui.set_gen_rows(gen(&[("Game Boy Advance", "mgba", "", true, -1), ("PlayStation", "swanstation", "", true, -1),
-                ("Nintendo 64", "parallel_n64_nuubos", "", true, -1), ("Dreamcast", "flycast_nuubos", "", true, -1),
+                ("Nintendo 64", "parallel_n64", "", true, -1), ("Dreamcast", "flycast_nuubos", "", true, -1),
                 ("Nintendo DS", "melonds_nuubos", "", true, -1)]));
         })),
         ("system_settings", Box::new(|ui| {
             ui.set_settings_view(77); ui.set_gen_index(3);
             ui.set_gen_section("Nintendo 64".into());
-            ui.set_gen_rows(gen(&[(&s(ui, 525), &s(ui, 528).replace("{0}", "parallel_n64_nuubos"), "", true, -1),
+            ui.set_gen_rows(gen(&[(&s(ui, 525), &s(ui, 528).replace("{0}", "parallel_n64"), "", true, -1),
                 (&s(ui, 526), &s(ui, 528).replace("{0}", &s(ui, 531)), "", true, -1),
                 (&s(ui, 527), &s(ui, 528).replace("{0}", &s(ui, 532)), "", true, -1),
                 (&s(ui, 1339), &s(ui, 1341), &s(ui, 1342), true, -1),
@@ -1711,11 +1718,33 @@ fn main() {
         ui.set_app_page_entries(entries(&[]));
         ui.set_app_page_description(s(ui, 1367).into());
         ui.set_app_page_actions(actions(&[(0, s(ui, 1362), true, false, false), (5, s(ui, 487), false, false, false),
-            (4, s(ui, 852), false, true, false), (27, s(ui, 1430), false, false, false), (10, s(ui, 1364), false, false, false)]));
-        ui.set_app_page_captions(captions(&[&s(ui, 1363), "", &s(ui, 1368), &s(ui, 1431), &s(ui, 1365)]));
+            (4, s(ui, 852), false, true, false), (27, s(ui, 1430), false, false, false), (4, s(ui, 1502), false, false, false),
+            (10, s(ui, 1364), false, false, false)]));
+        ui.set_app_page_captions(captions(&[&s(ui, 1363), "", &s(ui, 1368), &s(ui, 1431), &s(ui, 1504).replace("{0}", "74 MB"),
+            &s(ui, 1365)]));
     })));
     /* Ports on SD2 (GitHub #21) focused. */
     scenes.push(("portmaster_location", Box::new(|ui| { ui.set_gen_index(3); })));
+    /* 32-bit Support (docs/dev/ports-armhf.md): opened by a 32-bit port
+     * launch without it, then downloading, then installed. */
+    scenes.push(("portmaster_armhf", Box::new(|ui| {
+        ui.set_gen_index(4); ui.set_gen_notice(s(ui, 1507).into());
+    })));
+    scenes.push(("portmaster_armhf_downloading", Box::new(|ui| {
+        ui.set_gen_notice("".into()); ui.set_gen_index(0);
+        ui.set_app_page_progress(0.58);
+        ui.set_app_page_progress_label(format!("{} • 58%", s(ui, 1506)).into());
+        ui.set_app_page_actions(actions(&[(7, s(ui, 482), true, false, false)]));
+        ui.set_app_page_captions(captions(&[""]));
+    })));
+    scenes.push(("portmaster_armhf_installed", Box::new(|ui| {
+        ui.set_app_page_progress(-1.0); ui.set_app_page_progress_label("".into());
+        ui.set_app_page_actions(actions(&[(0, s(ui, 1362), true, false, false), (5, s(ui, 487), false, false, false),
+            (4, s(ui, 852), false, true, false), (27, s(ui, 1430), false, false, false), (10, s(ui, 1503), false, false, false),
+            (10, s(ui, 1364), false, false, false)]));
+        ui.set_app_page_captions(captions(&[&s(ui, 1363), "", &s(ui, 1368), &s(ui, 1431), &s(ui, 1505), &s(ui, 1365)]));
+        ui.set_gen_index(4);
+    })));
     let ap = app_page.clone();
     scenes.push(("portmaster_absent", Box::new(move |ui| {
         ap(ui, "PORTMASTER", "PortMaster", "");
@@ -1738,8 +1767,10 @@ fn main() {
     scenes.push(("portmaster_moved", Box::new(|ui| {
         ui.set_app_page_progress(-1.0); ui.set_app_page_progress_label("".into());
         ui.set_app_page_actions(actions(&[(0, s(ui, 1362), true, false, false), (5, s(ui, 487), false, false, false),
-            (4, s(ui, 852), false, true, false), (27, s(ui, 1430), false, true, false), (10, s(ui, 1364), false, false, false)]));
-        ui.set_app_page_captions(captions(&[&s(ui, 1363), "", &s(ui, 1368), &s(ui, 1433).replace("{0}", "2"), &s(ui, 1365)]));
+            (4, s(ui, 852), false, true, false), (27, s(ui, 1430), false, true, false), (4, s(ui, 1502), false, false, false),
+            (10, s(ui, 1364), false, false, false)]));
+        ui.set_app_page_captions(captions(&[&s(ui, 1363), "", &s(ui, 1368), &s(ui, 1433).replace("{0}", "2"),
+            &s(ui, 1504).replace("{0}", "74 MB"), &s(ui, 1365)]));
         ui.set_gen_index(3);
     })));
     /* Ports on SD2 with the card out: Insert SD2. */
