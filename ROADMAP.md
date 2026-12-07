@@ -48,6 +48,9 @@ on the wiki.
 
 ### Planned
 
+- **First nightly**: every component updated to its latest version, bug fixes, full
+  PortMaster support (every port in the catalogue that the hardware can run) and lower
+  input lag (button press to picture on the screen).
 - **32-bit ports**: an armhf runtime for PortMaster's 32-bit ports, and MonoGame games
   ([#53](https://github.com/baf93/nuubOS/issues/53), PR
   [#57](https://github.com/baf93/nuubOS/pull/57)); PortMaster detects nuubOS by itself.
