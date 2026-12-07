@@ -70,6 +70,9 @@ on the wiki.
   ([#46](https://github.com/baf93/nuubOS/issues/46)).
 - **Emulator performance and battery life**, system by system (Nintendo DS,
   Dreamcast, Saturn, PSP, N64, PlayStation).
+- **Dreamcast**: the updated Dreamcast emulator back to full speed in the heaviest
+  games before the release; its new processor recompiler is still slower than 1.0's
+  in some of them.
 
 ### Being considered
 
