@@ -1,0 +1,263 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] nuubOS: commit just before the vblank while scanning out
+
+labwc commits each output right after the vblank (frame event). A game
+finishes its frame later in the refresh, while that commit's page flip is
+still pending, so its buffer waited for the following vblank: one whole
+refresh of input latency (button press to picture: 29.8 ms at 60 Hz on
+the RG40XX-V, of which 16 ms between the client's commit and the vblank).
+
+While the previous frame was a direct scan-out (committing is only a
+plane update, no composition), the commit now waits on a timerfd until a
+margin before the next vblank, predicted from the last presentation
+event, and frame callbacks are sent with that commit. A client commit
+that arrives after the deadline but before the vblank is committed at
+once. The margin starts at NUUBOS_LABWC_COMMIT_MARGIN_US (default 3000;
+0 = upstream behaviour) and adapts: +1 ms each time the client has no new
+frame at the deadline (up to half a refresh), -0.5 ms after 30 deadlines
+met in a row (120 within 2 ms of the base). Composited frames (Home,
+menus) are committed at once as before.
+
+Measured on the RG40XX-V (tools/latency): 29.8 -> 15.8 ms; frame pacing
+of NES, Mega Drive, GBA, SNES, PlayStation, N64 as before.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+
+--- a/include/output.h
++++ b/include/output.h
+@@ -28,6 +28,21 @@
+ 	struct wl_listener request_state;
+ 
+ 	/*
++	 * nuubOS late commit: while a client buffer is scanned out directly,
++	 * the commit waits until just before the next vblank, so a frame the
++	 * client finishes during the refresh is on screen at that vblank and
++	 * not one refresh later.
++	 */
++	struct wl_listener present;
++	struct wl_event_source *late_commit_timer;
++	int late_commit_fd;
++	bool late_commit_armed;
++	struct timespec last_present;
++	int refresh_ns;
++	int late_commit_margin_ns;	/* adaptive, from the base up */
++	int late_commit_on_time;	/* commits in a row the client made */
++
++	/*
+ 	 * Unique power-of-two ID used in bitsets such as view->outputs.
+ 	 * (This assumes there are never more than 64 outputs connected
+ 	 * at once; wlr_scene_output has a similar limitation.)
+--- a/src/output.c
++++ b/src/output.c
+@@ -14,6 +14,8 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <strings.h>
++#include <sys/timerfd.h>
++#include <unistd.h>
+ #include <wlr/backend/wayland.h>
+ #include <wlr/config.h>
+ #include <wlr/types/wlr_cursor.h>
+@@ -255,6 +257,147 @@
+ }
+ 
+ static void
++output_commit_frame(struct output *output)
++{
++	struct wlr_scene_output *scene_output = output->scene_output;
++	struct wlr_output_state *pending = &output->pending;
++
++	pending->tearing_page_flip = output_get_tearing_allowance(output);
++
++	lab_wlr_scene_output_commit(scene_output, pending);
++
++	struct timespec now = { 0 };
++	clock_gettime(CLOCK_MONOTONIC, &now);
++	wlr_scene_output_send_frame_done(output->scene_output, &now);
++}
++
++/*
++ * nuubOS late commit. Without it labwc commits right after each vblank
++ * (frame event), so a client buffer committed later in the refresh waits
++ * for the following vblank: a whole refresh of input latency in every
++ * game (docs/dev/input.md). While the previous frame was a direct
++ * scan-out (no composition: committing is cheap), the commit waits until
++ * NUUBOS_LABWC_COMMIT_MARGIN_US (default 3000, 0 = off) before the next
++ * vblank. Frame callbacks go out with that commit, so clients start their
++ * next frame from there. The margin adapts: when the client has no new
++ * frame at the deadline, it grows by 1 ms (up to half a refresh: heavy
++ * games get the time back), and after 30 deadlines in a row met it
++ * shrinks by 0.5 ms (120 within 2 ms of the base), down to the base:
++ * from half a refresh in ~10 s.
++ */
++static int64_t
++ts_ns(const struct timespec *t)
++{
++	return (int64_t)t->tv_sec * 1000000000 + t->tv_nsec;
++}
++
++static int
++late_commit_margin_ns(void)
++{
++	static int margin = -1;
++	if (margin < 0) {
++		const char *env = getenv("NUUBOS_LABWC_COMMIT_MARGIN_US");
++		margin = env ? atoi(env) : 3000;
++		if (margin < 0) {
++			margin = 0;
++		}
++		margin *= 1000;
++	}
++	return margin;
++}
++
++static int
++handle_late_commit(int fd, uint32_t mask, void *data)
++{
++	struct output *output = data;
++	uint64_t expirations;
++
++	if (read(fd, &expirations, sizeof(expirations)) < 0) {
++		/* nothing to do: the timer is one-shot */
++	}
++	output->late_commit_armed = false;
++	if (!output_is_usable(output)) {
++		return 0;
++	}
++#if WLR_HAS_SESSION
++	if (server.session && !server.session->active) {
++		return 0;
++	}
++#endif
++	int base = late_commit_margin_ns();
++	if (!wlr_scene_output_needs_frame(output->scene_output)) {
++		/* The client missed the deadline: more time next refreshes. */
++		output->late_commit_margin_ns += 1000000;
++		if (output->late_commit_margin_ns > output->refresh_ns / 2) {
++			output->late_commit_margin_ns = output->refresh_ns / 2;
++		}
++		output->late_commit_on_time = 0;
++	} else if (++output->late_commit_on_time >= (output->late_commit_margin_ns
++			> base + 2000000 ? 30 : 120)) {
++		output->late_commit_on_time = 0;
++		output->late_commit_margin_ns -= 500000;
++	}
++	if (output->late_commit_margin_ns < base) {
++		output->late_commit_margin_ns = base;
++	}
++	output_commit_frame(output);
++	return 0;
++}
++
++static void
++handle_output_present(struct wl_listener *listener, void *data)
++{
++	struct output *output = wl_container_of(listener, output, present);
++	struct wlr_output_event_present *event = data;
++
++	if (event->presented && event->refresh > 0) {
++		output->last_present = event->when;
++		output->refresh_ns = event->refresh;
++	}
++}
++
++/* Arms the late commit; false: commit now. */
++static bool
++late_commit_arm(struct output *output)
++{
++	int base = late_commit_margin_ns();
++	if (output->late_commit_margin_ns < base) {
++		output->late_commit_margin_ns = base;
++	}
++	int margin = output->late_commit_margin_ns;
++	if (!base || output->late_commit_fd < 0 || output->refresh_ns <= 0
++			|| !output->scene_output->WLR_PRIVATE.prev_scanout
++			|| output_get_tearing_allowance(output)) {
++		return false;
++	}
++	struct timespec now;
++	clock_gettime(CLOCK_MONOTONIC, &now);
++	int64_t last = ts_ns(&output->last_present);
++	int64_t next = last + output->refresh_ns;
++	/* The next vblank after now (presentation events can be skipped). */
++	while (next <= ts_ns(&now) && next - last < 4LL * output->refresh_ns) {
++		next += output->refresh_ns;
++	}
++	/*
++	 * Past the deadline but before the vblank (a client a little late):
++	 * commit at once, it may still make this vblank. Waiting would show
++	 * the frame a refresh later, and repeat the previous one.
++	 */
++	if (next <= ts_ns(&now) || next - ts_ns(&now) <= margin) {
++		return false;
++	}
++	int64_t target = next - margin;
++	struct itimerspec it = { 0 };
++	it.it_value.tv_sec = target / 1000000000;
++	it.it_value.tv_nsec = target % 1000000000;
++	if (timerfd_settime(output->late_commit_fd, TFD_TIMER_ABSTIME, &it, NULL)) {
++		return false;
++	}
++	output->late_commit_armed = true;
++	return true;
++}
++
++static void
+ handle_output_frame(struct wl_listener *listener, void *data)
+ {
+ 	/*
+@@ -275,16 +418,14 @@
+ 	}
+ #endif
+ 
+-	struct wlr_scene_output *scene_output = output->scene_output;
+-	struct wlr_output_state *pending = &output->pending;
+-
+-	pending->tearing_page_flip = output_get_tearing_allowance(output);
+-
+-	lab_wlr_scene_output_commit(scene_output, pending);
+-
+-	struct timespec now = { 0 };
+-	clock_gettime(CLOCK_MONOTONIC, &now);
+-	wlr_scene_output_send_frame_done(output->scene_output, &now);
++	/* A client commit while the late commit waits: it goes with it. */
++	if (output->late_commit_armed) {
++		return;
++	}
++	if (late_commit_arm(output)) {
++		return;
++	}
++	output_commit_frame(output);
+ }
+ 
+ static void
+@@ -314,6 +455,15 @@
+ 
+ 	wl_list_remove(&output->link);
+ 	wl_list_remove(&output->frame.link);
++	wl_list_remove(&output->present.link);
++	if (output->late_commit_timer) {
++		wl_event_source_remove(output->late_commit_timer);
++		output->late_commit_timer = NULL;
++	}
++	if (output->late_commit_fd >= 0) {
++		close(output->late_commit_fd);
++		output->late_commit_fd = -1;
++	}
+ 	wl_list_remove(&output->destroy.link);
+ 	wl_list_remove(&output->request_state.link);
+ 	seat_output_layout_changed(seat);
+@@ -875,6 +1025,13 @@
+ 	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
+ 	output->frame.notify = handle_output_frame;
+ 	wl_signal_add(&wlr_output->events.frame, &output->frame);
++	output->present.notify = handle_output_present;
++	wl_signal_add(&wlr_output->events.present, &output->present);
++	output->late_commit_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
++	if (output->late_commit_fd >= 0) {
++		output->late_commit_timer = wl_event_loop_add_fd(server.wl_event_loop,
++			output->late_commit_fd, WL_EVENT_READABLE, handle_late_commit, output);
++	}
+ 
+ 	output->request_state.notify = handle_output_request_state;
+ 	wl_signal_add(&wlr_output->events.request_state, &output->request_state);
