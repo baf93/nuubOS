@@ -1,0 +1,125 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] GLES: a polygon's own program made at the start of the next
+ frame (nuubOS)
+
+A polygon key first seen in a run is drawn with the general program,
+which reads the key from a uniform, for the rest of the run; its own
+program is made only at the next start, from gl_programs.cache, which
+is written when the renderer starts and when it closes. On the Mali-G31
+MP1 (one shader core) the general program costs about four times the
+fragment work: a game's first session ran at a quarter of its speed
+(Dead or Alive 2 on the RG CubeXX: 10.9 fps, GPU fragment 100 %), and a
+session that does not close the renderer never wrote the file.
+
+The keys are queued and their programs made at the start of a later
+frame, before any polygon is drawn, for up to 4 ms a frame (at least
+one); the cache file is written once the queue is empty.
+
+Upstream-Status: Inappropriate [H700 tuning: compiles on the render
+thread between frames, which AGENTS.md rules out]
+---
+diff --git a/core/rend/gles/gles.c b/core/rend/gles/gles.c
+--- a/core/rend/gles/gles.c
++++ b/core/rend/gles/gles.c
+@@ -2,6 +2,7 @@
+ #include <math.h>
+ #include "rend/rtt_watch.h"
+ #include <string.h>
++#include <time.h>
+ 
+ #include <libretro.h>
+ 
+@@ -678,6 +679,67 @@ static void pipeline_first(PipelineShader *s, u32 key)
+ 	}
+ 	use_general(s, g);
+ 	glprog_general_used();
++	/* nuubOS: on a Mali-G31 the general program costs about four times
++	 * the fragment work of a polygon's own; keeping it for the rest of
++	 * the run left a game's first session at a quarter of its speed.
++	 * Its own is made at the start of the next frame instead. */
++	if (gl.late_n < sizeof(gl.late_keys) / sizeof(gl.late_keys[0]))
++		gl.late_keys[gl.late_n++] = key;
++}
++
++/* nuubOS: the programs of the keys queued by pipeline_first(), made at the
++ * start of a frame (before any polygon is drawn: no compile on the draw
++ * path) for up to LATE_BUDGET_NS a frame, at least one. Once the queue is
++ * empty, the cache file is written, so that a run that ends without
++ * closing the renderer (a crash, a killed process) keeps them. */
++#define LATE_BUDGET_NS 4000000L
++
++static void gl_make_late_programs(void)
++{
++	struct timespec t0, t1;
++	u32 i = 0, j;
++
++	if (gl.late_n == 0)
++	{
++		if (gl.late_made)
++		{
++			gl.late_made = false;
++			glprog_save(false);
++		}
++		return;
++	}
++	clock_gettime(CLOCK_MONOTONIC, &t0);
++	while (i < gl.late_n)
++	{
++		PipelineShader *s = (PipelineShader *)tex_map_find(&gl.shaders, gl.late_keys[i++]);
++		GLuint p;
++
++		if (s == NULL || s->general == NULL)
++			continue;
++		p = make_pipeline_program(s, false, false);
++		if (p != 0 && glprog_wait(p))
++		{
++			s->program = p;
++			s->general = NULL;
++			s->key_bits = -1;
++			s->shadow_set = 0;
++			pipeline_locations(s, false);
++			gl.late_made = true;
++		}
++		else
++		{
++			/* (it stays on the general program) */
++			WARN_LOG(RENDERER, "OpenGL: the program of key %x did not link\n", s->key);
++			if (p != 0)
++				glDeleteProgram(p);
++		}
++		clock_gettime(CLOCK_MONOTONIC, &t1);
++		if ((t1.tv_sec - t0.tv_sec) * 1000000000L + (t1.tv_nsec - t0.tv_nsec) >= LATE_BUDGET_NS)
++			break;
++	}
++	for (j = i; j < gl.late_n; j++)
++		gl.late_keys[j - i] = gl.late_keys[j];
++	gl.late_n -= i;
+ }
+ 
+ void UsePipelineShader(PipelineShader *s)
+@@ -1599,6 +1661,8 @@ static bool RenderFrame(void)
+ 
+ 	/* (given to each program the first time it is bound in the frame: UsePipelineShader()) */
+ 	gl.uniforms_frame++;
++	/* nuubOS: the programs first wanted in earlier frames */
++	gl_make_late_programs();
+ 
+ 	/* setup render target first */
+ 	if (is_rtt)
+diff --git a/core/rend/gles/gles.h b/core/rend/gles/gles.h
+--- a/core/rend/gles/gles.h
++++ b/core/rend/gles/gles.h
+@@ -177,6 +177,13 @@ struct gl_ctx
+ 	PipelineShader general[2];
+ 	/* the frame, for the uniforms given once a frame (UsePipelineShader()) */
+ 	u32 uniforms_frame;
++	/* nuubOS: keys drawn with the general program since they were first
++	 * seen; their own programs are made at the start of a later frame
++	 * (gl_make_late_programs()), and the cache file is written once the
++	 * queue is empty */
++	u32 late_keys[256];
++	u32 late_n;
++	bool late_made;
+ 
+ 	struct
+ 	{

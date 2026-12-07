@@ -1,0 +1,201 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] Automatic frameskip (nuubOS)
+
+reicast_frame_skipping gets "auto" and "auto_max": a frame is not drawn,
+at most one (auto) or three (auto_max) in a row, while RetroArch's audio
+buffer is below 33 % or about to underrun, that is while the emulation
+falls behind; only when the game rendered at the vblank before as well
+(one that draws every second or third vblank, Test Drive Le Mans, would
+show the same picture for 100 ms). The machine still runs every frame,
+so the game keeps its speed and its sound: the frame goes the way of
+one the frontend does not show (rend_skip_screen()). Same rule as
+melonDS-nuubOS. Without this, "auto" (the nuubOS default) was read as
+the number 6: six frames of seven skipped.
+
+Rewritten for ParaLLEl DC (C) from the Flycast-nuubOS patches 0005 and
+0013 of 2026-10-21/29.
+
+Upstream-Status: Inappropriate [nuubOS tuning]
+---
+diff --git a/core/hw/pvr/Renderer_if.c b/core/hw/pvr/Renderer_if.c
+--- a/core/hw/pvr/Renderer_if.c
++++ b/core/hw/pvr/Renderer_if.c
+@@ -93,6 +93,7 @@ bool pend_rend = false;
+ static bool render_called = false;	/* a render started since the last vblank (rend_vblank) */
+ static bool frame_produced = false;	/* a picture to show made in this run (for is_dupe) */
+ static bool skip_screen = false;	/* rend_skip_screen */
++u32 rend_screen_renders;	/* nuubOS: Renderer_if.h */
+ /* a renderer was made again in place of another (rend_present_kept_picture()) */
+ static bool kept_picture_due = false;
+ u32 fb_watch_addr_start;
+@@ -305,6 +306,11 @@ void rend_start_render(void)
+        * there to draw: where a run ends is the machine's to say alone. */
+       const bool screen = !is_rtt && !ctx->rend.isRenderFramebuffer;
+ 
++      /* nuubOS: the renders to the screen the game started (drawn or not),
++       * for the automatic frameskip (libretro.c) */
++      if (screen)
++         rend_screen_renders++;
++
+       /* The render passes this render draws. A frame the game may start
+        * another render of, for others, stays in the list (rend.keep): the
+        * one after can find it there, as can a state saved in between.
+diff --git a/core/hw/pvr/Renderer_if.h b/core/hw/pvr/Renderer_if.h
+--- a/core/hw/pvr/Renderer_if.h
++++ b/core/hw/pvr/Renderer_if.h
+@@ -30,6 +30,8 @@ void rend_start_render(void);
+  * texture are, the game reads them back; so is a picture the processor
+  * wrote to the framebuffer, which is taken only once. */
+ void rend_skip_screen(bool skip);
++/* nuubOS: renders to the screen the game started so far (drawn or skipped) */
++extern u32 rend_screen_renders;
+ void rend_end_render(void);
+ void rend_end_wait(void);
+ 
+diff --git a/core/libretro/libretro.c b/core/libretro/libretro.c
+--- a/core/libretro/libretro.c
++++ b/core/libretro/libretro.c
+@@ -460,6 +460,54 @@ void retro_deinit(void)
+ 
+ 
+ static bool is_dupe = false;
++
++/* nuubOS: automatic frameskip. A frame is not drawn, at most frameskip_max
++ * in a row (auto 1, auto_max 3), while RetroArch's audio buffer is below
++ * FRAMESKIP_THRESHOLD % or about to underrun, that is while the emulation
++ * falls behind; only when the game rendered at the vblank before as well
++ * (one that draws every second or third, Test Drive Le Mans, would show
++ * the same picture for 100 ms). The machine still runs every frame, so the
++ * game keeps its speed and its sound: the frame goes the way of one the
++ * frontend does not show (rend_skip_screen()). Same rule as melonDS-nuubOS. */
++#define FRAMESKIP_THRESHOLD 33
++static bool frameskip_auto;
++static unsigned frameskip_max = 1;
++static bool frameskip_cb_set;
++static bool audio_buffer_active;
++static unsigned audio_buffer_occupancy;
++static bool audio_underrun_likely;
++static unsigned frames_skipped;
++static bool rendered_before;
++
++static void audio_buffer_status(bool active, unsigned occupancy, bool underrun_likely)
++{
++   audio_buffer_active = active;
++   audio_buffer_occupancy = occupancy;
++   audio_underrun_likely = underrun_likely;
++}
++
++static void update_frameskip(bool enable)
++{
++   struct retro_audio_buffer_status_callback cb;
++
++   cb.callback = audio_buffer_status;
++   if (enable == frameskip_cb_set)
++      return;
++   frameskip_cb_set = environ_cb(RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK,
++         enable ? &cb : NULL) && enable;
++   if (!frameskip_cb_set)
++   {
++      audio_buffer_active = false;
++      audio_underrun_likely = false;
++   }
++}
++
++static bool frameskip_now(void)
++{
++   return frameskip_auto && frameskip_cb_set && audio_buffer_active
++         && rendered_before && frames_skipped < frameskip_max
++         && (audio_underrun_likely || audio_buffer_occupancy < FRAMESKIP_THRESHOLD);
++}
+ /* The Internal Resolution option: how many times 640x480. */
+ static unsigned internal_scale = 1;
+ static bool resize_pending;
+@@ -1230,14 +1278,26 @@ static void update_variables(bool first_startup)
+    var.key = CORE_OPTION_NAME "_frame_skipping";
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+    {
++	   frameskip_auto = false;
+ 	   if (!strcmp("disabled", var.value))
+ 		   settings.pvr.ta_skip = 0;
++	   else if (!strncmp("auto", var.value, 4))
++	   {
++		   /* nuubOS: automatic (above) */
++		   settings.pvr.ta_skip = 0;
++		   frameskip_auto = true;
++		   frameskip_max = !strcmp("auto_max", var.value) ? 3 : 1;
++	   }
+ 	   else {
+ 		   settings.pvr.ta_skip = MAX(0, MIN(6, var.value[0] - '0'));
+ 	   }
+    }
+    else
++   {
+ 	   settings.pvr.ta_skip = 0;
++	   frameskip_auto = false;
++   }
++   update_frameskip(frameskip_auto);
+ 
+    var.key = CORE_OPTION_NAME "_ta_header_check";
+    ta_header_check = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
+@@ -1578,6 +1638,9 @@ static void frame_size(unsigned *w, unsigned *h);
+ void retro_run (void)
+ {
+    bool updated     = false;
++   /* nuubOS: automatic frameskip (frameskip_now()) */
++   bool skip_auto   = false;
++   u32 renders_at_start = rend_screen_renders;
+ 
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
+    {
+@@ -1681,7 +1744,10 @@ void retro_run (void)
+       int av = RETRO_AV_ENABLE_VIDEO;
+       if (!environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av))
+          av = RETRO_AV_ENABLE_VIDEO;
+-      rend_skip_screen(!(av & RETRO_AV_ENABLE_VIDEO));
++      /* nuubOS: and one the automatic frameskip leaves out */
++      skip_auto = frameskip_now();
++      rend_skip_screen(!(av & RETRO_AV_ENABLE_VIDEO) || skip_auto);
++      renders_at_start = rend_screen_renders;
+    }
+ 
+ #if !defined(TARGET_NO_THREADS)
+@@ -1795,6 +1861,10 @@ void retro_run (void)
+ #endif
+    is_dupe = true;
+ 
++   /* nuubOS: automatic frameskip, what this frame was */
++   rendered_before = rend_screen_renders != renders_at_start;
++   frames_skipped = skip_auto && rendered_before ? frames_skipped + 1 : 0;
++
+    /* Keep timing.fps in step with the actual emulated refresh rate. */
+    update_av_info_if_changed();
+ }
+@@ -3004,6 +3074,10 @@ bool retro_load_game_special(unsigned game_type, const struct retro_game_info *i
+ 
+ void retro_unload_game(void)
+ {
++   /* nuubOS: the audio buffer callback goes with the game */
++   update_frameskip(false);
++   frames_skipped = 0;
++   rendered_before = false;
+    /* A load that did not go through (no renderer the frontend would give:
+     * RetroArch's second instance for run-ahead asks a core it has loaded a
+     * second time for a game, refuses it a context, and unloads it) has no
+diff --git a/core/libretro/libretro_core_options.h b/core/libretro/libretro_core_options.h
+--- a/core/libretro/libretro_core_options.h
++++ b/core/libretro/libretro_core_options.h
+@@ -1008,11 +1008,13 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+       CORE_OPTION_NAME "_frame_skipping",
+       "Frame Skipping",
+       NULL,
+-      "Sets the number of frames to skip between each displayed frame.",
++      "Sets the number of frames to skip between each displayed frame. Auto skips drawing a frame, never two in a row, while the frontend's audio buffer runs low: the game keeps its full speed. Auto (up to 3) skips up to three frames in a row.",
+       NULL,
+       "video",
+       {
+          { "disabled",  NULL },
++         { "auto",      "Auto" },
++         { "auto_max",  "Auto (up to 3)" },
+          { "1",         NULL },
+          { "2",         NULL },
+          { "3",         NULL },

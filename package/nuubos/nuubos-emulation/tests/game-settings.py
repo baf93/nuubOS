@@ -17,7 +17,7 @@ t = tempfile.mkdtemp()
 run, ud, share, state = t + '/run', t + '/userdata', t + '/share', t + '/state/users'
 emu_share, cores = t + '/emushare', t + '/cores'
 user = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/bios', share, emu_share + '/shaders', cores,
+for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/roms/dreamcast', ud + '/bios', share, emu_share + '/shaders', cores,
           state + '/' + user + '/secrets', t + '/inc/nuubos'):
     os.makedirs(d, exist_ok=True)
 open(share + '/systems.conf', 'w').write(open(lib + '/systems.conf').read())
@@ -27,6 +27,7 @@ open(ud + '/roms/psx/Crash.chd', 'w').write('x' * 64)
 open(ud + '/roms/amiga/Disk.adf', 'w').write('x' * 64)
 open(ud + '/roms/amiga/Whd.lha', 'w').write('x' * 64)
 open(ud + '/roms/geolith/Neo.neo', 'w').write('x' * 64)
+open(ud + '/roms/dreamcast/Taxi.chd', 'w').write('x' * 64)
 # NES: a PAL-only dump (its headerless CRC32 in nes-pal.conf) and another.
 import zlib
 nes_header = b'NES\x1a\x02\x01\x01' + b'\0' * 9
@@ -349,6 +350,26 @@ try:
     open(copts, 'w').write(opts)
     check('nes chosen region kept', nes_region('Pal') == '"NTSC"')
     open(copts, 'w').write(opts.replace('fceumm_region = "NTSC"', 'fceumm_region = "Auto"'))
+
+    # Flycast accuracy (Beacon, 2026-12-07): Accurate = per-triangle sorting
+    # and accurate shadows, Fast = per strip and none, for the session only;
+    # no choice leaves the user's options alone.
+    dc = [l for l in cmd('libraryd.sock', 'GAMES\tsystem:dreamcast').splitlines() if l.startswith('game=')][0].split('=')[1].split('\t')[0]
+    def dc_session():
+        ok = cmd('emud.sock', 'LAUNCH\t' + dc).startswith('OK')
+        ok = ok and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS'))
+        o = dict(l.split(' = ', 1) for l in open(copts).read().splitlines() if ' = ' in l)
+        cmd('emud.sock', 'QUIT')
+        ok = ok and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+        return ok and (o.get('reicast_alpha_sorting'), o.get('reicast_accurate_shadows'))
+    check('flycast no choice keeps the user options', dc_session() == (None, None))
+    cmd('emud.sock', 'GAME_SET\t%s\tdreamcast\taccuracy\taccurate' % dc)
+    check('flycast accurate: per triangle and shadows', dc_session() == ('"per-triangle (normal)"', '"enabled"'))
+    check('flycast user options restored', 'reicast_accurate_shadows = "disabled"\n' in open(copts).read()
+          and 'reicast_alpha_sorting = "per-strip (fast, least accurate)"\n' in open(copts).read())
+    cmd('emud.sock', 'GAME_SET\t%s\tdreamcast\taccuracy\tfast' % dc)
+    check('flycast fast: per strip, no shadows', dc_session() == ('"per-strip (fast, least accurate)"', '"disabled"'))
+    cmd('emud.sock', 'GAME_RESET\t' + dc)
 
     # Platform by the BIOS present (QA 2026-11-30): Amiga model/Kickstart
     # and Geolith AES/MVS for the session only; a user's choice stays.

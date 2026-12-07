@@ -1,0 +1,767 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] Threaded rendering: draw each frame while the next is
+ emulated (nuubOS)
+
+With threaded rendering the emulation thread handed every render to the
+libretro thread and slept until it was read and drawn. Games start their
+render late in the frame, so the two threads took turns: Crazy Taxi on
+the RG CubeXX (H700, Cortex-A53) ran at 25 fps with each thread about
+45 % busy.
+
+A render to the screen is now kept and read and drawn at the start of
+the next retro_run(), while the emulation thread runs that frame, and
+retro_run() no longer waits for the frame it starts: lr_finish_frame()
+finishes it at the next call (or before anything that needs the machine
+still: a save state, disk control, cheats, a controller change, the
+context going). The frame shown is the one before: one frame more of
+latency.
+
+Everything the render needs is taken from it: the registers (per thread,
+PVR_REGS_FOR_RENDERER), its display lists, and what the region array
+says, read at the hand-over (ta_save_regions()). A texture is protected
+before it is decoded, so one the game rewrites meanwhile is decoded
+again at its next use. Renders to textures, frames taken from the
+framebuffer and renders the game may draw again are still handled at
+once, as before.
+
+Upstream: not submitted (nuubOS H700 tuning).
+---
+ core/hw/pvr/Renderer_if.c | 161 +++++++++++++++++++++++++++++++++++++-
+ core/hw/pvr/Renderer_if.h |   9 +++
+ core/hw/pvr/pvr_regs.c    |   4 +
+ core/hw/pvr/pvr_regs.h    |  12 ++-
+ core/hw/pvr/ta_ctx.c      |   8 ++
+ core/hw/pvr/ta_ctx.h      |  14 ++++
+ core/hw/pvr/ta_vtx.c      |  54 ++++++++++++-
+ core/libretro/libretro.c  | 149 ++++++++++++++++++++++++++++-------
+ core/libretro/lr_disk.c   |   7 ++
+ core/rend/TexCache.c      |   9 +++
+ 10 files changed, 392 insertions(+), 35 deletions(-)
+
+diff --git a/core/hw/pvr/Renderer_if.c b/core/hw/pvr/Renderer_if.c
+index ae3321a..6f38255 100644
+--- a/core/hw/pvr/Renderer_if.c
++++ b/core/hw/pvr/Renderer_if.c
+@@ -102,6 +102,119 @@ bool fb_dirty;
+ 
+ TA_context* _pvrrc;
+ 
++#if !defined(TARGET_NO_THREADS)
++/* nuubOS: threaded rendering draws a frame one retro_run() late. The
++ * render the game starts in frame N is read (Process) and drawn (Render) at
++ * the start of frame N + 1, while the emulation thread runs that frame.
++ * Games start their render late in the frame (Dead or Alive 2: after 18 of
++ * 18.5 ms of emulation), so reading and drawing it right away left the
++ * emulation thread asleep all that time and the two threads took turns
++ * (Crazy Taxi on the RG CubeXX: 25 fps, each thread ~45 % busy). The frame
++ * shown is the one before: one frame more of latency.
++ *
++ * Reading it later is safe because everything it needs is taken from the
++ * render itself: the registers (ctx->regs, rend_pvr_regs is per thread),
++ * the display lists (the context's own), what the region array says
++ * (ta_save_regions(), at the hand-over). Textures are still read from video
++ * memory, but a texture is protected before it is decoded (TexCache.c), so
++ * one the game rewrites meanwhile is decoded again at its next use. A
++ * render to a texture is still read and drawn at once with the emulation
++ * asleep (it ends up in the game's memory), a frame taken from the
++ * framebuffer is still read at once (it reads what the game draws into)
++ * and drawn later, and a frame the game may render again (rend.keep) is
++ * read and drawn at once as before. */
++static TA_context *rend_deferred;
++static bool rend_deferred_read;	/* Process() has been done for it */
++bool rend_deferred_swapped;
++
++/* Libretro thread: draw the render left for later, if any. */
++bool rend_draw_deferred(void)
++{
++   TA_context *ctx = rend_deferred;
++   TA_context *cur = _pvrrc;
++   u8 *cur_regs    = rend_pvr_regs;
++   bool proc       = true;
++   bool do_swp;
++
++   if (ctx == NULL)
++      return false;
++   rend_deferred = NULL;
++   _pvrrc        = ctx;
++   rend_pvr_regs = ctx->regs;
++   if (!rend_deferred_read)
++   {
++      palette_update();
++      proc = renderer_process(ctx);
++   }
++   do_swp = proc && renderer_render();
++   if (do_swp)
++      last_picture_drop();
++   _pvrrc        = cur;
++   rend_pvr_regs = cur_regs;
++   tactx_Drawn(ctx);
++   if (do_swp)
++      rend_deferred_swapped = true;
++   return do_swp;
++}
++
++/* A render to the screen the emulation thread left for later without
++ * handing it over (rend_start_render()): it goes on at once and never waits
++ * for the libretro thread, which may be in the frontend between two
++ * retro_runs. One at a time; the libretro thread takes it over
++ * (rend_adopt_deferred()) only while the machine stands still - at the end
++ * of the frame, or when the emulation thread hands over a render after it -
++ * so it is drawn after any render before it and before any after it. */
++static retro_atomic_ptr_t rend_emu_deferred;
++
++/* Emulation thread: @ctx, queued, left for later; false if one already is */
++bool rend_defer_from_emu(TA_context *ctx)
++{
++   if (retro_atomic_load_acquire_ptr(&rend_emu_deferred) != NULL)
++      return false;
++   DetachRender(ctx);
++   retro_atomic_store_release_ptr(&rend_emu_deferred, ctx);
++   return true;
++}
++
++/* Libretro thread, the machine standing still: the render the emulation
++ * thread left, taken over as the render drawn at the next retro_run() (one
++ * still waiting is drawn first). */
++void rend_adopt_deferred(void)
++{
++   TA_context *ctx = (TA_context *)retro_atomic_load_acquire_ptr(&rend_emu_deferred);
++
++   if (ctx == NULL)
++      return;
++   retro_atomic_store_release_ptr(&rend_emu_deferred, NULL);
++   if (rend_deferred != NULL)
++      rend_draw_deferred();
++   rend_prepare_renderer();
++   if (!renderer_exists())
++   {
++      tactx_Drawn(ctx);
++      return;
++   }
++   rend_deferred      = ctx;
++   rend_deferred_read = false;
++}
++
++/* Libretro thread, the renderer going away: forget the render left for
++ * later. */
++void rend_drop_deferred(void)
++{
++   TA_context *ctx = (TA_context *)retro_atomic_load_acquire_ptr(&rend_emu_deferred);
++
++   if (ctx != NULL)
++   {
++      retro_atomic_store_release_ptr(&rend_emu_deferred, NULL);
++      tactx_Drawn(ctx);
++   }
++   if (rend_deferred != NULL)
++      tactx_Drawn(rend_deferred);
++   rend_deferred = NULL;
++}
++#endif
++
+ void rend_create_renderer(void)
+ {
+ 	renderer_create();
+@@ -160,6 +273,9 @@ void rend_term_renderer(void)
+ 	 * framebuffer starts from an empty one - unless the last picture was
+ 	 * kept for it: then the game goes on where it was. */
+ 	int w, h;
++#if !defined(TARGET_NO_THREADS)
++	rend_drop_deferred();	/* nuubOS */
++#endif
+ 	if (last_picture(&w, &h) == NULL)
+ 		fb_addr_history[0] = fb_addr_history[1] = 1;
+ 	renderer_destroy();
+@@ -201,10 +317,27 @@ static bool rend_frame(TA_context* ctx, bool draw_osd)
+       return false;
+    }
+ #if !defined(TARGET_NO_THREADS)
+-   /* The renderer reads the registers as they were when the game started
+-    * this render. */
++   /* nuubOS: a render to the screen is read and drawn at the start of the
++    * next retro_run(), and the emulation goes on at once (rend_deferred) */
++   const bool early_ack = settings.rend.ThreadedRendering
++         && !ctx->rend.isRTT && !ctx->rend.isRenderFramebuffer
++         && !ctx->rend.keep && ctx->regions_saved;
+    if (settings.rend.ThreadedRendering)
++   {
++      /* a second render in the same frame: the one before is drawn first */
++      rend_adopt_deferred();
++      rend_draw_deferred();
++      /* The renderer reads the registers as they were when the game started
++       * this render. */
+       rend_pvr_regs = ctx->regs;
++   }
++   if (early_ack)
++   {
++      emu_baton_ack_work(&emu_baton);
++      rend_deferred      = ctx;
++      rend_deferred_read = false;
++      return false;
++   }
+ #endif
+    /* The palette this frame is drawn with, converted here, on the thread
+     * that draws, from the registers the frame is drawn with. */
+@@ -222,6 +355,14 @@ static bool rend_frame(TA_context* ctx, bool draw_osd)
+    hold = proc && ctx->rend.isRTT;
+    if (settings.rend.ThreadedRendering && !hold)
+       emu_baton_ack_work(&emu_baton);
++   /* nuubOS: a frame taken from the framebuffer has been read; it is drawn
++    * later like the rest (rend_deferred) */
++   if (settings.rend.ThreadedRendering && proc && !hold && !ctx->rend.keep)
++   {
++      rend_deferred      = ctx;
++      rend_deferred_read = true;
++      return false;
++   }
+ #endif
+ 
+    do_swp = proc && renderer_render();
+@@ -257,6 +398,12 @@ bool rend_single_frame(void)
+ 		do_swp = rend_frame(_pvrrc, true);
+ 
+ 		/* clear up & free data .. */
++#if !defined(TARGET_NO_THREADS)
++		/* nuubOS: (left for later: it is given back once drawn) */
++		if (_pvrrc == rend_deferred)
++			DetachRender(_pvrrc);
++		else
++#endif
+ 		FinishRender(_pvrrc);
+ 		_pvrrc = NULL;
+ 		rend_pvr_regs = pvr_regs;
+@@ -367,6 +514,7 @@ void rend_start_render(void)
+          max_mvo              = most(max_mvo,  TA_LIST_USED(ctx->rend.global_param_mvo, ModifierVolumeParam));
+          max_modt             = most(max_modt, TA_LIST_USED(ctx->rend.modtrig, ModTriangle));
+ 
++         ctx->regions_saved = false;	/* nuubOS: (ta_save_regions()) */
+          if (QueueRender(ctx))
+          {
+ #if !defined(TARGET_NO_THREADS)
+@@ -376,7 +524,14 @@ void rend_start_render(void)
+                 * as they are now, and sleep until it has read what it needs
+                 * of the game's memory. */
+                memcpy(ctx->regs, pvr_regs, pvr_RendRegSize);
+-               emu_baton_hand_over(&emu_baton, ctx);
++               /* nuubOS: and what it takes from the region array; a render
++                * to the screen with that saved is not handed over at all
++                * (rend_defer_from_emu()) */
++               if (!is_rtt && !ctx->rend.isRenderFramebuffer && !ctx->rend.keep
++                     && ta_save_regions(ctx) && rend_defer_from_emu(ctx))
++                  ;
++               else
++                  emu_baton_hand_over(&emu_baton, ctx);
+             }
+             else
+ #endif
+diff --git a/core/hw/pvr/Renderer_if.h b/core/hw/pvr/Renderer_if.h
+index 3d0fe36..be771dd 100644
+--- a/core/hw/pvr/Renderer_if.h
++++ b/core/hw/pvr/Renderer_if.h
+@@ -108,6 +108,15 @@ bool renderer_ready(void);
+ void renderer_options_changed(void);
+ /* Draw the render that is queued (libretro.cpp, rend_start_render()) */
+ bool rend_single_frame(void);
++#if !defined(TARGET_NO_THREADS)
++/* nuubOS: threaded rendering, libretro thread: draw the render of the frame
++ * before (Renderer_if.c); rend_deferred_swapped: a picture was drawn by it */
++bool rend_draw_deferred(void);
++void rend_drop_deferred(void);
++void rend_adopt_deferred(void);
++bool rend_defer_from_emu(TA_context *ctx);
++extern bool rend_deferred_swapped;
++#endif
+ 
+ /* A renderer: NULL for what one does by default (nothing; Ready: true,
+  * PresentKeptPicture and GetTexture: none) */
+diff --git a/core/hw/pvr/pvr_regs.c b/core/hw/pvr/pvr_regs.c
+index b6221bb..080089f 100644
+--- a/core/hw/pvr/pvr_regs.c
++++ b/core/hw/pvr/pvr_regs.c
+@@ -6,7 +6,11 @@
+ 
+ 
+ u8 pvr_regs[pvr_RegSize];
++#if defined(__GNUC__)
++__thread u8 *rend_pvr_regs = pvr_regs;	/* nuubOS: per thread (pvr_regs.h) */
++#else
+ u8 *rend_pvr_regs = pvr_regs;
++#endif
+ 
+ void pvr_WriteReg(u32 paddr,u32 data)
+ {
+diff --git a/core/hw/pvr/pvr_regs.h b/core/hw/pvr/pvr_regs.h
+index fb6b411..62f261d 100644
+--- a/core/hw/pvr/pvr_regs.h
++++ b/core/hw/pvr/pvr_regs.h
+@@ -17,8 +17,18 @@ extern u8 pvr_regs[pvr_RegSize];
+  * then and may have changed them.
+  *
+  * The files of the renderers define PVR_REGS_FOR_RENDERER before they
+- * include anything, which points every register they read at this. */
++ * include anything, which points every register they read at this.
++ *
++ * nuubOS: per thread. The libretro thread points it at a render's copy
++ * while it reads or draws that render, which in threaded rendering is now
++ * while the emulation runs the next frame (Renderer_if.c, rend_deferred);
++ * the emulation thread always sees pvr_regs. ta_vtx.c reads through it
++ * too, and its tile accelerator code runs on the emulation thread. */
++#if defined(__GNUC__)
++extern __thread u8 *rend_pvr_regs __attribute__((tls_model("initial-exec")));
++#else
+ extern u8 *rend_pvr_regs;
++#endif
+ 
+ /* The part of the register block that is copied for a render: the
+  * registers proper, the fog table and the palette. */
+diff --git a/core/hw/pvr/ta_ctx.c b/core/hw/pvr/ta_ctx.c
+index 9449ac7..7694c0e 100644
+--- a/core/hw/pvr/ta_ctx.c
++++ b/core/hw/pvr/ta_ctx.c
+@@ -357,6 +357,14 @@ void FinishRender(TA_context* ctx)
+ 	}
+ }
+ 
++/* nuubOS: the render queued is taken off the queue without being given
++ * back: its reading and drawing are left for later (Renderer_if.c). */
++void DetachRender(TA_context* ctx)
++{
++	verify(retro_atomic_load_relaxed_ptr(&rqueue) == ctx);
++	retro_atomic_store_release_ptr(&rqueue, NULL);
++}
++
+ /* A list of a frame's found full, said in the core's log (ta_list.h) */
+ static void ta_list_log(const char *name)
+ {
+diff --git a/core/hw/pvr/ta_ctx.h b/core/hw/pvr/ta_ctx.h
+index 6a9e566..999a847 100644
+--- a/core/hw/pvr/ta_ctx.h
++++ b/core/hw/pvr/ta_ctx.h
+@@ -324,6 +324,15 @@ struct TA_context
+ 	 * tactx_Restart()), and a save state has it after those, if there is
+ 	 * room (pvr_serialize_v21()) */
+ 	bool drawn;
++	/* nuubOS: what the render takes from the region array, read when it
++	 * was handed over (ta_save_regions()), per render pass from its first,
++	 * then the tile clip as xmin, xmax, ymin, ymax: threaded rendering
++	 * reads the render while the game may write a new region array. */
++	bool regions_saved;
++	bool pass_autosort[10];
++	bool pass_z_clear[10];
++	bool pass_mv_shared[10];
++	u32 tile_clip[4];
+ 
+ 	/*
+ 		Dreamcast games use up to 20k vtx, 30k idx, 1k (in total) parameters.
+@@ -383,6 +392,11 @@ void SetCurrentTARC(u32 addr);
+ bool QueueRender(TA_context* ctx);
+ TA_context* DequeueRender(void);
+ void FinishRender(TA_context* ctx);
++/* nuubOS: taken off the queue without being given back (Renderer_if.c) */
++void DetachRender(TA_context* ctx);
++/* nuubOS: false when the render reads more of the region array than is
++ * kept (ta_vtx.c) */
++bool ta_save_regions(TA_context* ctx);
+ /* A frame skipped: not drawn, counted (libretro.cpp) */
+ extern u32 fskip;
+ 
+diff --git a/core/hw/pvr/ta_vtx.c b/core/hw/pvr/ta_vtx.c
+index 8c744cb..30ee23b 100644
+--- a/core/hw/pvr/ta_vtx.c
++++ b/core/hw/pvr/ta_vtx.c
+@@ -3,6 +3,8 @@
+  * modifier volumes and render passes the renderers draw (ta_parse_vdrc()),
+  * and the header pass over the same blocks that GPU-side TA processing
+  * decodes from (ta_gpu_prepare()). */
++/* nuubOS: the registers of the render being read (hw/pvr/pvr_regs.h) */
++#define PVR_REGS_FOR_RENDERER
+ #include <math.h>
+ #include <stddef.h>
+ #include <string.h>
+@@ -2115,6 +2117,16 @@ static bool ta_parse_vdrc_full(TA_context* ctx)
+ 			if (pass == first || !empty_pass)
+ 			{
+ 				RenderPass *render_pass = TL_APPEND(&vd_rc.render_passes.l, RenderPass);
++				/* (the region array's entries are this render's passes, from its first) */
++				if (ctx->regions_saved && pass - first < 10)
++				{
++					/* nuubOS: as it was at the hand-over (ta_save_regions()) */
++					render_pass->autosort = ctx->pass_autosort[pass - first];
++					render_pass->z_clear = ctx->pass_z_clear[pass - first];
++					render_pass->mv_op_tr_shared = ctx->pass_mv_shared[pass - first];
++				}
++				else
++					getRegionSettings((int)(pass - first), render_pass);
+ 				render_pass->op_count = TL_USED(&vd_rc.global_param_op.l, PolyParam);
+ 				if (flat_strips_wanted)
+ 				{
+@@ -2135,8 +2147,6 @@ static bool ta_parse_vdrc_full(TA_context* ctx)
+ 						render_pass->tr_count, false, &vd_rc);
+ 				tr_poly_count = render_pass->tr_count;
+ 				render_pass->mvo_tr_count = TL_USED(&vd_rc.global_param_mvo_tr.l, ModifierVolumeParam);
+-				/* (the region array's entries are this render's passes, from its first) */
+-				getRegionSettings((int)(pass - first), render_pass);
+ 			}
+ 		}
+ 		rv = !empty_context;
+@@ -2153,7 +2163,15 @@ static bool ta_parse_vdrc_full(TA_context* ctx)
+ 	if (rv && !overrun)
+ 	{
+ 		u32 xmin, xmax, ymin, ymax;
+-		getRegionTileClipping(&xmin, &xmax, &ymin, &ymax);
++		if (ctx->regions_saved)
++		{
++			xmin = ctx->tile_clip[0];
++			xmax = ctx->tile_clip[1];
++			ymin = ctx->tile_clip[2];
++			ymax = ctx->tile_clip[3];
++		}
++		else
++			getRegionTileClipping(&xmin, &xmax, &ymin, &ymax);
+ 		vd_rc.fb_X_CLIP.min = ta_max(vd_rc.fb_X_CLIP.min, xmin);
+ 		vd_rc.fb_X_CLIP.max = ta_min(vd_rc.fb_X_CLIP.max, xmax + 31);
+ 		vd_rc.fb_Y_CLIP.min = ta_max(vd_rc.fb_Y_CLIP.min, ymin);
+@@ -5325,3 +5343,33 @@ void ta_set_walk_check(bool on)
+ 	ta_walk_checking = on;
+ 	ta_set_walk(on || ta_gpu_on);
+ }
++
++/* nuubOS: emulation thread, as it hands a render over (threaded rendering):
++ * what the render takes from the region array, read now, since the game may
++ * write a new one into video memory while the render is still being read
++ * on the libretro thread. False (nothing saved) when the renderer wants the
++ * whole table of tiles, or the render has more passes than are kept. */
++bool ta_save_regions(TA_context* ctx)
++{
++	RenderPass r;
++	u32 pass, passes;
++
++	ctx->regions_saved = false;
++	if (region_table_wanted)
++		return false;
++	passes = (u32)ctx->rend.pass_last + 1 - (ctx->rend.pass_first <= ctx->rend.pass_last ? ctx->rend.pass_first : 0);
++	if (passes > 10)
++		return false;
++	for (pass = 0; pass < passes; pass++)
++	{
++		memset(&r, 0, sizeof(r));
++		getRegionSettings((int)pass, &r);
++		ctx->pass_autosort[pass] = r.autosort;
++		ctx->pass_z_clear[pass] = r.z_clear;
++		ctx->pass_mv_shared[pass] = r.mv_op_tr_shared;
++	}
++	getRegionTileClipping(&ctx->tile_clip[0], &ctx->tile_clip[1],
++			&ctx->tile_clip[2], &ctx->tile_clip[3]);
++	ctx->regions_saved = true;
++	return true;
++}
+diff --git a/core/libretro/libretro.c b/core/libretro/libretro.c
+index fa359fc..684dab8 100644
+--- a/core/libretro/libretro.c
++++ b/core/libretro/libretro.c
+@@ -246,8 +246,11 @@ static void emu_thread_join(void)
+    }
+ }
+ 
++void lr_finish_frame(void);
++
+ static void emu_hold(void)
+ {
++   lr_finish_frame();
+    emu_baton_hold(&emu_baton);
+ }
+ 
+@@ -279,6 +282,8 @@ static void apply_threading(void)
+       emu_thread_started = false;
+       emu_baton_thread_gone(&emu_baton);
+       retro_atomic_store_release_int(&emu_thread_leaves_machine, 0);
++      /* nuubOS: (a render left for later is not drawn without the thread) */
++      rend_drop_deferred();
+       /* (a reset the thread was to make at its next frame) */
+       if (retro_atomic_load_acquire_int(&reset_requested))
+       {
+@@ -1635,6 +1640,76 @@ static void rend_made_again(void)
+ /* the size of the picture handed over this frame, as video_cb is told it */
+ static void frame_size(unsigned *w, unsigned *h);
+ 
++#if !defined(TARGET_NO_THREADS)
++/* nuubOS: threaded rendering hands the frame to the frontend early in
++ * retro_run (the one drawn late, Renderer_if.c); a frame drawn after that,
++ * a second render of the machine's frame, is shown at the next call. */
++static bool video_sent;
++static bool shown_late;
++
++/* nuubOS: retro_run starts the machine's frame and returns once the frame
++ * before is shown, without waiting for this one: the frontend's own part
++ * of the frame (input, audio resampling and output, ~1.6 ms on the H700)
++ * used to leave the emulation thread idle; now it runs while the frame is
++ * emulated. The frame is finished (its renders drawn, its sound sent, its
++ * saves written) at the start of the next call, or before anything else
++ * takes the machine (emu_hold(): save states, reset, unload; cheats, disc
++ * control, controller ports, the GL context going). Input is still read
++ * right before the frame starts, so nothing comes later. Only the thread
++ * that runs retro_run finishes it (it draws): a save state made on
++ * another thread waits for the next call. */
++static bool frame_pending;
++static uintptr_t frame_thread;
++/* (the automatic frameskip's view of it, set when it is finished) */
++static u32 frame_renders_at_start;
++static bool frame_skip_auto;
++
++void lr_finish_frame(void)
++{
++   if (!frame_pending || sthread_get_current_thread_id() != frame_thread)
++      return;
++   frame_pending = false;
++   if (settings.pvr.rend == 0 || settings.pvr.rend == 3)
++      glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
++   for (;;)
++   {
++      void *work = emu_baton_wait_work(&emu_baton);
++      if (work == NULL)
++         break;
++      if (work == (void *)&rtt_watch_request)
++      {
++         /* the game touched video memory that a render to a texture has
++          * not reached yet: it sleeps until this has put it there */
++         rtt_watch_serve();
++         emu_baton_ack_work(&emu_baton);
++      }
++      else
++         rend_single_frame();
++      emu_baton_work_done(&emu_baton);
++   }
++   /* The frame is made and the emulation thread is asleep again; is_dupe
++    * was set at vblank (os_DoEvents). Its render to the screen, if it
++    * left one, is drawn at the next call. */
++   rend_adopt_deferred();
++   if (settings.pvr.rend == 0 || settings.pvr.rend == 3)
++      glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
++   /* (a picture drawn in the loop is shown at the next call) */
++   if (rend_deferred_swapped)
++      shown_late = true;
++   /* automatic frameskip, what this frame was */
++   rendered_before = rend_screen_renders != frame_renders_at_start;
++   frames_skipped = frame_skip_auto && rendered_before ? frames_skipped + 1 : 0;
++
++   /* This frame's audio, sent from this thread like its video. */
++   FlushAudioFrame();
++   /* The machine is asleep: what it saved this frame goes to disk now */
++   maple_FlushSaves();
++   emu_release();
++}
++#else
++void lr_finish_frame(void) {}
++#endif
++
+ void retro_run (void)
+ {
+    bool updated     = false;
+@@ -1642,6 +1717,9 @@ void retro_run (void)
+    bool skip_auto   = false;
+    u32 renders_at_start = rend_screen_renders;
+ 
++   /* nuubOS: the frame before, finished first */
++   lr_finish_frame();
++
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
+    {
+       const bool was_changed = renderer_changed;
+@@ -1778,33 +1856,24 @@ void retro_run (void)
+          glsm_ctl(GLSM_CTL_STATE_BIND, NULL);
+ 
+       emu_baton_start_frame(&emu_baton);
+-      for (;;)
+-      {
+-         void *work = emu_baton_wait_work(&emu_baton);
+-         if (work == NULL)
+-            break;
+-         if (work == (void *)&rtt_watch_request)
+-         {
+-            /* the game touched video memory that a render to a texture has
+-             * not reached yet: it sleeps until this has put it there */
+-            rtt_watch_serve();
+-            emu_baton_ack_work(&emu_baton);
+-         }
+-         else
+-            rend_single_frame();
+-         emu_baton_work_done(&emu_baton);
+-      }
+-      /* The frame is made and the emulation thread is asleep again; is_dupe
+-       * was set at vblank (os_DoEvents). */
+-
++      /* nuubOS: the render of the frame before, while this one is emulated,
++       * and shown at once, so that the frontend's part of the frame (the
++       * presentation, ~2 ms on the H700) runs while the machine does too */
++      rend_deferred_swapped = false;
++      rend_draw_deferred();
+       if (settings.pvr.rend == 0 || settings.pvr.rend == 3)
+          glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
+-
+-      /* This frame's audio, sent from this thread like its video. */
+-      FlushAudioFrame();
+-      /* The machine is asleep: what it saved this frame goes to disk now */
+-      maple_FlushSaves();
+-      emu_release();
++      {
++         unsigned fw, fh;
++         frame_size(&fw, &fh);
++         video_cb(rend_deferred_swapped || shown_late ? RETRO_HW_FRAME_BUFFER_VALID : 0, fw, fh, 0);
++      }
++      video_sent            = true;
++      shown_late            = false;
++      rend_deferred_swapped = false;
++      /* nuubOS: finished by the next call (lr_finish_frame()) */
++      frame_pending = true;
++      frame_thread  = sthread_get_current_thread_id();
+    }
+    else
+ #endif
+@@ -1853,17 +1922,34 @@ void retro_run (void)
+       is_dupe = false;
+ #endif
+ #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES) || defined(HAVE_VULKAN) || defined(HAVE_D3D11) || defined(HAVE_D3D9) || defined(HAVE_D3D12)
++#if !defined(TARGET_NO_THREADS)
++   if (!video_sent)
++#endif
+    {
+       unsigned fw, fh;
+       frame_size(&fw, &fh);
+       video_cb(is_dupe ? 0 : RETRO_HW_FRAME_BUFFER_VALID, fw, fh, 0);
+    }
++#endif
++#if !defined(TARGET_NO_THREADS)
++   video_sent = false;
+ #endif
+    is_dupe = true;
+ 
+-   /* nuubOS: automatic frameskip, what this frame was */
+-   rendered_before = rend_screen_renders != renders_at_start;
+-   frames_skipped = skip_auto && rendered_before ? frames_skipped + 1 : 0;
++   /* nuubOS: automatic frameskip, what this frame was (a frame still
++    * running: once it is finished, lr_finish_frame()) */
++#if !defined(TARGET_NO_THREADS)
++   if (frame_pending)
++   {
++      frame_renders_at_start = renders_at_start;
++      frame_skip_auto        = skip_auto;
++   }
++   else
++#endif
++   {
++      rendered_before = rend_screen_renders != renders_at_start;
++      frames_skipped = skip_auto && rendered_before ? frames_skipped + 1 : 0;
++   }
+ 
+    /* Keep timing.fps in step with the actual emulated refresh rate. */
+    update_av_info_if_changed();
+@@ -1890,6 +1976,7 @@ void retro_reset (void)
+ #if defined(HAVE_OPENGL) || defined(HAVE_OPENGLES)
+ static void context_reset(void)
+ {
++   lr_finish_frame();
+    context_resets++;
+    take_pending_size();
+    gl_ctx_resetting = false;
+@@ -1909,6 +1996,7 @@ static void context_reset(void)
+ 
+ static void context_destroy(void)
+ {
++   lr_finish_frame();
+    /* The context is still there, and with it what the game rendered to
+     * textures and video memory has not got yet: it gets it now. */
+    rtt_watch_flush();
+@@ -3188,6 +3276,8 @@ size_t retro_serialize_size (void)
+    unsigned int total_size = 0 ;
+    void *data = NULL ;
+ 
++   lr_finish_frame();
++
+    dc_serialize(&data, &total_size) ;
+ 
+    return (size_t)total_size + STATE_HEADROOM;
+@@ -3313,10 +3403,12 @@ bool retro_unserialize(const void * data, size_t size)
+ /* Cheats */
+ void retro_cheat_reset(void)
+ {
++   lr_finish_frame();
+    /* Nothing to do here */
+ }
+ void retro_cheat_set(unsigned unused, bool unused1, const char* unused2)
+ {
++   lr_finish_frame();
+    /* Nothing to do here */
+ }
+ 
+@@ -3492,6 +3584,7 @@ unsigned retro_get_region (void)
+ /* Controller */
+ void retro_set_controller_port_device(unsigned in_port, unsigned device)
+ {
++   lr_finish_frame();
+ 	/* (the port is checked first: a frontend may ask for more ports than there are) */
+ 	if (in_port < MAPLE_PORTS && lr_device_type[in_port] != (int)device)
+ 	{
+diff --git a/core/libretro/lr_disk.c b/core/libretro/lr_disk.c
+index 88b1e47..a4f5b37 100644
+--- a/core/libretro/lr_disk.c
++++ b/core/libretro/lr_disk.c
+@@ -9,6 +9,9 @@
+ #include <retro_miscellaneous.h>
+ #include "lr_disk.h"
+ #include "emu_baton.h"
++
++/* nuubOS: the frame retro_run left running, finished (libretro.c) */
++void lr_finish_frame(void);
+ #include "types.h"
+ #include "imgread/common.h"
+ #include "log/Log.h"
+@@ -142,6 +145,7 @@ static bool disk_close_lid(void)
+ 
+ static bool retro_set_eject_state(bool ejected)
+ {
++   lr_finish_frame();
+    if (!game_loaded || settings.System != DC_PLATFORM_DREAMCAST)
+       return false;
+    if (ejected == disc_tray_open)
+@@ -173,6 +177,7 @@ static unsigned retro_get_image_index(void)
+ 
+ static bool retro_set_image_index(unsigned index)
+ {
++   lr_finish_frame();
+    if (index > disks_count)
+       return false;
+    if (game_loaded && settings.System != DC_PLATFORM_DREAMCAST)
+@@ -195,11 +200,13 @@ static unsigned retro_get_num_images(void)
+ 
+ static bool retro_add_image_index(void)
+ {
++   lr_finish_frame();
+    return disk_push(NULL, NULL);
+ }
+ 
+ static bool retro_replace_image_index(unsigned index, const struct retro_game_info *info)
+ {
++   lr_finish_frame();
+    if (index >= disks_count)
+       return false;
+ 
+diff --git a/core/rend/TexCache.c b/core/rend/TexCache.c
+index 337bdc1..7e81f7c 100644
+--- a/core/rend/TexCache.c
++++ b/core/rend/TexCache.c
+@@ -1372,6 +1372,15 @@ void texcache_update(texcache_data *t)
+ 		t->hash_frame = FrameCount;
+ 		t->hash_epoch = vram_write_epoch;
+ 	}
++	/* nuubOS: threaded rendering reads a frame while the emulation runs
++	 * (Renderer_if.c, rend_deferred): the texture is protected before it is
++	 * read, so that a write coming in meanwhile makes it count as changed
++	 * (it used to be protected after the conversion) */
++	if (!watched && settings.rend.ThreadedRendering)
++	{
++		libCore_vramlock_Lock(t->sa_tex, t->sa + t->size - 1, t);
++		watched = true;
++	}
+ 
+ 	/* A planar texture is converted a row of 'stride' pixels at a time into
+ 	 * rows of the texture's width. With a stride wider than the texture,

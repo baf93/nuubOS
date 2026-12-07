@@ -1,0 +1,100 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] Accurate Shadows core option (nuubOS)
+
+parallel-dc draws every polygon in a modifier volume a second time,
+shaded as the chip does, instead of only darkening the finished picture
+there. The two differ only where fog or a decal texture is in a shadow,
+and the second draws cost about 4 ms a frame on a Cortex-A53 in Crazy
+Taxi. reicast_accurate_shadows (enabled/disabled) chooses; disabled by
+default on LOW_END builds, enabled elsewhere as before. GLES renderer.
+
+Upstream: not submitted (nuubOS H700 tuning).
+---
+ core/libretro/libretro.c              | 15 +++++++++++++++
+ core/libretro/libretro_core_options.h | 18 ++++++++++++++++++
+ core/rend/gles/gldraw.c               |  4 +++-
+ core/types.h                          |  1 +
+ 4 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/core/libretro/libretro.c b/core/libretro/libretro.c
+index d0145e2..853b2ed 100644
+--- a/core/libretro/libretro.c
++++ b/core/libretro/libretro.c
+@@ -1006,6 +1006,21 @@ static void update_variables(bool first_startup)
+          KillTex = true;
+    }
+ 
++   /* nuubOS: shadows as the chip makes them, each polygon in a modifier
++    * volume drawn a second time (GLES: rend/shadows.h), or the finished
++    * pixels darkened only, as before. The second way differs where fog or
++    * a decal texture is in a shadow, and costs a draw per polygon there:
++    * on a Cortex-A53 about 4 ms a frame in Crazy Taxi. */
++   var.key = CORE_OPTION_NAME "_accurate_shadows";
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
++      settings.rend.AccurateShadows = !strcmp(var.value, "enabled");
++   else
++#if defined(LOW_END)
++      settings.rend.AccurateShadows = false;
++#else
++      settings.rend.AccurateShadows = true;
++#endif
++
+    if (first_startup)
+    {
+       /* Only when content starts: recompiled blocks have their cycles
+diff --git a/core/libretro/libretro_core_options.h b/core/libretro/libretro_core_options.h
+index f923629..b073dd0 100644
+--- a/core/libretro/libretro_core_options.h
++++ b/core/libretro/libretro_core_options.h
+@@ -514,6 +514,24 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+       "per-strip (fast, least accurate)",
+ #else
+       "per-triangle (normal)",
++#endif
++   },
++   {
++      CORE_OPTION_NAME "_accurate_shadows",
++      "Accurate Shadows",
++      NULL,
++      "Draw the polygons in a shadow (modifier volume) again, shaded as the console does, instead of darkening the finished picture. Differs where fog or decal textures are in shadow; costs one more draw for each such polygon.",
++      NULL,
++      "video",
++      {
++         { "disabled", NULL },
++         { "enabled",  NULL },
++         { NULL, NULL },
++      },
++#if defined(LOW_END)
++      "disabled",
++#else
++      "enabled",
+ #endif
+    },
+    {
+diff --git a/core/rend/gles/gldraw.c b/core/rend/gles/gldraw.c
+index 147c3c1..d0fc37c 100644
+--- a/core/rend/gles/gldraw.c
++++ b/core/rend/gles/gldraw.c
+@@ -863,7 +863,9 @@ static void DrawModVols(int first, int count, const RenderPass *previous_pass, c
+ 	}
+ 	else
+ 		area = shadow_modvol_bounds(first, count);
+-	if (!screen_bounds_empty(&area))
++	/* (nuubOS: with settings.rend.AccurateShadows off, all of them are
++	 * darkened below, as before the second draw) */
++	if (settings.rend.AccurateShadows && !screen_bounds_empty(&area))
+ 	{
+ 		int scissor[4];
+ 		bounds_to_scissor(&area, &ViewportMatrix, scissor);
+diff --git a/core/types.h b/core/types.h
+index 2ab5da0..45b97d7 100644
+--- a/core/types.h
++++ b/core/types.h
+@@ -590,6 +590,7 @@ struct settings_t
+ 	struct
+ 	{
+ 		bool ForceTextureLOD0;	/* every texture drawn with its largest level only: mipmapping, which the console does, off */
++		bool AccurateShadows;	/* nuubOS: polygons in a modifier volume drawn again shaded as the chip does (GLES: rend/shadows.h), not only darkened */
+ 		bool WideScreen;
+ 		int RenderToTextureUpscale;
+ 		bool TranslucentPolygonDepthMask;

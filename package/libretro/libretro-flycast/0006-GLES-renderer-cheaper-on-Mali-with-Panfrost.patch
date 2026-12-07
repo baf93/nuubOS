@@ -1,0 +1,421 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] GLES renderer: cheaper on Mali with Panfrost (nuubOS)
+
+Measured on Crazy Taxi, slot 8, on the RG CubeXX (H700: Mali-G31 MP1,
+Cortex-A53; Mesa Panfrost), where each draw costs some 13 us of the
+libretro thread in the driver:
+
+- The depth prepass's discard is only in the programs of sorted
+  translucent polygons (bit 16 of the program key; program cache
+  version 2). A discard that may happen turns off early depth testing
+  and forward pixel kill for every polygon drawn with the program.
+
+- Strips and sorted triangles are drawn with glDrawRangeElements (GLES 3),
+  their vertex range taken from the indices in memory. Without it
+  Panfrost reads every index back from the uncached index buffer.
+
+- Per strip sorting (the fast one) draws no depth prepass on LOW_END
+  builds: about 2.5 ms a frame for some 85 draws. Per triangle has it.
+
+- Translucent strips one after the other drawn the same way are one
+  draw where the pass is not auto-sorted, as opaque ones already were.
+
+Upstream: not submitted (nuubOS H700 tuning).
+---
+ core/hw/pvr/ta_vtx.c             |   8 ++-
+ core/rend/gles/gldraw.c          | 102 +++++++++++++++++++++++++++----
+ core/rend/gles/gles.c            |  31 +++++++---
+ core/rend/gles/gles.h            |   9 ++-
+ core/rend/gles/glprogram_cache.c |   2 +-
+ 5 files changed, 127 insertions(+), 25 deletions(-)
+
+diff --git a/core/hw/pvr/ta_vtx.c b/core/hw/pvr/ta_vtx.c
+index 30ee23b..3111dbf 100644
+--- a/core/hw/pvr/ta_vtx.c
++++ b/core/hw/pvr/ta_vtx.c
+@@ -2143,8 +2143,14 @@ static bool ta_parse_vdrc_full(TA_context* ctx)
+ 						render_pass->pt_count, true, &vd_rc);
+ 				pt_poly_count = render_pass->pt_count;
+ 				render_pass->tr_count = TL_USED(&vd_rc.global_param_tr.l, PolyParam);
++				/* nuubOS: translucent strips are joined too where the pass
++				 * draws them in the list's order (no auto-sort): one after
++				 * another drawn the same way, they are blended in the same
++				 * order as one draw as they were as several, and each draw
++				 * costs several microseconds in the driver on the H700. A
++				 * sorted pass sorts them one by one, as they come. */
+ 				make_index(&vd_rc.global_param_tr.l, tr_poly_count,
+-						render_pass->tr_count, false, &vd_rc);
++						render_pass->tr_count, !render_pass->autosort, &vd_rc);
+ 				tr_poly_count = render_pass->tr_count;
+ 				render_pass->mvo_tr_count = TL_USED(&vd_rc.global_param_mvo_tr.l, ModifierVolumeParam);
+ 			}
+diff --git a/core/rend/gles/gldraw.c b/core/rend/gles/gldraw.c
+index 27fe710..147c3c1 100644
+--- a/core/rend/gles/gldraw.c
++++ b/core/rend/gles/gldraw.c
+@@ -169,7 +169,8 @@ static INLINE void SetGPState(u32 Type, bool SortingEnabled, const PolyParam *gp
+ 			color_clamp,
+ 			ShaderUniforms.trilinear_alpha != 1.f,
+ 			palette,
+-			shadowed);
++			shadowed,
++			Type == ListType_Translucent && SortingEnabled);
+ 
+ 	UsePipelineShader(CurrentShader);
+ 	/* (the uniforms are the program's: those of the record whose program it is) */
+@@ -313,6 +314,72 @@ static INLINE void SetGPState(u32 Type, bool SortingEnabled, const PolyParam *gp
+ 		glc_depth_mask(!PPW(gp, isp, ISP_TSP_ZWriteDis));
+ }
+ 
++/* nuubOS: a strip of the frame's indices, @count from @first, drawn with
++ * its vertex range when there is glDrawRangeElements (gl_ctx). The range
++ * comes from the indices as the frame has them in memory, a few cached
++ * reads, where the driver would read them back from the GPU's buffer. */
++static INLINE void draw_strip(u32 first, u32 count)
++{
++	if (gl.drawRangeElements != NULL)
++	{
++		const u32 *ix = TA_LIST_HEAD(pvrrc.idx, u32) + first;
++		u32 lo = ix[0], hi = ix[0], i;
++		for (i = 1; i < count; i++)
++		{
++			if (ix[i] < lo)
++				lo = ix[i];
++			if (ix[i] > hi)
++				hi = ix[i];
++		}
++		gl.drawRangeElements(GL_TRIANGLE_STRIP, lo, hi, (GLsizei)count, gl.index_type,
++				(GLvoid *)(GL_INDEX_SIZE() * first));
++	}
++	else
++		glDrawElements(GL_TRIANGLE_STRIP, count, gl.index_type, (GLvoid *)(GL_INDEX_SIZE() * first));
++}
++
++/* nuubOS: the sorted triangles' indices as uploaded (SortTriangles(): u16
++ * where the index type is), NULL where they were written straight into a
++ * buffer the card reads */
++static const void *sorted_cpu;
++
++/* (as draw_strip(), for @count of the sorted triangles' indices from @first, @base bytes into the buffer bound) */
++static INLINE void draw_sorted(u32 first, u32 count, uintptr_t base)
++{
++	if (gl.drawRangeElements != NULL && sorted_cpu != NULL && count != 0)
++	{
++		u32 lo, hi, i;
++		if (gl.index_type == GL_UNSIGNED_SHORT)
++		{
++			const u16 *ix = (const u16 *)sorted_cpu + first;
++			lo = hi = ix[0];
++			for (i = 1; i < count; i++)
++			{
++				if (ix[i] < lo)
++					lo = ix[i];
++				if (ix[i] > hi)
++					hi = ix[i];
++			}
++		}
++		else
++		{
++			const u32 *ix = (const u32 *)sorted_cpu + first;
++			lo = hi = ix[0];
++			for (i = 1; i < count; i++)
++			{
++				if (ix[i] < lo)
++					lo = ix[i];
++				if (ix[i] > hi)
++					hi = ix[i];
++			}
++		}
++		gl.drawRangeElements(GL_TRIANGLES, lo, hi, (GLsizei)count, gl.index_type,
++				(GLvoid *)(base + GL_INDEX_SIZE() * first));
++	}
++	else
++		glDrawElements(GL_TRIANGLES, count, gl.index_type, (GLvoid *)(base + GL_INDEX_SIZE() * first));
++}
++
+ static void DrawList(u32 Type, bool SortingEnabled, const PolyParam *head, int first, int count)
+ {
+ 	const PolyParam *params = head + first;
+@@ -342,8 +409,7 @@ static void DrawList(u32 Type, bool SortingEnabled, const PolyParam *head, int f
+ 		if (pvrrc.gpu)
+ 			gltad_draw_group(Type, params->first, params->count, false);
+ 		else
+-			glDrawElements(GL_TRIANGLE_STRIP, params->count, gl.index_type,
+-					(GLvoid *)(GL_INDEX_SIZE() * params->first));
++			draw_strip(params->first, params->count);
+ 	}
+ }
+ 
+@@ -380,6 +446,7 @@ static uintptr_t SortTriangles(int first, int count, bool sortTriangles, bool la
+ 
+ 	sortedDraws.count = 0;
+ 	prepassDraws.count = 0;
++	sorted_cpu = NULL;
+ 	if (!sortTriangles && !prepass)
+ 		return 0;
+ 	/* room for both, made u16 in place if the indices are */
+@@ -399,6 +466,7 @@ static uintptr_t SortTriangles(int first, int count, bool sortTriangles, bool la
+ 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl_frame_index_buffer(gl.vbo.idxs));
+ 		return at;
+ 	}
++	sorted_cpu = out;
+ 
+ 	/* the sorted indices uploaded to a buffer of their own */
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl.vbo.idxs2);
+@@ -435,7 +503,7 @@ static void DrawPrepass(const SortTrigDrawParam *draws, u32 count, uintptr_t bas
+ 		glc_depth_mask(GL_TRUE);
+ 		glc_disable(GL_BLEND);
+ 		glUniform1f(CurrentShader->prepass_alpha, PrepassAlwaysHides(d->ppid) ? -1.f : PREPASS_ALPHA_MIN);
+-		glDrawElements(GL_TRIANGLES, d->count, gl.index_type, (GLvoid *)(base + GL_INDEX_SIZE() * d->first));
++		draw_sorted(d->first, d->count, base);
+ 		/* (the colour pass draws with the same program) */
+ 		glUniform1f(CurrentShader->prepass_alpha, 0.f);
+ 	}
+@@ -464,8 +532,7 @@ static void DrawSorted(const SortTrigDrawParam *pidx_sort, u32 count, bool multi
+ 		if (pidx_sort[p].count <= 2)
+ 			continue;
+ 		SetGPState(ListType_Translucent, true, pidx_sort[p].ppid, 0, false);
+-		glDrawElements(GL_TRIANGLES, pidx_sort[p].count, gl.index_type,
+-				(GLvoid *)(base + GL_INDEX_SIZE() * pidx_sort[p].first));
++		draw_sorted(pidx_sort[p].first, pidx_sort[p].count, base);
+ 	}
+ 
+ 	if (multipass && settings.rend.TranslucentPolygonDepthMask)
+@@ -491,8 +558,7 @@ static void DrawSorted(const SortTrigDrawParam *pidx_sort, u32 count, bool multi
+ 			{
+ 				/* (FIXME: no clipping in the modifier volumes' program) */
+ 				SetCull(PPW(params, isp, ISP_TSP_CullMode) ^ gcflip);
+-				glDrawElements(GL_TRIANGLES, pidx_sort[p].count, gl.index_type,
+-						(GLvoid *)(base + GL_INDEX_SIZE() * pidx_sort[p].first));
++				draw_sorted(pidx_sort[p].first, pidx_sort[p].count, base);
+ 			}
+ 		}
+ 		glc_stencil_mask(0xFF);
+@@ -699,8 +765,7 @@ static void DrawShadowed(u32 Type, const PolyParam *head, int first, int count,
+ 		if (pvrrc.gpu)
+ 			gltad_draw_group(Type, gp->first, gp->count, true);
+ 		else
+-			glDrawElements(GL_TRIANGLE_STRIP, gp->count, gl.index_type,
+-					(GLvoid *)(GL_INDEX_SIZE() * gp->first));
++			draw_strip(gp->first, gp->count);
+ 	}
+ }
+ 
+@@ -892,6 +957,7 @@ void DrawStrips(void)
+ 				const SortTrigDrawParam *sorted = ta_gpu_sorted(render_pass, &nsorted);
+ 				if (!PrepassSupported())
+ 					nprepass = 0;
++				sorted_cpu = NULL;	/* nuubOS: (not uploaded from memory) */
+ 				if (nprepass != 0 || nsorted != 0)
+ 				{
+ 					const uintptr_t base = (uintptr_t)gltad_bind_sorted();
+@@ -911,7 +977,17 @@ void DrawStrips(void)
+ 			}
+ 			else
+ 			{
++				/* nuubOS: per strip, the fast way, without the depth prepass
++				 * where the device is a slow one: about 2.5 ms a frame on a
++				 * Cortex-A53 in Crazy Taxi, for some 85 draws (colour writes
++				 * and blending off and on, and a uniform set twice, around
++				 * each). Per triangle has it. */
++#if defined(LOW_END)
++				const uintptr_t base = 0;
++				prepassDraws.count = 0;
++#else
+ 				const uintptr_t base = SortTriangles(trFirst, trCount, false, lastPass);
++#endif
+ 				if (prepassDraws.count != 0)
+ 				{
+ 					DrawPrepass(SortDraws(&prepassDraws), prepassDraws.count, base);
+@@ -974,7 +1050,7 @@ static void DrawQuad(GLuint texId, float x, float y, float w, float h, float u0,
+ 
+ 	ShaderUniforms.trilinear_alpha = 1.0;
+ 
+-	shader = GetProgram(false, false, true, false, true, 0, false, 2, false, false, false, false, false, false);
++	shader = GetProgram(false, false, true, false, true, 0, false, 2, false, false, false, false, false, false, false);
+ 	UsePipelineShader(shader);
+ 
+ 	glActiveTexture(GL_TEXTURE0);
+@@ -1087,7 +1163,7 @@ void DrawVmuTexture(u8 vmu_screen_number)
+ 	glc_enable(GL_BLEND);
+ 	glc_blend_func(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+ 
+-	shader = GetProgram(0, false, 1, 1, 0, 0, 0, 2, false, false, false, false, false, false);
++	shader = GetProgram(0, false, 1, 1, 0, 0, 0, 2, false, false, false, false, false, false, false);
+ 	UsePipelineShader(shader);
+ 
+ 	QuadVertices(vertices, x, y, w, h, 1.f, 0, 0, 1, 1);
+@@ -1158,7 +1234,7 @@ void DrawGunCrosshair(u8 port)
+ 	glc_enable(GL_BLEND);
+ 	glc_blend_func(GL_SRC_ALPHA, GL_ONE);
+ 
+-	shader = GetProgram(0, false, 1, 1, 0, 0, 0, 2, false, false, false, false, false, false);
++	shader = GetProgram(0, false, 1, 1, 0, 0, 0, 2, false, false, false, false, false, false, false);
+ 	UsePipelineShader(shader);
+ 
+ 	QuadVertices(vertices, x, y, w, h, 1.f, 0, 0, 1, 1);
+diff --git a/core/rend/gles/gles.c b/core/rend/gles/gles.c
+index cfee4e4..aa51fd6 100644
+--- a/core/rend/gles/gles.c
++++ b/core/rend/gles/gles.c
+@@ -136,6 +136,7 @@ const char* PixelPipelineShader =
+ "#define pp_TriLinear %d\n"
+ "#define pp_Palette %d\n"
+ "#define pp_Shadowed %d\n"
++"#define pp_Prepass %d\n"
+ "\n"
+ "#define PI 3.1415926\n"
+ "\n"
+@@ -171,6 +172,9 @@ const char* PixelPipelineShader =
+ "#undef pp_TriLinear\n"
+ "#undef pp_Palette\n"
+ "#undef pp_Shadowed\n"
++"/* (the general program can draw the prepass: its alpha is a uniform, 0 in the colour pass) */\n"
++"#undef pp_Prepass\n"
++"#define pp_Prepass 1\n"
+ "#if TARGET_GL == GLES2 || TARGET_GL == GL2\n"
+ "uniform mediump vec4 key_nibbles;\n"
+ "#define KEY_FIELD(n, shift, values) int(mod(floor(key_nibbles.n / shift), values))\n"
+@@ -419,8 +423,11 @@ const char* PixelPipelineShader =
+ "		color.a=1.0;\n"
+ "	}\n"
+ "	//color.rgb=vec3(gl_FragCoord.w * sp_FOG_DENSITY / 128.0);\n"
+-"#if TARGET_GL != GLES2\n"
+-"	// (the sorted translucent depth prepass: rend/sorter.h; the depth itself is the position's)\n"
++"#if TARGET_GL != GLES2 && pp_Prepass == 1\n"
++"	// (the sorted translucent depth prepass: rend/sorter.h; the depth itself is the position's.\n"
++"	// Only translucent polygons' programs have it: a discard that may happen\n"
++"	// turns off early depth testing and forward pixel kill on tile-based GPUs\n"
++"	// such as Mali, for every polygon drawn with the program.)\n"
+ "	if (color.a < prepass_alpha)\n"
+ "		discard;\n"
+ "#endif\n"
+@@ -474,7 +481,7 @@ static const bool PipelineTestGeneral = false;
+ static u32 pipeline_key(bool cp_AlphaTest, bool pp_InsideClipping,
+ 		bool pp_Texture, bool pp_UseAlpha, bool pp_IgnoreTexA, u32 pp_ShadInstr, bool pp_Offset,
+ 		u32 pp_FogCtrl, bool pp_Gouraud, bool pp_BumpMap, bool fog_clamping, bool trilinear,
+-		bool palette, bool shadowed)
++		bool palette, bool shadowed, bool prepass)
+ {
+ 	u32 rv=0;
+ 
+@@ -492,6 +499,7 @@ static u32 pipeline_key(bool cp_AlphaTest, bool pp_InsideClipping,
+ 	rv<<=1; rv|=trilinear;
+ 	rv<<=1; rv|=palette;
+ 	rv<<=1; rv|=shadowed;
++	rv |= (u32)prepass << 16;
+ 	return rv;
+ }
+ 
+@@ -512,6 +520,7 @@ static void pipeline_from_key(PipelineShader *s, u32 key)
+ 	s->trilinear = (key >> 2) & 1;
+ 	s->palette = (key >> 1) & 1;
+ 	s->shadowed = key & 1;
++	s->prepass = (key >> 16) & 1;
+ }
+ 
+ /* A program's depth scale block (DEPTH_UBO in the vertex shader) given the renderer's uniform buffer */
+@@ -554,11 +563,11 @@ static GLuint make_pipeline_program(const PipelineShader *s, bool general, bool
+ 
+ 	verify(strlen(gl.glsl_version_header) + 32 < sizeof(header));
+ 	sprintf(header, "%s\n#define GENERAL_PROGRAM", gl.glsl_version_header);
+-	verify(gl_shader_fits(sizeof(gl_fshader), PixelPipelineShader, header, gl.gl_version, 12));
++	verify(gl_shader_fits(sizeof(gl_fshader), PixelPipelineShader, header, gl.gl_version, 15));
+ 	sprintf(gl_fshader, PixelPipelineShader, general ? header : gl.glsl_version_header, gl.gl_version,
+ 			s->cp_AlphaTest, s->pp_InsideClipping, s->pp_UseAlpha,
+ 			s->pp_Texture, s->pp_IgnoreTexA, s->pp_ShadInstr, s->pp_Offset, s->pp_FogCtrl, s->pp_Gouraud, s->pp_BumpMap,
+-			s->fog_clamping, s->trilinear, s->palette, s->shadowed);
++			s->fog_clamping, s->trilinear, s->palette, s->shadowed, s->prepass);
+ 
+ 	return glprog_make(vshader, gl_fshader, background);
+ }
+@@ -818,9 +827,9 @@ static void gl_make_programs(void)
+ 		keys[nkeys++] = CommonKeys[i];
+ 	/* (the framebuffer's, the VMU screens' and the crosshairs': drawn with DrawQuad()) */
+ 	if (nkeys < GL_START_KEYS)
+-		keys[nkeys++] = pipeline_key(false, false, true, false, true, 0, false, 2, false, false, false, false, false, false);
++		keys[nkeys++] = pipeline_key(false, false, true, false, true, 0, false, 2, false, false, false, false, false, false, false);
+ 	if (nkeys < GL_START_KEYS)
+-		keys[nkeys++] = pipeline_key(false, false, true, true, false, 0, false, 2, false, false, false, false, false, false);
++		keys[nkeys++] = pipeline_key(false, false, true, true, false, 0, false, 2, false, false, false, false, false, false, false);
+ 	if (!PipelineTestGeneral)
+ 		for (i = 0; i < nkeys; i++)
+ 		{
+@@ -877,10 +886,10 @@ static void gl_make_programs(void)
+ PipelineShader *GetProgram(bool cp_AlphaTest, bool pp_InsideClipping,
+ 		bool pp_Texture, bool pp_UseAlpha, bool pp_IgnoreTexA, u32 pp_ShadInstr, bool pp_Offset,
+ 		u32 pp_FogCtrl, bool pp_Gouraud, bool pp_BumpMap, bool fog_clamping, bool trilinear,
+-		bool palette, bool shadowed)
++		bool palette, bool shadowed, bool prepass)
+ {
+ 	const u32 rv = pipeline_key(cp_AlphaTest, pp_InsideClipping, pp_Texture, pp_UseAlpha, pp_IgnoreTexA,
+-			pp_ShadInstr, pp_Offset, pp_FogCtrl, pp_Gouraud, pp_BumpMap, fog_clamping, trilinear, palette, shadowed);
++			pp_ShadInstr, pp_Offset, pp_FogCtrl, pp_Gouraud, pp_BumpMap, fog_clamping, trilinear, palette, shadowed, prepass);
+ 
+ 	PipelineShader *shader = shader_of(rv);
+ 	if (shader->program == 0)
+@@ -1120,6 +1129,7 @@ void findGLVersion(void)
+ 	gl.clipControl = NULL;
+ 	gl.clearDepthf = NULL;
+ 	gl.copyBufferSubData = NULL;
++	gl.drawRangeElements = NULL;
+ 	{
+ 		glsm_ctx_proc_address_t proc = { NULL };
+ 		if (glsm_ctl(GLSM_CTL_PROC_ADDRESS_GET, &proc) && proc.addr != NULL)
+@@ -1133,6 +1143,9 @@ void findGLVersion(void)
+ #endif
+ 			if (ubo)
+ 				gl.copyBufferSubData = (void (APIENTRYP)(GLenum, GLenum, GLintptr, GLintptr, GLsizeiptr))proc.addr("glCopyBufferSubData");
++			/* (OpenGL 1.2, OpenGL ES 3) */
++			if (!gl.is_gles || gl.gl_major >= 3)
++				gl.drawRangeElements = (void (APIENTRYP)(GLenum, GLuint, GLuint, GLsizei, GLenum, const void *))proc.addr("glDrawRangeElements");
+ 		}
+ 	}
+ 	if (gl.depth_ubo != 0)
+diff --git a/core/rend/gles/gles.h b/core/rend/gles/gles.h
+index 31df222..8282d84 100644
+--- a/core/rend/gles/gles.h
++++ b/core/rend/gles/gles.h
+@@ -136,6 +136,7 @@ struct PipelineShader
+ 	bool fog_clamping;
+ 	bool trilinear;
+ 	bool palette;
++	bool prepass;	/* drawn in the sorted translucent depth prepass (and so may discard) */
+ 	bool shadowed;
+ 
+ 	/* (glprogram_cache.h) The polygon's key (GetProgram()); for one drawn
+@@ -219,6 +220,12 @@ struct gl_ctx
+ 	/* (OpenGL ES's, for a desktop build on an ES context: glsm has glClearDepth() only) */
+ 	void (APIENTRYP clearDepthf)(GLfloat depth);
+ 	void (APIENTRYP copyBufferSubData)(GLenum readTarget, GLenum writeTarget, GLintptr readOffset, GLintptr writeOffset, GLsizeiptr size);
++	/* nuubOS: glDrawRangeElements (OpenGL ES 3; NULL without it, or in a
++	 * build with OpenGL ES 2 headers that has no ES 3 context): a strip's
++	 * vertex range given, which a GPU that shades the vertices of a draw
++	 * first (Mali with Panfrost) otherwise finds by reading every index
++	 * back from the index buffer's write-combined mapping */
++	void (APIENTRYP drawRangeElements)(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void *indices);
+ 	GLuint single_channel_format;
+ 	/* (what it is made as: OpenGL ES 3 has GL_RED by its size alone) */
+ 	GLuint single_channel_internal;
+@@ -255,7 +262,7 @@ void DrawGunCrosshair(u8 port);
+ PipelineShader *GetProgram(bool cp_AlphaTest, bool pp_InsideClipping,
+ 		bool pp_Texture, bool pp_UseAlpha, bool pp_IgnoreTexA, u32 pp_ShadInstr, bool pp_Offset,
+ 		u32 pp_FogCtrl, bool pp_Gouraud, bool pp_BumpMap, bool fog_clamping, bool trilinear,
+-		bool palette, bool shadowed);
++		bool palette, bool shadowed, bool prepass);
+ void vertex_buffer_unmap(void);
+ 
+ extern GLuint vmuTextureId[4];
+diff --git a/core/rend/gles/glprogram_cache.c b/core/rend/gles/glprogram_cache.c
+index 4b0ca7a..eceb787 100644
+--- a/core/rend/gles/glprogram_cache.c
++++ b/core/rend/gles/glprogram_cache.c
+@@ -28,7 +28,7 @@
+ 
+ static const char *const CacheFile = "gl_programs.cache";
+ #define CacheMagic 0x504C4746u	/* "FGLP" */
+-#define CacheVersion 1u
++#define CacheVersion 2u	/* 2: the prepass bit of the key (16) */
+ /* (a key list or a file larger than this is not one this wrote) */
+ #define MostKeys (1u << 16)
+ #define MostBytes ((int64_t)256 << 20)

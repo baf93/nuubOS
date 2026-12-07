@@ -618,6 +618,11 @@ static const struct resolution_option {
 #define FLYCAST_SORTING "reicast_alpha_sorting"
 #define FLYCAST_SORTING_FAST "per-strip (fast, least accurate)"
 #define FLYCAST_SORTING_ACCURATE "per-triangle (normal)"
+/* ...and its shadows (Beacon, 2026-12-07): Accurate draws the polygons in a
+ * modifier volume again as the chip shades them; Fast only darkens the
+ * picture there, as 1.0 did (~4 ms a frame on the H700 in Crazy Taxi). The
+ * core's default on the H700 is off. */
+#define FLYCAST_SHADOWS "reicast_accurate_shadows"
 
 static bool flycast_core(const char *core)
 {
@@ -4858,6 +4863,10 @@ static const char *launch(const char *game, const char *mode, const char *net)
 				write_core_option(path, FLYCAST_SORTING, FLYCAST_SORTING_FAST);
 			session_core_option(FLYCAST_SORTING, !strcmp(overrides.accuracy, "fast") ?
 					    FLYCAST_SORTING_FAST : FLYCAST_SORTING_ACCURATE);
+			if (!read_core_option(path, FLYCAST_SHADOWS, value, sizeof(value)))
+				write_core_option(path, FLYCAST_SHADOWS, "disabled");
+			session_core_option(FLYCAST_SHADOWS, !strcmp(overrides.accuracy, "fast") ?
+					    "disabled" : "enabled");
 		}
 
 		if (res && !choice[0] && res->auto_hdmi)

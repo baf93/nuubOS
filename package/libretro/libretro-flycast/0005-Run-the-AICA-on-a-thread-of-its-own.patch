@@ -1,0 +1,493 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] The AICA on a thread of its own, with threaded rendering
+ (nuubOS)
+
+parallel-dc runs the AICA's ARM7 one sample per scheduler tick on the
+emulation thread (accurate enough for WinCE games); on a Cortex-A53 that
+is a large part of the SH4 thread. With threaded rendering the samples
+are now made on a thread of their own: the emulation thread counts the
+samples asked and wakes the AICA thread every 32, and waits for it to
+catch up at the end of each frame (libAICA_Sync()), so between frames
+the AICA is where the SH4 is, as before.
+
+The SH4's register accesses and the AICA thread's samples are kept apart
+by a fair, recursive ticket lock (aica_thread.h). An interrupt the AICA
+raises for the SH4 is passed on by the emulation thread, as the raise or
+cancel the AICA thread worked out under the lock: the emulation thread
+never waits for the lock for it (it did, for 14 % of Shenmue II's
+emulation thread). CD audio is read on the emulation thread a sample
+ahead into a small ring, at the same sample position as before, and
+taken from it by the AICA thread.
+
+Upstream: not submitted (nuubOS H700 tuning).
+---
+ core/hw/aica/aica.c        | 170 ++++++++++++++++++++++++++++++++++++-
+ core/hw/aica/aica_if.c     |  24 +++++-
+ core/hw/aica/aica_if.h     |   2 +
+ core/hw/aica/aica_thread.h |  57 +++++++++++++
+ core/hw/aica/sgc_if.c      |  64 +++++++++++++-
+ core/hw/aica/sgc_if.h      |   3 +
+ core/libretro/libretro.c   |   4 +
+ 7 files changed, 320 insertions(+), 4 deletions(-)
+ create mode 100644 core/hw/aica/aica_thread.h
+
+diff --git a/core/hw/aica/aica.c b/core/hw/aica/aica.c
+index 1e48b9c..d5f64bb 100644
+--- a/core/hw/aica/aica.c
++++ b/core/hw/aica/aica.c
+@@ -9,6 +9,9 @@
+ #include "hw/holly/holly_intc.h"
+ #include "hw/holly/sb.h"
+ #include "hw/sh4/sh4_sched.h"
++#include "aica_thread.h"
++#include <rthreads/rthreads.h>
++#include <rthreads/retro_eventcount.h>
+ 
+ #define SH4_IRQ_BIT (1 << (holly_SPU_IRQ & 31))
+ 
+@@ -74,10 +77,60 @@ static void update_arm_interrupts(void)
+    libARM_InterruptChange(p_ints,Lval);
+ }
+ 
++/* nuubOS: the AICA on a thread of its own (threaded rendering).
++ *
++ * The sound chip and its ARM7 took a tenth or more of the emulation thread
++ * (mixing, the DSP, the ARM7's code; a quarter to a third in Shenmue II in
++ * nuubOS 1.0). On the console they run side by side with the SH4 and talk
++ * through sound RAM and the registers, so here they run on their own
++ * thread. The SH4's sample clock (AicaUpdate()) still ticks once a sample;
++ * each tick asks the thread for one more sample, and the thread makes them
++ * as they are asked for and sleeps when it has caught up. It is never
++ * ahead of the SH4, and at the end of each frame the emulation thread
++ * waits for it (libAICA_Sync()), so between frames - save states, reset,
++ * the frame's audio - everything is as without it.
++ *
++ * What changes: the SH4 sees the AICA as late as the thread is behind (it
++ * runs at once, a few samples at most in practice). The registers are
++ * shared under aica_lock (aica_thread.h): the SH4 takes it for each access,
++ * the thread for each sample. An interrupt the AICA raises for the SH4 is
++ * passed on by the emulation thread at its next tick. A CD audio sector is
++ * read by the emulation thread at the very sample the AICA starts it, as
++ * before, and handed over (sgc_if.c), so the drive's play position moves
++ * as it did. */
++aica_lock_t aica_lock;
++AICA_TLS int aica_lock_depth;
++static AICA_TLS bool on_aica_thread;
++/* What the AICA thread last found its interrupt lines to want of the SH4:
++ * 0 nothing new, 1 none pending (cancel), 2 one pending (raise) */
++static retro_atomic_int_t sh4_ints_dirty;
++static sthread_t *aica_thread;
++static retro_eventcount_t aica_ec;	/* both sides sleep on it */
++static bool aica_ec_made;
++static retro_atomic_int_t aica_asked, aica_made, aica_exit;
++/* The thread is woken once this many samples have been asked for (a power
++ * of 2): it is up to this many behind, 0.7 ms, as the AICA was run in
++ * batches of 32 before */
++#define AICA_WAKE 32
++
++bool aica_on_own_thread(void)
++{
++	return on_aica_thread;
++}
++
+ /* sh4 side */
+ static void UpdateSh4Ints(void)
+ {
+-   u32 p_ints = MCIEB->full & MCIPD->full;
++   u32 p_ints;
++   p_ints = MCIEB->full & MCIPD->full;
++   if (on_aica_thread)
++   {
++      /* (the SH4's interrupts are the emulation thread's: it is told
++       * what the lines want, read here under the lock this thread holds,
++       * and does not have to take it to read them) */
++      retro_atomic_store_release_int(&sh4_ints_dirty, p_ints ? 2 : 1);
++      return;
++   }
+    if (p_ints)
+    {
+       if ((SB_ISTEXT & SH4_IRQ_BIT) == 0)
+@@ -194,9 +247,121 @@ u32 libAICA_SamplesIntoTick(void)
+ 	return others + (samples > AICA_TICK_SAMPLES - 1 ? AICA_TICK_SAMPLES - 1 : samples);
+ }
+ 
++static void aica_thread_func(void *param)
++{
++	int made = retro_atomic_load_relaxed_int(&aica_made);
++	(void)param;
++	on_aica_thread = true;
++	for (;;)
++	{
++		int key;
++		if (retro_atomic_load_acquire_int(&aica_exit))
++			break;
++		if (retro_atomic_load_acquire_int(&aica_asked) != made)
++		{
++			aica_lock_take();
++			aicaarm_run(1);
++			aica_lock_give();
++			made++;
++			retro_atomic_store_release_int(&aica_made, made);
++			/* (caught up: libAICA_Sync() may be waiting for it) */
++			if (retro_atomic_load_acquire_int(&aica_asked) == made)
++				retro_eventcount_notify(&aica_ec);
++			continue;
++		}
++		key = retro_eventcount_prepare_wait(&aica_ec);
++		if (retro_atomic_load_acquire_int(&aica_asked) != made || retro_atomic_load_acquire_int(&aica_exit))
++			retro_eventcount_cancel_wait(&aica_ec);
++		else
++			retro_eventcount_commit_wait(&aica_ec, key);
++	}
++}
++
++/* Emulation thread: the interrupts the AICA thread raised for the SH4 */
++static void aica_pass_sh4_ints(void)
++{
++	int want = retro_atomic_load_acquire_int(&sh4_ints_dirty);
++	/* (taken whole: a newer word from the AICA thread is the next call's) */
++	if (want == 0 || !retro_atomic_cas_int(&sh4_ints_dirty, want, 0))
++		return;
++	if (want == 2)
++	{
++		if ((SB_ISTEXT & SH4_IRQ_BIT) == 0)
++			asic_RaiseInterrupt(holly_SPU_IRQ);
++	}
++	else if ((SB_ISTEXT & SH4_IRQ_BIT) != 0)
++		asic_CancelInterrupt(holly_SPU_IRQ);
++}
++
++void libAICA_Sync(void)
++{
++	if (aica_thread == NULL)
++		return;
++	/* (the samples asked for since its last wake) */
++	retro_eventcount_notify(&aica_ec);
++	for (;;)
++	{
++		int key;
++		const int asked = retro_atomic_load_acquire_int(&aica_asked);
++		if (retro_atomic_load_acquire_int(&aica_made) == asked)
++			break;
++		key = retro_eventcount_prepare_wait(&aica_ec);
++		if (retro_atomic_load_acquire_int(&aica_made) == asked)
++			retro_eventcount_cancel_wait(&aica_ec);
++		else
++			retro_eventcount_commit_wait(&aica_ec, key);
++	}
++	aica_pass_sh4_ints();
++}
++
++static bool aica_thread_start(void)
++{
++	if (aica_thread != NULL)
++		return true;
++	if (!aica_ec_made)
++	{
++		if (!retro_eventcount_init(&aica_ec))
++			return false;
++		aica_ec_made = true;
++	}
++	retro_atomic_store_release_int(&aica_exit, 0);
++	retro_atomic_store_release_int(&aica_asked, 0);
++	retro_atomic_store_release_int(&aica_made, 0);
++	aica_thread = sthread_create(aica_thread_func, NULL);
++	return aica_thread != NULL;
++}
++
++static void aica_thread_stop(void)
++{
++	if (aica_thread == NULL)
++		return;
++	libAICA_Sync();
++	retro_atomic_store_release_int(&aica_exit, 1);
++	retro_eventcount_notify(&aica_ec);
++	sthread_join(aica_thread);
++	aica_thread = NULL;
++}
++
+ static int AicaUpdate(int tag, int c, int j)
+ {
+-   aicaarm_run(AICA_TICK_SAMPLES);
++   if (settings.rend.ThreadedRendering && aica_thread_start())
++   {
++      int i;
++      for (i = 0; i < AICA_TICK_SAMPLES; i++)
++         cdda_ahead_sample();
++      aica_pass_sh4_ints();
++      /* (the thread woken every AICA_WAKE samples: a wake for each of
++       * 44100 a second cost both threads more than the samples) */
++      if (((retro_atomic_fetch_add_int(&aica_asked, AICA_TICK_SAMPLES) + AICA_TICK_SAMPLES) & (AICA_WAKE - 1)) < AICA_TICK_SAMPLES)
++         retro_eventcount_notify(&aica_ec);
++   }
++   else
++   {
++      /* (here, the thread idle; the CD audio read where the AICA reads it) */
++      libAICA_Sync();
++      cdda_ahead_forget();
++      aicaarm_run(AICA_TICK_SAMPLES);
++   }
+ 
+ 	aica_tick_frac += AICA_TICK_REM;
+ 	if (aica_tick_frac >= AICA_TICK_DEN)
+@@ -435,6 +600,7 @@ void libAICA_Reset(bool hard)
+ 
+ void libAICA_Term(void)
+ {
++	aica_thread_stop();	/* nuubOS */
+ 	sgc_Term();
+ 	term_mem();
+ }
+diff --git a/core/hw/aica/aica_if.c b/core/hw/aica/aica_if.c
+index 8f3e056..b24ccd5 100644
+--- a/core/hw/aica/aica_if.c
++++ b/core/hw/aica/aica_if.c
+@@ -4,6 +4,7 @@
+ 	arm7 is handled on a separate arm plugin now
+ */
+ 
++#include "aica_thread.h"
+ #include "aica_if.h"
+ #include "hw/sh4/sh4_mem.h"
+ #include "hw/holly/sb.h"
+@@ -83,7 +84,28 @@ void WriteMem_aica_rtc(u32 addr,u32 data,u32 sz)
+ 	}
+ }
+ 
++/* nuubOS: the SH4's way to the registers, which the AICA's own thread
++ * may be using (aica_thread.h) */
++static u32 ReadMem_aica_reg_(u32 addr,u32 sz);
++static void WriteMem_aica_reg_(u32 addr,u32 data,u32 sz);
++
+ u32 ReadMem_aica_reg(u32 addr,u32 sz)
++{
++	u32 v;
++	aica_lock_take();
++	v = ReadMem_aica_reg_(addr, sz);
++	aica_lock_give();
++	return v;
++}
++
++void WriteMem_aica_reg(u32 addr,u32 data,u32 sz)
++{
++	aica_lock_take();
++	WriteMem_aica_reg_(addr, data, sz);
++	aica_lock_give();
++}
++
++static u32 ReadMem_aica_reg_(u32 addr,u32 sz)
+ {
+ 	addr&=0x7FFF;
+ 	if (sz==1)
+@@ -119,7 +141,7 @@ static void ArmSetRST(void)
+ 	ARMRST &= 1;
+    aicaarm_enable(ARMRST == 0);
+ }
+-void WriteMem_aica_reg(u32 addr,u32 data,u32 sz)
++static void WriteMem_aica_reg_(u32 addr,u32 data,u32 sz)
+ {
+ 	addr&=0x7FFF;
+ 
+diff --git a/core/hw/aica/aica_if.h b/core/hw/aica/aica_if.h
+index 69d926b..99d7238 100644
+--- a/core/hw/aica/aica_if.h
++++ b/core/hw/aica/aica_if.h
+@@ -37,6 +37,8 @@ void aica_sb_state_before_v29(void);
+ s32 libAICA_Init(void);
+ void libAICA_Reset(bool hard);
+ void libAICA_Term(void);
++/* nuubOS: (aica_thread.h) */
++void libAICA_Sync(void);
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/core/hw/aica/aica_thread.h b/core/hw/aica/aica_thread.h
+new file mode 100644
+index 0000000..9f64b2b
+--- /dev/null
++++ b/core/hw/aica/aica_thread.h
+@@ -0,0 +1,57 @@
++#pragma once
++/* nuubOS: the AICA on a thread of its own, with threaded rendering (aica.c).
++ *
++ * aica_lock keeps the SH4's accesses to the AICA's registers and the AICA
++ * thread's samples apart. It is a ticket lock: fair (the SH4 thread used
++ * to sleep in the kernel thousands of times a second behind a mutex the
++ * AICA thread took straight back for its next sample), spinning a little
++ * and then yielding. A thread may take it again while it holds it: a
++ * register write that starts the AICA's own DMA writes registers again. */
++#include <sched.h>
++#include <retro_inline.h>
++#include <retro_atomic.h>
++#include "types.h"
++
++#if defined(__GNUC__)
++#define AICA_TLS __thread
++#else
++#define AICA_TLS
++#endif
++
++typedef struct aica_lock_t
++{
++	retro_atomic_int_t next;
++	retro_atomic_int_t serving;
++} aica_lock_t;
++
++extern aica_lock_t aica_lock;
++extern AICA_TLS int aica_lock_depth;
++
++static INLINE void aica_lock_take(void)
++{
++	int me, spins = 0;
++	if (aica_lock_depth++ != 0)
++		return;
++	me = retro_atomic_fetch_add_int(&aica_lock.next, 1);
++	while (retro_atomic_load_acquire_int(&aica_lock.serving) != me)
++		if (++spins == 64)
++		{
++			spins = 0;
++			sched_yield();
++		}
++}
++
++static INLINE void aica_lock_give(void)
++{
++	if (--aica_lock_depth != 0)
++		return;
++	retro_atomic_store_release_int(&aica_lock.serving,
++			retro_atomic_load_relaxed_int(&aica_lock.serving) + 1);
++}
++
++/* Emulation thread: wait until the AICA thread has made every sample asked
++ * of it (at the end of each frame, so that between frames the AICA is
++ * where the SH4 is, as without the thread) */
++void libAICA_Sync(void);
++/* Whether this is the AICA's own thread */
++bool aica_on_own_thread(void);
+diff --git a/core/hw/aica/sgc_if.c b/core/hw/aica/sgc_if.c
+index f441af1..7e6e9df 100644
+--- a/core/hw/aica/sgc_if.c
++++ b/core/hw/aica/sgc_if.c
+@@ -18,6 +18,7 @@
+     (https://github.com/kode54/Highly_Theoretical)
+  */
+ 
++#include "aica_thread.h"
+ #include <math.h>
+ #include <string.h>
+ 
+@@ -1694,8 +1695,69 @@ u32 cdda_index=CDDA_SIZE<<1;
+ /* The sector being mixed: lent from the disc image, or cdda_sector. */
+ static const s16* cdda_src = cdda_sector;
+ 
++/* nuubOS: CD audio for the AICA on its own thread (aica.c). The emulation
++ * thread follows cdda_index sample by sample as the AICA moves it
++ * (cdda_shadow), and at the sample where the AICA starts a sector reads
++ * it from the drive into this ring; the AICA takes it from there at that
++ * same sample. The drive moves on exactly when it did without the thread. */
++#define CDDA_RING 4
++static s16 cdda_ring[CDDA_RING][CDDA_SIZE];
++static retro_atomic_int_t cdda_ring_w, cdda_ring_r;
++static u32 cdda_shadow;
++static bool cdda_shadow_ok;
++
++void cdda_ahead_forget(void)
++{
++	cdda_shadow_ok = false;
++}
++
++void cdda_ahead_sample(void)
++{
++	if (!cdda_shadow_ok)
++	{
++		/* (where the AICA is: the thread idle, nothing left in the ring) */
++		libAICA_Sync();
++		cdda_shadow = cdda_index;
++		retro_atomic_store_release_int(&cdda_ring_w, 0);
++		retro_atomic_store_release_int(&cdda_ring_r, 0);
++		cdda_shadow_ok = true;
++	}
++	if (cdda_shadow >= CDDA_SIZE - 1)
++	{
++		const int w = retro_atomic_load_relaxed_int(&cdda_ring_w);
++		s16 *to = cdda_ring[w % CDDA_RING];
++		const s16 *src;
++		/* (the AICA thread a whole ring of sectors behind: it catches up) */
++		while (w - retro_atomic_load_acquire_int(&cdda_ring_r) >= CDDA_RING)
++			sched_yield();
++		src = libCore_CDDA_Sector(to);
++		if (src != to)
++			memcpy(to, src, CDDA_SIZE * sizeof(s16));
++		retro_atomic_store_release_int(&cdda_ring_w, w + 1);
++		cdda_shadow = 0;
++	}
++	cdda_shadow += 2;
++}
++
++/* The AICA thread: the sector the emulation thread read for this sample */
++static const s16 *cdda_ring_take(void)
++{
++	const int r = retro_atomic_load_relaxed_int(&cdda_ring_r);
++	if (r == retro_atomic_load_acquire_int(&cdda_ring_w))
++		memset(cdda_sector, 0, sizeof(cdda_sector));
++	else
++	{
++		memcpy(cdda_sector, cdda_ring[r % CDDA_RING], sizeof(cdda_sector));
++		retro_atomic_store_release_int(&cdda_ring_r, r + 1);
++	}
++	return cdda_sector;
++}
++
+ void libCore_CDDA_Detach(void)
+ {
++	/* nuubOS: (a state saved or loaded, a disc changed: cdda_index may
++	 * have been replaced; followed again from where it is) */
++	cdda_shadow_ok = false;
+ 	if (cdda_src != cdda_sector)
+ 	{
+ 		memcpy(cdda_sector, cdda_src, sizeof(cdda_sector));
+@@ -1724,7 +1786,7 @@ void AICA_Sample(void)
+ 	if (cdda_index >= CDDA_SIZE - 1)
+ 	{
+ 		cdda_index=0;
+-		cdda_src = libCore_CDDA_Sector(cdda_sector);
++		cdda_src = aica_on_own_thread() ? cdda_ring_take() : libCore_CDDA_Sector(cdda_sector);
+ 	}
+ 	EXTS0L=cdda_src[cdda_index];
+ 	EXTS0R=cdda_src[cdda_index+1];
+diff --git a/core/hw/aica/sgc_if.h b/core/hw/aica/sgc_if.h
+index 82b640a..2898a12 100644
+--- a/core/hw/aica/sgc_if.h
++++ b/core/hw/aica/sgc_if.h
+@@ -83,6 +83,9 @@ void WriteCommonReg8(u32 reg,u32 data);
+ /* The CD audio sector being mixed, and the place in it */
+ #define CDDA_SIZE  (2352/2)
+ extern s16 cdda_sector[CDDA_SIZE];
++/* nuubOS: CD audio read ahead for the AICA's own thread (sgc_if.c) */
++void cdda_ahead_sample(void);
++void cdda_ahead_forget(void);
+ extern u32 cdda_index;
+ 
+ bool channel_serialize(void **data, unsigned int *total_size);
+diff --git a/core/libretro/libretro.c b/core/libretro/libretro.c
+index 684dab8..d0145e2 100644
+--- a/core/libretro/libretro.c
++++ b/core/libretro/libretro.c
+@@ -97,6 +97,8 @@ void texcache_scratch_largest(void);
+ #include "../archive/archive.h"
+ #include "../imgread/common.h"
+ #include "../hw/aica/dsp.h"
++/* nuubOS: (hw/aica/aica_thread.h) */
++void libAICA_Sync(void);
+ #include "cheats.h"
+ #include "patch/patch_manager.h"
+ #include "reios/reios.h"
+@@ -219,6 +221,8 @@ static void *emu_thread_func(void *param)
+          retro_atomic_store_release_int(&reset_requested, 0);
+       }
+       dc_run();
++      /* nuubOS: the AICA thread catches up before the frame is over */
++      libAICA_Sync();
+       emu_baton_end_frame(&emu_baton);
+    }
+ 
