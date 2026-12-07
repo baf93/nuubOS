@@ -1,7 +1,0 @@
-#!/bin/sh
-# BlueALSA is intentionally disabled in production. Bluetooth A2DP is owned by
-# WirePlumber/PipeWire so media, Home Music and System Sounds share one graph.
-case "${1:-}" in
-  start|stop|restart) exit 0 ;;
-  *) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
-esac

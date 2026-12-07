@@ -4,8 +4,8 @@
 #
 ################################################################################
 
-MD4C_VERSION = 0.5.2
-MD4C_SITE = https://github.com/mity/md4c/archive/release-$(MD4C_VERSION)
+MD4C_VERSION = 0.6.0
+MD4C_SITE = https://github.com/mity/md4c/archive/v$(MD4C_VERSION)
 MD4C_SOURCE = md4c-$(MD4C_VERSION).tar.gz
 MD4C_LICENSE = MIT
 MD4C_LICENSE_FILES = LICENSE.md

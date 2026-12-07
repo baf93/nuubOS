@@ -62,8 +62,7 @@ define NUUBOS_AUDIO_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/dbus-1/system.d/org.nuubOS.Audio.conf
 	$(INSTALL) -D -m 0644 $(@D)/92-nuubos-wireplumber-bluez.conf \
 		$(TARGET_DIR)/etc/dbus-1/system.d/92-nuubos-wireplumber-bluez.conf
-	$(INSTALL) -D -m 0755 $(@D)/nuubos-pipewire-candidate \
-		$(TARGET_DIR)/usr/bin/nuubos-pipewire-candidate
+	rm -f $(TARGET_DIR)/usr/bin/nuubos-pipewire-candidate
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-audio-test-tone \
 		$(TARGET_DIR)/usr/bin/nuubos-audio-test-tone
 	$(INSTALL) -D -m 0644 $(@D)/assets/nuubos-test-jingle.wav \

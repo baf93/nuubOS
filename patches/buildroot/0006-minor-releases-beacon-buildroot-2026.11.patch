@@ -1,0 +1,483 @@
+Beacon version update block 5b: libinput 1.32.0, util-linux 2.42.4, wayland 1.26.0,
+libxkbcommon 1.13.2, mpv 0.42.0, eudev 3.3.1.
+Hashes: locally computed; util-linux also checked against kernel.org sha256sums.
+util-linux 0001-0003 and mpv 0001 dropped: upstream in the new releases.
+mpv 0.42 split the sdl2 option into sdl2-gamepad/-audio/-video.
+TF-A from git with submodules: since v2.16 libfdt is the contrib/dtc submodule.
+
+diff --git a/boot/arm-trusted-firmware/arm-trusted-firmware.mk b/boot/arm-trusted-firmware/arm-trusted-firmware.mk
+index 2aaa7e3d19..89ff428052 100644
+--- a/boot/arm-trusted-firmware/arm-trusted-firmware.mk
++++ b/boot/arm-trusted-firmware/arm-trusted-firmware.mk
+@@ -22,6 +22,8 @@ else
+ # Handle stable official ATF versions
+ ARM_TRUSTED_FIRMWARE_SITE = https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git
+ ARM_TRUSTED_FIRMWARE_SITE_METHOD = git
++# nuubOS: since v2.16 libfdt is the contrib/dtc submodule.
++ARM_TRUSTED_FIRMWARE_GIT_SUBMODULES = YES
+ endif
+ 
+ ARM_TRUSTED_FIRMWARE_LICENSE = BSD-3-Clause
+diff --git a/package/eudev/eudev.hash b/package/eudev/eudev.hash
+index 0e24957621..01118be832 100644
+--- a/package/eudev/eudev.hash
++++ b/package/eudev/eudev.hash
+@@ -1,3 +1,3 @@
+ # Locally calculated
+-sha256  eb69809fc0d1187f2463ab2149c53aa9f42a78e59f14ebea68eae6cb6b4fc1c3  eudev-3.2.15.tar.gz
++sha256  4d43e291ae0bd4dae220742425f05726a374f4db105875160ae07fc8784d61c9  eudev-3.3.1.tar.gz
+ sha256  ab15fd526bd8dd18a9e77ebc139656bf4d33e97fc7238cd11bf60e2b9b8666c6  COPYING
+diff --git a/package/eudev/eudev.mk b/package/eudev/eudev.mk
+index 0deb0e53c6..6b5852c8ae 100644
+--- a/package/eudev/eudev.mk
++++ b/package/eudev/eudev.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-EUDEV_VERSION = 3.2.15
++EUDEV_VERSION = 3.3.1
+ EUDEV_SITE = https://github.com/eudev-project/eudev/releases/download/v$(EUDEV_VERSION)
+ EUDEV_LICENSE = GPL-2.0+ (programs), LGPL-2.1+ (libraries)
+ EUDEV_LICENSE_FILES = COPYING
+diff --git a/package/libinput/libinput.hash b/package/libinput/libinput.hash
+index 4ea45ead4d..64788cc168 100644
+--- a/package/libinput/libinput.hash
++++ b/package/libinput/libinput.hash
+@@ -1,5 +1,5 @@
+ # Locally computed
+-sha256  01414457befc3d1c68a328ebe01eacec8e7077a4ff08e181f5659daf9f50930e  libinput-1.31.3.tar.bz2
++sha256  3a6065c07b118c08d0c7b7b85a265ecb050a8cfc91eeb360890d768a51b4cce9  libinput-1.32.0.tar.bz2
+ 
+ # License files
+ sha256  80de50b2022a840db044c56db804ca3565600a692c0714babface587acc6d1b0  COPYING
+diff --git a/package/libinput/libinput.mk b/package/libinput/libinput.mk
+index bf563a126b..e0b17de9cb 100644
+--- a/package/libinput/libinput.mk
++++ b/package/libinput/libinput.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-LIBINPUT_VERSION = 1.31.3
++LIBINPUT_VERSION = 1.32.0
+ LIBINPUT_SOURCE = libinput-$(LIBINPUT_VERSION).tar.bz2
+ LIBINPUT_SITE = https://gitlab.freedesktop.org/libinput/libinput/-/archive/$(LIBINPUT_VERSION)
+ LIBINPUT_DEPENDENCIES = host-pkgconf libevdev libudev
+diff --git a/package/libxkbcommon/libxkbcommon.hash b/package/libxkbcommon/libxkbcommon.hash
+index 50bcf52f17..c5b1b56f62 100644
+--- a/package/libxkbcommon/libxkbcommon.hash
++++ b/package/libxkbcommon/libxkbcommon.hash
+@@ -1,5 +1,5 @@
+ # Locally calculated
+-sha256  8d68a8b45796f34f7cace357b9f89b8c92b158557274fef5889b03648b55fe59  libxkbcommon-1.9.2.tar.gz
++sha256  acc4d5f7c3cbba5f9f8d08d8bdbeede84ecede46792f47929aa9321873385528  libxkbcommon-1.13.2.tar.gz
+ 
+ # License file:
+ sha256  967e97b28658f0037bbe164a237bdfb0c3ec790e67f6c29372ea5b09306f61f3  LICENSE
+diff --git a/package/libxkbcommon/libxkbcommon.mk b/package/libxkbcommon/libxkbcommon.mk
+index 406affe401..cd5441f95b 100644
+--- a/package/libxkbcommon/libxkbcommon.mk
++++ b/package/libxkbcommon/libxkbcommon.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-LIBXKBCOMMON_VERSION = 1.9.2
++LIBXKBCOMMON_VERSION = 1.13.2
+ LIBXKBCOMMON_SITE = $(call github,xkbcommon,libxkbcommon,xkbcommon-$(LIBXKBCOMMON_VERSION))
+ LIBXKBCOMMON_LICENSE = MIT/X11
+ LIBXKBCOMMON_LICENSE_FILES = LICENSE
+diff --git a/package/mpv/0001-demux_mkv-fix-compilation-after-deprecated-definitio.patch b/package/mpv/0001-demux_mkv-fix-compilation-after-deprecated-definitio.patch
+deleted file mode 100644
+index 8e216497f4..0000000000
+--- a/package/mpv/0001-demux_mkv-fix-compilation-after-deprecated-definitio.patch
++++ /dev/null
+@@ -1,39 +0,0 @@
+-From 26b29fba02a2782f68e2906f837d21201fc6f1b9 Mon Sep 17 00:00:00 2001
+-From: =?UTF-8?q?Kacper=20Michaj=C5=82ow?= <kasper93@gmail.com>
+-Date: Fri, 28 Mar 2025 19:12:01 +0100
+-Subject: [PATCH] demux_mkv: fix compilation after deprecated definitions
+- removal
+-
+-See: https://github.com/FFmpeg/FFmpeg/commit/822432769868da325ba03774df1084aa78b9a5a0
+-
+-Upstream: https://github.com/mpv-player/mpv/commit/26b29fba02a2782f68e2906f837d21201fc6f1b9
+-
+-Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
+----
+- demux/demux_mkv.c | 6 +++---
+- 1 file changed, 3 insertions(+), 3 deletions(-)
+-
+-diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
+-index 135edcc23d82b..cc7ce3e98f4f6 100644
+---- a/demux/demux_mkv.c
+-+++ b/demux/demux_mkv.c
+-@@ -2200,16 +2200,16 @@ static int demux_mkv_open_sub(demuxer_t *demuxer, mkv_track_t *track)
+-             // [0x30..0x37] are component tags utilized for
+-             // non-mobile captioning service ("profile A").
+-             if (component_tag >= 0x30 && component_tag <= 0x37)
+--                lav->profile = FF_PROFILE_ARIB_PROFILE_A;
+-+                lav->profile = AV_PROFILE_ARIB_PROFILE_A;
+-             break;
+-         case 0x0012:
+-             // component tag 0x87 signifies a mobile/partial reception
+-             // (1seg) captioning service ("profile C").
+-             if (component_tag == 0x87)
+--                lav->profile = FF_PROFILE_ARIB_PROFILE_C;
+-+                lav->profile = AV_PROFILE_ARIB_PROFILE_C;
+-             break;
+-         }
+--        if (lav->profile == FF_PROFILE_UNKNOWN)
+-+        if (lav->profile == AV_PROFILE_UNKNOWN)
+-             MP_WARN(demuxer, "ARIB caption profile %02x / %04x not supported.\n",
+-                     component_tag, data_component_id);
+-     }
+diff --git a/package/mpv/mpv.hash b/package/mpv/mpv.hash
+index 55011bf339..aff1259ac3 100644
+--- a/package/mpv/mpv.hash
++++ b/package/mpv/mpv.hash
+@@ -1,3 +1,3 @@
+ # Locally calculated
+-sha256  10a0f4654f62140a6dd4d380dcf0bbdbdcf6e697556863dc499c296182f081a3  mpv-0.40.0.tar.gz
++sha256  bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd  mpv-0.42.0.tar.gz
+ sha256  edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6  LICENSE.GPL
+diff --git a/package/mpv/mpv.mk b/package/mpv/mpv.mk
+index 29d4ebfaf7..757c85c50a 100644
+--- a/package/mpv/mpv.mk
++++ b/package/mpv/mpv.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-MPV_VERSION = 0.40.0
++MPV_VERSION = 0.42.0
+ MPV_SITE = $(call github,mpv-player,mpv,v$(MPV_VERSION))
+ MPV_DEPENDENCIES = \
+ 	host-pkgconf ffmpeg libass libplacebo zlib \
+@@ -160,10 +160,10 @@ endif
+ # SDL support
+ # Sdl2 requires 64-bit sync intrinsics
+ ifeq ($(BR2_TOOLCHAIN_HAS_SYNC_8)$(BR2_PACKAGE_SDL2),yy)
+-MPV_CONF_OPTS += -Dsdl2=enabled
++MPV_CONF_OPTS += -Dsdl2-gamepad=enabled -Dsdl2-audio=enabled -Dsdl2-video=enabled
+ MPV_DEPENDENCIES += sdl2
+ else
+-MPV_CONF_OPTS += -Dsdl2=disabled
++MPV_CONF_OPTS += -Dsdl2-gamepad=disabled -Dsdl2-audio=disabled -Dsdl2-video=disabled
+ endif
+ 
+ # va-api support
+diff --git a/package/util-linux/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch b/package/util-linux/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch
+deleted file mode 100644
+index d98c225500..0000000000
+--- a/package/util-linux/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch
++++ /dev/null
+@@ -1,44 +0,0 @@
+-From 72ff3b8998a675900fcb7c18c0e03f1552b13a8b Mon Sep 17 00:00:00 2001
+-From: Shubham Chakraborty <chakrabortyshubham66@gmail.com>
+-Date: Tue, 14 Apr 2026 11:04:08 +0530
+-Subject: [PATCH] include/mount-api-utils.h: fix LSMT_ROOT definition
+-
+-Commit
+-ded434a63f3eee7fd7805b18d6c9bb912016c3c8 ("include/mount-api-utils:
+-add statmount and listmount") introduce a fallback definition for the
+-LSMT_ROOT defined, but a small typo makes this fallback definition
+-ineffective:
+-
+- #ifdef LSMT_ROOT
+- # define LSMT_ROOT ...
+- #endif
+-
+-Should obviously have been:
+-
+- #ifndef LSMT_ROOT
+- # define LSMT_ROOT ...
+- #endif
+-
+-Signed-off-by: Shubham Chakraborty <chakrabortyshubham66@gmail.com>
+-Upstream: https://lore.kernel.org/util-linux/20260530094932.2351791-1-thomas.petazzoni@bootlin.com/T/#u
+-Signed-off-by: Thomas Petazzoni <thomas.petazzoni@bootlin.com>
+----
+- include/mount-api-utils.h | 2 +-
+- 1 file changed, 1 insertion(+), 1 deletion(-)
+-
+-diff --git a/include/mount-api-utils.h b/include/mount-api-utils.h
+-index a916f99..87e173e 100644
+---- a/include/mount-api-utils.h
+-+++ b/include/mount-api-utils.h
+-@@ -339,7 +339,7 @@ struct ul_statmount {
+- /*
+-  * Special @mnt_id values that can be passed to listmount
+-  */
+--#ifdef LSMT_ROOT
+-+#ifndef LSMT_ROOT
+- # define LSMT_ROOT              0xffffffffffffffff    /* root mount */
+- #endif
+- 
+--- 
+-2.53.0
+-
+diff --git a/package/util-linux/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch b/package/util-linux/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch
+deleted file mode 100644
+index ef59e458e1..0000000000
+--- a/package/util-linux/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch
++++ /dev/null
+@@ -1,42 +0,0 @@
+-From a06adacd1009174b7ca35f529a2db165f6c1f3aa Mon Sep 17 00:00:00 2001
+-From: Bernd Kuhls <bernd@kuhls.net>
+-Date: Fri, 16 Jan 2026 23:33:34 +0100
+-Subject: [PATCH] autotools: optionally add libpthread to uuid.pc
+-
+-Fixes https://github.com/util-linux/util-linux/issues/3210#issuecomment-3477915953
+-
+-Upstream: https://github.com/util-linux/util-linux/commit/d88a62e4cd385e07b3cb8fb309bbb03981ea2970
+-
+-[Bernd: backported to 2.41.3]
+-Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
+----
+- Makefile.am        | 1 +
+- libuuid/uuid.pc.in | 2 +-
+- 2 files changed, 2 insertions(+), 1 deletion(-)
+-
+-diff --git a/Makefile.am b/Makefile.am
+-index 01e99701d..cd1d157ce 100644
+---- a/Makefile.am
+-+++ b/Makefile.am
+-@@ -189,6 +189,7 @@ edit_cmd = sed \
+- 	 -e 's|@usrbin_execdir[@]|$(usrbin_execdir)|g' \
+- 	 -e 's|@usrsbin_execdir[@]|$(usrsbin_execdir)|g' \
+- 	 -e 's|@SOCKET_LIBS[@]|$(SOCKET_LIBS)|g' \
+-+	 -e 's|@PTHREAD_LIBS[@]|$(PTHREAD_LIBS)|g' \
+- 	 -e 's|@VERSION[@]|$(VERSION)|g' \
+- 	 -e 's|@ADJTIME_PATH[@]|$(ADJTIME_PATH)|g' \
+- 	 -e 's|@LIBUUID_VERSION[@]|$(LIBUUID_VERSION)|g' \
+-diff --git a/libuuid/uuid.pc.in b/libuuid/uuid.pc.in
+-index 51929fe80..a40dc6644 100644
+---- a/libuuid/uuid.pc.in
+-+++ b/libuuid/uuid.pc.in
+-@@ -7,5 +7,5 @@ Name: uuid
+- Description: Universally unique id library
+- Version: @LIBUUID_VERSION@
+- Cflags: -I${includedir}/uuid
+--Libs.private: @SOCKET_LIBS@ -lpthread
+-+Libs.private: @SOCKET_LIBS@ @PTHREAD_LIBS@
+- Libs: -L${libdir} -luuid
+--- 
+-2.47.3
+-
+diff --git a/package/util-linux/0003-loopdev-use-openat2-RESOLVE_NO_SYMLINKS-for-backing-.patch b/package/util-linux/0003-loopdev-use-openat2-RESOLVE_NO_SYMLINKS-for-backing-.patch
+deleted file mode 100644
+index 7195c223ac..0000000000
+--- a/package/util-linux/0003-loopdev-use-openat2-RESOLVE_NO_SYMLINKS-for-backing-.patch
++++ /dev/null
+@@ -1,59 +0,0 @@
+-From 2dacaf3eea391e3bbf48e7d3ecce02cafe045b6d Mon Sep 17 00:00:00 2001
+-From: Karel Zak <kzak@redhat.com>
+-Date: Wed, 27 May 2026 15:15:22 +0200
+-Subject: [PATCH] loopdev: use openat2(RESOLVE_NO_SYMLINKS) for backing file
+-
+-Use ul_open_no_symlinks() instead of open(O_NOFOLLOW) when
+-LOOPDEV_FL_NOFOLLOW is set.  O_NOFOLLOW only rejects symlinks at the
+-last path component, but TOCTOU attacks swap intermediate components.
+-openat2(RESOLVE_NO_SYMLINKS) rejects symlinks at any component.
+-
+-Upstream: https://git.kernel.org/pub/scm/utils/util-linux/util-linux.git/commit/?h=stable/v2.41&id=2dacaf3eea391e3bbf48e7d3ecce02cafe045b6d
+-CVE: CVE-2026-27456
+-Signed-off-by: Karel Zak <kzak@redhat.com>
+-(cherry picked from commit 119d23f1e3f55cf10e3c66dab80fc308c9f26456)
+-Signed-off-by: Giulio Benetti <giulio.benetti@benettiengineering.com>
+-[Fiona: add CVE trailer]
+-Signed-off-by: Fiona Klute <fiona.klute@gmx.de>
+----
+- lib/loopdev.c | 23 ++++++++++++++---------
+- 1 file changed, 14 insertions(+), 9 deletions(-)
+-
+-diff --git a/lib/loopdev.c b/lib/loopdev.c
+-index 76685be70..31377fc9a 100644
+---- a/lib/loopdev.c
+-+++ b/lib/loopdev.c
+-@@ -1412,16 +1412,21 @@ int loopcxt_setup_device(struct loopdev_cxt *lc)
+- 	if (lc->config.info.lo_flags & LO_FLAGS_DIRECT_IO)
+- 		flags |= O_DIRECT;
+- 	if (lc->flags & LOOPDEV_FL_NOFOLLOW)
+--		flags |= O_NOFOLLOW;
+--
+--	if ((file_fd = open(lc->filename, mode | flags)) < 0) {
+--		if (mode != O_RDONLY && (errno == EROFS || errno == EACCES))
+--			file_fd = open(lc->filename, (mode = O_RDONLY) | flags);
+-+		file_fd = ul_open_no_symlinks(lc->filename, mode | flags, 0);
+-+	else
+-+		file_fd = open(lc->filename, mode | flags);
+- 
+--		if (file_fd < 0) {
+--			DBG(SETUP, ul_debugobj(lc, "open backing file failed: %m"));
+--			return -errno;
+--		}
+-+	if (file_fd < 0 && mode != O_RDONLY
+-+	    && (errno == EROFS || errno == EACCES)) {
+-+		mode = O_RDONLY;
+-+		if (lc->flags & LOOPDEV_FL_NOFOLLOW)
+-+			file_fd = ul_open_no_symlinks(lc->filename, mode | flags, 0);
+-+		else
+-+			file_fd = open(lc->filename, mode | flags);
+-+	}
+-+	if (file_fd < 0) {
+-+		DBG(SETUP, ul_debugobj(lc, "open backing file failed: %m"));
+-+		return -errno;
+- 	}
+- 	DBG(SETUP, ul_debugobj(lc, "backing file open: OK"));
+- 
+--- 
+-2.47.3
+-
+diff --git a/package/util-linux/util-linux-libs/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch b/package/util-linux/util-linux-libs/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch
+deleted file mode 100644
+index d98c225500..0000000000
+--- a/package/util-linux/util-linux-libs/0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch
++++ /dev/null
+@@ -1,44 +0,0 @@
+-From 72ff3b8998a675900fcb7c18c0e03f1552b13a8b Mon Sep 17 00:00:00 2001
+-From: Shubham Chakraborty <chakrabortyshubham66@gmail.com>
+-Date: Tue, 14 Apr 2026 11:04:08 +0530
+-Subject: [PATCH] include/mount-api-utils.h: fix LSMT_ROOT definition
+-
+-Commit
+-ded434a63f3eee7fd7805b18d6c9bb912016c3c8 ("include/mount-api-utils:
+-add statmount and listmount") introduce a fallback definition for the
+-LSMT_ROOT defined, but a small typo makes this fallback definition
+-ineffective:
+-
+- #ifdef LSMT_ROOT
+- # define LSMT_ROOT ...
+- #endif
+-
+-Should obviously have been:
+-
+- #ifndef LSMT_ROOT
+- # define LSMT_ROOT ...
+- #endif
+-
+-Signed-off-by: Shubham Chakraborty <chakrabortyshubham66@gmail.com>
+-Upstream: https://lore.kernel.org/util-linux/20260530094932.2351791-1-thomas.petazzoni@bootlin.com/T/#u
+-Signed-off-by: Thomas Petazzoni <thomas.petazzoni@bootlin.com>
+----
+- include/mount-api-utils.h | 2 +-
+- 1 file changed, 1 insertion(+), 1 deletion(-)
+-
+-diff --git a/include/mount-api-utils.h b/include/mount-api-utils.h
+-index a916f99..87e173e 100644
+---- a/include/mount-api-utils.h
+-+++ b/include/mount-api-utils.h
+-@@ -339,7 +339,7 @@ struct ul_statmount {
+- /*
+-  * Special @mnt_id values that can be passed to listmount
+-  */
+--#ifdef LSMT_ROOT
+-+#ifndef LSMT_ROOT
+- # define LSMT_ROOT              0xffffffffffffffff    /* root mount */
+- #endif
+- 
+--- 
+-2.53.0
+-
+diff --git a/package/util-linux/util-linux-libs/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch b/package/util-linux/util-linux-libs/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch
+deleted file mode 100644
+index ef59e458e1..0000000000
+--- a/package/util-linux/util-linux-libs/0002-autotools-optionally-add-libpthread-to-uuid.pc.patch
++++ /dev/null
+@@ -1,42 +0,0 @@
+-From a06adacd1009174b7ca35f529a2db165f6c1f3aa Mon Sep 17 00:00:00 2001
+-From: Bernd Kuhls <bernd@kuhls.net>
+-Date: Fri, 16 Jan 2026 23:33:34 +0100
+-Subject: [PATCH] autotools: optionally add libpthread to uuid.pc
+-
+-Fixes https://github.com/util-linux/util-linux/issues/3210#issuecomment-3477915953
+-
+-Upstream: https://github.com/util-linux/util-linux/commit/d88a62e4cd385e07b3cb8fb309bbb03981ea2970
+-
+-[Bernd: backported to 2.41.3]
+-Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
+----
+- Makefile.am        | 1 +
+- libuuid/uuid.pc.in | 2 +-
+- 2 files changed, 2 insertions(+), 1 deletion(-)
+-
+-diff --git a/Makefile.am b/Makefile.am
+-index 01e99701d..cd1d157ce 100644
+---- a/Makefile.am
+-+++ b/Makefile.am
+-@@ -189,6 +189,7 @@ edit_cmd = sed \
+- 	 -e 's|@usrbin_execdir[@]|$(usrbin_execdir)|g' \
+- 	 -e 's|@usrsbin_execdir[@]|$(usrsbin_execdir)|g' \
+- 	 -e 's|@SOCKET_LIBS[@]|$(SOCKET_LIBS)|g' \
+-+	 -e 's|@PTHREAD_LIBS[@]|$(PTHREAD_LIBS)|g' \
+- 	 -e 's|@VERSION[@]|$(VERSION)|g' \
+- 	 -e 's|@ADJTIME_PATH[@]|$(ADJTIME_PATH)|g' \
+- 	 -e 's|@LIBUUID_VERSION[@]|$(LIBUUID_VERSION)|g' \
+-diff --git a/libuuid/uuid.pc.in b/libuuid/uuid.pc.in
+-index 51929fe80..a40dc6644 100644
+---- a/libuuid/uuid.pc.in
+-+++ b/libuuid/uuid.pc.in
+-@@ -7,5 +7,5 @@ Name: uuid
+- Description: Universally unique id library
+- Version: @LIBUUID_VERSION@
+- Cflags: -I${includedir}/uuid
+--Libs.private: @SOCKET_LIBS@ -lpthread
+-+Libs.private: @SOCKET_LIBS@ @PTHREAD_LIBS@
+- Libs: -L${libdir} -luuid
+--- 
+-2.47.3
+-
+diff --git a/package/util-linux/util-linux.hash b/package/util-linux/util-linux.hash
+index b6393d6ec0..f580ec7f6e 100644
+--- a/package/util-linux/util-linux.hash
++++ b/package/util-linux/util-linux.hash
+@@ -1,5 +1,5 @@
+ # From https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.41/sha256sums.asc
+-sha256  f586e35d320ff537aab3ffeca37e9ecd482ccbe013590db4429a414d8aa6a728  util-linux-2.41.5.tar.xz
++sha256  fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec  util-linux-2.42.4.tar.xz
+ # License files, locally calculated
+ sha256  4c2db318192bda62f3f8fcf71488bb5e602ae4385eba281d711b46cc13a40bb3  README.licensing
+ sha256  527f738966ca396cd5a68c1509390de2a780c6b614d9ee57f7544a6161938ed1  Documentation/licenses/COPYING.BSD-2-Clause
+diff --git a/package/util-linux/util-linux.mk b/package/util-linux/util-linux.mk
+index 9ddf48a343..791d04c4cb 100644
+--- a/package/util-linux/util-linux.mk
++++ b/package/util-linux/util-linux.mk
+@@ -7,8 +7,8 @@
+ # When making changes to this file, please check if
+ # util-linux-libs/util-linux-libs.mk needs to be updated accordingly as well.
+ 
+-UTIL_LINUX_VERSION_MAJOR = 2.41
+-UTIL_LINUX_VERSION = $(UTIL_LINUX_VERSION_MAJOR).5
++UTIL_LINUX_VERSION_MAJOR = 2.42
++UTIL_LINUX_VERSION = $(UTIL_LINUX_VERSION_MAJOR).4
+ UTIL_LINUX_SOURCE = util-linux-$(UTIL_LINUX_VERSION).tar.xz
+ UTIL_LINUX_SITE = $(BR2_KERNEL_MIRROR)/linux/utils/util-linux/v$(UTIL_LINUX_VERSION_MAJOR)
+ 
+diff --git a/package/wayland/wayland.hash b/package/wayland/wayland.hash
+index 8da9dbe745..addafb7915 100644
+--- a/package/wayland/wayland.hash
++++ b/package/wayland/wayland.hash
+@@ -1,6 +1,6 @@
+ # From https://lore.freedesktop.org/wayland-devel/plU5smxin5VXbiedTGtL7CNHe0t2mHtgQlQ3-xwREmSSNYaClAcZpEBV8L7JvMT8JHwdD_a_uSFkDUaP45CAWyL545iZh5gInAdToX6hgt4=@emersion.fr/T/#u
+-sha256  82892487a01ad67b334eca83b54317a7c86a03a89cfadacfef5211f11a5d0536  wayland-1.24.0.tar.xz
+-sha512  60216602cffd1473ae15381f9e9a6f3829e742cac83843ca65360ba78bcff8d9442f15eb6a6d5d29c8f74dd920762ca1605f51658d22a1d3c18e338505b9f974  wayland-1.24.0.tar.xz
++sha256  64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3  wayland-1.26.0.tar.xz
++sha512  50861b0c40cedec5f31b49ff1e99fc135a299fa4a8e2ff50ff4bac3f42e2f3f7be38271929fd2f6e58d83d5df516f643946ceba7937cc199581487c082c7ec31  wayland-1.26.0.tar.xz
+ 
+ # Locally calculated
+ sha256  6eefcb023622a463168a5c20add95fd24a38c7482622a9254a23b99b7c153061  COPYING
+diff --git a/package/wayland/wayland.mk b/package/wayland/wayland.mk
+index 6add648d5d..632af9de94 100644
+--- a/package/wayland/wayland.mk
++++ b/package/wayland/wayland.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-WAYLAND_VERSION = 1.24.0
++WAYLAND_VERSION = 1.26.0
+ WAYLAND_SITE = https://gitlab.freedesktop.org/wayland/wayland/-/releases/$(WAYLAND_VERSION)/downloads
+ WAYLAND_SOURCE = wayland-$(WAYLAND_VERSION).tar.xz
+ WAYLAND_LICENSE = MIT

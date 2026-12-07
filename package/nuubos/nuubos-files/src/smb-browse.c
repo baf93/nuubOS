@@ -48,7 +48,7 @@
 #include <smb2/smb2.h>
 #include <smb2/smb2-errors.h>
 #include <smb2/libsmb2.h>
-#include <smb2/libsmb2-dcerpc-srvsvc.h>
+#include <smb2/libsmb2-share-enum.h>
 #include <smb2/libsmb2-raw.h>
 
 #define MAX_SERVERS 128
@@ -504,19 +504,17 @@ static int enum_status;
 
 static void enum_cb(struct smb2_context *smb2, int status, void *data, void *priv)
 {
-	struct srvsvc_NetrShareEnum_rep *rep = data;
+	struct smb2_share_enum_reply *rep = data;
 
 	(void)priv;
 	enum_status = status;
-	if (status == 0) {
-		struct srvsvc_SHARE_INFO_1_CONTAINER *c = &rep->ses.ShareInfo.Level1;
+	if (status == 0 && rep && rep->level == SMB2_SHARE_INFO_1) {
+		for (uint32_t i = 0; i < rep->entries_read; i++) {
+			const struct smb2_share_info_1 *s = &rep->share_info.info_1[i];
+			const char *name = s->netname ? s->netname : "";
+			const char *remark = s->remark ? s->remark : "";
 
-		for (uint32_t i = 0; i < c->EntriesRead; i++) {
-			const struct srvsvc_SHARE_INFO_1 *s = &c->Buffer->share_info_1[i];
-			const char *name = s->netname.utf8 ? s->netname.utf8 : "";
-			const char *remark = s->remark.utf8 ? s->remark.utf8 : "";
-
-			if ((s->type & 3) != SHARE_TYPE_DISKTREE || (s->type & SHARE_TYPE_HIDDEN) ||
+			if ((s->type & 3) != SMB2_SHARE_TYPE_DISKTREE || (s->type & SMB2_SHARE_TYPE_HIDDEN) ||
 			    !name[0] || name[strlen(name) - 1] == '$' || strpbrk(name, "\t\n/,\""))
 				continue;
 			printf("share=%s\t", name);
@@ -524,8 +522,10 @@ static void enum_cb(struct smb2_context *smb2, int status, void *data, void *pri
 				putchar(*r == '\t' || *r == '\n' ? ' ' : *r);
 			putchar('\n');
 		}
-		smb2_free_data(smb2, rep);
 	}
+	/* libsmb2 7: a reply also comes with a server (WERROR) status. */
+	if (rep)
+		smb2_free_data(smb2, rep);
 	enum_done = true;
 }
 
@@ -562,7 +562,7 @@ static int list_shares(const char *host, const char *user, const char *password)
 		return rc;
 	}
 	enum_done = false;
-	if (smb2_share_enum_async(smb2, SHARE_INFO_1, enum_cb, NULL) == 0) {
+	if (smb2_share_enum_async(smb2, SMB2_SHARE_INFO_1, enum_cb, NULL) == 0) {
 		while (!enum_done) {
 			struct pollfd pfd = { .fd = smb2_get_fd(smb2), .events = (short)smb2_which_events(smb2) };
 			int left = (int)(end - now_ms());

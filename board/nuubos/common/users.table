@@ -1,0 +1,5 @@
+# Buildroot users table (makeusers). "-" as user name creates only the group.
+# eudev 3.3 rules: rtc/ptp devices are group "clock", DRM render nodes and
+# kfd group "render" (missing groups are only logged and ignored).
+- - clock -1 - - - - -
+- - render -1 - - - - -
