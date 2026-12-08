@@ -4333,15 +4333,15 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 	remember_key("video_threaded");
 	if (!strcmp(session.system, "nds"))
 		fprintf(fp, "video_threaded = \"true\"\n");
-	/* Light systems run the core late in the refresh, closer to the
+	/* Every system runs the core late in the refresh, closer to the
 	 * vblank, so it reads the input later: RetroArch's automatic frame
-	 * delay (0 = target 3/4 of a frame) and it lowers the delay by itself
-	 * when the core's time no longer fits. Heavy systems need the whole
-	 * frame (see heavy_system). */
+	 * delay (0 = target 3/4 of a frame) lowers the delay by itself when
+	 * the core's time no longer fits. Heavy systems too since Beacon
+	 * (2026-12-08, CubeXX): probe 45.3 -> 33.8 ms, frame pacing of real
+	 * games unchanged (docs/dev/input.md "Input latency, heavy systems"). */
 	remember_key("video_frame_delay");
 	remember_key("video_frame_delay_auto");
-	fprintf(fp, "video_frame_delay = \"0\"\nvideo_frame_delay_auto = \"%s\"\n",
-		heavy_system(session.system) ? "false" : "true");
+	fprintf(fp, "video_frame_delay = \"0\"\nvideo_frame_delay_auto = \"true\"\n");
 	/* The performance overlay line is drawn into the frame with the OSD
 	 * font (RetroArch notifications use widgets, not this font). */
 	remember_key("video_font_enable");

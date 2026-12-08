@@ -2,11 +2,15 @@
 /*
  * Latency probe libretro core (development only, never in the image).
  * The whole picture is white while any button of player 1 is held, black
- * otherwise; 60 fps, 320x240 XRGB8888, no audio. It accepts any content.
+ * otherwise; 60 fps, 320x240 XRGB8888. It accepts any content. Audio only
+ * with NUUBOS_PROBE_AUDIO=1 in RetroArch's environment (run.sh LAT_AUDIO=1):
+ * silence, and a quiet 1 kHz square wave while a button is held
+ * (latency-probe audio).
  * latency-probe (same folder) presses a button and times the first
  * scanned-out frame that is white. docs/dev/input.md "Input latency".
  */
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "libretro.h"
 
@@ -18,6 +22,12 @@ static retro_video_refresh_t video_cb;
 static retro_input_poll_t poll_cb;
 static retro_input_state_t input_cb;
 static retro_environment_t env_cb;
+static retro_audio_sample_batch_t audio_cb;
+static int audio_on;
+static unsigned phase;
+#define RATE 48000
+#define FRAMES (RATE / 60)
+static int16_t pcm[FRAMES * 2];
 
 void retro_set_environment(retro_environment_t cb)
 {
@@ -28,10 +38,15 @@ void retro_set_environment(retro_environment_t cb)
 }
 void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
 void retro_set_audio_sample(retro_audio_sample_t cb) { (void)cb; }
-void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { (void)cb; }
+void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_cb = cb; }
 void retro_set_input_poll(retro_input_poll_t cb) { poll_cb = cb; }
 void retro_set_input_state(retro_input_state_t cb) { input_cb = cb; }
-void retro_init(void) {}
+void retro_init(void)
+{
+	const char *v = getenv("NUUBOS_PROBE_AUDIO");
+
+	audio_on = v && v[0] == '1';
+}
 void retro_deinit(void) {}
 unsigned retro_api_version(void) { return RETRO_API_VERSION; }
 
@@ -53,7 +68,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
 	info->geometry.max_height = H;
 	info->geometry.aspect_ratio = 4.0f / 3.0f;
 	info->timing.fps = 60.0;
-	info->timing.sample_rate = 48000.0;
+	info->timing.sample_rate = RATE;
 }
 
 void retro_set_controller_port_device(unsigned port, unsigned device) { (void)port; (void)device; }
@@ -70,6 +85,12 @@ void retro_run(void)
 	for (unsigned i = 0; i < W * H; i++)
 		fb[i] = c;
 	video_cb(fb, W, H, W * 4);
+	if (audio_on && audio_cb) {
+		/* 1 kHz: 24 samples high, 24 low; about -36 dBFS. */
+		for (unsigned i = 0; i < FRAMES; i++, phase++)
+			pcm[2 * i] = pcm[2 * i + 1] = c ? ((phase / 24) % 2 ? 500 : -500) : 0;
+		audio_cb(pcm, FRAMES);
+	}
 }
 
 size_t retro_serialize_size(void) { return 0; }

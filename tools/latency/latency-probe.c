@@ -21,6 +21,14 @@
  * scanned out from it holds a new framebuffer. Prints the number of
  * vblanks, new frames, repeated frames (the same buffer shown again) and
  * the longest run of repeats.
+ *        latency-probe audio [TRIALS]
+ * Button press -> first sound of the probe core (NUUBOS_PROBE_AUDIO=1) in
+ * the PipeWire graph: records the default sink's monitor through ALSA
+ * "default" (run with PIPEWIRE_PROPS='{ stream.capture.sink = true }') in
+ * 64-frame reads; the onset time is the read's return minus the frames
+ * after the onset. Includes the capture side's own buffering (one graph
+ * cycle), so compare settings with it rather than read it as absolute;
+ * the DAC/amplifier adds its period on top.
  * docs/dev/input.md "Input latency".
  */
 #include <dirent.h>
@@ -38,6 +46,7 @@
 #include <drm_fourcc.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#include <alsa/asoundlib.h>
 
 #define MAX_MAPS 32
 
@@ -174,8 +183,86 @@ static int cmp(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
+/* Press -> sound onset in the sink monitor. */
+static int audio_mode(int trials, const char *pad_name)
+{
+	snd_pcm_t *pcm;
+	int16_t buf[64 * 2];
+	double *lat = calloc(trials, sizeof(double)), sum = 0;
+	int pad = open_pad(pad_name), n = 0, err;
+
+	if (pad < 0) {
+		fprintf(stderr, "no input device %s\n", pad_name);
+		return 1;
+	}
+	if ((err = snd_pcm_open(&pcm, "default", SND_PCM_STREAM_CAPTURE, 0)) < 0 ||
+	    (err = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2,
+	                              48000, 0, 20000)) < 0) {
+		fprintf(stderr, "capture: %s\n", snd_strerror(err));
+		return 1;
+	}
+	srand(time(NULL));
+	for (int t = 0; t < trials; t++) {
+		double t0, tdet = 0, end;
+		int loud = 0;
+
+		/* Drain and wait for 100 ms of silence. */
+		for (int quiet = 0, i = 0; quiet < 75 && i < 5000; i++) {
+			snd_pcm_sframes_t got = snd_pcm_readi(pcm, buf, 64);
+			int l = 0;
+
+			if (got < 0) {
+				snd_pcm_recover(pcm, got, 1);
+				continue;
+			}
+			for (int k = 0; k < got * 2; k++)
+				if (buf[k] > 100 || buf[k] < -100)
+					l = 1;
+			quiet = l ? 0 : quiet + 1;
+		}
+		usleep(rand() % 16667);
+		t0 = now_ms();
+		key(pad, 1);
+		end = t0 + 500;
+		while (!loud && now_ms() < end) {
+			snd_pcm_sframes_t got = snd_pcm_readi(pcm, buf, 64);
+			double tr = now_ms();
+
+			if (got < 0) {
+				snd_pcm_recover(pcm, got, 1);
+				continue;
+			}
+			for (int k = 0; k < got; k++)
+				if (buf[2 * k] > 100 || buf[2 * k] < -100) {
+					tdet = tr - (got - k) / 48.0;
+					loud = 1;
+					break;
+				}
+		}
+		key(pad, 0);
+		if (!loud || tdet < t0) {
+			printf("trial %d: no sound within 500 ms\n", t);
+			continue;
+		}
+		lat[n++] = tdet - t0;
+		sum += tdet - t0;
+		printf("trial %d: sound %.2f ms\n", t, tdet - t0);
+		usleep(80000 + rand() % 20000);
+	}
+	snd_pcm_close(pcm);
+	if (!n)
+		return 1;
+	qsort(lat, n, sizeof(double), cmp);
+	printf("AUDIO n=%d mean=%.1f median=%.1f min=%.1f max=%.1f\n", n, sum / n, lat[n / 2], lat[0],
+	       lat[n - 1]);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc > 1 && !strcmp(argv[1], "audio"))
+		return audio_mode(argc > 2 ? atoi(argv[2]) : 40, argc > 3 ? argv[3] : "gpio-keys-gamepad");
+
 	int trials = argc > 1 ? atoi(argv[1]) : 40;
 
 	if (trials <= 0)

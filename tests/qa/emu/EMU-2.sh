@@ -39,6 +39,19 @@ while IFS='|' read -r sys list <&3; do
         done
         real="$(kv core <<<"$st")"
         check "$core on $sys (fps $fps, running core ${real:-?})" test "$run" -ge 4 -a "${real%_libretro*}" = "$core"
+        # Input latency (docs/dev/input.md): automatic frame delay on every
+        # system; Mesa's commit-first swap only on light ones (heavy ones
+        # repeat frames with it, 2026-12-08).
+        if [ "$run" -ge 4 ]; then
+            fda="$(remote "sed -n 's/^video_frame_delay_auto = //p' /run/nuubos/emulation/session.cfg" | tail -n1)"
+            check "$sys: automatic frame delay on" test "$fda" = '"true"'
+            swap="$(remote 'p=$(pidof retroarch | cut -d" " -f1); tr "\0" "\n" < /proc/$p/environ' | sed -n 's/^NUUBOS_SWAP_WAIT_AFTER=//p')"
+            case "$sys" in
+                dreamcast|naomi|atomiswave|n64|psp|nds|saturn) want="" ;;
+                *) want=1 ;;
+            esac
+            check "$sys: commit-first swap ${want:-off} (got ${swap:-off})" test "$swap" = "$want"
+        fi
         remote 'nuubos-emuctl quit' >/dev/null
         for _ in $(seq 1 20); do qa_idle && break; sleep 1; done
         remote "nuubos-emuctl game-reset $g" >/dev/null
