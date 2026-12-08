@@ -92,8 +92,6 @@ on the wiki.
 
 Ideas collected for after 1.1, not yet planned for a version:
 
-- A second family of handhelds: the Miyoo Flip v2 and the devices with the same chipset
-  (in 1.1 or the version after).
 - PlayStation 2: evaluated in 2026, the H700 is too weak for it; it makes sense on
   more powerful handhelds.
 - 120 Hz on the RG34XX line, for even lower input latency.
