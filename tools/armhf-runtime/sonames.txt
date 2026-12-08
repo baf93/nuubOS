@@ -1,0 +1,33 @@
+# Extra sonames armhf ports ask for (tools/portmaster-survey/needed.py over
+# the whole catalogue, 2026-12-07; user: every one we can). build.sh lock
+# finds their noble armhf packages (apt-file), and writes them and the
+# closure of their DT_NEEDED that files.txt lacks into the generated part of
+# files.txt. GameMaker ports (gmloader) need the first three (~190 ports).
+# Not listed: Android libraries the ports bundle (liblog.so), and builds
+# noble does not have (libcrypto/libssl 1.1, libnsl.so.1, libtiff.so.5,
+# libwebp.so.6, libraw.so.19, OpenEXR 2.3).
+libopenal.so.1
+libbz2.so.1.0
+libfreetype.so.6
+librt.so.1
+libresolv.so.2
+libSDL2_image-2.0.so.0
+libSDL2_ttf-2.0.so.0
+libSDL2_mixer-2.0.so.0
+libSDL2_gfx-1.0.so.0
+libSDL2_net-2.0.so.0
+libvorbisfile.so.3
+libpng16.so.16
+libgomp.so.1
+libgmodule-2.0.so.0
+libharfbuzz.so.0
+libfontconfig.so.1
+libuuid.so.1
+libSDL-1.2.so.0
+libSDL_mixer-1.2.so.0
+libSDL_image-1.2.so.0
+libopusfile.so.0
+libjpeg.so.8
+libopenjp2.so.7
+libjxrglue.so.0
+libwebpmux.so.3

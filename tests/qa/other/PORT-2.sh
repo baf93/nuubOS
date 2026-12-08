@@ -1,4 +1,4 @@
-# title: 32-bit ports: a 32-bit-only port is refused without the runtime (ERR armhf), the runtime downloads (SourceForge, SHA-256), the port then runs with SDL2/EGL/GLES from it, the runtime is unmounted after and removed
+# title: 32-bit ports: a 32-bit-only port is refused without the runtime (ERR armhf), the runtime downloads (SourceForge, SHA-256), the port then runs with SDL2 (+ mixer/image/ttf), EGL/GLES, OpenAL, FreeType from it, the runtime is unmounted after and removed, an older runtime version goes at install
 # level: rc
 # layer: D
 # timeout: 1800
@@ -45,8 +45,14 @@ sleep 120
 PORT
 out="$(remote "nuubos-portsctl launch 'QA Port 32.sh'")"
 check "without the runtime: refused with ERR armhf ($out)" grep -q '^ERR armhf' <<<"$out"
+# An older runtime version left on the card goes when the new one is in.
+old="$root/.nuubos/nuubos-armhf-runtime-0.squashfs"
+remote "mkdir -p '$root/.nuubos' && echo qa > '$old'"
+qa_restore "rm -f '$old'"
+qa_touched "fake old runtime $old, removed by the install (older real versions are removed too, as on any console)"
 check "runtime download starts" bash -c "remote 'nuubos-portsctl armhf install' | grep -q '^OK'"
 check "runtime downloaded and verified (real download)" w armhf installed 1500
+check "older runtime version removed by the install" bash -c "remote \"[ ! -e '$old' ]\""
 st="$(remote 'nuubos-portsctl status')"
 check "no download error ($(kv armhf_error <<<"$st"))" test -z "$(kv armhf_error <<<"$st")"
 check "the downloaded file has the size the image announces" bash -c \
@@ -58,7 +64,7 @@ for _ in $(seq 1 20); do remote "grep -q '^result=' '$root/qa-armhf/result' 2>/d
 res="$(remote "cat '$root/qa-armhf/result' 2>/dev/null")"
 qa_log "$(tr '\n' ' ' <<<"$res")"
 check "the 32-bit program ran" grep -q '^armhf=32-bit' <<<"$res"
-check "SDL2, EGL, GLESv2, libstdc++ load from the runtime" grep -q '^result=pass' <<<"$res"
+check "SDL2 + add-ons, EGL, GLESv2, libstdc++, OpenAL, FreeType, bzip2 load from the runtime" grep -q '^result=pass' <<<"$res"
 check "runtime mounted in the session" grep -q '^runtime=mounted' <<<"$res"
 remote 'nuubos-portsctl quit' >/dev/null; check "quit, back to idle" w state idle 15
 check "runtime unmounted after the session" bash -c "! remote 'grep -q ports-armhf /proc/mounts'"

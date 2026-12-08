@@ -66,7 +66,7 @@
  * name and SHA-256 come from nuubos-ports.mk. Kept as one squashfs file in
  * <root>/.nuubos, mounted read-only by nuubos-portsd for port sessions. */
 #ifndef ARMHF_RUNTIME_FILE
-#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-1.squashfs"
+#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-2.squashfs"
 #endif
 #ifndef ARMHF_RUNTIME_SHA256
 #define ARMHF_RUNTIME_SHA256 ""
@@ -655,6 +655,28 @@ static int remove_app(const char *root)
 /* 32-bit runtime                                                      */
 /* ------------------------------------------------------------------ */
 
+/* Deletes every runtime file and partial download in <root>/.nuubos but
+ * keep (NULL: all): only one version is current, and a console updated to a
+ * new RUNTIME_VERSION would otherwise keep the old file on the card. */
+static void remove_runtimes(const char *root, const char *keep)
+{
+	char path[PATH_MAX];
+	DIR *d;
+	struct dirent *e;
+
+	snprintf(path, sizeof(path), "%s/.nuubos", root);
+	d = opendir(path);
+	if (!d)
+		return;
+	while ((e = readdir(d))) {
+		if (!strncmp(e->d_name, "nuubos-armhf-runtime-", 21) && (!keep || strcmp(e->d_name, keep))) {
+			snprintf(path, sizeof(path), "%s/.nuubos/%s", root, e->d_name);
+			unlink(path);
+		}
+	}
+	closedir(d);
+}
+
 static int runtime_install(const char *root)
 {
 	char dir[PATH_MAX], part[PATH_MAX], dest[PATH_MAX];
@@ -688,6 +710,7 @@ static int runtime_install(const char *root)
 			return fail("write");
 		}
 	}
+	remove_runtimes(root, ARMHF_RUNTIME_FILE);
 	event("@progress %s", "100");
 	event("@done %s", ARMHF_RUNTIME_FILE);
 	return 0;
@@ -695,22 +718,7 @@ static int runtime_install(const char *root)
 
 static int runtime_remove(const char *root)
 {
-	char path[PATH_MAX];
-	DIR *d;
-	struct dirent *e;
-
-	/* Every runtime version and partial download: only one is current. */
-	snprintf(path, sizeof(path), "%s/.nuubos", root);
-	d = opendir(path);
-	if (d) {
-		while ((e = readdir(d))) {
-			if (!strncmp(e->d_name, "nuubos-armhf-runtime-", 21)) {
-				snprintf(path, sizeof(path), "%s/.nuubos/%s", root, e->d_name);
-				unlink(path);
-			}
-		}
-		closedir(d);
-	}
+	remove_runtimes(root, NULL);
 	event("@done %s", "");
 	return 0;
 }

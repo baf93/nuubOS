@@ -27,14 +27,20 @@ or of an OTA payload.
   GPL/LGPL corresponding source).
 - **gzip, not xz**: the nuubOS kernel reads zlib squashfs only
   (`CONFIG_SQUASHFS_ZLIB`, like PortMaster's own runtimes); an xz image fails
-  to mount with EINVAL. Version 1: 74 051 584 bytes, sha256 `3c84da4c…cdff`.
+  to mount with EINVAL. Version 1: 74 051 584 bytes, sha256 `3c84da4c…cdff`. Version 2 (Beacon
+  nightly 1, the libraries of `sonames.txt` from the PortMaster survey:
+  OpenAL, bzip2, FreeType, SDL2 add-ons, SDL 1.2...): 80 211 968 bytes,
+  sha256 `8567a734…e624`.
 - `publish.sh` (`NUUBOS_SF_USER=baf93`): sources to SF `sources/` (shared with
   the images, only new folders, never changed), then the runtime to
   `runtime/`. It stops when a file of the same name is already there with other
   content: consoles pin the SHA-256, so a new runtime is a new
   `RUNTIME_VERSION` (new file name), never a replaced file.
 - A new runtime: bump `RUNTIME_VERSION`, `lock`, `build`, `publish.sh`, then
-  `NUUBOS_PORTS_ARMHF_FILE`/`_SHA256`/`_SIZE` in `nuubos-ports.mk`.
+  `NUUBOS_PORTS_ARMHF_FILE`/`_SHA256`/`_SIZE` in `nuubos-ports.mk`. A console
+  that had the old one shows the runtime as missing until the user downloads
+  it again (a 32-bit port asks for it); the install deletes every other
+  `nuubos-armhf-runtime-*` file in `.nuubos` (PORT-2).
 
 ## On the console (nuubos-ports)
 - The image knows only the file name, SHA-256 and size (`nuubos-ports.mk`,
