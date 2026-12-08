@@ -85,6 +85,9 @@ automated actions on release day).
 
 - Check from a device on the channel: Settings → System → Software Update → Check.
 - Update the wiki pages that changed (Known Issues, Release Notes).
+- A nightly: add its notes at the top of the wiki's Nightly Builds page, which
+  lists only the nightlies of the version in progress. A stable: sum the
+  nightlies up in Release Notes, then empty that list for the next version.
 
 ## Legal-info of older releases
 
