@@ -21,9 +21,11 @@ if [ "$(remote 'nuubos-portsctl status' | kv portmaster)" != installed ]; then
     check "PortMaster installed (real download)" w portmaster installed 300
 fi
 # A runtime the user already has is put aside and comes back after.
+# Outside .nuubos: the install deletes every other nuubos-armhf-runtime-* there.
+keep="$root/.qa-keep-armhf-runtime"
 if remote "[ -e '$rt' ]"; then
-    remote "mv '$rt' '$rt.qa-keep'"
-    qa_restore "rm -f '$rt'; [ -e '$rt.qa-keep' ] && mv '$rt.qa-keep' '$rt'; true"
+    remote "mv '$rt' '$keep'"
+    qa_restore "rm -f '$rt'; [ -e '$keep' ] && mv '$keep' '$rt'; true"
     qa_touched "the user's 32-bit runtime set aside during the test, put back after"
 else
     qa_restore "rm -f '$rt' '$rt.part'; true"
