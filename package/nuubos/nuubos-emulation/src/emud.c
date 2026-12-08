@@ -253,6 +253,8 @@ enum pending_kind {
  *   boot_screens  start with the console's own boot sequence (BIOS logo)
  *   slots         save state slots per game
  *   slot_rotation each save goes to the next slot, wrapping to 0
+ *   save_sort     how save files are grouped: system or core
+ *   state_sort    how save states are grouped: system or core
  *   bezels, crt   picture presentation (RetroArch patch 0010, crt.glsl)
  *   position      top, center or bottom: where a picture lower than the
  *                 screen sits (GitHub #13, user decision 2026-10-28:
@@ -320,6 +322,8 @@ struct emu_settings {
 	bool boot_screens;
 	int slots;
 	bool slot_rotation;
+	char save_sort[16];
+	char state_sort[16];
 	bool bezels;
 	bool crt;
 	char position[8];
@@ -1954,8 +1958,8 @@ static void downloaded_cores(const char *system, char *out, size_t size)
 static char resolved_machine[64];
 static char resolved_media[256];
 
-static bool resolve_core(const char *system, char *core, size_t core_size,
-			 char *path, size_t path_size)
+static bool resolve_core_ex(const char *system, char *core, size_t core_size,
+			    char *path, size_t path_size, bool update_machine)
 {
 	static const char *const roots[] = { BUNDLED_CORES, DOWNLOADED_CORES };
 	char line[512];
@@ -1980,8 +1984,10 @@ static bool resolve_core(const char *system, char *core, size_t core_size,
 		*sep = '\0';
 		if (strcmp(line, system) != 0)
 			continue;
-		resolved_machine[0] = '\0';
-		resolved_media[0] = '\0';
+		if (update_machine) {
+			resolved_machine[0] = '\0';
+			resolved_media[0] = '\0';
+		}
 		extra = strchr(sep + 1, '|');
 		if (extra) {
 			char *media;
@@ -1990,8 +1996,10 @@ static bool resolve_core(const char *system, char *core, size_t core_size,
 			media = strchr(extra, '|');
 			if (media)
 				*media++ = '\0';
-			copy_text(resolved_machine, sizeof(resolved_machine), extra);
-			copy_text(resolved_media, sizeof(resolved_media), media ? media : "");
+			if (update_machine) {
+				copy_text(resolved_machine, sizeof(resolved_machine), extra);
+				copy_text(resolved_media, sizeof(resolved_media), media ? media : "");
+			}
 		}
 		for (size_t r = 0; r < 2 && !found; r++) {
 			copy_text(list, sizeof(list), sep + 1);
@@ -2018,12 +2026,20 @@ static bool resolve_core(const char *system, char *core, size_t core_size,
 		if (extra[0]) {
 			copy_text(core, core_size, extra);
 			snprintf(path, path_size, DOWNLOADED_CORES "/%s_libretro.so", extra);
-			resolved_machine[0] = '\0';
-			resolved_media[0] = '\0';
+			if (update_machine) {
+				resolved_machine[0] = '\0';
+				resolved_media[0] = '\0';
+			}
 			found = true;
 		}
 	}
 	return found;
+}
+
+static bool resolve_core(const char *system, char *core, size_t core_size,
+			 char *path, size_t path_size)
+{
+	return resolve_core_ex(system, core, core_size, path, path_size, true);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2365,6 +2381,53 @@ static void core_file(const char *core, char *out, size_t size)
 		snprintf(out, size, DOWNLOADED_CORES "/%s_libretro.so", core);
 }
 
+/* Per-core folder name (corename from .info, sanitized for paths/exFAT). */
+static void core_dir_name(const char *core, char *out, size_t size)
+{
+	core_info_value(core, "corename", out, size);
+	if (!out[0])
+		copy_text(out, size, core);
+	for (char *p = out; *p; p++) {
+		if (strchr("/\\:*?\"<>|", *p))
+			*p = '_';
+	}
+	if (!out[0] || !strcmp(out, ".") || !strcmp(out, ".."))
+		copy_text(out, size, core);
+}
+
+/* Subdirectory under saves/ or states/ for the selected sort mode. */
+static void sort_subdir(const char *mode, const char *system, const char *core,
+			char *out, size_t size)
+{
+	if (!strcmp(mode, "core") && core && core[0])
+		core_dir_name(core, out, size);
+	else
+		copy_text(out, size, system);
+}
+
+/* Resolves the effective core after system and per-game overrides. */
+static bool resolve_effective_core(const char *user, const char *game, const char *system,
+				   char *core, size_t core_size)
+{
+	char path[PATH_MAX];
+	struct game_overrides o, sys;
+
+	core[0] = '\0';
+	if (!resolve_core_ex(system, core, core_size, path, sizeof(path), false))
+		return false;
+	load_overrides(user, game, &o);
+	load_system_overrides(user, system, &sys);
+	inherit_system(&o, &sys);
+	if (o.core[0] && strcmp(o.core, core)) {
+		char cores[512];
+
+		available_cores(system, cores, sizeof(cores));
+		if (list_has(cores, o.core))
+			copy_text(core, core_size, o.core);
+	}
+	return true;
+}
+
 /* ------------------------------------------------------------------ */
 /* User emulation settings (Settings -> Gaming)                        */
 /* ------------------------------------------------------------------ */
@@ -2397,6 +2460,8 @@ static void default_settings(struct emu_settings *e)
 	memset(e, 0, sizeof(*e));
 	e->slots = DEFAULT_SLOTS;
 	e->slot_rotation = true;
+	copy_text(e->save_sort, sizeof(e->save_sort), "system");
+	copy_text(e->state_sort, sizeof(e->state_sort), "system");
 	e->bezels = true; /* user decision 2026-10-15 */
 	e->crt = true;
 	copy_text(e->position, sizeof(e->position), "center");
@@ -2436,6 +2501,15 @@ static bool settings_set(struct emu_settings *e, const char *key, const char *v)
 		if (*end || n < 1 || n > MAX_SLOTS)
 			return false;
 		e->slots = (int)n;
+		return true;
+	}
+	if (!strcmp(key, "save_sort") || !strcmp(key, "state_sort")) {
+		if (strcmp(v, "system") && strcmp(v, "core"))
+			return false;
+		if (!strcmp(key, "save_sort"))
+			copy_text(e->save_sort, sizeof(e->save_sort), v);
+		else
+			copy_text(e->state_sort, sizeof(e->state_sort), v);
 		return true;
 	}
 	if (!strcmp(key, "position")) {
@@ -2495,9 +2569,11 @@ static size_t format_settings(const struct emu_settings *e, char *out, size_t si
 {
 	size_t len;
 	int n = snprintf(out, size,
-			 "boot_screens=%d\nslots=%d\nslot_rotation=%d\nbezels=%d\ncrt=%d\n"
+			 "boot_screens=%d\nslots=%d\nslot_rotation=%d\n"
+			 "save_sort=%s\nstate_sort=%s\nbezels=%d\ncrt=%d\n"
 			 "position=%s\noverlay=%d\noverlay_items=%s\nretroarch_menu=%d\n",
-			 e->boot_screens, e->slots, e->slot_rotation, e->bezels, e->crt,
+			 e->boot_screens, e->slots, e->slot_rotation,
+			 e->save_sort, e->state_sort, e->bezels, e->crt,
 			 e->position, e->overlay, e->overlay_items, e->retroarch_menu);
 
 	len = n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
@@ -4283,8 +4359,8 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 		"savefile_directory = \"%s\"\n"
 		"savestate_directory = \"%s\"\n"
 		"screenshot_directory = \"%s\"\n"
-		"sort_savefiles_enable = \"false\"\n"
-		"sort_savestates_enable = \"false\"\n"
+		"sort_savefiles_enable = \"%s\"\n"
+		"sort_savestates_enable = \"%s\"\n"
 		"sort_savefiles_by_content_enable = \"false\"\n"
 		"sort_savestates_by_content_enable = \"false\"\n"
 		"savefiles_in_content_dir = \"false\"\n"
@@ -4315,7 +4391,10 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 		"menu_swap_ok_cancel_buttons = \"%s\"\n"
 		"config_save_on_exit = \"true\"\n"
 		"user_language = \"%d\"\n",
-		saves, states, screenshots, ra_dir, ra_dir, ra_dir, ra_dir,
+		saves, states, screenshots,
+		session.menu && !strcmp(session.settings.save_sort, "core") ? "true" : "false",
+		session.menu && !strcmp(session.settings.state_sort, "core") ? "true" : "false",
+		ra_dir, ra_dir, ra_dir, ra_dir,
 		ra_dir, ra_dir, ra_dir, ui_confirm_is_east() ? "false" : "true",
 		retroarch_language(session.user));
 	/* Port N is reserved for nuubOS game gamepad N (product id N), so
@@ -4739,21 +4818,32 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	 * and cache (EPIC-003 ownership model). */
 	snprintf(base, sizeof(base), USERS_DIR "/%s", session.user);
 	snprintf(ra_dir, sizeof(ra_dir), "%s/appdata/retroarch", base);
-	snprintf(saves, sizeof(saves), "%s/saves/%s", base, session.system);
-	snprintf(session.states_dir, sizeof(session.states_dir), "%s/states/%s",
-		 base, session.system);
 	{
+		char save_sub[128];
+		char state_sub[128];
 		char folder[NAME_MAX + 1];
 		const char *slash = strrchr(session.content, '/');
 
+		sort_subdir(session.settings.save_sort, session.system, session.core,
+			    save_sub, sizeof(save_sub));
+		sort_subdir(session.settings.state_sort, session.system, session.core,
+			    state_sub, sizeof(state_sub));
+		snprintf(saves, sizeof(saves), "%s/saves/%s", base, save_sub);
+		snprintf(session.states_dir, sizeof(session.states_dir), "%s/states/%s",
+			 base, state_sub);
 		if (psp_folder_game(session.system, session.content, folder, sizeof(folder))) {
 			size_t len = strlen(session.states_dir);
 
 			snprintf(session.states_dir + len, sizeof(session.states_dir) - len, "/%s", folder);
 			snprintf(session.game_dir, sizeof(session.game_dir), "%.*s",
 				 (int)(slash - session.content), session.content);
-			snprintf(session.game_mount, sizeof(session.game_mount), "%s/GAME/%s",
-				 saves, folder);
+			/* PPSSPP's STRIP_PSP mode applies only when the save dir is named psp; otherwise use PSP/GAME/. */
+			if (!strcasecmp(save_sub, "psp"))
+				snprintf(session.game_mount, sizeof(session.game_mount), "%s/GAME/%s",
+					 saves, folder);
+			else
+				snprintf(session.game_mount, sizeof(session.game_mount), "%s/PSP/GAME/%s",
+					 saves, folder);
 			if (mkdir_p(session.game_mount) != 0)
 				return "storage";
 		}
@@ -6166,10 +6256,13 @@ static void handle_states(struct client *c, const char *game)
 	if (game && game[0]) {
 		char user[64];
 		char command[64];
-		char answer[PATH_MAX + 128];
+		char answer[2 * PATH_MAX + 128];
 		char name[NAME_MAX + 1];
 		char folder[NAME_MAX + 1];
+		char core[64] = "";
+		char state_sub[128];
 		char *tab;
+		char *rom;
 		struct emu_settings e;
 		struct achievements a;
 
@@ -6188,16 +6281,22 @@ static void handle_states(struct client *c, const char *game)
 			return;
 		}
 		*tab = '\0';
+		rom = strchr(tab + 1, '\t');
+		if (rom)
+			*rom = '\0';
 		load_settings(user, &e);
 		slots = e.slots;
 		load_achievements(user, &a);
 		hardcore = a.enabled && a.hardcore;
 		content_base_name(tab + 1, name, sizeof(name));
+		if (!strcmp(e.state_sort, "core"))
+			(void)resolve_effective_core(user, game, answer + 3, core, sizeof(core));
+		sort_subdir(e.state_sort, answer + 3, core, state_sub, sizeof(state_sub));
 		if (psp_folder_game(answer + 3, tab + 1, folder, sizeof(folder)))
-			snprintf(base, sizeof(base), USERS_DIR "/%s/states/%s/%s/%s", user, answer + 3,
+			snprintf(base, sizeof(base), USERS_DIR "/%s/states/%s/%s/%s", user, state_sub,
 				 folder, name);
 		else
-			snprintf(base, sizeof(base), USERS_DIR "/%s/states/%s/%s", user, answer + 3, name);
+			snprintf(base, sizeof(base), USERS_DIR "/%s/states/%s/%s", user, state_sub, name);
 	} else if (session.state == SESSION_RUNNING) {
 		slots = session.settings.slots;
 		hardcore = session.hardcore;

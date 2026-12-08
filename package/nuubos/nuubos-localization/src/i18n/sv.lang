@@ -1503,3 +1503,9 @@
 1506=Laddar ned 32-bitarsstöd
 1507=Den här porten behöver 32-bitarsstöd: ladda ned det här
 1508=32-bitarsstödet kunde inte laddas ned
+1509=Mappar för sparfiler
+1510=Gruppera sparfiler efter system eller efter kärna. Befintliga sparfiler flyttas inte.
+1511=Mappar för sparade lägen
+1512=Gruppera sparade lägen efter system eller efter kärna. Befintliga lägen flyttas inte.
+1513=Efter system
+1514=Efter kärna

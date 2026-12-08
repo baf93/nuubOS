@@ -17,24 +17,26 @@ t = tempfile.mkdtemp()
 run, ud, share, state = t + '/run', t + '/userdata', t + '/share', t + '/state/users'
 emu_share, cores = t + '/emushare', t + '/cores'
 user = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/roms/dreamcast', ud + '/bios', share, emu_share + '/shaders', cores,
+for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/roms/dreamcast', ud + '/roms/psp/HomeBrew', ud + '/bios', share, emu_share + '/shaders', cores,
           state + '/' + user + '/secrets', t + '/inc/nuubos'):
     os.makedirs(d, exist_ok=True)
 open(share + '/systems.conf', 'w').write(open(lib + '/systems.conf').read())
 open(run + '/user/active', 'w').write(user + '\n')
+open(run + '/ui-ready', 'w').write('')
 open(ud + '/roms/snes/Mario.sfc', 'w').write('x' * 64)
 open(ud + '/roms/psx/Crash.chd', 'w').write('x' * 64)
 open(ud + '/roms/amiga/Disk.adf', 'w').write('x' * 64)
 open(ud + '/roms/amiga/Whd.lha', 'w').write('x' * 64)
 open(ud + '/roms/geolith/Neo.neo', 'w').write('x' * 64)
 open(ud + '/roms/dreamcast/Taxi.chd', 'w').write('x' * 64)
+open(ud + '/roms/psp/HomeBrew/EBOOT.PBP', 'w').write('x' * 64)
 # NES: a PAL-only dump (its headerless CRC32 in nes-pal.conf) and another.
 import zlib
 nes_header = b'NES\x1a\x02\x01\x01' + b'\0' * 9
 open(ud + '/roms/nes/Pal.nes', 'wb').write(nes_header + b'P' * 4096)
 open(ud + '/roms/nes/Ntsc.nes', 'wb').write(nes_header + b'N' * 4096)
-open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\n')
-for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith'):
+open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos\n')
+for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith', 'ppsspp_nuubos'):
     open(cores + '/%s_libretro.so' % c, 'w').write('')
 open(emu_share + '/retroarch.cfg', 'w').write(
     'aspect_ratio_index = "22"\nvideo_smooth = "false"\nvideo_shader_enable = "true"\n'
@@ -51,7 +53,8 @@ for c, db, name in (('snes9x', 'Nintendo - Super Nintendo Entertainment System',
                     ('mesen-s', 'Nintendo - Super Nintendo Entertainment System|Nintendo - Game Boy', 'Mesen-S'),
                     ('gpsp', 'Nintendo - Game Boy Advance', 'gpSP'),
                     ('needsgl', 'Nintendo - Super Nintendo Entertainment System', 'Needs GL'),
-                    ('listed', 'Nintendo - Super Nintendo Entertainment System', 'Listed')):
+                    ('listed', 'Nintendo - Super Nintendo Entertainment System', 'Listed'),
+                    ('ppsspp_nuubos', 'Sony - PlayStation Portable', 'PPSSPP-nuubOS')):
     open('%s/%s_libretro.info' % (info, c), 'w').write('corename = "%s"\ndatabase = "%s"\n' % (name, db))
 # Downloaded cores are real shared objects (emud reads their libraries,
 # core-check.h, GitHub #22): needsgl needs a library the system lacks,
@@ -252,6 +255,8 @@ try:
     check('core option updates recorded', open(radir + '/core-option-updates').read() == 'u1\nu2\n')
     check('core override used', wait(lambda: os.path.exists(t + '/launched-core')) and
           open(t + '/launched-core').read().strip().endswith('bsnes_libretro.so'))
+    check('session cfg written', wait(lambda: os.path.exists(t + '/last-session.cfg') and
+          'user_language =' in open(t + '/last-session.cfg').read()))
     sess = open(t + '/last-session.cfg').read()
     check('aspect in session', 'aspect_ratio_index = "0"' in sess and 'video_smooth = "false"' in sess and 'video_shader_enable = "false"' in sess)
     check('achievements in session', 'cheevos_token = "tok123"' in sess and 'cheevos_hardcore_mode_enable = "true"' in sess)
@@ -509,6 +514,7 @@ try:
     # User emulation settings.
     st0 = cmd('emud.sock', 'SETTINGS')
     check('settings defaults', 'slots=10\n' in st0 and 'slot_rotation=1\n' in st0 and 'crt=1\n' in st0
+          and 'save_sort=system\n' in st0 and 'state_sort=system\n' in st0
           and 'hotkey_save_state=r1\n' in st0 and 'hotkey_quit=settings\n' in st0
           and 'position=center\n' in st0)
     check('reject position', cmd('emud.sock', 'SET\tposition\tleft').startswith('ERR'))
@@ -733,6 +739,115 @@ try:
     check('join args', wait(lambda: os.path.exists(t + '/args')) and '--connect 192.168.1.9 --port 55436' in args()
           and '--entryslot' not in args() and 'mesen-s_libretro.so' in open(t + '/launched-core').read())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+
+    # Save and save-state folder sorting (by system or by core).
+    def run_raw(sock_cmd):
+        for f in ('/args', '/last-session.cfg'):
+            if os.path.exists(t + f): os.remove(t + f)
+        ok = cmd('emud.sock', sock_cmd).startswith('OK')
+        return ok and wait(lambda: os.path.exists(t + '/args') and os.path.exists(t + '/last-session.cfg')
+                           and 'user_language =' in open(t + '/last-session.cfg').read())
+
+    check('reject bad save_sort', cmd('emud.sock', 'SET\tsave_sort\tcontent').startswith('ERR'))
+    check('reject bad state_sort', cmd('emud.sock', 'SET\tstate_sort\tinvalid').startswith('ERR'))
+    check('set save_sort core', cmd('emud.sock', 'SET\tsave_sort\tcore').startswith('OK'))
+    check('set state_sort core', cmd('emud.sock', 'SET\tstate_sort\tcore').startswith('OK'))
+    st1 = cmd('emud.sock', 'SETTINGS')
+    check('sort settings stored', 'save_sort=core\n' in st1 and 'state_sort=core\n' in st1)
+
+    # Launch and save state with snes9x (.info corename = Snes9x).
+    check('launch core sort snes9x', launch('new'))
+    sess = session()
+    check('snes9x dirs in session',
+          ('savefile_directory = "%s/users/%s/saves/Snes9x"' % (ud, user)) in sess
+          and ('savestate_directory = "%s/users/%s/states/Snes9x"' % (ud, user)) in sess
+          and 'sort_savefiles_enable = "false"' in sess
+          and 'sort_savestates_enable = "false"' in sess)
+    check('save state in Snes9x dir', cmd('emud.sock', 'SAVE_STATE').startswith('OK'))
+    idle_state()
+    check('Snes9x state file created', os.path.exists('%s/users/%s/states/Snes9x/Mario.state' % (ud, user)))
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    check('STATES shows Snes9x state', 'state=0\t' in cmd('emud.sock', 'STATES\t' + game))
+
+    # Switch core to mesen-s (.info corename = Mesen-S): Snes9x states are not loaded.
+    check('switch core to mesen-s', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tcore\tmesen-s' % game).startswith('OK'))
+    check('STATES empty for mesen-s', 'state=' not in cmd('emud.sock', 'STATES\t' + game))
+    check('launch resume mesen-s', launch())
+    sess = session()
+    check('mesen-s dirs without entryslot',
+          ('savefile_directory = "%s/users/%s/saves/Mesen-S"' % (ud, user)) in sess
+          and ('savestate_directory = "%s/users/%s/states/Mesen-S"' % (ud, user)) in sess
+          and '--entryslot' not in args())
+    check('save state in Mesen-S dir', cmd('emud.sock', 'SAVE_STATE').startswith('OK'))
+    idle_state()
+    check('Mesen-S state file created', os.path.exists('%s/users/%s/states/Mesen-S/Mario.state' % (ud, user)))
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+
+    # Switching back to snes9x restores its STATES listing and resume behavior.
+    check('clear core override', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tcore\t' % game).startswith('OK'))
+    check('STATES restores Snes9x state', 'state=0\t' in cmd('emud.sock', 'STATES\t' + game))
+    check('launch resume snes9x again', launch())
+    check('snes9x resumes with entryslot', '--entryslot ' in args())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+
+    # A core without a .info file (bsnes) falls back to the core id folder.
+    check('switch core to bsnes', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tcore\tbsnes' % game).startswith('OK'))
+    check('launch bsnes', launch('new'))
+    sess = session()
+    check('bsnes fallback dirs',
+          ('savefile_directory = "%s/users/%s/saves/bsnes"' % (ud, user)) in sess
+          and ('savestate_directory = "%s/users/%s/states/bsnes"' % (ud, user)) in sess)
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tcore\t' % game)
+
+    # Mixed sorting: save_sort=system with state_sort=core.
+    check('mixed save=system state=core', cmd('emud.sock', 'SET\tsave_sort\tsystem').startswith('OK'))
+    check('launch mixed', launch('new'))
+    sess = session()
+    check('mixed dirs',
+          ('savefile_directory = "%s/users/%s/saves/snes"' % (ud, user)) in sess
+          and ('savestate_directory = "%s/users/%s/states/Snes9x"' % (ud, user)) in sess)
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+
+    # Standalone RetroArch menu (MENU) mirrors save_sort/state_sort to sort_*_enable.
+    cmd('emud.sock', 'SET\tsave_sort\tcore')
+    check('launch menu with core sort', run_raw('MENU'))
+    sess = session()
+    check('menu core sort flags',
+          ('savefile_directory = "%s/users/%s/saves"' % (ud, user)) in sess
+          and ('savestate_directory = "%s/users/%s/states"' % (ud, user)) in sess
+          and 'sort_savefiles_enable = "true"' in sess
+          and 'sort_savestates_enable = "true"' in sess)
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'SET\tsave_sort\tsystem')
+    cmd('emud.sock', 'SET\tstate_sort\tsystem')
+    check('launch menu with system sort', run_raw('MENU'))
+    sess = session()
+    check('menu system sort flags',
+          'sort_savefiles_enable = "false"' in sess and 'sort_savestates_enable = "false"' in sess)
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+
+    # PPSSPP folder-format game (EBOOT.PBP) switches mount point between GAME/ and PSP/GAME/.
+    psp = [l for l in cmd('libraryd.sock', 'GAMES\tsystem:psp').splitlines() if l.startswith('game=')][0].split('=')[1].split('\t')[0]
+    check('launch psp system sort', run_raw('LAUNCH\t%s\tnew' % psp))
+    check('psp system game mount', os.path.isdir('%s/users/%s/saves/psp/GAME/HomeBrew' % (ud, user)))
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'SET\tsave_sort\tcore')
+    cmd('emud.sock', 'SET\tstate_sort\tcore')
+    check('launch psp core sort', run_raw('LAUNCH\t%s\tnew' % psp))
+    sess = session()
+    check('psp core game mount and states',
+          os.path.isdir('%s/users/%s/saves/PPSSPP-nuubOS/PSP/GAME/HomeBrew' % (ud, user))
+          and ('savestate_directory = "%s/users/%s/states/PPSSPP-nuubOS/HomeBrew"' % (ud, user)) in sess)
+    check('psp core save state', cmd('emud.sock', 'SAVE_STATE').startswith('OK'))
+    idle_state()
+    check('psp core state file', os.path.exists('%s/users/%s/states/PPSSPP-nuubOS/HomeBrew/EBOOT.state' % (ud, user)))
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    check('psp STATES core sort', 'state=0\t' in cmd('emud.sock', 'STATES\t' + psp))
+
+    # Restore defaults for subsequent tests.
+    cmd('emud.sock', 'SET\tsave_sort\tsystem')
+    cmd('emud.sock', 'SET\tstate_sort\tsystem')
 
     # LAN discovery: a fake RetroArch host answering the broadcast.
     import struct

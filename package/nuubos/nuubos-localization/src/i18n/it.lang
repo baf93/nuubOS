@@ -1503,3 +1503,9 @@
 1506=Download del supporto 32 bit
 1507=Questo port richiede il supporto 32 bit: scaricalo qui
 1508=Impossibile scaricare il supporto 32 bit
+1509=Cartelle dei salvataggi
+1510=Raggruppa i salvataggi per sistema o per core. I salvataggi esistenti non vengono spostati.
+1511=Cartelle degli stati
+1512=Raggruppa gli stati salvati per sistema o per core. Gli stati esistenti non vengono spostati.
+1513=Per sistema
+1514=Per core

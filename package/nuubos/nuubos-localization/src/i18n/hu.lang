@@ -1503,3 +1503,9 @@
 1506=32 bites támogatás letöltése folyamatban
 1507=Ehhez a porthoz 32 bites támogatás kell: itt töltheted le
 1508=A 32 bites támogatást nem sikerült letölteni
+1509=Mentési mappák
+1510=Mentések csoportosítása rendszer vagy mag szerint. A meglévő mentések nem kerülnek áthelyezésre.
+1511=Állásmentési mappák
+1512=Állapotmentések csoportosítása rendszer vagy mag szerint. A meglévő állapotok nem kerülnek áthelyezésre.
+1513=Rendszer szerint
+1514=Mag szerint

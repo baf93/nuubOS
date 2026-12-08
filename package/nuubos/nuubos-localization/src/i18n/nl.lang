@@ -1503,3 +1503,9 @@
 1506=32-bitsondersteuning downloaden
 1507=Deze port heeft 32-bitsondersteuning nodig: download die hier
 1508=32-bitsondersteuning kon niet worden gedownload
+1509=Mappen voor opslagbestanden
+1510=Groepeer opslagbestanden per systeem of per core. Bestaande bestanden worden niet verplaatst.
+1511=Mappen voor savestates
+1512=Groepeer states per systeem of per core. Bestaande states worden niet verplaatst.
+1513=Per systeem
+1514=Per core

@@ -1503,3 +1503,9 @@
 1506=Mengunduh dukungan 32-bit
 1507=Port ini memerlukan dukungan 32-bit: unduh di sini
 1508=Dukungan 32-bit tidak dapat diunduh
+1509=Folder File Simpanan
+1510=Kelompokkan simpanan menurut sistem atau core. Simpanan yang ada tidak dipindahkan.
+1511=Folder Save State
+1512=Kelompokkan save state menurut sistem atau core. State yang ada tidak dipindahkan.
+1513=Menurut Sistem
+1514=Menurut Core

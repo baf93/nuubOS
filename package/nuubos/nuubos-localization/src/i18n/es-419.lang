@@ -1503,3 +1503,9 @@
 1506=Descargando soporte de 32 bits
 1507=Este port necesita soporte de 32 bits: descárgalo aquí
 1508=No se pudo descargar el soporte de 32 bits
+1509=Carpetas de guardado
+1510=Agrupar las partidas guardadas por sistema o por núcleo. Las existentes no se mueven.
+1511=Carpetas de estados
+1512=Agrupar los estados guardados por sistema o por núcleo. Los existentes no se mueven.
+1513=Por sistema
+1514=Por núcleo
