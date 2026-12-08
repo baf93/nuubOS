@@ -42,6 +42,15 @@ d=/roms/ports/qa-port
   # late launcher exports of EGL_PLATFORM refused (readonly, no value).
   case ":$LD_PRELOAD:" in *libgl_nuubos_shim.so*) echo "preload=shim" ;; *) echo "preload=none" ;; esac
   ( export EGL_PLATFORM=surfaceless ) 2>/dev/null && echo "egl_platform=writable" || echo "egl_platform=pinned"
+  # PortMaster's device_info runs libc itself for CFW_GLIBC: with the shim
+  # preloaded it aborted ("aborting" became the glibc version).
+  echo "glibc=$(/lib/libc.so.6 2>&1 | head -n 1 | awk '{print $NF}')"
+  # PipeWire's pulse server for libpulse clients, in the sandbox's runtime dir.
+  [ -S /run/user/pulse/native ] && echo "pulse=ok" || echo "pulse=missing"
+  # The 64-bit compatibility libraries, found by name through the sandbox's
+  # loader cache (nuubos-ports-compat).
+  python3 -I -c 'import ctypes; ctypes.CDLL("libpulse-simple.so.0"); ctypes.CDLL("libFLAC.so.8")' 2>/dev/null &&
+    echo "compat=ok" || echo "compat=missing"
 } > "$d/result" 2>&1
 sleep 120
 PORT
@@ -61,6 +70,9 @@ check "mount helper: umount" grep -q '^umount=ok' <<<"$res"
 check "mount helper: squashfs image (read-only runtime)" grep -q '^squashfs=ok' <<<"$res"
 check "GL shim preloaded in the game session (bash-env.sh)" grep -q '^preload=shim' <<<"$res"
 check "EGL_PLATFORM pinned against late launcher exports" grep -q '^egl_platform=pinned' <<<"$res"
+check "libc runs under the GL shim (PortMaster CFW_GLIBC)" grep -q "^glibc=2\\.[0-9]" <<<"$res"
+check "pulse server socket in the session" grep -q '^pulse=ok' <<<"$res"
+check "compatibility libraries load by name (ld.so.cache)" grep -q '^compat=ok' <<<"$res"
 remote 'nuubos-portsctl pause' >/dev/null;  check "pause (cgroup frozen)" w paused 1 5
 remote 'nuubos-portsctl resume' >/dev/null; check "resume" w paused 0 5
 remote 'nuubos-portsctl quit' >/dev/null;   check "quit, back to idle" w state idle 15

@@ -93,6 +93,19 @@
 #define LIBRARY_SOCKET RUN_ROOT "/libraryd.sock"
 #define WAYLAND_SOCKET RUN_ROOT "/wayland-runtime/wayland-0"
 #define PIPEWIRE_SOCKET RUN_ROOT "/pipewire/pipewire-0"
+/* PulseAudio clients (libpulse, in many ports and in the 32-bit runtime):
+ * PipeWire's own pulse server, run for a port session only, its
+ * XDG_RUNTIME_DIR here; the sandbox sees its pulse/ folder in its own
+ * XDG_RUNTIME_DIR, where libpulse looks first. */
+#define PULSE_SERVER_BIN "/usr/bin/pipewire-pulse"
+#define PULSE_RUNTIME RUN_ROOT "/ports-pulse"
+#define PULSE_DIR PULSE_RUNTIME "/pulse"
+/* The ports' 64-bit compatibility libraries (nuubos-ports-compat): a
+ * loader cache of their folder, the sandbox's /etc/ld.so.cache. The
+ * system itself has no cache (the loader searches /lib and /usr/lib). */
+#define COMPAT_LDCONFIG "/usr/lib/nuubos/ports/ldconfig"
+#define COMPAT_CONF "/usr/lib/nuubos/ports-compat/ld.so.conf"
+#define COMPAT_CACHE RUN_ROOT "/ports-ld.so.cache"
 
 /* The console's own ports folder; the SD2 card's when the user chose it on
  * the PortMaster page (GitHub #21): ports_root, as libraryd resolves it
@@ -143,6 +156,7 @@ static const char *in_ports(const char *sub)
 #define SB_PORTS "/roms/ports"
 #define SB_HOME SB_PORTS "/.nuubos/home"
 #define SB_RUNTIME "/run/user"
+#define SB_PULSE_DIR SB_RUNTIME "/pulse"
 #define SB_MOUNT_DIR "/run/nuubos-ports"
 #define SB_MOUNT_SOCKET SB_MOUNT_DIR "/mount.sock"
 /* nuubos-ports-mount as mount/umount, first in the sandbox's PATH. */
@@ -265,6 +279,7 @@ static char pm_error[16];     /* last install failure */
 static int rt_progress = -1;
 static char rt_error[16];
 static bool rt_mounted;
+static pid_t pulse_pid = -1;
 static char pm_previous[32];  /* release kept for a rollback, "" when none */
 static bool pm_auto_update = true;
 
@@ -1084,6 +1099,7 @@ static void sandbox_exec(const char *script)
 	ARG3("--ro-bind-try", "/etc/services", "/etc/services");
 	ARG3("--ro-bind-try", "/etc/localtime", "/etc/localtime");
 	ARG3("--ro-bind-try", "/etc/resolv.conf", "/etc/resolv.conf");
+	ARG3("--ro-bind-try", COMPAT_CACHE, "/etc/ld.so.cache");
 	ARG2("--proc", "/proc");
 	ARG2("--dev", "/dev");
 	ARG3("--dev-bind", "/dev/dri", "/dev/dri");
@@ -1098,6 +1114,7 @@ static void sandbox_exec(const char *script)
 	/* At the system's own path: /etc/asound.conf names it (ALSA, and SDL
 	 * through ALSA, reach PipeWire there). */
 	ARG3("--bind-try", PIPEWIRE_SOCKET, PIPEWIRE_SOCKET);
+	ARG3("--bind-try", PULSE_DIR, SB_PULSE_DIR);
 	ARG2("--dir", SB_MOUNT_DIR);
 	ARG3("--bind", MOUNT_SOCKET, SB_MOUNT_SOCKET);
 	ARG2("--tmpfs", "/tmp");
@@ -1297,6 +1314,85 @@ static int free_job(void)
 static void rt_mount(void);
 static void rt_umount(void);
 
+/* PipeWire's pulse server for a session (PULSE_RUNTIME). Waits for its
+ * socket, at most 2 s: a port that starts first and finds no server falls
+ * back to ALSA or plays nothing. Best effort. */
+static void pulse_start(void)
+{
+	struct timespec step = { 0, 20 * 1000 * 1000 };
+	pid_t pid;
+
+	if (pulse_pid > 0 || access(PULSE_SERVER_BIN, X_OK) != 0)
+		return;
+	if (mkdir_p(PULSE_RUNTIME) != 0)
+		return;
+	(void)unlink(PULSE_DIR "/native");
+	pid = fork();
+	if (pid < 0)
+		return;
+	if (pid == 0) {
+		sigset_t none;
+		int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGPIPE, SIG_DFL);
+		if (fd >= 0) {
+			dup2(fd, STDIN_FILENO);
+			dup2(fd, STDOUT_FILENO);
+			dup2(fd, STDERR_FILENO);
+		}
+		clearenv();
+		setenv("PATH", "/usr/bin:/bin", 1);
+		setenv("XDG_RUNTIME_DIR", PULSE_RUNTIME, 1);
+		setenv("PIPEWIRE_RUNTIME_DIR", RUN_ROOT "/pipewire", 1);
+		execl(PULSE_SERVER_BIN, PULSE_SERVER_BIN, (char *)NULL);
+		_exit(127);
+	}
+	pulse_pid = pid;
+	for (int i = 0; i < 100 && access(PULSE_DIR "/native", F_OK) != 0; i++)
+		nanosleep(&step, NULL);
+	if (access(PULSE_DIR "/native", F_OK) != 0)
+		log_msg("portsd: pulse server: no socket");
+}
+
+/* The loader cache of the compatibility libraries, once per boot (the
+ * image does not change while it runs). ldconfig -X: no symlinks made. */
+static void compat_cache(void)
+{
+	pid_t pid;
+
+	if (access(COMPAT_CACHE, F_OK) == 0 || access(COMPAT_LDCONFIG, X_OK) != 0 ||
+	    access(COMPAT_CONF, R_OK) != 0)
+		return;
+	pid = fork();
+	if (pid == 0) {
+		int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+
+		if (fd >= 0) {
+			dup2(fd, STDOUT_FILENO);
+			dup2(fd, STDERR_FILENO);
+		}
+		execl(COMPAT_LDCONFIG, COMPAT_LDCONFIG, "-X", "-C", COMPAT_CACHE, "-f", COMPAT_CONF,
+		      (char *)NULL);
+		_exit(127);
+	}
+	if (pid > 0)
+		while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+			;
+	if (access(COMPAT_CACHE, F_OK) != 0)
+		log_msg("portsd: compatibility libraries: no loader cache");
+}
+
+/* Reaped by the SIGCHLD loop like the mount workers. */
+static void pulse_stop(void)
+{
+	if (pulse_pid > 0)
+		kill(pulse_pid, SIGTERM);
+	pulse_pid = -1;
+}
+
 /* A port that ships only 32-bit ARM programs needs the 32-bit runtime. Its
  * folder comes from the script's GAMEDIR ("/$directory/ports/<name>", the
  * PortMaster convention); every ELF there (3 levels, 4000 entries at most)
@@ -1426,14 +1522,18 @@ static const char *launch_session(const char *port)
 	battery_refresh();
 	write_os_release();
 	retroarch_fullscreen();
-	if (port)
+	if (port) {
 		rt_mount();
+		pulse_start();
+		compat_cache();
+	}
 	panel_native(true);
 	pid = fork();
 	if (pid < 0) {
 		reset_session();
 		panel_native(false);
 		rt_umount();
+		pulse_stop();
 		return "spawn";
 	}
 	if (pid == 0) {
@@ -2129,6 +2229,7 @@ static void finish_job(int slot, int status)
 		}
 		panel_native(false);
 		rt_umount();
+		pulse_stop();
 		release_sd2_mount();
 		/* PortMaster may have updated itself. */
 		read_portmaster();
@@ -2652,6 +2753,7 @@ int main(void)
 		}
 		cgroup_signal(SIGKILL);
 	}
+	pulse_stop();
 	for (int i = 0; i < MAX_JOBS; i++)
 		if (jobs[i].kind != JOB_NONE && jobs[i].kind != JOB_SESSION)
 			kill(-jobs[i].pid, SIGTERM);
