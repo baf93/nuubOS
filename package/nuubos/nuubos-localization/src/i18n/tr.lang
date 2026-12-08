@@ -1496,6 +1496,10 @@
 1495=Kapağı açmak konsolu uyandırır. Kapak kapalıyken uyku daha fazla pil kullanır.
 1496=Kapak kapanınca HyperSleep: yalnızca güç düğmesi uyandırır.
 1497=DENEYSEL
+1498=Kayıt Yuvaları Azaltılsın mı?
+1499={0}-{1} arasındaki yuvalardaki kayıtlar SD karttan silinmez ama bu sınırı yeniden artırana kadar yuva listesinden erişilemez.
+1500=Azalt
+1501={0} numaralı yuvadaki kayıt SD karttan silinmez ama bu sınırı yeniden artırana kadar yuva listesinden erişilemez.
 1502=32 bit desteğini indir
 1503=32 bit desteğini kaldır
 1504=32 bit sistemler için yapılmış portlar buna ihtiyaç duyar, yaklaşık {0}

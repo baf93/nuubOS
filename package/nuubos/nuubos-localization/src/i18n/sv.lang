@@ -1496,6 +1496,10 @@
 1495=När locket öppnas vaknar konsolen. Viloläge med stängt lock drar mer batteri.
 1496=Stängt lock använder HyperSleep: bara strömknappen väcker den.
 1497=EXPERIMENTELLT
+1498=Färre sparplatser?
+1499=Sparfiler i plats {0} till {1} finns kvar på SD-kortet, men går inte att nå från listan förrän du höjer gränsen igen.
+1500=Minska
+1501=Sparfilen i plats {0} finns kvar på SD-kortet, men går inte att nå från listan förrän du höjer gränsen igen.
 1502=Ladda ned 32-bitarsstöd
 1503=Ta bort 32-bitarsstöd
 1504=Behövs för portar gjorda för 32-bitarssystem, cirka {0}

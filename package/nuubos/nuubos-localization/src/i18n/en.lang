@@ -1496,6 +1496,10 @@
 1495=Opening the lid wakes the console. Sleep with the lid closed uses more battery.
 1496=Closing the lid uses HyperSleep: only the power button wakes it.
 1497=EXPERIMENTAL
+1498=Fewer Save State Slots?
+1499=Save states in slots {0} through {1} stay on the SD card, but won't be reachable from the slot list until you raise this limit again.
+1500=Reduce
+1501=The save state in slot {0} stays on the SD card, but won't be reachable from the slot list until you raise this limit again.
 1502=Download 32-bit Support
 1503=Remove 32-bit Support
 1504=Ports made for 32-bit systems need it, about {0}

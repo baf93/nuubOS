@@ -1404,7 +1404,18 @@ page('gaming', 'settings', () => C(702, 'Gaming'), async (path) => {
   section(C(1482, 'SAVES'), 'user'), group(
     row({ key: 'slots', title: C(769, 'Save State Slots'), value: emu.slots, chevron: true, on: async () => {
       const v = await choose(C(769, 'Save State Slots'), ['3', '5', '10', '20', '50', '99'].map((n) => ({ value: n, label: n })), emu.slots);
-      if (v) await set('slots', v);
+      if (!v) return;
+      /* A lower limit keeps the saves above it on the card but drops them
+       * out of the slot list (numbered from 0, "Slot 0"): warn first, as
+       * the console does. */
+      const next = Number(v), cur = Number(emu.slots);
+      if (next > 0 && next < cur) {
+        const text = next === cur - 1
+          ? C(1501, 'The save state in slot {0} stays on the SD card, but won\'t be reachable from the slot list until you raise this limit again.', next)
+          : C(1499, 'Save states in slots {0} through {1} stay on the SD card, but won\'t be reachable from the slot list until you raise this limit again.', next, cur - 1);
+        if (!(await form(C(1498, 'Fewer Save State Slots?'), [], { text, ok: C(1500, 'Reduce') }))) return;
+      }
+      await set('slots', v);
     } }),
     row({ key: 'rot', title: C(770, 'Rotate Save Slots'), detail: C(771, 'Each save goes to the next slot, then starts again from slot 0'), toggle: on01(emu.slot_rotation), set: (v) => set('slot_rotation', v ? '1' : '0') }),
     row({ key: 'save_sort', title: C(1509, 'Save File Folders'), detail: C(1510, 'Group save files by system or by core. Existing saves are not moved.'),

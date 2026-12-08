@@ -1496,6 +1496,10 @@
 1495=Al abrir la tapa la consola se activa. La suspensión con la tapa cerrada usa más batería.
 1496=Al cerrar la tapa usa HyperSleep: solo el botón de encendido la activa.
 1497=EXPERIMENTAL
+1498=¿Menos ranuras de guardado?
+1499=Las partidas guardadas en las ranuras {0} a {1} permanecerán en la tarjeta SD, pero no estarán disponibles en la lista de ranuras hasta que vuelvas a aumentar este límite.
+1500=Reducir
+1501=La partida guardada en la ranura {0} permanecerá en la tarjeta SD, pero no estará disponible en la lista de ranuras hasta que vuelvas a aumentar este límite.
 1502=Descargar soporte de 32 bits
 1503=Eliminar soporte de 32 bits
 1504=Lo necesitan los ports hechos para sistemas de 32 bits, unos {0}

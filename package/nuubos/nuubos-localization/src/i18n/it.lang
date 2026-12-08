@@ -1496,6 +1496,10 @@
 1495=Aprire lo sportello riattiva la console. La sospensione a sportello chiuso consuma più batteria.
 1496=A sportello chiuso usa HyperSleep: solo il tasto di accensione la riattiva.
 1497=SPERIMENTALI
+1498=Meno slot di salvataggio?
+1499=I salvataggi negli slot da {0} a {1} restano sulla scheda SD, ma non saranno raggiungibili dall'elenco degli slot finché non aumenti di nuovo questo limite.
+1500=Riduci
+1501=Il salvataggio nello slot {0} resta sulla scheda SD, ma non sarà raggiungibile dall'elenco degli slot finché non aumenti di nuovo questo limite.
 1502=Scarica il supporto 32 bit
 1503=Rimuovi il supporto 32 bit
 1504=Serve ai port creati per sistemi a 32 bit, circa {0}

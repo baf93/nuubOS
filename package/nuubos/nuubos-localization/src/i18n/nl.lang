@@ -1496,6 +1496,10 @@
 1495=Openklappen wekt de console. Slaapstand met gesloten klep verbruikt meer batterij.
 1496=Dichtklappen gebruikt HyperSleep: alleen de aan/uit-knop wekt hem.
 1497=EXPERIMENTEEL
+1498=Minder opslagplaatsen?
+1499=Opslagbestanden in plaats {0} tot {1} blijven op de SD-kaart staan, maar zijn niet bereikbaar vanuit de lijst totdat je deze limiet weer verhoogt.
+1500=Verlagen
+1501=Het opslagbestand in plaats {0} blijft op de SD-kaart staan, maar is niet bereikbaar vanuit de lijst totdat je deze limiet weer verhoogt.
 1502=32-bitsondersteuning downloaden
 1503=32-bitsondersteuning verwijderen
 1504=Nodig voor ports die voor 32-bitsystemen zijn gemaakt, ongeveer {0}

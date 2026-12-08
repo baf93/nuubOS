@@ -1496,6 +1496,10 @@
 1495=A fedél kinyitása felébreszti a konzolt. Csukott fedéllel az alvás több akkumulátort használ.
 1496=Csukott fedélnél HyperSleep: csak a bekapcsológomb ébreszti.
 1497=KÍSÉRLETI
+1498=Kevesebb mentési hely?
+1499=A(z) {0}–{1} mentési helyeken lévő mentések megmaradnak az SD-kártyán, de nem lesznek elérhetők a listából, amíg újra nem növeled ezt a korlátot.
+1500=Csökkentés
+1501=A(z) {0} mentési helyen lévő mentés megmarad az SD-kártyán, de nem lesz elérhető a listából, amíg újra nem növeled ezt a korlátot.
 1502=32 bites támogatás letöltése
 1503=32 bites támogatás eltávolítása
 1504=A 32 bites rendszerekre készült portokhoz kell, kb. {0}

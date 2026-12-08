@@ -1496,6 +1496,10 @@
 1495=Ouvrir le clapet réveille la console. La veille clapet fermé consomme plus de batterie.
 1496=Clapet fermé, HyperSleep : seul le bouton d'alimentation la réveille.
 1497=EXPÉRIMENTAL
+1498=Moins d'emplacements de sauvegarde ?
+1499=Les sauvegardes des emplacements {0} à {1} restent sur la carte SD, mais ne seront plus accessibles depuis la liste jusqu'à ce que vous augmentiez de nouveau cette limite.
+1500=Réduire
+1501=La sauvegarde de l'emplacement {0} reste sur la carte SD, mais ne sera plus accessible depuis la liste jusqu'à ce que vous augmentiez de nouveau cette limite.
 1502=Télécharger la prise en charge 32 bits
 1503=Supprimer la prise en charge 32 bits
 1504=Requise par les ports conçus pour les systèmes 32 bits, environ {0}

@@ -1496,6 +1496,10 @@
 1495=Membuka tutup membangunkan konsol. Tidur dengan tutup tertutup memakai lebih banyak baterai.
 1496=Menutup tutup memakai HyperSleep: hanya tombol daya yang membangunkannya.
 1497=EKSPERIMENTAL
+1498=Kurangi Slot Penyimpanan?
+1499=Save state di slot {0} hingga {1} tetap ada di kartu SD, tetapi tidak dapat diakses dari daftar slot sampai Anda menaikkan batas ini lagi.
+1500=Kurangi
+1501=Save state di slot {0} tetap ada di kartu SD, tetapi tidak dapat diakses dari daftar slot sampai Anda menaikkan batas ini lagi.
 1502=Unduh Dukungan 32-bit
 1503=Hapus Dukungan 32-bit
 1504=Diperlukan port yang dibuat untuk sistem 32-bit, sekitar {0}
