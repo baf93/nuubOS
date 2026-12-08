@@ -1,0 +1,87 @@
+# Sonames aarch64 ports ask for and nuubOS does not ship (tools/portmaster-survey/
+# needed.py over the whole catalogue, 2026-12-07; user: every one we can, for
+# the widest compatibility). Not listed: Android libraries the ports bundle
+# for their loaders (libc.so, libdl.so, liblog.so, libm.so, libandroid.so,
+# libmediandk.so, libOpenSLES.so), proprietary or other-SoC ones (libfmod,
+# libmali, librga, libgo2, libjawt, libmonosgen), and builds no Ubuntu
+# release has (libboost_system 1.67, libOpenThreadsrd).
+libpulse-simple.so.0
+libpulse.so.0
+libsndfile.so.1
+libmodplug.so.1
+libX11.so.6
+libgmp.so.10
+libSDL2_net-2.0.so.0
+libFLAC.so.8
+libavcodec.so.58
+libavutil.so.56
+libavformat.so.58
+libswscale.so.5
+libswresample.so.3
+libXxf86vm.so.1
+libXext.so.6
+libXcursor.so.1
+libopusfile.so.0
+libXpm.so.4
+libxml2.so.2
+libgnutls.so.30
+libgomp.so.1
+libidn2.so.0
+libXrandr.so.2
+libGLU.so.1
+libcrypto.so.1.1
+libssl.so.1.1
+libGLX.so.0
+libOpenGL.so.0
+libxcb.so.1
+libXrender.so.1
+libspeex.so.1
+libsndio.so.7.0
+libavahi-common.so.3
+libavahi-client.so.3
+libSDL-1.2.so.0
+libtinfo.so.6
+libreadline.so.7
+libXxf86dga.so.1
+libwebpdemux.so.2
+libunistring.so.2
+libfluidsynth.so.3
+libjack.so.0
+libxcb-shm.so.0
+libxcb-render.so.0
+libQt6OpenGL.so.6
+libnsl.so.1
+libWildMidi.so.2
+libXmu.so.6
+libXau.so.6
+libXdmcp.so.6
+libicudata.so.66
+libicudata.so.63
+libzip.so.4
+libffi.so.7
+libwebpmux.so.3
+librsvg-2.so.2
+libzvbi.so.0
+libsnappy.so.1
+libgsm.so.1
+libopenjp2.so.7
+libshine.so.3
+libtwolame.so.0
+libxvidcore.so.4
+libva.so.2
+libgme.so.0
+libopenmpt.so.0
+libchromaprint.so.1
+libbluray.so.2
+libva-drm.so.2
+libva-x11.so.2
+libvdpau.so.1
+libsoxr.so.0
+libnuma.so.1
+libssl.so.3
+libcrypto.so.3
+liblttng-ust.so.0
+libXi.so.6
+libXcomposite.so.1
+libXdamage.so.1
+libXfixes.so.3

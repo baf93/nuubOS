@@ -1,0 +1,9 @@
+config BR2_PACKAGE_NUUBOS_PORTS_COMPAT
+	bool "nuubOS ports: 64-bit compatibility libraries"
+	depends on BR2_PACKAGE_NUUBOS_PORTS
+	depends on BR2_aarch64
+	help
+	  Libraries aarch64 PortMaster ports are built against (Ubuntu
+	  jammy arm64) and nuubOS does not ship, or ships with another
+	  soname. Seen only inside the ports sandbox, through its own
+	  ld.so.cache (portsd).
