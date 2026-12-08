@@ -139,7 +139,7 @@ for d in "$w/debs"/*.deb; do
     echo "$src=$sver" >> "$w/sources"
     lic="usr/share/doc/$pkg/copyright"
     [ -f "$w/x/$lic" ] || die "$pkg has no $lic"
-    echo "sha256  $(sha256sum "$w/x/$lic" | cut -d' ' -f1)  x/$lic" >> "$w/lic"
+    echo "sha256  $(sha256sum "$w/x/$lic" | cut -d' ' -f1)  xw/$lic" >> "$w/lic"
 done
 cat "$w/lic" >> "$w/hash"
 sort -u "$w/sources" | while read -r s; do

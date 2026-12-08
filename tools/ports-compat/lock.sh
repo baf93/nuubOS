@@ -199,6 +199,9 @@ sort -u "$w/docdebs" 2>/dev/null | while read -r d; do
     case "$src" in *"("*) sver="${src#*(}"; sver="${sver%)*}"; src="${src%% *}" ;; esac
     echo "$src=$sver" >> "$w/sources"
     echo "source $src=$sver <- $(basename "$d")" >&2
+    # Its copyright file is a license file of the package too (legal-info).
+    lic="usr/share/doc/$pkg/copyright"
+    [ -f "$w/x/$lic" ] && echo "sha256  $(sha256sum "$w/x/$lic" | cut -d' ' -f1)  x/$lic" >> "$w/lic"
 done
 cat "$w/lic" >> "$w/hash"
 # A source apt does not list (an Arch: all binary of another release):
