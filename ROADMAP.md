@@ -25,7 +25,7 @@ The first stable release. What it can do: [README](README.md#highlights).
 | Area | Bug | Status |
 |---|---|---|
 | RG28XX | No picture on some units ([#50](https://github.com/baf93/nuubOS/issues/50)) | Investigating: waiting for more reports |
-| Ports | GPU timeouts and graphics faults in some 3D scenes of native ports ([#44](https://github.com/baf93/nuubOS/issues/44)) | Investigating; a newer Mesa is planned for 1.1 |
+| Ports | GPU timeouts and graphics faults in some 3D scenes of native ports ([#44](https://github.com/baf93/nuubOS/issues/44)) | Fixed in 1.1 (Mesa 26 with fixes for the H700 GPU) |
 | Nintendo DS | Graphics glitches in some games ([#34](https://github.com/baf93/nuubOS/issues/34)) | Investigating |
 | PSP | With automatic frameskip and a frameskip value, some games run too fast | Investigating |
 | PlayStation | Some games are not smooth on the RG40XX-V ([#41](https://github.com/baf93/nuubOS/issues/41)) | Cause found: the default CRT effect; workaround: turn it off for that game |
@@ -35,10 +35,10 @@ The first stable release. What it can do: [README](README.md#highlights).
 | Wi-Fi | RG34XX SP: Wi-Fi does not connect on some units | Waiting for a diagnostic report |
 | Web Administration | The Audio page can fail in the first seconds after the console starts | Investigating |
 | Battery | The charge limit (e.g. 90 %) is not respected: the console charged to 100 % with a game paused in the Quick Menu | Investigating |
-| Wi-Fi | After sleep, the console reconnects to a network you disconnected from | Fix in review (PR [#60](https://github.com/baf93/nuubOS/pull/60)) |
-| Emulators | "Get More Emulators" in a system's settings closes without doing anything (it works from a game's settings) | Investigating |
-| RetroArch | With Preemptive Frames, the picture is zoomed in after the emulator restarts | Fix in review (PR [#61](https://github.com/baf93/nuubOS/pull/61)) |
-| Keyboard | In the first setup, X does not change between lowercase and uppercase | Investigating |
+| Wi-Fi | After sleep, the console reconnects to a network you disconnected from | Fixed in 1.1 (PR [#60](https://github.com/baf93/nuubOS/pull/60)) |
+| Emulators | "Get More Emulators" in a system's settings closes without doing anything (it works from a game's settings) | Fixed in 1.1 |
+| RetroArch | With Preemptive Frames, the picture is zoomed in after the emulator restarts | Fixed in 1.1 (PR [#61](https://github.com/baf93/nuubOS/pull/61)) |
+| Keyboard | In the first setup, X does not change between lowercase and uppercase | Fixed in 1.1 |
 | PortMaster | The file patcher's animated background shakes ([#40](https://github.com/baf93/nuubOS/issues/40)) | Cosmetic, low priority |
 
 More, with workarounds: [Known Issues](https://github.com/baf93/nuubOS/wiki/Known-Issues)
@@ -51,6 +51,8 @@ on the wiki.
 - **First nightly**: every component updated to its latest version, bug fixes, full
   PortMaster support (every port in the catalogue that the hardware can run) and lower
   input lag (button press to picture on the screen).
+- **Input lag**: lower on every console, the heavier 3D systems included (first nightly);
+  game sound closer to the picture is still being studied (a shorter buffer cost smoothness).
 - **32-bit ports**: an armhf runtime for PortMaster's 32-bit ports, and MonoGame games
   ([#53](https://github.com/baf93/nuubOS/issues/53), PR
   [#57](https://github.com/baf93/nuubOS/pull/57)); PortMaster detects nuubOS by itself.
@@ -90,7 +92,8 @@ on the wiki.
 
 Ideas collected for after 1.1, not yet planned for a version:
 
-- Other handhelds than the Anbernic H700 family, once the H700 version is complete.
+- A second family of handhelds: the Miyoo Flip v2 and the devices with the same chipset
+  (in 1.1 or the version after).
 - PlayStation 2: evaluated in 2026, the H700 is too weak for it; it makes sense on
   more powerful handhelds.
 - 120 Hz on the RG34XX line, for even lower input latency.
