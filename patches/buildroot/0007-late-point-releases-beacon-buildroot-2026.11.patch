@@ -1,0 +1,79 @@
+Beacon version update, late point releases (after blocks 5a/5b): wpa_supplicant 2.12.2,
+libxkbcommon 1.13.3, ca-certificates 20261130.
+Hashes: locally computed; ca-certificates matches snapshot.debian.org's SHA-1.
+libxkbcommon LICENSE adds ISC/HPND notices for bundled code (permissive).
+krb5 1.22.3 not taken: Buildroot's 0002 (X509_check_host for KKDCP) no longer applies.
+
+diff --git a/package/ca-certificates/ca-certificates.hash b/package/ca-certificates/ca-certificates.hash
+index 6ec8248..407a680 100644
+--- a/package/ca-certificates/ca-certificates.hash
++++ b/package/ca-certificates/ca-certificates.hash
+@@ -1,4 +1,4 @@
+ # hashes from: $(CA_CERTIFICATES_SITE)/ca-certificates_$(CA_CERTIFICATES_VERSION).dsc :
+-sha256  914416a1e44a25733aff51092fe4e27fdec1c9f6e8d1db0b8364922486153134  ca-certificates_20260816+nmu1.tar.xz
++sha256  d469c8dd18e7a86ea8eb2a6ec15b7febdcc7aaf97793dcb63b4ceecb3e9a6e20  ca-certificates_20261130.tar.xz
+ # Locally computed
+ sha256  1ae033c4679e4440848d2fcf6bc8e57d4da2644662775f401e2fede57862674c  debian/copyright
+diff --git a/package/ca-certificates/ca-certificates.mk b/package/ca-certificates/ca-certificates.mk
+index 64dbf29..18c36fb 100644
+--- a/package/ca-certificates/ca-certificates.mk
++++ b/package/ca-certificates/ca-certificates.mk
+@@ -4,9 +4,9 @@
+ #
+ ################################################################################
+ 
+-CA_CERTIFICATES_VERSION = 20260816+nmu1
++CA_CERTIFICATES_VERSION = 20261130
+ CA_CERTIFICATES_SOURCE = ca-certificates_$(CA_CERTIFICATES_VERSION).tar.xz
+-CA_CERTIFICATES_SITE = https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates
++CA_CERTIFICATES_SITE = https://snapshot.debian.org/archive/debian/20261130T143322Z/pool/main/c/ca-certificates
+ CA_CERTIFICATES_DEPENDENCIES = host-openssl host-python3
+ HOST_CA_CERTIFICATES_DEPENDENCIES = host-openssl host-python3
+ CA_CERTIFICATES_LICENSE = GPL-2.0+ (script), MPL-2.0 (data)
+diff --git a/package/libxkbcommon/libxkbcommon.hash b/package/libxkbcommon/libxkbcommon.hash
+index c5b1b56..fb2c712 100644
+--- a/package/libxkbcommon/libxkbcommon.hash
++++ b/package/libxkbcommon/libxkbcommon.hash
+@@ -1,5 +1,5 @@
+ # Locally calculated
+-sha256  acc4d5f7c3cbba5f9f8d08d8bdbeede84ecede46792f47929aa9321873385528  libxkbcommon-1.13.2.tar.gz
++sha256  b50339154ec5351fe985cfa874cd3367e1e656b2688a1f23f3ed856fbb94d6f2  libxkbcommon-1.13.3.tar.gz
+ 
+ # License file:
+-sha256  967e97b28658f0037bbe164a237bdfb0c3ec790e67f6c29372ea5b09306f61f3  LICENSE
++sha256  adc51b75e2824b6153555e6452b98654c11b537c42dda65ec6d3858e9dd14f5a  LICENSE
+diff --git a/package/libxkbcommon/libxkbcommon.mk b/package/libxkbcommon/libxkbcommon.mk
+index cd5441f..5a7c7fd 100644
+--- a/package/libxkbcommon/libxkbcommon.mk
++++ b/package/libxkbcommon/libxkbcommon.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-LIBXKBCOMMON_VERSION = 1.13.2
++LIBXKBCOMMON_VERSION = 1.13.3
+ LIBXKBCOMMON_SITE = $(call github,xkbcommon,libxkbcommon,xkbcommon-$(LIBXKBCOMMON_VERSION))
+ LIBXKBCOMMON_LICENSE = MIT/X11
+ LIBXKBCOMMON_LICENSE_FILES = LICENSE
+diff --git a/package/wpa_supplicant/wpa_supplicant.hash b/package/wpa_supplicant/wpa_supplicant.hash
+index e9449f8..4e9f0b5 100644
+--- a/package/wpa_supplicant/wpa_supplicant.hash
++++ b/package/wpa_supplicant/wpa_supplicant.hash
+@@ -1,3 +1,3 @@
+ # Locally calculated
+-sha256  0685fa6cdc89e22e0c90d94f6ae90b12c8f52dbfc41178d61336950e3c8d23da  wpa_supplicant-2.12.1.tar.gz
++sha256  69355cba5418b1beefbb0ab1dee8516ad863b19abab942b22535b6cd113012c5  wpa_supplicant-2.12.2.tar.gz
+ sha256  83be1b142c59ccf0d6c5dde0695d8f84dfba109bea058e78ec2942389ccf327f  README
+diff --git a/package/wpa_supplicant/wpa_supplicant.mk b/package/wpa_supplicant/wpa_supplicant.mk
+index 1b764d1..804e7be 100644
+--- a/package/wpa_supplicant/wpa_supplicant.mk
++++ b/package/wpa_supplicant/wpa_supplicant.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-WPA_SUPPLICANT_VERSION = 2.12.1
++WPA_SUPPLICANT_VERSION = 2.12.2
+ WPA_SUPPLICANT_SITE = http://w1.fi/releases
+ WPA_SUPPLICANT_LICENSE = BSD-3-Clause
+ WPA_SUPPLICANT_LICENSE_FILES = README

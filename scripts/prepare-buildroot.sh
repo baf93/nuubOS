@@ -10,6 +10,7 @@ PATCHES=(
     "$ROOT/patches/buildroot/0004-wayland-protocols-1.50-buildroot-2026.11.patch"
     "$ROOT/patches/buildroot/0005-point-releases-beacon-buildroot-2026.11.patch"
     "$ROOT/patches/buildroot/0006-minor-releases-beacon-buildroot-2026.11.patch"
+    "$ROOT/patches/buildroot/0007-late-point-releases-beacon-buildroot-2026.11.patch"
 )
 MODE="${1:-apply}"
 
