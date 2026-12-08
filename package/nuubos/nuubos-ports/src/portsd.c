@@ -106,6 +106,15 @@
 #define COMPAT_LDCONFIG "/usr/lib/nuubos/ports/ldconfig"
 #define COMPAT_CONF "/usr/lib/nuubos/ports-compat/ld.so.conf"
 #define COMPAT_CACHE RUN_ROOT "/ports-ld.so.cache"
+/* X11-only ports (they link libX11): Xwayland (nuubos-ports-compat, its
+ * own library folder) rootful and full screen on the port session's
+ * Wayland socket, display :7, started only for such a port. Its socket
+ * folder is bound into the sandbox's /tmp. */
+#define XWAYLAND_BIN "/usr/lib/nuubos/xwayland/Xwayland"
+#define XWAYLAND_LIBS "/usr/lib/nuubos/xwayland"
+#define X11_DIR "/tmp/.X11-unix"
+#define X11_DISPLAY ":7"
+#define X11_SOCKET X11_DIR "/X7"
 
 /* The console's own ports folder; the SD2 card's when the user chose it on
  * the PortMaster page (GitHub #21): ports_root, as libraryd resolves it
@@ -267,7 +276,7 @@ static char pm_error[16];     /* last install failure */
  * <ports>/.nuubos, mounted at RT_MOUNT for a port session only (never kept
  * open: an SD2 card with the ports must stay ejectable). */
 #ifndef ARMHF_RUNTIME_FILE
-#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-1.squashfs"
+#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-2.squashfs"
 #endif
 /* Its download size, shown before the download (bytes). */
 #ifndef ARMHF_RUNTIME_SIZE
@@ -280,6 +289,7 @@ static int rt_progress = -1;
 static char rt_error[16];
 static bool rt_mounted;
 static pid_t pulse_pid = -1;
+static pid_t xwayland_pid = -1;
 static char pm_previous[32];  /* release kept for a rollback, "" when none */
 static bool pm_auto_update = true;
 
@@ -1119,6 +1129,8 @@ static void sandbox_exec(const char *script)
 	ARG3("--bind", MOUNT_SOCKET, SB_MOUNT_SOCKET);
 	ARG2("--tmpfs", "/tmp");
 	ARG3("--ro-bind-try", BATTERY_FILE, "/tmp/battery.percent");
+	if (xwayland_pid > 0)
+		ARG3("--bind-try", X11_DIR, X11_DIR);
 	/* Of USERDATA, the ports folder only. */
 	ARG2("--dir", "/roms");
 	ARG3("--bind", sandbox_src, SB_PORTS);
@@ -1143,6 +1155,8 @@ static void sandbox_exec(const char *script)
 	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
 	setenv("PIPEWIRE_RUNTIME_DIR", RUN_ROOT "/pipewire", 1);
 	setenv("SDL_VIDEODRIVER", "wayland", 1);
+	if (xwayland_pid > 0)
+		setenv("DISPLAY", X11_DISPLAY, 1);
 	/* SDL2 2.32.10 has no SDL_APP_ID hint: its Wayland backend uses this
 	 * variable as xdg_toplevel.app_id. labwc matches it to put port
 	 * windows in fullscreen, where wlroots can scan them out directly.
@@ -1393,6 +1407,105 @@ static void pulse_stop(void)
 	pulse_pid = -1;
 }
 
+/* The screen the session shows on: the first mode of a connected, enabled
+ * DRM connector, HDMI before the panel (TV mode). False when none is. */
+static bool output_size(char *geom, size_t len)
+{
+	char path[PATH_MAX], buf[64], best[32] = "";
+	DIR *d = opendir("/sys/class/drm");
+	struct dirent *e;
+
+	if (!d)
+		return false;
+	while ((e = readdir(d))) {
+		FILE *f;
+		bool on = true;
+
+		if (strncmp(e->d_name, "card", 4) || !strchr(e->d_name, '-'))
+			continue;
+		for (int i = 0; i < 2 && on; i++) {
+			snprintf(path, sizeof(path), "/sys/class/drm/%s/%s", e->d_name, i ? "enabled" : "status");
+			f = fopen(path, "re");
+			on = f && fgets(buf, sizeof(buf), f) &&
+			     !strncmp(buf, i ? "enabled" : "connected", i ? 7 : 9);
+			if (f)
+				fclose(f);
+		}
+		snprintf(path, sizeof(path), "/sys/class/drm/%s/modes", e->d_name);
+		f = on ? fopen(path, "re") : NULL;
+		if (f && fgets(buf, sizeof(buf), f)) {
+			unsigned w, h;
+
+			if (sscanf(buf, "%ux%u", &w, &h) == 2 && (!best[0] || strstr(e->d_name, "HDMI")))
+				snprintf(best, sizeof(best), "%ux%u", w, h);
+		}
+		if (f)
+			fclose(f);
+	}
+	closedir(d);
+	if (!best[0])
+		return false;
+	snprintf(geom, len, "%s", best);
+	return true;
+}
+
+/* Xwayland for an X11-only port (XWAYLAND_BIN), rootful: one window the size
+ * of the screen (labwc maximizes it). Not -fullscreen: Xwayland 23.2 then
+ * sends wp_viewport a destination labwc refuses and loses the connection.
+ * Waits for its socket, at most 3 s. Best effort: without it the port fails
+ * as before. */
+static void xwayland_start(void)
+{
+	struct timespec step = { 0, 20 * 1000 * 1000 };
+	char geom[32] = "640x480";
+	pid_t pid;
+
+	if (xwayland_pid > 0 || access(XWAYLAND_BIN, X_OK) != 0)
+		return;
+	(void)mkdir(X11_DIR, 01777);
+	(void)chmod(X11_DIR, 01777);
+	(void)unlink(X11_SOCKET);
+	(void)unlink("/tmp/.X7-lock");
+	(void)output_size(geom, sizeof(geom));
+	pid = fork();
+	if (pid < 0)
+		return;
+	if (pid == 0) {
+		sigset_t none;
+		int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGPIPE, SIG_DFL);
+		if (fd >= 0) {
+			dup2(fd, STDIN_FILENO);
+			dup2(fd, STDOUT_FILENO);
+			dup2(fd, STDERR_FILENO);
+		}
+		clearenv();
+		setenv("PATH", "/usr/bin:/bin", 1);
+		setenv("XDG_RUNTIME_DIR", RUN_ROOT "/wayland-runtime", 1);
+		setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+		setenv("LD_LIBRARY_PATH", XWAYLAND_LIBS, 1);
+		execl(XWAYLAND_BIN, "Xwayland", X11_DISPLAY, "-geometry", geom, "-nolisten", "tcp",
+		      "-noreset", (char *)NULL);
+		_exit(127);
+	}
+	xwayland_pid = pid;
+	for (int i = 0; i < 150 && access(X11_SOCKET, F_OK) != 0; i++)
+		nanosleep(&step, NULL);
+	if (access(X11_SOCKET, F_OK) != 0)
+		log_msg("portsd: Xwayland: no socket");
+}
+
+static void xwayland_stop(void)
+{
+	if (xwayland_pid > 0)
+		kill(xwayland_pid, SIGTERM);
+	xwayland_pid = -1;
+}
+
 /* A port that ships only 32-bit ARM programs needs the 32-bit runtime. Its
  * folder comes from the script's GAMEDIR ("/$directory/ports/<name>", the
  * PortMaster convention); every ELF there (3 levels, 4000 entries at most)
@@ -1436,6 +1549,84 @@ static void scan_elves(const char *dir, int depth, int *budget, bool *arm32, boo
 		}
 	}
 	closedir(d);
+}
+
+/* The port's folder from its script's GAMEDIR ("/$directory/ports/<name>",
+ * the PortMaster convention); false when the script has none. */
+static bool port_gamedir(const char *script, char *dir, size_t size)
+{
+	char line[512], name[256];
+	FILE *f = fopen(script, "re");
+
+	name[0] = '\0';
+	while (f && !name[0] && fgets(line, sizeof(line), f)) {
+		char *p = strstr(line, "GAMEDIR=");
+		char *q = p ? strstr(p, "/ports/") : NULL;
+		size_t len;
+
+		if (!q)
+			continue;
+		q += 7;
+		len = strcspn(q, "\"' \t\r\n/");
+		if (len > 0 && len < sizeof(name) && q[0] != '.') {
+			memcpy(name, q, len);
+			name[len] = '\0';
+		}
+	}
+	if (f)
+		fclose(f);
+	if (!name[0] || strchr(name, '$'))
+		return false;
+	return snprintf(dir, size, "%s/%s", ports_root, name) < (int)size;
+}
+
+/* Whether a program or library of the port links libX11 (its name in the
+ * first 512 KiB of an ELF, where the dynamic string table is): the port
+ * then needs an X server. 3 levels, 4000 entries at most. */
+static void scan_x11(const char *dir, int depth, int *budget, bool *x11)
+{
+	DIR *d;
+	struct dirent *e;
+	static const char needle[] = "libX11.so.6";
+
+	if (depth > 3 || (d = opendir(dir)) == NULL)
+		return;
+	while (!*x11 && (e = readdir(d)) && (*budget)-- > 0) {
+		char path[PATH_MAX];
+		struct stat st;
+
+		if (e->d_name[0] == '.')
+			continue;
+		if (snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) >= (int)sizeof(path) ||
+		    lstat(path, &st) != 0)
+			continue;
+		if (S_ISDIR(st.st_mode)) {
+			scan_x11(path, depth + 1, budget, x11);
+		} else if (S_ISREG(st.st_mode) && st.st_size >= 64) {
+			static char buf[512 * 1024];
+			int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+			ssize_t n = fd >= 0 ? read(fd, buf, sizeof(buf)) : -1;
+
+			if (fd >= 0)
+				close(fd);
+			if (n > 64 && memcmp(buf, "\177ELF", 4) == 0 &&
+			    memmem(buf, (size_t)n, needle, sizeof(needle) - 1))
+				*x11 = true;
+		}
+	}
+	closedir(d);
+}
+
+static bool port_needs_x11(const char *script)
+{
+	char dir[PATH_MAX];
+	bool x11 = false;
+	int budget = 4000;
+
+	if (!port_gamedir(script, dir, sizeof(dir)))
+		return false;
+	scan_x11(dir, 0, &budget, &x11);
+	return x11;
 }
 
 static bool port_needs_armhf(const char *script)
@@ -1526,6 +1717,8 @@ static const char *launch_session(const char *port)
 		rt_mount();
 		pulse_start();
 		compat_cache();
+		if (port_needs_x11(host))
+			xwayland_start();
 	}
 	panel_native(true);
 	pid = fork();
@@ -1534,6 +1727,7 @@ static const char *launch_session(const char *port)
 		panel_native(false);
 		rt_umount();
 		pulse_stop();
+		xwayland_stop();
 		return "spawn";
 	}
 	if (pid == 0) {
@@ -2230,6 +2424,7 @@ static void finish_job(int slot, int status)
 		panel_native(false);
 		rt_umount();
 		pulse_stop();
+		xwayland_stop();
 		release_sd2_mount();
 		/* PortMaster may have updated itself. */
 		read_portmaster();
@@ -2754,6 +2949,7 @@ int main(void)
 		cgroup_signal(SIGKILL);
 	}
 	pulse_stop();
+	xwayland_stop();
 	for (int i = 0; i < MAX_JOBS; i++)
 		if (jobs[i].kind != JOB_NONE && jobs[i].kind != JOB_SESSION)
 			kill(-jobs[i].pid, SIGTERM);

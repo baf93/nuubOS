@@ -28,6 +28,8 @@ qa_touched "test port 'QA Port Test.sh' in $root, removed after (catalog compare
 remote "mkdir -p '$root/qa-port/a' '$root/qa-port/b' && echo qa > '$root/qa-port/a/file' && cat > '$root/QA Port Test.sh'" <<'PORT'
 #!/bin/bash
 # nuubOS QA test port: proves the sandbox, the mount helper, then waits.
+# GAMEDIR=/$directory/ports/qa-port (portsd reads the folder from it: the
+# copy of libX11 in x11/ makes this an X11 port, so Xwayland starts)
 d=/roms/ports/qa-port
 { echo "ran=1"
   [ -e /userdata/library ] && echo "userdata=visible" || echo "userdata=hidden"
@@ -51,10 +53,13 @@ d=/roms/ports/qa-port
   # loader cache (nuubos-ports-compat).
   python3 -I -c 'import ctypes; ctypes.CDLL("libpulse-simple.so.0"); ctypes.CDLL("libFLAC.so.8")' 2>/dev/null &&
     echo "compat=ok" || echo "compat=missing"
+  # X11-only ports: Xwayland started by portsd, DISPLAY set, a client connects.
+  python3 -I -c 'import ctypes; x = ctypes.CDLL("libX11.so.6"); x.XOpenDisplay.restype = ctypes.c_void_p; assert x.XOpenDisplay(None)' 2>/dev/null &&
+    echo "x11=ok display=$DISPLAY" || echo "x11=missing display=$DISPLAY"
 } > "$d/result" 2>&1
 sleep 120
 PORT
-remote "chmod +x '$root/QA Port Test.sh'"
+remote "chmod +x '$root/QA Port Test.sh' && mkdir -p '$root/qa-port/x11' && cp /usr/lib/nuubos/xwayland/libX11.so.6 '$root/qa-port/x11/libX11.so.6'"
 remote "cat > '$root/qa-port/rt.squashfs'" < "$REPO/.cache/nuubos/qa-port.squashfs"
 out="$(remote "nuubos-portsctl launch 'QA Port Test.sh'")"
 check "launch ($out)" grep -q '^OK' <<<"$out"
@@ -73,6 +78,7 @@ check "EGL_PLATFORM pinned against late launcher exports" grep -q '^egl_platform
 check "libc runs under the GL shim (PortMaster CFW_GLIBC)" grep -q "^glibc=2\\.[0-9]" <<<"$res"
 check "pulse server socket in the session" grep -q '^pulse=ok' <<<"$res"
 check "compatibility libraries load by name (ld.so.cache)" grep -q '^compat=ok' <<<"$res"
+check "X11 port: Xwayland display reachable" grep -q '^x11=ok' <<<"$res"
 remote 'nuubos-portsctl pause' >/dev/null;  check "pause (cgroup frozen)" w paused 1 5
 remote 'nuubos-portsctl resume' >/dev/null; check "resume" w paused 0 5
 remote 'nuubos-portsctl quit' >/dev/null;   check "quit, back to idle" w state idle 15
