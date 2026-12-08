@@ -1088,6 +1088,15 @@ static int shim_dl_flags(const char *file, int flags)
     return flags;
 }
 
+/* Our own exported dlsym/dlopen (defined below), by local aliases: through
+   the exported names the address would be the one the global scope binds. */
+void *dlsym(void *handle, const char *name);
+void *dlopen(const char *file, int flags);
+extern void *shim_own_dlsym(void *, const char *)
+    __attribute__((alias("dlsym"), visibility("hidden")));
+extern void *shim_own_dlopen(const char *, int)
+    __attribute__((alias("dlopen"), visibility("hidden")));
+
 /* One-time process setup via pthread_once: resolve the real dlsym/dlopen
    with versioned symbols (mono exports its own dlsym), read the environment,
    and force S3TC decompression for DXT textures. The script's late exports
@@ -1096,17 +1105,31 @@ static int shim_dl_flags(const char *file, int flags)
 static void shim_init(void)
 {
     static const char *versions[] = { "GLIBC_2.34", "GLIBC_2.17", "GLIBC_2.4" };
+    void *scope = RTLD_NEXT;
     for (size_t i = 0; i < sizeof(versions) / sizeof(versions[0]); i++) {
         real_dlsym_fn = dlvsym(RTLD_NEXT, "dlsym", versions[i]);
         if (real_dlsym_fn)
             break;
+    }
+    /* The program is libc itself (PortMaster's device_info runs
+       /lib/libc.so.6 to read the glibc version): it comes before the
+       preloaded shim, so RTLD_NEXT finds nothing. Look in the global scope,
+       where the program is first, and never take our own definitions. */
+    for (size_t i = 0; !real_dlsym_fn && i < sizeof(versions) / sizeof(versions[0]); i++) {
+        void *f = dlvsym(RTLD_DEFAULT, "dlsym", versions[i]);
+        if (f && f != (void *)shim_own_dlsym) {
+            real_dlsym_fn = f;
+            scope = RTLD_DEFAULT;
+        }
     }
     if (!real_dlsym_fn) {
         /* A1: never fall back to dlsym(RTLD_NEXT,"dlsym"): that resolves to us. */
         fprintf(stderr, "libgl_nuubos_shim: no real dlsym found; aborting\n");
         abort();
     }
-    real_dlopen_fn = ((void *(*)(void *, const char *))real_dlsym_fn)(RTLD_NEXT, "dlopen");
+    real_dlopen_fn = ((void *(*)(void *, const char *))real_dlsym_fn)(scope, "dlopen");
+    if (real_dlopen_fn == (void *)shim_own_dlopen)
+        real_dlopen_fn = NULL;
     if (!real_dlopen_fn) {
         fprintf(stderr, "libgl_nuubos_shim: no real dlopen found; aborting\n");
         abort();
