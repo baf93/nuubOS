@@ -251,6 +251,13 @@ static char (*favorites)[17];
 static size_t favorite_count;
 static struct collection *collections;
 static size_t collection_count;
+/*
+ * Lists the user sorts by release year (user request 2026-12-09: a choice
+ * per system and per collection): "system:<id>" / "collection:<id>" scopes,
+ * sort.tsv in the user's library folder. The others are by title.
+ */
+static char (*year_scopes)[48];
+static size_t year_scope_count;
 static struct game_tags *game_tags;
 static size_t game_tag_count;
 
@@ -2089,6 +2096,9 @@ static void clear_user_state(void)
 	free(game_tags);
 	game_tags = NULL;
 	game_tag_count = 0;
+	free(year_scopes);
+	year_scopes = NULL;
+	year_scope_count = 0;
 	session_game[0] = '\0';
 }
 
@@ -2381,6 +2391,31 @@ static void watch_consoles(void)
 
 static int save_history(void);
 
+static bool year_scope(const char *scope)
+{
+	for (size_t i = 0; i < year_scope_count; i++)
+		if (!strcmp(year_scopes[i], scope))
+			return true;
+	return false;
+}
+
+static void set_year_scope(const char *scope, bool on)
+{
+	if (!scope[0] || strlen(scope) >= sizeof(year_scopes[0]) || on == year_scope(scope))
+		return;
+	if (on) {
+		year_scopes = xrealloc(year_scopes, (year_scope_count + 1) * sizeof(*year_scopes));
+		copy_text(year_scopes[year_scope_count++], sizeof(year_scopes[0]), scope);
+		return;
+	}
+	for (size_t i = 0; i < year_scope_count; i++)
+		if (!strcmp(year_scopes[i], scope)) {
+			memmove(&year_scopes[i], &year_scopes[i + 1], (year_scope_count - i - 1) * sizeof(*year_scopes));
+			year_scope_count--;
+			return;
+		}
+}
+
 static void load_user_state(void)
 {
 	char path[PATH_MAX];
@@ -2465,6 +2500,20 @@ static void load_user_state(void)
 				if (t >= 0)
 					set_tag(line, t, true);
 			}
+		}
+		fclose(fp);
+	}
+	user_file("sort.tsv", path, sizeof(path));
+	if ((fp = fopen(path, "r")) != NULL) {
+		while (fgets(line, sizeof(line), fp)) {
+			char *order;
+
+			line[strcspn(line, "\r\n")] = '\0';
+			if (line[0] == '#' || !(order = strchr(line, '\t')))
+				continue;
+			*order++ = '\0';
+			if (!strcmp(order, "year"))
+				set_year_scope(line, true);
 		}
 		fclose(fp);
 	}
@@ -2557,6 +2606,28 @@ static int save_tags(void)
 		sb_append(&b, "%s\t%s\n", game_tags[i].id, names);
 	}
 	return save_user_file("tags.tsv", &b);
+}
+
+/* Deleted collections leave the file with their next save. */
+static int save_sort(void)
+{
+	struct strbuf b = { 0 };
+
+	sb_append(&b, "# list order\n");
+	for (size_t i = 0; i < year_scope_count; i++) {
+		const char *s = year_scopes[i];
+
+		if (!strncmp(s, "collection:", 11)) {
+			bool found = false;
+
+			for (size_t k = 0; k < collection_count && !found; k++)
+				found = !strcmp(collections[k].id, s + 11);
+			if (!found)
+				continue;
+		}
+		sb_append(&b, "%s\tyear\n", s);
+	}
+	return save_user_file("sort.tsv", &b);
 }
 
 static struct collection *collection_by_id(const char *id)
@@ -2747,8 +2818,23 @@ static int title_compare(const void *a, const void *b)
 	return c ? c : strcmp(x->rel, y->rel);
 }
 
+/* Release year first (a game without one goes after the dated ones), then
+ * title. */
+static int year_compare(const void *a, const void *b)
+{
+	const struct game *x = *(const struct game *const *)a;
+	const struct game *y = *(const struct game *const *)b;
+
+	if (x->year != y->year) {
+		if (x->year <= 0 || y->year <= 0)
+			return x->year <= 0 ? 1 : -1;
+		return x->year < y->year ? -1 : 1;
+	}
+	return title_compare(a, b);
+}
+
 static const struct game **sorted_games(bool (*keep)(const struct game *, const void *),
-					const void *arg, size_t *count)
+					const void *arg, bool by_year, size_t *count)
 {
 	const struct game **list = malloc((game_count + 1) * sizeof(*list));
 	size_t n = 0;
@@ -2758,7 +2844,7 @@ static const struct game **sorted_games(bool (*keep)(const struct game *, const 
 	for (size_t i = 0; i < game_count; i++)
 		if (keep(&games[i], arg))
 			list[n++] = &games[i];
-	qsort(list, n, sizeof(*list), title_compare);
+	qsort(list, n, sizeof(*list), by_year ? year_compare : title_compare);
 	*count = n;
 	return list;
 }
@@ -2776,7 +2862,8 @@ static bool keep_collection(const struct game *g, const void *arg)
 	return listed(g) && id_list_has(c->games, c->count, g->id);
 }
 
-/* GAMES <scope>: system:<id> | collection:<id> | recent */
+/* GAMES <scope>: system:<id> | collection:<id> | recent; a system or
+ * collection list starts with "sort=title|year". */
 static bool build_games(struct strbuf *b, const char *scope)
 {
 	const struct game **list = NULL;
@@ -2787,13 +2874,13 @@ static bool build_games(struct strbuf *b, const char *scope)
 
 		if (sys < 0)
 			return false;
-		list = sorted_games(keep_system, &sys, &n);
+		list = sorted_games(keep_system, &sys, year_scope(scope), &n);
 	} else if (!strncmp(scope, "collection:", 11)) {
 		const struct collection *c = collection_by_id(scope + 11);
 
 		if (!c)
 			return false;
-		list = sorted_games(keep_collection, c, &n);
+		list = sorted_games(keep_collection, c, year_scope(scope), &n);
 	} else if (!strcmp(scope, "recent")) {
 		append_recent(b, "game", 0);
 		sb_append(b, "end=1\n");
@@ -2801,6 +2888,8 @@ static bool build_games(struct strbuf *b, const char *scope)
 	} else {
 		return false;
 	}
+	/* The list's order (SORT), before its games. */
+	sb_append(b, "sort=%s\n", year_scope(scope) ? "year" : "title");
 	for (size_t i = 0; i < n; i++)
 		append_game(b, "game", list[i]);
 	free(list);
@@ -2929,7 +3018,7 @@ static void build_search(struct strbuf *b, const char *spec)
 	size_t n = 0;
 
 	parse_search(spec, &f);
-	list = sorted_games(keep_search, &f, &n);
+	list = sorted_games(keep_search, &f, false, &n);
 	if (f.random && n) {
 		struct timespec ts;
 
@@ -3651,6 +3740,17 @@ static void handle_command(struct client *c, char *line)
 		set_tag(arg, tag, line[4] == 'S');
 		reply(c, save_tags() ? "ERR persistence\n" : "OK\n");
 		notify_all();
+	} else if (!strcmp(line, "SORT") && arg && arg2 && (!strcmp(arg2, "title") || !strcmp(arg2, "year"))) {
+		/* SORT <system:id|collection:id> <title|year>, the user's. */
+		bool known = !strncmp(arg, "system:", 7) ? system_by_id(arg + 7) >= 0
+			: !strncmp(arg, "collection:", 11) && collection_by_id(arg + 11);
+
+		if (!active_user[0] || !known) {
+			reply(c, "ERR args\n");
+			return;
+		}
+		set_year_scope(arg, arg2[0] == 'y');
+		reply(c, save_sort() ? "ERR persistence\n" : "OK\n");
 	} else if (!strcmp(line, "COLLECTION_RENAME") && arg && arg2) {
 		struct collection *col = collection_by_id(arg);
 

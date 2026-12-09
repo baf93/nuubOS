@@ -27,6 +27,7 @@ static void usage(void)
 		"  scan                           rescan ROM storage\n"
 		"  show-unavailable 0|1           list unavailable games (device setting)\n"
 		"  wrap-rows 0|1                  Home rows go round (device setting)\n"
+		"  sort LIST title|year           order of system:ID / collection:ID (active user)\n"
 		"  games SCOPE                    system:<id> | collection:<id> | recent\n"
 		"  search [k=v|k=v]               q, system, collection, tag, year=A-B, genre, players, unplayed=1, random=1\n"
 		"  filters\n"
@@ -137,6 +138,10 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(verb, "wrap-rows") && argc == 3 && (!strcmp(argv[2], "0") || !strcmp(argv[2], "1"))) {
 		snprintf(command, sizeof(command), "WRAP_ROWS\t%s", argv[2]);
+		return run(command, false, false);
+	}
+	if (!strcmp(verb, "sort") && argc == 4 && (!strcmp(argv[3], "title") || !strcmp(argv[3], "year"))) {
+		snprintf(command, sizeof(command), "SORT\t%s\t%s", argv[2], argv[3]);
 		return run(command, false, false);
 	}
 	if (!strcmp(verb, "games") && argc == 3) {

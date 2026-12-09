@@ -2957,6 +2957,8 @@ export component HomeWindow inherits Window {
     in property <bool> launch-has-cover: false;
     in-out property <string> library-title: "";
     in-out property <string> library-detail: "";
+    /* "Sort: Title|Year" of a system or collection grid (West changes it). */
+    in-out property <string> library-sort-hint: "";
     in-out property <[HomeCard]> library-games: [];
     in-out property <int> library-index: 0;
     in-out property <float> library-aspect: 0.75;
@@ -4575,8 +4577,12 @@ export component HomeWindow inherits Window {
                         text-size: 20px * root.home-s;
                         text-weight: 700;
                     }
+                    /* After the count, a system or collection grid's order
+                     * ("7 games · Year"; West switches title / release year,
+                     * user request 2026-12-09: plain text, no button hint). */
                     lib-count := Text {
-                        text: home-view.status != "" ? home-view.status : root.library-detail;
+                        text: home-view.status != "" ? home-view.status
+                            : root.library-detail + (root.library-sort-hint != "" ? " · " + root.library-sort-hint : "");
                         color: Theme.text-secondary;
                         font-size: 14px * root.home-s;
                         vertical-alignment: center;

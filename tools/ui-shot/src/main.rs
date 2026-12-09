@@ -1613,6 +1613,9 @@ fn main() {
         ui.set_library_card(favorites_tile.clone());
         ui.set_library_games(grid.clone()); ui.set_library_aspect(1.11); ui.set_library_title("Homebrew Favorites".into());
         ui.set_library_detail("7 games".into()); ui.set_library_index(2); ui.set_library_open(true);
+        /* A collection grid by release year: West switches the order. */
+        let s = ui.get_i18n_strings();
+        ui.set_library_sort_hint(s.row_data(896).unwrap_or_default());
     })));
     scenes.push(("home_grid_scrolled", Box::new(|ui| { ui.set_library_index(6); })));
     scenes.push(("home_notice", Box::new(|ui| {

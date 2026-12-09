@@ -137,6 +137,50 @@ check('collection filter', titles(cmd('SEARCH\tcollection=' + cid)) == ['Mario K
 check('collection + words', titles(cmd('SEARCH\tcollection=' + cid + '|q=zelda')) == [])
 check('unknown collection', titles(cmd('SEARCH\tcollection=nope')) == [])
 check('favorite command gone', cmd('FAVORITE\t' + mario + '\t1').startswith('ERR'))
+# Sort per list (user request 2026-12-09): each system and collection by
+# title (default) or release year, per user; search stays by title.
+cmd('SCAN')  # years come with a scan (the restarts above skipped the boot one)
+for _ in range(50):
+    time.sleep(0.1)
+    if 'scanning=0' in cmd('STATUS'):
+        break
+cmd('COLLECTION_ADD\t%s\t%s' % (cid, zid))
+snes = cmd('GAMES\tsystem:snes')
+check('sort: title by default', snes.startswith('sort=title\n')
+      and titles(snes) == ['Mario Kart', 'Super Mario World', 'Zelda'])
+check('sort: system by year', cmd('SORT\tsystem:snes\tyear') == 'OK\n'
+      and cmd('GAMES\tsystem:snes').startswith('sort=year\n')
+      and titles(cmd('GAMES\tsystem:snes')) == ['Super Mario World', 'Zelda', 'Mario Kart'])
+check('sort: other lists keep title', titles(cmd('GAMES\tcollection:' + cid)) == ['Mario Kart', 'Zelda']
+      and titles(cmd('SEARCH\tq=r')) == ['Mario Kart', 'Metroid Fusion', 'Super Mario World'])
+check('sort: collection by year', cmd('SORT\tcollection:%s\tyear' % cid) == 'OK\n'
+      and titles(cmd('GAMES\tcollection:' + cid)) == ['Zelda', 'Mario Kart'])
+open(ud + '/roms/gba/Advance Wars.gba', 'w').write('w' * 60)
+cmd('SCAN')
+for _ in range(50):
+    time.sleep(0.1)
+    if 'scanning=0' in cmd('STATUS') and 'Advance Wars' in cmd('GAMES\tsystem:gba'):
+        break
+check('sort: undated games keep title order', cmd('SORT\tsystem:gba\tyear') == 'OK\n'
+      and titles(cmd('GAMES\tsystem:gba')) == ['Advance Wars', 'Metroid Fusion'])
+check('sort: bad args refused', cmd('SORT\tsystem:nope\tyear').startswith('ERR')
+      and cmd('SORT\tcollection:nope\tyear').startswith('ERR') and cmd('SORT\tsystem:snes\tdate').startswith('ERR')
+      and cmd('SORT\trecent\tyear').startswith('ERR'))
+check('sort: saved per user', open(ud + '/users/' + user + '/library/sort.tsv').read()
+      == '# list order\nsystem:snes\tyear\ncollection:%s\tyear\nsystem:gba\tyear\n' % cid)
+proc.kill(); proc.wait()
+proc = start()
+for _ in range(50):
+    time.sleep(0.1)
+    if cmd('GAMES\tsystem:snes').startswith('sort='):
+        break
+check('sort: kept after restart', cmd('GAMES\tsystem:snes').startswith('sort=year\n')
+      and cmd('GAMES\tcollection:' + cid).startswith('sort=year\n'))
+check('sort: back to title', cmd('SORT\tsystem:snes\ttitle') == 'OK\n'
+      and cmd('GAMES\tsystem:snes').startswith('sort=title\n'))
+cmd('COLLECTION_DELETE\t' + cid)
+cmd('SORT\tsystem:gba\ttitle')
+check('sort: deleted collection dropped', open(ud + '/users/' + user + '/library/sort.tsv').read() == '# list order\n')
 proc.kill(); proc.wait()
 if fails:
     print(open(t + '/log').read()[-2000:])

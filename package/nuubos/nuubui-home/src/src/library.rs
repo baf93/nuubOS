@@ -130,6 +130,9 @@ struct LibraryState {
     /* Open grid: scope, title, aspect and its games. */
     grid_scope: String,
     grid: Vec<LibGame>,
+    /* Order of a system or collection grid, "title" or "year" (libraryd
+     * SORT, per list and user); empty for search results. */
+    grid_sort: String,
     /* Find view: the results strip and its search. */
     find: Vec<LibGame>,
     find_spec: String,
@@ -1133,6 +1136,7 @@ fn build_grid(ui: &HomeWindow, reset: bool) {
     ui.set_library_index(ui.get_library_index().clamp(0, (n - 1).max(0)));
     let all_ports = !games.is_empty() && games.iter().all(|g| g.system == "ports");
     ui.set_library_detail(system_count_label(ui, if all_ports { "ports" } else { "" }, n as i64).into());
+    ui.set_library_sort_hint(grid_sort_hint(ui).into());
     sync_focus(ui);
     keep_visible_covers(ui);
 }
@@ -1642,24 +1646,69 @@ pub fn start_library_listener(ui: &HomeWindow) {
 /* ---------------------------------------------------------------- */
 
 fn fetch_grid(ui: &HomeWindow, scope: String, reset: bool) {
+    fetch_grid_then(ui, scope, reset, None, None);
+}
+
+/* The grid's games from libraryd; `sort` first stores a new order of the
+ * list, `keep` refocuses that game in the reordered grid. */
+fn fetch_grid_then(ui: &HomeWindow, scope: String, reset: bool, sort: Option<String>, keep: Option<String>) {
     let weak = ui.as_weak();
     thread::spawn(move || {
+        if let Some(order) = &sort {
+            let _ = library_command(&format!("SORT\t{scope}\t{order}"));
+        }
         let command = match scope.strip_prefix("search:") {
             Some(spec) => format!("SEARCH\t{spec}"),
             None => format!("GAMES\t{scope}"),
         };
         let Ok(reply) = library_command(&command) else { return };
         let games = parse_games(&reply);
+        let order = reply.lines().find_map(|l| l.strip_prefix("sort=")).unwrap_or("").to_owned();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             let current = STATE.with(|st| st.borrow().grid_scope.clone());
             if current != scope {
                 return;
             }
-            STATE.with(|st| st.borrow_mut().grid = games);
+            if let Some(pos) = keep.and_then(|id| games.iter().position(|g| g.id == id)) {
+                ui.set_library_index(pos as i32);
+            }
+            STATE.with(|st| {
+                let mut st = st.borrow_mut();
+                st.grid = games;
+                st.grid_sort = order;
+            });
             build_grid(&ui, reset);
         });
     });
+}
+
+/* "Title" / "Year" in a system or collection grid header (West changes
+ * it; user 2026-12-09: plain text, no "Sort:" and no button hint). */
+fn grid_sort_hint(ui: &HomeWindow) -> String {
+    match STATE.with(|st| st.borrow().grid_sort.clone()).as_str() {
+        "title" => tr(ui, 831, "Title"),
+        "year" => tr(ui, 896, "Year"),
+        _ => String::new(),
+    }
+}
+
+/* West on a system or collection grid: title <-> release year (user
+ * request 2026-12-09: a choice per list), the focused game stays focused. */
+fn toggle_grid_sort(ui: &HomeWindow) -> bool {
+    let (scope, sort) = STATE.with(|st| {
+        let st = st.borrow();
+        (st.grid_scope.clone(), st.grid_sort.clone())
+    });
+    if sort.is_empty() || !(scope.starts_with("system:") || scope.starts_with("collection:")) {
+        return false;
+    }
+    let next = if sort == "year" { "title" } else { "year" };
+    STATE.with(|st| st.borrow_mut().grid_sort = next.to_owned());
+    ui.set_library_sort_hint(grid_sort_hint(ui).into());
+    let keep = focused_card(ui).filter(|c| c.kind == KIND_GAME).map(|c| c.key.to_string());
+    fetch_grid_then(ui, scope, false, Some(next.to_owned()), keep);
+    true
 }
 
 pub(crate) fn open_grid(ui: &HomeWindow, card: &HomeCard) {
@@ -1677,7 +1726,9 @@ pub(crate) fn open_grid(ui: &HomeWindow, card: &HomeCard) {
         let mut st = st.borrow_mut();
         st.grid_scope = scope.clone();
         st.grid.clear();
+        st.grid_sort.clear();
     });
+    ui.set_library_sort_hint("".into());
     ui.set_library_title(card.title.clone());
     ui.set_library_detail(card.detail.clone());
     ui.set_library_card(card.clone());
@@ -1699,7 +1750,9 @@ fn close_grid(ui: &HomeWindow) {
         let mut st = st.borrow_mut();
         st.grid_scope.clear();
         st.grid.clear();
+        st.grid_sort.clear();
     });
+    ui.set_library_sort_hint("".into());
     ui.set_library_open(false);
     ui.set_library_games(ModelRc::default());
     keep_visible_covers(ui);
@@ -1953,6 +2006,12 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
                     crate::gameui::open_system_from_home(ui, card.key.as_str(), card.title.as_str());
                 }
                 _ => {}
+            }
+            return;
+        }
+        "face_west" => {
+            if grid && toggle_grid_sort(ui) {
+                play_ui_sound("menu_confirm");
             }
             return;
         }
