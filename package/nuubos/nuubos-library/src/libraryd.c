@@ -1437,9 +1437,39 @@ static char *find_cover(int sys, const char *rel)
  * another format (GitHub #31: the .col stages of a PSP port were listed as
  * ColecoVision games).
  */
+/*
+ * ".md" is the Mega Drive ROM extension and Markdown's: README.md, the notes
+ * of a port (a copied ports folder on SD2, "ports.rocknix/apotris/apotris.md",
+ * Discord 2026-12-09) were listed as Mega Drive games. A cartridge starts
+ * with the 68000 vector table, which always holds zero bytes; a text file
+ * has none in its first 4 KB.
+ */
+static bool text_document(const char *rel, const char *name)
+{
+	char path[PATH_MAX];
+	unsigned char buf[4096];
+	ssize_t n;
+	int fd;
+
+	if (!has_suffix(name, "md", 2) || !rom_path(path, sizeof(path), rel))
+		return false;
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	n = read(fd, buf, sizeof(buf));
+	close(fd);
+	if (n <= 0)
+		return false;
+	for (ssize_t i = 0; i < n; i++)
+		if (buf[i] < 0x20 && buf[i] != '\t' && buf[i] != '\n' && buf[i] != '\r')
+			return false;
+	return true;
+}
+
 static int classify(const char *rel, const char *name, int folder_sys)
 {
 	int sys;
+
 
 	if (folder_sys >= 0)
 		return system_accepts(folder_sys, name) ? folder_sys : -1;
@@ -1496,6 +1526,8 @@ static void walk(struct scan_ctx *ctx, const char *sub, int depth, int folder_sy
 		}
 		if (system_by_extension(de->d_name) == -1)
 			continue; /* not a game format at all: ignore quietly */
+		if (text_document(rel, de->d_name))
+			continue; /* README.md and the like: no game either */
 		sys = classify(rel, de->d_name, folder_sys);
 		if (sys < 0) {
 			ref_add(&ctx->unclassified, rel);
@@ -1894,7 +1926,8 @@ static bool reconcile(struct scan_result *scan)
 		 * disc of a set, a file a playlist lists) or to no system: the
 		 * entry goes rather than staying unavailable. */
 		if (!g->seen && rom_path(path, sizeof(path), g->rel) && regular_file(path) &&
-		    (referenced_elsewhere(g->rel, g) || outside_its_folder(g->rel))) {
+		    (referenced_elsewhere(g->rel, g) || outside_its_folder(g->rel) ||
+		     text_document(g->rel, g->rel))) {
 			free(g->rel);
 			free(g->title);
 			free(g->cover);
