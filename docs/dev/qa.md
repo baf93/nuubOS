@@ -145,6 +145,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | BOOT-1 | N | clean boot: Home reached within the budget, no unclean-start record, every service running (`S*` list per device profile) |
 | BOOT-2 | N | dmesg after boot: no oops/WARN/BUG, no panfrost faults, no iommu page faults, no new error lines vs. the device's baseline |
 | BOOT-3 | N | slot status: running slot confirmed, `result=ok` |
+| BOOT-5 | N | STATE checked by e2fsck before the mount (`/run/nuubos/state-fsck` rc 0/1), no "mounting fs with errors" |
 | BOOT-4 | S | reboot loop x10: each boot clean, boot time stable |
 | STO-1 | R | SD1 and SD2 state, free space, rw test file inside a QA folder (deleted), exFAT and ext4 |
 | DIAG-1 | R | Diagnostics report: created, contains the expected logs, redaction (no credentials, no Wi-Fi keys) |

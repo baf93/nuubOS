@@ -20,6 +20,43 @@ state_device()
     nuubos_partition "$NUUBOS_PART_STATE"
 }
 
+# STATE is checked before every mount (2026-12-09): a STATE with ext4
+# errors was mounted as it was and stayed broken (an RG34XX SP on 1.0.0:
+# "deleted inode referenced" under network/ and regional/, Wi-Fi could not
+# be turned off, and the OTA's STATE copy failed, so the update was never
+# tried). -p repairs what is safe without questions; anything else gets
+# -y. The outcome is kept in /run/nuubos/state-fsck (Diagnostics) and,
+# when something was repaired or left, in recovery/history.log.
+STATE_FSCK=/run/nuubos/state-fsck
+
+check_state()
+{
+    command -v e2fsck >/dev/null 2>&1 || return 0
+    mkdir -p /run/nuubos
+    out="$(e2fsck -p "$1" 2>&1)"
+    rc=$?
+    mode=preen
+    if [ $((rc & 4)) -ne 0 ]; then
+        out="$out
+$(e2fsck -fy "$1" 2>&1)"
+        rc=$?
+        mode=full
+    fi
+    printf 'rc=%s\nmode=%s\n%s\n' "$rc" "$mode" "$out" | tail -n 60 > "$STATE_FSCK"
+    # 0 clean; 1 repaired; 2 repaired, reboot advised (not for an
+    # unmounted STATE); 4 and above: errors left.
+    [ "$rc" -eq 0 ] || log "STATE check: rc=$rc ($mode)"
+    STATE_FSCK_RC="$rc"
+}
+
+state_history()
+{
+    [ "${STATE_FSCK_RC:-0}" -eq 0 ] && return 0
+    mkdir -p "$STATE_DIR/recovery" 2>/dev/null &&
+        printf '%s state-fsck rc=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)" "$STATE_FSCK_RC" \
+            >> "$STATE_DIR/recovery/history.log"
+}
+
 mount_state()
 {
     STATE_DEV="$(state_device)" || {
@@ -35,6 +72,7 @@ mount_state()
     fi
 
     if ! grep -qs " $STATE_DIR " /proc/mounts; then
+        check_state "$STATE_DEV"
         if ! mount -t ext4 -o rw,noatime "$STATE_DEV" "$STATE_DIR"; then
             log "failed to mount $STATE_DEV on $STATE_DIR"
             return 1
@@ -680,6 +718,7 @@ prepare_ssh()
 start_state()
 {
     mount_state || return 1
+    state_history
 
     # An update whose new system slot did not start brings back the STATE
     # copy taken before it, before anything reads STATE (EPIC-048).

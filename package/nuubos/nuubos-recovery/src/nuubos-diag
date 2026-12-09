@@ -214,6 +214,19 @@ config()
         echo "-- ${f##*/}"
         tail -n 40 "$f" | redact
     done
+    # OTA outcome and the boot-time STATE check (S03nuubos-state).
+    sec update
+    bounded 5 nuubos-update-apply status
+    for f in "$R"/state/update/*; do
+        [ -f "$f" ] || continue
+        printf -- '-- %s: %s\n' "${f##*/}" "$(head -c 200 "$f" | tr '\n' ' ')"
+    done
+    sec state-fs
+    if [ -r "$R/run/nuubos/state-fsck" ]; then
+        cat "$R/run/nuubos/state-fsck"
+    else
+        echo "not checked"
+    fi
 }
 
 logs_dir()

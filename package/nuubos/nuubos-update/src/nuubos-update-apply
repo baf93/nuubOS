@@ -197,6 +197,17 @@ install()
     return 0
 }
 
+# An update that is not tried is announced at the next start (2026-12-09:
+# a console with a damaged STATE restarted into the old version without
+# a word); "failure" keeps the reason for Diagnostics.
+not_tried()
+{
+    state_set result failed
+    state_set failure "$1"
+    state_set announce failed
+    log "$1, not tried"
+}
+
 apply()
 {
     [ "$(state_get pending)" = 1 ] || return 0
@@ -204,8 +215,7 @@ apply()
     target="$(state_get target)"
     state_clear pending
     if [ "$target" != "$(other_slot "$running")" ]; then
-        state_set result failed
-        log "pending slot $target is not the inactive one, not tried"
+        not_tried "pending slot $target is not the inactive one"
         return 1
     fi
     # The copy holds trying=target: a restore keeps knowing what failed.
@@ -215,17 +225,16 @@ apply()
        ! mv "$SNAPSHOT_DIR/state.tar.tmp" "$SNAPSHOT_DIR/state.tar"; then
         rm -f "$SNAPSHOT_DIR/state.tar.tmp"
         state_clear trying
-        state_set result failed
-        log "STATE copy failed, not tried"
+        not_tried "STATE copy failed"
         return 1
     fi
     sync
     if ! write_slot_cfg "$running" "$target" "$TRIES"; then
         state_clear trying
-        state_set result failed
-        log "NUUBOS_BOOT not writable, not tried"
+        not_tried "NUUBOS_BOOT not writable"
         return 1
     fi
+    state_clear failure
     state_set result trying
     sync
     log "slot $target tried on the next boot"
@@ -276,6 +285,8 @@ announce()
             "$NOTIFYCTL" post update.result update.installed "version=$version" >/dev/null 2>&1 || return 0 ;;
         rolled-back)
             "$NOTIFYCTL" post update.result update.rolledback >/dev/null 2>&1 || return 0 ;;
+        failed)
+            "$NOTIFYCTL" post update.result update.failed >/dev/null 2>&1 || return 0 ;;
         *) return 0 ;;
     esac
     state_clear announce

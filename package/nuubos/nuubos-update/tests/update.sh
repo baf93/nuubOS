@@ -186,6 +186,18 @@ ck "fallback done once" 'echo later > "$R/state/settings"; A boot; [ "$(cat "$R/
 cp "$R/state/settings" "$T/s"; tar -C "$R/state" -cf "$SNAP/state.tar" .; touch "$SNAP/restoring"; rm -f "$R/state/settings"
 A boot
 ck "interrupted restore finished" '[ "$(cat "$R/state/settings")" = later ] && [ ! -f "$SNAP/restoring" ]'
+# A STATE that cannot be copied (a damaged file system, here an unreadable
+# file): not tried, the slot file untouched, announced at the next start.
+: > "$T/notified.log"; cp "$T/boot/nuubos-slot.cfg" "$T/slot.before"
+echo 1 > "$R/state/update/pending"; echo a > "$R/state/update/target"
+echo x > "$R/state/unreadable"; chmod 000 "$R/state/unreadable"
+if [ "$(id -u)" != 0 ]; then
+    A apply restart 2>/dev/null
+    ck "STATE copy failure: not tried" 'A status | grep -q "result=failed" && A status | grep -q "pending=0" && ! A status | grep -q "trying=a" && cmp -s "$T/boot/nuubos-slot.cfg" "$T/slot.before" && grep -qx "STATE copy failed" "$R/state/update/failure"'
+    A confirm >/dev/null
+    ck "not tried announced once" 'grep -qx "post update.result update.failed" "$T/notified.log" && A confirm >/dev/null && [ "$(wc -l < "$T/notified.log")" = 1 ]'
+fi
+rm -f "$R/state/unreadable"
 # Daily automatic check: notifies a new release once, at most once a day.
 : > "$T/notified.log"
 mkdir -p "$R/run"; rm -f "$R/state/update/notified" "$R/state/update/last-check" "$U/manifest"
