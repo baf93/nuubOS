@@ -139,6 +139,7 @@ check('unknown collection', titles(cmd('SEARCH\tcollection=nope')) == [])
 check('favorite command gone', cmd('FAVORITE\t' + mario + '\t1').startswith('ERR'))
 # Sort per list (user request 2026-12-09): each system and collection by
 # title (default) or release year, per user; search stays by title.
+open(ud + '/library/covers/snes/Super Mario World.png', 'w').write('png')
 cmd('SCAN')  # years come with a scan (the restarts above skipped the boot one)
 for _ in range(50):
     time.sleep(0.1)
@@ -151,6 +152,10 @@ check('sort: title by default', snes.startswith('sort=title\n')
 check('sort: system by year', cmd('SORT\tsystem:snes\tyear') == 'OK\n'
       and cmd('GAMES\tsystem:snes').startswith('sort=year\n')
       and titles(cmd('GAMES\tsystem:snes')) == ['Super Mario World', 'Zelda', 'Mario Kart'])
+def previews(scope):
+    line = [l for l in cmd('STATUS').splitlines() if l.startswith(scope + '\t')][0].split('\t')
+    return [os.path.basename(c)[:-4] for c in line[6 if scope.startswith('system') else 3:]]
+check('sort: previews follow the list, played first', previews('system=snes') == ['Zelda', 'Super Mario World', 'Mario Kart'])
 check('sort: other lists keep title', titles(cmd('GAMES\tcollection:' + cid)) == ['Mario Kart', 'Zelda']
       and titles(cmd('SEARCH\tq=r')) == ['Mario Kart', 'Metroid Fusion', 'Super Mario World'])
 check('sort: collection by year', cmd('SORT\tcollection:%s\tyear' % cid) == 'OK\n'
@@ -177,7 +182,8 @@ for _ in range(50):
 check('sort: kept after restart', cmd('GAMES\tsystem:snes').startswith('sort=year\n')
       and cmd('GAMES\tcollection:' + cid).startswith('sort=year\n'))
 check('sort: back to title', cmd('SORT\tsystem:snes\ttitle') == 'OK\n'
-      and cmd('GAMES\tsystem:snes').startswith('sort=title\n'))
+      and cmd('GAMES\tsystem:snes').startswith('sort=title\n')
+      and previews('system=snes') == ['Zelda', 'Mario Kart', 'Super Mario World'])
 cmd('COLLECTION_DELETE\t' + cid)
 cmd('SORT\tsystem:gba\ttitle')
 check('sort: deleted collection dropped', open(ud + '/users/' + user + '/library/sort.tsv').read() == '# list order\n')

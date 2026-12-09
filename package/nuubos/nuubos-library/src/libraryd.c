@@ -2713,31 +2713,44 @@ static void append_recent(struct strbuf *b, const char *key, size_t limit)
 	free(order);
 }
 
+static const struct game **sorted_games(bool (*keep)(const struct game *, const void *),
+					const void *arg, bool by_year, size_t *count);
+static bool keep_system(const struct game *g, const void *arg);
+static bool keep_collection(const struct game *g, const void *arg);
+
 /*
  * Cover previews of a system (sys >= 0) or a collection: up to PREVIEW_COUNT
- * covers of available games, most recently played first, then by title
- * order of the catalog. Appended as extra tab fields, line ended here.
+ * covers of available games, most recently played first, then in the order
+ * the list is sorted in (title or release year, SORT). Appended as extra tab
+ * fields, line ended here.
  */
 #define PREVIEW_COUNT 4
 static void append_previews(struct strbuf *b, int sys, const struct collection *col)
 {
 	const struct game *pick[PREVIEW_COUNT] = { NULL };
 	long long when[PREVIEW_COUNT] = { 0 };
-	size_t n = 0;
+	const struct game **list;
+	char scope[64];
+	size_t n = 0, count;
 
-	for (size_t i = 0; i < game_count; i++) {
-		const struct game *g = &games[i];
+	if (sys >= 0)
+		snprintf(scope, sizeof(scope), "system:%s", systems[sys].id);
+	else
+		snprintf(scope, sizeof(scope), "collection:%s", col->id);
+	list = sys >= 0 ? sorted_games(keep_system, &sys, year_scope(scope), &count)
+		: sorted_games(keep_collection, col, year_scope(scope), &count);
+	for (size_t i = 0; i < count; i++) {
+		const struct game *g = list[i];
 		const struct history_entry *h;
 		long long last;
 		size_t at;
 
 		if (!g->available || !g->cover)
 			continue;
-		if (sys >= 0 ? g->sys != sys : !id_list_has(col->games, col->count, g->id))
-			continue;
 		h = active_user[0] ? history_for(g->id, false) : NULL;
 		last = h ? hist_last(h) : 0;
-		/* Insertion into the short list sorted by last played. */
+		/* Insertion into the short list sorted by last played; ties
+		 * keep the list order. */
 		at = n;
 		while (at > 0 && when[at - 1] < last)
 			at--;
@@ -2752,6 +2765,7 @@ static void append_previews(struct strbuf *b, int sys, const struct collection *
 		pick[at] = g;
 		when[at] = last;
 	}
+	free(list);
 	for (size_t k = 0; k < n; k++)
 		sb_append(b, "\t%s", pick[k]->cover);
 	sb_append(b, "\n");
@@ -3751,6 +3765,8 @@ static void handle_command(struct client *c, char *line)
 		}
 		set_year_scope(arg, arg2[0] == 'y');
 		reply(c, save_sort() ? "ERR persistence\n" : "OK\n");
+		/* The tile previews follow the list order. */
+		notify_all();
 	} else if (!strcmp(line, "COLLECTION_RENAME") && arg && arg2) {
 		struct collection *col = collection_by_id(arg);
 
