@@ -2,12 +2,13 @@
 """D-PORTSD: nuubos-portsd (ports, PortMaster) in the host sandbox with a fake
 PortMaster downloader: check/install/remove/rollback/cancel and auto update,
 location (console / SD2 refused without a card), the 32-bit runtime
-(download with progress, cancel, remove), per-port media access
+(download with progress, cancel, remove; downloaded by itself after a
+PortMaster install or check unless the user removed it), per-port media access
 (persisted), session commands refused without a session, launches of
 missing ports or games refused. Real port sessions (sandbox, mounts,
 pause/resume) are the console's (PORT-1)."""
 # covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER daemon:portsd:RT_INSTALL daemon:portsd:RT_CANCEL daemon:portsd:RT_REMOVE
-import os, sys, time
+import os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
 import sandbox  # noqa: E402
 
@@ -21,15 +22,18 @@ def kv(text, key):
     v = [l.split('=', 1)[1] for l in text.splitlines() if l.startswith(key + '=')]
     return v[0] if v else None
 
+# The runtime file name of the image (nuubos-ports.mk), as the real helper writes it.
+RUNTIME = re.search(r'^NUUBOS_PORTS_ARMHF_FILE = (\S+)', open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))))), 'package/nuubos/nuubos-ports/nuubos-ports.mk')).read(), re.M).group(1)
 GET = '''case "$1" in
-check) echo "latest=2026.06.23" ;;
-install) [ -e /run/qa-slow ] && sleep 30; mkdir -p "$2/PortMaster" && echo '#!/bin/sh' > "$2/PortMaster/PortMaster.sh" && echo 2026.06.23 > "$2/PortMaster/version" ;;
-remove) rm -rf "$2/PortMaster" ;;
+check) echo "@latest 2026.06.23" ;;
+install) [ -e /run/qa-slow ] && sleep 30; mkdir -p "$2/PortMaster" && echo '#!/bin/sh' > "$2/PortMaster/PortMaster.sh" && echo 2026.06.23 > "$2/PortMaster/version" && echo "@done 2026.06.23" ;;
+remove) rm -rf "$2/PortMaster" && echo "@done" ;;
 runtime-install) echo "@progress 40"; [ -e /run/qa-slow ] && sleep 30
-    mkdir -p "$2/.nuubos" && echo qa > "$2/.nuubos/nuubos-armhf-runtime-1.squashfs" && echo "@done nuubos-armhf-runtime-1.squashfs" ;;
+    mkdir -p "$2/.nuubos" && echo qa > "$2/.nuubos/RUNTIME" && echo "@done RUNTIME" ;;
 runtime-remove) rm -f "$2/.nuubos/nuubos-armhf-runtime-"* ;;
 esac
-exit 0'''
+exit 0'''.replace('RUNTIME', RUNTIME)
 d = sandbox.Daemon('portsd', fakes={'/usr/lib/nuubos/nuubos-portmaster-get': GET})
 ports = '/userdata/roms/ports'
 os.makedirs(d.path(ports), exist_ok=True)
@@ -59,7 +63,14 @@ try:
     check('PM_INSTALL', c('PM_INSTALL') == 'OK\n' and wait('portmaster', 'installed'))
     check('version shown', kv(c('STATUS'), 'portmaster_version') == '2026.06.23')
     check('downloader called with the ports folder', any('install ' + ports in l for l in d.fake_calls()))
-    # The 32-bit runtime (docs/dev/ports-armhf.md).
+    # The 32-bit runtime (docs/dev/ports-armhf.md): a PortMaster install
+    # downloads it by itself (user decision 2026-12-10).
+    rt_calls = lambda: sum('runtime-install ' in l for l in d.fake_calls())
+    check('PortMaster install downloads the 32-bit runtime by itself', wait('armhf', 'installed') and rt_calls() == 1)
+    check('RT_REMOVE by the user', c('RT_REMOVE') == 'OK\n' and wait('armhf', 'absent')
+          and os.path.exists(d.path(ports + '/.nuubos/armhf-declined')))
+    check('PM_CHECK after a removal: no automatic download', c('PM_CHECK') == 'OK\n' and wait('portmaster_job', 'idle')
+          and not wait('armhf', 'installed', 1) and rt_calls() == 1)
     st = c('STATUS')
     # (armhf_size comes from nuubos-ports.mk: 0 in this host build)
     check('32-bit runtime absent, size field', kv(st, 'armhf') == 'absent' and kv(st, 'armhf_job') == 'idle'
@@ -70,7 +81,10 @@ try:
     check('RT_CANCEL', c('RT_CANCEL') == 'OK\n' and wait('armhf_job', 'idle') and kv(c('STATUS'), 'armhf') == 'absent'
           and kv(c('STATUS'), 'armhf_error') == '')
     os.unlink(d.path('/run/qa-slow'))
-    check('RT_INSTALL', c('RT_INSTALL') == 'OK\n' and wait('armhf', 'installed'))
+    check('RT_INSTALL clears the removal mark', not os.path.exists(d.path(ports + '/.nuubos/armhf-declined')))
+    check('PM_CHECK with the runtime missing downloads it by itself', c('PM_CHECK') == 'OK\n'
+          and wait('armhf', 'installed') and rt_calls() == 3)
+    check('RT_INSTALL', c('RT_INSTALL') == 'OK\n' and wait('armhf_job', 'idle') and kv(c('STATUS'), 'armhf') == 'installed')
     check('runtime downloader called with the ports folder', any('runtime-install ' + ports in l for l in d.fake_calls()))
     check('RT_REMOVE', c('RT_REMOVE') == 'OK\n' and wait('armhf', 'absent'))
     check('PM_AUTO_UPDATE 0', c('PM_AUTO_UPDATE', '0') == 'OK\n')

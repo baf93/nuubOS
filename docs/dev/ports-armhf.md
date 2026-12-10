@@ -11,6 +11,15 @@ aarch64 only; putting the armhf libraries in it would add ~70 MB to every
 console for the users who never run such a port. So the 32-bit userland is
 one squashfs that the console downloads on request, never part of the image
 or of an OTA payload.
+Since nightly 2 (user decision 2026-12-10, Discord: testers without it sent
+false incompatibility reports) the download starts by itself after a
+PortMaster install or update and after every PortMaster check while it is
+missing (consoles that had PortMaster before), never under a session or
+another job. A user who removes it from the PortMaster page gets the marker
+`<ports>/.nuubos/armhf-declined` (written on RT_REMOVE, cleared on
+RT_INSTALL): no automatic download after that. Checked on the RG40XX-V
+(install of PortMaster 2026.06.23 -> 80 MB runtime downloaded and verified
+by itself; removed -> a check does not bring it back). Host test d_portsd.py.
 
 ## The runtime (`tools/armhf-runtime/`)
 - `build.sh lock` (once per runtime version, in `nuubos-dev:0.5` as root):

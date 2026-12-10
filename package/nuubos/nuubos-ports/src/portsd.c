@@ -21,6 +21,9 @@
  * A port session gets it mounted read-only on /usr/lib/arm-linux-gnueabihf;
  * LAUNCH/LAUNCH_GAME of a port with only 32-bit ARM programs answers
  * "ERR armhf" while it is missing (Home then offers the download).
+ * Installing or updating PortMaster, and every PortMaster check, start the
+ * download by themselves while the runtime is missing, unless the user
+ * removed it (marker .nuubos/armhf-declined, cleared by RT_INSTALL).
  *
  * Every session runs in a sandbox (bubblewrap) that cannot touch the rest of
  * the device, at native speed (kernel namespaces, no emulation): its own
@@ -670,6 +673,28 @@ static int rt_job(void)
 static bool rt_present(void)
 {
 	return ports_root[0] && access(in_ports("/.nuubos/" ARMHF_RUNTIME_FILE), R_OK) == 0;
+}
+
+/* The user removed the 32-bit runtime: no automatic download any more. */
+static bool rt_declined(void)
+{
+	return ports_root[0] && access(in_ports("/.nuubos/armhf-declined"), F_OK) == 0;
+}
+
+static void set_rt_declined(bool declined)
+{
+	if (!ports_root[0])
+		return;
+	if (declined) {
+		int fd = open(in_ports("/.nuubos/armhf-declined"), O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+
+		if (fd >= 0) {
+			fsync(fd);
+			close(fd);
+		}
+	} else {
+		unlink(in_ports("/.nuubos/armhf-declined"));
+	}
 }
 
 static const char *pm_job_name(void)
@@ -2318,6 +2343,23 @@ static ssize_t read_job(int slot)
 	return n;
 }
 
+/* Everyone who uses ports gets the 32-bit runtime without asking
+ * (user decision 2026-12-10: a download, not part of the image): after a
+ * PortMaster install/update and after a check (consoles that had PortMaster
+ * before this rule). Never under a session or another job, never again
+ * after the user removed it. */
+static void auto_runtime(const char *why)
+{
+	if (!pm_version[0] || rt_present() || rt_declined() || session.state != SESSION_IDLE ||
+	    pm_job() >= 0 || rt_job() >= 0)
+		return;
+	if (!start_pm_job(JOB_RT_INSTALL))
+		return;
+	rt_error[0] = '\0';
+	rt_progress = 0;
+	log_msg("portsd: 32-bit runtime automatic download (%s)", why);
+}
+
 static void finish_job(int slot, int status)
 {
 	struct job done;
@@ -2349,6 +2391,8 @@ static void finish_job(int slot, int status)
 			pm_error[0] = '\0';
 			log_msg("portsd: portmaster automatic update %s -> %s", pm_version, pm_latest);
 		}
+		if (j->ok && exited_ok)
+			auto_runtime("check");
 		break;
 	case JOB_INSTALL:
 		pm_progress = -1;
@@ -2361,6 +2405,8 @@ static void finish_job(int slot, int status)
 		}
 		log_msg("portsd: portmaster install status=%d error=%s version=%s", status,
 			j->error[0] ? j->error : "-", pm_version[0] ? pm_version : "-");
+		if (j->ok && exited_ok)
+			auto_runtime("portmaster install");
 		break;
 	case JOB_MOVE:
 		pm_progress = -1;
@@ -2649,6 +2695,8 @@ static void handle_command(struct client *c, char *line)
 			reply(c, "ERR spawn\n");
 			return;
 		}
+		/* The user's choice: a removal stops the automatic download. */
+		set_rt_declined(!install);
 		rt_error[0] = '\0';
 		rt_progress = install ? 0 : -1;
 		reply(c, "OK\n");
