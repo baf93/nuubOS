@@ -1,0 +1,42 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] Default language follows the frontend (nuubOS)
+
+With reicast_language at Default the core left the system language in
+the flash as it was, and a flash without user settings says Japanese:
+European discs that follow the console language (Crazy Taxi) showed
+Japanese text. Default now takes the frontend's language
+(RETRO_ENVIRONMENT_GET_LANGUAGE): Japanese, English, German, French,
+Spanish or Italian, English for every other language. An explicit
+choice still wins.
+
+Upstream: not submitted (nuubOS).
+---
+diff --git a/core/libretro/libretro.c b/core/libretro/libretro.c
+--- a/core/libretro/libretro.c
++++ b/core/libretro/libretro.c
+@@ -1146,6 +1146,25 @@
+    }
+    else
+          settings.dreamcast.language = 6;
++   /* Default: the frontend's language, not whatever the flash holds (a
++    * new flash says Japanese, and European discs follow it). Languages
++    * the Dreamcast does not have get English. */
++   if (settings.dreamcast.language == 6)
++   {
++      unsigned lang = RETRO_LANGUAGE_ENGLISH;
++
++      if (!environ_cb(RETRO_ENVIRONMENT_GET_LANGUAGE, &lang))
++         lang = RETRO_LANGUAGE_ENGLISH;
++      switch (lang)
++      {
++         case RETRO_LANGUAGE_JAPANESE: settings.dreamcast.language = 0; break;
++         case RETRO_LANGUAGE_GERMAN:   settings.dreamcast.language = 2; break;
++         case RETRO_LANGUAGE_FRENCH:   settings.dreamcast.language = 3; break;
++         case RETRO_LANGUAGE_SPANISH:  settings.dreamcast.language = 4; break;
++         case RETRO_LANGUAGE_ITALIAN:  settings.dreamcast.language = 5; break;
++         default:                      settings.dreamcast.language = 1; break;
++      }
++   }
+ 
+    var.key = CORE_OPTION_NAME "_div_matching";
+ 
