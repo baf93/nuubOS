@@ -209,7 +209,7 @@ struct scan_item {
 	int year;
 	int players;
 	char *genre;
-	char *meta_title; /* arcade_names() systems only */
+	char *meta_title; /* arcade_names() systems, or a title the user chose */
 };
 
 struct scan_result {
@@ -1572,14 +1572,18 @@ static bool arcade_names(int sys)
 	return false;
 }
 
-/* Year, players, genre and arcade title of a game's metadata file (scan
- * thread). */
+/* Year, players, genre and list title of a game's metadata file (scan
+ * thread). The scraped title replaces the file name for arcade systems
+ * * (short set names) and for a game the user identified: a search
+ * name ("search=", Advanced Search) or an accepted match ("match=user").
+ * Other games keep their file name, which may be a localized title. */
 static void read_meta_index(struct scan_item *it)
 {
 	char stem[512];
 	char path[PATH_MAX];
 	char line[1024];
 	FILE *fp;
+	bool user_named = false;
 
 	rom_stem(it->rel, stem, sizeof(stem));
 	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", systems[it->sys].id, stem))
@@ -1616,12 +1620,18 @@ static void read_meta_index(struct scan_item *it)
 		} else if (!strncmp(line, "genre=", 6) && line[6] && tsv_safe(line + 6)) {
 			free(it->genre);
 			it->genre = xstrdup(line + 6);
-		} else if (!strncmp(line, "title=", 6) && line[6] && tsv_safe(line + 6) && arcade_names(it->sys)) {
+		} else if (!strncmp(line, "title=", 6) && line[6] && tsv_safe(line + 6)) {
 			free(it->meta_title);
 			it->meta_title = xstrdup(line + 6);
+		} else if ((!strncmp(line, "search=", 7) && line[7]) || !strcmp(line, "match=user")) {
+			user_named = true;
 		}
 	}
 	fclose(fp);
+	if (!user_named && !arcade_names(it->sys)) {
+		free(it->meta_title);
+		it->meta_title = NULL;
+	}
 }
 
 static void *scan_main(void *arg)
@@ -1896,11 +1906,11 @@ static bool reconcile(struct scan_result *scan)
 		free(g->genre);
 		g->genre = it->genre;
 		it->genre = NULL;
-		if (arcade_names(g->sys)) {
-			free(g->title);
-			g->title = it->meta_title ? it->meta_title : title_from_rel(g->sys, it->rel);
-			it->meta_title = NULL;
-		}
+		/* The list title follows read_meta_index(): a search name set or
+		 * cleared changes it at the next scan. */
+		free(g->title);
+		g->title = it->meta_title ? it->meta_title : title_from_rel(g->sys, it->rel);
+		it->meta_title = NULL;
 		if (strcmp(g->rel, it->rel)) {
 			/* Moved to another folder: same game, new location. */
 			free(g->rel);
