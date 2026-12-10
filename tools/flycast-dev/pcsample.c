@@ -44,12 +44,22 @@ int main(int argc, char **argv)
 		struct timespec ts = { 0, 1000000000L / hz };
 		struct regs r;
 		struct iovec io = { &r, sizeof(r) };
-		int st;
+		int st = 0;
 
 		nanosleep(&ts, NULL);
 		if (ptrace(PTRACE_INTERRUPT, tid, 0, 0) != 0)
 			break;
-		if (waitpid(tid, &st, __WALL) < 0)
+		/* A signal for the thread stops it here too (signal-delivery
+		 * stop): hand it on, or it is lost. Flycast fills its block table
+		 * one page at a time from SIGSEGV: a lost one re-runs the faulting
+		 * load until the end, which showed as 54-100 % on one load in
+		 * bm_GetCodeByVAddr (2026-12-10). */
+		while (waitpid(tid, &st, __WALL) >= 0 && WIFSTOPPED(st)
+				&& (st >> 16) != PTRACE_EVENT_STOP) {
+			ptrace(PTRACE_CONT, tid, 0, (void *)(long)WSTOPSIG(st));
+			ptrace(PTRACE_INTERRUPT, tid, 0, 0);
+		}
+		if (!WIFSTOPPED(st))
 			break;
 		if (ptrace(PTRACE_GETREGSET, tid, (void *)NT_PRSTATUS, &io) == 0)
 			printf("%llx %llx %llx\n", (unsigned long long)r.pc,

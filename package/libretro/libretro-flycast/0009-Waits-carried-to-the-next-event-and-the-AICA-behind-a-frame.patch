@@ -1,0 +1,540 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] Waits carried to the next event, the AICA left behind a frame (nuubOS)
+
+Shenmue II was ~50 fps on the H700 with this core (60 with nuubOS 1.0's):
+the emulation thread spent a fifth of its time in the game's wait for the
+next frame, a loop of several blocks reading two counters around an
+empty call whose callee pushes and pops a register.
+
+1. The ARM64 recompiler watches wait sites (wait_site.h) under the legacy
+   timing too. There a site looks only in the last SITE_WINDOW (128)
+   cycles of a slice (two instructions a pass: a count kept down at every
+   pass cost DoA2 5 %), a block counts as storing only if it stores other
+   than by pushing (@-r15), and a block that stores writes the cycles
+   left in the slice to Sh4cntx.write_mark (one store, in place of the
+   load-add-store of sh4_write_gen); reading SPG_STATUS moves the
+   generation (its line comes from the clock). A site found waiting also
+   takes off the whole time slices up to the one in which the
+   scheduler's next event comes: between two events a slice only counts
+   sh4_sched_next down, so every event comes at the same emulated time.
+
+2. That asks for the samples of the rest of the frame at once, and the
+   emulation thread then waited for the AICA thread at the end of the
+   frame. The AICA thread is now let off up to AICA_BEHIND_MAX (1024)
+   samples behind there: it makes them while the next frame is emulated
+   and they go out with that frame's sound. FlushAudioFrame() takes the
+   samples out under aica_lock and sends them after it; whatever takes
+   the machine between frames (emu_hold_machine(): save states, reset,
+   unload, threading off) and a reset the game asks for wait for the
+   AICA to catch up; a state keeps the same held-back samples.
+
+CubeXX, frameskip off, against 0001-0008: Shenmue II slot 6 49.5 ->
+55.6-58 fps; DoA2 fight 46.2 -> 45.6 (noise); Crazy Taxi unchanged.
+
+Upstream: not submitted (nuubOS).
+---
+diff --git a/core/hw/aica/aica.c b/core/hw/aica/aica.c
+--- a/core/hw/aica/aica.c
++++ b/core/hw/aica/aica.c
+@@ -264,9 +264,13 @@
+ 			aica_lock_give();
+ 			made++;
+ 			retro_atomic_store_release_int(&aica_made, made);
+-			/* (caught up: libAICA_Sync() may be waiting for it) */
+-			if (retro_atomic_load_acquire_int(&aica_asked) == made)
+-				retro_eventcount_notify(&aica_ec);
++			/* (caught up: libAICA_Sync() may be waiting for it; or as
++			 * near as libAICA_SyncBehind() asks at the end of a frame) */
++			{
++				const int behind = (int)((unsigned)retro_atomic_load_acquire_int(&aica_asked) - (unsigned)made);
++				if (behind == 0 || behind == AICA_BEHIND_MAX)
++					retro_eventcount_notify(&aica_ec);
++			}
+ 			continue;
+ 		}
+ 		key = retro_eventcount_prepare_wait(&aica_ec);
+@@ -293,7 +297,13 @@
+ 		asic_CancelInterrupt(holly_SPU_IRQ);
+ }
+ 
+-void libAICA_Sync(void)
++/* (asked - made, the counts going round as ints do) */
++static int aica_behind(int asked)
++{
++	return (int)((unsigned)asked - (unsigned)retro_atomic_load_acquire_int(&aica_made));
++}
++
++void libAICA_SyncBehind(int behind)
+ {
+ 	if (aica_thread == NULL)
+ 		return;
+@@ -303,10 +313,10 @@
+ 	{
+ 		int key;
+ 		const int asked = retro_atomic_load_acquire_int(&aica_asked);
+-		if (retro_atomic_load_acquire_int(&aica_made) == asked)
++		if (aica_behind(asked) <= behind)
+ 			break;
+ 		key = retro_eventcount_prepare_wait(&aica_ec);
+-		if (retro_atomic_load_acquire_int(&aica_made) == asked)
++		if (aica_behind(asked) <= behind)
+ 			retro_eventcount_cancel_wait(&aica_ec);
+ 		else
+ 			retro_eventcount_commit_wait(&aica_ec, key);
+@@ -314,6 +324,11 @@
+ 	aica_pass_sh4_ints();
+ }
+ 
++void libAICA_Sync(void)
++{
++	libAICA_SyncBehind(0);
++}
++
+ static bool aica_thread_start(void)
+ {
+ 	if (aica_thread != NULL)
+diff --git a/core/hw/aica/aica_if.h b/core/hw/aica/aica_if.h
+--- a/core/hw/aica/aica_if.h
++++ b/core/hw/aica/aica_if.h
+@@ -39,6 +39,7 @@
+ void libAICA_Term(void);
+ /* nuubOS: (aica_thread.h) */
+ void libAICA_Sync(void);
++void libAICA_SyncBehind(int behind);
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/core/hw/aica/aica_thread.h b/core/hw/aica/aica_thread.h
+--- a/core/hw/aica/aica_thread.h
++++ b/core/hw/aica/aica_thread.h
+@@ -53,5 +53,12 @@
+  * of it (at the end of each frame, so that between frames the AICA is
+  * where the SH4 is, as without the thread) */
+ void libAICA_Sync(void);
++/* nuubOS: the same, as long as it is more than @behind samples behind */
++void libAICA_SyncBehind(int behind);
++/* The most samples the AICA thread is left behind at the end of a frame
++ * (libretro.c): its sound goes out with a later frame's, and it has never
++ * more than a frame and this much to hand on (AUDIO_BUFFER_SIZE in
++ * audiostream.c is 4096) */
++#define AICA_BEHIND_MAX 1024
+ /* Whether this is the AICA's own thread */
+ bool aica_on_own_thread(void);
+diff --git a/core/hw/pvr/spg.c b/core/hw/pvr/spg.c
+--- a/core/hw/pvr/spg.c
++++ b/core/hw/pvr/spg.c
+@@ -5,6 +5,7 @@
+ #include "hw/holly/sb.h"
+ #include "hw/maple/maple_if.h"
+ #include "hw/sh4/sh4_sched.h"
++#include "hw/sh4/sh4_if.h"
+ #include "oslib/oslib.h"
+ 
+ u32 in_vblank;
+@@ -536,6 +537,13 @@
+ void spg_sync(void)
+ {
+ 	const u64 now = sh4_sched_now64();
++#if FEAT_SHREC != DYNAREC_NONE
++	/* nuubOS: the line comes from the clock, not from an event: a loop
++	 * that reads it is not one that only waits, under the legacy timing,
++	 * where a wait is carried on to the next event (dyna/wait_site.h) */
++	if (!settings.dynarec.AccurateTiming)
++		sh4_write_gen++;
++#endif
+ 	if (now == synced_at)
+ 		return;
+ 	spg_beam();
+diff --git a/core/hw/sh4/dyna/wait_site.c b/core/hw/sh4/dyna/wait_site.c
+--- a/core/hw/sh4/dyna/wait_site.c
++++ b/core/hw/sh4/dyna/wait_site.c
+@@ -2,6 +2,7 @@
+ #include "shil.h"
+ #include "hw/sh4/sh4_core.h"
+ #include "hw/sh4/sh4_sched.h"
++#include "hw/sh4/sh4_interpreter.h"
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -30,7 +31,7 @@
+ 	const shil_opcode *ops = block->oplist;
+ 	u32 n = block->op_count, i, reg;
+ 
+-	if (sh4_block_writes(block))
++	if (sh4_block_moves_gen(block))
+ 		return true;
+ 	if (block->BranchBlock != block->vaddr)
+ 		return false;
+@@ -101,13 +102,56 @@
+ 	return false;
+ }
+ 
++/* A push (@-r15): without the MMU the decoder takes 4 off r15 and then
++ * stores to it, or (rm being r15 itself) stores at -4 and then takes it off
++ * (DM_WriteM, decoder.c). A store to @r15 or @(disp,r15) is not one: that
++ * is where a local variable lives. */
++static bool is_push(const shil_opcode *ops, u32 i)
++{
++	const shil_opcode *op = &ops[i], *before = i > 0 ? &ops[i - 1] : NULL;
++
++	if (op->op != shop_writem || !shil_is_reg(&op->rs1) || shil_reg(&op->rs1) != reg_r15)
++		return false;
++	if (shil_is_imm(&op->rs3))
++		return (s32)op->rs3._imm < 0;
++	return shil_is_null(&op->rs3) && before != NULL && before->op == shop_sub
++		&& shil_is_reg(&before->rd) && shil_reg(&before->rd) == reg_r15
++		&& shil_is_reg(&before->rs1) && shil_reg(&before->rs1) == reg_r15
++		&& shil_is_imm(&before->rs2);
++}
++
++bool sh4_block_moves_gen(const RuntimeBlockInfo *block)
++{
++	u32 i;
++	if (settings.dynarec.AccurateTiming)
++		return sh4_block_writes(block);
++	for (i = 0; i < block->op_count; i++)
++	{
++		const shil_opcode *op = &block->oplist[i];
++		if ((op->op == shop_writem && !is_push(block->oplist, i)) || op->op == shop_ifb || op->op == shop_pref)
++			return true;
++	}
++	return false;
++}
++
++/* (wait_site.h: write_mark, the ARM64 recompiler's) */
++static bool no_store_since(const WaitSite *site)
++{
++#ifdef __aarch64__
++	return Sh4cntx.write_mark > site->cycles;
++#else
++	(void)site;
++	return true;
++#endif
++}
++
+ s32 sh4_wait_check(WaitSite *site, s32 cycles)
+ {
+ 	const u64 now = sh4_sched_now64();
+ 
+ 	if (site->valid && site->slice == now)
+ 	{
+-		if (site->gen == sh4_write_gen && !memcmp(site->regs, &Sh4cntx, sizeof(site->regs)))
++		if (site->gen == sh4_write_gen && no_store_since(site) && !memcmp(site->regs, &Sh4cntx, sizeof(site->regs)))
+ 		{
+ 			s32 pass;
+ 			site->backoff = 0;
+@@ -122,6 +166,12 @@
+ 			if (pass > 0 && cycles > pass)
+ 				cycles -= (cycles - 1) / pass * pass;
+ 			site->cycles = cycles;
++			/* nuubOS, legacy timing: and the slices up to the one in which
++			 * the next event comes, empty ones that would only count
++			 * sh4_sched_next down (UpdateSystem()); that event then comes
++			 * at the end of this slice, as at the end of the last of them */
++			if (!settings.dynarec.AccurateTiming && Sh4cntx.sh4_sched_next >= SH4_TIMESLICE)
++				Sh4cntx.sh4_sched_next -= Sh4cntx.sh4_sched_next / SH4_TIMESLICE * SH4_TIMESLICE;
+ 			return cycles;
+ 		}
+ 		/* it wrote something, or its registers moved: a loop with work to do */
+diff --git a/core/hw/sh4/dyna/wait_site.h b/core/hw/sh4/dyna/wait_site.h
+--- a/core/hw/sh4/dyna/wait_site.h
++++ b/core/hw/sh4/dyna/wait_site.h
+@@ -33,7 +33,28 @@
+  * The recompilers emit the code: a count kept down at each site, a call to
+  * sh4_wait_check() when it runs out, and the move of sh4_write_gen at the
+  * top of a block that stores. Only under the accurate SH4 timing, and
+- * only with the MMU off. */
++ * only with the MMU off.
++ *
++ * nuubOS: the ARM64 recompiler watches under the legacy timing too, and
++ * there a site found waiting also lets go of the whole time slices that
++ * would still pass before the next event of the scheduler (sh4_wait_check()):
++ * nothing can change what the loop reads before then, and between two
++ * events a slice only counts down sh4_sched_next. A game waiting in a loop
++ * of several blocks for its next frame (Shenmue II: two counters in memory
++ * read around an empty call) cost the emulation thread a fifth of its time.
++ * The ARM64 recompiler does not move sh4_write_gen in a block that stores,
++ * which took a load, an add and a store: it writes Sh4cntx.write_mark, the
++ * cycles left in the slice as the block starts (str w27). The counter only
++ * goes down within a slice and the end of one writes SH4_TIMESLICE there,
++ * so a block that stored after a site took its copy, with the counter at
++ * site->cycles, has left the mark at or below that, whatever other sites
++ * did meanwhile; a mark from before can only make a site miss a wait.
++ * Under the legacy timing a block whose only stores are pushes (@-r15) does
++ * not count as storing: a pass that comes back with the same registers pushed the
++ * same values to the same place, and the callee of that wait saves a
++ * register. Any other store does (a counter on the stack is
++ * @(disp,r15)), and so does reading SPG_STATUS, whose line the clock gives:
++ * a game waiting for one line is not to be carried past it. */
+ #ifndef SH4_DYNA_WAIT_SITE_H
+ #define SH4_DYNA_WAIT_SITE_H
+ #include <stddef.h>
+@@ -70,6 +91,12 @@
+ /* Whether a block can change anything but registers */
+ bool sh4_block_writes(const RuntimeBlockInfo *block);
+ 
++/* Whether a block moves the generation on as it starts: under the accurate
++ * timing one that can change anything but registers, under the legacy one
++ * one that can change anything but registers and the stack it pushes to */
++bool sh4_block_moves_gen(const RuntimeBlockInfo *block);
++
++
+ /* Called by a block going back, when its site's count has run out, with
+  * the cycle counter as the block has it there. Returns the counter to go on
+  * with: less by whole passes if the processor is going round in a loop
+diff --git a/core/hw/sh4/sh4_if.h b/core/hw/sh4/sh4_if.h
+--- a/core/hw/sh4/sh4_if.h
++++ b/core/hw/sh4/sh4_if.h
+@@ -370,6 +370,13 @@
+ 			 * it here before a call that can reach an on-chip register, and
+ 			 * writes SH4_TIMESLICE here before the end-of-slice update. */
+ 			int cycle_counter;
++
++			/* nuubOS, the ARM64 recompiler (wait_site.h): a block that
++			 * stores writes what is left of the time slice here as it
++			 * starts, one instruction; the end of a slice writes
++			 * SH4_TIMESLICE. In a save state, as all of this is, and of no
++			 * meaning there. */
++			s32 write_mark;
+ 		};
+ 		u64 raw[64-8];
+ 	};
+diff --git a/core/libretro/audiostream.c b/core/libretro/audiostream.c
+--- a/core/libretro/audiostream.c
++++ b/core/libretro/audiostream.c
+@@ -2,6 +2,7 @@
+ #include "emulator.h"
+ #include "hw/maple/vmu_beep.h"
+ #include "hw/aica/aica.h"
++#include "hw/aica/aica_thread.h"
+ #include "oslib/audiostream.h"
+ 
+ #include <string.h>
+@@ -64,21 +65,33 @@
+  * is stopped at the frame boundary, so this is not gated on dc_is_running(). */
+ void FlushAudioFrame(void)
+ {
++   /* nuubOS: what is sent, taken out under aica_lock and sent after it:
++    * the AICA thread may still be making the samples of the frame
++    * (libAICA_SyncBehind()), and writes them under the lock; the frontend
++    * may block in the callback, and the thread is not to wait for it */
++   static SoundFrame out[AUDIO_BUFFER_SIZE];
++   u32 count = 0;
+    /* Of the last tick made, the hardware has only put out the part that
+     * lies before the end of this frame; hold the rest back, on top of the
+     * one tick this runs behind. */
+    const u32 keep = AUDIO_TICK_SAMPLES - libAICA_SamplesIntoTick();
+ 
++   aica_lock_take();
+    if (writePtr > keep)
+    {
+-      const u32 count = writePtr - keep;
++      count = writePtr - keep;
++      memcpy(out, Buffer, count * sizeof(Buffer[0]));
++      memmove(Buffer, Buffer + count, keep * sizeof(Buffer[0]));
++      writePtr = keep;
++   }
++   aica_lock_give();
+ 
++   if (count != 0)
++   {
+       /* (a VMU's beep goes on top, only on what is sent: the samples held
+        * back, which a state carries, are the console's alone) */
+-      vmu_beep_mix(Buffer, count);
+-      audio_batch_cb((const int16_t*)Buffer, count);
+-      memmove(Buffer, Buffer + count, keep * sizeof(Buffer[0]));
+-      writePtr = keep;
++      vmu_beep_mix(out, count);
++      audio_batch_cb((const int16_t*)out, count);
+    }
+ }
+ 
+@@ -100,14 +113,21 @@
+ void AudioHoldbackSerialize(void **data, unsigned int *total_size)
+ {
+    s16 samples[AUDIO_TICK_SAMPLES * 2];
+-   u32 count = writePtr <= AUDIO_TICK_SAMPLES ? writePtr : 0;
++   /* nuubOS: the last of the samples made, as many as FlushAudioFrame()
++    * would hold back: with the AICA thread let off behind at the end of a
++    * frame, those before them were not sent yet (they go with the next
++    * frame); a state has the same bytes either way. (The machine is held
++    * and the AICA caught up: emu_hold().) */
++   const u32 keep  = AUDIO_TICK_SAMPLES - libAICA_SamplesIntoTick();
++   const u32 count = writePtr <= keep ? writePtr : keep;
++   const u32 first = writePtr - count;
+    u32 i;
+ 
+    memset(samples, 0, sizeof(samples));
+    for (i = 0; i < count; i++)
+    {
+-      samples[i * 2]     = Buffer[i].l;
+-      samples[i * 2 + 1] = Buffer[i].r;
++      samples[i * 2]     = Buffer[first + i].l;
++      samples[i * 2 + 1] = Buffer[first + i].r;
+    }
+    LIBRETRO_S(count);
+    LIBRETRO_SA(samples, AUDIO_TICK_SAMPLES * 2);
+diff --git a/core/libretro/libretro.c b/core/libretro/libretro.c
+--- a/core/libretro/libretro.c
++++ b/core/libretro/libretro.c
+@@ -97,6 +97,7 @@
+ #include "../archive/archive.h"
+ #include "../imgread/common.h"
+ #include "../hw/aica/dsp.h"
++#include "../hw/aica/aica_thread.h"
+ /* nuubOS: (hw/aica/aica_thread.h) */
+ void libAICA_Sync(void);
+ #include "cheats.h"
+@@ -217,12 +218,18 @@
+    {
+       if (retro_atomic_load_acquire_int(&reset_requested))
+       {
++         libAICA_Sync();
+          dc_reset(false);
+          retro_atomic_store_release_int(&reset_requested, 0);
+       }
+       dc_run();
+-      /* nuubOS: the AICA thread catches up before the frame is over */
+-      libAICA_Sync();
++      /* nuubOS: the AICA thread is let off up to AICA_BEHIND_MAX samples
++       * behind at the end of a frame: the last samples of a frame, asked
++       * for all at once when the game waits for the next one (wait_site.h),
++       * are made while the next frame is emulated, and go out with that
++       * frame's sound. Whatever takes the machine between frames
++       * (emu_hold_machine()) waits for it to catch up. */
++      libAICA_SyncBehind(AICA_BEHIND_MAX);
+       emu_baton_end_frame(&emu_baton);
+    }
+ 
+@@ -258,6 +265,15 @@
+    emu_baton_hold(&emu_baton);
+ }
+ 
++/* nuubOS: the machine taken between frames (save states, reset, unload,
++ * threading off): the AICA thread caught up with it too, as it is left
++ * behind at the end of a frame (emu_thread_func()). Not at each frame. */
++static void emu_hold_machine(void)
++{
++   emu_hold();
++   libAICA_Sync();
++}
++
+ static void emu_release(void)
+ {
+    emu_baton_release(&emu_baton);
+@@ -279,7 +295,7 @@
+ #if !defined(TARGET_NO_THREADS)
+    if (!on && emu_thread_started)
+    {
+-      emu_hold();
++      emu_hold_machine();
+       retro_atomic_store_release_int(&emu_thread_leaves_machine, 1);
+       emu_baton_tell_thread_to_exit(&emu_baton);
+       emu_thread_join();
+@@ -459,7 +475,7 @@
+    /* When auto-save states are enabled this is needed to prevent the core from shutting down before */
+    /* any save state actions are still running - which results in partial saves */
+ #if !defined(TARGET_NO_THREADS)
+-   emu_hold();
++   emu_hold_machine();
+    emu_release();
+    emu_baton_free(&emu_baton);
+ #endif
+@@ -1996,7 +2012,7 @@
+ void retro_reset (void)
+ {
+ #if !defined(TARGET_NO_THREADS)
+-   emu_hold();
++   emu_hold_machine();
+ #endif
+ 
+    settings.dreamcast.cable = 3;
+@@ -3249,7 +3265,7 @@
+ 	    * so no save state on another thread is in the middle of it, then
+ 	    * let the thread shut it down. */
+ 	   DEBUG_LOG(COMMON, "Waiting for emu thread to end...\n");
+-	   emu_hold();
++	   emu_hold_machine();
+ 	   emu_baton_tell_thread_to_exit(&emu_baton);
+ 	   emu_thread_join();
+ 	   emu_thread_started = false;
+@@ -3328,7 +3344,7 @@
+    bool result = false ;
+ 
+ #if !defined(TARGET_NO_THREADS)
+-   emu_hold();
++   emu_hold_machine();
+ #endif
+ 
+    /* (what a Patch Manager title changed for the picture alone, put back) */
+@@ -3373,7 +3389,7 @@
+    bool mmu_was, strict_was;
+ 
+ #if !defined(TARGET_NO_THREADS)
+-   emu_hold();
++   emu_hold_machine();
+ #endif
+    /* video memory is replaced whole: nothing still on its way to it is wanted */
+    rtt_watch_forget();
+diff --git a/core/rec-ARM64/rec_arm64.c b/core/rec-ARM64/rec_arm64.c
+--- a/core/rec-ARM64/rec_arm64.c
++++ b/core/rec-ARM64/rec_arm64.c
+@@ -712,6 +712,11 @@
+ 	}
+ }
+ 
++
++/* nuubOS: the cycles before the end of a slice in which a wait site looks,
++ * under the legacy timing (compile_block()) */
++#define SITE_WINDOW 128
++
+ /* The end of a block that goes to @target and nowhere else: to the block
+  * that is there, @linked, once it is known - until then to @stub, which
+  * finds it or has it compiled, and has this written again
+@@ -1652,6 +1657,8 @@
+ 	/* (the timers' time is the end of the slice here: see cycle_counter in sh4_if.h) */
+ 	mov_wi(c, 0, SH4_TIMESLICE);
+ 	a64m_ls(e, A64_STRW, 0, a64_mem_off(CTX, offsetof(Sh4Context, cycle_counter)));
++	/* nuubOS: and the stores' mark of the slice (wait_site.h) */
++	a64m_ls(e, A64_STRW, 0, a64_mem_off(CTX, offsetof(Sh4Context, write_mark)));
+ 	gen_call_runtime(c, (uintptr_t)&UpdateSystem, true);
+ 	mov_xx(c, LR, NPC);
+ 	a64m_cbz(e, true, false, 0, &do_interrupts);
+@@ -2414,14 +2421,12 @@
+ 		a64m_ls(e, A64_STRW, CYC, a64_mem_off(A64_SP, 8));
+ 	}
+ 
+-	accurate = settings.dynarec.AccurateTiming && !mmu_enabled();
+-	if (accurate && sh4_block_writes(block))
++	/* nuubOS: under the legacy timing too (wait_site.h) */
++	accurate = !mmu_enabled();
++	if (accurate && sh4_block_moves_gen(block))
+ 	{
+ 		/* a block that can change something other than a register says so: see wait_site.h */
+-		a64_mov_imm(e, true, 1, (uintptr_t)&sh4_write_gen);
+-		a64m_ls(e, A64_LDRW, 0, a64_mem_off(1, 0));
+-		a64m_addsub(e, false, false, false, 0, 0, OP_IMM(1), false);
+-		a64m_ls(e, A64_STRW, 0, a64_mem_off(1, 0));
++		a64m_ls(e, A64_STRW, CYC, ctx_mem(&Sh4cntx.write_mark));
+ 	}
+ 
+ 	for (i = 0; i < block->op_count; i++)
+@@ -2453,7 +2458,17 @@
+ 			a64_label over;
+ 			a64_label_init(&over);
+ 
+-			a64_mov_imm(e, true, 1, (uintptr_t)&site->skip);
++			/* nuubOS, legacy timing: a look only near the end of the slice,
++			 * two instructions a pass and no memory before it (a count kept
++			 * down at every pass of every loop cost DoA2 5 %): a wait whose
++			 * pass is up to half of SITE_WINDOW cycles still comes by twice
++			 * there, and is found (Shenmue II's: ~33) */
++			if (!settings.dynarec.AccurateTiming)
++			{
++				a64m_addsub(e, false, true, true, A64_ZR, CYC, OP_IMM(SITE_WINDOW), false);
++				a64_b_label(e, A64_GT, 0, &over);
++			}
++			a64m_ldr_lit(e, &c->pool, 0x58000000u, 1, (uintptr_t)&site->skip);
+ 			a64m_ls(e, A64_LDRW, 0, a64_mem_off(1, 0));
+ 			a64m_addsub(e, false, true, true, 0, 0, OP_IMM(1), false);
+ 			a64m_ls(e, A64_STRW, 0, a64_mem_off(1, 0));
