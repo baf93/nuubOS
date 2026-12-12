@@ -30,3 +30,11 @@ case ":${LD_PRELOAD:-}:" in
   *libgl_nuubos_shim.so*) ;;
   *) export LD_PRELOAD="libgl_nuubos_shim.so${LD_PRELOAD:+:$LD_PRELOAD}" ;;
 esac
+
+# Ports whose launcher points SDL at gl4es although the program renders on
+# GLES by itself: the gl4es request switches the shim to its desktop GL
+# identity, and doukutsu-rs then draws nothing (black window, 2026-12-12;
+# fine on GLES). Keep the shim's gl4es redirect, without the desktop identity.
+case "${0##*/}" in
+  [Dd]oukutsu*) export NUUBOS_SHIM_DESKTOP_GL=0 ;;
+esac

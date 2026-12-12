@@ -56,15 +56,23 @@ d=/roms/ports/qa-port
   # X11-only ports: Xwayland started by portsd, DISPLAY set, a client connects.
   python3 -I -c 'import ctypes; x = ctypes.CDLL("libX11.so.6"); x.XOpenDisplay.restype = ctypes.c_void_p; assert x.XOpenDisplay(None)' 2>/dev/null &&
     echo "x11=ok display=$DISPLAY" || echo "x11=missing display=$DISPLAY"
+  # A bundled gl4es folder first in LD_LIBRARY_PATH (libgl_default.txt): the
+  # shim's redirect of gl4es's libEGL must load Mesa's, not gl4es's again
+  # (doukutsu-rs overflowed its stack, 2026-12-12).
+  LD_LIBRARY_PATH="$d/gl4es.aarch64" python3 -I -c 'import ctypes; ctypes.CDLL("'"$d"'/gl4es.aarch64/libEGL.so.1"); m = open("/proc/self/maps").read(); print("egl_redirect=" + ("mesa" if "/usr/lib/libEGL.so.1" in m and "gl4es" not in m else "gl4es"))' 2>/dev/null ||
+    echo "egl_redirect=failed"
+  # Shim quirk: doukutsu-rs keeps the gl4es redirect without the desktop GL identity.
+  [ "$(BASH_ENV=/usr/lib/nuubos/ports/bash-env.sh bash "$d/Doukutsu-rs.sh")" = "0" ] && echo "douk_quirk=ok" || echo "douk_quirk=missing"
 } > "$d/result" 2>&1
 sleep 120
 PORT
 remote "chmod +x '$root/QA Port Test.sh' && mkdir -p '$root/qa-port/x11' && cp /usr/lib/nuubos/xwayland/libX11.so.6 '$root/qa-port/x11/libX11.so.6'"
+remote "mkdir -p '$root/qa-port/gl4es.aarch64' && cp /usr/lib/libz.so.1 '$root/qa-port/gl4es.aarch64/libEGL.so.1' && printf 'echo \${NUUBOS_SHIM_DESKTOP_GL:-unset}\n' > '$root/qa-port/Doukutsu-rs.sh'"
 remote "cat > '$root/qa-port/rt.squashfs'" < "$REPO/.cache/nuubos/qa-port.squashfs"
 out="$(remote "nuubos-portsctl launch 'QA Port Test.sh'")"
 check "launch ($out)" grep -q '^OK' <<<"$out"
 check "session running" w state running 15
-for _ in $(seq 1 15); do remote "[ -s '$root/qa-port/result' ] && grep -q squashfs= '$root/qa-port/result'" && break; sleep 1; done
+for _ in $(seq 1 30); do remote "[ -s '$root/qa-port/result' ] && grep -q douk_quirk= '$root/qa-port/result'" && break; sleep 1; done
 res="$(remote "cat '$root/qa-port/result' 2>/dev/null")"
 qa_log "$(tr '\n' ' ' <<<"$res")"
 check "port ran" grep -q '^ran=1' <<<"$res"
@@ -79,6 +87,8 @@ check "libc runs under the GL shim (PortMaster CFW_GLIBC)" grep -q "^glibc=2\\.[
 check "pulse server socket in the session" grep -q '^pulse=ok' <<<"$res"
 check "compatibility libraries load by name (ld.so.cache)" grep -q '^compat=ok' <<<"$res"
 check "X11 port: Xwayland display reachable" grep -q '^x11=ok' <<<"$res"
+check "GL shim: gl4es libEGL redirected to Mesa's, not found again in LD_LIBRARY_PATH" grep -q '^egl_redirect=mesa' <<<"$res"
+check "GL shim: doukutsu-rs without the desktop GL identity (bash-env.sh)" grep -q '^douk_quirk=ok' <<<"$res"
 remote 'nuubos-portsctl pause' >/dev/null;  check "pause (cgroup frozen)" w paused 1 5
 remote 'nuubos-portsctl resume' >/dev/null; check "resume" w paused 0 5
 remote 'nuubos-portsctl quit' >/dev/null;   check "quit, back to idle" w state idle 15

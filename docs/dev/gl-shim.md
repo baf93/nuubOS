@@ -75,6 +75,27 @@ pointer after `realloc`, in-place widening over unread input indices;
 reading it; `GL_GENERATE_MIPMAP` never ran (`ff_has_mipmap_id(0)`);
 `ensure_scratch_key` raced between threads (now `pthread_once`).
 
+## doukutsu-rs (2026-12-12, WhatPriceLJN's black screen on 1.0.0)
+- 1.0.0 (no shim): the launcher points SDL at the bundled gl4es, whose desktop
+  GL path draws black on nuubOS (sound and input work).
+- Nightly 1: stack overflow at start. Found with a temporary SIGSEGV backtrace
+  preload (the sandbox cannot dump core: exFAT, `suid_dumpable=0`, user
+  namespace): gl4es's `eglGetPlatformDisplayEXT` called itself. PortMaster's
+  `libgl_default.txt` puts `$GAMEDIR/gl4es.aarch64` first in
+  `LD_LIBRARY_PATH`, so the shim's redirect of gl4es's libEGL to the bare
+  "libEGL.so.1" found gl4es's libEGL again. Fix: `mesa_path()`, the redirected
+  `libEGL.so.1` / `libGLESv2.so.2` (and `ensure_gl_ptrs`) open the copy next
+  to the shim (each ABI's Mesa sits beside its shim). Hardening in the same
+  change: `real_sym()` never keeps one of the shim's own exports as a "real"
+  pointer (dlsym on RTLD_DEFAULT or the program handle finds the preloaded
+  aliases first).
+- After that it ran but drew black in the shim's desktop GL mode (switched on
+  by the gl4es libGL request; shaders translate without errors, cause not
+  found yet). doukutsu-rs renders on GLES by itself, so `bash-env.sh` sets
+  `NUUBOS_SHIM_DESKTOP_GL=0` for launchers named `doukutsu*`. Open: why
+  desktop mode draws nothing for it (a per-feature bisect of mode C/G.2).
+- QA PORT-1 checks both (a fake gl4es libEGL in `LD_LIBRARY_PATH`, the quirk).
+
 ## Status in Beacon (2026-12-04)
 - aarch64 build in the image (`BR2_PACKAGE_GL_NUUBOS_SHIM`, selected by
   nuubos-ports); armhf build: in the downloadable 32-bit runtime

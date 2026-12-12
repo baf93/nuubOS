@@ -1253,6 +1253,28 @@ __attribute__((destructor)) static void shim_dtor(void)
    bundled gl4es desktop path drew a black window on nuubOS. This redirect
    is not gated by NUUBOS_SHIM_DESKTOP_GL; that variable only controls the
    identity/version wrappers. */
+/* Mesa's own copy of a redirected library: the one next to the shim (each
+   ABI's Mesa sits beside its shim). PortMaster's libgl_default.txt puts the
+   port's gl4es folder first in LD_LIBRARY_PATH, so a bare "libEGL.so.1"
+   found gl4es's libEGL again; with its libGL redirected to Mesa GLES, its
+   eglGetPlatformDisplayEXT called itself until the stack overflowed
+   (doukutsu-rs, 2026-12-12). */
+static const char *mesa_path(const char *soname)
+{
+    static __thread char buf[PATH_MAX];
+    Dl_info self;
+    if (!dladdr((const void *)mesa_path, &self) || !self.dli_fname)
+        return soname;
+    const char *slash = strrchr(self.dli_fname, '/');
+    if (!slash)
+        return soname;
+    int n = snprintf(buf, sizeof(buf), "%.*s/%s", (int)(slash - self.dli_fname),
+                     self.dli_fname, soname);
+    if (n <= 0 || n >= (int)sizeof(buf) || access(buf, R_OK) != 0)
+        return soname;
+    return buf;
+}
+
 __attribute__((visibility("default")))
 void *dlopen(const char *file, int flags)
 {
@@ -1270,6 +1292,8 @@ void *dlopen(const char *file, int flags)
             desktop_request = strcmp(file, "libGLESv2.so.2") != 0;
             file = "libGLESv2.so.2";
         }
+        if (!strcmp(file, "libEGL.so.1") || !strcmp(file, "libGLESv2.so.2"))
+            file = mesa_path(file);
         if (requested != file)
             shim_trace("dlopen: %s -> %s desktop=%d\n", requested, file,
                        desktop_mode() || desktop_request);
@@ -1288,6 +1312,29 @@ void *dlopen(const char *file, int flags)
    name. Real pointers are cached once in the corresponding slots, and a
    generic gl* lookup goes through shim_lookup_gl() (wrappers first, real
    GLES symbols second). */
+/* The real function behind one of our hooks. dlsym(RTLD_DEFAULT, ...) or on
+   the main program's handle finds the shim's own exported alias first (it is
+   preloaded); kept as the "real" pointer, every name the shim does not
+   handle itself would call back into the shim until the stack overflows
+   (doukutsu-rs, 2026-12-12). A pointer inside the shim is looked up again
+   past it. */
+static int shim_owns(const void *p)
+{
+    Dl_info self, other;
+    if (!p || !dladdr((const void *)shim_owns, &self) || !dladdr(p, &other))
+        return 0;
+    return self.dli_fbase == other.dli_fbase;
+}
+
+static void *real_sym(void *handle, const char *name)
+{
+    void *(*dsym)(void *, const char *) = real_dlsym_fn;
+    void *p = dsym(handle, name);
+    if (shim_owns(p))
+        p = dsym(RTLD_NEXT, name);
+    return shim_owns(p) ? NULL : p;
+}
+
 __attribute__((visibility("default")))
 void *dlsym(void *handle, const char *name)
 {
@@ -1295,17 +1342,17 @@ void *dlsym(void *handle, const char *name)
     void *(*dsym)(void *, const char *) = real_dlsym_fn;
     if (strcmp(name, "SDL_GL_GetProcAddress") == 0) {
         if (!real_sdl_getproc)
-            real_sdl_getproc = dsym(handle, name);
+            real_sdl_getproc = real_sym(handle, name);
         return (void *)shim_SDL_GL_GetProcAddress;
     }
     if (strcmp(name, "eglGetProcAddress") == 0) {
         if (!real_egl_getproc)
-            real_egl_getproc = dsym(handle, name);
+            real_egl_getproc = real_sym(handle, name);
         return (void *)shim_eglGetProcAddress;
     }
     if (strcmp(name, "eglSwapInterval") == 0) {
         if (!real_egl_swap_interval)
-            real_egl_swap_interval = dsym(handle, name);
+            real_egl_swap_interval = real_sym(handle, name);
         return (void *)shim_egl_swap_interval;
     }
     static const char *egl_names[] = {
@@ -1319,7 +1366,7 @@ void *dlsym(void *handle, const char *name)
     for (size_t i = 0; i < sizeof(egl_names) / sizeof(egl_names[0]); i++) {
         if (strcmp(name, egl_names[i]) == 0) {
             if (!*egl_slots[i])
-                *egl_slots[i] = dsym(handle, name);
+                *egl_slots[i] = real_sym(handle, name);
             void *hook = shim_lookup_egl(name);
             return hook ? hook : dsym(handle, name);
         }
@@ -1638,11 +1685,12 @@ static void *shim_lookup_egl(const char *name)
 static void ensure_gl_ptrs(void)
 {
     shim_ensure_init();
+    const char *gles = mesa_path("libGLESv2.so.2");
     void *h = ((void *(*)(const char *, int))real_dlopen_fn)(
-        "libGLESv2.so.2", RTLD_NOLOAD | RTLD_LAZY);
+        gles, RTLD_NOLOAD | RTLD_LAZY);
     if (!h)
         h = ((void *(*)(const char *, int))real_dlopen_fn)(
-            "libGLESv2.so.2", shim_dl_flags("libGLESv2.so.2", RTLD_LAZY | RTLD_GLOBAL));
+            gles, shim_dl_flags(gles, RTLD_LAZY | RTLD_GLOBAL));
     if (!h) {
         shim_trace("ensure_gl_ptrs: libGLESv2.so.2 unavailable\n");
         return;
