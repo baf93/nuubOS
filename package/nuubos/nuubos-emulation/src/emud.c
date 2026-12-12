@@ -1598,17 +1598,30 @@ static bool data_away(void)
 	return false;
 }
 
-/* Systems whose frames keep the H700 GPU or CPU near its limit: they keep
- * the default swap order (see NUUBOS_SWAP_WAIT_AFTER at the launch). */
-static bool heavy_system(const char *system)
+/* Systems whose cores finish a frame early enough for Mesa's commit-first
+ * swap (see NUUBOS_SWAP_WAIT_AFTER at the launch). A list of the light
+ * ones, not of the heavy ones (2026-12-12, CubeXX in Battery Saver,
+ * seconds under 58 fps with / without it): Out Run (FBNeo) 55/60 avg 45 ->
+ * 0/60, Street Fighter Alpha 3 11/45 -> 0, Star Fox (SNES Super FX) 38/45
+ * avg 51 -> 0, Virtua Racing (32X) 26/45 -> 0, Double Dragon 5/75 -> 0;
+ * Mega Drive, PC Engine, GBA, MSX, NES unchanged with it. The emulation of
+ * frame N+1 cannot overlap the GPU drawing N, so a core that needs more
+ * than a few ms a frame repeats frames; a system missing here only keeps
+ * the default swap order (about one frame more of input latency). */
+static bool commit_first_system(const char *system)
 {
-	static const char *const heavy[] = {
-		"dreamcast", "naomi", "atomiswave", "n64", "psp", "nds", "saturn", NULL
+	static const char *const light[] = {
+		"nes", "fds", "gb", "gbc", "gba", "megaduck", "pokemini", "supervision",
+		"mastersystem", "gamegear", "sg1000", "megadrive", "pcengine", "pcecd",
+		"ngp", "wonderswan", "lynx", "virtualboy", "msx", "coleco",
+		"intellivision", "vectrex", "channelf", "odyssey2", "atari2600",
+		"atari5200", "atari7800", "zxspectrum", "amstradcpc", "gamate",
+		"gamecom", "pico8", "tic80", "lutro", NULL
 	};
 	int i;
 
-	for (i = 0; heavy[i]; i++)
-		if (!strcmp(system, heavy[i]))
+	for (i = 0; light[i]; i++)
+		if (!strcmp(system, light[i]))
 			return true;
 	return false;
 }
@@ -4744,10 +4757,11 @@ static void exec_retroarch(char **argv, const char *base, const char *ra_dir,
 	 * 0007); before, the wait came first and each frame reached labwc
 	 * one refresh later. Input -> screen 57 -> 40.6 ms with the
 	 * latency probe core on the CubeXX (2026-10-23, docs/dev/input.md).
-	 * Heavy systems keep the wait first: their frames reach the GPU
+	 * Other systems keep the wait first: their frames reach the GPU
 	 * late, committed at once they missed the vblank (Crazy Taxi
-	 * while driving ~60 -> 40 fps, user 2026-10-23). */
-	if (!heavy_system(session.system))
+	 * while driving ~60 -> 40 fps, user 2026-10-23; arcade, SNES and
+	 * 32X games 2026-12-12, commit_first_system()). */
+	if (commit_first_system(session.system))
 		setenv("NUUBOS_SWAP_WAIT_AFTER", "1", 1);
 	execv(RETROARCH_BIN, argv);
 	_exit(127);
