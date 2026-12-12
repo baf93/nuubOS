@@ -1564,7 +1564,8 @@ static void walk(struct scan_ctx *ctx, const char *sub, int depth, int folder_sy
  * scraped title instead of the file name. */
 static bool arcade_names(int sys)
 {
-	static const char *const ids[] = { "arcade", "fbneo", "mame", "neogeo", "atomiswave", "naomi" };
+	static const char *const ids[] = { "arcade", "fbneo", "mame", "neogeo", "atomiswave", "naomi",
+					   "cps1", "cps2", "cps3" };
 
 	for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
 		if (!strcmp(systems[sys].id, ids[i]))

@@ -15,12 +15,12 @@ t = tempfile.mkdtemp()
 run, ud, share = t + '/run', t + '/userdata', t + '/share'
 user = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
 meta = ud + '/library/metadata'
-for d in (run + '/user', share, ud + '/users/' + user + '/library', ud + '/roms/gba', ud + '/roms/arcade',
-          meta + '/gba', meta + '/arcade'):
+for d in (run + '/user', share, ud + '/users/' + user + '/library', ud + '/roms/gba', ud + '/roms/arcade', ud + '/roms/cps2',
+          meta + '/gba', meta + '/arcade', meta + '/cps2'):
     os.makedirs(d, exist_ok=True)
 open(share + '/systems.conf', 'w').write(open(src + '/systems.conf').read())
 open(run + '/user/active', 'w').write(user + '\n')
-for f in ('gba/Ace Attorney 1.gba', 'gba/Il Re Leone.gba', 'gba/Picked.gba', 'arcade/samsho2.zip'):
+for f in ('gba/Ace Attorney 1.gba', 'gba/Il Re Leone.gba', 'gba/Picked.gba', 'arcade/samsho2.zip', 'cps2/sfa3.zip'):
     open(ud + '/roms/' + f, 'wb').write(b'\x00' * 1024)
 HEAD = '# nuubOS game metadata (provider-neutral)\nprovider=screenscraper\n'
 SEARCHED = HEAD + 'match=auto\nsearch=phoenix wright - ace attorney\ntitle=Phoenix Wright - Ace Attorney\n'
@@ -28,6 +28,8 @@ open(meta + '/gba/Ace Attorney 1.txt', 'w').write(SEARCHED)
 open(meta + '/gba/Il Re Leone.txt', 'w').write(HEAD + 'match=auto\ntitle=The Lion King\n')
 open(meta + '/gba/Picked.txt', 'w').write(HEAD + 'match=user\ntitle=Picked Title\n')
 open(meta + '/arcade/samsho2.txt', 'w').write(HEAD + 'match=auto\ntitle=Samurai Shodown II\n')
+# CPS-1/2/3 are set names too (Discord crathiin 2026-11-13).
+open(meta + '/cps2/sfa3.txt', 'w').write(HEAD + 'match=auto\ntitle=Street Fighter Alpha 3\n')
 
 
 def build(source, exe, flags):
@@ -82,7 +84,7 @@ def titles(binary):
                 break
             time.sleep(0.1)
         out = {}
-        for system in ('gba', 'arcade'):
+        for system in ('gba', 'arcade', 'cps2'):
             for l in cmd('GAMES\tsystem:' + system).splitlines():
                 if l.startswith('game='):
                     f = l.split('\t')
@@ -107,6 +109,7 @@ check('searched game: the found title', 'Phoenix Wright - Ace Attorney' in got a
 check('accepted match: the found title', 'Picked Title' in got)
 check('automatic match: the file name stays', 'Il Re Leone' in got and 'The Lion King' not in got)
 check('arcade: the scraped title, as before', 'Samurai Shodown II' in got)
+check('CPS-2: the scraped title, not the set name', 'Street Fighter Alpha 3' in got and 'sfa3' not in got)
 # The user clears the search name: the next scan brings the file name back.
 open(meta + '/gba/Ace Attorney 1.txt', 'w').write(HEAD + 'match=auto\ntitle=Phoenix Wright - Ace Attorney\n')
 got = titles(exe)
