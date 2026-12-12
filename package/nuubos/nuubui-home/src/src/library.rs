@@ -120,8 +120,44 @@ struct LibSnapshot {
 
 enum CoverState {
     Loading,
-    Ready(Image, f32),
+    /* Picture, aspect, and the file's (size, mtime) when it was decoded. */
+    Ready(Image, f32, Option<CoverStamp>),
     Failed,
+}
+
+type CoverStamp = (u64, i64, i64);
+
+fn cover_stamp(path: &str) -> Option<CoverStamp> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path.strip_suffix(TRIM_SUFFIX).unwrap_or(path)).ok()?;
+    Some((meta.len(), meta.mtime(), meta.mtime_nsec()))
+}
+
+/* A new library snapshot (a scrape, Advanced Search, a cover the user
+ * replaced): forget decoded covers whose file changed under the same path,
+ * and failed ones (the file may exist now), so the lists show the new
+ * picture without a restart. At most COVER_CACHE_LIMIT stats. */
+fn drop_changed_covers() {
+    STATE.with(|st| {
+        let mut st = st.borrow_mut();
+        let stale: Vec<String> = st
+            .covers
+            .iter()
+            .filter(|(key, c)| match c {
+                CoverState::Ready(_, _, stamp) => {
+                    let path = key.rsplit_once('@').map_or(key.as_str(), |(p, _)| p);
+                    cover_stamp(path) != *stamp
+                }
+                CoverState::Failed => true,
+                CoverState::Loading => false,
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in stale {
+            st.covers.remove(&key);
+            st.lru.retain(|k| k != &key);
+        }
+    });
 }
 
 #[derive(Default)]
@@ -725,6 +761,7 @@ fn spawn_cover_decoder(ui: &HomeWindow, rx: std::sync::Arc<Mutex<mpsc::Receiver<
             if !cover_still_wanted(&key) {
                 continue;
             }
+            let stamp = cover_stamp(&path);
             let img = load_cover_scaled(&path, target);
             let shaped = img.as_ref().and_then(|i| shape_cover(i, target, radius));
             let weak = weak.clone();
@@ -738,7 +775,7 @@ fn spawn_cover_decoder(ui: &HomeWindow, rx: std::sync::Arc<Mutex<mpsc::Receiver<
                     }
                     cover_wanted(&key, false);
                     let entry = match shaped {
-                        Some((buf, aspect)) => CoverState::Ready(Image::from_rgba8_premultiplied(buf), aspect),
+                        Some((buf, aspect)) => CoverState::Ready(Image::from_rgba8_premultiplied(buf), aspect, stamp),
                         None => CoverState::Failed,
                     };
                     st.covers.insert(key.clone(), entry);
@@ -765,7 +802,7 @@ fn request_cover(ui: &HomeWindow, path: &str, small: bool) -> Option<(Image, f32
     STATE.with(|st| {
         let mut st = st.borrow_mut();
         match st.covers.get(&key) {
-            Some(CoverState::Ready(img, aspect)) => {
+            Some(CoverState::Ready(img, aspect, _)) => {
                 let out = Some((img.clone(), *aspect));
                 st.lru.retain(|k| k != &key);
                 st.lru.push_back(key);
@@ -1252,6 +1289,7 @@ fn apply_snapshot(ui: &HomeWindow, snap: LibSnapshot) {
         st.snap = snap;
         changed
     });
+    drop_changed_covers();
     if user_changed {
         /* Another user's Home starts at the top, on Recently Played
          * even while it is empty (user request 2026-10-08). */
