@@ -172,6 +172,10 @@ struct audio_state {
 	bool volume_config_dirty;
 	struct timespec volume_config_due;
 	bool pipewire_volume_dirty;
+	/* A failed route apply waits ROUTE_RETRY_MS before the next try
+	 * (main loop timer), instead of retrying on every event. */
+	bool route_retry;
+	unsigned long long route_retry_due;
 	struct timespec pipewire_volume_due;
 
 	int subscribers[MAX_SUBSCRIBERS];
@@ -719,6 +723,13 @@ static int apply_pipewire_default(const char *selected,
 	return -1;
 }
 
+/* While PipeWire/WirePlumber are still starting (boot), the route helper
+ * fails after up to 1.5 s; retried on every HDMI/Bluetooth/USB event it kept
+ * the main loop busy for seconds and STATUS (web Audio page, 4 s timeout)
+ * waited behind it. One try per ROUTE_RETRY_MS, the main loop retries. */
+#define ROUTE_RETRY_MS 1000ULL
+static unsigned long long monotonic_ms(void);
+
 static void reconcile_selection(struct audio_state *state)
 {
 	const struct audio_outputs outputs = {
@@ -739,9 +750,15 @@ static void reconcile_selection(struct audio_state *state)
 	 * connected). Unrelated Bluetooth events must not force the stored
 	 * master back over a volume the headset changed itself (AVRCP absolute
 	 * volume). */
-	if (strcmp(state->applied_route, state->selected) == 0)
+	if (strcmp(state->applied_route, state->selected) == 0) {
+		state->route_retry = false;
 		return;
+	}
 	state->applied_route[0] = '\0';
+	if (state->route_retry && monotonic_ms() < state->route_retry_due)
+		return;
+	state->route_retry = true;
+	state->route_retry_due = monotonic_ms() + ROUTE_RETRY_MS;
 
 	if (apply_pipewire_default(state->selected, state->sink_id,
 				   sizeof(state->sink_id)) != 0) {
@@ -751,13 +768,15 @@ static void reconcile_selection(struct audio_state *state)
 		return;
 	}
 	/* A route without its master volume is not applied: leave
-	 * applied_route empty so the next sink event retries. */
+	 * applied_route empty so the next sink event (or the retry timer)
+	 * tries again. */
 	if (apply_selected_master_volume(state) < 0) {
 		fprintf(stderr,
 			"nuubos-audiod: failed to set %s PipeWire volume\n",
 			state->selected);
 		return;
 	}
+	state->route_retry = false;
 	(void)copy_string(state->applied_route,
 			  sizeof(state->applied_route),
 			  state->selected);
@@ -1040,6 +1059,14 @@ static int main_loop_timeout_ms(const struct audio_state *state)
 	}
 	if (state->volume_config_dirty) {
 		remaining = deadline_remaining_ms(&state->volume_config_due);
+		if (timeout < 0 || remaining < timeout)
+			timeout = remaining;
+	}
+	if (state->route_retry) {
+		unsigned long long now = monotonic_ms();
+
+		remaining = state->route_retry_due > now ?
+			(long long)(state->route_retry_due - now) : 0;
 		if (timeout < 0 || remaining < timeout)
 			timeout = remaining;
 	}
@@ -3907,6 +3934,13 @@ int main(int argc, char **argv)
 		    flush_volume_config(&state) != 0)
 			fprintf(stderr,
 				"nuubos-audiod: deferred volume persist failed\n");
+		if (state.route_retry && monotonic_ms() >= state.route_retry_due) {
+			reconcile_selection(&state);
+			if (!state.route_retry) {
+				reroute_owned_streams(&state);
+				emit_state_changed(dbus_conn, &state);
+			}
+		}
 
 		if (rc == 0)
 			continue;

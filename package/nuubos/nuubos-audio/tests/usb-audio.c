@@ -196,12 +196,41 @@ static void test_registry_routing(void)
 	sink_watch_close(&watch);
 }
 
+/* A failing route apply (PipeWire still starting at boot) is retried once
+ * per ROUTE_RETRY_MS by the main loop timer, not on every event: the
+ * events must not keep the loop (and STATUS) busy. */
+static void test_route_retry(void)
+{
+	struct audio_state state = {0};
+	load_config(&state);
+	strcpy(state.mode, "auto");
+	state.hdmi_known = true;
+	state.hdmi_available = true;
+	assert(setenv("PW_FIXTURE", "{\"20\":{\"node.name\":\"nuubos_hdmi\",\"media.class\":\"Audio/Sink\"}}", 1) == 0);
+	assert(setenv("PW_FAIL_DEFAULT", "1", 1) == 0);
+	long size = helper_log_size();
+	reconcile_selection(&state);
+	long after_first = helper_log_size();
+	assert(after_first > size && state.route_retry && state.applied_route[0] == '\0');
+	for (int i = 0; i < 5; i++)
+		reconcile_selection(&state);
+	assert(helper_log_size() == after_first); /* no new try before the timer */
+	int timeout = main_loop_timeout_ms(&state);
+	assert(timeout >= 0 && timeout <= (int)ROUTE_RETRY_MS);
+	assert(unsetenv("PW_FAIL_DEFAULT") == 0);
+	state.route_retry_due = 0; /* the timer fired */
+	reconcile_selection(&state);
+	assert(!state.route_retry && strcmp(state.applied_route, "hdmi") == 0);
+	assert(main_loop_timeout_ms(&state) == -1);
+}
+
 int main(void)
 {
 	test_policy();
 	test_hotplug();
 	test_volume_and_contract();
 	test_registry_routing();
-	puts("[PASS] audio policy, USB registry hotplug, volume persistence/mute, D-Bus compatibility");
+	test_route_retry();
+	puts("[PASS] audio policy, USB registry hotplug, volume persistence/mute, D-Bus compatibility, route retry timer");
 	return 0;
 }
