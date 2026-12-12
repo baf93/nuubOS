@@ -41,6 +41,17 @@ rm -f "$DIR/$BASE-legal-info.tar.part"* "$DIR/$BASE-legal-info.tar"
 # for go to OUTDIR/sources/, which tools/ota/publish-sf.sh uploads once to
 # the shared SourceForge folder sources/ (docs/dev/build-deploy.md
 # "Legal-info"). host-sources are left out: host tools are not distributed.
+# Archives an earlier release already shared are referenced, not uploaded
+# again: the sources.sha256 of the release folders next to OUTDIR
+# (publish-sf.sh checks each one is on SourceForge before publishing).
+if [ -z "${NUUBOS_PUBLISHED_SOURCES+set}" ]; then
+    NUUBOS_PUBLISHED_SOURCES=""
+    for f in "$(dirname "$OUT")"/*/sources.sha256; do
+        [ -f "$f" ] && [ "$(dirname "$f")" != "$OUT" ] && [ "$(cd "$(dirname "$f")" && pwd)" != "$(cd "$OUT" && pwd)" ] &&
+            NUUBOS_PUBLISHED_SOURCES="$NUUBOS_PUBLISHED_SOURCES${NUUBOS_PUBLISHED_SOURCES:+:}$f"
+    done
+fi
+export NUUBOS_PUBLISHED_SOURCES
 python3 -I "$ROOT/tools/ota/legal-sources.py" "$LEGAL" "$OUT" "$TAG" || exit 1
 tar -cf "$DIR/$BASE-legal-info.tar" -C "$OUT/legal-stage" legal-info \
     -C "$ROOT" LICENSE LICENSING.md licenses || exit 1

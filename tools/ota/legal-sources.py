@@ -21,7 +21,18 @@ Left out (license texts stay in licenses/): archives under purely permissive
 terms (no license asks for their source), linux-firmware (binary-only blobs,
 no source exists) and linux-headers (only used to build the toolchain; none
 of it is in the image). host-sources never leave the build machine: host
-tools are not distributed.
+tools are not distributed. nuubos-ports-compat (Ubuntu packages): its binary
+.deb files (the Ubuntu source packages are listed) and the source packages
+whose copyright files name permissive terms only (COMPAT_PERMISSIVE).
+
+Already published archives (NUUBOS_PUBLISHED_SOURCES: colon-separated
+sources.sha256 files of releases published before, tools/ota/add-image.sh
+passes the sibling release folders): an archive whose <pkg>-<version>/<file>
+is listed there is not copied to OUTDIR/sources (nothing to upload) and
+SOURCES.txt gives the published SHA-256. Legal-info regenerates git
+tarballs with other tar metadata (same files, other bytes), so the archive
+built now may differ from the one already shared (1.0.0, libretro-vice).
+tools/ota/publish-sf.sh checks that every listed archive is on SourceForge.
 """
 import csv
 import hashlib
@@ -36,6 +47,21 @@ BROWSE = f"https://sourceforge.net/projects/{PROJECT}/files/sources/"
 NO_SOURCE = {"linux-firmware": "binary-only firmware, no source exists",
              "linux-headers": "build-time headers only, nothing of it is in the image"}
 PATCH_NAMES = re.compile(r"(\.patch|\.diff)$|^series$")
+# Ubuntu source packages of nuubos-ports-compat whose copyright files list
+# permissive terms only (2026-12-12, from each deb's DEP-5 License fields;
+# free-form files checked for any GPL/LGPL/MPL/Sleepycat mention). A source
+# package with a single copyleft or unknown term keeps its archives, also
+# when that file is only a build script (ICU, OpenSSL, lz4, libsodium...).
+# Files are named <source>_<version>... (.dsc, .orig*.tar.*, .debian.tar.*).
+COMPAT_PERMISSIVE = {
+    "aom", "dav1d", "libbsd", "libfontenc", "libgsm", "libice", "libmd", "libmodplug",
+    "librabbitmq", "libsdl2-net", "libsm", "libtheora", "libvpx", "libwebp", "libx11",
+    "libxau", "libxcb", "libxcomposite", "libxcursor", "libxcvt", "libxdamage", "libxdmcp",
+    "libxext", "libxfixes", "libxfont", "libxi", "libxkbfile", "libxml2", "libxmu",
+    "libxpm", "libxrandr", "libxrender", "libxshmfence", "libxt", "libxxf86dga",
+    "libxxf86vm", "norm", "ocl-icd", "openjpeg2", "snappy", "sndio", "speex",
+    "x11-xkb-utils", "xwayland",
+}
 # Terms that do not ask for the source. Anything else (GPL, LGPL, MPL,
 # the non-commercial core licenses, "others", unknown names) keeps it.
 PERMISSIVE = {
@@ -70,6 +96,28 @@ def sha256(path):
     return h.hexdigest()
 
 
+def published_sources():
+    """<pkg>-<version>/<file> -> SHA-256 of the copy already on SourceForge."""
+    known = {}
+    for path in filter(None, os.environ.get("NUUBOS_PUBLISHED_SOURCES", "").split(":")):
+        if not os.path.isfile(path):
+            continue
+        with open(path) as f:
+            for line in f:
+                m = re.match(r"([0-9a-f]{64})  (\S.*)$", line.rstrip("\n"))
+                if m:
+                    known.setdefault(m.group(2), m.group(1))
+    return known
+
+
+def compat_reason(name):
+    if name.endswith(".deb"):
+        return "Ubuntu binary package, its source package is listed"
+    if name.split("_", 1)[0] in COMPAT_PERMISSIVE:
+        return "Ubuntu source package under permissive terms only (copyright in licenses/)"
+    return None
+
+
 def link_or_copy(src, dst):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     if os.path.exists(dst):
@@ -96,7 +144,9 @@ def main():
         shutil.copytree(os.path.join(legal, name), os.path.join(stage, name))
 
     listed, omitted, own = [], [], []
-    sizes = {"shared": 0, "omitted": 0, "own": 0}
+    sizes = {"shared": 0, "omitted": 0, "own": 0, "reused": 0}
+    published = published_sources()
+    reused = 0
     with open(os.path.join(legal, "manifest.csv"), newline="") as f:
         rows = list(csv.DictReader(f))
     for row in rows:
@@ -115,14 +165,22 @@ def main():
                     own.append(pkg)
                 continue
             reason = NO_SOURCE.get(row["PACKAGE"])
-            if reason is None and permissive(row["LICENSE"]):
+            if reason is None and row["PACKAGE"] == "nuubos-ports-compat":
+                reason = compat_reason(name)
+            elif reason is None and permissive(row["LICENSE"]):
                 reason = f"permissive terms ({row['LICENSE']}), license text in licenses/{pkg}/"
             if reason:
                 omitted.append(f"{pkg}/{name}: {reason}")
                 sizes["omitted"] += size
                 continue
+            key = f"{pkg}/{name}"
+            if key in published:
+                listed.append(f"{published[key]}  {key}")
+                sizes["reused"] += size
+                reused += 1
+                continue
             link_or_copy(path, os.path.join(shared, pkg, name))
-            listed.append(f"{sha256(path)}  {pkg}/{name}")
+            listed.append(f"{sha256(path)}  {key}")
             sizes["shared"] += size
 
     with open(os.path.join(stage, "SOURCES.txt"), "w") as f:
@@ -149,7 +207,8 @@ Upstream archives ({len(listed)}):
     with open(os.path.join(out, "sources.sha256"), "w") as f:
         f.write("\n".join(listed) + "\n")
     mb = {k: round(v / 2**20) for k, v in sizes.items()}
-    print(f"[PASS] legal-info split: {len(listed)} shared archives ({mb['shared']} MB) in {shared}, "
+    print(f"[PASS] legal-info split: {len(listed)} shared archives, {len(listed) - reused} new "
+          f"({mb['shared']} MB) in {shared}, {reused} already published ({mb['reused']} MB), "
           f"{len(omitted)} not needed ({mb['omitted']} MB), {len(set(own))} own packages "
           f"({mb['own']} MB) in the release tar")
 

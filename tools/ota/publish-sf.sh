@@ -39,6 +39,18 @@ if [ -d "$OUT/sources" ]; then
     echo "Uploading new shared sources..."
     rsync -rtv --ignore-existing --partial --progress -e ssh "$OUT/sources/" "$DEST/sources/" || exit 1
 fi
+if [ -s "$OUT/sources.sha256" ]; then
+    # SOURCES.txt may point at archives published by an earlier release
+    # (NUUBOS_PUBLISHED_SOURCES, tools/ota/legal-sources.py): each one must
+    # really be there before the release that points to it goes up.
+    echo "Checking that every listed source archive is on SourceForge..."
+    LIST="$(mktemp)" || exit 1
+    rsync -r --list-only -e ssh "$DEST/sources/" > "$LIST" || { rm -f "$LIST"; echo "[FAIL] cannot list sources/ on SourceForge" >&2; exit 1; }
+    MISSING="$(awk 'NR == FNR { if ($1 !~ /^d/) { $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); have[$0] = 1 }; next }
+                    !($2 in have) { print $2 }' "$LIST" "$OUT/sources.sha256")"
+    rm -f "$LIST"
+    [ -z "$MISSING" ] || { echo "[FAIL] listed in SOURCES.txt but not on SourceForge:" >&2; echo "$MISSING" >&2; exit 1; }
+fi
 echo "Uploading $TAG..."
 rsync -rtv --partial --progress -e ssh "$OUT/$TAG/" "$DEST/$TAG/" || exit 1
 echo "Pointing channel $CHANNEL to $TAG..."
