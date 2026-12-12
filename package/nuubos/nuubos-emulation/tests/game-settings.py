@@ -17,7 +17,7 @@ t = tempfile.mkdtemp()
 run, ud, share, state = t + '/run', t + '/userdata', t + '/share', t + '/state/users'
 emu_share, cores = t + '/emushare', t + '/cores'
 user = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/roms/dreamcast', ud + '/roms/psp/HomeBrew', ud + '/bios', share, emu_share + '/shaders', cores,
+for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/roms/dreamcast', ud + '/roms/psp/HomeBrew', ud + '/roms/zxspectrum', ud + '/bios', share, emu_share + '/shaders', cores,
           state + '/' + user + '/secrets', t + '/inc/nuubos'):
     os.makedirs(d, exist_ok=True)
 open(share + '/systems.conf', 'w').write(open(lib + '/systems.conf').read())
@@ -30,13 +30,14 @@ open(ud + '/roms/amiga/Whd.lha', 'w').write('x' * 64)
 open(ud + '/roms/geolith/Neo.neo', 'w').write('x' * 64)
 open(ud + '/roms/dreamcast/Taxi.chd', 'w').write('x' * 64)
 open(ud + '/roms/psp/HomeBrew/EBOOT.PBP', 'w').write('x' * 64)
+open(ud + '/roms/zxspectrum/Miner.tzx', 'w').write('x' * 64)
 # NES: a PAL-only dump (its headerless CRC32 in nes-pal.conf) and another.
 import zlib
 nes_header = b'NES\x1a\x02\x01\x01' + b'\0' * 9
 open(ud + '/roms/nes/Pal.nes', 'wb').write(nes_header + b'P' * 4096)
 open(ud + '/roms/nes/Ntsc.nes', 'wb').write(nes_header + b'N' * 4096)
-open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos\n')
-for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith', 'ppsspp_nuubos'):
+open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos\nzxspectrum|fuse\n')
+for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith', 'ppsspp_nuubos', 'fuse'):
     open(cores + '/%s_libretro.so' % c, 'w').write('')
 open(emu_share + '/retroarch.cfg', 'w').write(
     'aspect_ratio_index = "22"\nvideo_smooth = "false"\nvideo_shader_enable = "true"\n'
@@ -308,6 +309,20 @@ try:
     check('psx user option restored', 'pcsx_rearmed_neon_enhancement_enable = "enabled"\n' not in open(copts).read())
     cmd('emud.sock', 'GAME_SET\t%s\tpsx\tresolution\t1x' % psx)
     check('psx game choice wins on HDMI', psx_session(True) == 'disabled')
+
+    # ZX Spectrum: Fuse ignores the generic RetroPad, so port 1 defaults to
+    # the Kempston joystick; a device the user picked stays.
+    zx = [l for l in cmd('libraryd.sock', 'GAMES\tsystem:zxspectrum').splitlines() if l.startswith('game=')][0].split('=')[1].split('\t')[0]
+    fcfg = radir + '/config/Fuse/Fuse.cfg'
+    def zx_session():
+        ok = cmd('emud.sock', 'LAUNCH\t' + zx).startswith('OK')
+        ok = ok and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS'))
+        cmd('emud.sock', 'QUIT')
+        return ok and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    check('zx kempston on port 1', zx_session() and 'input_libretro_device_p1 = "513"' in open(fcfg).read())
+    open(fcfg, 'w').write('input_libretro_device_p1 = "769"\n')
+    check('zx user device kept', zx_session() and 'input_libretro_device_p1 = "769"' in open(fcfg).read()
+          and '513' not in open(fcfg).read())
     cmd('emud.sock', 'GAME_RESET\t' + psx)
     open(t + '/hdmi-enabled', 'w').write('disabled\n')
 

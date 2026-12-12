@@ -5011,6 +5011,27 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			}
 		}
 	}
+	if (!strcmp(session.core, "fuse")) {
+		/* ZX Spectrum (user 2026-12-12: "no button mapping"): Fuse reads
+		 * the pad only when its port is one of the Spectrum joysticks;
+		 * RetroArch's default RetroPad device (1) left every button and
+		 * the Select keyboard overlay dead. Kempston on port 1, the
+		 * joystick most games know (A/X/Y fire, B up, L Enter, R Space,
+		 * Select the keyboard overlay: the core's own map). A RetroArch
+		 * core override; a device the user chose is kept. */
+		char override[PATH_MAX], value[16];
+		FILE *fp;
+
+		snprintf(override, sizeof(override), "%s/config/Fuse", ra_dir);
+		if (mkdir_p(override) == 0) {
+			snprintf(override, sizeof(override), "%s/config/Fuse/Fuse.cfg", ra_dir);
+			if (access(override, F_OK) != 0 && (fp = fopen(override, "w")))
+				fclose(fp);
+			/* RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 1) */
+			if (!read_core_option(override, "input_libretro_device_p1", value, sizeof(value)))
+				write_core_option(override, "input_libretro_device_p1", "513");
+		}
+	}
 	if (!strcmp(session.system, "n64")) {
 		/* The game's accessory in every player's slot, for both N64
 		 * cores (ParaLLEl and Mupen64Plus, bundled or downloaded):
