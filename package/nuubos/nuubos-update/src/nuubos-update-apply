@@ -48,6 +48,7 @@ TRIES=3
 MIN_BATTERY=30
 MIN_BATTERY_BOOTLOADER=20
 BATTERY_DIR="${NUUBOS_BATTERY_DIR:-/sys/class/power_supply}"
+STATUS_STATE="${NUUBOS_STATUS_STATE:-/run/nuubos/statusd.state}"
 MOUNT_DIR=/run/nuubos/update
 # SPL + TF-A + U-Boot as flashed by genimage (offset 8 KiB, before p1 at
 # 1 MiB); NUUBOS_TEST_DISK replaces SD1 with a file.
@@ -122,6 +123,12 @@ carry_over()
 battery_ok()
 {
     min="${1:-$MIN_BATTERY}"
+    # The percentage the top bar shows (voltage-based, nuubos-status).
+    p="$(sed -n 's/^BATTERY_PERCENT=//p' "$STATUS_STATE" 2>/dev/null)"
+    case "$p" in
+        ''|-*|*[!0-9]*) ;;
+        *) [ "$p" -gt "$min" ]; return ;;
+    esac
     for b in "$BATTERY_DIR"/axp20x-battery "$BATTERY_DIR"/battery; do
         [ -r "$b/capacity" ] || continue
         [ "$(cat "$b/present" 2>/dev/null || echo 1)" = 1 ] || continue

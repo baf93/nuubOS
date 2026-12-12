@@ -120,13 +120,18 @@ printf '#!/bin/sh\necho "$@" >> "%s/notified.log"\n' "$T" > "$T/notifyctl"; chmo
 # SD2 backup stand-in: progress, a marker, then success or the failure in sd2.fail.
 printf '#!/bin/sh\n[ "$1 $2" = "run update" ] || exit 2\necho "@progress 50"\n[ -f "%s/sd2.fail" ] && { echo "@error card"; exit 1; }\ndate > "%s/sd2.backup"\necho "@progress 100"\n' "$T" "$T" > "$T/sd2backup"; chmod +x "$T/sd2backup"
 mkdir -p "$T/ps/axp20x-battery"; echo 1 > "$T/ps/axp20x-battery/present"; echo 80 > "$T/ps/axp20x-battery/capacity"
-A() { NUUBOS_ROOT="$R" NUUBOS_UPDATECTL="$C" NUUBOS_SD2_BACKUP="$T/sd2backup" NUUBOS_BATTERY_DIR="$T/ps" NUUBOS_NOTIFYCTL="$T/notifyctl" NUUBOS_PARTITIONS="$PARTS" NUUBOS_CMDLINE="$T/cmdline" \
+A() { NUUBOS_STATUS_STATE="$T/statusd.state" NUUBOS_ROOT="$R" NUUBOS_UPDATECTL="$C" NUUBOS_SD2_BACKUP="$T/sd2backup" NUUBOS_BATTERY_DIR="$T/ps" NUUBOS_NOTIFYCTL="$T/notifyctl" NUUBOS_PARTITIONS="$PARTS" NUUBOS_CMDLINE="$T/cmdline" \
       NUUBOS_TEST_SLOTS="$T/slots" NUUBOS_TEST_BOOTPART="$T/boot" sh "$SRC/nuubos-update-apply" "$@"; }
 ck "write rejects a corrupt payload" 'cp "$U/payload" "$T/p"; echo x >> "$U/payload"; $C write "$T/slots/b.img" | grep -q "ERR checksum"; R1=$?; cp "$T/p" "$U/payload"; [ $R1 = 0 ]'
 echo 30 > "$T/ps/axp20x-battery/capacity"
 ck "battery at 30%: refused, nothing written" 'A status | grep -qx "battery=low" && NUUBOS_JOB_ID=1 A install | grep -qx "@error battery" && [ ! -s "$T/slots/b.img" ] && [ ! -f "$T/sd2.backup" ]'
 echo 31 > "$T/ps/axp20x-battery/capacity"
 ck "battery above 30%: allowed" 'A status | grep -qx "battery=ok"'
+printf 'BATTERY_PERCENT=25\nBATTERY_STATE=discharging\n' > "$T/statusd.state"
+ck "the shown (voltage-based) percentage counts: 25% refused" 'A status | grep -qx "battery=low"'
+printf 'BATTERY_PERCENT=-1\nBATTERY_STATE=unknown\n' > "$T/statusd.state"
+ck "no shown percentage: the gauge's" 'A status | grep -qx "battery=ok"'
+rm -f "$T/statusd.state"
 echo 0 > "$T/ps/axp20x-battery/present"
 ck "no battery: allowed, reported absent" 'A status | grep -qx "battery=absent"'
 echo 1 > "$T/ps/axp20x-battery/present"

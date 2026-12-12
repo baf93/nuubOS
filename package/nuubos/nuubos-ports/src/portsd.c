@@ -193,6 +193,8 @@ static const char *in_ports(const char *sub)
  * level (its pugwash knows /tmp/battery.percent, not axp20x-battery) and
  * an os-release with VERSION= (else "nuubOS (0.0.0)"). */
 #define BATTERY_SOURCE "/sys/class/power_supply/axp20x-battery/capacity"
+/* The percentage the top bar shows (voltage-based, nuubos-status). */
+#define BATTERY_STATUS "/run/nuubos/statusd.state"
 #define BATTERY_FILE RUN_ROOT "/ports-battery.percent"
 #define BATTERY_MS 60000
 #define OS_RELEASE_FILE RUN_ROOT "/ports-os-release"
@@ -1210,9 +1212,20 @@ static void sandbox_exec(const char *script)
 static void battery_refresh(void)
 {
 	char level[16] = "";
-	FILE *fp = fopen(BATTERY_SOURCE, "r");
+	char line[64];
+	FILE *fp = fopen(BATTERY_STATUS, "r");
 	int fd;
 
+	if (fp) {
+		while (fgets(line, sizeof(line), fp)) {
+			if (!strncmp(line, "BATTERY_PERCENT=", 16) && atoi(line + 16) >= 0) {
+				snprintf(level, sizeof(level), "%d\n", atoi(line + 16));
+				break;
+			}
+		}
+		fclose(fp);
+	}
+	fp = level[0] ? NULL : fopen(BATTERY_SOURCE, "r");
 	if (fp) {
 		if (!fgets(level, sizeof(level), fp))
 			level[0] = '\0';

@@ -25,6 +25,8 @@
 
 #include <nuubos/notify.h>
 
+#include "battery-estimate.h"
+
 #define RUNTIME_DIR "/run/nuubos"
 #define STATE_FILE RUNTIME_DIR "/statusd.state"
 #define SOCKET_FILE RUNTIME_DIR "/statusd.sock"
@@ -32,6 +34,7 @@
 #define USER_DIR RUNTIME_DIR "/user"
 #define ACTIVE_USER USER_DIR "/active"
 #define MAX_SUBSCRIBERS 8
+#define GAUGE_ONLY_FILE "/state/battery-gauge-only"
 
 struct topbar_state {
     char time_hhmm[8];
@@ -42,7 +45,12 @@ struct topbar_state {
     /* power_supply health, lowercased with dashes (good, overheat, dead,
      * over-voltage, cold, ...); "unknown" when not reported. */
     char battery_health[32];
+    /* The fuel gauge's own percentage (capacity), for diagnostics: the
+     * shown one comes from the voltage (battery-estimate.h). */
+    int battery_gauge;
 };
+
+static struct battery_estimate battery_est;
 
 /* Console battery alerts (EPIC-006, owner: Battery & Charging). Re-armed
  * only after charging or recovering above the re-arm level, so gauge jitter
@@ -289,8 +297,13 @@ static void refresh_battery(struct topbar_state *state)
     char health[32];
     int best_score = -1001;
     int percent = -1;
+    int voltage_uv = -1;
+    int current_ua = 0;
+    enum battery_flow flow;
+    struct timespec now;
 
     state->battery_percent = -1;
+    state->battery_gauge = -1;
     snprintf(state->battery_state, sizeof(state->battery_state), "unknown");
     snprintf(state->battery_health, sizeof(state->battery_health), "unknown");
 
@@ -357,7 +370,30 @@ static void refresh_battery(struct topbar_state *state)
         state->battery_health[i] = '\0';
     }
 
-    state->battery_percent = percent;
+    snprintf(path, sizeof(path), "%s/voltage_now", best_base);
+    if (!read_int_file(path, &voltage_uv))
+        voltage_uv = -1;
+    snprintf(path, sizeof(path), "%s/current_now", best_base);
+    if (!read_int_file(path, &current_ua))
+        current_ua = 0;
+    if (strcasecmp(status, "Charging") == 0)
+        flow = BATTERY_CHARGING;
+    else if (strcasecmp(status, "Full") == 0)
+        flow = BATTERY_FULL;
+    else if (strcasecmp(status, "Discharging") == 0)
+        flow = BATTERY_DISCHARGING;
+    else
+        flow = BATTERY_IDLE;
+    clock_gettime(CLOCK_BOOTTIME, &now);
+
+    state->battery_gauge = percent;
+    /* Testers can compare with the gauge's own value (no UI: Beacon
+     * nightly 2 community test, docs/dev/platform.md "Battery percentage"). */
+    if (access(GAUGE_ONLY_FILE, F_OK) == 0)
+        voltage_uv = -1;
+    state->battery_percent = battery_estimate_update(&battery_est, flow, voltage_uv,
+                                                     current_ua < 0 ? -current_ua : current_ua,
+                                                     percent, (long long)now.tv_sec);
     if (strcasecmp(status, "Charging") == 0)
         snprintf(state->battery_state, sizeof(state->battery_state), "charging");
     else if (strcasecmp(status, "Full") == 0)
@@ -398,6 +434,7 @@ static bool publish_state(const struct topbar_state *state)
     fprintf(fp, "BATTERY_PERCENT=%d\n", state->battery_percent);
     fprintf(fp, "BATTERY_STATE=%s\n", state->battery_state);
     fprintf(fp, "BATTERY_HEALTH=%s\n", state->battery_health);
+    fprintf(fp, "BATTERY_GAUGE_PERCENT=%d\n", state->battery_gauge);
 
     if (fflush(fp) != 0) {
         fclose(fp);
@@ -827,6 +864,8 @@ int main(void)
                     continue;
                 next = current;
                 refresh_time(&next);
+                /* The voltage moves without a uevent. */
+                refresh_battery(&next);
                 commit_if_changed(&current, &next);
                 maybe_time_sync(&current);
             } else if (map[i] == -5) {
