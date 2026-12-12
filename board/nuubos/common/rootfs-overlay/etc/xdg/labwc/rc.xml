@@ -38,6 +38,13 @@
     <windowRule identifier="nuubos-port" type="normal">
       <action name="SetFullscreen" />
     </windowRule>
+    <!-- Fixed-size port windows (min = max size, e.g. SRB2's 320x200 SDL2
+         window, which never asks for fullscreen) keep their size and are
+         scaled to fit the screen, aspect kept, centred (labwc patch 0010):
+         a configure to the screen size would invalidate their surface. -->
+    <windowRule identifier="nuubos-port" type="dialog">
+      <action name="ScaleToOutput" />
+    </windowRule>
     <windowRule title="*" type="normal">
       <action name="Maximize" />
     </windowRule>

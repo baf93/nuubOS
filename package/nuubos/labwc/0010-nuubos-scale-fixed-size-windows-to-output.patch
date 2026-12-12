@@ -1,0 +1,142 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] nuubOS: ScaleToOutput action for fixed-size port windows
+
+A fixed-size SDL2 window (min = max size) that never asks for fullscreen
+(Sonic Robo Blast 2 at 320x200) stayed small in the middle of the screen
+once SetFullscreen was limited to resizable windows: forcing such a window
+to the screen size makes SDL2 invalidate its surface. ScaleToOutput keeps
+the window size and scales its buffers in the scene to fit the output,
+keeping the aspect ratio, centred; reapplied after every surface commit.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+
+diff -ru a/include/view.h b/include/view.h
+--- a/include/view.h
++++ b/include/view.h
+@@ -193,6 +193,8 @@
+ 	bool was_minimized_by_show_desktop_action;
+ 	enum view_axis maximized;
+ 	bool fullscreen;
++	/* nuubOS: a fixed-size port window scaled to fit its output (ScaleToOutput) */
++	bool nuubos_fit;
+ 	bool tearing_hint;
+ 	enum lab_tristate force_tearing;
+ 	enum view_layer layer;
+@@ -555,6 +557,7 @@
+ void view_set_untiled(struct view *view);
+ void view_maximize(struct view *view, enum view_axis axis);
+ void view_set_fullscreen(struct view *view, bool fullscreen);
++void view_nuubos_fit_to_output(struct view *view);
+ void view_toggle_maximize(struct view *view, enum view_axis axis);
+ bool view_wants_decorations(struct view *view);
+ void view_toggle_decorations(struct view *view);
+diff -ru a/src/action.c b/src/action.c
+--- a/src/action.c
++++ b/src/action.c
+@@ -94,6 +94,7 @@
+ 	X(UNMAXIMIZE, "UnMaximize") \
+ 	X(TOGGLE_FULLSCREEN, "ToggleFullscreen") \
+ 	X(SET_FULLSCREEN, "SetFullscreen") \
++	X(SCALE_TO_OUTPUT, "ScaleToOutput") \
+ 	X(SET_DECORATIONS, "SetDecorations") \
+ 	X(TOGGLE_DECORATIONS, "ToggleDecorations") \
+ 	X(TOGGLE_ALWAYS_ON_TOP, "ToggleAlwaysOnTop") \
+@@ -1217,6 +1218,12 @@
+ 			view_set_fullscreen(view, true);
+ 		}
+ 		break;
++	case ACTION_TYPE_SCALE_TO_OUTPUT:
++		if (view) {
++			view->nuubos_fit = true;
++			view_nuubos_fit_to_output(view);
++		}
++		break;
+ 	case ACTION_TYPE_SET_DECORATIONS:
+ 		if (view) {
+ 			enum lab_ssd_mode mode = action_get_int(action,
+diff -ru a/src/xdg.c b/src/xdg.c
+--- a/src/xdg.c
++++ b/src/xdg.c
+@@ -208,10 +208,82 @@
+ /* TODO: reorder so this forward declaration isn't needed */
+ static void set_pending_configure_serial(struct view *view, uint32_t serial);
+ 
++/*
++ * nuubOS ScaleToOutput: a fixed-size window (min = max size, an SDL2 port
++ * that never asks for fullscreen, e.g. SRB2 at 320x200) keeps its size, so
++ * the client is never sent a configure it would take as a resize (SDL2
++ * then invalidates the window surface and software renderers draw
++ * nothing), and its buffers are scaled in the scene to fit the output,
++ * keeping the aspect ratio, centred. wlr_scene resets a buffer's
++ * destination size on every surface commit; this view's commit listener is
++ * connected after the scene's, so it is applied again after each commit.
++ */
++struct nuubos_fit_scale {
++	double scale;
++};
++
++static void
++nuubos_fit_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
++{
++	struct nuubos_fit_scale *fit = data;
++	struct wlr_scene_surface *scene_surface =
++		wlr_scene_surface_try_from_buffer(buffer);
++	if (!scene_surface) {
++		return;
++	}
++	struct wlr_surface *surface = scene_surface->surface;
++	int width = (int)(surface->current.width * fit->scale + 0.5);
++	int height = (int)(surface->current.height * fit->scale + 0.5);
++	if (width > 0 && height > 0) {
++		wlr_scene_buffer_set_dest_size(buffer, width, height);
++	}
++}
++
++void
++view_nuubos_fit_to_output(struct view *view)
++{
++	if (!view->nuubos_fit || !view->mapped || view->fullscreen
++			|| !view->content_tree || !output_is_usable(view->output)) {
++		return;
++	}
++	struct wlr_box output_box = {0};
++	wlr_output_layout_get_box(server.output_layout,
++		view->output->wlr_output, &output_box);
++	int width = view->current.width;
++	int height = view->current.height;
++	if (width <= 0 || height <= 0 || wlr_box_empty(&output_box)) {
++		return;
++	}
++	double scale_x = (double)output_box.width / width;
++	double scale_y = (double)output_box.height / height;
++	struct nuubos_fit_scale fit = {
++		.scale = scale_x < scale_y ? scale_x : scale_y,
++	};
++	wlr_scene_node_for_each_buffer(&view->content_tree->node,
++		nuubos_fit_buffer, &fit);
++	int x = output_box.x
++		+ (output_box.width - (int)(width * fit.scale + 0.5)) / 2;
++	int y = output_box.y
++		+ (output_box.height - (int)(height * fit.scale + 0.5)) / 2;
++	if (view->current.x != x || view->current.y != y) {
++		view_move(view, x, y);
++	}
++}
++
++static void handle_commit_labwc(struct wl_listener *listener, void *data);
++
+ static void
+ handle_commit(struct wl_listener *listener, void *data)
+ {
+ 	struct view *view = wl_container_of(listener, view, commit);
++	handle_commit_labwc(listener, data);
++	view_nuubos_fit_to_output(view);
++}
++
++static void
++handle_commit_labwc(struct wl_listener *listener, void *data)
++{
++	struct view *view = wl_container_of(listener, view, commit);
+ 	struct wlr_xdg_surface *xdg_surface = xdg_surface_from_view(view);
+ 	struct wlr_xdg_toplevel *toplevel = xdg_toplevel_from_view(view);
+ 	assert(view->surface);
