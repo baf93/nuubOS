@@ -654,6 +654,33 @@ try:
     glslp = open(run + '/emulation/session.glslp').read()
     check('crt shader', 'crt.glsl' in glslp and '--set-shader %s/emulation/session.glslp' % run in args())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    # A shader preset the user saved in RetroArch wins over nuubOS's filter
+    # (Discord 2026-12-11, user decision 2026-12-12) unless the game or
+    # its system has a Video Filter; the row shows Custom.
+    rapre = '%s/users/%s/appdata/retroarch/config' % (ud, user)
+    mario = ud + '/roms/snes/Mario.sfc'
+    check('no preset, crt default', 'filter_default=crt\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))
+    os.makedirs(rapre + '/Snes9x', exist_ok=True)
+    for name in ('Mario', 'snes', 'Snes9x'):
+        open('%s/Snes9x/%s.glslp' % (rapre, name), 'w').write('shaders = "1"\nshader0 = "dot.glsl"\n')
+        check('custom filter default (%s preset)' % name, 'filter_default=custom\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))
+        launch('new')
+        check('user preset passed (%s)' % name, '--set-shader %s/Snes9x/%s.glslp -L' % (rapre, name) in args())
+        cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+        os.remove('%s/Snes9x/%s.glslp' % (rapre, name))
+    open(rapre + '/Snes9x/Snes9x.glslp', 'w').write('shaders = "1"\n')
+    check('system settings custom (core preset)', 'filter_default=custom\n' in cmd('emud.sock', 'SYSTEM_SETTINGS\tsnes'))
+    check('game filter beats the preset', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\tsharp' % game).startswith('OK'))
+    launch('new')
+    check('nuubOS filter with a game filter', '--set-shader %s/shaders/global.glslp -L' % emu_share in args())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\t' % game)
+    os.remove(rapre + '/Snes9x/Snes9x.glslp')
+    seeded = open(rapre + '/global.glslp').read()
+    check('seeded global preset is not custom', 'filter_default=crt\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
+    open(rapre + '/global.glslp', 'w').write('shaders = "1"\nshader0 = "mine.glsl"\n')
+    check('saved global preset is custom', 'filter_default=custom\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
+    open(rapre + '/global.glslp', 'w').write(seeded)
     check('set bezels', cmd('emud.sock', 'SET\tbezels\t1').startswith('OK'))
     launch('new')
     glslp = open(run + '/emulation/session.glslp').read()

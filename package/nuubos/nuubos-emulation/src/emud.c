@@ -48,7 +48,7 @@
  * netplay). Cores the user downloaded for a system (its libretro databases,
  * libretro.conf) are emulators of that system like the cores.conf ones.
  *
- * Per-game configuration (EPIC-018): GAME_SETTINGS <game> <system> lists the
+ * Per-game configuration (EPIC-018): GAME_SETTINGS <game> <system> [<content path>] lists the
  * effective values and the user's explicit overrides; GAME_SET <game>
  * <system> <key> <value> (empty value = inherit) and GAME_RESET <game>
  * change them. Only overrides are stored, per user, in
@@ -3385,8 +3385,77 @@ static int write_session_shader(const char *shader)
  * applies to TV systems (display.conf) unless the game has its own
  * filter. Returns the --set-shader argument ("" = none).
  */
-static const char *write_presentation(FILE *fp, const struct game_overrides *o)
+/*
+ * A shader preset the user saved in RetroArch (Quick Menu → Shaders →
+ * Save; Discord 2026-12-11, a Dot Matrix shader reset after every game).
+ * emud always passes --set-shader, which turns RetroArch's automatic
+ * presets off, so such a preset was never loaded. User decision
+ * 2026-12-12: it wins over nuubOS's filter unless the game or its system
+ * has a Video Filter of its own; the Video Filter row then shows Custom
+ * (filter_default=custom). Searched like RetroArch's automatic presets
+ * (gfx/video_shader_parse.c, menu config folder, gl driver = .glslp):
+ * config/<core>/<game>, config/<core>/<content folder>, config/<core>/<core>,
+ * then config/global unless it is still nuubOS's seeded copy. CONTENT may
+ * be NULL (a system's settings: core and global presets only).
+ */
+static bool same_content(const char *a, const char *b)
 {
+	char ba[4096], bb[4096];
+	FILE *fa = fopen(a, "r");
+	FILE *fb = fopen(b, "r");
+	size_t na = 0, nb = 0;
+
+	if (fa) {
+		na = fread(ba, 1, sizeof(ba), fa);
+		fclose(fa);
+	}
+	if (fb) {
+		nb = fread(bb, 1, sizeof(bb), fb);
+		fclose(fb);
+	}
+	return fa && fb && na == nb && !memcmp(ba, bb, na);
+}
+
+static bool user_shader_preset(const char *ra_dir, const char *core, const char *content,
+			       char *out, size_t size)
+{
+	char cname[128];
+	char names[3][PATH_MAX];
+	int n = 0;
+
+	core_dir_name(core, cname, sizeof(cname));
+	if (content && content[0]) {
+		const char *slash = strrchr(content, '/');
+
+		content_base_name(content, names[n++], sizeof(names[0]));
+		if (slash && slash != content) {
+			char parent[PATH_MAX];
+			const char *p;
+
+			snprintf(parent, sizeof(parent), "%.*s", (int)(slash - content), content);
+			p = strrchr(parent, '/');
+			copy_text(names[n++], sizeof(names[0]), p ? p + 1 : parent);
+		}
+	}
+	copy_text(names[n++], sizeof(names[0]), cname);
+	for (int i = 0; i < n; i++) {
+		if (!names[i][0])
+			continue;
+		snprintf(out, size, "%s/config/%s/%s.glslp", ra_dir, cname, names[i]);
+		if (file_exists(out))
+			return true;
+	}
+	snprintf(out, size, "%s/config/global.glslp", ra_dir);
+	if (file_exists(out) && !same_content(out, DEFAULT_SHADER_PRESET))
+		return true;
+	out[0] = '\0';
+	return false;
+}
+
+static const char *write_presentation(FILE *fp, const struct game_overrides *o,
+				      const char *ra_dir)
+{
+	char user_preset[PATH_MAX];
 	static char shader[PATH_MAX];
 	static const char *const keys[] = {
 		"aspect_ratio_index", "video_scale_integer",
@@ -3477,7 +3546,11 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o)
 	 * 0.55 used there since 2026-10-17 answered scanlines that were missing
 	 * because crt.glsl dropped them at exactly 2x (user, 2026-10-24: 0.25 at
 	 * 540 lines "ora meglio decisamente"). */
-	if (crt) {
+	if (!o->filter[0] && user_shader_preset(ra_dir, session.core, session.content,
+						 user_preset, sizeof(user_preset))) {
+		log_msg("emud: the user's RetroArch shader preset %s", user_preset);
+		copy_text(shader, sizeof(shader), user_preset);
+	} else if (crt) {
 		if (write_session_shader(SHADER_DIR "/crt.glsl") == 0)
 			copy_text(shader, sizeof(shader), SESSION_SHADER);
 	} else if (!o->filter[0] || !strcmp(o->filter, "sharp")) {
@@ -4404,7 +4477,7 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 			"input_player%d_device_reservation_type = \"2\"\n"
 			"input_player%d_reserved_device = \"0000:%04x\"\n",
 			player, player, player);
-	*shader = write_presentation(fp, o);
+	*shader = write_presentation(fp, o, ra_dir);
 	/* Threaded video for CPU-bound systems (2026-10-17, Mario Kart DS on the
 	 * CubeXX 39 -> 44 fps): the emulation thread no longer waits in
 	 * eglSwapBuffers for the display (3.6 -> 0.8 ms a frame), at the cost
@@ -5815,7 +5888,7 @@ static int system_games(const char *user, const char *system, bool reset)
 	return n;
 }
 
-/* GAME_SETTINGS <game> <system> | GAME_SET <game> <system> <key> <value> |
+/* GAME_SETTINGS <game> <system> [<content path>] | GAME_SET <game> <system> <key> <value> |
  * GAME_RESET <game>; System Settings (GitHub #12): SYSTEM_SETTINGS
  * <system> | SYSTEM_SET <system> <key> <value> | SYSTEM_RESET <system> |
  * SYSTEM_RESET_GAMES <system> (the games' own values of these keys go);
@@ -5902,6 +5975,10 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		char screen[16];
 		int len;
 
+		char preset[PATH_MAX];
+		char ra_dir[PATH_MAX];
+		const char *filter_default;
+
 		/* filter_default: what an empty filter gives (write_presentation) */
 		load_settings(user, &settings);
 		system_screen(system, screen, sizeof(screen));
@@ -5938,6 +6015,13 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		else if (res)
 			res_default = "1x";
 		fs = frameskip_option(effective);
+		/* A RetroArch shader preset of the user's (user_shader_preset):
+		 * GAME_SETTINGS may give the game's content path as a third
+		 * field, for its game and folder presets. */
+		snprintf(ra_dir, sizeof(ra_dir), USERS_DIR "/%s/appdata/retroarch", user);
+		filter_default = user_shader_preset(ra_dir, effective, scope_system ? NULL : key,
+						    preset, sizeof(preset)) ? "custom" :
+				 settings.crt && !strcmp(screen, "crt") ? "crt" : "sharp";
 		remap_list(&o, remap, sizeof(remap));
 		remap_list(&sys, system_remap, sizeof(system_remap));
 		len = snprintf(out, sizeof(out),
@@ -5951,7 +6035,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       "system_pak=%s\nsystem_resolution=%s\nsystem_frameskip=%s\ngames=%d\n"
 			       "pad=%s\nremap=%s\nsystem_remap=%s\nend=1\n",
 			       effective, def_core, o.core, cores, o.aspect, o.scaling, o.filter,
-			       settings.crt && !strcmp(screen, "crt") ? "crt" : "sharp",
+			       filter_default,
 			       !strcmp(effective, MELONDS_NUUBOS) || flycast_core(effective),
 			       o.accuracy, accuracy_default,
 			       !strcmp(system, "n64"), o.n64_pak,

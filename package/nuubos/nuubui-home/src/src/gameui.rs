@@ -82,6 +82,8 @@ struct Details {
     time: i64,
     sessions: i64,
     path: String,
+    /* The game's file on the console (libraryd file=), for emud. */
+    file: String,
     /* A game in a folder of its own: Delete Game removes the folder. */
     folder: bool,
     /* Ports: whether the user let this port read Music and Videos
@@ -358,6 +360,7 @@ fn parse_details(reply: &str, d: &mut Details) {
             "system_name" => d.system_name = value.into(),
             "sessions" => d.sessions = value.parse().unwrap_or(0),
             "folder" => d.folder = value == "1",
+            "file" => d.file = value.into(),
             /* Games-card games are "sd2:<path>" (libraryd): shown as SD2 › <path>. */
             "path" => d.path = match value.strip_prefix("sd2:") {
                 Some(rest) => format!("SD2 › {rest}"),
@@ -575,6 +578,8 @@ fn filter_label(ui: &HomeWindow, v: &str) -> String {
         "smooth" => tr(ui, 533, "Smooth"),
         "pixel" => tr(ui, 534, "Pixel Perfect"),
         "crt" => tr(ui, 777, "CRT Effect"),
+        /* A RetroArch shader preset the user saved (emud filter_default). */
+        "custom" => tr(ui, 1515, "Custom"),
         _ => String::new(),
     }
 }
@@ -1415,7 +1420,9 @@ fn load_details_then(ui: &HomeWindow, id: String, open: bool) {
         if d.id.is_empty() {
             return;
         }
-        parse_game_settings(&emulation(&format!("GAME_SETTINGS\t{}\t{}", d.id, d.system), true), &mut d);
+        /* The content path lets emud find a RetroArch shader preset saved for
+         * this game or its folder (Video Filter "Custom"). */
+        parse_game_settings(&emulation(&format!("GAME_SETTINGS\t{}\t{}\t{}", d.id, d.system, d.file), true), &mut d);
         if d.system == "ports" {
             d.media_access = crate::library::ports_command(&format!("MEDIA_ACCESS\t{}", port_script(&d)))
                 .is_ok_and(|r| r.trim() == "OK 1");
