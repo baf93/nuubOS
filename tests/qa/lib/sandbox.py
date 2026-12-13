@@ -57,7 +57,7 @@ def build(name):
         for line in mt.splitlines():
             if '$(@D)/%s.c' % name in line:
                 srcs = [os.path.join(os.path.dirname(src), f) for f in re.findall(r'\$\(@D\)/([\w.-]+\.c)\b', line)]
-                libs = re.findall(r'(?<!\S)(-l[\w+-]+)', line)
+                libs = re.findall(r'(?<!\S)(-l[\w+.-]+)', line)
                 break
     cmd = ['gcc', '-std=gnu11', '-O1', '-D_GNU_SOURCE', '-w', '-I' + os.path.dirname(shim), '-I' + os.path.dirname(src)] + \
           srcs + ['-o', exe, '-lm', '-lpthread'] + libs + flags

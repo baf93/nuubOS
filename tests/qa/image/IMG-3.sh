@@ -23,17 +23,38 @@ check "no lighttpd example init script" no_lighttpd_init
 check "kernel interface names kept (80-net-name-slot.rules override)" net_names_kept
 
 # Every NEEDED library of the target ELFs exists (the Steam Link runtime
-# and glibc gconv modules load theirs from their own folders).
+# and glibc gconv modules load theirs from their own folders). The ports'
+# compat libraries and Xwayland's (usr/lib/nuubos/ports-compat, xwayland)
+# load through their own search path: their ELFs may also find each other
+# in their folder, a system ELF may not (but xkbcomp, in /usr/bin where
+# Xwayland looks for it, runs with Xwayland's folder).
 T="$REPO/output/h700/target"
 RE="$REPO/output/h700/host/bin/aarch64-buildroot-linux-gnu-readelf"
-if [ -d "$T" ] && [ -x "$RE" ]; then
-    missing="$(cd "$T" && find . -path ./usr/lib/steamlink-runtime -prune -o -path ./usr/lib/gconv -prune -o \
+OWN="usr/lib/nuubos/ports-compat usr/lib/nuubos/xwayland"
+needed_missing() {  # needed_missing FIND-ROOT [EXTRA-DIR]
+    local prune=()
+    [ "$1" = . ] && prune=(-path ./usr/lib/nuubos/ports-compat -prune -o -path ./usr/lib/nuubos/xwayland -prune -o
+        -path ./usr/bin/xkbcomp -prune -o)
+    (cd "$T" && find "$1" -path ./usr/lib/steamlink-runtime -prune -o -path ./usr/lib/gconv -prune -o "${prune[@]}" \
             -type f \( -perm -u+x -o -name '*.so*' \) -print0 |
         xargs -0 "$RE" -d 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u |
         while read -r l; do
-            [ -e "lib/$l" ] || [ -e "usr/lib/$l" ] || printf '%s ' "$l"
-        done)"
+            [ -e "lib/$l" ] || [ -e "usr/lib/$l" ] || { [ -n "${2:-}" ] && [ -e "$2/$l" ]; } || printf '%s ' "$l"
+        done)
+}
+if [ -d "$T" ] && [ -x "$RE" ]; then
+    missing="$(needed_missing .)"
     check "every NEEDED library present${missing:+: $missing}" test -z "$missing"
+    for d in $OWN; do
+        [ -d "$T/$d" ] || continue
+        missing="$(needed_missing "./$d" "$d")"
+        if [ "${d##*/}" = xwayland ] && [ -e "$T/usr/bin/xkbcomp" ]; then
+            for l in $("$RE" -d "$T/usr/bin/xkbcomp" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
+                [ -e "$T/lib/$l" ] || [ -e "$T/usr/lib/$l" ] || [ -e "$T/$d/$l" ] || missing="$missing$l "
+            done
+        fi
+        check "${d##*/}: every NEEDED library in its folder or the system${missing:+: $missing}" test -z "$missing"
+    done
 else
     qa_log "no target dir or readelf: NEEDED check skipped"
 fi
