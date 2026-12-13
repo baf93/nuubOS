@@ -675,6 +675,11 @@ export component QuickMenuWindow inherits Window {
      * (same as Home's top bar). */
     in-out property <bool> battery-saver: false;
     in-out property <bool> battery-saver-requested: false;
+    /* SYSTEM Wi-Fi (53) and Bluetooth (54) switches, hidden without the radio. */
+    in-out property <bool> wifi-row-visible: false;
+    in-out property <bool> wifi-on: false;
+    in-out property <bool> bluetooth-row-visible: false;
+    in-out property <bool> bluetooth-on: false;
     in-out property <string> clock-label: "";
     in-out property <string> performance-profile-label: root.i18n-strings[52];
 
@@ -966,14 +971,18 @@ export component QuickMenuWindow inherits Window {
         ? root.user-row-y + root.row-height + root.section-gap
         : root.user-y;
     property <length> perf-row-y: root.system-y + root.section-header;
-    property <length> sleep-row-y: root.perf-row-y + root.row-height + root.row-gap;
+    property <length> wifi-row-y: root.perf-row-y + root.row-height + root.row-gap;
+    property <length> bt-row-y: root.wifi-row-y + (root.wifi-row-visible ? root.row-height + root.row-gap : 0px);
+    property <length> sleep-row-y: root.bt-row-y + (root.bluetooth-row-visible ? root.row-height + root.row-gap : 0px);
     property <length> restart-row-y: root.sleep-row-y + root.row-height + root.row-gap;
     property <length> poweroff-row-y: root.restart-row-y + root.row-height + root.row-gap;
 
     property <length> focus-top:
         /* 18 Screenshot and 28 Performance Overlay sit before 14 Quit Game. */
         /* 39 Cast Screen first: the WEB branch below takes every index >= 21. */
-        root.selected-index == 39 ? root.cast-row-y
+        root.selected-index == 53 ? root.wifi-row-y
+        : root.selected-index == 54 ? root.bt-row-y
+        : root.selected-index == 39 ? root.cast-row-y
         /* 40 Cheats and 41 Netplay sit between 12 Restart and 13 RetroArch. */
         : root.selected-index == 40 ? root.cheats-row-y
         : root.selected-index == 41 ? root.net-row-y
@@ -1490,6 +1499,24 @@ export component QuickMenuWindow inherits Window {
             toggle: true;
             toggle-on: root.battery-saver-requested;
             selected: root.selected-index == 4;
+        }
+        QmRow {
+            x: 16px; y: root.wifi-row-y - root.scroll;
+            width: parent.width - 32px; height: root.row-height;
+            title: root.i18n-strings[157];
+            toggle: true;
+            toggle-on: root.wifi-on;
+            selected: root.selected-index == 53;
+            visible: root.wifi-row-visible;
+        }
+        QmRow {
+            x: 16px; y: root.bt-row-y - root.scroll;
+            width: parent.width - 32px; height: root.row-height;
+            title: root.i18n-strings[161];
+            toggle: true;
+            toggle-on: root.bluetooth-on;
+            selected: root.selected-index == 54;
+            visible: root.bluetooth-row-visible;
         }
         QmRow {
             x: 16px; y: root.sleep-row-y - root.scroll;

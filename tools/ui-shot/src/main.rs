@@ -160,7 +160,12 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_confirm_face_position(2);
     qm.set_back_face_position(1);
     let sizes = [(640u32, 480u32), (720, 720), (720, 480), (1280, 720), (1920, 1080)];
-    for (name, sel, music, dropdown) in [("qm_audio", 3, false, false), ("qm_music", 7, true, false), ("qm_poweroff", 2, true, false), ("qm_dropdown", 3, false, true)] {
+    /* SYSTEM Wi-Fi on, Bluetooth off (rows 53/54). */
+    qm.set_wifi_row_visible(true);
+    qm.set_wifi_on(true);
+    qm.set_bluetooth_row_visible(true);
+    qm.set_bluetooth_on(false);
+    for (name, sel, music, dropdown) in [("qm_audio", 3, false, false), ("qm_music", 7, true, false), ("qm_poweroff", 2, true, false), ("qm_dropdown", 3, false, true), ("qm_bluetooth", 54, false, false)] {
         qm.set_selected_index(sel);
         qm.set_home_music_playing(music);
         qm.set_audio_output_dropdown_open(dropdown);

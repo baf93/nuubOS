@@ -262,6 +262,9 @@ enum pending_kind {
  *   overlay       performance overlay over games, overlay_items its fields
  *   retroarch_menu the Quick Menu's RetroArch row in a game (hidden by
  *                 default, user decision 2026-10-27)
+ *   quiet_notifications only important notifications (warnings, errors)
+ *                 while a game runs (off by default, user decision
+ *                 2026-12-13); the Quick Menu filters its cards
  *   hotkey_<action> chord control, held with the Quick Menu button
  */
 enum hotkey_index {
@@ -330,6 +333,7 @@ struct emu_settings {
 	bool overlay;
 	char overlay_items[96];
 	bool retroarch_menu;
+	bool quiet_notifications;
 	char hotkey[HK_COUNT][16];
 };
 
@@ -1346,6 +1350,7 @@ static size_t build_status(char *out, size_t size)
 			 "overlay=%d\n"
 			 "overlay_items=%s\n"
 			 "retroarch_menu=%d\n"
+			 "quiet_notifications=%d\n"
 			 "menu=%d\n"
 			 "fps=%.1f\n"
 			 "hardcore=%d\n"
@@ -1372,6 +1377,7 @@ static size_t build_status(char *out, size_t size)
 			 session.state != SESSION_IDLE && session.settings.overlay ? 1 : 0,
 			 session.state == SESSION_IDLE ? "" : session.settings.overlay_items,
 			 session.state != SESSION_IDLE && session.settings.retroarch_menu ? 1 : 0,
+			 session.state != SESSION_IDLE && session.settings.quiet_notifications ? 1 : 0,
 			 session.menu ? 1 : 0,
 			 session.fps,
 			 session.state != SESSION_IDLE && session.hardcore ? 1 : 0,
@@ -2490,7 +2496,7 @@ static bool settings_set(struct emu_settings *e, const char *key, const char *v)
 
 	if (!strcmp(key, "boot_screens") || !strcmp(key, "slot_rotation") ||
 	    !strcmp(key, "bezels") || !strcmp(key, "crt") || !strcmp(key, "overlay") ||
-	    !strcmp(key, "retroarch_menu")) {
+	    !strcmp(key, "retroarch_menu") || !strcmp(key, "quiet_notifications")) {
 		if (strcmp(v, "0") && strcmp(v, "1"))
 			return false;
 		if (!strcmp(key, "boot_screens"))
@@ -2503,6 +2509,8 @@ static bool settings_set(struct emu_settings *e, const char *key, const char *v)
 			e->crt = flag;
 		else if (!strcmp(key, "retroarch_menu"))
 			e->retroarch_menu = flag;
+		else if (!strcmp(key, "quiet_notifications"))
+			e->quiet_notifications = flag;
 		else
 			e->overlay = flag;
 		return true;
@@ -2584,10 +2592,12 @@ static size_t format_settings(const struct emu_settings *e, char *out, size_t si
 	int n = snprintf(out, size,
 			 "boot_screens=%d\nslots=%d\nslot_rotation=%d\n"
 			 "save_sort=%s\nstate_sort=%s\nbezels=%d\ncrt=%d\n"
-			 "position=%s\noverlay=%d\noverlay_items=%s\nretroarch_menu=%d\n",
+			 "position=%s\noverlay=%d\noverlay_items=%s\nretroarch_menu=%d\n"
+			 "quiet_notifications=%d\n",
 			 e->boot_screens, e->slots, e->slot_rotation,
 			 e->save_sort, e->state_sort, e->bezels, e->crt,
-			 e->position, e->overlay, e->overlay_items, e->retroarch_menu);
+			 e->position, e->overlay, e->overlay_items, e->retroarch_menu,
+			 e->quiet_notifications);
 
 	len = n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 	for (int i = 0; i < HK_COUNT && len < size; i++) {
@@ -6353,6 +6363,7 @@ static void handle_settings(struct client *c, const char *key, const char *value
 	copy_text(session.settings.overlay_items, sizeof(session.settings.overlay_items),
 		  e.overlay_items);
 	session.settings.retroarch_menu = e.retroarch_menu;
+	session.settings.quiet_notifications = e.quiet_notifications;
 	if (!strncmp(key, "hotkey_", 7))
 		send_hotkeys();
 	session.overlay_tick_ms = monotonic_ms();

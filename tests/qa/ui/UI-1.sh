@@ -2,9 +2,12 @@
 # level: nightly
 # layer: D
 # timeout: 240
-# needs: uinput-nav drm-grab
+# needs: qa-profile uinput-nav drm-grab
 qa_needs uinput-nav drm-grab
 qa_require_idle
+# QA profile only: in a profile with the swapped layout A/B change meaning.
+qa_in_qa_profile || { qa_bad "not in the QA profile"; qa_done; }
+for _ in $(seq 1 10); do [ "$(ui_ctx)" = home ] && break; sleep 1; done
 [ "$(ui_ctx)" = home ] || qa_skip "Home is not on screen (context $(ui_ctx)): not touching the UI"
 pid0="$(ui_pid)"
 ui_pad_start

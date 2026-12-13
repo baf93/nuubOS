@@ -64,6 +64,7 @@ const MAPPED_FILE: &str = "/run/nuubos/quick-menu-mapped";
 const SURFACE_FILE: &str = "/run/nuubos/quick-menu-surface";
 const STATE_FILE: &str = "/run/nuubos/quick-menu-state";
 const ACTION_LOG: &str = "/run/nuubos/quick-menu-action.log";
+const FOCUS_FILE: &str = "/run/nuubos/quick-menu-focus";
 const DISPLAYCTL: &str = "/usr/bin/nuubos-displayctl";
 const CONTROLLERSCTL: &str = "/usr/bin/nuubos-controllersctl";
 const STATUS_STATE: &str = "/run/nuubos/statusd.state";
@@ -89,10 +90,91 @@ const RA_QUIT_ROW: i32 = 50;
 /* The keyboard sheet types into the terminal: it reserves its height
  * (exclusive zone), so labwc shrinks the terminal above it. */
 static TERMINAL_SHEET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/* A game runs with "Only Important Notifications" on (user decision
+ * 2026-12-13): only warnings/errors and the game's own feedback
+ * (game.* events, e.g. a saved screenshot) get a card. */
+static QUIET_IN_GAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn quiet_drops(event: &str, severity: i32) -> bool {
+    severity < SEVERITY_WARNING
+        && !event.starts_with("game.")
+        && QUIET_IN_GAME.load(std::sync::atomic::Ordering::Relaxed)
+}
 const MEDIA_SOCKET: &str = "/run/nuubos/mediad.sock";
 const CAST_SOCKET: &str = "/run/nuubos/castd.sock";
 /* Cast Screen row (DISPLAY & AUDIO). */
 const CAST_ROW: i32 = 39;
+/* SYSTEM Wi-Fi and Bluetooth on/off (user decision 2026-12-13), right
+ * below Battery Saver. The Quick Menu has no D-Bus client: wifid and
+ * bluetoothd are asked through dbus-send on a worker thread, so opening
+ * the menu never waits for them. */
+const WIFI_ROW: i32 = 53;
+const BT_ROW: i32 = 54;
+static RADIO_TX: std::sync::OnceLock<std::sync::Mutex<Sender<AppEvent>>> = std::sync::OnceLock::new();
+
+fn radio_call(service: &str, method: &str, arg: Option<bool>) -> Option<String> {
+    let mut cmd = Command::new("/usr/bin/dbus-send");
+    cmd.args([
+        "--system",
+        "--print-reply",
+        "--reply-timeout=5000",
+        &format!("--dest=org.nuubOS.{service}"),
+        &format!("/org/nuubOS/{service}"),
+        &format!("org.nuubOS.{service}1.{method}"),
+    ]);
+    if let Some(on) = arg {
+        cmd.arg(format!("boolean:{on}"));
+    }
+    let out = cmd.stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/* The n-th boolean of a dbus-send reply (Wi-Fi: enabled first; Bluetooth:
+ * present, then powered). */
+fn reply_bool(reply: &str, n: usize) -> Option<bool> {
+    reply
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("boolean "))
+        .nth(n)
+        .map(|v| v == "true")
+}
+
+fn read_radios() -> (Option<bool>, Option<bool>) {
+    let wifi = radio_call("Wifi", "GetSnapshot", None).and_then(|r| reply_bool(&r, 0));
+    let bt = radio_call("Bluetooth", "GetSnapshot", None)
+        .and_then(|r| if reply_bool(&r, 0) == Some(true) { reply_bool(&r, 1) } else { None });
+    (wifi, bt)
+}
+
+/* Reads both radios (after switching one, when set is given) and hands
+ * the result to the event loop. */
+fn refresh_radios(set: Option<(&'static str, bool)>) {
+    let Some(tx) = RADIO_TX.get().and_then(|m| m.lock().ok().map(|t| t.clone())) else {
+        return;
+    };
+    thread::spawn(move || {
+        if let Some((service, on)) = set {
+            if radio_call(service, "SetEnabled", Some(on)).is_none() {
+                eprintln!("quick-menu: {service} SetEnabled {on} failed");
+            }
+        }
+        let (wifi, bt) = read_radios();
+        let _ = tx.send(AppEvent::Radios(wifi, bt));
+    });
+}
+
+fn toggle_radio(ui: &QuickMenuWindow, row: i32) {
+    append_action_log(&format!("radio-toggle row={row}"));
+    if row == WIFI_ROW {
+        let on = !ui.get_wifi_on();
+        ui.set_wifi_on(on);
+        refresh_radios(Some(("Wifi", on)));
+    } else {
+        let on = !ui.get_bluetooth_on();
+        ui.set_bluetooth_on(on);
+        refresh_radios(Some(("Bluetooth", on)));
+    }
+}
 /* Media Screen Off (nuubos-displayctl): the menu turns the screen back on. */
 const SCREEN_OFF_FILE: &str = "/run/nuubos/screen-off";
 const REGIONAL_SOCKET: &str = "/run/nuubos/regionald.sock";
@@ -1520,6 +1602,8 @@ enum AppEvent {
     Media(MediaState),
     /* Screen Casting Service (nuubos-castd): the Cast Screen row. */
     Cast(CastState),
+    /* SYSTEM Wi-Fi / Bluetooth rows: Some(on) or None (no radio). */
+    Radios(Option<bool>, Option<bool>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -2826,6 +2910,9 @@ struct GameSnapshot {
     fps: f32,
     /* GAME → RetroArch row (Settings → Gaming, hidden by default). */
     retroarch_menu: bool,
+    /* Settings → Gaming "Only Important Notifications" (emud sends 1 only
+     * while a game runs). */
+    quiet_notifications: bool,
     /* RetroArch's own menu without a game runs (the RetroArch app): the
      * RETROARCH section instead of GAME; running stays false. */
     menu: bool,
@@ -2862,6 +2949,7 @@ fn parse_game_snapshot(reply: &str) -> GameSnapshot {
             Some(("overlay_items", value)) => snapshot.overlay_items = value.to_owned(),
             Some(("fps", value)) => snapshot.fps = value.parse().unwrap_or(0.0),
             Some(("retroarch_menu", value)) => snapshot.retroarch_menu = value == "1",
+            Some(("quiet_notifications", value)) => snapshot.quiet_notifications = value == "1",
             Some(("menu", value)) => snapshot.menu = value == "1",
             Some(("hardcore", value)) => snapshot.hardcore = value == "1",
             Some(("cheats_on", value)) => snapshot.cheats_on = value.parse().unwrap_or(0),
@@ -3195,6 +3283,7 @@ fn apply_game_snapshot(ui: &QuickMenuWindow, snapshot: &GameSnapshot) {
     }
     ui.set_game_overlay_on(snapshot.overlay);
     ui.set_game_retroarch(snapshot.retroarch_menu);
+    QUIET_IN_GAME.store(snapshot.running && snapshot.quiet_notifications, std::sync::atomic::Ordering::Relaxed);
     if !snapshot.retroarch_menu && ui.get_selected_index() == 13 {
         ui.set_selected_index(18);
     }
@@ -4960,7 +5049,14 @@ fn selectable_menu_indices(ui: &QuickMenuWindow) -> Vec<i32> {
     if ui.get_switch_user_visible() {
         indices.push(6);
     }
-    indices.extend_from_slice(&[4, 0, 1, 2]);
+    indices.push(4);
+    if ui.get_wifi_row_visible() {
+        indices.push(WIFI_ROW);
+    }
+    if ui.get_bluetooth_row_visible() {
+        indices.push(BT_ROW);
+    }
+    indices.extend_from_slice(&[0, 1, 2]);
     indices
 }
 
@@ -5015,6 +5111,9 @@ fn move_menu_selection(ui: &QuickMenuWindow, delta: i32) {
     let next = (position + delta).rem_euclid(indices.len() as i32) as usize;
     ui.set_selected_index(indices[next]);
     ui.set_game_confirm_index(-1);
+    /* QA reads the focused row before pressing A (UI-6); the action log
+     * is /dev/null on a release image, this tmpfs file is not. */
+    let _ = fs::write(FOCUS_FILE, format!("{}\n", indices[next]));
 }
 
 /* GAME → Player Assignment (EPIC-026), below State Slot while an external
@@ -5392,6 +5491,7 @@ fn map_overlay(
     apply_battery_snapshot(ui, read_battery_snapshot());
     apply_audio_snapshot(ui, &read_audio_snapshot());
     refresh_system_profile(ui);
+    refresh_radios(None);
     let game = read_game_snapshot();
     apply_game_snapshot(ui, &game);
     ui.set_game_confirm_index(-1);
@@ -6255,6 +6355,13 @@ fn handle_event(
         }
         "menu_confirm" | "menu_left" | "menu_right" if *mapped
             && !ui.get_lifecycle_active()
+            && matches!(ui.get_selected_index(), WIFI_ROW | BT_ROW) =>
+        {
+            toggle_radio(ui, ui.get_selected_index());
+            redraw_overlay(ui, queue, state, qh, conn)?;
+        }
+        "menu_confirm" | "menu_left" | "menu_right" if *mapped
+            && !ui.get_lifecycle_active()
             && ui.get_music_section_visible()
             && (31..=35).contains(&ui.get_selected_index()) =>
         {
@@ -6562,6 +6669,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (tx, rx): (Sender<AppEvent>, Receiver<AppEvent>) = mpsc::channel();
     start_input_subscription(tx.clone());
     start_status_subscription(tx.clone());
+    let _ = RADIO_TX.set(std::sync::Mutex::new(tx.clone()));
     start_notify_subscription(tx.clone());
     start_audio_subscription(tx.clone());
     start_game_subscription(tx.clone());
@@ -6811,6 +6919,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         dirty = true;
                     }
                 }
+                AppEvent::Radios(wifi, bt) => {
+                    ui.set_wifi_row_visible(wifi.is_some());
+                    ui.set_wifi_on(wifi.unwrap_or(false));
+                    ui.set_bluetooth_row_visible(bt.is_some());
+                    ui.set_bluetooth_on(bt.unwrap_or(false));
+                    let selected = ui.get_selected_index();
+                    if (selected == WIFI_ROW && wifi.is_none()) || (selected == BT_ROW && bt.is_none()) {
+                        ui.set_selected_index(4);
+                    }
+                    if mapped {
+                        dirty = true;
+                    }
+                }
                 AppEvent::Cast(cast) => {
                     apply_cast_state(&ui, cast);
                     if mapped {
@@ -6964,6 +7085,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             refresh_i18n(&ui);
                             match toast_view(&ui, &notification) {
+                                Some(view) if quiet_drops(&notification.event, view.severity) => false,
                                 Some(view) => {
                                     /* Warnings/errors and screenshots have a cue
                                      * (Notification Sounds); ordinary cards are

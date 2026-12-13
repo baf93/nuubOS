@@ -2,9 +2,13 @@
 # level: nightly
 # layer: D
 # timeout: 180
-# needs: uinput-nav drm-grab qa-sock
+# needs: qa-profile uinput-nav drm-grab qa-sock
 qa_needs uinput-nav drm-grab qa-sock
 qa_require_idle
+# QA profile only (2026-12-13: in a profile with the swapped layout B is
+# confirm, and B on Home started a game).
+qa_in_qa_profile || { qa_bad "not in the QA profile"; qa_done; }
+for _ in $(seq 1 10); do [ "$(ui_ctx)" = home ] && break; sleep 1; done
 [ "$(ui_ctx)" = home ] || qa_skip "Home is not on screen (context $(ui_ctx))"
 menu() { qsock inputd STATUS | sed -n 's/^menu_open=//p'; }
 wmenu() { for _ in $(seq 1 "$2"); do [ "$(menu)" = "$1" ] && return 0; sleep 0.5; done; return 1; }

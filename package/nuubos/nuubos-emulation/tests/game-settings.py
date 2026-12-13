@@ -539,6 +539,12 @@ try:
     check('set slots', cmd('emud.sock', 'SET\tslots\t3').startswith('OK'))
     check('set hotkey', cmd('emud.sock', 'SET\thotkey_quit\tl3').startswith('OK'))
     check('settings stored', 'hotkey_quit=l3\n' in cmd('emud.sock', 'SETTINGS'))
+    # Only important notifications in games (user decision 2026-12-13): off by default.
+    check('quiet notifications off by default', 'quiet_notifications=0\n' in st0)
+    check('reject quiet notifications', cmd('emud.sock', 'SET\tquiet_notifications\tyes').startswith('ERR'))
+    check('set quiet notifications', cmd('emud.sock', 'SET\tquiet_notifications\t1').startswith('OK')
+          and 'quiet_notifications=1\n' in cmd('emud.sock', 'SETTINGS'))
+    check('quiet notifications not in an idle snapshot', 'quiet_notifications=0\n' in cmd('emud.sock', 'STATUS'))
     # CRT Effect off by default (user decision 2026-12-13, #41).
     check('sharp filter by default', 'filter_default=sharp\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
     check('set crt on', cmd('emud.sock', 'SET\tcrt\t1').startswith('OK'))
