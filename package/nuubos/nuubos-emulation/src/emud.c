@@ -2476,7 +2476,7 @@ static void default_settings(struct emu_settings *e)
 	copy_text(e->save_sort, sizeof(e->save_sort), "system");
 	copy_text(e->state_sort, sizeof(e->state_sort), "system");
 	e->bezels = true; /* user decision 2026-10-15 */
-	e->crt = true;
+	e->crt = false; /* user decision 2026-12-13 (#41: PS1 stuttered on the RG40XX-V) */
 	copy_text(e->position, sizeof(e->position), "center");
 	copy_text(e->overlay_items, sizeof(e->overlay_items), DEFAULT_OVERLAY_ITEMS);
 	for (int i = 0; i < HK_COUNT; i++)
