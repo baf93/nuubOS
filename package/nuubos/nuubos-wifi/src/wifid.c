@@ -105,6 +105,26 @@ static uint64_t next_scan_due_ms = 0;
 static uint64_t loss_due_ms = 0;
 static uint64_t loss_suspended_ms = 0;
 static char loss_ssid[128];
+/* Re-association within the same network (a roam to another access point
+ * of the SSID, a reauthentication): connected -> connecting with the SSID
+ * kept -> connected. Not a new connection: no banner (Discord, user
+ * decision 2026-12-09). */
+static char roam_ssid[128];
+
+/* One state change; true when it ends such a re-association. */
+static bool roam_step(const char *cur_state, const char *cur_ssid,
+                      const char *next_state, const char *next_ssid)
+{
+    bool roamed = strcmp(next_state, "connected") == 0 && roam_ssid[0] != '\0' &&
+        strcmp(roam_ssid, next_ssid) == 0;
+
+    if (strcmp(cur_state, "connected") == 0 && strcmp(next_state, "connecting") == 0 &&
+        next_ssid[0] != '\0' && strcmp(next_ssid, cur_ssid) == 0)
+        snprintf(roam_ssid, sizeof(roam_ssid), "%s", cur_ssid);
+    else if (strcmp(next_state, "connecting") != 0)
+        roam_ssid[0] = '\0';
+    return roamed;
+}
 /* A WPS push-button session is running in wpa_supplicant. It ends with
  * WPS-SUCCESS, WPS-FAIL, WPS-TIMEOUT (walk time), an overlap or a cancel. */
 static bool wps_active = false;
@@ -2825,6 +2845,7 @@ int main(void)
                     strcmp(next.state, "connected") != 0 && next.enabled &&
                     strcmp(next.ssid, current.ssid) != 0 && !wps_active;
                 char lost_ssid[sizeof(current.ssid)];
+                bool roamed = roam_step(current.state, current.ssid, next.state, next.ssid);
                 copy_string(lost_ssid, sizeof(lost_ssid), current.ssid);
                 current = next;
                 emit_state_changed(conn, &current);
@@ -2833,7 +2854,7 @@ int main(void)
                         strcmp(loss_ssid, current.ssid) == 0;
                     power_save_dirty = 1;
                     loss_due_ms = 0;
-                    if (!resumed)
+                    if (!resumed && !roamed)
                         post_wifi_notification("wifi.connected", current.ssid);
                 } else if (lost && loss_due_ms == 0) {
                     copy_string(loss_ssid, sizeof(loss_ssid), lost_ssid);
