@@ -4,7 +4,7 @@
 # download and OTA backend of every channel (EPIC-048, maintainer decision
 # 2026-11-10).
 #
-#   NUUBOS_SF_USER=<sourceforge user> tools/ota/publish-sf.sh OUTDIR
+#   NUUBOS_SF_USER=<sourceforge user> [NUUBOS_SF_HOLD_CHANNEL=1] tools/ota/publish-sf.sh OUTDIR
 #
 # Same layout as the GitHub releases, under /home/frs/project/<project>
 # (NUUBOS_SF_PROJECT, default nuubos), served by downloads.sourceforge.net:
@@ -53,6 +53,13 @@ if [ -s "$OUT/sources.sha256" ]; then
 fi
 echo "Uploading $TAG..."
 rsync -rtv --partial --progress -e ssh "$OUT/$TAG/" "$DEST/$TAG/" || exit 1
+# NUUBOS_SF_HOLD_CHANNEL=1: the release files only, the channel keeps its
+# manifest (an OTA test from SourceForge with the manifest staged on a
+# console first; run again without it to point the channel).
+if [ "${NUUBOS_SF_HOLD_CHANNEL:-0}" = 1 ]; then
+    echo "[PASS] $TAG on SourceForge; channel $CHANNEL NOT changed (NUUBOS_SF_HOLD_CHANNEL=1)"
+    exit 0
+fi
 echo "Pointing channel $CHANNEL to $TAG..."
 rsync -rtv -e ssh "$M" "$M.sig" "$DEST/channel-$CHANNEL/" || exit 1
 echo "[PASS] $TAG on SourceForge, channel $CHANNEL points to it"
