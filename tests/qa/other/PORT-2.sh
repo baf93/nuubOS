@@ -1,4 +1,4 @@
-# title: 32-bit ports: a 32-bit-only port is refused without the runtime (ERR armhf), the runtime downloads (SourceForge, SHA-256), the port then runs with SDL2 (+ mixer/image/ttf), EGL/GLES, OpenAL, FreeType from it, the runtime is unmounted after and removed, an older runtime version goes at install
+# title: 32-bit ports: with the runtime in the image (nightly 2) a 32-bit-only port runs without a download and install/remove are refused; else a 32-bit-only port is refused without the runtime (ERR armhf), the runtime downloads (SourceForge, SHA-256), the port then runs with SDL2 (+ mixer/image/ttf), EGL/GLES, OpenAL, FreeType from it, the runtime is unmounted after and removed, an older runtime version goes at install
 # level: rc
 # layer: D
 # timeout: 1800
@@ -20,6 +20,8 @@ if [ "$(remote 'nuubos-portsctl status' | kv portmaster)" != installed ]; then
     check "PortMaster install starts" bash -c "remote 'nuubos-portsctl portmaster install' | grep -q '^OK'"
     check "PortMaster installed (real download)" w portmaster installed 300
 fi
+builtin="$(remote 'nuubos-portsctl status' | kv armhf_builtin)"
+qa_log "runtime in the image: ${builtin:-0}"
 # A runtime the user already has is put aside and comes back after.
 # Outside .nuubos: the install deletes every other nuubos-armhf-runtime-* there.
 keep="$root/.qa-keep-armhf-runtime"
@@ -45,6 +47,12 @@ d=/roms/ports/qa-armhf
 } > "$d/result" 2>&1
 sleep 120
 PORT
+if [ "$builtin" = 1 ]; then
+    # The image's runtime: nothing to download, nothing to remove.
+    check "runtime in the image: installed" bash -c "remote 'nuubos-portsctl status' | grep -qx 'armhf=installed'"
+    check "runtime in the image: install refused" bash -c "remote 'nuubos-portsctl armhf install' | grep -q '^ERR builtin'"
+    check "runtime in the image: remove refused" bash -c "remote 'nuubos-portsctl armhf remove' | grep -q '^ERR builtin'"
+else
 out="$(remote "nuubos-portsctl launch 'QA Port 32.sh'")"
 check "without the runtime: refused with ERR armhf ($out)" grep -q '^ERR armhf' <<<"$out"
 # An older runtime version left on the card goes when the new one is in.
@@ -59,6 +67,7 @@ st="$(remote 'nuubos-portsctl status')"
 check "no download error ($(kv armhf_error <<<"$st"))" test -z "$(kv armhf_error <<<"$st")"
 check "the downloaded file has the size the image announces" bash -c \
     "[ \"\$(remote \"wc -c < '$rt'\" | tr -d ' ')\" = '$(kv armhf_size <<<"$st")' ]"
+fi
 out="$(remote "nuubos-portsctl launch 'QA Port 32.sh'")"
 check "with the runtime: launch ($out)" grep -q '^OK' <<<"$out"
 check "session running" w state running 15
@@ -70,8 +79,10 @@ check "SDL2 + add-ons, EGL, GLESv2, libstdc++, OpenAL, FreeType, bzip2 load from
 check "runtime mounted in the session" grep -q '^runtime=mounted' <<<"$res"
 remote 'nuubos-portsctl quit' >/dev/null; check "quit, back to idle" w state idle 15
 check "runtime unmounted after the session" bash -c "! remote 'grep -q ports-armhf /proc/mounts'"
+if [ "$builtin" != 1 ]; then
 check "runtime removal" bash -c "remote 'nuubos-portsctl armhf remove' | grep -q '^OK'"
 check "runtime removed" w armhf absent 30
 check "no runtime file left" bash -c "remote \"[ ! -e '$rt' ] && [ ! -e '$rt.part' ]\""
+fi
 remote "$cleanup" >/dev/null
 qa_done

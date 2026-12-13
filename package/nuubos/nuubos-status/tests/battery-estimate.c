@@ -1,6 +1,6 @@
 /*
  * Host test: the voltage-based battery percentage (src/battery-estimate.h).
- * Run: cc -std=c11 -Wall -Wextra -Werror -o /tmp/be package/nuubos/nuubos-status/tests/battery-estimate.c && /tmp/be
+ * Run: sh package/nuubos/nuubos-status/tests/battery-estimate.sh (HOST-1)
  */
 #include <stdio.h>
 #include "../src/battery-estimate.h"
