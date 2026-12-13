@@ -28,17 +28,20 @@ The first stable release. What it can do: [README](README.md#highlights).
 | Ports | GPU timeouts and graphics faults in some 3D scenes of native ports ([#44](https://github.com/baf93/nuubOS/issues/44)) | Fixed in 1.1 (Mesa 26 with fixes for the H700 GPU) |
 | Nintendo DS | Graphics glitches in some games ([#34](https://github.com/baf93/nuubOS/issues/34)) | Investigating |
 | PSP | With automatic frameskip and a frameskip value, some games run too fast | Investigating |
-| PlayStation | Some games are not smooth on the RG40XX-V ([#41](https://github.com/baf93/nuubOS/issues/41)) | Cause found: the default CRT effect; workaround: turn it off for that game |
-| Arcade | Some CPS games show a wrong name | Confirmed |
+| PlayStation | Some games are not smooth on the RG40XX-V ([#41](https://github.com/baf93/nuubOS/issues/41)) | Fixed in 1.1 (the CRT effect is off by default since nightly 2) |
+| Arcade | Some CPS games show a wrong name | Fixed in 1.1 (nightly 2) |
 | Scraper | Some PlayStation games get no cover or information | Waiting for a log |
 | Sleep | RG35XX SP: after a whole night of sleep, once no sound and a frozen game | Waiting for a diagnostic report |
 | Wi-Fi | RG34XX SP: Wi-Fi does not connect on some units | Waiting for a diagnostic report |
-| Web Administration | The Audio page can fail in the first seconds after the console starts | Investigating |
-| Battery | The charge limit (e.g. 90 %) is not respected: the console charged to 100 % with a game paused in the Quick Menu | Investigating |
+| Web Administration | The Audio page can fail in the first seconds after the console starts | Fixed in 1.1 (nightly 2) |
+| Battery | The charge limit (e.g. 90 %) is not respected: the console charged to 100 % with a game paused in the Quick Menu | Fixed in 1.1 (nightly 2: the limit holds on the shown percentage) |
 | Wi-Fi | After sleep, the console reconnects to a network you disconnected from | Fixed in 1.1 (PR [#60](https://github.com/baf93/nuubOS/pull/60)) |
 | Emulators | "Get More Emulators" in a system's settings closes without doing anything (it works from a game's settings) | Fixed in 1.1 |
 | RetroArch | With Preemptive Frames, the picture is zoomed in after the emulator restarts | Fixed in 1.1 (PR [#61](https://github.com/baf93/nuubOS/pull/61)) |
 | Keyboard | In the first setup, X does not change between lowercase and uppercase | Fixed in 1.1 |
+| Updates | On some long-used consoles an update restarts into the old version (damaged settings storage) | Fixed in 1.1 (nightly 2); a console on 1.0.0 with this problem needs a reflash and a backup restore |
+| Wi-Fi | Wi-Fi turns itself back on and cannot be turned off (same damaged storage) | Fixed in 1.1 (nightly 2), waiting for a confirmation |
+| Library | Ports listed inside the Mega Drive folder (notes files ending in .md) | Fixed in 1.1 (nightly 2) |
 | PortMaster | The file patcher's animated background shakes ([#40](https://github.com/baf93/nuubOS/issues/40)) | Cosmetic, low priority |
 
 More, with workarounds: [Known Issues](https://github.com/baf93/nuubOS/wiki/Known-Issues)
