@@ -15,6 +15,10 @@
  *                            language (a background job)
  *   search GAME              set the name used to look the game up (name on
  *                            stdin; empty = back to the file name)
+ *   matches GAME             titles of the game's (search) system that fit
+ *                            the words on stdin, for Advanced Search to
+ *                            offer (libretro name index, any source):
+ *                            "OK <n>" then one title per line
  *   accept GAME              approve a match waiting for review
  *   reject GAME              discard a match; bulk scraping skips the game
  *   clear GAME               remove scraped metadata and media of a game
@@ -1799,6 +1803,7 @@ static bool libretro_index(const char *folder, struct name_index *ix)
 	char path[PATH_MAX], url[512];
 	struct stat st;
 	struct buffer b = { .limit = 16 * 1024 * 1024 };
+	bool have;
 
 	for (size_t i = 0; i < 4; i++)
 		if (cache[i].names && !strcmp(cache[i].folder, folder)) {
@@ -1806,7 +1811,8 @@ static bool libretro_index(const char *folder, struct name_index *ix)
 			return true;
 		}
 	snprintf(path, sizeof(path), CACHE_ROOT "/libretro/%s.txt", folder);
-	if (stat(path, &st) != 0 || time(NULL) - st.st_mtime > LIBRETRO_INDEX_AGE || st.st_size == 0) {
+	have = stat(path, &st) == 0 && st.st_size > 0;
+	if (!have || time(NULL) - st.st_mtime > LIBRETRO_INDEX_AGE) {
 		struct buffer list = { .limit = 16 * 1024 * 1024 };
 		CURL *esc = curl_easy_init();
 		char *e;
@@ -1821,6 +1827,13 @@ static bool libretro_index(const char *folder, struct name_index *ix)
 		if (status != 200) {
 			curl_easy_cleanup(esc);
 			free(b.data);
+			memset(&b, 0, sizeof(b));
+			b.limit = 16 * 1024 * 1024;
+			/* The server's listing gone or unreachable (seen
+			 * 2026-12-13: an empty index on thumbnails.libretro.com):
+			 * an older index still names the right thumbnails. */
+			if (!cancelled && have)
+				goto read_cached;
 			if (!cancelled)
 				stop_reason = status < 0 ? "network" : status >= 500 ? "busy" : "service";
 			return false;
@@ -1853,6 +1866,7 @@ static bool libretro_index(const char *folder, struct name_index *ix)
 		}
 		b = list;
 	} else {
+read_cached:;
 		FILE *fp = fopen(path, "r");
 		char chunk[65536];
 		size_t n;
@@ -2548,6 +2562,133 @@ static int cmd_search(const char *id)
 	return store_search(&g, &m);
 }
 
+/* Words of a title: lowercase ASCII letters and digits (other bytes, UTF-8,
+ * belong to the word), split anywhere else. */
+#define MATCH_WORDS 24
+#define MATCH_MAX 30
+
+static size_t title_words(const char *in, char words[][48])
+{
+	size_t n = 0, len = 0;
+
+	for (const char *p = in;; p++) {
+		unsigned char c = (unsigned char)*p;
+
+		if (c && (isalnum(c) || c >= 0x80)) {
+			if (len + 1 < 48)
+				words[n][len++] = (char)tolower(c);
+			continue;
+		}
+		if (len) {
+			words[n][len] = '\0';
+			len = 0;
+			if (++n == MATCH_WORDS)
+				break;
+		}
+		if (!c)
+			break;
+	}
+	return n;
+}
+
+struct match {
+	char title[256];
+	int score;
+};
+
+static int match_order(const void *a, const void *b)
+{
+	const struct match *x = a, *y = b;
+
+	if (x->score != y->score)
+		return x->score - y->score;
+	return strcasecmp(x->title, y->title);
+}
+
+/*
+ * Discord 2026-12-10 (TraceFractal, crathiin): Advanced Search needed the
+ * scraper site's exact title ("Justice For All" on DS found nothing). The
+ * libretro index (No-Intro/Redump names, the same for every source and
+ * without an account) of the system the game is searched as gives titles
+ * holding every typed word as the start of one of theirs; the user picks
+ * one as the search name. Fewer extra words first, region tags dropped,
+ * each title once.
+ */
+static int cmd_matches(const char *id)
+{
+	struct game_info g;
+	const struct system_map *s;
+	char query[256] = "", qw[MATCH_WORDS][48], tw[MATCH_WORDS][48];
+	static struct match found[4096];
+	size_t nq, nfound = 0, shown;
+
+	if (!valid_game(id) || !game_details(id, &g)) {
+		puts("ERR game");
+		return 1;
+	}
+	if (fgets(query, sizeof(query), stdin))
+		query[strcspn(query, "\r\n")] = '\0';
+	nq = title_words(query, qw);
+	s = g.as_system[0] && system_of(g.as_system) && system_of(g.as_system)->libretro[0]
+		? system_of(g.as_system) : system_of(g.system);
+	if (!nq || !s || !s->libretro[0]) {
+		puts("OK 0");
+		return 0;
+	}
+	for (int f = 0; f < 2 && s->libretro[f]; f++) {
+		struct name_index ix;
+		const char *name;
+
+		if (!libretro_index(s->libretro[f], &ix)) {
+			printf("ERR %s\n", stop_reason[0] ? stop_reason : "network");
+			return 1;
+		}
+		name = ix.names;
+		for (size_t i = 0; i < ix.count; i++, name += strlen(name) + 1) {
+			char title[256];
+			size_t nt, k, used = 0;
+			bool all = true, dup = false;
+
+			copy_text(title, sizeof(title), name);
+			title[strcspn(title, "(")] = '\0';
+			trim(title);
+			if (!title[0])
+				continue;
+			nt = title_words(title, tw);
+			for (k = 0; k < nq && all; k++) {
+				bool hit = false;
+
+				for (size_t t = 0; t < nt && !hit; t++)
+					hit = !strncmp(tw[t], qw[k], strlen(qw[k]));
+				all = hit;
+			}
+			if (!all)
+				continue;
+			for (size_t j = 0; j < nfound && !dup; j++)
+				dup = !strcasecmp(found[j].title, title);
+			if (dup || nfound == sizeof(found) / sizeof(found[0]))
+				continue;
+			/* Score: words the user did not type, an exact word match
+			 * for each typed one counting a little better. */
+			for (k = 0; k < nq; k++)
+				for (size_t t = 0; t < nt; t++)
+					if (!strcmp(tw[t], qw[k])) {
+						used++;
+						break;
+					}
+			copy_text(found[nfound].title, sizeof(found[nfound].title), title);
+			found[nfound].score = (int)(nt * 4) - (int)(nq * 4) - (int)used;
+			nfound++;
+		}
+	}
+	qsort(found, nfound, sizeof(found[0]), match_order);
+	shown = nfound < MATCH_MAX ? nfound : MATCH_MAX;
+	printf("OK %zu\n", shown);
+	for (size_t i = 0; i < shown; i++)
+		puts(found[i].title);
+	return 0;
+}
+
 /*
  * GitHub #29: look a game up as a game of another system (a port: Daytona
  * USA for PSP is a Dreamcast game for ScreenScraper), or with its own Cover
@@ -2747,6 +2888,8 @@ int main(int argc, char **argv)
 		rc = cmd_bulk(argv[2]);
 	else if (argc == 3 && !strcmp(argv[1], "search"))
 		rc = cmd_search(argv[2]);
+	else if (argc == 3 && !strcmp(argv[1], "matches"))
+		rc = cmd_matches(argv[2]);
 	else if (argc == 4 && !strcmp(argv[1], "search-system"))
 		rc = cmd_search_choice(argv[2], true, argv[3]);
 	else if (argc == 4 && !strcmp(argv[1], "search-region"))
@@ -2767,7 +2910,7 @@ int main(int argc, char **argv)
 		rc = cmd_provider(argc, argv);
 	else
 		fprintf(stderr, "Usage: nuubos-scraper game GAME [force|fill] | bulk all|missing|system:ID | "
-				"search GAME | search-system GAME ID|default | search-region GAME REGION|default | "
+				"search GAME | matches GAME | search-system GAME ID|default | search-region GAME REGION|default | "
 				"accept|reject|clear GAME | provider status|set NAME | region set REGION | "
 				"account status|clear|set NAME | apikey set|clear\n");
 	curl_global_cleanup();

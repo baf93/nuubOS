@@ -2002,6 +2002,10 @@ pub fn apply_choice(ui: &HomeWindow, context: &str, value: String) {
             None, |ui, _| refresh_gaming(ui)),
         "game-region" => tool_then(ui, "/usr/bin/nuubos-scraper", vec!["region".into(), "set".into(), value],
             None, |ui, _| refresh_gaming(ui)),
+        "game-search-match" => {
+            let id = STATE.with(|st| st.borrow().details.id.clone());
+            store_search_name(ui, id, value);
+        }
         /* Store the game's choice, then look it up again (as Search Name). */
         "game-search-system" | "game-search-region" => {
             let id = STATE.with(|st| st.borrow().details.id.clone());
@@ -3525,15 +3529,34 @@ pub fn keyboard_done(ui: &HomeWindow, purpose: i32, value: String) {
             render(ui);
             focus(ui, "search-name");
             render(ui);
-            /* Store the name, then look the game up with it. */
             let id = STATE.with(|st| st.borrow().details.id.clone());
+            if value.trim().is_empty() {
+                store_search_name(ui, id, value);
+                return;
+            }
+            /* Titles of the system that hold the typed words (Discord
+             * 2026-12-10: the exact title was needed): the user picks one,
+             * or keeps the name as typed. None (or no network): as typed. */
+            notice(ui, tr(ui, 1516, "Looking for matching titles…"));
             let weak = ui.as_weak();
             thread::spawn(move || {
-                let _ = run_tool("/usr/bin/nuubos-scraper", &["search", &id], Some(value));
+                let out = run_tool("/usr/bin/nuubos-scraper", &["matches", &id], Some(value.clone()));
                 let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = weak.upgrade() {
-                        scrape_game(&ui, id, true);
+                    let Some(ui) = weak.upgrade() else { return };
+                    let titles: Vec<String> = if out.starts_with("OK ") {
+                        out.lines().skip(1).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let same = titles.len() == 1 && titles[0].eq_ignore_ascii_case(value.trim());
+                    if titles.is_empty() || same {
+                        store_search_name(&ui, id, if same { titles[0].clone() } else { value });
+                        return;
                     }
+                    let mut options = vec![(value.clone(), tr_arg(&ui, 1517, "As typed: \"{0}\"", &value))];
+                    options.extend(titles.into_iter().filter(|t| *t != value).map(|t| (t.clone(), t)));
+                    let first = options.get(1).map(|o| o.0.clone()).unwrap_or_default();
+                    open_settings_choice(&ui, "game-search-match", &tr(&ui, 800, "Search Name"), options, &first);
                 });
             });
         }
@@ -3556,6 +3579,19 @@ pub fn keyboard_done(ui: &HomeWindow, purpose: i32, value: String) {
         }
         _ => {}
     }
+}
+
+/* Store the search name, then look the game up with it. */
+fn store_search_name(ui: &HomeWindow, id: String, value: String) {
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let _ = run_tool("/usr/bin/nuubos-scraper", &["search", &id], Some(value));
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                scrape_game(&ui, id, true);
+            }
+        });
+    });
 }
 
 /* Re-render after a language change. */

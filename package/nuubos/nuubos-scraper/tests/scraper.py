@@ -6,7 +6,7 @@
 # multi-line description, cover, screenshot), search name -> --query, fill
 # mode keeps existing data and adds the missing, update (force), quota stop,
 # not found, libretro exact and title match with region preference,
-# Cover Region (Skyscraper region, cache refresh and fill of covers of
+# Advanced Search matches, Cover Region (Skyscraper region, cache refresh and fill of covers of
 # another region, libretro region first), reject/clear, no scratch or partial files left.
 # Run: python3 package/nuubos/nuubos-scraper/tests/scraper.py
 import http.server, os, socket, stat, subprocess, sys, tempfile, threading, time
@@ -94,11 +94,16 @@ if opt('-f') == 'pegasus':
 os.chmod(fake, 0o755)
 
 folder = 'Nintendo - Super Nintendo Entertainment System'
-thumbs = ['Super Metroid (Europe)', 'Super Metroid (Japan, USA)', 'Super Metroid (USA) (Beta)', 'Mario Paint (Japan)']
+thumbs = ['Super Metroid (Europe)', 'Super Metroid (Japan, USA)', 'Super Metroid (USA) (Beta)', 'Mario Paint (Japan)',
+          'Phoenix Wright - Ace Attorney - Justice for All (USA)', 'Phoenix Wright - Ace Attorney - Justice for All (Europe)',
+          'Phoenix Wright - Ace Attorney (USA)', 'Justice League Heroes (USA)']
+gone = False
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         p = unquote(self.path)
+        if p.endswith('/Named_Boxarts/') and gone:
+            self.send_response(404); self.end_headers(); return
         if p == '/%s/Named_Boxarts/' % folder:
             body = '<html>' + ''.join('<a href="%s.png">x</a>' % quote(n) for n in thumbs) + '</html>'
             self.send_response(200); self.end_headers(); self.wfile.write(body.encode()); return
@@ -290,6 +295,22 @@ try:
     check('libretro exact dump name', '@result scraped' in out and 'provider=libretro' in m
           and os.path.exists(ud + '/library/covers/snes/Super Metroid (Europe).png'))
     check('libretro index cached', os.path.exists(ud + '/library/cache/libretro/%s.txt' % folder))
+    # Advanced Search: titles that hold every typed word, each once, fewer
+    # extra words first (Discord 2026-12-10: "Justice For All").
+    out = sc('matches', ids['Metroid'], stdin='justice for all\n').splitlines()
+    check('matches: the title once, tags dropped', out == ['OK 1', 'Phoenix Wright - Ace Attorney - Justice for All'])
+    out = sc('matches', ids['Metroid'], stdin='Phoenix\n').splitlines()
+    check('matches: shorter title first', out == ['OK 2', 'Phoenix Wright - Ace Attorney',
+          'Phoenix Wright - Ace Attorney - Justice for All'])
+    check('matches: word starts', sc('matches', ids['Metroid'], stdin='supe metr\n').splitlines() == ['OK 1', 'Super Metroid'])
+    check('matches: nothing', sc('matches', ids['Metroid'], stdin='zzz\n').splitlines() == ['OK 0'])
+    # The listing gone from the server: an expired cached index still serves.
+    idx = ud + '/library/cache/libretro/%s.txt' % folder
+    os.utime(idx, (0, 0)); gone = True
+    check('matches: expired index used when the server fails',
+          sc('matches', ids['Metroid'], stdin='metroid\n').splitlines()[:2] == ['OK 1', 'Super Metroid'])
+    gone = False
+    check('matches: empty query', sc('matches', ids['Metroid'], stdin='\n').splitlines() == ['OK 0'])
     sc('search', ids['Metroid'], stdin='Super Metroid\n')
     out = job('game', ids['Metroid'])
     check('libretro title match prefers a release (USA) over beta', 'Japan%2C%20USA' in meta('Metroid'))
