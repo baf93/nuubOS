@@ -287,6 +287,12 @@ static char pm_error[16];     /* last install failure */
 #ifndef ARMHF_RUNTIME_SIZE
 #define ARMHF_RUNTIME_SIZE 0ULL
 #endif
+/* Since nightly 2 the image carries it (package nuubos-armhf-runtime, user
+ * decision 2026-12-13): that copy wins; the download stays for images
+ * built without it. */
+#ifndef ARMHF_RUNTIME_DIR
+#define ARMHF_RUNTIME_DIR "/usr/lib/nuubos/armhf"
+#endif
 #define RT_MOUNT "/run/nuubos/ports-armhf"
 #define RT_LIB "/usr/lib/arm-linux-gnueabihf"
 #define RT_GLVND "/usr/share/glvnd"
@@ -672,9 +678,25 @@ static int rt_job(void)
 	return -1;
 }
 
-static bool rt_present(void)
+static bool rt_builtin(void)
+{
+	return access(ARMHF_RUNTIME_DIR "/" ARMHF_RUNTIME_FILE, R_OK) == 0;
+}
+
+static bool rt_downloaded(void)
 {
 	return ports_root[0] && access(in_ports("/.nuubos/" ARMHF_RUNTIME_FILE), R_OK) == 0;
+}
+
+static bool rt_present(void)
+{
+	return rt_builtin() || rt_downloaded();
+}
+
+/* The file to mount: the image's, else the downloaded one. */
+static const char *rt_image(void)
+{
+	return rt_builtin() ? ARMHF_RUNTIME_DIR "/" ARMHF_RUNTIME_FILE : in_ports("/.nuubos/" ARMHF_RUNTIME_FILE);
 }
 
 /* The user removed the 32-bit runtime: no automatic download any more. */
@@ -764,8 +786,8 @@ static char *build_status(size_t *len_out)
 	{
 		int r = rt_job();
 
-		APPEND("armhf=%s\narmhf_job=%s\narmhf_progress=%d\narmhf_error=%s\narmhf_size=%llu\n",
-		       rt_present() ? "installed" : "absent",
+		APPEND("armhf=%s\narmhf_builtin=%d\narmhf_job=%s\narmhf_progress=%d\narmhf_error=%s\narmhf_size=%llu\n",
+		       rt_present() ? "installed" : "absent", rt_builtin() ? 1 : 0,
 		       r < 0 ? "idle" : jobs[r].kind == JOB_RT_INSTALL ? "installing" : "removing",
 		       rt_progress, rt_error, (unsigned long long)ARMHF_RUNTIME_SIZE);
 	}
@@ -1974,7 +1996,7 @@ static void rt_mount(void)
 		return;
 	if (mkdir_p(RT_MOUNT) != 0)
 		return;
-	image = open(in_ports("/.nuubos/" ARMHF_RUNTIME_FILE), O_RDONLY | O_CLOEXEC);
+	image = open(rt_image(), O_RDONLY | O_CLOEXEC);
 	if (image < 0)
 		return;
 	loop = loop_attach(image, dev, sizeof(dev));
@@ -2363,6 +2385,12 @@ static ssize_t read_job(int slot)
  * after the user removed it. */
 static void auto_runtime(const char *why)
 {
+	/* The image has it: a copy downloaded before is 80 MB of the user's
+	 * space for nothing (never under a session: it could be mounted). */
+	if (rt_builtin() && rt_downloaded() && session.state == SESSION_IDLE && rt_job() < 0) {
+		if (unlink(in_ports("/.nuubos/" ARMHF_RUNTIME_FILE)) == 0)
+			log_msg("portsd: downloaded 32-bit runtime removed, the image has it");
+	}
 	if (!pm_version[0] || rt_present() || rt_declined() || session.state != SESSION_IDLE ||
 	    pm_job() >= 0 || rt_job() >= 0)
 		return;
@@ -2694,6 +2722,10 @@ static void handle_command(struct client *c, char *line)
 		 * is mounted then). */
 		bool install = line[3] == 'I';
 
+		if (rt_builtin()) {
+			reply(c, "ERR builtin\n");
+			return;
+		}
 		if (pm_job() >= 0 || rt_job() >= 0 || session.state != SESSION_IDLE) {
 			reply(c, "ERR busy\n");
 			return;

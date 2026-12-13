@@ -66,6 +66,8 @@ pub struct Snapshot {
     /* The 32-bit runtime: present, its job (idle|installing|removing),
      * download percent, last error, download size in bytes. */
     pub armhf: bool,
+    /* The image carries the runtime (nightly 2): no row. */
+    pub armhf_builtin: bool,
     pub armhf_job: String,
     pub armhf_progress: i32,
     pub armhf_error: String,
@@ -92,6 +94,7 @@ pub fn parse(block: &str) -> Snapshot {
             "ports_sd2_slot" => s.sd2_slot = value == "1",
             "ports_conflicts" => s.conflicts = value.parse().unwrap_or(-1),
             "armhf" => s.armhf = value == "installed",
+            "armhf_builtin" => s.armhf_builtin = value == "1",
             "armhf_job" => s.armhf_job = value.to_owned(),
             "armhf_progress" => s.armhf_progress = value.parse().unwrap_or(-1),
             "armhf_error" => s.armhf_error = value.to_owned(),
@@ -123,7 +126,9 @@ fn page_actions(s: &Snapshot) -> Vec<&'static str> {
         keys.push("location");
     }
     if page_state(s) == "installed" {
-        keys.push("armhf");
+        if !s.armhf_builtin {
+            keys.push("armhf");
+        }
         if !s.previous.is_empty() {
             keys.push("restore");
         }
@@ -310,7 +315,9 @@ pub fn refresh(ui: &HomeWindow) {
             if s.sd2_slot {
                 location_action(ui, &s, &mut actions, &mut captions);
             }
-            armhf_action(ui, &s, &mut actions, &mut captions);
+            if !s.armhf_builtin {
+                armhf_action(ui, &s, &mut actions, &mut captions);
+            }
             if !s.previous.is_empty() {
                 actions.push(action(9, tr_arg(ui, 853, "Restore Version {0}", &s.previous), false));
                 captions.push(SharedString::new());

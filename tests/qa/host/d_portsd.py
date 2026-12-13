@@ -105,4 +105,26 @@ try:
     check('still running', d.alive())
 finally:
     d.stop()
+
+# Nightly 2: the image carries the runtime (package nuubos-armhf-runtime).
+d = sandbox.Daemon('portsd', fakes={'/usr/lib/nuubos/nuubos-portmaster-get': GET,
+                                    '/usr/lib/nuubos/armhf/' + RUNTIME: 'qa'})
+try:
+    os.makedirs(d.path(ports + '/PortMaster'), exist_ok=True)
+    open(d.path(ports + '/PortMaster/version'), 'w').write('2026.06.23\n')
+    open(d.path(ports + '/PortMaster/PortMaster.sh'), 'w').write('#!/bin/sh\n')
+    os.makedirs(d.path(ports + '/.nuubos'), exist_ok=True)
+    open(d.path(ports + '/.nuubos/' + RUNTIME), 'w').write('qa')
+    d.start()
+    c = lambda *a, **k: d.cmd('\t'.join(a), **k)
+    st = c('STATUS')
+    check('runtime in the image: installed, builtin', kv(st, 'armhf') == 'installed' and kv(st, 'armhf_builtin') == '1')
+    check('runtime in the image: RT_REMOVE/RT_INSTALL refused', c('RT_REMOVE') == 'ERR builtin\n'
+          and c('RT_INSTALL') == 'ERR builtin\n')
+    check('runtime in the image: the downloaded copy goes at the next check, nothing downloaded',
+          c('PM_CHECK') == 'OK\n' and wait('portmaster_job', 'idle')
+          and not os.path.exists(d.path(ports + '/.nuubos/' + RUNTIME))
+          and not any('runtime-install' in l for l in d.fake_calls()))
+finally:
+    d.stop()
 sys.exit(1 if FAILS else 0)

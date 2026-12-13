@@ -21,6 +21,25 @@ RT_INSTALL): no automatic download after that. Checked on the RG40XX-V
 (install of PortMaster 2026.06.23 -> 80 MB runtime downloaded and verified
 by itself; removed -> a check does not bring it back). Host test d_portsd.py.
 
+## In the image (nightly 2)
+User decision 2026-12-13 (crathiin 2026-12-10): the runtime ships in the
+image. Package `nuubos-armhf-runtime` downloads the published squashfs from
+SourceForge `runtime/` (SHA-256 in its .hash; seed `dl/nuubos-armhf-runtime/`
+from `output/armhf-runtime/` to skip the download) and installs it as
+`/usr/lib/nuubos/armhf/<file>`, the copyright files in
+`/usr/share/licenses/nuubos-armhf-runtime/` (unsquashfs of `usr/share/doc`).
+Its version must match `NUUBOS_PORTS_ARMHF_FILE`. Never name a variable
+`<PKG>_DIR` in a .mk: Buildroot already defines it as the build folder (it
+put the file under `target/workspace/...` once). portsd: `rt_builtin()` wins
+over the downloaded copy (mounted from the image), STATUS `armhf_builtin=1`,
+RT_INSTALL/RT_REMOVE answer `ERR builtin`, and the next PortMaster check
+deletes a copy downloaded before (80 MB back on the user's storage). Home
+hides the 32-bit Support row. legal-sources.py lists the runtime's Ubuntu
+source packages from `packages.lock` (already published by `publish.sh`,
+295 files, reused) and leaves the squashfs out as a binary. Image and OTA
+payload: +80 MB. Host test d_portsd.py; checked on the CubeXX (copy from the
+download, status builtin).
+
 ## The runtime (`tools/armhf-runtime/`)
 - `build.sh lock` (once per runtime version, in `nuubos-dev:0.5` as root):
   resolves the Ubuntu noble armhf packages of `PACKAGES` with apt and writes

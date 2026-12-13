@@ -24,6 +24,11 @@ of it is in the image). host-sources never leave the build machine: host
 tools are not distributed. nuubos-ports-compat (Ubuntu packages): its binary
 .deb files (the Ubuntu source packages are listed) and the source packages
 whose copyright files name permissive terms only (COMPAT_PERMISSIVE).
+nuubos-armhf-runtime (the 32-bit runtime squashfs in the image since
+nightly 2): the squashfs is a binary; its sources are the Ubuntu source
+packages of tools/armhf-runtime/packages.lock, which
+tools/armhf-runtime/publish.sh put in sources/<source>-<version>/ when the
+runtime was published: listed with the lock's SHA-256, never copied.
 
 Already published archives (NUUBOS_PUBLISHED_SOURCES: colon-separated
 sources.sha256 files of releases published before, tools/ota/add-image.sh
@@ -86,6 +91,20 @@ def permissive(license_text):
             continue
         return False
     return True
+
+
+ARMHF_LOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "armhf-runtime", "packages.lock")
+
+
+def armhf_sources():
+    """'<sha256>  <source>-<version>/<file>' of the 32-bit runtime's sources."""
+    out = []
+    with open(ARMHF_LOCK) as f:
+        for line in f:
+            p = line.rstrip("\n").split("|")
+            if len(p) == 6 and p[0] == "src":
+                out.append(f"{p[5]}  {p[1]}-{p[2]}/{p[3]}")
+    return sorted(set(out))
 
 
 def sha256(path):
@@ -165,6 +184,8 @@ def main():
                     own.append(pkg)
                 continue
             reason = NO_SOURCE.get(row["PACKAGE"])
+            if reason is None and row["PACKAGE"] == "nuubos-armhf-runtime":
+                reason = "the 32-bit runtime as built, its Ubuntu source packages are listed"
             if reason is None and row["PACKAGE"] == "nuubos-ports-compat":
                 reason = compat_reason(name)
             elif reason is None and permissive(row["LICENSE"]):
@@ -182,6 +203,11 @@ def main():
             link_or_copy(path, os.path.join(shared, pkg, name))
             listed.append(f"{sha256(path)}  {key}")
             sizes["shared"] += size
+
+    if any(r["PACKAGE"] == "nuubos-armhf-runtime" for r in rows):
+        rt = armhf_sources()
+        listed.extend(rt)
+        reused += len(rt)
 
     with open(os.path.join(stage, "SOURCES.txt"), "w") as f:
         f.write(f"""nuubOS {tag}: where the source code is

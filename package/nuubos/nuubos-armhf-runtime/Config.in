@@ -1,0 +1,9 @@
+config BR2_PACKAGE_NUUBOS_ARMHF_RUNTIME
+	bool "nuubOS ports: 32-bit runtime in the image"
+	depends on BR2_PACKAGE_NUUBOS_PORTS
+	depends on BR2_aarch64
+	select BR2_PACKAGE_HOST_SQUASHFS # licence files at build time
+	help
+	  The armhf runtime of tools/armhf-runtime (the one consoles
+	  could download from SourceForge) preinstalled, so 32-bit
+	  PortMaster ports run without a download.
