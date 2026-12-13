@@ -110,6 +110,10 @@ export component SystemVirtualKeyboard inherits Rectangle {
      * Home's field never reliably has: the caret below is placed by
      * measuring this prefix (the built-in caret is 0 px wide). */
     in property <string> caret-prefix: "";
+    /* The whole text as shown (bullets for a secret). The TextInput itself
+     * is transparent while the pad types: its own cursor, drawn in the text
+     * colour even at 0 px wide, showed as a second grey caret. */
+    in property <string> shown-text: "";
 
     TextEntryField {
         x: 18px;
@@ -130,13 +134,23 @@ export component SystemVirtualKeyboard inherits Rectangle {
                 : root.input-kind == "number" ? InputType.number
                 : root.input-kind == "decimal" ? InputType.decimal
                 : InputType.text;
-            color: Theme.text;
+            color: root.typed ? Theme.text : #00000000;
             selection-background-color: Theme.primary-container;
             font-size: 17px;
             vertical-alignment: center;
             text-cursor-width: root.typed ? 2px : 0px;
             edited => { root.typed = true; }
             accepted => { root.accepted(); }
+        }
+        Text {
+            x: physical-input.x;
+            y: 0;
+            height: 38px;
+            text: root.shown-text;
+            color: Theme.text;
+            font-size: 17px;
+            vertical-alignment: center;
+            visible: !root.typed;
         }
         caret-measure := Text {
             visible: false;

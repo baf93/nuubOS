@@ -3715,12 +3715,13 @@ fn keyboard_set(ui: &HomeWindow, value: String, cursor: usize) {
     ui.invoke_system_keyboard_place_cursor(cursor as i32);
 }
 
-/* Where the sheet draws the caret: the text before the cursor, as shown
+/* What the sheet draws: the text and the part before the cursor, as shown
  * (a password shows one bullet per character). */
 fn keyboard_caret(ui: &HomeWindow, value: &str, cursor: usize) {
-    let prefix = &value[..cursor.min(value.len())];
-    let shown = if ui.get_keyboard_secret() { "\u{25CF}".repeat(prefix.chars().count()) } else { prefix.to_owned() };
-    ui.set_keyboard_caret_prefix(shown.into());
+    let secret = ui.get_keyboard_secret();
+    let shown = |t: &str| if secret { "\u{25CF}".repeat(t.chars().count()) } else { t.to_owned() };
+    ui.set_keyboard_caret_prefix(shown(&value[..cursor.min(value.len())]).into());
+    ui.set_keyboard_shown_text(shown(value).into());
 }
 
 /* Text typed at the cursor. */
@@ -5660,7 +5661,8 @@ fn route_input_action(
         let weak = weak.clone();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
-                if ui.get_settings_open() && ui.get_settings_view() == 6 {
+                /* Find's search keyboard shows with Settings closed. */
+                if (ui.get_settings_open() || ui.get_find_open()) && ui.get_settings_view() == 6 {
                     play_ui_sound("menu_left");
                     keyboard_move_cursor(&ui, if action == "tab_prev" { -1 } else { 1 });
                 } else {
