@@ -2,7 +2,7 @@
 # level: rc
 # layer: D
 # timeout: 600
-# covers: system:ports daemon:portsd:PM_INSTALL daemon:portsd:SQUASHFS daemon:portsd:LAUNCH_GAME daemon:portsd:OPEN daemon:portsd:LAUNCH daemon:portsd:PAUSE daemon:portsd:RESUME daemon:portsd:QUIT daemon:portsd:BIND daemon:portsd:UMOUNT
+# covers: system:ports system:glx daemon:portsd:PM_INSTALL daemon:portsd:SQUASHFS daemon:portsd:LAUNCH_GAME daemon:portsd:OPEN daemon:portsd:LAUNCH daemon:portsd:PAUSE daemon:portsd:RESUME daemon:portsd:QUIT daemon:portsd:BIND daemon:portsd:UMOUNT
 qa_require_idle
 root="$(remote 'nuubos-libraryctl status' | kv ports_root)"; root="${root:-/userdata/roms/ports}"
 qa_log "ports folder $root"
@@ -56,6 +56,33 @@ d=/roms/ports/qa-port
   # X11-only ports: Xwayland started by portsd, DISPLAY set, a client connects.
   python3 -I -c 'import ctypes; x = ctypes.CDLL("libX11.so.6"); x.XOpenDisplay.restype = ctypes.c_void_p; assert x.XOpenDisplay(None)' 2>/dev/null &&
     echo "x11=ok display=$DISPLAY" || echo "x11=missing display=$DISPLAY"
+  # GLX on EGL (gl-shim.md "GLX"): a GLX context on an X window, cleared red,
+  # swapped (pbuffer -> XPutImage), read back through X.
+  python3 -I - <<'PY' 2>/dev/null || echo "glx=failed"
+import ctypes as c
+x = c.CDLL("libX11.so.6"); gl = c.CDLL("libGL.so.1")
+V = c.c_void_p
+for f, r, a in (("XOpenDisplay", V, [V]), ("XDefaultRootWindow", c.c_ulong, [V]),
+                ("XCreateSimpleWindow", c.c_ulong, [V, c.c_ulong, c.c_int, c.c_int, c.c_uint, c.c_uint, c.c_uint, c.c_ulong, c.c_ulong]),
+                ("XMapWindow", c.c_int, [V, c.c_ulong]), ("XSync", c.c_int, [V, c.c_int]),
+                ("XGetImage", V, [V, c.c_ulong, c.c_int, c.c_int, c.c_uint, c.c_uint, c.c_ulong, c.c_int]),
+                ("XGetPixel", c.c_ulong, [V, c.c_int, c.c_int])):
+    getattr(x, f).restype = r; getattr(x, f).argtypes = a
+for f, r, a in (("glXChooseVisual", V, [V, c.c_int, V]), ("glXCreateContext", V, [V, V, V, c.c_int]),
+                ("glXMakeCurrent", c.c_int, [V, c.c_ulong, V]), ("glXSwapBuffers", None, [V, c.c_ulong]),
+                ("glClearColor", None, [c.c_float] * 4), ("glClear", None, [c.c_uint]), ("glFinish", None, [])):
+    getattr(gl, f).restype = r; getattr(gl, f).argtypes = a
+d = x.XOpenDisplay(None)
+vi = gl.glXChooseVisual(d, 0, (c.c_int * 3)(4, 5, 0))
+w = x.XCreateSimpleWindow(d, x.XDefaultRootWindow(d), 0, 0, 64, 64, 0, 0, 0)
+x.XMapWindow(d, w); x.XSync(d, 0)
+ctx = gl.glXCreateContext(d, vi, None, 1)
+ok = bool(vi and ctx and gl.glXMakeCurrent(d, w, ctx))
+gl.glClearColor(1.0, 0.0, 0.0, 1.0); gl.glClear(0x4000); gl.glXSwapBuffers(d, w); x.XSync(d, 0)
+img = x.XGetImage(d, w, 0, 0, 64, 64, 0xffffffff, 2)
+px = x.XGetPixel(img, 32, 32) & 0xffffff if img else 0
+print("glx=%s pixel=%06x" % ("ok" if ok and px == 0xff0000 else "wrong", px))
+PY
   # A bundled gl4es folder first in LD_LIBRARY_PATH (libgl_default.txt): the
   # shim's redirect of gl4es's libEGL must load Mesa's, not gl4es's again
   # (doukutsu-rs overflowed its stack, 2026-12-12).
@@ -87,6 +114,7 @@ check "libc runs under the GL shim (PortMaster CFW_GLIBC)" grep -q "^glibc=2\\.[
 check "pulse server socket in the session" grep -q '^pulse=ok' <<<"$res"
 check "compatibility libraries load by name (ld.so.cache)" grep -q '^compat=ok' <<<"$res"
 check "X11 port: Xwayland display reachable" grep -q '^x11=ok' <<<"$res"
+check "X11 port: GLX on EGL draws into an X window ($(grep -o '^glx=.*' <<<"$res"))" grep -q '^glx=ok' <<<"$res"
 check "GL shim: gl4es libEGL redirected to Mesa's, not found again in LD_LIBRARY_PATH" grep -q '^egl_redirect=mesa' <<<"$res"
 check "GL shim: doukutsu-rs without the desktop GL identity (bash-env.sh)" grep -q '^douk_quirk=ok' <<<"$res"
 remote 'nuubos-portsctl pause' >/dev/null;  check "pause (cgroup frozen)" w paused 1 5

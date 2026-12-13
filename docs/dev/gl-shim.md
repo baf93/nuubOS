@@ -96,6 +96,16 @@ reading it; `GL_GENERATE_MIPMAP` never ran (`ff_has_mipmap_id(0)`);
   desktop mode draws nothing for it (a per-feature bisect of mode C/G.2).
 - QA PORT-1 checks both (a fake gl4es libEGL in `LD_LIBRARY_PATH`, the quirk).
 
+## GLX (2026-12-13, X11 ports with 3D)
+nuubOS has no GLX (Mesa is built without X11). `nuubos_glx.c`, included at the end of `nuubos_gl_shim.c`, gives X11 ports the GLX 1.4 API on top of the shim. Of the 90 X11 ports in the catalogue 31 link libGL, but only 3 really call GLX on aarch64 (Search and Rescue II = Xlib + GLX, The Secret Chronicles and Open Hexagon = SFML); all three are linked BIND_NOW, so every GL symbol they import must resolve at load.
+- A GLX context is a GLES 3 context of the system Mesa on the EGL surfaceless platform (`EGL_PLATFORM_SURFACELESS_MESA`), created through `shim_eglCreateContext` (desktop mode, so the shim's GL 1.x layer applies). A drawable is an EGL pbuffer of the window's size (recreated when XGetGeometry changes).
+- `glXSwapBuffers`: glReadPixels, RGBA -> BGRX with a vertical flip, XPutImage, XFlush; paced at 60 Hz x swap interval. Software copy, fine for the 2D/light 3D these ports draw (SaR2 at ~21 % CPU on the CubeXX).
+- Xlib functions are resolved at run time from the port's own libX11 (`dlopen("libX11.so.6", RTLD_NOLOAD)`, then RTLD_DEFAULT): a library loaded RTLD_LOCAL (Python ctypes in PORT-1) is invisible to RTLD_DEFAULT.
+- `libGL.so.1` is no longer a symlink to the shim but a code-less library (soname libGL.so.1, NEEDED shim + libGLESv2 + libEGL), so a BIND_NOW port finds GLES entry points through it.
+- Legacy GL the ports use: glRasterPos2f/2i/3f, glWindowPos2i and glBitmap are real (bitmap -> alpha texture, window-space quad in the raster colour with a private program, GL state restored); glRectf/i via glBegin; selection (glRenderMode/names), glPixelZoom, glLineStipple, client attrib stack are no-ops.
+- Not done: compat `libGLX.so.0`/`libOpenGL.so.0` (glvnd, jammy) still win through the ports' loader cache; pointing them at the shim needs sonames.txt + lock.sh. Pixmaps are stubs.
+- QA: PORT-1 runs a ctypes GLX probe in the sandbox (red clear -> XGetPixel = ff0000).
+
 ## Status in Beacon (2026-12-04)
 - aarch64 build in the image (`BR2_PACKAGE_GL_NUUBOS_SHIM`, selected by
   nuubos-ports); armhf build: in the downloadable 32-bit runtime

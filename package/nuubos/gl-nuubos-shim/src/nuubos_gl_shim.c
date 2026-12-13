@@ -7551,10 +7551,18 @@ SHIM_EXPORT(void, glCallLists, (GLsizei n, GLenum type, const void *lists))
 /* from GLFUNCS. Unknown names return NULL and SDL falls back to the driver.   */
 /* -------------------------------------------------------------------------- */
 
+static void *glx_lookup(const char *name);
+
 static void *shim_lookup_gl(const char *name)
 {
     ensure_gl_symbols();
     if (!name) return NULL;
+    /* GLX and the few GL 1.x calls only GLX ports use (nuubos_glx.c). */
+    if (name[0] == 'g' && name[1] == 'l') {
+        void *g = glx_lookup(name);
+        if (g)
+            return g;
+    }
 #define WRAP(n, fn) if (!strcmp(name, n)) return (void *)(fn)
 #define REAL(n) if (!strcmp(name, #n)) return (void *)real_##n
 
@@ -7756,3 +7764,4 @@ static void *shim_lookup_gl(const char *name)
     return NULL;
 }
 
+#include "nuubos_glx.c"

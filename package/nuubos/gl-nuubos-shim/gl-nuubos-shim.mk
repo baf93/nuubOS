@@ -13,12 +13,21 @@ GL_NUUBOS_SHIM_SITE = $(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/gl-nuubos-shim/
 GL_NUUBOS_SHIM_SITE_METHOD = local
 GL_NUUBOS_SHIM_LICENSE = GPL-3.0+
 GL_NUUBOS_SHIM_LICENSE_FILES = LICENSE
+GL_NUUBOS_SHIM_DEPENDENCIES = mesa3d
 
 define GL_NUUBOS_SHIM_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -shared -fPIC \
 		-std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Wno-unused-parameter \
 		-fvisibility=hidden $(@D)/nuubos_gl_shim.c \
 		-o $(@D)/libgl_nuubos_shim.so -ldl -lpthread -lm
+	# libGL.so.1 for programs linked against it (GLX ports, BIND_NOW): no
+	# code, only its dependencies, the shim first so its wrappers win and
+	# Mesa's GLES/EGL behind it for every other entry point at load time
+	# (docs/dev/gl-shim.md "GLX").
+	printf '/* libGL.so.1: dependencies only */\n' > $(@D)/libgl_wrap.c
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -shared -fPIC \
+		$(@D)/libgl_wrap.c -o $(@D)/libGL.so.1 -Wl,-soname,libGL.so.1 \
+		-Wl,--no-as-needed -L$(@D) -l:libgl_nuubos_shim.so -lGLESv2 -lEGL
 endef
 
 # LD_PRELOAD by SONAME (bash-env.sh) resolves through each ABI's own ld.so:
@@ -29,7 +38,8 @@ endef
 define GL_NUUBOS_SHIM_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/libgl_nuubos_shim.so \
 		$(TARGET_DIR)/usr/lib/libgl_nuubos_shim.so
-	ln -sfn libgl_nuubos_shim.so $(TARGET_DIR)/usr/lib/libGL.so.1
+	rm -f $(TARGET_DIR)/usr/lib/libGL.so.1
+	$(INSTALL) -D -m 0755 $(@D)/libGL.so.1 $(TARGET_DIR)/usr/lib/libGL.so.1
 endef
 
 $(eval $(generic-package))
