@@ -6,7 +6,7 @@
  * Usage: uinput-nav [pattern] [interval_ms] [repeat]
  *   pattern: R L U D (D-pad), A (south), B (east), N (north), W (west),
  *            S (start), E (select), M (mode: Quick Menu), + - (volume
- *            up/down), [ ] (L1/R1), Q (Mode + Start chord: quit),
+ *            up/down), [ ] (L1/R1), { } (L2/R2), Q (Mode + Start chord: quit),
  *            any other char = pause;
  *            default "RRRRLLLLDUDU"; "@" = persistent pad, sequences
  *            "PATTERN INTERVAL_MS" read from stdin, one per line"
@@ -59,7 +59,8 @@ static void play(const char *pattern, long interval, int repeat)
 				   *p == 'A' ? BTN_SOUTH : *p == 'B' ? BTN_EAST :
 				   *p == 'M' ? BTN_MODE : *p == '+' ? KEY_VOLUMEUP :
 				   *p == '-' ? KEY_VOLUMEDOWN : *p == '[' ? BTN_TL :
-				   *p == ']' ? BTN_TR : *p == 'N' ? BTN_NORTH :
+				   *p == ']' ? BTN_TR : *p == '{' ? BTN_TL2 :
+				   *p == '}' ? BTN_TR2 : *p == 'N' ? BTN_NORTH :
 				   *p == 'W' ? BTN_WEST : *p == 'S' ? BTN_START :
 				   *p == 'E' ? BTN_SELECT : -1;
 			if (*p == 'Q') {
@@ -84,7 +85,7 @@ int main(int argc, char **argv)
 	int repeat = argc > 3 ? atoi(argv[3]) : 1;
 	static const int keys[] = { BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT,
 				    BTN_DPAD_RIGHT, BTN_SOUTH, BTN_EAST, BTN_MODE,
-				    KEY_VOLUMEUP, KEY_VOLUMEDOWN, BTN_TL, BTN_TR,
+				    KEY_VOLUMEUP, KEY_VOLUMEDOWN, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2,
 				    BTN_NORTH, BTN_WEST, BTN_START, BTN_SELECT };
 	struct uinput_setup setup;
 	size_t i;

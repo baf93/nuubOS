@@ -3486,6 +3486,8 @@ fn open_system_keyboard(
     apply_keyboard_layout(ui);
     navigate_settings_view(ui, 6);
     ui.invoke_focus_system_keyboard();
+    KB_CURSOR.with(|c| *c.borrow_mut() = (initial.len(), initial.to_owned()));
+    keyboard_caret(ui, initial, initial.len());
     ui.invoke_system_keyboard_place_cursor(initial.len() as i32);
 }
 
@@ -3687,26 +3689,76 @@ fn keyboard_toggle_shift(ui: &HomeWindow) {
     apply_keyboard_layout(ui);
 }
 
-/* Deletes the last character (the Back key, or West on the controller). */
-fn keyboard_backspace(ui: &HomeWindow) {
-    let mut value = ui.get_keyboard_value().to_string();
-    value.pop();
-    let cursor = value.len() as i32;
+thread_local! {
+    /* The on-screen keyboard's text cursor (byte offset) and the text it
+     * belongs to: text typed on a physical keyboard puts it at the end. */
+    static KB_CURSOR: std::cell::RefCell<(usize, String)> = std::cell::RefCell::new((0, String::new()));
+}
+
+fn keyboard_cursor(ui: &HomeWindow) -> (String, usize) {
+    let value = ui.get_keyboard_value().to_string();
+    let cursor = KB_CURSOR.with(|c| {
+        let c = c.borrow();
+        if c.1 == value { c.0.min(value.len()) } else { value.len() }
+    });
+    let mut cursor = cursor;
+    while !value.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    (value, cursor)
+}
+
+fn keyboard_set(ui: &HomeWindow, value: String, cursor: usize) {
+    KB_CURSOR.with(|c| *c.borrow_mut() = (cursor, value.clone()));
+    keyboard_caret(ui, &value, cursor);
     ui.set_keyboard_value(value.into());
-    ui.invoke_system_keyboard_place_cursor(cursor);
+    ui.invoke_system_keyboard_place_cursor(cursor as i32);
+}
+
+/* Where the sheet draws the caret: the text before the cursor, as shown
+ * (a password shows one bullet per character). */
+fn keyboard_caret(ui: &HomeWindow, value: &str, cursor: usize) {
+    let prefix = &value[..cursor.min(value.len())];
+    let shown = if ui.get_keyboard_secret() { "\u{25CF}".repeat(prefix.chars().count()) } else { prefix.to_owned() };
+    ui.set_keyboard_caret_prefix(shown.into());
+}
+
+/* Text typed at the cursor. */
+fn keyboard_insert(ui: &HomeWindow, text: &str) {
+    let (mut value, cursor) = keyboard_cursor(ui);
+    value.insert_str(cursor, text);
+    keyboard_set(ui, value, cursor + text.len());
+}
+
+/* L2/R2 on the keyboard (Discord 2026-12-10, TraceFractal): the cursor one
+ * character left or right, to fix a typo without deleting what follows. */
+fn keyboard_move_cursor(ui: &HomeWindow, delta: i32) {
+    let (value, mut cursor) = keyboard_cursor(ui);
+    if delta < 0 {
+        if let Some((i, _)) = value[..cursor].char_indices().next_back() {
+            cursor = i;
+        }
+    } else if let Some(c) = value[cursor..].chars().next() {
+        cursor += c.len_utf8();
+    }
+    keyboard_set(ui, value, cursor);
+}
+
+/* Deletes the character before the cursor (the Back key, or West on the
+ * controller). */
+fn keyboard_backspace(ui: &HomeWindow) {
+    let (mut value, cursor) = keyboard_cursor(ui);
+    if let Some((i, _)) = value[..cursor].char_indices().next_back() {
+        value.replace_range(i..cursor, "");
+        keyboard_set(ui, value, i);
+    }
 }
 
 fn handle_system_keyboard_confirm(ui: &HomeWindow) {
     let Some(key) = keyboard_key(ui) else { return; };
     match key.as_str() {
         "Back" => keyboard_backspace(ui),
-        "Space" => {
-            let mut value = ui.get_keyboard_value().to_string();
-            value.push(' ');
-            let cursor = value.len() as i32;
-            ui.set_keyboard_value(value.into());
-            ui.invoke_system_keyboard_place_cursor(cursor);
-        }
+        "Space" => keyboard_insert(ui, " "),
         "Shift" => keyboard_toggle_shift(ui),
         "123" => {
             ui.set_keyboard_page(1);
@@ -3741,19 +3793,15 @@ fn handle_system_keyboard_confirm(ui: &HomeWindow) {
             if !allowed {
                 return;
             }
-            let mut value = ui.get_keyboard_value().to_string();
             if ui.get_keyboard_shift() && key.chars().all(|c| c.is_alphabetic()) {
-                value.push_str(&key.to_uppercase());
+                keyboard_insert(ui, &key.to_uppercase());
                 if !ui.get_keyboard_caps() {
                     ui.set_keyboard_shift(false);
                     apply_keyboard_layout(ui);
                 }
             } else {
-                value.push_str(&key);
+                keyboard_insert(ui, &key);
             }
-            let cursor = value.len() as i32;
-            ui.set_keyboard_value(value.into());
-            ui.invoke_system_keyboard_place_cursor(cursor);
         }
     }
 }
@@ -3807,11 +3855,35 @@ fn controllers_menu_rows(ui: &HomeWindow) -> i32 {
     if ui.get_lighting_supported() { 7 } else { 6 }
 }
 
+thread_local! {
+    /* A page step (L2/R2) in progress: lists stop at their ends instead
+     * of wrapping, and the steps make no sound of their own. */
+    static PAGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn move_model_selection(current: i32, count: i32, delta: i32) -> i32 {
     if count <= 0 {
         return 0;
     }
+    if PAGING.with(|p| p.get()) {
+        return (current + delta).clamp(0, count - 1);
+    }
     (current + delta).rem_euclid(count)
+}
+
+/* L2/R2 in a Settings list (Discord 2026-12-10, TraceFractal: a faster way
+ * through long lists, as in the game list): one screen of rows up or down,
+ * stopping at the first or last row. Every list moves through
+ * move_model_selection, so the steps are its own up/down. */
+fn page_settings_list(ui: &HomeWindow, action: &str, settings_active: &Arc<AtomicBool>) {
+    let step = if action == "page_prev" { "menu_up" } else { "menu_down" };
+    let rows = ui.get_settings_list_visible_rows().max(1);
+    play_ui_sound("menu_down");
+    PAGING.with(|p| p.set(true));
+    for _ in 0..rows {
+        handle_settings_action(ui, step, settings_active);
+    }
+    PAGING.with(|p| p.set(false));
 }
 
 fn update_wifi_menu_scroll(ui: &HomeWindow) {
@@ -4804,7 +4876,9 @@ fn handle_settings_action(
     action: &str,
     settings_active: &Arc<AtomicBool>,
 ) {
-    play_ui_sound(action);
+    if !PAGING.with(|p| p.get()) {
+        play_ui_sound(action);
+    }
     let view = ui.get_settings_view();
     /* The release easter egg covers System Information; back closes it. */
     if atlas::is_open(ui) {
@@ -5579,6 +5653,23 @@ fn route_input_action(
         });
         return;
     }
+    /* L2/R2 on the system keyboard move the text cursor, whichever page
+     * opened it (Settings, Find, Game Details, Files...). */
+    if matches!(action, "tab_prev" | "tab_next") && KEYBOARD_OPEN.load(Ordering::SeqCst) {
+        let action = action.to_owned();
+        let weak = weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                if ui.get_settings_open() && ui.get_settings_view() == 6 {
+                    play_ui_sound("menu_left");
+                    keyboard_move_cursor(&ui, if action == "tab_prev" { -1 } else { 1 });
+                } else {
+                    KEYBOARD_OPEN.store(false, Ordering::SeqCst);
+                }
+            }
+        });
+        return;
+    }
     /* A video plays (EPIC-028): the player window covers nuubUI and the
      * controller drives it. Music plays behind nuubUI and takes no input. */
     if mediaui::PLAYING_VIDEO.load(Ordering::SeqCst) {
@@ -5837,6 +5928,22 @@ fn route_input_action(
                 ui.set_settings_open(true);
                 write_ui_context("settings");
                 wifi_notice(&ui, "");
+            }
+        });
+        return;
+    }
+
+    if settings_active.load(Ordering::SeqCst) && matches!(action, "page_prev" | "page_next") {
+        let action = action.to_owned();
+        let weak = weak.clone();
+        let settings_active = settings_active.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                /* Not over a keyboard, picker or dialog: those own the input. */
+                if ui.get_settings_view() != 6 && !ui.get_avatar_picker_open() && !ui.get_settings_dialog_open()
+                    && !ui.get_datetime_picker_open() && !ui.get_notes_open() {
+                    page_settings_list(&ui, &action, &settings_active);
+                }
             }
         });
         return;

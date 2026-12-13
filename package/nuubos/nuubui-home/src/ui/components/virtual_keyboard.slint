@@ -84,6 +84,8 @@ export component SystemVirtualKeyboard inherits Rectangle {
     in property <string> layout-name: "qwerty";
     in property <int> selected-index: 0;
     in property <int> page: 0;
+    /* "Cursor": L2/R2 move the text cursor (main.rs keyboard_move_cursor). */
+    in property <string> cursor-hint: "";
     in property <[string]> row-zero: [];
     in property <[string]> row-one: [];
     in property <[string]> row-two: [];
@@ -99,7 +101,15 @@ export component SystemVirtualKeyboard inherits Rectangle {
     background: Theme.surface-container-low;
 
     focus-entry() => { physical-input.focus(); }
-    place-cursor-at(offset) => { physical-input.set-selection-offsets(offset, offset); }
+    place-cursor-at(offset) => { root.typed = false; physical-input.set-selection-offsets(offset, offset); }
+    /* Typed on a USB keyboard straight into the field: its own caret then. */
+    property <bool> typed: false;
+    /* The text before the cursor (password bullets for a secret), set by
+     * main.rs keyboard_set. The TextInput draws its caret only with focus in
+     * an active window and does not report offset changes without it, which
+     * Home's field never reliably has: the caret below is placed by
+     * measuring this prefix (the built-in caret is 0 px wide). */
+    in property <string> caret-prefix: "";
 
     TextEntryField {
         x: 18px;
@@ -108,7 +118,8 @@ export component SystemVirtualKeyboard inherits Rectangle {
         title: root.title;
 
         physical-input := TextInput {
-            x: 12px;
+            /* Scrolls left only as far as needed to keep the caret in view. */
+            x: root.typed ? 12px : min(12px, parent.width - 14px - caret-measure.preferred-width);
             y: 0;
             width: max(parent.width - 24px, self.preferred-width + 16px);
             /* Children resolve `parent` to this field (72 px): the inner
@@ -123,14 +134,22 @@ export component SystemVirtualKeyboard inherits Rectangle {
             selection-background-color: Theme.primary-container;
             font-size: 17px;
             vertical-alignment: center;
+            text-cursor-width: root.typed ? 2px : 0px;
+            edited => { root.typed = true; }
             accepted => { root.accepted(); }
-            cursor-position-changed(cursor-position) => {
-                if cursor-position.x + self.x < 12px {
-                    self.x = 12px - cursor-position.x;
-                } else if cursor-position.x + self.x > parent.width - 12px - self.text-cursor-width {
-                    self.x = parent.width - cursor-position.x - 12px - self.text-cursor-width;
-                }
-            }
+        }
+        caret-measure := Text {
+            visible: false;
+            text: root.caret-prefix;
+            font-size: 17px;
+        }
+        Rectangle {
+            x: physical-input.x + caret-measure.preferred-width - 1px;
+            y: 9px;
+            width: 2px;
+            height: 20px;
+            background: Theme.primary;
+            visible: !root.typed;
         }
     }
 
@@ -181,5 +200,28 @@ export component SystemVirtualKeyboard inherits Rectangle {
         color: Theme.text-faint;
         font-size: 12px;
         horizontal-alignment: center;
+    }
+    /* L2/R2 = cursor, on the sheet itself: the footer has no room for it
+     * at 640 logical px (720x720 and 720x480 run at scale 1.125). */
+    if root.cursor-hint != "": HorizontalLayout {
+        x: 18px;
+        y: 252px;
+        width: parent.width - 36px;
+        height: 20px;
+        alignment: end;
+        spacing: 6px;
+        Rectangle {
+            width: 44px;
+            border-radius: Shape.small;
+            background: Theme.surface-container-highest;
+            Text { text: "L2 R2"; color: Theme.text-secondary; font-size: 10px; font-weight: 600;
+                   horizontal-alignment: center; vertical-alignment: center; }
+        }
+        Text {
+            text: root.cursor-hint;
+            color: Theme.text-faint;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
     }
 }

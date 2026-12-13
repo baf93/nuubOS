@@ -3950,6 +3950,7 @@ export component HomeWindow inherits Window {
     in-out property <bool> keyboard-secret: false;
     in-out property <string> keyboard-title: "";
     in-out property <string> keyboard-value: "";
+    in-out property <string> keyboard-caret-prefix: "";
     in-out property <[string]> keyboard-row-zero: [];
     in-out property <[string]> keyboard-row-one: [];
     in-out property <[string]> keyboard-row-two: [];
@@ -6600,6 +6601,8 @@ export component HomeWindow inherits Window {
             shift: root.keyboard-shift;
             caps: root.keyboard-caps;
             input-kind: root.keyboard-input-kind;
+            cursor-hint: root.i18n-strings[1518];
+            caret-prefix: root.keyboard-caret-prefix;
             layout-name: root.keyboard-layout;
             selected-index: root.keyboard-index;
             page: root.keyboard-page;

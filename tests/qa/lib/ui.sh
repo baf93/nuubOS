@@ -50,4 +50,35 @@ print(msg)
 sys.exit(0 if ok else 1)
 PY
 }
-export -f ui_ctx ui_pid ui_press ui_wait_ctx ui_shot ui_shot_check
+# ui_shot_same NAME OTHER: the same screen (under 1 % of samples differ: the
+# status bar's clock and battery may change in between).
+ui_shot_same() {
+    python3 - "$QA_RUN/shots/$1.ppm" "$QA_RUN/shots/$2.ppm" <<'PY'
+import sys
+a, b = (open(p, 'rb').read().split(b'\n', 3) for p in sys.argv[1:3])
+if a[1] != b[1]:
+    print('sizes differ'); sys.exit(1)
+pa, pb = a[3], b[3]
+step = max(1, len(pa) // 3 // 20000)
+n = range(0, len(pa) // 3, step)
+diff = sum(1 for i in n if pa[i*3:i*3+3] != pb[i*3:i*3+3]) / len(n)
+print('%.1f%% differs' % (diff * 100))
+sys.exit(0 if diff < 0.01 else 1)
+PY
+}
+# ui_shot_pixels NAME OTHER: how many pixels differ, every pixel compared,
+# below the status bar (top 10 %: clock, battery). For small changes such as
+# a text caret that the sampled checks above cannot see.
+ui_shot_pixels() {
+    python3 - "$QA_RUN/shots/$1.ppm" "$QA_RUN/shots/$2.ppm" <<'PY'
+import sys
+a, b = (open(p, 'rb').read().split(b'\n', 3) for p in sys.argv[1:3])
+if a[1] != b[1]:
+    print(-1); sys.exit(0)
+w, h = map(int, a[1].split())
+start = (h // 10) * w * 3
+pa, pb = a[3][start:], b[3][start:]
+print(sum(1 for i in range(0, len(pa), 3) if pa[i:i+3] != pb[i:i+3]))
+PY
+}
+export -f ui_ctx ui_pid ui_press ui_wait_ctx ui_shot ui_shot_check ui_shot_same ui_shot_pixels
