@@ -85,6 +85,8 @@ struct runtime_state {
     struct config_state cfg;
     enum profile_mode effective_profile;
     int battery_percent;
+    int battery_gauge;          /* the fuel gauge's own %, -1 unknown */
+    int charge_threshold;       /* last value written to the driver, -1 none */
     char battery_state[32];
     enum idle_stage idle_stage;
     long long stage_enter_ms;
@@ -448,11 +450,14 @@ static void refresh_battery(struct runtime_state *st)
     FILE *f = fopen(STATUS_STATE, "r");
     char line[256];
     st->battery_percent = -1;
+    st->battery_gauge = -1;
     snprintf(st->battery_state, sizeof(st->battery_state), "unknown");
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
         if (!strncmp(line, "BATTERY_PERCENT=", 16))
             st->battery_percent = atoi(line+16);
+        else if (!strncmp(line, "BATTERY_GAUGE_PERCENT=", 22))
+            st->battery_gauge = atoi(line+22);
         else if (!strncmp(line, "BATTERY_STATE=", 14)) {
             char *v = line + 14;
             size_t n = strcspn(v, "\r\n");
@@ -963,6 +968,48 @@ static int apply_charge_limit(int limit)
     return rc;
 }
 
+/*
+ * The charge limit on the shown percentage (nightly 2, user decision
+ * 2026-12-13). statusd shows a voltage-based percentage, the driver
+ * (0102) stops and resumes charging on the gauge's: its threshold is
+ * steered so the two meet. On the charger at or above the limit: the
+ * gauge's value now (the driver holds charging; statusd's value does not
+ * fall while resting on the charger, so it stays held until unplugged);
+ * below it: the gauge plus the distance still to go, so a charge in sleep
+ * or power off (nobody steering) also ends near the limit. Off (100) and
+ * without a shown or gauge value: the limit itself, as before.
+ */
+static int charge_threshold_for(int limit, int shown, int gauge, const char *state)
+{
+    bool plugged = !strcmp(state, "charging") || !strcmp(state, "full") ||
+                   !strcmp(state, "not-charging");
+    int t;
+
+    if (limit >= 100 || shown < 0 || gauge < 0)
+        return limit;
+    if (plugged && shown >= limit)
+        t = gauge;
+    else {
+        t = gauge + (limit - shown);
+        if (t <= gauge)
+            t = gauge + 1;
+    }
+    return t < 50 ? 50 : t > 100 ? 100 : t;
+}
+
+static int steer_charge_limit(struct runtime_state *st, bool force)
+{
+    int t = charge_threshold_for(st->cfg.charge_limit, st->battery_percent, st->battery_gauge,
+                                 st->battery_state);
+
+    if (!force && t == st->charge_threshold)
+        return 0;
+    if (apply_charge_limit(t) != 0)
+        return -1;
+    st->charge_threshold = t;
+    return 0;
+}
+
 static void read_memory_kib(long long *total_kib, long long *available_kib);
 
 /* PERF: the performance overlay's figures (sampled about once a second
@@ -1246,9 +1293,9 @@ static int reset_system_settings(struct runtime_state *st)
 
     config_defaults(&st->cfg);
     if(atomic_save_config(&st->cfg)!=0){fprintf(stderr,"systemd: reset: system config\n");rc=-1;}
-    (void)apply_charge_limit(st->cfg.charge_limit);
-    mark_activity(st);
     refresh_battery(st);
+    (void)steer_charge_limit(st, true);
+    mark_activity(st);
     update_effective_profile(st,true);
 
     if(run_argv(audio_argv)!=0){fprintf(stderr,"systemd: reset: audio\n");rc=-1;}
@@ -1308,7 +1355,8 @@ static void handle_command(struct client *c, struct runtime_state *st, const cha
         if(!charge_limit_path()){(void)write_all(c->fd,"ERR unsupported\n");return;}
         st->cfg.charge_limit=x;
         if(atomic_save_config(&st->cfg)!=0){(void)write_all(c->fd,"ERR persist failed\n");return;}
-        if(apply_charge_limit(x)!=0){(void)write_all(c->fd,"ERR apply failed\n");return;}
+        refresh_battery(st);
+        if(steer_charge_limit(st,true)!=0){(void)write_all(c->fd,"ERR apply failed\n");return;}
         (void)write_all(c->fd,"OK\n"); notify_subscribers(); return;
     }
     if(sscanf(line,"SET HYPERSLEEP %d",&x)==1){
@@ -1467,7 +1515,9 @@ int main(void)
     for(int i=0;i<MAX_CLIENTS;i++)clients[i].fd=-1;
     mkdir("/run/nuubos",0755);
     load_config(&st.cfg);
-    (void)apply_charge_limit(st.cfg.charge_limit);
+    st.charge_threshold=-1;
+    refresh_battery(&st);
+    (void)steer_charge_limit(&st,true);
     apply_fast_startup(&st.cfg);
     st.idle_stage=IDLE_ACTIVE;
     st.stage_enter_ms=boottime_ms();
@@ -1525,6 +1575,7 @@ int main(void)
                 char b[128];ssize_t r=read(status_fd,b,sizeof(b));
                 if(r<=0){close(status_fd);status_fd=-1;continue;}
                 refresh_battery(&st);
+                (void)steer_charge_limit(&st,false);
                 update_effective_profile(&st,false);
                 notify_subscribers();
                 continue;

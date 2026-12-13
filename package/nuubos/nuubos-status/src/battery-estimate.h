@@ -8,11 +8,14 @@
  *   - on the charger the PMIC measures the charge current (current_now):
  *     open-circuit voltage ~ V - I * R;
  *   - on battery there is no discharge-current ADC (platform.md): a typical
- *     handheld load (~0.35 A) is assumed, V + 35 mV.
- * R ~ 0.1 ohm from a report on an RG34XX SP: 4.186 V charging at 1.486 A,
- * 4.039 V right after unplugging. The open-circuit voltage goes through a
+ *     handheld load (~0.35 A) is assumed, V + 30 mV.
+ * R ~ 0.08 ohm: an RG34XX SP report (4.186 V charging at 1.486 A, 4.039 V
+ * right after unplugging under ~0.35 A: 147 mV over 1.84 A) and the CubeXX
+ * (3.96 V at 1.98 A, 3.81 V a few seconds after the charge stopped, some
+ * of it relaxation). The open-circuit voltage goes through a
  * typical 4.2 V lithium-ion curve, smoothed over ~10 minutes; the shown value never rises on
- * battery and never falls on the charger, and is held for a few minutes
+ * battery and never falls on the charger (charging or resting there), and is
+ * held for a few minutes
  * after unplugging while the cell relaxes. "Full" at the end of a charge
  * is 100 %. Without a voltage reading the gauge's own value is used.
  *
@@ -23,8 +26,8 @@
 
 #include <stdbool.h>
 
-#define BATTERY_R_MOHM 100
-#define BATTERY_LOAD_COMP_UV 35000
+#define BATTERY_R_MOHM 80
+#define BATTERY_LOAD_COMP_UV 30000
 #define BATTERY_UNPLUG_HOLD_S 180
 /* Longer than this without a sample (sleep): start from the new reading. */
 #define BATTERY_GAP_S 600
@@ -122,8 +125,12 @@ static inline int battery_estimate_update(struct battery_estimate *e,
         e->hold_until_s = 0;
         return e->shown;
     }
-    if (flow != e->flow) {
-        /* Another correction applies now: start smoothing again from here. */
+    if (flow != e->flow && (flow == BATTERY_DISCHARGING || e->flow == BATTERY_DISCHARGING)) {
+        /* Onto or off the charger: another correction applies now, start
+         * smoothing again from here. Charging <-> resting on the charger
+         * (charge limit) both estimate the same open-circuit voltage: the
+         * smoothing goes on (the first resting sample still carries the
+         * charge current's rise). */
         e->ocv_uv = ocv;
         if (flow == BATTERY_DISCHARGING && was_charging)
             e->hold_until_s = now_s + BATTERY_UNPLUG_HOLD_S;
@@ -134,6 +141,7 @@ static inline int battery_estimate_update(struct battery_estimate *e,
         double dt = (double)(now_s - prev_s);
         e->ocv_uv += dt / (dt + BATTERY_TAU_S) * (ocv - e->ocv_uv);
     }
+    e->flow = flow;
 
     pct = battery_percent_from_ocv(e->ocv_uv);
     if (flow == BATTERY_DISCHARGING) {
@@ -141,11 +149,12 @@ static inline int battery_estimate_update(struct battery_estimate *e,
             return e->shown;
         if (pct < e->shown)
             e->shown = pct;
-    } else if (flow == BATTERY_CHARGING) {
+    } else {
+        /* On the charger, charging or resting (charge limit held: the
+         * cell relaxes after the charge stops, a few points of voltage):
+         * never lower, or the limit would start charging again. */
         if (pct > e->shown)
             e->shown = pct;
-    } else {
-        e->shown = pct;
     }
     return e->shown;
 }

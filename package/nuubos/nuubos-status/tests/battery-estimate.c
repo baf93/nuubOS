@@ -42,10 +42,10 @@ int main(void)
     {
         struct battery_estimate c = { 0 };
         int r = battery_estimate_update(&c, BATTERY_CHARGING, 3950000, 1500000, 50, t);
-        CHECK("charging: 3.95 V at 1.5 A is ~3.80 V", r >= 35 && r <= 45);
+        CHECK("charging: 3.95 V at 1.5 A is ~3.83 V", r >= 42 && r <= 50);
     }
     p = battery_estimate_update(&e, BATTERY_CHARGING, 3950000, 1500000, 50, t += 5);
-    CHECK("plugging in never lowers it", p == q);
+    CHECK("plugging in never lowers it", p >= q);
     q = battery_estimate_update(&e, BATTERY_CHARGING, 3900000, 1500000, 50, t += 60);
     CHECK("no fall while charging", q >= p);
 
@@ -60,6 +60,20 @@ int main(void)
      * voltage (CubeXX: gauge 79, 3.951 V); a real end of charge is 100. */
     p = battery_estimate_update(&e, BATTERY_FULL, 3951000, 394000, 79, t += 60);
     CHECK("Full at the charge limit uses the voltage", p >= 65 && p <= 75);
+    /* The charge stops (limit): the first resting sample still has the
+     * charging rise; it must not jump the value (CubeXX 2026-12-13: 26 ->
+     * 72 % stuck). */
+    {
+        struct battery_estimate c = { 0 };
+        int r0 = battery_estimate_update(&c, BATTERY_CHARGING, 3960000, 1980000, 59, t);
+        int r1 = battery_estimate_update(&c, BATTERY_IDLE, 3960000, 400000, 59, t + 20);
+        CHECK("charging -> resting: no jump from the leftover rise", r1 - r0 <= 2);
+    }
+    /* Held there the cell relaxes: the value does not fall (else the
+     * charge limit would start charging again). */
+    for (i = 0; i < 20; i++)
+        q = battery_estimate_update(&e, BATTERY_FULL, 3900000, 394000, 79, t += 60);
+    CHECK("resting on the charger never lowers it", q == p);
     p = battery_estimate_update(&e, BATTERY_FULL, 4180000, 0, 100, t += 60);
     CHECK("Full at the end of a charge is 100", p == 100);
 
