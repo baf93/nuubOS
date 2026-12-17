@@ -143,6 +143,9 @@ fn shot(win: &Rc<MinimalSoftwareWindow>, w: u32, h: u32, name: &str) {
 
 fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     let qm = QuickMenuWindow::new().unwrap();
+    if let Some(k) = forced_text_scale() {
+        qm.global::<Theme>().set_text_scale(k);
+    }
     qm.show().unwrap();
     qm.set_i18n_strings(strings());
     qm.set_lifecycle_active(false);
@@ -705,13 +708,22 @@ fn main() {
             ui.set_keyboard_index(30);
             ui.set_settings_view(6);
         })),
-        ("display_audio", Box::new(|ui| { ui.set_settings_selected_index(5); ui.set_settings_view(18); ui.set_display_audio_index(2); ui.set_display_audio_scroll_offset(0); })),
+        ("display_audio", Box::new(|ui| { ui.set_settings_selected_index(5); ui.set_settings_view(18); ui.set_display_audio_index(3); ui.set_display_audio_scroll_offset(0); })),
         /* Home Music off (user request 2026-10-28): the toggle focused, the volume dimmed. */
-        ("display_audio_music_off", Box::new(|ui| { ui.set_home_music_enabled(false); ui.set_display_audio_index(5); })),
+        ("display_audio_music_off", Box::new(|ui| { ui.set_home_music_enabled(false); ui.set_display_audio_index(6); })),
         /* Volume Button Step (GitHub #6) focused. */
-        ("display_audio_volume_step", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(5); ui.set_settings_view(18); ui.set_volume_step(5); ui.set_display_audio_index(3); ui.set_display_audio_scroll_offset(0); })),
-        ("display_audio_sounds", Box::new(|ui| { ui.set_home_music_enabled(true); ui.set_display_color_temperature_available(true); ui.set_display_audio_index(11); ui.set_display_audio_scroll_offset(7); })),
+        ("display_audio_volume_step", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(5); ui.set_settings_view(18); ui.set_volume_step(5); ui.set_display_audio_index(4); ui.set_display_audio_scroll_offset(0); })),
+        ("display_audio_sounds", Box::new(|ui| { ui.set_home_music_enabled(true); ui.set_display_color_temperature_available(true); ui.set_display_audio_index(12); ui.set_display_audio_scroll_offset(8); })),
+        ("display_text_size", Box::new(|ui| {
+            /* GitHub #64: Text Size on Extra Large, focused. */
+            ui.set_display_color_temperature_available(false); ui.set_display_audio_index(1); ui.set_display_audio_scroll_offset(0);
+            ui.set_text_size(2); ui.global::<Theme>().set_text_scale(1.25);
+        })),
+        ("display_text_size_home", Box::new(|ui| {
+            ui.set_settings_open(false);
+        })),
         ("connectivity_cast", Box::new(|ui| {
+            ui.set_text_size(0); ui.global::<Theme>().set_text_scale(1.0);
             ui.set_settings_open(true); ui.set_settings_selected_index(1); ui.set_settings_view(1);
             ui.set_cast_available(true); ui.set_cast_audio(true); ui.set_cast_latency("low".into());
             ui.set_cast_h264("installed".into()); ui.set_cast_encoder_value(s(ui, 1220).into());
@@ -727,7 +739,11 @@ fn main() {
         ("system_experimental_armed", Box::new(|ui| { ui.set_fast_startup_armed(true); })),
         ("system_lid", Box::new(|ui| { ui.set_fast_startup_armed(false); ui.set_system_lid_present(true); ui.set_system_lid_wake(true); ui.set_system_index(7); ui.set_system_scroll_offset(4); })),
         ("system_lid_off", Box::new(|ui| { ui.set_system_lid_wake(false); })),
-        ("system_lid_end", Box::new(|ui| { ui.set_system_lid_present(false); ui.set_system_lid_wake(true); ui.set_system_index(0); ui.set_system_scroll_offset(0); })),
+        /* Power HDMI Adapters (kernel hdmi-5v): row 7 without a lid, 8 after Open Lid to Wake. */
+        ("system_hdmi_5v", Box::new(|ui| { ui.set_system_lid_present(false); ui.set_system_hdmi_5v_supported(true); ui.set_system_hdmi_5v(true); ui.set_system_index(7); ui.set_system_scroll_offset(4); })),
+        ("system_hdmi_5v_off", Box::new(|ui| { ui.set_system_hdmi_5v(false); })),
+        ("system_hdmi_5v_lid", Box::new(|ui| { ui.set_system_lid_present(true); ui.set_system_index(8); ui.set_system_scroll_offset(5); })),
+        ("system_lid_end", Box::new(|ui| { ui.set_system_lid_present(false); ui.set_system_lid_wake(true); ui.set_system_hdmi_5v_supported(false); ui.set_system_hdmi_5v(false); ui.set_system_index(0); ui.set_system_scroll_offset(0); })),
         ("power_quick", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_system_hypersleep(false); ui.set_power_index(3); ui.set_power_scroll_offset(0); })),
         ("rumble", Box::new(|ui| { ui.set_settings_open(true); ui.set_cast_available(false); ui.set_settings_selected_index(2); ui.set_rumble_supported(true); ui.set_rumble_mode("light".into()); ui.set_settings_view(10); ui.set_controllers_menu_index(4); ui.set_controllers_menu_scroll_offset(1); })),
         ("power_key", Box::new(|ui| { ui.set_settings_open(true); ui.set_system_hypersleep(true); ui.set_system_power_key_sleep(true); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_power_index(4); ui.set_power_scroll_offset(1); })),
@@ -805,9 +821,9 @@ fn main() {
             ui.set_details_backdrop(art(96, 72, (30, 110, 60), (20, 40, 110), false)); ui.set_details_has_backdrop(true);
             ui.set_details_chips(chips(&[(35, &s(ui, 1233), false), (11, "1", false),
                 (1, &s(ui, 789).replace("{0}", "90"), false), (12, &format!("{}  •  12 h 05 min", s(ui, 403)), false)]));
-            ui.set_details_actions(actions(&[(0, s(ui, 413), true, false, false), (1, s(ui, 412), false, true, false),
-                (2, s(ui, 537), false, false, false), (35, s(ui, 1230), false, false, false), (3, s(ui, 524), false, false, false),
-                (5, s(ui, 560), false, false, false), (9, s(ui, 549), false, false, false), (10, s(ui, 544), false, false, false)]));
+            ui.set_details_actions(actions(&[(0, s(ui, 413), true, false, false), (37, s(ui, 764), false, false, false),
+                (38, s(ui, 674), false, false, false), (3, s(ui, 524), false, false, false), (2, s(ui, 537), false, false, false),
+                (35, s(ui, 1230), false, false, false), (39, s(ui, 1131), false, false, false)]));
             ui.set_details_caption("gbc/Tobu Tobu Girl Deluxe.gbc".into()); ui.set_details_caption_armed(false);
             ui.set_details_desc_step(0); ui.set_gen_notice("".into());
         })),
@@ -819,21 +835,17 @@ fn main() {
             ui.set_gen_index(3); ui.set_details_desc_step(0);
             ui.set_details_caption(format!("{}, {}", s(ui, 1233), s(ui, 1236)).into());
         })),
-        ("game_delete", Box::new(|ui| {
+        ("game_details_options", Box::new(|ui| {
+            /* 2026-12-17: metadata, search, BIOS, statistics and delete
+             * moved into Options (the bar was cut on the CubeXX). */
             ui.set_gen_index(6); ui.set_details_desc_step(0);
-            ui.set_details_actions(actions(&[(0, s(ui, 413), true, false, false), (1, s(ui, 412), false, true, false),
-                (2, s(ui, 537), false, false, false), (3, s(ui, 524), false, false, false),
-                (5, s(ui, 560), false, false, false), (9, s(ui, 549), false, false, false), (10, s(ui, 544), false, false, true)]));
-            ui.set_details_caption(s(ui, 546).into()); ui.set_details_caption_armed(true);
+            ui.set_details_caption(format!("{}, {}, {}, {}, {}", s(ui, 560), s(ui, 1473), s(ui, 617), s(ui, 549), s(ui, 544)).into());
+            ui.set_details_caption_armed(false);
         })),
         ("game_details_advanced_search", Box::new(|ui| {
             /* GitHub #29: one Advanced Search action for the search name,
              * system and Cover Region (page 51, game_settings_search). */
-            ui.set_gen_index(6); ui.set_details_desc_step(0);
-            ui.set_details_actions(actions(&[(0, s(ui, 413), true, false, false), (1, s(ui, 412), false, true, false),
-                (2, s(ui, 537), false, false, false), (35, s(ui, 1230), false, false, false), (3, s(ui, 524), false, false, false),
-                (5, s(ui, 560), false, false, false), (17, s(ui, 1473), false, false, false),
-                (9, s(ui, 549), false, false, false), (10, s(ui, 544), false, false, false)]));
+            ui.set_gen_index(1); ui.set_details_desc_step(0);
             ui.set_details_caption(s(ui, 801).replace("{0}", "Daytona USA").into()); ui.set_details_caption_armed(false);
         })),
         ("game_details_bare", Box::new(|ui| {
@@ -842,9 +854,10 @@ fn main() {
             ui.set_details_meta("".into()); ui.set_details_description("".into());
             ui.set_details_has_cover(false); ui.set_details_has_backdrop(false);
             ui.set_details_chips(chips(&[(13, &s(ui, 561), true), (12, &s(ui, 405), false)]));
-            ui.set_details_actions(actions(&[(0, s(ui, 413), true, false, false), (14, s(ui, 412), false, false, false),
-                (2, s(ui, 537), false, false, false), (6, s(ui, 562), false, false, false), (7, s(ui, 563), false, false, false),
-                (10, s(ui, 544), false, false, false)]));
+            ui.set_details_actions(actions(&[(0, s(ui, 413), true, false, false), (37, s(ui, 764), false, false, false),
+                (38, s(ui, 674), false, false, false), (3, s(ui, 524), false, false, false), (2, s(ui, 537), false, false, false),
+                (35, s(ui, 1230), false, false, false), (6, s(ui, 562), false, false, false), (7, s(ui, 563), false, false, false),
+                (39, s(ui, 1131), false, false, false)]));
             ui.set_details_caption("psp/cube.cso".into()); ui.set_details_caption_armed(false);
             ui.set_gen_notice(s(ui, 572).into());
         })),
@@ -855,7 +868,7 @@ fn main() {
             ui.set_details_description("Embark on a short yet captivating journey of self-discovery.".into());
             ui.set_details_actions(actions(&[(0, s(ui, 413), true, false, false), (2, s(ui, 537), false, false, false),
                 (35, s(ui, 1230), false, false, false), (23, s(ui, 1376), false, true, false),
-                (9, s(ui, 549), false, false, false), (10, s(ui, 544), false, false, false)]));
+                (39, s(ui, 1131), false, false, false)]));
             ui.set_details_caption(s(ui, 1378).into()); ui.set_details_caption_armed(false);
         })),
         ("game_settings", Box::new(|ui| {
@@ -1006,7 +1019,12 @@ fn main() {
                 ("Nintendo 64", "parallel_n64", "", true, -1), ("Dreamcast", "flycast_nuubos", "", true, -1),
                 ("Nintendo DS", "melonds_nuubos", "", true, -1)]));
         })),
+        ("systems_list_position", Box::new(|ui| {
+            /* nightly 3: the position chip after a move in a long list. */
+            ui.set_list_pos_text("2 / 24".into()); ui.set_list_pos_shown(true);
+        })),
         ("system_settings", Box::new(|ui| {
+            ui.set_list_pos_shown(false);
             ui.set_settings_view(77); ui.set_gen_index(3);
             ui.set_gen_section("Nintendo 64".into());
             ui.set_gen_rows(gen(&[(&s(ui, 525), &s(ui, 528).replace("{0}", "parallel_n64"), "", true, -1),
@@ -1570,16 +1588,25 @@ fn main() {
         ui.set_start_sheet_title("Tobu Tobu Girl Deluxe".into()); ui.set_start_sheet_system("Game Boy Color".into());
         ui.set_start_sheet_cover(art(72, 96, (40, 90, 200), (120, 40, 160), true)); ui.set_start_sheet_has_cover(true);
         let saved = |t: &str| s(ui, 766).replace("{0}", t);
-        let item = |label: String, when: &str, tile: &str, latest: bool| StartSheetItem {
-            label: label.into(), detail: saved(when).into(), tile: tile.into(), latest };
+        /* Synthetic save pictures (no game art). */
+        let pic = |a: (u8, u8, u8), b: (u8, u8, u8)| art(160, 144, a, b, true);
+        let item = |label: String, when: &str, tile: &str, latest: bool, thumb: Option<slint::Image>| StartSheetItem {
+            label: label.into(), detail: saved(when).into(), tile: tile.into(), short: when.replace(" • ", " ").into(), latest,
+            deleting: false, has_thumb: thumb.is_some(), thumb: thumb.unwrap_or_default() };
         ui.set_start_sheet_items(ModelRc::from(Rc::new(VecModel::from(vec![
-            item(s(ui, 423).replace("{0}", "3"), "today • 21:14", "3", true),
-            item(s(ui, 765), "today • 20:58", "", false),
-            item(s(ui, 423).replace("{0}", "2"), "today • 20:40", "2", false),
-            item(s(ui, 423).replace("{0}", "1"), "yesterday • 18:02", "1", false),
-            item(s(ui, 423).replace("{0}", "0"), "3 days ago • 22:31", "0", false),
+            item(s(ui, 423).replace("{0}", "3"), "today • 21:14", "3", true, Some(pic((60, 140, 220), (20, 40, 90)))),
+            item(s(ui, 765), "today • 20:58", "", false, Some(pic((220, 120, 60), (90, 30, 40)))),
+            item(s(ui, 423).replace("{0}", "2"), "today • 20:40", "2", false, Some(pic((90, 200, 120), (20, 70, 50)))),
+            item(s(ui, 423).replace("{0}", "1"), "yesterday • 18:02", "1", false, None),
+            item(s(ui, 423).replace("{0}", "0"), "3 days ago • 22:31", "0", false, None),
         ]))));
-        ui.set_start_sheet_index(1); ui.set_start_sheet_scroll(0); ui.set_start_sheet_open(true);
+        ui.set_start_sheet_index(0); ui.set_start_sheet_scroll(0); ui.set_start_sheet_open(true);
+    })));
+    scenes.push(("start_game_older", Box::new(|ui| {
+        ui.set_start_sheet_index(4); ui.set_start_sheet_scroll(2);
+    })));
+    scenes.push(("start_game_fresh", Box::new(|ui| {
+        ui.set_start_sheet_index(5); ui.set_start_sheet_scroll(3);
     })));
     scenes.push(("start_game_empty", Box::new(|ui| {
         ui.set_start_sheet_title("Tobu Tobu Girl Deluxe".into()); ui.set_start_sheet_system("Game Boy Color".into());
@@ -1623,7 +1650,11 @@ fn main() {
         ui.set_library_sort_hint(s.row_data(896).unwrap_or_default());
     })));
     scenes.push(("home_grid_scrolled", Box::new(|ui| { ui.set_library_index(6); })));
+    /* Game View List (GitHub #48): titles left, the focused cover right. */
+    scenes.push(("home_grid_list", Box::new(|ui| { ui.set_library_list(true); ui.set_library_index(3); })));
+    scenes.push(("home_grid_list_end", Box::new(|ui| { ui.set_library_index(6); })));
     scenes.push(("home_notice", Box::new(|ui| {
+        ui.set_library_list(false);
         ui.set_library_open(false); ui.set_home_row(0); ui.set_home_recent_index(1);
         ui.set_home_notice(ui.get_i18n_strings().row_data(411).unwrap_or_default());
     })));
@@ -2146,12 +2177,21 @@ fn main() {
             continue;
         }
         f(&ui);
+        if let Some(k) = forced_text_scale() {
+            ui.global::<Theme>().set_text_scale(k);
+        }
         sync_focus(&ui);
         for (w, h) in sizes {
             shot(&win, w, h, name);
         }
         ui.set_settings_choice_open(false);
     }
+}
+
+/* TEXT_SCALE=1.25 (review aid, not for UI-H): every scene at that Text
+ * Size, to look for clipped or overlapping text. */
+fn forced_text_scale() -> Option<f32> {
+    std::env::var("TEXT_SCALE").ok().and_then(|v| v.parse().ok())
 }
 
 /* Same as nuubui-home library.rs sync_focus: card focus lives in the models. */

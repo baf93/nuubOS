@@ -1493,7 +1493,7 @@
 1492=Onderste knop
 1493=Rechterknop
 1494=Openklappen om te wekken
-1495=Openklappen wekt de console. Slaapstand met gesloten klep verbruikt meer batterij.
+1495=Openklappen wekt de console. Slaapstand met gesloten klep verbruikt meer batterij. Na 3 uur schakelt hij over op HyperSleep.
 1496=Dichtklappen gebruikt HyperSleep: alleen de aan/uit-knop wekt hem.
 1497=EXPERIMENTEEL
 1498=Minder opslagplaatsen?
@@ -1519,3 +1519,14 @@
 1518=Cursor
 1519=Alleen belangrijke meldingen
 1520=Tijdens het spelen worden alleen waarschuwingen zoals een bijna lege batterij getoond
+1521=HDMI-adapters voeden
+1522=De HDMI-poort voedt adapters ook op de accu. Kost meer accu.
+1523=Adapters die via de HDMI-poort gevoed worden, werken alleen tijdens het opladen.
+1524=Tekstgrootte
+1525=Groot
+1526=Extra groot
+1527=Spelweergave
+1528=Hoezen
+1529=Lijst
+1530=Hoe systemen en collecties hun games tonen
+1531=LCD-raster

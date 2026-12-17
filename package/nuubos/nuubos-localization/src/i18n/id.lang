@@ -1493,7 +1493,7 @@
 1492=Tombol bawah
 1493=Tombol kanan
 1494=Buka tutup untuk membangunkan
-1495=Membuka tutup membangunkan konsol. Tidur dengan tutup tertutup memakai lebih banyak baterai.
+1495=Membuka tutup membangunkan konsol. Tidur dengan tutup tertutup memakai lebih banyak baterai. Setelah 3 jam beralih ke HyperSleep.
 1496=Menutup tutup memakai HyperSleep: hanya tombol daya yang membangunkannya.
 1497=EKSPERIMENTAL
 1498=Kurangi Slot Penyimpanan?
@@ -1519,3 +1519,14 @@
 1518=Kursor
 1519=Hanya notifikasi penting
 1520=Saat bermain, hanya peringatan seperti baterai lemah yang ditampilkan
+1521=Daya untuk adaptor HDMI
+1522=Port HDMI juga memberi daya ke adaptor saat memakai baterai. Lebih boros baterai.
+1523=Adaptor yang mendapat daya dari port HDMI hanya berfungsi saat mengisi daya.
+1524=Ukuran Teks
+1525=Besar
+1526=Sangat Besar
+1527=Tampilan Game
+1528=Sampul
+1529=Daftar
+1530=Cara sistem dan koleksi menampilkan game-nya
+1531=Kisi LCD

@@ -7,6 +7,7 @@
  *   pattern: R L U D (D-pad), A (south), B (east), N (north), W (west),
  *            S (start), E (select), M (mode: Quick Menu), + - (volume
  *            up/down), [ ] (L1/R1), { } (L2/R2), Q (Mode + Start chord: quit),
+ *            H (A held 900 ms: Home's Start Game sheet),
  *            any other char = pause;
  *            default "RRRRLLLLDUDU"; "@" = persistent pad, sequences
  *            "PATTERN INTERVAL_MS" read from stdin, one per line"
@@ -70,6 +71,12 @@ static void play(const char *pattern, long interval, int repeat)
 				press(BTN_START);
 				msleep(80);
 				emit(EV_KEY, BTN_MODE, 0);
+				emit(EV_SYN, SYN_REPORT, 0);
+			} else if (*p == 'H') {
+				emit(EV_KEY, BTN_SOUTH, 1);
+				emit(EV_SYN, SYN_REPORT, 0);
+				msleep(900);
+				emit(EV_KEY, BTN_SOUTH, 0);
 				emit(EV_SYN, SYN_REPORT, 0);
 			} else if (code >= 0)
 				press(code);

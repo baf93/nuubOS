@@ -66,8 +66,16 @@ define NUUBOS_EMULATION_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/nuubos/emulation/core-option-updates.conf
 	$(INSTALL) -D -m 0644 $(@D)/shaders/sharp-bilinear.glsl \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/sharp-bilinear.glsl
+	$(INSTALL) -D -m 0644 $(@D)/shaders/sharp-shimmerless.glsl \
+		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/sharp-shimmerless.glsl
 	$(INSTALL) -D -m 0644 $(@D)/shaders/global.glslp \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/global.glslp
+	$(INSTALL) -D -m 0644 $(@D)/shaders/global-1.glslp \
+		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/global-1.glslp
+	$(INSTALL) -D -m 0644 $(@D)/shaders/lcd-grid.glsl \
+		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/lcd-grid.glsl
+	$(INSTALL) -D -m 0644 $(@D)/shaders/lcd-grid.glslp \
+		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/lcd-grid.glslp
 	$(INSTALL) -D -m 0644 $(@D)/shaders/crt.glsl \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/crt.glsl
 	# the bezel is drawn by RetroArch since 2026-10-18 (patch 0010)

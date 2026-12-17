@@ -25,3 +25,5 @@ Font Awesome Free 6.7.2 solid icon added 2026-10-13 (Moonlight Wake PC): power-o
 Font Awesome Free 6.7.2 solid icon added 2026-10-13 (mute indicator in the top bar): volume-xmark.
 
 Font Awesome Free 6.7.2 solid icon added 2026-10-14 (game tags): tag.
+
+ellipsis.svg (three dots, Options in Game Details) is drawn for nuubOS, not taken from Font Awesome.

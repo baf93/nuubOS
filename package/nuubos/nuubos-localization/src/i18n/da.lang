@@ -1493,7 +1493,7 @@
 1492=Nederste knap
 1493=Højre knap
 1494=Åbn låget for at vække
-1495=Når låget åbnes, vågner konsollen. Dvale med lukket låg bruger mere strøm.
+1495=Når låget åbnes, vågner konsollen. Dvale med lukket låg bruger mere strøm. Efter 3 timer skifter den til HyperSleep.
 1496=Med lukket låg bruges HyperSleep: kun tænd/sluk-knappen vækker den.
 1497=EKSPERIMENTELT
 1498=Færre gemmeslots?
@@ -1519,3 +1519,14 @@
 1518=Markør
 1519=Kun vigtige notifikationer
 1520=Mens du spiller, vises kun advarsler som lavt batteri
+1521=Strøm til HDMI-adaptere
+1522=HDMI-porten giver også strøm til adaptere på batteri. Bruger mere batteri.
+1523=Adaptere, der får strøm fra HDMI-porten, virker kun under opladning.
+1524=Tekststørrelse
+1525=Stor
+1526=Ekstra stor
+1527=Spilvisning
+1528=Covers
+1529=Liste
+1530=Sådan viser systemer og samlinger deres spil
+1531=LCD-gitter

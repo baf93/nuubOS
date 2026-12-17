@@ -1493,7 +1493,7 @@
 1492=Nedre knappen
 1493=Högra knappen
 1494=Öppna locket för att väcka
-1495=När locket öppnas vaknar konsolen. Viloläge med stängt lock drar mer batteri.
+1495=När locket öppnas vaknar konsolen. Viloläge med stängt lock drar mer batteri. Efter 3 timmar går den över till HyperSleep.
 1496=Stängt lock använder HyperSleep: bara strömknappen väcker den.
 1497=EXPERIMENTELLT
 1498=Färre sparplatser?
@@ -1519,3 +1519,14 @@
 1518=Markör
 1519=Endast viktiga aviseringar
 1520=Medan du spelar visas bara varningar som lågt batteri
+1521=Ström till HDMI-adaptrar
+1522=HDMI-porten ger även ström till adaptrar på batteri. Drar mer batteri.
+1523=Adaptrar som drivs av HDMI-porten fungerar bara vid laddning.
+1524=Textstorlek
+1525=Stor
+1526=Extra stor
+1527=Spelvy
+1528=Omslag
+1529=Lista
+1530=Hur system och samlingar visar sina spel
+1531=LCD-rutnät

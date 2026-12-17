@@ -1493,7 +1493,7 @@
 1492=Nút dưới
 1493=Nút phải
 1494=Mở nắp để đánh thức
-1495=Mở nắp sẽ đánh thức máy. Ngủ khi đóng nắp tốn pin hơn.
+1495=Mở nắp sẽ đánh thức máy. Ngủ khi đóng nắp tốn pin hơn. Sau 3 giờ máy chuyển sang HyperSleep.
 1496=Đóng nắp dùng HyperSleep: chỉ nút nguồn mới đánh thức được.
 1497=THỬ NGHIỆM
 1498=Giảm số ô lưu?
@@ -1519,3 +1519,14 @@
 1518=Con trỏ
 1519=Chỉ thông báo quan trọng
 1520=Khi chơi chỉ hiện các cảnh báo như pin yếu
+1521=Cấp nguồn cho bộ chuyển HDMI
+1522=Cổng HDMI cấp nguồn cho bộ chuyển cả khi dùng pin. Tốn pin hơn.
+1523=Bộ chuyển lấy nguồn từ cổng HDMI chỉ hoạt động khi đang sạc.
+1524=Cỡ chữ
+1525=Lớn
+1526=Rất lớn
+1527=Chế độ xem trò chơi
+1528=Ảnh bìa
+1529=Danh sách
+1530=Cách hệ máy và bộ sưu tập hiển thị trò chơi
+1531=Lưới LCD

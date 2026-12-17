@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """D-LIBRARYD: nuubos-libraryd in the host sandbox on a small fake library:
 scan, collections (create, rename, add, remove, delete; per user, persisted),
-play sessions (begin/end, recent, history.tsv), commands refused without an
+play sessions (begin/end, recent, history.tsv), a game's list name
+(GAME_NAME: set, kept after a restart, cleared), commands refused without an
 active user or with an unknown game."""
-# covers: daemon:libraryd:COLLECTION_CREATE daemon:libraryd:COLLECTION_RENAME daemon:libraryd:COLLECTION_ADD daemon:libraryd:COLLECTION_REMOVE daemon:libraryd:COLLECTION_DELETE daemon:libraryd:SESSION_BEGIN daemon:libraryd:SESSION_END daemon:libraryd:SCAN daemon:libraryd:STATUS daemon:libraryd:GAMES
+# covers: daemon:libraryd:COLLECTION_CREATE daemon:libraryd:COLLECTION_RENAME daemon:libraryd:COLLECTION_ADD daemon:libraryd:COLLECTION_REMOVE daemon:libraryd:COLLECTION_DELETE daemon:libraryd:SESSION_BEGIN daemon:libraryd:SESSION_END daemon:libraryd:SCAN daemon:libraryd:STATUS daemon:libraryd:GAMES daemon:libraryd:GAME_NAME
 import os, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
 import sandbox  # noqa: E402
@@ -62,6 +63,19 @@ try:
     check('SESSION_END without a session refused', c('SESSION_END', m).startswith('ERR no session'))
     check('game in recent with 1 session', any(r.startswith(m) for r in kv(c('STATUS'), 'recent')))
     check('history.tsv written', m in open(d.path(lib + '/history.tsv')).read())
+    titles = lambda: [l.split('\t')[2] for l in c('GAMES', 'system:snes').splitlines() if l.startswith('game=')]
+    check('GAME_NAME sets the list title at once', c('GAME_NAME', m, 'Super Mario QA') == 'OK\n' and titles() == ['Super Mario QA'])
+    check('GAME_NAME unknown game refused', c('GAME_NAME', 'ffffffffffffffff', 'x').startswith('ERR game'))
+    # With a catalog the start scan waits for nuubUI; the scan applies the name.
+    open(d.path('/run/nuubos/ui-ready'), 'w').write('')
+    d.restart()
+    c = lambda *a, **k: d.cmd('\t'.join(a), **k)
+    for _ in range(50):
+        if titles() == ['Super Mario QA']:
+            break
+        time.sleep(0.1)
+    check('GAME_NAME kept after a restart', titles() == ['Super Mario QA'] and 'list_name=Super Mario QA\n' in c('DETAILS', m))
+    check('GAME_NAME cleared: the file name again', c('GAME_NAME', m) == 'OK\n' and titles() == ['Mario'])
     d.restart()
     st = d.cmd('STATUS')
     check('after restart: collection and recent kept', any('\tBest QA\t' in x for x in kv(st, 'collection')) and any(r.startswith(m) for r in kv(st, 'recent')))

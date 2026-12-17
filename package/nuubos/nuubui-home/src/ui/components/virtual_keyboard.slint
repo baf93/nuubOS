@@ -18,7 +18,7 @@ export component TextEntryField inherits Rectangle {
         x: 2px; y: 0; width: parent.width - 4px; height: 26px;
         text: root.title;
         color: Theme.text;
-        font-size: 19px;
+        font-size: (19px) * Theme.text-scale;
         font-weight: 700;
         overflow: elide;
         horizontal-alignment: center;
@@ -69,7 +69,7 @@ component KeyboardKey inherits Rectangle {
         vertical-alignment: center;
         text: root.label;
         color: root.selected ? Theme.on-primary : root.active ? Theme.on-primary-container : Theme.text;
-        font-size: root.label.character-count > 1 ? 12px : 15px;
+        font-size: (root.label.character-count > 1 ? 12px : 15px) * Theme.text-scale;
         font-weight: root.selected ? 600 : 500;
     }
 }
@@ -136,7 +136,7 @@ export component SystemVirtualKeyboard inherits Rectangle {
                 : InputType.text;
             color: root.typed ? Theme.text : #00000000;
             selection-background-color: Theme.primary-container;
-            font-size: 17px;
+            font-size: (17px) * Theme.text-scale;
             vertical-alignment: center;
             text-cursor-width: root.typed ? 2px : 0px;
             edited => { root.typed = true; }
@@ -148,14 +148,14 @@ export component SystemVirtualKeyboard inherits Rectangle {
             height: 38px;
             text: root.shown-text;
             color: Theme.text;
-            font-size: 17px;
+            font-size: (17px) * Theme.text-scale;
             vertical-alignment: center;
             visible: !root.typed;
         }
         caret-measure := Text {
             visible: false;
             text: root.caret-prefix;
-            font-size: 17px;
+            font-size: (17px) * Theme.text-scale;
         }
         Rectangle {
             x: physical-input.x + caret-measure.preferred-width - 1px;
@@ -212,7 +212,7 @@ export component SystemVirtualKeyboard inherits Rectangle {
             : root.page == 1 ? "123"
             : "#+=";
         color: Theme.text-faint;
-        font-size: 12px;
+        font-size: (12px) * Theme.text-scale;
         horizontal-alignment: center;
     }
     /* L2/R2 = cursor, on the sheet itself: the footer has no room for it
@@ -228,13 +228,13 @@ export component SystemVirtualKeyboard inherits Rectangle {
             width: 44px;
             border-radius: Shape.small;
             background: Theme.surface-container-highest;
-            Text { text: "L2 R2"; color: Theme.text-secondary; font-size: 10px; font-weight: 600;
+            Text { text: "L2 R2"; color: Theme.text-secondary; font-size: (10px) * Theme.text-scale; font-weight: 600;
                    horizontal-alignment: center; vertical-alignment: center; }
         }
         Text {
             text: root.cursor-hint;
             color: Theme.text-faint;
-            font-size: 12px;
+            font-size: (12px) * Theme.text-scale;
             vertical-alignment: center;
         }
     }

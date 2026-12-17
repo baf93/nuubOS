@@ -138,8 +138,14 @@ try:
     # Home rows going round (GitHub #28): on by default, saved with the rest.
     check('wrap rows on by default', 'wrap_rows=1' in st)
     check('wrap rows off', cmd('WRAP_ROWS\t0').startswith('OK') and 'wrap_rows=0' in cmd('STATUS')
-          and 'SHOW_UNAVAILABLE=1\nWRAP_ROWS=0\n' == open(t + '/state/config/nuubos-library.conf').read())
+          and 'SHOW_UNAVAILABLE=1\nWRAP_ROWS=0\nGAME_VIEW=0\n' == open(t + '/state/config/nuubos-library.conf').read())
     check('wrap rows bad value refused', cmd('WRAP_ROWS\tx').startswith('ERR'))
+    # Game view (GitHub #48): covers by default, list as a device setting.
+    check('game view covers by default', 'game_view=0' in cmd('STATUS'))
+    check('game view list', cmd('GAME_VIEW\t1').startswith('OK') and 'game_view=1' in cmd('STATUS')
+          and 'GAME_VIEW=1\n' in open(t + '/state/config/nuubos-library.conf').read())
+    check('game view bad value refused', cmd('GAME_VIEW\t2').startswith('ERR'))
+    check('game view covers again', cmd('GAME_VIEW\t0').startswith('OK') and 'game_view=0' in cmd('STATUS'))
     check('unavailable game deleted', cmd('DELETE\t%s\tCONFIRM' % zelda).startswith('OK'))
     check('unavailable: metadata and tried mark removed', not os.path.exists(ud + '/library/metadata/snes/Zelda.txt')
           and not os.path.exists(ud + '/library/metadata/snes/Zelda.tried'))

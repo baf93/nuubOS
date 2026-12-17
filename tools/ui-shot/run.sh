@@ -7,7 +7,9 @@
 # writes PNGs to output/ui-shot/<lang>/. Development aid only: nothing here is
 # shipped in the image, and it never replaces hardware qualification.
 #
-# Usage: [ONLY=scene,prefix] tools/ui-shot/run.sh [lang ...]   (default: en it)
+# Usage: [ONLY=scene,prefix] [TEXT_SCALE=1.25] tools/ui-shot/run.sh [lang ...]   (default: en it)
+# TEXT_SCALE renders every scene at that Text Size (a review aid; UI-H
+# references are the default size).
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="$ROOT/output/ui-shot"
@@ -27,6 +29,7 @@ for L in "${LANGS[@]}"; do
         -e HOME=/tmp \
         -e LANG_FILE="/i18n/$L.lang" \
         -e ONLY="${ONLY:-}" \
+        -e TEXT_SCALE="${TEXT_SCALE:-}" \
         -e CARGO_HOME=/workspace/dl/br-cargo-home \
         -e CARGO_TARGET_DIR=/target \
         -e RUSTFLAGS="-L native=/fclink -L native=/usr/lib/x86_64-linux-gnu -L native=/lib/x86_64-linux-gnu" \

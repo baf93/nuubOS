@@ -1493,7 +1493,7 @@
 1492=Dolny przycisk
 1493=Prawy przycisk
 1494=Wybudzaj po otwarciu klapki
-1495=Otwarcie klapki wybudza konsolę. Uśpienie z zamkniętą klapką zużywa więcej baterii.
+1495=Otwarcie klapki wybudza konsolę. Uśpienie z zamkniętą klapką zużywa więcej baterii. Po 3 godzinach przechodzi w HyperSleep.
 1496=Po zamknięciu klapki HyperSleep: budzi ją tylko przycisk zasilania.
 1497=EKSPERYMENTALNE
 1498=Mniej miejsc zapisu?
@@ -1519,3 +1519,14 @@
 1518=Kursor
 1519=Tylko ważne powiadomienia
 1520=Podczas gry wyświetlane są tylko ostrzeżenia, np. o niskim poziomie baterii
+1521=Zasilanie adapterów HDMI
+1522=Port HDMI zasila adaptery także na baterii. Zużywa więcej baterii.
+1523=Adaptery zasilane z portu HDMI działają tylko podczas ładowania.
+1524=Rozmiar tekstu
+1525=Duży
+1526=Bardzo duży
+1527=Widok gier
+1528=Okładki
+1529=Lista
+1530=Jak systemy i kolekcje pokazują swoje gry
+1531=Siatka LCD

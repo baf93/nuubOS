@@ -41,6 +41,7 @@ static void usage(void)
 		"  system-settings SYSTEM         System Settings of the active user\n"
 		"  system-set SYSTEM KEY VALUE    as game-set, for every game of the system\n"
 		"  states [GAME_ID]               save states (running game or GAME_ID)\n"
+		"  delete-state SLOT [GAME_ID]    delete one (-1 = the automatic state)\n"
 		"  settings                       emulation settings of the active user\n"
 		"  set KEY VALUE\n"
 		"  cheats                         cheat lists and cheats of the game\n"
@@ -80,6 +81,9 @@ int main(int argc, char **argv)
 		snprintf(command, sizeof(command), "CHEAT_SET\t%s\t%s\n", argv[2], argv[3]);
 	} else if (!strcmp(verb, "cheat-file") && argc == 3) {
 		snprintf(command, sizeof(command), "CHEAT_FILE\t%s\n", argv[2]);
+	} else if (!strcmp(verb, "delete-state") && (argc == 3 || argc == 4)) {
+		snprintf(command, sizeof(command), "DELETE_STATE\t%s%s%s\n", argv[2],
+			 argc == 4 ? "\t" : "", argc == 4 ? argv[3] : "");
 	} else if (!strcmp(verb, "states") && (argc == 2 || argc == 3)) {
 		snprintf(command, sizeof(command), "STATES%s%s\n",
 			 argc == 3 ? "\t" : "", argc == 3 ? argv[2] : "");

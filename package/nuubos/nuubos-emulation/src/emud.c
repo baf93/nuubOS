@@ -139,6 +139,9 @@
 #define DEFAULT_CORE_OPTIONS SHARE_DIR "/retroarch-core-options.cfg"
 #define CORE_OPTION_UPDATES SHARE_DIR "/core-option-updates.conf"
 #define DEFAULT_SHADER_PRESET SHARE_DIR "/shaders/global.glslp"
+/* The seed of global.glslp before nightly 3 (sharp bilinear): a user's
+ * copy still equal to it is nuubOS's, replaced by the current seed. */
+#define OLD_SHADER_PRESET SHARE_DIR "/shaders/global-1.glslp"
 #define SHADER_DIR SHARE_DIR "/shaders"
 /* Performance overlay font (RetroArch patch 0004 draws with the OSD font). */
 #define OSD_FONT "/usr/share/fonts/cantarell/Cantarell-Bold.otf"
@@ -542,7 +545,9 @@ static int remap_index(const char *control)
 struct game_overrides {
 	char core[64];
 	char aspect[16];
-	/* The scaling policy, independent of aspect: "" (Smart, the default),
+	/* The scaling policy, independent of aspect: "" (the default: fit
+	 * the screen with the aspect kept, see write_presentation()), "smart"
+	 * (RetroArch's Smart integer policy, the default until nightly 3),
 	 * "integer" (always the floor factor), "overscale" (always the ceiling
 	 * factor, a modest crop instead of a bigger margin) or "off" (no
 	 * integer snapping). */
@@ -2325,12 +2330,14 @@ static bool valid_aspect(const char *v)
  * aspect (shape): see the struct's own comment. */
 static bool valid_scaling(const char *v)
 {
-	return !strcmp(v, "integer") || !strcmp(v, "overscale") || !strcmp(v, "off");
+	return !strcmp(v, "smart") || !strcmp(v, "integer") || !strcmp(v, "overscale") ||
+	       !strcmp(v, "off");
 }
 
 static bool valid_filter(const char *v)
 {
-	return !strcmp(v, "sharp") || !strcmp(v, "smooth") || !strcmp(v, "pixel");
+	return !strcmp(v, "sharp") || !strcmp(v, "smooth") || !strcmp(v, "pixel") ||
+	       !strcmp(v, "grid");
 }
 
 /* Cores of a system that can be loaded (bundled or downloaded), in
@@ -3381,20 +3388,25 @@ static int write_session_shader(const char *shader)
 /*
  * Picture presentation (A, B, I, L). Two independent per-game choices:
  * Aspect Ratio is the shape (o->aspect: core's own, 4:3, 16:9, full/stretch, or
- * square pixels); Scaling is the policy (o->scaling: Smart the default,
- * Integer always the floor factor, Integer Overscale always the ceiling
- * factor, or Off — no integer snapping at all, plain aspect-fit). Without
- * either override the game gets Smart integer scaling at the core's own
- * aspect: whole vertical scale, width from the aspect; content that would
- * leave more than 12 % of the screen unused (GBA or PSP on 640x480) is
- * scaled to fit with its aspect instead (RetroArch's Smart policy), through
- * sharp bilinear so no pixel is uneven; on square panels tv_overscan()
- * decides the default picture. The picture is
+ * square pixels); Scaling is the policy (o->scaling: the default fits
+ * the screen, Smart, Integer always the floor factor, Integer Overscale
+ * always the ceiling factor, or Off — no integer snapping at all, plain
+ * aspect-fit). Without either override the game fills the screen at the
+ * core's own aspect (nightly 3, Thiago + TraceFractal on Discord: the
+ * integer margins wasted the small screens), through the sharp-shimmerless
+ * shader so no pixel is uneven and nothing shimmers while scrolling; on
+ * square panels tv_overscan() decides the default picture of the TV
+ * systems as before (patch 0006 lives in the integer path, so they keep
+ * it). Smart (the default until nightly 3) is whole vertical scale, width
+ * from the aspect; content that would leave more than 12 % of the screen
+ * unused (GBA or PSP on 640x480) is scaled to fit with its aspect instead
+ * (RetroArch's Smart policy). The picture is
  * centred horizontally and, when lower than the screen, at the user's
  * Picture Position (top, center or bottom; RetroArch patch 0003 still
  * crops an overscaled picture evenly). Square Pixels (8:7 for a
  * 256-pixel-wide NES/SNES picture, GitHub #15) combines with any Scaling
- * choice too; with the default Smart, RetroArch patch 0014 lets it take
+ * choice too, and with the default Scaling it stays Smart (its point is
+ * even pixels); with Smart, RetroArch patch 0014 lets it take
  * the next vertical factor when that crops at most 8 of the game's
  * pixels a side (SNES 3x on 720x720 = 768x672, 720 wide) — that allowance
  * is Smart-specific, Integer/Overscale use their own plain floor/ceiling
@@ -3439,6 +3451,18 @@ static bool same_content(const char *a, const char *b)
 	return fa && fb && na == nb && !memcmp(ba, bb, na);
 }
 
+/* config/global.glslp: nuubOS's default preset, seeded once, so RetroArch's
+ * own Shaders menu starts from it; an unchanged older seed is updated. */
+static void seed_shader_preset(const char *ra_dir)
+{
+	char path[PATH_MAX];
+
+	snprintf(path, sizeof(path), "%s/config/global.glslp", ra_dir);
+	if (same_content(path, OLD_SHADER_PRESET))
+		(void)unlink(path);
+	(void)seed_file(DEFAULT_SHADER_PRESET, path);
+}
+
 static bool user_shader_preset(const char *ra_dir, const char *core, const char *content,
 			       char *out, size_t size)
 {
@@ -3461,6 +3485,7 @@ static bool user_shader_preset(const char *ra_dir, const char *core, const char 
 		}
 	}
 	copy_text(names[n++], sizeof(names[0]), cname);
+	seed_shader_preset(ra_dir); /* an old seed is never the user's */
 	for (int i = 0; i < n; i++) {
 		if (!names[i][0])
 			continue;
@@ -3526,6 +3551,9 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 		crop_overscan = "false";
 	} else if (!strcmp(o->scaling, "off")) {
 		integer = false;
+	} else if (!o->scaling[0] && !session.pixel_crop &&
+		   tv_overscan(session.system, o) < 0) {
+		integer = false; /* the default: fit the screen */
 	}
 
 	if (!o->aspect[0] && !o->scaling[0] && session.settings.bezels)
@@ -3578,6 +3606,9 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 			copy_text(shader, sizeof(shader), SESSION_SHADER);
 	} else if (!o->filter[0] || !strcmp(o->filter, "sharp")) {
 		copy_text(shader, sizeof(shader), DEFAULT_SHADER_PRESET);
+	} else if (!strcmp(o->filter, "grid")) {
+		/* LCD Grid: the sharp filter with a faint pixel grid (nightly 3). */
+		copy_text(shader, sizeof(shader), SHADER_DIR "/lcd-grid.glslp");
 	}
 	fprintf(fp, "video_shader_enable = \"%s\"\n", shader[0] ? "true" : "false");
 	return shader;
@@ -4444,6 +4475,9 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 	fprintf(fp,
 		"# Written by nuubos-emud for the running session.\n"
 		"builtin_imageviewer_enable = \"false\"\n"
+		/* A picture of each save state (<state>.png), shown by Home's
+		 * Start Game page (2026-12-17). */
+		"savestate_thumbnail_enable = \"true\"\n"
 		"libretro_directory = \"" DOWNLOADED_CORES "\"\n"
 		"libretro_info_path = \"" CORE_INFO_DIR "\"\n"
 		"assets_directory = \"" RA_ASSETS_DIR "\"\n"
@@ -5120,8 +5154,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	if (!strcmp(session.core, "geolith"))
 		neogeo_platform(path);
 
-	snprintf(path, sizeof(path), "%s/config/global.glslp", ra_dir);
-	(void)seed_file(DEFAULT_SHADER_PRESET, path);
+	seed_shader_preset(ra_dir);
 	content_base_name(session.content, path, sizeof(path));
 	snprintf(session.state_base, sizeof(session.state_base), "%s/%s",
 		 session.states_dir, path);
@@ -5278,8 +5311,7 @@ static const char *prepare_user_retroarch(char *base, size_t base_size,
 		apply_core_option_updates(path, done);
 	}
 	copy_text(session.core_options, sizeof(session.core_options), path);
-	snprintf(path, sizeof(path), "%s/config/global.glslp", ra_dir);
-	(void)seed_file(DEFAULT_SHADER_PRESET, path);
+	seed_shader_preset(ra_dir);
 	return NULL;
 }
 
@@ -6370,19 +6402,12 @@ static void handle_settings(struct client *c, const char *key, const char *value
 	notify_subscribers();
 }
 
-/* STATES [game]: the save states of the running game, or of a game before
- * it starts (Home's start menu): "slots=N", then "state=<slot>\t<mtime>\t
- * <HH:MM local>" for each existing state (slot -1 = the automatic state),
- * "end=1". In hardcore mode "hardcore=1" and no states (none can be
- * loaded). */
-static void handle_states(struct client *c, const char *game)
+/* Where the save states of game live (the running game's when game is
+ * empty), with the slot count and hardcore mode: NULL, or the error to
+ * reply. */
+static const char *states_base(const char *game, char *base, size_t size, int *slots,
+			       bool *hardcore)
 {
-	char base[PATH_MAX];
-	char out[4096];
-	int slots;
-	bool hardcore;
-	size_t len;
-
 	if (game && game[0]) {
 		char user[64];
 		char command[64];
@@ -6396,48 +6421,63 @@ static void handle_states(struct client *c, const char *game)
 		struct emu_settings e;
 		struct achievements a;
 
-		if (!valid_game(game)) {
-			reply(c, "ERR game\n");
-			return;
-		}
-		if (!read_active_user(user, sizeof(user))) {
-			reply(c, "ERR no-user\n");
-			return;
-		}
+		if (!valid_game(game))
+			return "ERR game\n";
+		if (!read_active_user(user, sizeof(user)))
+			return "ERR no-user\n";
 		snprintf(command, sizeof(command), "RESOLVE\t%s", game);
 		if (library_request(command, answer, sizeof(answer)) != 0 ||
-		    strncmp(answer, "OK ", 3) != 0 || !(tab = strchr(answer + 3, '\t'))) {
-			reply(c, "ERR game\n");
-			return;
-		}
+		    strncmp(answer, "OK ", 3) != 0 || !(tab = strchr(answer + 3, '\t')))
+			return "ERR game\n";
 		*tab = '\0';
 		rom = strchr(tab + 1, '\t');
 		if (rom)
 			*rom = '\0';
 		load_settings(user, &e);
-		slots = e.slots;
+		*slots = e.slots;
 		load_achievements(user, &a);
-		hardcore = a.enabled && a.hardcore;
+		*hardcore = a.enabled && a.hardcore;
 		content_base_name(tab + 1, name, sizeof(name));
 		if (!strcmp(e.state_sort, "core"))
 			(void)resolve_effective_core(user, game, answer + 3, core, sizeof(core));
 		sort_subdir(e.state_sort, answer + 3, core, state_sub, sizeof(state_sub));
 		if (psp_folder_game(answer + 3, tab + 1, folder, sizeof(folder)))
-			snprintf(base, sizeof(base), USERS_DIR "/%s/states/%s/%s/%s", user, state_sub,
+			snprintf(base, size, USERS_DIR "/%s/states/%s/%s/%s", user, state_sub,
 				 folder, name);
 		else
-			snprintf(base, sizeof(base), USERS_DIR "/%s/states/%s/%s", user, state_sub, name);
+			snprintf(base, size, USERS_DIR "/%s/states/%s/%s", user, state_sub, name);
 	} else if (session.state == SESSION_RUNNING) {
-		slots = session.settings.slots;
-		hardcore = session.hardcore;
-		copy_text(base, sizeof(base), session.state_base);
+		*slots = session.settings.slots;
+		*hardcore = session.hardcore;
+		copy_text(base, size, session.state_base);
 	} else {
-		reply(c, "ERR no-session\n");
+		return "ERR no-session\n";
+	}
+	return NULL;
+}
+
+/* STATES [game]: the save states of the running game, or of a game before
+ * it starts (Home's start menu): "slots=N", then "state=<slot>\t<mtime>\t
+ * <HH:MM local>\t<picture path or empty>" for each existing state (slot -1
+ * = the automatic state; the picture is RetroArch's <state>.png),
+ * "end=1". In hardcore mode "hardcore=1" and no states (none can be
+ * loaded). */
+static void handle_states(struct client *c, const char *game)
+{
+	char base[PATH_MAX];
+	char out[32768];
+	int slots;
+	bool hardcore;
+	size_t len;
+	const char *err = states_base(game, base, sizeof(base), &slots, &hardcore);
+
+	if (err) {
+		reply(c, err);
 		return;
 	}
 	len = (size_t)snprintf(out, sizeof(out), "slots=%d\n%s", slots,
 			       hardcore ? "hardcore=1\n" : "");
-	for (int slot = AUTO_SLOT; !hardcore && slot < slots && len + 48 < sizeof(out); slot++) {
+	for (int slot = AUTO_SLOT; !hardcore && slot < slots; slot++) {
 		long long t = state_mtime(base, slot);
 
 		time_t tt = (time_t)t;
@@ -6448,12 +6488,80 @@ static void handle_states(struct client *c, const char *game)
 		/* Local time of the save, for display. */
 		if (!localtime_r(&tt, &tm))
 			memset(&tm, 0, sizeof(tm));
-		len += (size_t)snprintf(out + len, sizeof(out) - len, "state=%d\t%lld\t%02d:%02d\n",
-					slot, t, tm.tm_hour, tm.tm_min);
+		{
+			char thumb[PATH_MAX + 8];
+			char line[PATH_MAX + 64];
+			int n;
+
+			state_path(base, slot, thumb, sizeof(thumb) - 4);
+			strcat(thumb, ".png");
+			if (access(thumb, R_OK) != 0)
+				thumb[0] = '\0';
+			n = snprintf(line, sizeof(line), "state=%d\t%lld\t%02d:%02d\t%s\n", slot, t,
+				     tm.tm_hour, tm.tm_min, thumb);
+			if (n < 0 || (size_t)n >= sizeof(line) || len + (size_t)n + 8 >= sizeof(out))
+				break;
+			memcpy(out + len, line, (size_t)n + 1);
+			len += (size_t)n;
+		}
 	}
 	len += (size_t)snprintf(out + len, sizeof(out) - len, "end=1\n");
 	if (write_all(c->fd, out, len) != 0)
 		close_client(c);
+}
+
+/* DELETE_STATE slot [game]: removes one save state (slot -1 = the
+ * automatic one) of the running game or of a game before it starts (X in
+ * Home's Start Game sheet and the Quick Menu's state list, Discord
+ * 2026-12-14). Not while that game's state is being saved or loaded. */
+static void handle_delete_state(struct client *c, char *arg)
+{
+	char base[PATH_MAX];
+	char path[PATH_MAX];
+	char *game = strchr(arg, '\t');
+	char *end;
+	long slot;
+	int slots;
+	bool hardcore;
+	const char *err;
+
+	if (game)
+		*game++ = '\0';
+	errno = 0;
+	slot = strtol(arg, &end, 10);
+	if (errno || end == arg || *end || slot < AUTO_SLOT || slot >= MAX_SLOTS) {
+		reply(c, "ERR slot\n");
+		return;
+	}
+	err = states_base(game, base, sizeof(base), &slots, &hardcore);
+	if (err) {
+		reply(c, err);
+		return;
+	}
+	if (hardcore) {
+		reply(c, "ERR hardcore\n");
+		return;
+	}
+	if (session.state != SESSION_IDLE && session.pending != PENDING_NONE &&
+	    !strcmp(base, session.state_base)) {
+		reply(c, "ERR busy\n");
+		return;
+	}
+	state_path(base, (int)slot, path, sizeof(path));
+	if (unlink(path) != 0) {
+		reply(c, errno == ENOENT ? "ERR none\n" : "ERR storage\n");
+		return;
+	}
+	/* Its picture too (RetroArch's <state>.png). */
+	if (strlen(path) + 5 <= sizeof(path)) {
+		strcat(path, ".png");
+		(void)unlink(path);
+		path[strlen(path) - 4] = '\0';
+	}
+	log_msg("emud: save state %ld deleted (%s)", slot, path);
+	reply(c, "OK\n");
+	if (session.state != SESSION_IDLE && !strcmp(base, session.state_base))
+		notify_subscribers();
 }
 
 /* ------------------------------------------------------------------ */
@@ -6854,6 +6962,8 @@ static void handle_command(struct client *c, char *line)
 		handle_settings(c, arg, value ? value : "");
 	} else if (!strcmp(line, "STATES")) {
 		handle_states(c, arg);
+	} else if (!strcmp(line, "DELETE_STATE") && arg) {
+		handle_delete_state(c, arg);
 	} else if (!strcmp(line, "STORAGE_LOST") && arg) {
 		size_t len = strlen(arg);
 

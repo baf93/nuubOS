@@ -531,8 +531,8 @@ async function settingsPage(id, system, controls) {
   const def = (v) => C(528, 'Default ({0})', v);
   const inh = (sv, label, fallback) => (sv ? C(1448, 'System ({0})', label) : def(fallback));
   const aspects = { core: C(529, 'As the game'), '4:3': '4:3', '16:9': '16:9', full: C(530, 'Full Screen'), square: C(1413, 'Square Pixels') };
-  const scalings = { integer: C(1477, 'Integer'), overscale: C(1478, 'Integer (Overscale)'), off: C(54, 'Off') };
-  const filters = { sharp: C(532, 'Sharp'), smooth: C(533, 'Smooth'), pixel: C(534, 'Pixel Perfect'), crt: C(777, 'CRT Effect') };
+  const scalings = { smart: C(1479, 'Smart'), integer: C(1477, 'Integer'), overscale: C(1478, 'Integer (Overscale)'), off: C(54, 'Off') };
+  const filters = { sharp: C(532, 'Sharp'), grid: C(1531, 'LCD Grid'), smooth: C(533, 'Smooth'), pixel: C(534, 'Pixel Perfect'), crt: C(777, 'CRT Effect') };
   const accuracies = { fast: C(1315, 'Fast'), accurate: C(1316, 'Accurate') };
   const paks = { rumble: C(1340, 'Rumble Pak'), memory: C(1341, 'Controller Pak') };
   const resolutions = { auto: C(52, 'Auto'), '1x': C(1379, '1x'), '2x': C(1380, '2x'), custom: C(315, 'Custom') };
@@ -544,7 +544,7 @@ async function settingsPage(id, system, controls) {
   const pick = async (key, title, options, cur) => { const v = await choose(title, options, cur); if (v !== null) await set(key, v); };
   const coreInh = inh(s.system_core, s.system_core, s.core_default);
   const aspectInh = inh(s.system_aspect, aspects[s.system_aspect], C(529, 'As the game'));
-  const scalingInh = inh(s.system_scaling, scalings[s.system_scaling], C(1479, 'Smart'));
+  const scalingInh = inh(s.system_scaling, scalings[s.system_scaling], C(54, 'Off'));
   const filterInh = inh(s.system_filter, filters[s.system_filter], filters[s.filter_default] || '');
   const accInh = inh(s.system_accuracy, accuracies[s.system_accuracy], accuracies[s.accuracy_default] || accuracies.fast);
   const resInh = inh(s.system_resolution, resolutions[s.system_resolution], resolutions[s.resolution_default] || resolutions['1x']);
@@ -1452,7 +1452,11 @@ page('library-settings', 'settings', () => C(1480, 'Library'), async () => {
     row({ key: 'unav', title: C(1319, 'Show Unavailable Games'), detail: C(1320, 'Games whose file is missing or on an SD2 card that is not inserted'),
       toggle: on01(lib.show_unavailable), set: (v) => act('lib.unavailable', { v }, { topics: ['library'] }) }),
     row({ key: 'wrap', title: C(1467, 'Wrap Around Rows'), detail: C(1468, 'On Home, going past the last item returns to the first'),
-      toggle: on01(lib.wrap_rows), set: (v) => act('lib.wrap', { v }, { topics: ['library'] }) })),
+      toggle: on01(lib.wrap_rows), set: (v) => act('lib.wrap', { v }, { topics: ['library'] }) }),
+    row({ key: 'view', title: C(1527, 'Game View'), detail: C(1530, 'How systems and collections show their games'), chevron: true,
+      value: on01(lib.game_view) ? C(1529, 'List') : C(1528, 'Covers'),
+      on: () => pickAndAct(C(1527, 'Game View'), [{ value: '0', label: C(1528, 'Covers') }, { value: '1', label: C(1529, 'List') }],
+        on01(lib.game_view) ? '1' : '0', 'lib.view', 'v', ['library']) })),
   section(C(1484, 'COVERS & INFO'), 'device'), group(
     row({ key: 'src', title: C(792, 'Metadata Source'), value: src[0], detail: C(src[1], SOURCE_DETAILS[src[1]]), chevron: true,
       on: () => pickAndAct(C(792, 'Metadata Source'), Object.entries(SOURCES).map(([value, s]) => ({ value, label: s[0], detail: C(s[1], SOURCE_DETAILS[s[1]]) })), ss.provider, 'scraper.provider') }),
@@ -1539,7 +1543,9 @@ async function overlayPage() {
 /* =================================================== DISPLAY & AUDIO */
 
 page('display', 'settings', () => C(7, 'Display & Audio'), async () => {
-  const [d, a] = await Promise.all([get('display'), get('audio')]);
+  const [d, a, s] = await Promise.all([get('display'), get('audio'), get('system')]);
+  const sizes = [{ value: '0', label: C(303, 'Default') }, { value: '1', label: C(1525, 'Large') }, { value: '2', label: C(1526, 'Extra Large') }];
+  const size = String(s.text_size || '0');
   const outputs = { auto: C(122, 'Automatic'), analog: C(332, 'Analog Audio'), bluetooth: C(331, 'Bluetooth Audio'), usb: C(1476, 'USB Audio'), hdmi: 'HDMI' };
   const sel = { speaker: C(240, 'Speaker'), headphones: C(330, 'Headphones'), bluetooth: C(331, 'Bluetooth Audio'), usb: C(1476, 'USB Audio'), hdmi: 'HDMI' };
   const vol = a['volume.' + a.selected];
@@ -1547,7 +1553,10 @@ page('display', 'settings', () => C(7, 'Display & Audio'), async () => {
     d.hdmi ? row({ key: 'bri', title: C(127, 'Brightness'), value: C(132, 'Internal display inactive'), disabled: true })
       : row({ key: 'bri', title: C(127, 'Brightness'), slider: { value: Number(d.brightness) || 60, min: 1, max: 100, set: (v) => act('display.brightness', { v }, { quiet: true }) } }),
     d.temperature_supported ? row({ key: 'temp', title: C(143, 'Color Temperature'), slider: { value: Number(d.temperature) || 6500, min: 3500, max: 7500, step: 250, text: (v) => v + C(224, ' K'),
-      set: (v) => act('display.temperature', { v }, { quiet: true }) } }) : null),
+      set: (v) => act('display.temperature', { v }, { quiet: true }) } }) : null,
+    /* GitHub #64: the console's Text Size (nuubos-systemd text_size). */
+    row({ key: 'textsize', title: C(1524, 'Text Size'), value: (sizes.find((o) => o.value === size) || sizes[0]).label, chevron: true,
+      on: () => pickAndAct(C(1524, 'Text Size'), sizes, size, 'system.textsize', 'v', ['system']) })),
   section(C(729, 'AUDIO'), 'device'), group(
     row({ key: 'out', title: C(133, 'Audio Output'), value: (a.mode === 'auto' ? C(122, 'Automatic') + ' • ' : '') + (sel[a.selected] || a.selected), chevron: true, on: () => {
       const opts = [{ value: 'auto', label: outputs.auto }];
@@ -1574,7 +1583,7 @@ page('display', 'settings', () => C(7, 'Display & Audio'), async () => {
     row({ key: 'nav', title: C(137, 'Navigation Sounds'), toggle: on01(a['system.navigation_enabled']), set: (v) => act('audio.nav', { v }) }),
     row({ key: 'notif', title: C(851, 'Notification Sounds'), toggle: a['system.notify_enabled'] === undefined ? true : on01(a['system.notify_enabled']), set: (v) => act('audio.notify', { v }) }),
     row({ key: 'pow', title: C(138, 'Power Sounds'), toggle: on01(a['system.power_enabled']), set: (v) => act('audio.power', { v }) }))];
-  return { title: C(7, 'Display & Audio'), nodes, topics: ['display', 'audio'] };
+  return { title: C(7, 'Display & Audio'), nodes, topics: ['display', 'audio', 'system'] };
 });
 
 /* ============================================================ POWER */
@@ -1639,8 +1648,12 @@ page('system', 'settings', () => C(8, 'System'), async (path) => {
       set: (v) => act('system.faststartup', { v: v ? '1' : '0' }, { topics: ['system'] }) }),
     /* Clamshells only. */
     s['lifecycle.lid'] && s['lifecycle.lid'] !== 'none' ? row({ key: 'lidwake', title: C(1494, 'Open Lid to Wake'), toggle: s.lid_wake !== '0',
-      detail: s.lid_wake !== '0' ? C(1495, 'Opening the lid wakes the console. Sleep with the lid closed uses more battery.') : C(1496, 'Closing the lid uses HyperSleep: only the power button wakes it.'),
-      set: (v) => act('system.lidwake', { v: v ? '1' : '0' }, { topics: ['system'] }) }) : null)];
+      detail: s.lid_wake !== '0' ? C(1495, 'Opening the lid wakes the console. Sleep with the lid closed uses more battery. After 3 hours it switches to HyperSleep.') : C(1496, 'Closing the lid uses HyperSleep: only the power button wakes it.'),
+      set: (v) => act('system.lidwake', { v: v ? '1' : '0' }, { topics: ['system'] }) }) : null,
+    /* 5 V on the HDMI port on battery, for adapters (kernel hdmi-5v). */
+    s['hdmi_5v.supported'] === '1' ? row({ key: 'hdmi5v', title: C(1521, 'Power HDMI Adapters'), toggle: s.hdmi_5v === '1',
+      detail: s.hdmi_5v === '1' ? C(1522, 'The HDMI port also powers adapters on battery. Uses more battery.') : C(1523, 'Adapters powered by the HDMI port work only while charging.'),
+      set: (v) => act('system.hdmi5v', { v: v ? '1' : '0' }, { topics: ['system'] }) }) : null)];
   return { title: C(8, 'System'), nodes, topics: ['system'] };
 });
 

@@ -337,6 +337,8 @@ pub fn action(b: &Value) -> R {
         "system.faststartup" => { sock_ok("systemd", &format!("SET FAST_STARTUP {}", one_of(&a("v"), &["0", "1"])?))?; ok() }
         "system.powerkeysleep" => { sock_ok("systemd", &format!("SET POWER_KEY_SLEEP {}", one_of(&a("v"), &["0", "1"])?))?; ok() }
         "system.lidwake" => { sock_ok("systemd", &format!("SET LID_WAKE {}", one_of(&a("v"), &["0", "1"])?))?; ok() }
+        "system.textsize" => { sock_ok("systemd", &format!("SET TEXT_SIZE {}", one_of(&a("v"), &["0", "1", "2"])?))?; ok() }
+        "system.hdmi5v" => { sock_ok("systemd", &format!("SET HDMI_5V {}", one_of(&a("v"), &["0", "1"])?))?; ok() }
         /* The games card (SD2) and the console backup. */
         "storage.eject" => { sock_ok("systemd", "STORAGE SD2 EJECT")?; ok() }
         "storage.use" => { sock_ok("systemd", "STORAGE SD2 USE")?; ok() }
@@ -573,6 +575,7 @@ pub fn action(b: &Value) -> R {
         "lib.scan" => { sock_ok("libraryd", "SCAN")?; ok() }
         "lib.unavailable" => { sock_ok("libraryd", &format!("SHOW_UNAVAILABLE\t{}", flag(&a("v"))?))?; ok() }
         "lib.wrap" => { sock_ok("libraryd", &format!("WRAP_ROWS\t{}", flag(&a("v"))?))?; ok() }
+        "lib.view" => { sock_ok("libraryd", &format!("GAME_VIEW\t{}", one_of(&a("v"), &["0", "1"])?))?; ok() }
         "lib.delete" => { sock_ok("libraryd", &format!("DELETE\t{}\tCONFIRM", game_id(&a("id"))?))?; ok() }
         "lib.statsreset" => { sock_ok("libraryd", &format!("STATS_RESET\t{}", game_id(&a("id"))?))?; ok() }
         "coll.create" => { sock_ok("libraryd", &format!("COLLECTION_CREATE\t{}", plain(a("name").trim(), 64)?))?; ok() }

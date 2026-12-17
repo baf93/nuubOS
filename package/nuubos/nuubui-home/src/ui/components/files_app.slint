@@ -99,7 +99,7 @@ component FileRowView inherits Rectangle {
         height: root.places ? 18px * root.s : parent.height;
         text: root.item.detail;
         color: root.focused && root.active ? Theme.on-primary-container.transparentize(0.2) : Theme.text-secondary;
-        font-size: 13px * root.s;
+        font-size: (13px * root.s) * Theme.text-scale;
         vertical-alignment: center;
     }
     if root.places && root.item.usage >= 0: Rectangle {
@@ -140,7 +140,7 @@ component FilePaneView inherits Rectangle {
             x: 12px * root.s; y: 6px * root.s; width: parent.width - 24px * root.s; height: 22px * root.s;
             text: root.pane.title;
             color: root.active ? Theme.accent-text : Theme.text-secondary;
-            font-size: 16px * root.s;
+            font-size: (16px * root.s) * Theme.text-scale;
             font-weight: 700;
             overflow: elide;
             vertical-alignment: center;
@@ -176,7 +176,7 @@ component FilePaneView inherits Rectangle {
             x: 10px * root.s; y: 8px * root.s; width: parent.width - 20px * root.s;
             text: root.pane.loading ? root.loading-text : root.empty-text;
             color: Theme.text-secondary;
-            font-size: 14px * root.s;
+            font-size: (14px * root.s) * Theme.text-scale;
             wrap: word-wrap;
         }
     }
@@ -220,7 +220,7 @@ export component FilesApp inherits Rectangle {
         x: root.pad + 2px * root.s; height: root.title-h;
         text: root.kicker;
         color: Theme.accent-light;
-        font-size: 13px * root.s;
+        font-size: (13px * root.s) * Theme.text-scale;
         font-weight: 800;
         letter-spacing: 1.5px * root.s;
         vertical-alignment: center;
@@ -229,7 +229,7 @@ export component FilesApp inherits Rectangle {
         x: root.width - root.pad - self.preferred-width - 2px * root.s; height: root.title-h;
         text: root.sort-label;
         color: Theme.text-secondary;
-        font-size: 13px * root.s;
+        font-size: (13px * root.s) * Theme.text-scale;
         vertical-alignment: center;
     }
     FilePaneView {
@@ -273,7 +273,7 @@ export component FilesApp inherits Rectangle {
             x: parent.width - self.preferred-width - 10px * root.s; height: parent.height;
             text: root.status-right;
             color: Theme.text-secondary;
-            font-size: 14px * root.s;
+            font-size: (14px * root.s) * Theme.text-scale;
             vertical-alignment: center;
         }
     }

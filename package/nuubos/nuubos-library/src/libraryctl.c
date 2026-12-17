@@ -27,6 +27,7 @@ static void usage(void)
 		"  scan                           rescan ROM storage\n"
 		"  show-unavailable 0|1           list unavailable games (device setting)\n"
 		"  wrap-rows 0|1                  Home rows go round (device setting)\n"
+		"  game-view 0|1                  game lists as covers (0) or a list (1)\n"
 		"  sort LIST title|year           order of system:ID / collection:ID (active user)\n"
 		"  games SCOPE                    system:<id> | collection:<id> | recent\n"
 		"  search [k=v|k=v]               q, system, collection, tag, year=A-B, genre, players, unplayed=1, random=1\n"
@@ -43,6 +44,7 @@ static void usage(void)
 		"  tag-set GAME TAG               backlog|playing|completed|mastered|dropped|broken\n"
 		"  tag-clear GAME TAG\n"
 		"  details GAME                   Game Details view\n"
+		"  game-name GAME [NAME]          the game's list name (none: automatic)\n"
 		"  stats-reset GAME|all           reset Last/Time Played and sessions\n"
 		"  delete GAME confirm            permanently delete the ROM (all users)\n");
 }
@@ -136,6 +138,10 @@ int main(int argc, char **argv)
 		snprintf(command, sizeof(command), "SHOW_UNAVAILABLE\t%s", argv[2]);
 		return run(command, false, false);
 	}
+	if (!strcmp(verb, "game-view") && argc == 3 && (!strcmp(argv[2], "0") || !strcmp(argv[2], "1"))) {
+		snprintf(command, sizeof(command), "GAME_VIEW\t%s", argv[2]);
+		return run(command, false, false);
+	}
 	if (!strcmp(verb, "wrap-rows") && argc == 3 && (!strcmp(argv[2], "0") || !strcmp(argv[2], "1"))) {
 		snprintf(command, sizeof(command), "WRAP_ROWS\t%s", argv[2]);
 		return run(command, false, false);
@@ -176,6 +182,10 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(verb, "collection-rename") && argc == 4) {
 		snprintf(command, sizeof(command), "COLLECTION_RENAME\t%s\t%s", argv[2], argv[3]);
+		return run(command, false, false);
+	}
+	if (!strcmp(verb, "game-name") && (argc == 3 || argc == 4)) {
+		snprintf(command, sizeof(command), "GAME_NAME\t%s\t%s", argv[2], argc == 4 ? argv[3] : "");
 		return run(command, false, false);
 	}
 	if (!strcmp(verb, "collection-delete") && argc == 3) {

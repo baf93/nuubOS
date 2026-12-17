@@ -1017,6 +1017,12 @@ fn refresh_hint_mapping(ui: &QuickMenuWindow) {
             .map(face_position)
             .unwrap_or(-1),
     );
+
+    ui.set_context_face_position(
+        binding_code("face_north")
+            .map(face_position)
+            .unwrap_or(0),
+    );
 }
 
 
@@ -2533,7 +2539,22 @@ thread_local! {
  * and only Home is told (themectl's ui-control `mood`). The notification
  * card used to keep the Mood of the last menu open (user report
  * 2026-10-24). */
+/* Text Size (GitHub #64): nuubos-systemd's device setting TEXT_SIZE=0..2,
+ * the same factors as Home (main.rs text_scale). Read from its config file
+ * (cheap, no STATUS round trip) before each surface appears. */
+fn refresh_text_scale(ui: &QuickMenuWindow) {
+    let size = fs::read_to_string("/state/config/nuubos-system.conf")
+        .ok()
+        .and_then(|c| c.lines().find_map(|l| l.strip_prefix("TEXT_SIZE=").map(|v| v.trim().parse::<i32>().unwrap_or(0))))
+        .unwrap_or(0);
+    let scale = match size { 1 => 1.12, 2 => 1.25, _ => 1.0 };
+    if ui.global::<Theme>().get_text_scale() != scale {
+        ui.global::<Theme>().set_text_scale(scale);
+    }
+}
+
 fn refresh_theme(ui: &QuickMenuWindow) {
+    refresh_text_scale(ui);
     let key = theme_key();
     if THEME_KEY.with(|k| k.borrow().as_ref() == Some(&key)) {
         return;
@@ -2562,6 +2583,7 @@ impl Notifier {
                 apply_theme!(self.card, t);
             }
         });
+        self.card.global::<Theme>().set_text_scale(ui.global::<Theme>().get_text_scale());
         self.toasts.apply(ui, &self.card);
     }
 
@@ -3027,9 +3049,15 @@ fn apply_layout_dropdown(ui: &QuickMenuWindow) {
     apply_game_snapshot(ui, &read_game_snapshot());
 }
 
-/* State Slot dropdown: every slot with when it was saved, or Empty. */
-fn open_slot_dropdown(ui: &QuickMenuWindow) {
+/* The State Slot row North armed for deleting (a second North deletes
+ * it, any other key disarms it); -1 = none. */
+static SLOT_ARMED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/* The State Slot dropdown's rows: every slot with when it was saved, or
+ * Empty; the armed one asks for a second press. Also which have a state. */
+fn fill_slot_options(ui: &QuickMenuWindow) -> i32 {
     let reply = emulation_command("STATES").unwrap_or_default();
+    let armed = SLOT_ARMED.load(std::sync::atomic::Ordering::SeqCst);
     let mut slots = 10;
     let mut saved: Vec<(i32, i64, String)> = Vec::new();
     for line in reply.lines() {
@@ -3042,6 +3070,7 @@ fn open_slot_dropdown(ui: &QuickMenuWindow) {
             }
         }
     }
+    let hardcore = reply.lines().any(|l| l == "hardcore=1");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -3050,6 +3079,7 @@ fn open_slot_dropdown(ui: &QuickMenuWindow) {
         .map(|n| {
             let name = format_arg(&tr(ui, 423, "Slot {0}"), &n.to_string());
             match saved.iter().find(|s| s.0 == n) {
+                Some(_) if armed == n => format!("{name} • {}", tr(ui, 290, "Press again to delete")).into(),
                 Some((_, mtime, hhmm)) => {
                     let days = (now - mtime).max(0) / 86400;
                     let when = match days {
@@ -3063,13 +3093,47 @@ fn open_slot_dropdown(ui: &QuickMenuWindow) {
             }
         })
         .collect();
+    let has: Vec<bool> = (0..slots).map(|n| !hardcore && saved.iter().any(|s| s.0 == n)).collect();
+    ui.set_game_slot_options(ModelRc::new(Rc::new(VecModel::from(options))));
+    ui.set_game_slot_saved(ModelRc::new(Rc::new(VecModel::from(has))));
+    slots
+}
+
+/* State Slot dropdown: every slot with when it was saved, or Empty. */
+fn open_slot_dropdown(ui: &QuickMenuWindow) {
+    SLOT_ARMED.store(-1, std::sync::atomic::Ordering::SeqCst);
+    let slots = fill_slot_options(ui);
     let current = read_game_snapshot().slot.clamp(0, (slots - 1).max(0));
     let visible = ui.get_audio_output_dropdown_visible_rows().max(1);
     ui.set_game_slot_dropdown_disc(false);
-    ui.set_game_slot_options(ModelRc::new(Rc::new(VecModel::from(options))));
     ui.set_game_slot_dropdown_index(current);
     ui.set_game_slot_dropdown_scroll((current - visible + 1).clamp(0, (slots - visible).max(0)));
     ui.set_game_slot_dropdown_open(true);
+}
+
+/* North on a saved slot: the first press arms it, the second deletes its
+ * state (DELETE_STATE, Discord 2026-12-14). */
+fn delete_slot_state(ui: &QuickMenuWindow) {
+    let slot = ui.get_game_slot_dropdown_index();
+    if !ui.get_game_slot_saved().row_data(slot as usize).unwrap_or(false) {
+        return;
+    }
+    if SLOT_ARMED.swap(slot, std::sync::atomic::Ordering::SeqCst) == slot {
+        SLOT_ARMED.store(-1, std::sync::atomic::Ordering::SeqCst);
+        match emulation_command(&format!("DELETE_STATE\t{slot}")) {
+            Ok(r) if r.starts_with("OK") => {}
+            Ok(r) => eprintln!("quick-menu: DELETE_STATE {slot} failed={}", r.trim()),
+            Err(error) => eprintln!("quick-menu: DELETE_STATE {slot} failed={error}"),
+        }
+    }
+    fill_slot_options(ui);
+}
+
+/* Any key but North disarms a pending delete. */
+fn disarm_slot_delete(ui: &QuickMenuWindow) {
+    if SLOT_ARMED.swap(-1, std::sync::atomic::Ordering::SeqCst) >= 0 {
+        fill_slot_options(ui);
+    }
 }
 
 fn move_slot_dropdown(ui: &QuickMenuWindow, delta: i32) {
@@ -6237,7 +6301,11 @@ fn handle_event(
     }
 
     if *mapped && ui.get_game_slot_dropdown_open() {
+        if event.action != "face_north" && !ui.get_game_slot_dropdown_disc() {
+            disarm_slot_delete(ui);
+        }
         match event.action.as_str() {
+            "face_north" if !ui.get_game_slot_dropdown_disc() => delete_slot_state(ui),
             "menu_up" => move_slot_dropdown(ui, -1),
             "menu_down" => move_slot_dropdown(ui, 1),
             /* A disc choice goes back to the game: the change needs it

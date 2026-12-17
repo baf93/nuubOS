@@ -1493,7 +1493,7 @@
 1492=Spodní tlačítko
 1493=Pravé tlačítko
 1494=Probudit otevřením víka
-1495=Otevření víka konzoli probudí. Spánek při zavřeném víku spotřebuje víc baterie.
+1495=Otevření víka konzoli probudí. Spánek při zavřeném víku spotřebuje víc baterie. Po 3 hodinách přejde do HyperSleep.
 1496=Po zavření víka HyperSleep: probudí ji jen tlačítko napájení.
 1497=EXPERIMENTÁLNÍ
 1498=Méně slotů pro uložené pozice?
@@ -1519,3 +1519,14 @@
 1518=Kurzor
 1519=Pouze důležitá oznámení
 1520=Během hraní se zobrazují jen varování, například slabá baterie
+1521=Napájet adaptéry HDMI
+1522=Port HDMI napájí adaptéry i na baterii. Spotřebuje více baterie.
+1523=Adaptéry napájené z portu HDMI fungují jen při nabíjení.
+1524=Velikost textu
+1525=Velký
+1526=Extra velký
+1527=Zobrazení her
+1528=Obaly
+1529=Seznam
+1530=Jak systémy a kolekce zobrazují své hry
+1531=Mřížka LCD

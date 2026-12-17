@@ -48,6 +48,17 @@
  * wakes the device): bounded so a wake source that fires at once cannot
  * keep the service in a suspend loop. */
 #define LID_MAX_RESLEEPS 8
+/* A lid-close sleep that the lid can wake (Open Lid to Wake) is a quick
+ * sleep, ~3-4 %/h; after this long with the lid closed the console goes
+ * on in HyperSleep (~0 %/h, the power key wakes it). Nightly 3, Discord
+ * TraceFractal 1580961787246018680. The SoC RTC's alarm (sun6i-rtc, wake
+ * source in the quick sleep) ends the quick sleep at that point. */
+#ifndef LID_DEEP_AFTER_S
+#define LID_DEEP_AFTER_S (3 * 3600)
+#endif
+#ifndef RTC_CLASS_DIR
+#define RTC_CLASS_DIR "/sys/class/rtc"
+#endif
 #define LONG_BITS (8 * sizeof(unsigned long))
 #define NBITS(x) (((x) + LONG_BITS - 1) / LONG_BITS)
 #define MAX_CLIENTS 16
@@ -79,14 +90,18 @@ struct config_state {
     bool fast_startup;          /* cold starts reuse the DRAM training (experimental, off) */
     bool power_key_sleep;       /* power key: press = Sleep, hold = power menu */
     bool lid_wake;              /* clamshells: a lid-close sleep opens with the lid */
+    bool hdmi_5v;               /* 5 V on the HDMI pin on battery (adapters), off */
+    int text_size;              /* UI text: 0 default, 1 large, 2 extra large (GitHub #64) */
 };
 
 struct runtime_state {
     struct config_state cfg;
+    bool lid_deep;              /* the lid has been closed past LID_DEEP_AFTER_S */
     enum profile_mode effective_profile;
     int battery_percent;
     int battery_gauge;          /* the fuel gauge's own %, -1 unknown */
     int charge_threshold;       /* last value written to the driver, -1 none */
+    int hdmi_5v_on;             /* last state written to hdmi-5v, -1 none */
     char battery_state[32];
     enum idle_stage idle_stage;
     long long stage_enter_ms;
@@ -97,6 +112,8 @@ struct runtime_state {
 
     bool notifications_ready;
 };
+
+static int steer_hdmi_5v(struct runtime_state *st);
 
 struct client {
     int fd;
@@ -289,6 +306,8 @@ static int atomic_save_config(const struct config_state *cfg)
     fprintf(f, "EXPERIMENTAL_FAST_STARTUP=%d\n", cfg->fast_startup ? 1 : 0);
     fprintf(f, "POWER_KEY_SLEEP=%d\n", cfg->power_key_sleep ? 1 : 0);
     fprintf(f, "LID_WAKE=%d\n", cfg->lid_wake ? 1 : 0);
+    fprintf(f, "HDMI_5V=%d\n", cfg->hdmi_5v ? 1 : 0);
+    fprintf(f, "TEXT_SIZE=%d\n", cfg->text_size);
     if (fflush(f) != 0 || fsync(fileno(f)) != 0) {
         fclose(f); unlink(tmp); return -1;
     }
@@ -325,6 +344,10 @@ static void config_defaults(struct config_state *cfg)
     /* On (user decision 2026-11-10): opening a clamshell wakes it, as
      * users expect; that sleep keeps the SoC powered (~3-4 %/h). */
     cfg->lid_wake = true;
+    /* Off (user decision 2026-12-17): the boost puts 5 V on the USB-C
+     * port too and costs battery; only HDMI adapters need it. */
+    cfg->hdmi_5v = false;
+    cfg->text_size = 0;
 }
 
 /* Charge limit: 80..100 in steps of 5 (100 = charge to full). */
@@ -371,6 +394,11 @@ static void load_config(struct config_state *cfg)
             cfg->power_key_sleep = strcmp(val, "0") != 0;
         } else if (!strcmp(key, "LID_WAKE")) {
             cfg->lid_wake = strcmp(val, "0") != 0;
+        } else if (!strcmp(key, "HDMI_5V")) {
+            cfg->hdmi_5v = strcmp(val, "0") != 0;
+        } else if (!strcmp(key, "TEXT_SIZE")) {
+            int v = atoi(val);
+            cfg->text_size = v >= 0 && v <= 2 ? v : 0;
         }
     }
     fclose(f);
@@ -562,7 +590,7 @@ static int connect_unix(const char *path)
  */
 static bool sleep_is_hyper(const struct runtime_state *st, bool by_lid)
 {
-    return st->cfg.hypersleep && !(by_lid && st->cfg.lid_wake);
+    return st->cfg.hypersleep && !(by_lid && st->cfg.lid_wake && !st->lid_deep);
 }
 
 static int run_suspend(const struct runtime_state *st, bool by_lid)
@@ -679,6 +707,7 @@ static void enter_sleep_mode(struct runtime_state *st, bool by_lid)
     run_pre_power_hook("sleep");
     lighting_sleep();
     st->idle_stage = IDLE_SLEEPING;
+    (void)steer_hdmi_5v(st);  /* off before the suspend */
     st->stage_enter_ms = boottime_ms();
     st->last_sleep_elapsed_ms = 0;
     snprintf(st->last_wake_reason,sizeof(st->last_wake_reason),"sleeping");
@@ -699,6 +728,8 @@ static void enter_sleep_mode(struct runtime_state *st, bool by_lid)
         (void)run_argv(argv);
     }
     mark_activity(st);
+    refresh_battery(st);
+    (void)steer_hdmi_5v(st);
     notify_subscribers();
 }
 
@@ -792,17 +823,63 @@ static bool hdmi_active(void)
  * every power-key wake from a lid-close HyperSleep was mislabeled "lid"
  * just because the lid was open afterward, with no check of what
  * actually caused it). */
+/* The SoC RTC (sun6i-rtc: the PCF8563 has no interrupt wired) wakes the
+ * console after `seconds`; 0 clears the alarm. False without such an RTC. */
+static bool set_wake_alarm(long long seconds)
+{
+    DIR *dir = opendir(RTC_CLASS_DIR);
+    struct dirent *e;
+    bool done = false;
+
+    if (!dir)
+        return false;
+    while (!done && (e = readdir(dir)) != NULL) {
+        char path[512], name[64] = "", value[32];
+        FILE *f;
+
+        if (strncmp(e->d_name, "rtc", 3) != 0)
+            continue;
+        snprintf(path, sizeof(path), RTC_CLASS_DIR "/%s/name", e->d_name);
+        if (read_text_file(path, name, sizeof(name)) != 0 || !strstr(name, "sun6i"))
+            continue;
+        snprintf(path, sizeof(path), RTC_CLASS_DIR "/%s/wakealarm", e->d_name);
+        /* A set alarm must be cleared before another is written. */
+        f = fopen(path, "w");
+        if (!f)
+            continue;
+        done = fputs("0", f) >= 0;
+        done = fclose(f) == 0 && done;
+        if (done && seconds > 0) {
+            snprintf(value, sizeof(value), "+%lld", seconds);
+            f = fopen(path, "w");
+            done = f && fputs(value, f) >= 0;
+            if (f && fclose(f) != 0)
+                done = false;
+        }
+    }
+    closedir(dir);
+    return done;
+}
+
 static void lid_policy(struct runtime_state *st)
 {
     bool was_closed = st->lid_closed;
+    long long deep_at = boottime_ms() + LID_DEEP_AFTER_S * 1000LL;
 
     refresh_lid(st);
     if (!st->lid_closed || was_closed || st->idle_stage != IDLE_ACTIVE)
         return;
+    st->lid_deep = false;
     for (int i = 0; i <= LID_MAX_RESLEEPS && st->lid_closed && !hdmi_active(); i++) {
         bool was_hyper = sleep_is_hyper(st, true);
+        /* A quick lid sleep while HyperSleep is on: an alarm at the
+         * deadline (CLOCK_BOOTTIME counts the sleep), then HyperSleep. */
+        bool alarm = !was_hyper && st->cfg.hypersleep &&
+                     set_wake_alarm(((deep_at - boottime_ms()) / 1000) + 1);
 
         enter_sleep_mode(st, true);
+        if (alarm)
+            (void)set_wake_alarm(0);
         refresh_lid(st);
         if (!strcmp(st->last_wake_reason, "suspend-failed"))
             break;
@@ -810,7 +887,15 @@ static void lid_policy(struct runtime_state *st)
             snprintf(st->last_wake_reason, sizeof(st->last_wake_reason), "lid");
             notify_subscribers();
         }
+        if (st->lid_closed && alarm && boottime_ms() >= deep_at) {
+            st->lid_deep = true;
+            snprintf(st->last_wake_reason, sizeof(st->last_wake_reason), "lid-timer");
+            notify_subscribers();
+            /* This wake was ours, not a key in a bag. */
+            i--;
+        }
     }
+    st->lid_deep = false;
 }
 
 static long long timeout_ms(int minutes)
@@ -972,35 +1057,87 @@ static int apply_charge_limit(int limit)
  * The charge limit on the shown percentage (nightly 2, user decision
  * 2026-12-13). statusd shows a voltage-based percentage, the driver
  * (0102) stops and resumes charging on the gauge's: its threshold is
- * steered so the two meet. On the charger at or above the limit: the
- * gauge's value now (the driver holds charging; statusd's value does not
- * fall while resting on the charger, so it stays held until unplugged);
- * below it: the gauge plus the distance still to go, so a charge in sleep
- * or power off (nobody steering) also ends near the limit. Off (100) and
- * without a shown or gauge value: the limit itself, as before.
+ * steered so the two meet. At or above the limit: the gauge's value now,
+ * on the charger and on battery alike (the driver holds charging;
+ * statusd's value does not fall while resting on the charger, so it stays
+ * held until unplugged; on battery so that plugging in does not charge at
+ * all: nightly 3, a limit lowered below the shown value still charged on
+ * the next plug-in); below it: the gauge plus the distance still to go,
+ * so a charge in sleep or power off (nobody steering) also ends near the
+ * limit. Off (100) and without a shown or gauge value: the limit itself,
+ * as before.
  */
-static int charge_threshold_for(int limit, int shown, int gauge, const char *state)
+static int charge_threshold_for(int limit, int shown, int gauge)
 {
-    bool plugged = !strcmp(state, "charging") || !strcmp(state, "full") ||
-                   !strcmp(state, "not-charging");
     int t;
 
     if (limit >= 100 || shown < 0 || gauge < 0)
         return limit;
-    if (plugged && shown >= limit)
+    if (shown >= limit)
         t = gauge;
     else {
         t = gauge + (limit - shown);
         if (t <= gauge)
             t = gauge + 1;
     }
-    return t < 50 ? 50 : t > 100 ? 100 : t;
+    /* 100 is "no limit" for the driver: a gauge re-learned to 100 % while
+     * held would start charging again (nightly 3). */
+    return t < 50 ? 50 : t > 99 ? 99 : t;
+}
+
+/*
+ * HDMI 5 V on battery (Discord K1aus 2026-12-13, RG40XX-V v2: an HDMI to
+ * composite adapter for a CRT went dark when the charger was unplugged;
+ * a TV kept working). Kernel patch 0116 exposes the AXP717 boost as the
+ * hdmi-5v regulator-output (not the PI16 VBUS switch: with it on the PMIC
+ * no longer detects a charger, CubeXX 2026-12-17). Setting off by
+ * default; on: powered while awake on battery, off on the charger (it
+ * gives the 5 V then) and in sleep.
+ */
+#define HDMI_5V_STATE "/sys/devices/platform/hdmi-5v/state"
+
+static bool hdmi_5v_supported(void)
+{
+    return access(HDMI_5V_STATE, W_OK) == 0;
+}
+
+static bool hdmi_5v_wanted(const struct runtime_state *st)
+{
+    bool plugged = !strcmp(st->battery_state, "charging") || !strcmp(st->battery_state, "full") ||
+                   !strcmp(st->battery_state, "not-charging");
+
+    return st->cfg.hdmi_5v && !plugged && st->idle_stage != IDLE_SLEEPING;
+}
+
+static int set_hdmi_5v(struct runtime_state *st, bool on)
+{
+    int fd, rc;
+
+    if (st->hdmi_5v_on == (on ? 1 : 0))
+        return 0;
+    if (!hdmi_5v_supported())
+        return on ? -1 : 0;
+    fd = open(HDMI_5V_STATE, O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    rc = write_all(fd, on ? "enabled\n" : "disabled\n");
+    close(fd);
+    if (rc != 0) {
+        fprintf(stderr, "systemd: hdmi-5v %s: %s\n", on ? "on" : "off", strerror(errno));
+        return -1;
+    }
+    st->hdmi_5v_on = on ? 1 : 0;
+    return 0;
+}
+
+static int steer_hdmi_5v(struct runtime_state *st)
+{
+    return set_hdmi_5v(st, hdmi_5v_wanted(st));
 }
 
 static int steer_charge_limit(struct runtime_state *st, bool force)
 {
-    int t = charge_threshold_for(st->cfg.charge_limit, st->battery_percent, st->battery_gauge,
-                                 st->battery_state);
+    int t = charge_threshold_for(st->cfg.charge_limit, st->battery_percent, st->battery_gauge);
 
     if (!force && t == st->charge_threshold)
         return 0;
@@ -1203,6 +1340,10 @@ static void reply_status(int fd, const struct runtime_state *st)
         "fast_startup=%d\n"
         "power_key_sleep=%d\n"
         "lid_wake=%d\n"
+        "hdmi_5v=%d\n"
+        "hdmi_5v.supported=%d\n"
+        "hdmi_5v.on=%d\n"
+        "text_size=%d\n"
         "battery.percent=%d\n"
         "battery.state=%s\n"
         "cpu.freq_khz=%lld\n"
@@ -1256,6 +1397,10 @@ static void reply_status(int fd, const struct runtime_state *st)
         st->cfg.fast_startup ? 1 : 0,
         st->cfg.power_key_sleep ? 1 : 0,
         st->cfg.lid_wake ? 1 : 0,
+        st->cfg.hdmi_5v ? 1 : 0,
+        hdmi_5v_supported() ? 1 : 0,
+        st->hdmi_5v_on == 1 ? 1 : 0,
+        st->cfg.text_size,
         st->battery_percent,st->battery_state,
         cpu,gpu,tcpu,tgpu,mem_total_kib,mem_available_kib,uptime,model,kernel,ip,
         sv.sd1_health,sv.sd1_action,sv.userdata_total,sv.userdata_free,
@@ -1295,6 +1440,7 @@ static int reset_system_settings(struct runtime_state *st)
     if(atomic_save_config(&st->cfg)!=0){fprintf(stderr,"systemd: reset: system config\n");rc=-1;}
     refresh_battery(st);
     (void)steer_charge_limit(st, true);
+    (void)steer_hdmi_5v(st);
     mark_activity(st);
     update_effective_profile(st,true);
 
@@ -1370,6 +1516,21 @@ static void handle_command(struct client *c, struct runtime_state *st, const cha
         st->cfg.fast_startup=x==1;
         if(atomic_save_config(&st->cfg)!=0){(void)write_all(c->fd,"ERR persist failed\n");return;}
         apply_fast_startup(&st->cfg);
+        (void)write_all(c->fd,"OK\n"); notify_subscribers(); return;
+    }
+    if(sscanf(line,"SET HDMI_5V %d",&x)==1){
+        if(x!=0 && x!=1){(void)write_all(c->fd,"ERR invalid value\n");return;}
+        if(x==1 && !hdmi_5v_supported()){(void)write_all(c->fd,"ERR unsupported\n");return;}
+        st->cfg.hdmi_5v=x==1;
+        if(atomic_save_config(&st->cfg)!=0){(void)write_all(c->fd,"ERR persist failed\n");return;}
+        refresh_battery(st);
+        if(steer_hdmi_5v(st)!=0){(void)write_all(c->fd,"ERR apply failed\n");return;}
+        (void)write_all(c->fd,"OK\n"); notify_subscribers(); return;
+    }
+    if(sscanf(line,"SET TEXT_SIZE %d",&x)==1){
+        if(x<0 || x>2){(void)write_all(c->fd,"ERR invalid value\n");return;}
+        st->cfg.text_size=x;
+        if(atomic_save_config(&st->cfg)!=0){(void)write_all(c->fd,"ERR persist failed\n");return;}
         (void)write_all(c->fd,"OK\n"); notify_subscribers(); return;
     }
     if(sscanf(line,"SET LID_WAKE %d",&x)==1){
@@ -1516,6 +1677,7 @@ int main(void)
     mkdir("/run/nuubos",0755);
     load_config(&st.cfg);
     st.charge_threshold=-1;
+    st.hdmi_5v_on=-1;
     refresh_battery(&st);
     (void)steer_charge_limit(&st,true);
     apply_fast_startup(&st.cfg);
@@ -1527,6 +1689,7 @@ int main(void)
     st.lid_fd=open_lid_switch(&st.lid_closed);
     lighting_wake(); /* Lights back on if a previous instance died asleep (no-op when awake). */
     refresh_battery(&st);
+    (void)steer_hdmi_5v(&st);
     st.effective_profile=PROFILE_AUTO;
     st.notifications_ready=false;
     update_effective_profile(&st,true);
@@ -1576,6 +1739,7 @@ int main(void)
                 if(r<=0){close(status_fd);status_fd=-1;continue;}
                 refresh_battery(&st);
                 (void)steer_charge_limit(&st,false);
+                (void)steer_hdmi_5v(&st);
                 update_effective_profile(&st,false);
                 notify_subscribers();
                 continue;

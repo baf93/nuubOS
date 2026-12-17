@@ -21,6 +21,9 @@ export global Theme {
     in-out property <color> border: #30343b;
     in-out property <color> border-soft: #2c3036;
     in-out property <color> warning: #f2b84b;
+    /* Text Size (Display & Audio, GitHub #64): every font size of nuubUI
+     * is multiplied by it (1.0 / 1.12 / 1.25); layouts keep their size. */
+    in-out property <float> text-scale: 1.0;
 
     /* Material 3 colour roles (dark scheme), derived from the tokens above
      * so every theme package keeps working without new keys. Surfaces are

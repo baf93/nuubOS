@@ -45,6 +45,7 @@ open(emu_share + '/retroarch.cfg', 'w').write(
 open(emu_share + '/retroarch-core-options.cfg', 'w').write('')
 open(emu_share + '/nes-pal.conf', 'w').write('# comment\n%08x Pal (Europe)\n' % zlib.crc32(b'P' * 4096))
 open(emu_share + '/shaders/global.glslp', 'w').write('')
+open(emu_share + '/shaders/global-1.glslp', 'w').write('shader0 = "old.glsl"\n')
 open(emu_share + '/display.conf', 'w').write('snes|crt\n')
 open(emu_share + '/libretro.conf', 'w').write('snes|Nintendo - Super Nintendo Entertainment System\n')
 # Core-info: snes9x and a downloaded core for SNES, another for GBA only.
@@ -69,6 +70,18 @@ for c in ('mesen-s', 'gpsp', 'listed'):
 subprocess.check_call(['gcc', '-shared', '-fPIC', t + '/core.c', '-L' + t, '-Wl,--no-as-needed', '-lnuubosmissing',
                        '-o', ud + '/retroarch/cores/needsgl_libretro.so'])
 open(emu_share + '/unsupported-cores.conf', 'w').write('# comment\nlisted  # does not run\n')
+# The ports' desktop GL libraries in /usr/lib (gl-nuubos-shim) do not make
+# a desktop GL core runnable: core-check.h on its own, whatever the host has.
+open(t + '/libGL.c', 'w').write('int glx_stub(void) { return 0; }\n')
+subprocess.check_call(['gcc', '-shared', '-fPIC', t + '/libGL.c', '-Wl,-soname,libGL.so.1', '-o', t + '/libGL.so.1'])
+subprocess.check_call(['gcc', '-shared', '-fPIC', t + '/core.c', t + '/libGL.so.1', '-Wl,--no-as-needed',
+                       '-o', t + '/deskgl_libretro.so'])
+open(t + '/cc.c', 'w').write('#include <stdio.h>\n#include "core-check.h"\nint main(int c, char **v)'
+                             ' { (void)c; printf("%d%d\\n", core_libraries_present(v[1]),'
+                             ' core_libraries_present(v[2])); return 0; }\n')
+subprocess.check_call(['gcc', '-std=c11', '-D_GNU_SOURCE', '-DSHARE_DIR="/nonexistent"', '-I' + pkg, t + '/cc.c', '-o', t + '/cc'])
+core_check = subprocess.run([t + '/cc', t + '/deskgl_libretro.so', ud + '/retroarch/cores/gpsp_libretro.so'],
+                            capture_output=True, text=True).stdout.strip()
 # Cheats: the user's own file, the collection's of the same title.
 coll = ud + '/cheats/libretro/Nintendo - Super Nintendo Entertainment System'
 os.makedirs(ud + '/cheats/snes')
@@ -186,13 +199,14 @@ try:
     check('match without extension', cmd('libraryd.sock', 'MATCH\tMario.zip') == 'OK %s\tsnes\n' % game)
     check('match none', cmd('libraryd.sock', 'MATCH\tZelda.sfc').startswith('ERR'))
     check('reject unknown core', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tcore\tmissing' % game).startswith('ERR'))
+    check('a desktop GL core is not runnable through the ports\' GL shim (%s)' % core_check, core_check == '01')
     check('reject core that cannot run', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tcore\tneedsgl' % game).startswith('ERR')
           and cmd('emud.sock', 'GAME_SET\t%s\tsnes\tcore\tlisted' % game).startswith('ERR'))
     check('reject bad aspect', cmd('emud.sock', 'GAME_SET\t%s\tsnes\taspect\t5:4' % game).startswith('ERR'))
     # Scaling a policy independent of aspect (shape), no
     # longer one of the aspect values ("integer" used to be).
     check('reject integer as aspect', cmd('emud.sock', 'GAME_SET\t%s\tsnes\taspect\tinteger' % game).startswith('ERR'))
-    check('reject bad scaling', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tscaling\tsmart' % game).startswith('ERR'))
+    check('reject bad scaling', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tscaling\tfit' % game).startswith('ERR'))
     check('set core', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tcore\tbsnes' % game).startswith('OK'))
     check('set aspect', cmd('emud.sock', 'GAME_SET\t%s\tsnes\taspect\t4:3' % game).startswith('OK'))
     check('set filter', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\tpixel' % game).startswith('OK'))
@@ -281,6 +295,7 @@ try:
     hsdir = '%s/users/%s/states/snes/' % (ud, user)
     check('hardcore quit saves no state', not os.listdir(hsdir))
     check('hardcore STATES by game', 'hardcore=1\n' in cmd('emud.sock', 'STATES\t' + game))
+    check('hardcore refuses DELETE_STATE', cmd('emud.sock', 'DELETE_STATE\t0\t' + game) == 'ERR hardcore\n')
     check('hardcore refuses slot launch', cmd('emud.sock', 'LAUNCH\t%s\tslot:0' % game) == 'ERR hardcore\n')
     open(t + '/hdmi-enabled', 'w').write('disabled\n')
     ucfg = open('%s/users/%s/appdata/retroarch/retroarch.cfg' % (ud, user)).read()
@@ -573,7 +588,8 @@ try:
     check('launch new', launch('new'))
     check('panel renders native', wait(lambda: open(t + '/render-height').read() == '\n'))
     sess = session()
-    check('integer scaling, centred', 'aspect_ratio_index = "22"' in sess and 'video_scale_integer = "true"' in sess
+    # Nightly 3: the default fills the screen (aspect kept), Smart is a choice.
+    check('fits the screen, centred', 'aspect_ratio_index = "22"' in sess and 'video_scale_integer = "false"' in sess
           and 'video_viewport_bias_y = "0.500000"' in sess and 'video_shader_enable = "true"' in sess
           and open(t + '/pixel-crop').read() == '\n')
     # Slot rotation (default): emud saves the next slot at quit, not RetroArch.
@@ -590,6 +606,13 @@ try:
     check('rotation wraps', slots == ['slot=0', 'slot=1', 'slot=2', 'slot=0'])
     sts = cmd('emud.sock', 'STATES')
     check('states listed', 'slots=3\n' in sts and all('state=%d\t' % n in sts for n in (0, 1, 2)))
+    # DELETE_STATE (X in the state lists): a state of the running game.
+    open(sdir + 'Mario.state9', 'w').write('x')
+    check('delete a state of the running game', cmd('emud.sock', 'DELETE_STATE\t9').startswith('OK')
+          and not os.path.exists(sdir + 'Mario.state9'))
+    check('delete a missing state', cmd('emud.sock', 'DELETE_STATE\t9').startswith('ERR none'))
+    check('delete: bad slot', all(cmd('emud.sock', 'DELETE_STATE\t' + v).startswith('ERR slot')
+                                  for v in ('x', '-2', '99', '1x', '')))
     before = os.path.getmtime(sdir + 'Mario.state1')
     seen = len(notes)
     time.sleep(1.1)  # resume compares state mtimes in seconds
@@ -613,9 +636,20 @@ try:
     check('rotation off', cmd('emud.sock', 'SET\tslot_rotation\t0').startswith('OK'))
     check('launch, rotation off', launch())
     check('auto save without rotation', 'savestate_auto_save = "true"' in session())
+    check('save state pictures on', 'savestate_thumbnail_enable = "true"' in session())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     check('auto state written', os.path.exists(sdir + 'Mario.state.auto'))
     check('states by game', 'state=-1\t' in cmd('emud.sock', 'STATES\t' + game))
+    # DELETE_STATE by game before it starts (Home's Start Game page); the
+    # state's picture is listed and goes with it.
+    open(sdir + 'Mario.state.png', 'w').write('png')
+    check('STATES lists the picture', ('state=0\t' in cmd('emud.sock', 'STATES\t' + game))
+          and ('\t' + sdir + 'Mario.state.png\n') in cmd('emud.sock', 'STATES\t' + game))
+    check('delete needs a session or a game', cmd('emud.sock', 'DELETE_STATE\t0').startswith('ERR no-session'))
+    check('delete by game', cmd('emud.sock', 'DELETE_STATE\t0\t' + game).startswith('OK')
+          and not os.path.exists(sdir + 'Mario.state') and not os.path.exists(sdir + 'Mario.state.png')
+          and 'state=0\t' not in cmd('emud.sock', 'STATES\t' + game))
+    check('delete by unknown game', cmd('emud.sock', 'DELETE_STATE\t0\tnope').startswith('ERR game'))
     check('launch resume auto', launch())
     check('resume from auto', 'savestate_auto_load = "true"' in session() and '--entryslot' not in args())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
@@ -669,6 +703,17 @@ try:
     launch('new')
     check('scaling off', 'video_scale_integer = "false"' in session())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    check('set scaling smart', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tscaling\tsmart' % game).startswith('OK'))
+    launch('new')
+    check('scaling smart', 'video_scale_integer = "true"' in session() and 'video_scale_integer_scaling = "2"' in session()
+          and open(t + '/bezel').read() == '\n')
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    # LCD Grid (nightly 3): the sharp filter with a pixel grid, its own preset.
+    check('set filter grid', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\tgrid' % game).startswith('OK'))
+    launch('new')
+    check('lcd grid preset', '--set-shader %s/shaders/lcd-grid.glslp -L' % emu_share in args())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\t' % game)
     cmd('emud.sock', 'GAME_SET\t%s\tsnes\tscaling\t' % game)
     cmd('emud.sock', 'SET\tposition\tcenter')
 
@@ -705,6 +750,11 @@ try:
     open(rapre + '/global.glslp', 'w').write('shaders = "1"\nshader0 = "mine.glsl"\n')
     check('saved global preset is custom', 'filter_default=custom\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
     open(rapre + '/global.glslp', 'w').write(seeded)
+    # A copy of the seed before nightly 3 (sharp bilinear) is nuubOS's:
+    # replaced by the current seed at the next launch, never custom.
+    open(rapre + '/global.glslp', 'w').write(open(emu_share + '/shaders/global-1.glslp').read())
+    check('old seeded preset is not custom', 'filter_default=crt\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game)
+          and open(rapre + '/global.glslp').read() == seeded)
     check('set bezels', cmd('emud.sock', 'SET\tbezels\t1').startswith('OK'))
     launch('new')
     glslp = open(run + '/emulation/session.glslp').read()

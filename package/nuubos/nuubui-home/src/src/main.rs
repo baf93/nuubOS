@@ -200,6 +200,10 @@ struct SystemSnapshot {
     power_key_sleep: bool,
     lid_wake: bool,
     lid_present: bool,
+    /* HDMI 5 V on battery for adapters (kernel 0116 hdmi-5v). */
+    hdmi_5v: bool,
+    hdmi_5v_supported: bool,
+    text_size: i32,
     /* Diagnostic mode (nuubos-systemd): boots still to log, running boot. */
     diag_boots: i32,
     diag_active: bool,
@@ -233,6 +237,9 @@ impl Default for SystemSnapshot {
             power_key_sleep: true,
             lid_wake: true,
             lid_present: false,
+            hdmi_5v: false,
+            hdmi_5v_supported: false,
+            text_size: 0,
             diag_boots: 0,
             diag_active: false,
             cpu_freq_khz: -1,
@@ -658,6 +665,9 @@ fn parse_system_snapshot(reply: &str) -> SystemSnapshot {
             "power_key_sleep" => s.power_key_sleep = value == "1",
             "lid_wake" => s.lid_wake = value != "0",
             "lifecycle.lid" => s.lid_present = value != "none",
+            "hdmi_5v" => s.hdmi_5v = value == "1",
+            "hdmi_5v.supported" => s.hdmi_5v_supported = value == "1",
+            "text_size" => s.text_size = value.parse().unwrap_or(0),
             "diagnostics.boots" => s.diag_boots = value.parse().unwrap_or(0),
             "diagnostics.active" => s.diag_active = value == "1",
             "cpu.freq_khz" => s.cpu_freq_khz = value.parse().unwrap_or(-1),
@@ -705,6 +715,9 @@ fn apply_system_snapshot(ui: &HomeWindow, s: &SystemSnapshot) {
     ui.set_system_power_key_sleep(s.power_key_sleep);
     ui.set_system_lid_wake(s.lid_wake);
     ui.set_system_lid_present(s.lid_present);
+    ui.set_system_hdmi_5v(s.hdmi_5v);
+    ui.set_system_hdmi_5v_supported(s.hdmi_5v_supported);
+    apply_text_size(ui, s.text_size);
     /* Diagnostic Mode row: Off, or the starts still to log (1351); On (222)
      * for the last logged start. */
     ui.set_diag_mode_on(s.diag_active || s.diag_boots > 0);
@@ -2638,6 +2651,37 @@ fn adjust_display_brightness(ui: &HomeWindow, delta: i32) {
     });
 }
 
+/* Text Size (GitHub #64, emiduran: "keeping the overall UI layout
+ * intact"): a device setting of nuubos-systemd (`text_size` 0..2); every
+ * font size of nuubUI and the Quick Menu is multiplied by Theme.text-scale,
+ * the layouts keep their size. */
+pub fn text_scale(size: i32) -> f32 {
+    match size { 1 => 1.12, 2 => 1.25, _ => 1.0 }
+}
+
+fn apply_text_size(ui: &HomeWindow, size: i32) {
+    let size = size.clamp(0, 2);
+    ui.set_text_size(size);
+    ui.global::<Theme>().set_text_scale(text_scale(size));
+}
+
+fn set_text_size(ui: &HomeWindow, size: i32) {
+    if size == ui.get_text_size() {
+        return;
+    }
+    apply_text_size(ui, size);
+    system_set(ui, format!("SET TEXT_SIZE {size}"));
+}
+
+fn open_text_size_choice(ui: &HomeWindow) {
+    let options = vec![
+        ("0".to_owned(), tr(ui, 303, "Default")),
+        ("1".to_owned(), tr(ui, 1525, "Large")),
+        ("2".to_owned(), tr(ui, 1526, "Extra Large")),
+    ];
+    open_settings_choice(ui, "text-size", &tr(ui, 1524, "Text Size"), options, &ui.get_text_size().to_string());
+}
+
 fn adjust_display_color_temperature(ui: &HomeWindow, delta: i32) {
     if !ui.get_display_color_temperature_available() {
         return;
@@ -2676,6 +2720,7 @@ fn apply_settings_choice(ui: &HomeWindow) {
     match context.as_str() {
         c if c.starts_with("moonlight-") => moonlight::apply_choice(c, &value),
         "theme" => themes::select(ui, value),
+        "text-size" => set_text_size(ui, value.parse().unwrap_or(0)),
         c if c.starts_with("game-") || c.starts_with("emu-") || c == "update-channel" => gameui::apply_choice(ui, c, value),
         c if c.starts_with("files-") || c.starts_with("share-") || c.starts_with("backup-") => filesui::apply_choice(ui, c, value),
         c if c.starts_with("find-") => findui::apply_choice(ui, c, value),
@@ -3662,7 +3707,7 @@ fn finish_system_keyboard(ui: &HomeWindow) {
         }
         moonlight::KEYBOARD_PURPOSE_ADDRESS => moonlight::add_host(ui, &value),
         gameui::KEYBOARD_COLLECTION..=gameui::KEYBOARD_SS_PASSWORD => gameui::keyboard_done(ui, purpose, value),
-        gameui::KEYBOARD_TGDB_KEY | gameui::KEYBOARD_SEARCH => gameui::keyboard_done(ui, purpose, value),
+        gameui::KEYBOARD_TGDB_KEY | gameui::KEYBOARD_SEARCH | gameui::KEYBOARD_GAME_NAME => gameui::keyboard_done(ui, purpose, value),
         filesui::KEYBOARD_FOLDER..=filesui::KEYBOARD_SHARE_PASSWORD => filesui::keyboard_done(ui, purpose, value),
         mediaui::KEYBOARD_SERVER..=mediaui::KEYBOARD_JF_PASSWORD => mediaui::keyboard_done(ui, purpose, value),
         mediaui::KEYBOARD_PLAYLIST | mediaui::KEYBOARD_PLAYLIST_RENAME => mediaui::keyboard_done(ui, purpose, value),
@@ -3862,14 +3907,48 @@ thread_local! {
     static PAGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+thread_local! {
+    /* The last list move of a Settings action: (row, count), for the
+     * position indicator (show_list_position). */
+    static LIST_POS: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+    static LIST_POS_TIMER: slint::Timer = slint::Timer::default();
+}
+
 fn move_model_selection(current: i32, count: i32, delta: i32) -> i32 {
     if count <= 0 {
         return 0;
     }
-    if PAGING.with(|p| p.get()) {
-        return (current + delta).clamp(0, count - 1);
+    let next = if PAGING.with(|p| p.get()) {
+        (current + delta).clamp(0, count - 1)
+    } else {
+        (current + delta).rem_euclid(count)
+    };
+    LIST_POS.with(|p| p.set(Some((next, count))));
+    next
+}
+
+/* "12 / 40" for a moment after a move up or down in a list longer than
+ * the screen (home.slint list-pos); a wrap shows "1 / 40". Not on the
+ * keyboard (its keys move through the same function) nor in pickers. */
+fn show_list_position(ui: &HomeWindow, action: &str) {
+    let Some((index, count)) = LIST_POS.with(|p| p.take()) else { return };
+    if !matches!(action, "menu_up" | "menu_down" | "page_prev" | "page_next") || ui.get_settings_view() == 6
+        || ui.get_avatar_picker_open() || ui.get_datetime_picker_open() || ui.get_notes_open() {
+        return;
     }
-    (current + delta).rem_euclid(count)
+    let visible = if ui.get_settings_choice_open() { ui.get_settings_choice_visible_rows() }
+        else { ui.get_settings_list_visible_rows() };
+    if count <= visible.max(1) {
+        return;
+    }
+    ui.set_list_pos_text(format!("{} / {}", index + 1, count).into());
+    ui.set_list_pos_shown(true);
+    let weak = ui.as_weak();
+    LIST_POS_TIMER.with(|t| t.start(slint::TimerMode::SingleShot, Duration::from_millis(1100), move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_list_pos_shown(false);
+        }
+    }));
 }
 
 /* L2/R2 in a Settings list (Discord 2026-12-10, TraceFractal: a faster way
@@ -3885,6 +3964,7 @@ fn page_settings_list(ui: &HomeWindow, action: &str, settings_active: &Arc<Atomi
         handle_settings_action(ui, step, settings_active);
     }
     PAGING.with(|p| p.set(false));
+    show_list_position(ui, action);
 }
 
 fn update_wifi_menu_scroll(ui: &HomeWindow) {
@@ -4505,18 +4585,18 @@ fn update_display_audio_scroll(ui: &HomeWindow, count: i32) {
 /// Display & Audio rows by function. Color Temperature (row 1) exists only
 /// when the panel supports it; the rows below it move up when it does not.
 #[derive(Clone, Copy, PartialEq)]
-enum DaRow { Brightness, ColorTemperature, Output, Volume, VolumeStep, Applications, HomeMusicOn, HomeMusic, TestSound, SystemSounds, NavigationSounds, NotifySounds, PowerSounds,
+enum DaRow { Brightness, ColorTemperature, TextSize, Output, Volume, VolumeStep, Applications, HomeMusicOn, HomeMusic, TestSound, SystemSounds, NavigationSounds, NotifySounds, PowerSounds,
  }
 
 /* Rows without Color Temperature. */
-const DA_ROWS: i32 = 12;
+const DA_ROWS: i32 = 13;
 
 fn display_audio_count(ui: &HomeWindow) -> i32 {
     DA_ROWS + ui.get_da_temp()
 }
 
 fn display_audio_row(ui: &HomeWindow) -> DaRow {
-    const ROWS: [DaRow; 13] = [DaRow::Brightness, DaRow::ColorTemperature, DaRow::Output, DaRow::Volume, DaRow::VolumeStep, DaRow::Applications,
+    const ROWS: [DaRow; 14] = [DaRow::Brightness, DaRow::ColorTemperature, DaRow::TextSize, DaRow::Output, DaRow::Volume, DaRow::VolumeStep, DaRow::Applications,
         DaRow::HomeMusicOn, DaRow::HomeMusic, DaRow::TestSound, DaRow::SystemSounds, DaRow::NavigationSounds, DaRow::NotifySounds, DaRow::PowerSounds];
     let index = ui.get_display_audio_index().clamp(0, display_audio_count(ui) - 1);
     let logical = if ui.get_da_temp() == 0 && index >= 1 { index + 1 } else { index };
@@ -4792,7 +4872,9 @@ fn safe_confirm(ui: &HomeWindow, row: i32, settings_active: &Arc<AtomicBool>) {
 /* System: STORAGE & SOFTWARE (0 Storage, 1 Backup, 2 Software Update,
  * 3 System Information) | TROUBLESHOOTING (4 Diagnostics, 5 Recovery) |
  * EXPERIMENTAL (6 Fast Startup, 7 Open Lid to Wake on clamshells; user
- * decision 2026-11-19). The row count is `system-rows`. */
+ * decision 2026-11-19; then Power HDMI Adapters where the kernel has
+ * hdmi-5v, row `system-hdmi-row`, user decision 2026-12-17). The row
+ * count is `system-rows`. */
 const SYSTEM_FAST_STARTUP_ROW: i32 = 6;
 const SYSTEM_LID_WAKE_ROW: i32 = 7;
 /* Settings → Power (settings-view 69, category 5): ENERGY SAVING (0
@@ -4873,6 +4955,18 @@ fn update_system_info_scroll(ui: &HomeWindow) {
 }
 
 fn handle_settings_action(
+    ui: &HomeWindow,
+    action: &str,
+    settings_active: &Arc<AtomicBool>,
+) {
+    LIST_POS.with(|p| p.set(None));
+    handle_settings_action_inner(ui, action, settings_active);
+    if !PAGING.with(|p| p.get()) {
+        show_list_position(ui, action);
+    }
+}
+
+fn handle_settings_action_inner(
     ui: &HomeWindow,
     action: &str,
     settings_active: &Arc<AtomicBool>,
@@ -5492,6 +5586,10 @@ fn handle_settings_action(
                             ui.set_fast_startup_armed(true);
                         }
                     }
+                    row if row == ui.get_system_hdmi_row() && ui.get_system_hdmi_5v_supported() => {
+                        let next = if ui.get_system_hdmi_5v() { 0 } else { 1 };
+                        system_set(ui, format!("SET HDMI_5V {next}"));
+                    }
                     SYSTEM_LID_WAKE_ROW if ui.get_system_lid_present() => {
                         let next = if ui.get_system_lid_wake() { 0 } else { 1 };
                         system_set(ui, format!("SET LID_WAKE {next}"));
@@ -5580,6 +5678,7 @@ fn handle_settings_action(
                 "menu_left" | "menu_right" => match row {
                     DaRow::Brightness => adjust_display_brightness(ui, step),
                     DaRow::ColorTemperature => adjust_display_color_temperature(ui, 250 * step),
+                    DaRow::TextSize => set_text_size(ui, (ui.get_text_size() + step).clamp(0, 2)),
                     DaRow::Volume => audio_adjust_volume(ui, step),
                     DaRow::Applications => adjust_applications_volume(ui, step),
                     DaRow::HomeMusicOn => set_home_music_enabled(ui, !ui.get_home_music_enabled()),
@@ -5591,6 +5690,7 @@ fn handle_settings_action(
                     _ => {}
                 },
                 "menu_confirm" => match row {
+                    DaRow::TextSize => open_text_size_choice(ui),
                     DaRow::Output => open_audio_output_dropdown(ui),
                     DaRow::Volume => audio_toggle_mute(ui),
                     DaRow::VolumeStep => open_volume_step_choice(ui),

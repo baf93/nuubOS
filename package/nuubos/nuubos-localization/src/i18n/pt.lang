@@ -1493,7 +1493,7 @@
 1492=Botão inferior
 1493=Botão direito
 1494=Abrir a tampa para acordar
-1495=Abrir a tampa acorda a consola. A suspensão com a tampa fechada gasta mais bateria.
+1495=Abrir a tampa acorda a consola. A suspensão com a tampa fechada gasta mais bateria. Após 3 horas passa para HyperSleep.
 1496=Ao fechar a tampa usa HyperSleep: só o botão de energia a acorda.
 1497=EXPERIMENTAL
 1498=Menos espaços de gravação?
@@ -1519,3 +1519,14 @@
 1518=Cursor
 1519=Apenas notificações importantes
 1520=Enquanto joga, só são mostrados avisos como a bateria fraca
+1521=Alimentar adaptadores HDMI
+1522=A porta HDMI também alimenta adaptadores com bateria. Gasta mais bateria.
+1523=Os adaptadores alimentados pela porta HDMI só funcionam a carregar.
+1524=Tamanho do texto
+1525=Grande
+1526=Muito grande
+1527=Vista dos jogos
+1528=Capas
+1529=Lista
+1530=Como os sistemas e as coleções mostram os seus jogos
+1531=Grelha LCD

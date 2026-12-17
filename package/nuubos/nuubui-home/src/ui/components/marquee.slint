@@ -1,3 +1,5 @@
+import { Theme } from "../theme.slint";
+
 /* Shared marquee (ui.md §12): relevant/active overflowing text scrolls
  * horizontally, fitting text stays static. Used by home.slint and the
  * Files and Media applications. */
@@ -9,13 +11,19 @@ export component MarqueeText inherits Rectangle {
     in property <bool> active: true;
     in property <bool> align-right: false;
     in property <bool> align-center: false;
-    /* Forward/back passes; a notification scrolls once and holds the end. */
+    /* Loops of the text (2 and more: it scrolls on round, followed by a
+     * gap and its own beginning, nightly 3: "in a loop instead of
+     * bouncing"); 1 = a notification: it scrolls once and holds the end.
+     * The count is limited so that an idle screen stops redrawing. */
     in property <int> passes: 2;
     out property <length> content-width: marquee-label.preferred-width;
     /* Constant reading speed (~60 px/s): long text scrolls longer, never
      * faster. Short overflows keep the minimum duration. */
     property <length> overflow: max(0px, marquee-label.preferred-width - root.width);
-    out property <duration> scroll-duration: max(1250ms, root.overflow / 1px * 16ms);
+    property <bool> looping: root.passes >= 2;
+    property <length> gap: max(32px, root.text-size * 2.5);
+    property <length> travel: root.looping ? marquee-label.preferred-width + root.gap : root.overflow;
+    out property <duration> scroll-duration: max(1250ms, root.travel / 1px * 16ms);
     /* Time until the end of the text has been shown (0 when it fits). */
     out property <duration> scroll-time: root.overflow > 0px ? 320ms + root.scroll-duration * root.passes : 0ms;
     /* Reading this evaluates the animated position (used to restart). */
@@ -37,13 +45,16 @@ export component MarqueeText inherits Rectangle {
     marquee-label := Text {
         text: root.label;
         color: root.text-color;
-        font-size: root.text-size;
+        font-size: (root.text-size) * Theme.text-scale;
         font-weight: root.text-weight;
-        width: self.preferred-width;
+        /* At rest an overflowing label ends in "…" instead of being cut
+         * mid-letter (larger Text Size: rail items, values). */
+        width: !root.active && self.preferred-width > parent.width ? parent.width : self.preferred-width;
+        overflow: elide;
         height: parent.height;
         vertical-alignment: center;
         x: root.active && root.armed && self.preferred-width > parent.width
-            ? parent.width - self.preferred-width
+            ? (root.looping ? -root.travel : parent.width - self.preferred-width)
             /* Overflowing text at rest shows its beginning, whatever the
              * alignment of text that fits. */
             : self.preferred-width > parent.width ? 0px
@@ -53,10 +64,22 @@ export component MarqueeText inherits Rectangle {
         animate x {
             delay: 320ms;
             duration: root.scroll-duration;
-            iteration-count: root.passes;
-            direction: alternate;
+            iteration-count: root.looping ? root.passes : 1;
             easing: linear;
             enabled: root.active && root.armed && self.preferred-width > parent.width;
         }
+    }
+
+    /* The beginning again after the gap: at the end of a loop it stands
+     * where the text started, so the next loop (and the rest) is seamless. */
+    if root.looping && root.overflow > 0px: Text {
+        text: root.label;
+        color: root.text-color;
+        font-size: (root.text-size) * Theme.text-scale;
+        font-weight: root.text-weight;
+        width: self.preferred-width;
+        height: parent.height;
+        vertical-alignment: center;
+        x: marquee-label.x + root.travel;
     }
 }

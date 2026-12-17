@@ -1493,7 +1493,7 @@
 1492=Bouton du bas
 1493=Bouton de droite
 1494=Ouvrir le clapet pour réveiller
-1495=Ouvrir le clapet réveille la console. La veille clapet fermé consomme plus de batterie.
+1495=Ouvrir le clapet réveille la console. La veille clapet fermé consomme plus de batterie. Après 3 heures, elle passe en HyperSleep.
 1496=Clapet fermé, HyperSleep : seul le bouton d'alimentation la réveille.
 1497=EXPÉRIMENTAL
 1498=Moins d'emplacements de sauvegarde ?
@@ -1519,3 +1519,14 @@
 1518=Curseur
 1519=Notifications importantes uniquement
 1520=Pendant le jeu, seuls les avertissements comme la batterie faible s'affichent
+1521=Alimenter les adaptateurs HDMI
+1522=Le port HDMI alimente aussi les adaptateurs sur batterie. Consomme plus de batterie.
+1523=Les adaptateurs alimentés par le port HDMI ne fonctionnent qu'en charge.
+1524=Taille du texte
+1525=Grande
+1526=Très grande
+1527=Affichage des jeux
+1528=Jaquettes
+1529=Liste
+1530=Comment les systèmes et les collections affichent leurs jeux
+1531=Grille LCD

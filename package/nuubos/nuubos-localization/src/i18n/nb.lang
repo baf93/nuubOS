@@ -1493,7 +1493,7 @@
 1492=Nederste knapp
 1493=Høyre knapp
 1494=Åpne lokket for å vekke
-1495=Når lokket åpnes, våkner konsollen. Hvilemodus med lukket lokk bruker mer batteri.
+1495=Når lokket åpnes, våkner konsollen. Hvilemodus med lukket lokk bruker mer batteri. Etter 3 timer går den over til HyperSleep.
 1496=Lukket lokk bruker HyperSleep: bare av/på-knappen vekker den.
 1497=EKSPERIMENTELT
 1498=Færre lagringsplasser?
@@ -1519,3 +1519,14 @@
 1518=Markør
 1519=Bare viktige varsler
 1520=Mens du spiller, vises bare advarsler som lavt batteri
+1521=Strøm til HDMI-adaptere
+1522=HDMI-porten gir også strøm til adaptere på batteri. Bruker mer batteri.
+1523=Adaptere som får strøm fra HDMI-porten, virker bare under lading.
+1524=Tekststørrelse
+1525=Stor
+1526=Ekstra stor
+1527=Spillvisning
+1528=Omslag
+1529=Liste
+1530=Hvordan systemer og samlinger viser spillene sine
+1531=LCD-rutenett

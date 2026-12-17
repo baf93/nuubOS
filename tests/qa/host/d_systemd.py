@@ -21,8 +21,8 @@ def kv(text, key):
 
 SETS = [('SLEEP 5', 'sleep_after_min', '5'), ('HYPERSLEEP 0', 'hypersleep', '0'), ('PROFILE battery-saver', 'profile.requested', 'battery-saver'),
         ('AUTO_BATTERY 30', 'auto_battery.threshold', '30'), ('FAST_STARTUP 1', 'fast_startup', '1'),
-        ('POWER_KEY_SLEEP 0', 'power_key_sleep', '0'), ('LID_WAKE 0', 'lid_wake', '0')]
-BAD = ['SLEEP 999', 'SLEEP -1', 'PROFILE turbo', 'AUTO_BATTERY 90', 'HYPERSLEEP 2', 'FAST_STARTUP x', 'LID_WAKE 7']
+        ('POWER_KEY_SLEEP 0', 'power_key_sleep', '0'), ('LID_WAKE 0', 'lid_wake', '0'), ('HDMI_5V 0', 'hdmi_5v', '0')]
+BAD = ['SLEEP 999', 'SLEEP -1', 'PROFILE turbo', 'AUTO_BATTERY 90', 'HYPERSLEEP 2', 'FAST_STARTUP x', 'LID_WAKE 7', 'HDMI_5V 2']
 
 d = sandbox.Daemon('systemd')
 try:
@@ -57,6 +57,9 @@ try:
     check('PERF lists cpu/gpu/temp/battery/mem', all(k + '=' in perf for k in ('cpu.load_pct', 'gpu.freq_hz', 'temp.cpu_millic', 'battery.percent', 'mem.used_mib')))
     check('ACTIVITY', d.cmd('ACTIVITY') == 'OK\n')
     check('SET CHARGE_LIMIT without hardware support refused', d.cmd('SET CHARGE_LIMIT 90').startswith('ERR unsupported'))
+    check('SET HDMI_5V 1 without the hdmi-5v output refused', d.cmd('SET HDMI_5V 1').startswith('ERR unsupported'))
+    st = d.cmd('STATUS')
+    check('STATUS hdmi_5v.supported=0 and hdmi_5v.on=0 here', kv(st, 'hdmi_5v.supported') == '0' and kv(st, 'hdmi_5v.on') == '0')
     r = d.cmd('STORAGE SD2 EJECT')
     check('STORAGE SD2 EJECT without a card answers ERR (%s)' % r.strip(), r.startswith('ERR'))
     check('SUBSCRIBE first snapshot', 'protocol=1' in d.cmd('SUBSCRIBE', timeout=1))

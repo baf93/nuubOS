@@ -78,7 +78,9 @@
 /* Library view of the console (device setting): SHOW_UNAVAILABLE=1 lists
  * games whose file is gone or on a games card that is not inserted;
  * WRAP_ROWS=1 makes Home's rows go round from the last item to the first
- * (GitHub #28, on by default: user decision 2026-10-29). */
+ * (GitHub #28, on by default: user decision 2026-10-29); GAME_VIEW=1 shows
+ * the game lists as a list of titles next to the focused cover instead of
+ * a grid of covers (GitHub #48, nightly 3; 0 = covers, the default). */
 #define LIBRARY_CONFIG STATE_ROOT "/config/nuubos-library.conf"
 #define ACTIVE_DIR RUN_ROOT "/user"
 #define ACTIVE_FILE ACTIVE_DIR "/active"
@@ -279,6 +281,7 @@ static long long boot_scan_deadline_ms;
  * they cluttered the library). Search, counts and previews never had them. */
 static bool show_unavailable;
 static bool wrap_rows = true;
+static bool list_view;
 
 /* Games added or available again since the last SCAN request found idle. */
 static size_t scan_new;
@@ -1573,9 +1576,37 @@ static bool arcade_names(int sys)
 	return false;
 }
 
+/* The list name the user gave a game (Discord TraceFractal 2026-12-10,
+ * "Customized game names"): one line in METADATA_ROOT/<system>/<rom>.name,
+ * a file of its own so that no scrape rewrites it. NULL when none. */
+static char *read_list_name(int sys, const char *rel)
+{
+	char stem[512];
+	char path[PATH_MAX];
+	char line[512];
+	FILE *fp;
+	char *out = NULL;
+
+	rom_stem(rel, stem, sizeof(stem));
+	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.name", systems[sys].id, stem))
+		return NULL;
+	fp = fopen(path, "r");
+	if (!fp)
+		return NULL;
+	if (fgets(line, sizeof(line), fp)) {
+		line[strcspn(line, "\r\n")] = '\0';
+		trim(line);
+		if (line[0] && tsv_safe(line))
+			out = xstrdup(line);
+	}
+	fclose(fp);
+	return out;
+}
+
 /* Year, players, genre and list title of a game's metadata file (scan
- * thread). The scraped title replaces the file name for arcade systems
- * * (short set names) and for a game the user identified: a search
+ * thread). A list name the user gave the game wins (read_list_name).
+ * Otherwise the scraped title replaces the file name for arcade systems
+ * (short set names) and for a game the user identified: a search
  * name ("search=", Advanced Search) or an accepted match ("match=user").
  * Other games keep their file name, which may be a localized title. */
 static void read_meta_index(struct scan_item *it)
@@ -1585,7 +1616,12 @@ static void read_meta_index(struct scan_item *it)
 	char line[1024];
 	FILE *fp;
 	bool user_named = false;
+	char *own = read_list_name(it->sys, it->rel);
 
+	if (own) {
+		free(it->meta_title);
+		it->meta_title = own;
+	}
 	rom_stem(it->rel, stem, sizeof(stem));
 	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", systems[it->sys].id, stem))
 		return;
@@ -1621,7 +1657,7 @@ static void read_meta_index(struct scan_item *it)
 		} else if (!strncmp(line, "genre=", 6) && line[6] && tsv_safe(line + 6)) {
 			free(it->genre);
 			it->genre = xstrdup(line + 6);
-		} else if (!strncmp(line, "title=", 6) && line[6] && tsv_safe(line + 6)) {
+		} else if (!own && !strncmp(line, "title=", 6) && line[6] && tsv_safe(line + 6)) {
 			free(it->meta_title);
 			it->meta_title = xstrdup(line + 6);
 		} else if ((!strncmp(line, "search=", 7) && line[7]) || !strcmp(line, "match=user")) {
@@ -1629,7 +1665,7 @@ static void read_meta_index(struct scan_item *it)
 		}
 	}
 	fclose(fp);
-	if (!user_named && !arcade_names(it->sys)) {
+	if (!own && !user_named && !arcade_names(it->sys)) {
 		free(it->meta_title);
 		it->meta_title = NULL;
 	}
@@ -2308,6 +2344,7 @@ static void load_library_config(void)
 
 	show_unavailable = false;
 	wrap_rows = true;
+	list_view = false;
 	if (!fp)
 		return;
 	while (fgets(line, sizeof(line), fp)) {
@@ -2315,17 +2352,19 @@ static void load_library_config(void)
 			show_unavailable = atoi(line + 17) != 0;
 		else if (!strncmp(line, "WRAP_ROWS=", 10))
 			wrap_rows = atoi(line + 10) != 0;
+		else if (!strncmp(line, "GAME_VIEW=", 10))
+			list_view = atoi(line + 10) != 0;
 	}
 	fclose(fp);
 }
 
 static int save_library_config(void)
 {
-	char text[64];
+	char text[96];
 
 	mkdir_p(STATE_ROOT "/config");
-	snprintf(text, sizeof(text), "SHOW_UNAVAILABLE=%d\nWRAP_ROWS=%d\n", show_unavailable ? 1 : 0,
-		 wrap_rows ? 1 : 0);
+	snprintf(text, sizeof(text), "SHOW_UNAVAILABLE=%d\nWRAP_ROWS=%d\nGAME_VIEW=%d\n",
+		 show_unavailable ? 1 : 0, wrap_rows ? 1 : 0, list_view ? 1 : 0);
 	return write_atomic(LIBRARY_CONFIG, text, strlen(text));
 }
 
@@ -2793,8 +2832,9 @@ static void build_status(struct strbuf *b)
 		available++;
 		per_system[games[i].sys]++;
 	}
-	sb_append(b, "user=%s\nscanning=%d\ngames=%zu\nscan_new=%zu\nshow_unavailable=%d\nwrap_rows=%d\n",
-		  active_user, scanning ? 1 : 0, available, scan_new, show_unavailable ? 1 : 0, wrap_rows ? 1 : 0);
+	sb_append(b, "user=%s\nscanning=%d\ngames=%zu\nscan_new=%zu\nshow_unavailable=%d\nwrap_rows=%d\ngame_view=%d\n",
+		  active_user, scanning ? 1 : 0, available, scan_new, show_unavailable ? 1 : 0, wrap_rows ? 1 : 0,
+		  list_view ? 1 : 0);
 	/* Where new games go (Web administration uploads): the games card
 	 * while it can be written, else USERDATA. */
 	sb_append(b, "games_root=%s\n", sd2_writable ? sd2_roms : ROMS_ROOT);
@@ -3280,6 +3320,13 @@ static void build_details(struct strbuf *b, const struct game *g)
 	/* The ROM's name for covers and metadata (rom_stem). */
 	rom_stem(g->rel, file, sizeof(file));
 	sb_append(b, "name=%s\n", file);
+	{
+		char *own = read_list_name(g->sys, g->rel);
+
+		if (own)
+			sb_append(b, "list_name=%s\n", own);
+		free(own);
+	}
 	/* Delete Game removes the whole folder (delete_game). */
 	if (game_folder(g->rel, file, sizeof(file)) && !folder_shared(g, file))
 		sb_append(b, "folder=1\n");
@@ -3399,6 +3446,8 @@ entry:
 	/* The scraper's "tried" mark (Fill Missing Data). */
 	if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.tried", systems[g->sys].id, stem))
 		unlink(path);
+	if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.name", systems[g->sys].id, stem))
+		unlink(path);
 	log_msg("deleted game %s (%s)", g->id, g->rel);
 	free(g->rel);
 	free(g->title);
@@ -3470,6 +3519,49 @@ static bool known_game(const char *id)
 	return valid_game_id(id) && find_game(id) >= 0;
 }
 
+/* Store or clear a game's list name, then its list title at once (the
+ * same rule as a scan: read_meta_index). */
+static bool set_list_name(struct game *g, const char *name)
+{
+	char stem[512], path[PATH_MAX], dir[PATH_MAX], clean[256];
+	struct scan_item it = { .sys = g->sys, .rel = g->rel };
+	bool ok = true;
+
+	copy_text(clean, sizeof(clean), name);
+	trim(clean);
+	rom_stem(g->rel, stem, sizeof(stem));
+	if (!pathf(dir, sizeof(dir), METADATA_ROOT "/%s", systems[g->sys].id) ||
+	    !pathf(path, sizeof(path), "%s/%s.name", dir, stem))
+		return false;
+	if (!clean[0]) {
+		ok = unlink(path) == 0 || errno == ENOENT;
+	} else {
+		char tmp[PATH_MAX + 8];
+		FILE *fp;
+
+		mkdir_p(dir);
+		snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+		fp = fopen(tmp, "w");
+		ok = fp && fprintf(fp, "%s\n", clean) > 0;
+		if (fp && fclose(fp) != 0)
+			ok = false;
+		if (!ok || rename(tmp, path) != 0) {
+			unlink(tmp);
+			ok = false;
+		}
+	}
+	if (!ok) {
+		log_msg("list name %s: %s", path, strerror(errno));
+		return false;
+	}
+	read_meta_index(&it);
+	free(g->title);
+	g->title = it.meta_title ? it.meta_title : title_from_rel(g->sys, g->rel);
+	free(it.genre);
+	log_msg("list name of %s: %s", g->id, clean[0] ? clean : "(automatic)");
+	return true;
+}
+
 static void handle_command(struct client *c, char *line)
 {
 	char *arg = strchr(line, '\t');
@@ -3494,6 +3586,10 @@ static void handle_command(struct client *c, char *line)
 		notify_all();
 	} else if (!strcmp(line, "WRAP_ROWS") && arg && (!strcmp(arg, "0") || !strcmp(arg, "1"))) {
 		wrap_rows = arg[0] == '1';
+		reply(c, save_library_config() ? "ERR persistence\n" : "OK\n");
+		notify_all();
+	} else if (!strcmp(line, "GAME_VIEW") && arg && (!strcmp(arg, "0") || !strcmp(arg, "1"))) {
+		list_view = arg[0] == '1';
 		reply(c, save_library_config() ? "ERR persistence\n" : "OK\n");
 		notify_all();
 	} else if (!strcmp(line, "SCAN")) {
@@ -3777,6 +3873,22 @@ static void handle_command(struct client *c, char *line)
 		set_year_scope(arg, arg2[0] == 'y');
 		reply(c, save_sort() ? "ERR persistence\n" : "OK\n");
 		/* The tile previews follow the list order. */
+		notify_all();
+	} else if (!strcmp(line, "GAME_NAME") && arg) {
+		/* GAME_NAME <id> [name]: the game's list name; empty or missing
+		 * gives back the automatic one (file name or scraped title). */
+		long idx = valid_game_id(arg) ? find_game(arg) : -1;
+		const char *name = arg2 ? arg2 : "";
+
+		if (idx < 0) {
+			reply(c, "ERR game\n");
+			return;
+		}
+		if (!tsv_safe(name) || strlen(name) > 255) {
+			reply(c, "ERR args\n");
+			return;
+		}
+		reply(c, set_list_name(&games[idx], name) ? "OK\n" : "ERR persistence\n");
 		notify_all();
 	} else if (!strcmp(line, "COLLECTION_RENAME") && arg && arg2) {
 		struct collection *col = collection_by_id(arg);

@@ -58,6 +58,7 @@ pub const KEYBOARD_SS_NAME: i32 = 14;
 pub const KEYBOARD_SS_PASSWORD: i32 = 15;
 pub const KEYBOARD_TGDB_KEY: i32 = 26;
 pub const KEYBOARD_SEARCH: i32 = 27;
+pub const KEYBOARD_GAME_NAME: i32 = 33;
 
 /* The Details shell owns Home input. */
 pub static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -75,6 +76,8 @@ struct Details {
     system: String,
     system_name: String,
     title: String,
+    /* The list name the user gave the game (empty: automatic). */
+    list_name: String,
     /* Cover art path (libraryd). */
     cover: String,
     available: bool,
@@ -358,6 +361,7 @@ fn parse_details(reply: &str, d: &mut Details) {
                 }
             }
             "system_name" => d.system_name = value.into(),
+            "list_name" => d.list_name = value.into(),
             "sessions" => d.sessions = value.parse().unwrap_or(0),
             "folder" => d.folder = value == "1",
             "file" => d.file = value.into(),
@@ -565,6 +569,7 @@ fn aspect_label(ui: &HomeWindow, v: &str) -> String {
  * into one choice). */
 fn scaling_label(ui: &HomeWindow, v: &str) -> String {
     match v {
+        "smart" => tr(ui, 1479, "Smart"),
         "integer" => tr(ui, 1477, "Integer"),
         "overscale" => tr(ui, 1478, "Integer (Overscale)"),
         "off" => tr(ui, 54, "Off"),
@@ -577,6 +582,7 @@ fn filter_label(ui: &HomeWindow, v: &str) -> String {
         "sharp" => tr(ui, 532, "Sharp"),
         "smooth" => tr(ui, 533, "Smooth"),
         "pixel" => tr(ui, 534, "Pixel Perfect"),
+        "grid" => tr(ui, 1531, "LCD Grid"),
         "crt" => tr(ui, 777, "CRT Effect"),
         /* A RetroArch shader preset the user saved (emud filter_default). */
         "custom" => tr(ui, 1515, "Custom"),
@@ -671,7 +677,7 @@ fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &
         else { inherited_label(ui, &d.system_aspect, aspect_label(ui, &d.system_aspect), tr(ui, 529, "As the game")) };
     rows.push(("aspect".into(), nav(tr(ui, 526, "Aspect Ratio"), aspect), true));
     let scaling = if !d.scaling.is_empty() { scaling_label(ui, &d.scaling) }
-        else { inherited_label(ui, &d.system_scaling, scaling_label(ui, &d.system_scaling), tr(ui, 1479, "Smart")) };
+        else { inherited_label(ui, &d.system_scaling, scaling_label(ui, &d.system_scaling), tr(ui, 54, "Off")) };
     rows.push(("scaling".into(), nav(tr(ui, 531, "Scaling"), scaling), true));
     let filter = if !d.filter.is_empty() { filter_label(ui, &d.filter) }
         else { inherited_label(ui, &d.system_filter, filter_label(ui, &d.system_filter), filter_label(ui, &d.filter_default)) };
@@ -1021,6 +1027,12 @@ fn details_actions(ui: &HomeWindow, st: &State) -> Vec<(String, DetailAction, St
     let mut out = Vec::new();
     if d.available {
         out.push(("play".into(), detail_action(0, tr(ui, 413, "Play"), true), String::new()));
+        /* Games with save states (not ports): a fresh start and the Start
+         * Game page with every save (user decision 2026-12-17). */
+        if !d.cores.is_empty() {
+            out.push(("fresh".into(), detail_action(37, tr(ui, 764, "Start from the Beginning"), false), tr(ui, 764, "Start from the Beginning")));
+            out.push(("saves".into(), detail_action(38, tr(ui, 674, "Save States"), false), tr(ui, 674, "Save States")));
+        }
     }
     if !d.cores.is_empty() {
         let core = if d.core.is_empty() { String::new() } else { format!("{}: {}", tr(ui, 525, "Emulator"), d.core) };
@@ -1073,6 +1085,9 @@ fn details_actions(ui: &HomeWindow, st: &State) -> Vec<(String, DetailAction, St
         let searched = if d.meta("search").is_empty() { d.title.clone() } else { d.meta("search").to_owned() };
         out.push(("search".into(), search, tr_arg(ui, 801, "Searched as \"{0}\". Change it if the game is not found or the match is wrong.", &searched)));
     }
+    /* The name in the game lists, the user's own (Discord TraceFractal
+     * 2026-12-10); cleared, the file name or scraped title comes back. */
+    out.push(("rename".into(), detail_action(21, tr(ui, 617, "Rename"), false), d.title.clone()));
     if d.available && d.bios_missing {
         out.push(("bios".into(), detail_action(8, tr(ui, 576, "BIOS Files"), false),
             tr(ui, 583, "BIOS missing for this system")));
@@ -1141,10 +1156,38 @@ fn details_meta(d: &Details) -> String {
     parts.join("  •  ")
 }
 
+/* Actions that go into Options (user 2026-12-17: the action bar had up
+ * to eleven buttons, the last ones cut on the CubeXX already). */
+const DETAILS_MORE: [&str; 6] = ["metadata", "search", "rename", "bios", "stats", "delete"];
+
+/* The action bar: everything but DETAILS_MORE, which Options lists. */
+fn details_bar(ui: &HomeWindow, st: &State) -> Vec<(String, DetailAction, String)> {
+    let all = details_actions(ui, st);
+    let more: Vec<String> = all.iter().filter(|a| DETAILS_MORE.contains(&a.0.as_str())).map(|a| a.1.label.to_string()).collect();
+    let mut bar: Vec<_> = all.into_iter().filter(|a| !DETAILS_MORE.contains(&a.0.as_str())).collect();
+    if !more.is_empty() {
+        bar.push(("more".into(), detail_action(39, tr(ui, 1131, "Options"), false), more.join(", ")));
+    }
+    bar
+}
+
+/* Options: the actions of DETAILS_MORE that can run now. */
+fn open_details_more(ui: &HomeWindow) {
+    let options: Vec<(String, String)> = STATE.with(|st| {
+        let st = st.borrow();
+        details_actions(ui, &st)
+            .into_iter()
+            .filter(|a| DETAILS_MORE.contains(&a.0.as_str()) && a.1.enabled)
+            .map(|a| (a.0, a.1.label.to_string()))
+            .collect()
+    });
+    open_settings_choice(ui, "game-more", &tr(ui, 1131, "Options"), options, "");
+}
+
 fn render_details(ui: &HomeWindow) {
     let (items, chips, meta, path) = STATE.with(|st| {
         let st = st.borrow();
-        (details_actions(ui, &st), details_chips(ui, &st.details), details_meta(&st.details), st.details.path.clone())
+        (details_bar(ui, &st), details_chips(ui, &st.details), details_meta(&st.details), st.details.path.clone())
     });
     let count = items.len() as i32;
     let index = ui.get_gen_index().clamp(0, (count - 1).max(0));
@@ -1452,6 +1495,10 @@ fn load_details_then(ui: &HomeWindow, id: String, open: bool) {
                 if ui.get_settings_open() || crate::library::GAME_RUNNING.load(Ordering::SeqCst) {
                     return;
                 }
+                /* Back from the Start Game page: only if still on it. */
+                if ui.get_start_sheet_open() && START.with(|s| s.borrow().0.id != d.id) {
+                    return;
+                }
                 ACTIVE.store(true, Ordering::SeqCst);
                 ui.set_details_active(true);
                 ui.set_details_meta("".into());
@@ -1469,6 +1516,9 @@ fn load_details_then(ui: &HomeWindow, id: String, open: bool) {
             ui.set_details_backdrop(backdrop.map(Image::from_rgba8_premultiplied).unwrap_or_default());
             STATE.with(|st| st.borrow_mut().details = d);
             if open {
+                if ui.get_start_sheet_open() {
+                    close_start_sheet(&ui);
+                }
                 show(&ui, 50);
                 ui.set_settings_open(true);
                 write_ui_context("settings");
@@ -1515,99 +1565,243 @@ pub fn open_details(ui: &HomeWindow, id: &str, title: &str, cover: Option<Image>
 /* Start Game sheet (Confirm held on a game card)                   */
 /* ---------------------------------------------------------------- */
 
-thread_local! {
-    /* The game and its save states, newest first: (slot, mtime);
-     * slot -1 = the automatic state. */
-    static START: RefCell<(String, Vec<(i32, i64)>)> = RefCell::new((String::new(), Vec::new()));
-    /* The held card while emud lists its states (images stay on this thread). */
-    static START_CARD: RefCell<Option<crate::HomeCard>> = RefCell::new(None);
+/* A save state as emud lists it: slot (-1 = automatic), mtime, local
+ * HH:MM, RetroArch's picture (empty path = none). */
+#[derive(Clone)]
+struct SaveState {
+    slot: i32,
+    mtime: i64,
+    hhmm: String,
+    thumb: String,
 }
 
-/* Opens once emud has listed the states, so the sheet rises complete. */
-pub fn open_start_sheet(ui: &HomeWindow, card: &crate::HomeCard) {
-    let weak = ui.as_weak();
-    let id = card.key.to_string();
-    START_CARD.with(|c| *c.borrow_mut() = Some(card.clone()));
-    thread::spawn(move || {
-        let reply = emulation(&format!("STATES\t{id}"), true);
-        let hardcore = reply.lines().any(|l| l == "hardcore=1");
-        let mut states: Vec<(i32, i64, String)> = reply
-            .lines()
-            .filter_map(|l| l.strip_prefix("state="))
-            .filter_map(|v| {
-                let f: Vec<&str> = v.split('\t').collect();
-                Some((f.first()?.parse().ok()?, f.get(1)?.parse().ok()?, f.get(2).unwrap_or(&"").to_string()))
+/* The game whose Start Game page is open. */
+#[derive(Clone, Default)]
+struct StartGame {
+    id: String,
+    title: String,
+    system: String,
+    /* Opened from Game Details: Back goes there again. */
+    from_details: bool,
+}
+
+thread_local! {
+    /* The game and its save states, newest first. */
+    static START: RefCell<(StartGame, Vec<SaveState>)> = RefCell::new((StartGame::default(), Vec::new()));
+    /* Their pictures, decoded once per listing (index as START's). */
+    static START_THUMBS: RefCell<Vec<Option<Image>>> = RefCell::new(Vec::new());
+    /* The game while emud lists its states (images stay on this thread). */
+    static START_PENDING: RefCell<Option<(StartGame, Option<Image>)>> = RefCell::new(None);
+    /* The save North armed for deleting: a second North deletes it, any
+     * other key disarms it. -1 = none. */
+    static START_ARMED: std::cell::Cell<i32> = const { std::cell::Cell::new(-1) };
+}
+
+/* emud's STATES reply: hardcore, and the states newest first. */
+fn parse_states(reply: &str) -> (bool, Vec<SaveState>) {
+    let hardcore = reply.lines().any(|l| l == "hardcore=1");
+    let mut states: Vec<SaveState> = reply
+        .lines()
+        .filter_map(|l| l.strip_prefix("state="))
+        .filter_map(|v| {
+            let f: Vec<&str> = v.split('\t').collect();
+            Some(SaveState {
+                slot: f.first()?.parse().ok()?,
+                mtime: f.get(1)?.parse().ok()?,
+                hhmm: f.get(2).unwrap_or(&"").to_string(),
+                thumb: f.get(3).unwrap_or(&"").to_string(),
             })
-            .collect();
-        states.sort_by(|a, b| b.1.cmp(&a.1));
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let Some(card) = START_CARD.with(|c| c.borrow_mut().take()).filter(|c| c.key.as_str() == id) else { return };
-            if ui.get_settings_open() || crate::library::GAME_RUNNING.load(Ordering::SeqCst) {
-                return;
-            }
-            let items: Vec<crate::StartSheetItem> = states
+        })
+        .collect();
+    states.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    (hardcore, states)
+}
+
+fn set_start_states(states: Vec<SaveState>) {
+    let thumbs = states
+        .iter()
+        .map(|st| (!st.thumb.is_empty()).then(|| Image::load_from_path(std::path::Path::new(&st.thumb)).ok()).flatten())
+        .collect();
+    START_THUMBS.with(|t| *t.borrow_mut() = thumbs);
+    START.with(|s| s.borrow_mut().1 = states);
+}
+
+fn show_start_sheet_items(ui: &HomeWindow) {
+    let armed = START_ARMED.with(|a| a.get());
+    let items: Vec<crate::StartSheetItem> = START.with(|s| {
+        START_THUMBS.with(|t| {
+            let t = t.borrow();
+            s.borrow()
+                .1
                 .iter()
                 .enumerate()
-                .map(|(i, (slot, mtime, hhmm))| crate::StartSheetItem {
-                    label: if *slot < 0 { tr(&ui, 765, "Automatic Save") } else { tr_arg(&ui, 423, "Slot {0}", &slot.to_string()) }.into(),
-                    detail: tr_arg(&ui, 766, "Saved {0}", &saved_when(&ui, *mtime, hhmm)).into(),
-                    tile: if *slot < 0 { String::new() } else { slot.to_string() }.into(),
-                    latest: i == 0,
+                .map(|(i, st)| {
+                    let thumb = t.get(i).cloned().flatten();
+                    crate::StartSheetItem {
+                        label: if st.slot < 0 { tr(ui, 765, "Automatic Save") } else { tr_arg(ui, 423, "Slot {0}", &st.slot.to_string()) }.into(),
+                        detail: if armed == i as i32 {
+                            tr(ui, 290, "Press again to delete")
+                        } else {
+                            tr_arg(ui, 766, "Saved {0}", &saved_when(ui, st.mtime, &st.hhmm))
+                        }
+                        .into(),
+                        tile: if st.slot < 0 { String::new() } else { st.slot.to_string() }.into(),
+                        short: if armed == i as i32 { tr(ui, 290, "Press again to delete") } else { saved_when(ui, st.mtime, &st.hhmm) }.into(),
+                        latest: i == 0,
+                        deleting: armed == i as i32,
+                        has_thumb: thumb.is_some(),
+                        thumb: thumb.unwrap_or_default(),
+                    }
                 })
-                .collect();
-            START.with(|s| *s.borrow_mut() = (id, states.iter().map(|s| (s.0, s.1)).collect()));
-            ui.set_start_sheet_title(card.title.clone());
-            ui.set_start_sheet_system(card.system_name.clone());
-            ui.set_start_sheet_has_cover(card.has_cover);
-            ui.set_start_sheet_cover(if card.has_cover { card.cover.clone() } else { Image::default() });
-            ui.set_start_sheet_items(ModelRc::from(Rc::new(VecModel::from(items))));
+                .collect()
+        })
+    });
+    ui.set_start_sheet_items(ModelRc::from(Rc::new(VecModel::from(items))));
+}
+
+/* Opens once emud has listed the states, so the page comes up complete. */
+pub fn open_start_sheet(ui: &HomeWindow, card: &crate::HomeCard) {
+    let game = StartGame { id: card.key.to_string(), title: card.title.to_string(), system: card.system_name.to_string(), from_details: false };
+    open_start_page(ui, game, card.has_cover.then(|| card.cover.clone()));
+}
+
+fn open_start_page(ui: &HomeWindow, game: StartGame, cover: Option<Image>) {
+    let weak = ui.as_weak();
+    let id = game.id.clone();
+    START_PENDING.with(|c| *c.borrow_mut() = Some((game, cover)));
+    thread::spawn(move || {
+        let (hardcore, states) = parse_states(&emulation(&format!("STATES\t{id}"), true));
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some((game, cover)) = START_PENDING.with(|c| c.borrow_mut().take()).filter(|c| c.0.id == id) else { return };
+            if crate::library::GAME_RUNNING.load(Ordering::SeqCst) {
+                return;
+            }
+            /* From Game Details: it closes in the same frame the page opens
+             * (no Home in between); from Home, Settings opened meanwhile wins. */
+            if game.from_details {
+                if !ACTIVE.load(Ordering::SeqCst) {
+                    return;
+                }
+                leave_details(&ui);
+            } else if ui.get_settings_open() {
+                return;
+            }
+            START_ARMED.with(|a| a.set(-1));
+            ui.set_start_sheet_title(game.title.clone().into());
+            ui.set_start_sheet_system(game.system.clone().into());
+            START.with(|s| s.borrow_mut().0 = game);
+            set_start_states(states);
+            ui.set_start_sheet_has_cover(cover.is_some());
+            ui.set_start_sheet_cover(cover.unwrap_or_default());
+            show_start_sheet_items(&ui);
             ui.set_start_sheet_hardcore(hardcore);
+            /* The latest save first (or Start from the Beginning alone). */
             ui.set_start_sheet_index(0);
             ui.set_start_sheet_scroll(0);
             ui.set_start_sheet_open(true);
+            write_ui_context("start-game");
         });
     });
 }
 
+/* The page fades out with its content: the next opening replaces it. */
 pub fn close_start_sheet(ui: &HomeWindow) {
+    START_ARMED.with(|a| a.set(-1));
     ui.set_start_sheet_open(false);
-    ui.set_start_sheet_items(ModelRc::default());
-    ui.set_start_sheet_cover(Image::default());
+    write_ui_context("home");
 }
 
-/* Home input while the sheet is open: row 0 starts from the beginning,
- * row n the n-th newest state. */
+/* Keeps the selected card in view. */
+fn start_sheet_select(ui: &HomeWindow, next: i32) {
+    ui.set_start_sheet_index(next);
+    let visible = ui.get_start_sheet_visible_rows().max(1);
+    let count = START.with(|s| s.borrow().1.len()) as i32 + 1;
+    let scroll = ui.get_start_sheet_scroll().min((count - visible).max(0));
+    ui.set_start_sheet_scroll(if next < scroll { next } else if next >= scroll + visible { next - visible + 1 } else { scroll });
+}
+
+/* North on a save: the first press arms it, the second deletes it
+ * (DELETE_STATE, Discord 2026-12-14), then the list is read again. */
+fn start_sheet_delete(ui: &HomeWindow) {
+    let index = ui.get_start_sheet_index();
+    let (id, slot) = START.with(|s| {
+        let s = s.borrow();
+        (s.0.id.clone(), s.1.get(index.max(0) as usize).map(|st| st.slot))
+    });
+    let Some(slot) = slot else { return };
+    play_ui_sound("menu_confirm");
+    if START_ARMED.with(|a| a.get()) != index {
+        START_ARMED.with(|a| a.set(index));
+        show_start_sheet_items(ui);
+        return;
+    }
+    START_ARMED.with(|a| a.set(-1));
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let reply = emulation(&format!("DELETE_STATE\t{slot}\t{id}"), false);
+        if !reply.starts_with("OK") {
+            eprintln!("home: delete state {slot} of {id} failed={}", reply.trim());
+        }
+        let (_, states) = parse_states(&emulation(&format!("STATES\t{id}"), true));
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if !ui.get_start_sheet_open() || START.with(|s| s.borrow().0.id != id) {
+                return;
+            }
+            let count = states.len() as i32;
+            set_start_states(states);
+            show_start_sheet_items(&ui);
+            /* The next card moves into its place (the last save: the one
+             * before it; none left: Start from the Beginning). */
+            start_sheet_select(&ui, if index < count { index } else { (count - 1).max(0).min(count) });
+        });
+    });
+}
+
+/* Home input while the page is open: Left/Right (Up/Down too) move along
+ * the cards, Confirm starts, North deletes a save, Back closes. */
 pub fn start_sheet_action(ui: &HomeWindow, action: &str) {
     let count = START.with(|s| s.borrow().1.len()) as i32 + 1;
+    if action != "face_north" && START_ARMED.with(|a| a.replace(-1)) >= 0 {
+        show_start_sheet_items(ui);
+    }
     match action {
-        "menu_up" | "menu_down" => {
-            play_ui_sound(action);
-            let next = (ui.get_start_sheet_index() + if action == "menu_up" { -1 } else { 1 }).rem_euclid(count);
-            ui.set_start_sheet_index(next);
-            /* Saves scroll under the fixed first row. */
-            let visible = ui.get_start_sheet_visible_rows().max(1);
-            let save = (next - 1).max(0);
-            let scroll = ui.get_start_sheet_scroll();
-            ui.set_start_sheet_scroll(if save < scroll { save } else if save >= scroll + visible { save - visible + 1 } else { scroll });
+        "menu_left" | "menu_right" | "menu_up" | "menu_down" | "page_prev" | "page_next" => {
+            let back = matches!(action, "menu_left" | "menu_up" | "page_prev");
+            let next = (ui.get_start_sheet_index() + if back { -1 } else { 1 }).clamp(0, count - 1);
+            if next != ui.get_start_sheet_index() {
+                play_ui_sound(if back { "menu_left" } else { "menu_right" });
+                start_sheet_select(ui, next);
+            }
+        }
+        "face_north" => {
+            if !ui.get_start_sheet_hardcore() {
+                start_sheet_delete(ui);
+            }
         }
         "menu_back" => {
             play_ui_sound(action);
-            close_start_sheet(ui);
+            let game = START.with(|s| s.borrow().0.clone());
+            if game.from_details {
+                /* The page stays until Game Details is ready (it closes
+                 * the page in the same frame): no Home in between. */
+                let cover = ui.get_start_sheet_has_cover().then(|| ui.get_start_sheet_cover());
+                open_details(ui, &game.id, &game.title, cover);
+            } else {
+                close_start_sheet(ui);
+            }
         }
         "menu_confirm" => {
             play_ui_sound(action);
             let index = ui.get_start_sheet_index();
-            let (id, states) = START.with(|s| s.borrow().clone());
-            let mode = match index {
-                0 => "new".to_owned(),
-                n => match states.get(n as usize - 1) {
-                    Some((slot, _)) => format!("slot:{slot}"),
-                    None => return,
-                },
+            let (game, states) = START.with(|s| s.borrow().clone());
+            let mode = match states.get(index.max(0) as usize) {
+                Some(st) => format!("slot:{}", st.slot),
+                None => "new".to_owned(),
             };
             close_start_sheet(ui);
-            crate::library::launch_with_mode(ui, &id, true, &mode);
+            crate::library::launch_with_mode(ui, &game.id, true, &mode);
         }
         _ => {}
     }
@@ -1743,8 +1937,8 @@ fn open_aspect_choice(ui: &HomeWindow) {
 fn open_scaling_choice(ui: &HomeWindow) {
     let d = scope_details(ui);
     let mut options = vec![(String::new(),
-        inherited_label(ui, &d.system_scaling, scaling_label(ui, &d.system_scaling), tr(ui, 1479, "Smart")))];
-    for v in ["integer", "overscale", "off"] {
+        inherited_label(ui, &d.system_scaling, scaling_label(ui, &d.system_scaling), tr(ui, 54, "Off")))];
+    for v in ["smart", "integer", "overscale", "off"] {
         options.push((v.to_owned(), scaling_label(ui, v)));
     }
     open_settings_choice(ui, "game-scaling", &tr(ui, 531, "Scaling"), options, &d.scaling);
@@ -1823,7 +2017,7 @@ fn open_filter_choice(ui: &HomeWindow) {
     let d = scope_details(ui);
     let mut options = vec![(String::new(), inherited_label(ui, &d.system_filter,
         filter_label(ui, &d.system_filter), filter_label(ui, &d.filter_default)))];
-    for v in ["sharp", "smooth", "pixel"] {
+    for v in ["sharp", "grid", "smooth", "pixel"] {
         options.push((v.to_owned(), filter_label(ui, v)));
     }
     open_settings_choice(ui, "game-filter", &tr(ui, 527, "Video Filter"), options, &d.filter);
@@ -1994,6 +2188,13 @@ pub fn apply_choice(ui: &HomeWindow, context: &str, value: String) {
         "emu-save-sort" => emu_set(ui, "save_sort", value),
         "emu-state-sort" => emu_set(ui, "state_sort", value),
         "game-fill" => start_bulk(ui, value),
+        "game-view" => {
+            let on = value == "1";
+            crate::library::LIST_VIEW.store(on, std::sync::atomic::Ordering::Relaxed);
+            crate::library::set_list_view(ui, on);
+            render_gaming(ui);
+            thread::spawn(move || { let _ = library(&format!("GAME_VIEW\t{}", if on { 1 } else { 0 }), false); });
+        }
         "update-channel" => {
             STATE.with(|st| st.borrow_mut().update_result.clear());
             tool_then(ui, "/usr/bin/nuubos-updatectl", vec!["channel".into(), value], None, |ui, _| refresh_update(ui));
@@ -2020,6 +2221,25 @@ pub fn apply_choice(ui: &HomeWindow, context: &str, value: String) {
             });
         }
         c if c.starts_with("emu-hotkey:") => emu_set(ui, &format!("hotkey_{}", &c[11..]), value),
+        /* Options: a reset or a delete asks first (Cancel first). */
+        "game-more" if value == "stats" || value == "delete" => {
+            let title = STATE.with(|st| st.borrow().details.title.clone());
+            let (heading, yes) = if value == "stats" {
+                (tr(ui, 549, "Reset Play Statistics"), tr(ui, 549, "Reset Play Statistics"))
+            } else {
+                (tr_arg(ui, 620, "Delete \"{0}\"?", &title), tr(ui, 544, "Delete Game"))
+            };
+            open_settings_choice(ui, &format!("game-more-confirm:{value}"), &heading,
+                vec![("cancel".into(), tr(ui, 619, "Cancel")), (value.clone(), yes)], "cancel");
+        }
+        "game-more" => details_confirm(ui, &value),
+        c if c.starts_with("game-more-confirm:") => {
+            if value != "cancel" {
+                /* Confirmed in the dialog: the action's own second press. */
+                STATE.with(|st| st.borrow_mut().armed = value.clone());
+                details_confirm(ui, &value);
+            }
+        }
         "game-tag" => {
             let (id, on) = STATE.with(|st| {
                 let st = st.borrow();
@@ -2073,8 +2293,20 @@ fn details_confirm(ui: &HomeWindow, key: &str) {
             leave_details(ui);
             crate::library::launch_by_id(ui, &id, d.available);
         }
+        "fresh" => {
+            let id = d.id.clone();
+            leave_details(ui);
+            crate::library::launch_with_mode(ui, &id, d.available, "new");
+        }
+        "saves" => {
+            let cover = ui.get_details_has_cover().then(|| ui.get_details_cover());
+            let game = StartGame { id: d.id.clone(), title: d.title.clone(), system: d.system_name.clone(), from_details: true };
+            open_start_page(ui, game, cover);
+        }
         "collections" => open_collections(ui),
         "tags" => open_tags(ui),
+        "more" => open_details_more(ui),
+        "rename" => open_system_keyboard(ui, &tr(ui, 617, "Rename"), KEYBOARD_GAME_NAME, 50, "text", &d.title),
         "settings" => {
             STATE.with(|st| {
                 let mut st = st.borrow_mut();
@@ -2385,6 +2617,10 @@ fn gaming_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
     rows.push(("wrap-rows".into(), toggle(tr(ui, 1467, "Wrap Around Rows"),
         crate::library::WRAP_ROWS.load(std::sync::atomic::Ordering::Relaxed),
         tr(ui, 1468, "On Home, going past the last item returns to the first")), true));
+    let list = crate::library::LIST_VIEW.load(std::sync::atomic::Ordering::Relaxed);
+    let mut view = nav(tr(ui, 1527, "Game View"), if list { tr(ui, 1529, "List") } else { tr(ui, 1528, "Covers") });
+    view.detail = tr(ui, 1530, "How systems and collections show their games").into();
+    rows.push(("game-view".into(), view, true));
     let mut source = nav(tr(ui, 792, "Metadata Source"), source_name(&st.ss_provider).to_owned());
     source.detail = source_detail(ui, &st.ss_provider).into();
     rows.push(("ss-source".into(), source, true));
@@ -2649,6 +2885,11 @@ pub fn handle_gaming(ui: &HomeWindow, action: &str) {
                     crate::library::SHOW_UNAVAILABLE.store(on, std::sync::atomic::Ordering::Relaxed);
                     render_gaming(ui);
                     thread::spawn(move || { let _ = library(&format!("SHOW_UNAVAILABLE\t{}", if on { 1 } else { 0 }), false); });
+                }
+                "game-view" => {
+                    let list = crate::library::LIST_VIEW.load(std::sync::atomic::Ordering::Relaxed);
+                    let options = vec![("0".to_owned(), tr(ui, 1528, "Covers")), ("1".to_owned(), tr(ui, 1529, "List"))];
+                    open_settings_choice(ui, "game-view", &tr(ui, 1527, "Game View"), options, if list { "1" } else { "0" });
                 }
                 "wrap-rows" => {
                     let on = !crate::library::WRAP_ROWS.load(std::sync::atomic::Ordering::Relaxed);
@@ -3460,6 +3701,19 @@ pub fn keyboard_done(ui: &HomeWindow, purpose: i32, value: String) {
     /* Passwords are taken exactly as typed (spaces included). */
     let value = if matches!(purpose, KEYBOARD_RA_PASSWORD | KEYBOARD_SS_PASSWORD) { value } else { value.trim().to_owned() };
     match purpose {
+        KEYBOARD_GAME_NAME => {
+            navigate_settings_view(ui, 50);
+            render(ui);
+            let (id, title, own) = STATE.with(|st| {
+                let d = &st.borrow().details;
+                (d.id.clone(), d.title.clone(), d.list_name.clone())
+            });
+            /* Unchanged automatic title: nothing to store. Empty: automatic. */
+            if own.is_empty() && value == title {
+                return;
+            }
+            details_command(ui, format!("GAME_NAME\t{id}\t{value}"));
+        }
         KEYBOARD_COLLECTION => {
             navigate_settings_view(ui, 50);
             render(ui);

@@ -1493,7 +1493,7 @@
 1492=Bottom Button
 1493=Right Button
 1494=Open Lid to Wake
-1495=Opening the lid wakes the console. Sleep with the lid closed uses more battery.
+1495=Opening the lid wakes the console. Sleep with the lid closed uses more battery. After 3 hours it switches to HyperSleep.
 1496=Closing the lid uses HyperSleep: only the power button wakes it.
 1497=EXPERIMENTAL
 1498=Fewer Save State Slots?
@@ -1519,3 +1519,14 @@
 1518=Cursor
 1519=Only Important Notifications
 1520=While you play, only warnings such as low battery are shown
+1521=Power HDMI Adapters
+1522=The HDMI port also powers adapters on battery. Uses more battery.
+1523=Adapters powered by the HDMI port work only while charging.
+1524=Text Size
+1525=Large
+1526=Extra Large
+1527=Game View
+1528=Covers
+1529=List
+1530=How systems and collections show their games
+1531=LCD Grid

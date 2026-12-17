@@ -1493,7 +1493,7 @@
 1492=Pulsante in basso
 1493=Pulsante a destra
 1494=Apri per riattivare
-1495=Aprire lo sportello riattiva la console. La sospensione a sportello chiuso consuma più batteria.
+1495=Aprire lo sportello riattiva la console. La sospensione a sportello chiuso consuma più batteria. Dopo 3 ore passa a HyperSleep.
 1496=A sportello chiuso usa HyperSleep: solo il tasto di accensione la riattiva.
 1497=SPERIMENTALI
 1498=Meno slot di salvataggio?
@@ -1519,3 +1519,14 @@
 1518=Cursore
 1519=Solo notifiche importanti
 1520=Mentre giochi vengono mostrati solo gli avvisi, come la batteria scarica
+1521=Alimenta adattatori HDMI
+1522=La porta HDMI alimenta gli adattatori anche a batteria. Consuma più batteria.
+1523=Gli adattatori alimentati dalla porta HDMI funzionano solo in carica.
+1524=Dimensione testo
+1525=Grande
+1526=Molto grande
+1527=Vista giochi
+1528=Copertine
+1529=Lista
+1530=Come sistemi e collezioni mostrano i loro giochi
+1531=Griglia LCD

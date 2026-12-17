@@ -39,6 +39,8 @@ pub static SHOW_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 /* Home's rows go round from the last item to the first (GitHub #28;
  * libraryd device setting, on by default). */
 pub static WRAP_ROWS: AtomicBool = AtomicBool::new(true);
+/* Game View (GitHub #48): system and collection games as a list. */
+pub static LIST_VIEW: AtomicBool = AtomicBool::new(false);
 /* The first library snapshot reached Home (home_covers_settled). */
 static SNAPSHOT_SEEN: AtomicBool = AtomicBool::new(false);
 /* Decoded covers kept in memory (LRU). */
@@ -297,6 +299,7 @@ fn parse_snapshot(reply: &str) -> LibSnapshot {
             "scan_new" => s.scan_new = value.parse().unwrap_or(0),
             "show_unavailable" => SHOW_UNAVAILABLE.store(value == "1", Ordering::Relaxed),
             "wrap_rows" => WRAP_ROWS.store(value == "1", Ordering::Relaxed),
+            "game_view" => LIST_VIEW.store(value == "1", Ordering::Relaxed),
             "recent" => s.recent.extend(parse_game(value)),
             "favorites_pending" => s.favorites_pending = value != "0",
             "collection" => {
@@ -1275,6 +1278,7 @@ fn refresh_grid_window(ui: &HomeWindow) {
 
 fn apply_snapshot(ui: &HomeWindow, snap: LibSnapshot) {
     let scan = (snap.scanning, snap.scan_new);
+    set_list_view(ui, LIST_VIEW.load(Ordering::Relaxed));
     if snap.favorites_pending {
         /* Favorites are gone as a concept (user request 2026-10-09): an
          * older list becomes a collection named in the user's language. */
@@ -1880,6 +1884,18 @@ fn move_column(ui: &HomeWindow, delta: i32) -> bool {
     true
 }
 
+/* Switches the game lists between covers and the list (one column: the
+ * grid's navigation, paging and cover window work unchanged). */
+pub fn set_list_view(ui: &HomeWindow, on: bool) {
+    if ui.get_library_list() == on {
+        return;
+    }
+    ui.set_library_list(on);
+    if ui.get_library_open() {
+        refresh_grid_window(ui);
+    }
+}
+
 fn move_grid(ui: &HomeWindow, delta: i32) -> bool {
     let count = ui.get_library_games().row_count() as i32;
     let next = ui.get_library_index() + delta;
@@ -1963,6 +1979,9 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
     let moved = match action {
         "menu_up" => if grid { move_grid(ui, -cols) } else { move_row(ui, -1) },
         "menu_down" => if grid { move_grid(ui, cols) } else { move_row(ui, 1) },
+        /* The list has one column: left/right page it. */
+        "menu_left" if grid && ui.get_library_list() => page_grid(ui, -1),
+        "menu_right" if grid && ui.get_library_list() => page_grid(ui, 1),
         "menu_left" => if grid { move_grid(ui, -1) } else { move_column(ui, -1) },
         "menu_right" => if grid { move_grid(ui, 1) } else { move_column(ui, 1) },
         "page_prev" | "page_next" if grid => {

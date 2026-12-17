@@ -1493,7 +1493,7 @@
 1492=Alsó gomb
 1493=Jobb gomb
 1494=Ébresztés fedélnyitással
-1495=A fedél kinyitása felébreszti a konzolt. Csukott fedéllel az alvás több akkumulátort használ.
+1495=A fedél kinyitása felébreszti a konzolt. Csukott fedéllel az alvás több akkumulátort használ. 3 óra után HyperSleep módba vált.
 1496=Csukott fedélnél HyperSleep: csak a bekapcsológomb ébreszti.
 1497=KÍSÉRLETI
 1498=Kevesebb mentési hely?
@@ -1519,3 +1519,14 @@
 1518=Kurzor
 1519=Csak fontos értesítések
 1520=Játék közben csak a figyelmeztetések jelennek meg, például az alacsony töltöttség
+1521=HDMI-adapterek tápellátása
+1522=A HDMI-port akkumulátorról is táplálja az adaptereket. Több akkumulátort fogyaszt.
+1523=A HDMI-portról táplált adapterek csak töltés közben működnek.
+1524=Szövegméret
+1525=Nagy
+1526=Extra nagy
+1527=Játéknézet
+1528=Borítók
+1529=Lista
+1530=Hogyan jelenítik meg játékaikat a rendszerek és a gyűjtemények
+1531=LCD-rács

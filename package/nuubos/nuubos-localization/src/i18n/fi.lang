@@ -1493,7 +1493,7 @@
 1492=Alapainike
 1493=Oikea painike
 1494=Herätä kantta avaamalla
-1495=Kannen avaaminen herättää konsolin. Lepotila kansi kiinni kuluttaa enemmän akkua.
+1495=Kannen avaaminen herättää konsolin. Lepotila kansi kiinni kuluttaa enemmän akkua. 3 tunnin jälkeen se siirtyy HyperSleep-tilaan.
 1496=Kansi kiinni käytetään HyperSleepiä: vain virtapainike herättää sen.
 1497=KOKEELLISET
 1498=Vähemmän tallennuspaikkoja?
@@ -1519,3 +1519,14 @@
 1518=Kohdistin
 1519=Vain tärkeät ilmoitukset
 1520=Pelatessa näytetään vain varoitukset, kuten akun vähäinen varaus
+1521=HDMI-sovittimien virta
+1522=HDMI-portti antaa virtaa sovittimille myös akulla. Kuluttaa enemmän akkua.
+1523=HDMI-portista virtansa saavat sovittimet toimivat vain latauksen aikana.
+1524=Tekstin koko
+1525=Suuri
+1526=Erittäin suuri
+1527=Pelinäkymä
+1528=Kannet
+1529=Luettelo
+1530=Miten järjestelmät ja kokoelmat näyttävät pelinsä
+1531=LCD-ruudukko

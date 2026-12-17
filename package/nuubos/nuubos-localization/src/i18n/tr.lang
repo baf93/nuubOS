@@ -1493,7 +1493,7 @@
 1492=Alt düğme
 1493=Sağ düğme
 1494=Kapak açılınca uyandır
-1495=Kapağı açmak konsolu uyandırır. Kapak kapalıyken uyku daha fazla pil kullanır.
+1495=Kapağı açmak konsolu uyandırır. Kapak kapalıyken uyku daha fazla pil kullanır. 3 saat sonra HyperSleep moduna geçer.
 1496=Kapak kapanınca HyperSleep: yalnızca güç düğmesi uyandırır.
 1497=DENEYSEL
 1498=Kayıt Yuvaları Azaltılsın mı?
@@ -1519,3 +1519,14 @@
 1518=İmleç
 1519=Yalnızca önemli bildirimler
 1520=Oynarken yalnızca düşük pil gibi uyarılar gösterilir
+1521=HDMI adaptörlerine güç ver
+1522=HDMI bağlantı noktası pildeyken de adaptörlere güç verir. Daha fazla pil kullanır.
+1523=HDMI bağlantı noktasından beslenen adaptörler yalnızca şarj olurken çalışır.
+1524=Metin Boyutu
+1525=Büyük
+1526=Çok Büyük
+1527=Oyun Görünümü
+1528=Kapaklar
+1529=Liste
+1530=Sistemlerin ve koleksiyonların oyunlarını nasıl gösterdiği
+1531=LCD Izgarası

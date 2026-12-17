@@ -1493,7 +1493,7 @@
 1492=Butonul de jos
 1493=Butonul din dreapta
 1494=Trezire la deschiderea capacului
-1495=Deschiderea capacului trezește consola. Repausul cu capacul închis consumă mai multă baterie.
+1495=Deschiderea capacului trezește consola. Repausul cu capacul închis consumă mai multă baterie. După 3 ore trece în HyperSleep.
 1496=La închiderea capacului HyperSleep: doar butonul de pornire o trezește.
 1497=EXPERIMENTAL
 1498=Mai puține sloturi de salvare?
@@ -1519,3 +1519,14 @@
 1518=Cursor
 1519=Doar notificări importante
 1520=În timpul jocului se afișează doar avertismente, cum ar fi bateria descărcată
+1521=Alimentează adaptoarele HDMI
+1522=Portul HDMI alimentează adaptoarele și pe baterie. Consumă mai multă baterie.
+1523=Adaptoarele alimentate de portul HDMI funcționează doar în timpul încărcării.
+1524=Dimensiunea textului
+1525=Mare
+1526=Foarte mare
+1527=Afișarea jocurilor
+1528=Coperți
+1529=Listă
+1530=Cum își afișează jocurile sistemele și colecțiile
+1531=Grilă LCD

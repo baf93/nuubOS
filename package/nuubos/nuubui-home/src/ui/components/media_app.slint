@@ -103,7 +103,7 @@ component MediaTileView inherits Rectangle {
         width: parent.width - 20px * root.s; height: parent.height * 0.44;
         text: root.tile.title;
         color: #ffffff;
-        font-size: 15px * root.s;
+        font-size: (15px * root.s) * Theme.text-scale;
         font-weight: 600;
         wrap: word-wrap;
         overflow: elide;
@@ -119,7 +119,7 @@ component MediaTileView inherits Rectangle {
             x: 6px * root.s; height: parent.height;
             text: root.tile.badge;
             color: #ffffff;
-            font-size: 11px * root.s;
+            font-size: (11px * root.s) * Theme.text-scale;
             font-weight: 700;
             vertical-alignment: center;
         }
@@ -168,7 +168,7 @@ component MediaShelfView inherits Rectangle {
         x: root.pad; y: 0; height: 24px * root.s;
         text: root.shelf.title;
         color: root.active ? Theme.text : Theme.text-secondary;
-        font-size: 17px * root.s;
+        font-size: (17px * root.s) * Theme.text-scale;
         font-weight: 700;
         vertical-alignment: center;
     }
@@ -220,7 +220,7 @@ component MediaControl inherits Rectangle {
         x: parent.width * 0.62; y: parent.height * 0.56;
         text: root.badge;
         color: Theme.accent-light;
-        font-size: 12px * root.s;
+        font-size: (12px * root.s) * Theme.text-scale;
         font-weight: 800;
     }
     Rectangle {
@@ -249,7 +249,7 @@ component MediaTrackRow inherits Rectangle {
             width: parent.width; height: parent.height;
             text: root.track.number;
             color: Theme.text-dim;
-            font-size: 14px * root.s;
+            font-size: (14px * root.s) * Theme.text-scale;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -267,7 +267,7 @@ component MediaTrackRow inherits Rectangle {
         x: parent.width - self.preferred-width - 10px * root.s; height: parent.height;
         text: root.track.detail;
         color: Theme.text-dim;
-        font-size: 14px * root.s;
+        font-size: (14px * root.s) * Theme.text-scale;
         vertical-alignment: center;
     }
 }
@@ -294,7 +294,7 @@ component MediaPill inherits Rectangle {
         x: 44px * root.s; y: 0; height: parent.height;
         text: root.label;
         color: root.primary && root.focused ? Theme.background : Theme.text;
-        font-size: 16px * root.s;
+        font-size: (16px * root.s) * Theme.text-scale;
         font-weight: 700;
         vertical-alignment: center;
     }
@@ -334,11 +334,11 @@ component MediaProgress inherits Rectangle {
     }
     Text {
         x: 0; y: 20px * root.s; text: root.elapsed;
-        color: Theme.text-secondary; font-size: 14px * root.s;
+        color: Theme.text-secondary; font-size: (14px * root.s) * Theme.text-scale;
     }
     Text {
         x: parent.width - self.preferred-width; y: 20px * root.s; text: root.total;
-        color: Theme.text-secondary; font-size: 14px * root.s;
+        color: Theme.text-secondary; font-size: (14px * root.s) * Theme.text-scale;
     }
 }
 
@@ -354,7 +354,7 @@ component MediaKeycap inherits Rectangle {
         x: 8px * root.s; y: 0; height: parent.height;
         text: root.label;
         color: Theme.text;
-        font-size: 13px * root.s;
+        font-size: (13px * root.s) * Theme.text-scale;
         font-weight: 800;
         vertical-alignment: center;
     }
@@ -380,7 +380,7 @@ component MediaTab inherits Rectangle {
         x: 40px * root.s; y: 0; height: parent.height;
         text: root.label;
         color: root.current ? Theme.text : Theme.text-secondary;
-        font-size: 17px * root.s;
+        font-size: (17px * root.s) * Theme.text-scale;
         font-weight: root.current ? 800 : 600;
         vertical-alignment: center;
     }
@@ -510,7 +510,7 @@ export component MediaApp inherits Rectangle {
             visible: root.section != 2;
             text: root.hero-subtitle;
             color: Theme.text-secondary;
-            font-size: 15px * root.s;
+            font-size: (15px * root.s) * Theme.text-scale;
             overflow: elide;
         }
         Rectangle {
@@ -536,7 +536,7 @@ export component MediaApp inherits Rectangle {
             x: root.pad; y: home.hero-h + 20px * root.s; width: parent.width - 2 * root.pad;
             text: root.empty-text;
             color: Theme.text-secondary;
-            font-size: 15px * root.s;
+            font-size: (15px * root.s) * Theme.text-scale;
             wrap: word-wrap;
         }
     }
@@ -566,7 +566,7 @@ export component MediaApp inherits Rectangle {
             x: root.pad; y: 10px * root.s;
             text: root.grid-title;
             color: Theme.accent-light;
-            font-size: 11px * root.s;
+            font-size: (11px * root.s) * Theme.text-scale;
             font-weight: 800;
             letter-spacing: 1.5px * root.s;
         }
@@ -582,7 +582,7 @@ export component MediaApp inherits Rectangle {
             x: root.pad; y: 58px * root.s; width: parent.width - 2 * root.pad;
             text: root.hero-subtitle;
             color: Theme.text-secondary;
-            font-size: 15px * root.s;
+            font-size: (15px * root.s) * Theme.text-scale;
             overflow: elide;
         }
         Rectangle {
@@ -609,7 +609,7 @@ export component MediaApp inherits Rectangle {
             x: root.pad; y: grid.head-h + 20px * root.s; width: parent.width - 2 * root.pad;
             text: root.empty-text;
             color: Theme.text-secondary;
-            font-size: 15px * root.s;
+            font-size: (15px * root.s) * Theme.text-scale;
             wrap: word-wrap;
         }
     }
@@ -672,7 +672,7 @@ export component MediaApp inherits Rectangle {
             x: album.info-x; y: root.pad + 40px * root.s; width: album.info-w;
             text: root.album-artist;
             color: Theme.accent-light;
-            font-size: 18px * root.s;
+            font-size: (18px * root.s) * Theme.text-scale;
             font-weight: 600;
             overflow: elide;
         }
@@ -680,7 +680,7 @@ export component MediaApp inherits Rectangle {
             x: album.info-x; y: root.pad + 66px * root.s; width: album.info-w;
             text: root.album-meta;
             color: Theme.text-secondary;
-            font-size: 14px * root.s;
+            font-size: (14px * root.s) * Theme.text-scale;
             overflow: elide;
         }
         Rectangle {
@@ -743,7 +743,7 @@ export component MediaApp inherits Rectangle {
             x: np.col-x; y: root.pad;
             text: root.np-kicker;
             color: Theme.accent-light;
-            font-size: 12px * root.s;
+            font-size: (12px * root.s) * Theme.text-scale;
             font-weight: 800;
             letter-spacing: 1.5px * root.s;
         }
@@ -760,7 +760,7 @@ export component MediaApp inherits Rectangle {
             x: np.col-x; y: np.text-y + 42px * root.s; width: np.col-w;
             text: root.np-artist;
             color: Theme.text;
-            font-size: 19px * root.s;
+            font-size: (19px * root.s) * Theme.text-scale;
             font-weight: 600;
             overflow: elide;
             horizontal-alignment: np.stacked ? center : left;
@@ -769,7 +769,7 @@ export component MediaApp inherits Rectangle {
             x: np.col-x; y: np.text-y + 68px * root.s; width: np.col-w;
             text: root.np-album;
             color: Theme.text-secondary;
-            font-size: 15px * root.s;
+            font-size: (15px * root.s) * Theme.text-scale;
             overflow: elide;
             horizontal-alignment: np.stacked ? center : left;
         }
@@ -797,7 +797,7 @@ export component MediaApp inherits Rectangle {
             x: np.col-x; y: np.queue-y; width: np.col-w;
             text: root.np-up-next + "  " + root.np-queue[root.np-queue-index + 1].title;
             color: Theme.text-secondary;
-            font-size: 14px * root.s;
+            font-size: (14px * root.s) * Theme.text-scale;
             overflow: elide;
             horizontal-alignment: center;
         }
@@ -805,7 +805,7 @@ export component MediaApp inherits Rectangle {
             x: np.col-x; y: np.queue-y;
             text: root.np-up-next;
             color: Theme.text-secondary;
-            font-size: 12px * root.s;
+            font-size: (12px * root.s) * Theme.text-scale;
             font-weight: 800;
             letter-spacing: 1.2px * root.s;
         }
@@ -861,7 +861,7 @@ export component MediaApp inherits Rectangle {
             width: parent.width - self.x - 60px * root.s;
             text: root.np-artist;
             color: Theme.text-secondary;
-            font-size: 14px * root.s;
+            font-size: (14px * root.s) * Theme.text-scale;
             overflow: elide;
         }
         MediaGlyph {
@@ -882,7 +882,7 @@ export component MediaApp inherits Rectangle {
             x: 16px * root.s; width: parent.width - 32px * root.s; height: parent.height;
             text: root.notice;
             color: Theme.text;
-            font-size: 13px * root.s;
+            font-size: (13px * root.s) * Theme.text-scale;
             overflow: elide;
             horizontal-alignment: center;
             vertical-alignment: center;

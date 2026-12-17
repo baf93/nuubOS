@@ -184,7 +184,7 @@ component BatteryGlyph inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         color: Theme.text-faint;
-        font-size: root.compact ? 8px : 11px;
+        font-size: (root.compact ? 8px : 11px) * Theme.text-scale;
         font-weight: 700;
         visible: root.percent < 0;
     }
@@ -246,7 +246,7 @@ component ControllerStatus inherits Rectangle {
             vertical-alignment: center;
             text: root.player;
             color: #ffffff;
-            font-size: 11px;
+            font-size: (11px) * Theme.text-scale;
             font-weight: 700;
         }
     }
@@ -324,7 +324,7 @@ component MenuActionHint inherits Rectangle {
         vertical-alignment: center;
         text: "H";
         color: Theme.text;
-        font-size: 16px;
+        font-size: (16px) * Theme.text-scale;
         font-weight: 800;
     }
 }
@@ -378,7 +378,7 @@ component SettingsSectionHeader inherits Rectangle {
         vertical-alignment: center;
         text: root.label;
         color: Theme.primary;
-        font-size: 13px;
+        font-size: (13px) * Theme.text-scale;
         font-weight: 600;
     }
 
@@ -405,7 +405,7 @@ component SettingsSectionHeader inherits Rectangle {
             vertical-alignment: center;
             text: root.scope-label;
             color: Theme.text-secondary;
-            font-size: 10px;
+            font-size: (10px) * Theme.text-scale;
             font-weight: 600;
         }
     }
@@ -564,7 +564,7 @@ component SettingsSelectableRow inherits Rectangle {
         vertical-alignment: center;
         text: "›";
         color: root.selected ? Theme.on-secondary-container : Theme.outline;
-        font-size: 22px;
+        font-size: (22px) * Theme.text-scale;
         font-weight: 700;
         visible: root.navigates && !root.toggle && !root.show-preview && !root.show-swatch && !root.armed;
     }
@@ -769,7 +769,7 @@ component SettingsHint inherits Text {
     horizontal-alignment: center;
     vertical-alignment: center;
     color: Theme.text-faint;
-    font-size: 13px;
+    font-size: (13px) * Theme.text-scale;
     wrap: word-wrap;
 }
 
@@ -789,7 +789,7 @@ component StartActionHint inherits Rectangle {
         vertical-alignment: center;
         text: root.label;
         color: Theme.text;
-        font-size: 11px;
+        font-size: (11px) * Theme.text-scale;
         font-weight: 800;
     }
 }
@@ -811,7 +811,7 @@ component ShoulderHint inherits Rectangle {
         vertical-alignment: center;
         text: root.label;
         color: Theme.text;
-        font-size: 11px * root.s;
+        font-size: (11px * root.s) * Theme.text-scale;
         font-weight: 800;
     }
 }
@@ -831,7 +831,7 @@ component NavigationHint inherits Rectangle {
         vertical-alignment: center;
         text: "↕";
         color: Theme.text;
-        font-size: 18px;
+        font-size: (18px) * Theme.text-scale;
         font-weight: 800;
     }
 }
@@ -888,7 +888,7 @@ component ActionHint inherits HorizontalLayout {
     Text {
         text: root.label;
         color: Theme.text-secondary;
-        font-size: 16px;
+        font-size: (16px) * Theme.text-scale;
         font-weight: 500;
         vertical-alignment: center;
     }
@@ -925,7 +925,7 @@ component TesterShoulder inherits Rectangle {
     Text {
         text: root.label;
         color: root.level >= 50 ? Theme.on-primary : Theme.text;
-        font-size: max(10px, 11 * root.u);
+        font-size: (max(10px, 11 * root.u)) * Theme.text-scale;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -1005,7 +1005,7 @@ component TesterPill inherits Rectangle {
         width: parent.width;
         text: root.label;
         color: root.pressed ? Theme.primary : Theme.text-dim;
-        font-size: max(8px, 8 * root.u);
+        font-size: (max(8px, 8 * root.u)) * Theme.text-scale;
         font-weight: 700;
         horizontal-alignment: center;
     }
@@ -1109,9 +1109,9 @@ component ControllerTesterVisual inherits Rectangle {
     TesterStick { x: root.ox + 188 * root.u; y: root.oy + 116 * root.u; width: 54 * root.u; height: 54 * root.u;
         axis-x: root.right-x; axis-y: root.right-y; pressed: root.r3; }
     Text { x: root.ox + 118 * root.u; y: root.oy + 172 * root.u; width: 54 * root.u; text: "L3";
-        color: root.l3 ? Theme.primary : Theme.text-dim; font-size: max(8px, 8 * root.u); font-weight: 700; horizontal-alignment: center; }
+        color: root.l3 ? Theme.primary : Theme.text-dim; font-size: (max(8px, 8 * root.u)) * Theme.text-scale; font-weight: 700; horizontal-alignment: center; }
     Text { x: root.ox + 188 * root.u; y: root.oy + 172 * root.u; width: 54 * root.u; text: "R3";
-        color: root.r3 ? Theme.primary : Theme.text-dim; font-size: max(8px, 8 * root.u); font-weight: 700; horizontal-alignment: center; }
+        color: root.r3 ? Theme.primary : Theme.text-dim; font-size: (max(8px, 8 * root.u)) * Theme.text-scale; font-weight: 700; horizontal-alignment: center; }
 }
 
 
@@ -1145,7 +1145,14 @@ export struct StartSheetItem {
     label: string,
     detail: string,
     tile: string,
+    /* The card's line: when it was saved (or the delete prompt). */
+    short: string,
     latest: bool,
+    /* North pressed once: the detail asks for a second press. */
+    deleting: bool,
+    /* RetroArch's picture of the moment saved (<state>.png). */
+    thumb: image,
+    has-thumb: bool,
 }
 
 export struct HomeCard {
@@ -1296,7 +1303,7 @@ component HomeTagPill inherits Rectangle {
             measure := Text {
                 visible: false;
                 text: root.text;
-                font-size: root.label-size;
+                font-size: (root.label-size) * Theme.text-scale;
                 font-weight: 600;
             }
             Text {
@@ -1307,7 +1314,7 @@ component HomeTagPill inherits Rectangle {
                 overflow: elide;
                 vertical-alignment: center;
                 color: #e3e6ea;
-                font-size: root.label-size;
+                font-size: (root.label-size) * Theme.text-scale;
                 font-weight: 600;
             }
         }
@@ -1363,7 +1370,7 @@ component HomeCardView inherits Rectangle {
             horizontal-alignment: left;
             vertical-alignment: bottom;
             color: Theme.text;
-            font-size: max(11px, min(parent.width * 0.08, parent.height * 0.07));
+            font-size: (max(11px, min(parent.width * 0.08, parent.height * 0.07))) * Theme.text-scale;
             font-weight: 700;
         }
 
@@ -1395,7 +1402,7 @@ component HomeCardView inherits Rectangle {
             horizontal-alignment: center;
             vertical-alignment: center;
             color: root.ink;
-            font-size: max(13px, parent.height * 0.12);
+            font-size: (max(13px, parent.height * 0.12)) * Theme.text-scale;
             font-weight: 500;
         }
     }
@@ -1434,7 +1441,7 @@ component HomeCardView inherits Rectangle {
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 color: #c9cdd3;
-                font-size: parent.label-size;
+                font-size: (parent.label-size) * Theme.text-scale;
                 font-weight: 600;
             }
         }
@@ -1547,7 +1554,7 @@ component HomeTileView inherits Rectangle {
                 overflow: elide;
                 vertical-alignment: center;
                 color: root.ink;
-                font-size: 18px * root.s;
+                font-size: (18px * root.s) * Theme.text-scale;
                 font-weight: 600;
             }
             if root.card.detail != "": Text {
@@ -1556,7 +1563,7 @@ component HomeTileView inherits Rectangle {
                 overflow: elide;
                 vertical-alignment: center;
                 color: root.focused ? Theme.on-secondary-container.transparentize(0.25) : Theme.text-secondary;
-                font-size: 14px * root.s;
+                font-size: (14px * root.s) * Theme.text-scale;
             }
         }
     }
@@ -1689,14 +1696,14 @@ component HomeShowcaseView inherits Rectangle {
                 color: root.ink;
                 /* Long names get a smaller size so a long word is not
                  * broken ("Entertainme/nt" on 720x720, 2026-10-20). */
-                font-size: (root.card.title.character-count > 22 ? 15px : 18px) * root.s;
+                font-size: ((root.card.title.character-count > 22 ? 15px : 18px) * root.s) * Theme.text-scale;
                 font-weight: 700;
             }
             if root.card.detail != "": Text {
                 text: root.card.detail;
                 overflow: elide;
                 color: root.focused ? Theme.on-secondary-container.transparentize(0.2) : Theme.text-secondary;
-                font-size: 14px * root.s;
+                font-size: (14px * root.s) * Theme.text-scale;
             }
         }
     }
@@ -1726,7 +1733,7 @@ component HomeSectionTitle inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
         color: root.active ? Theme.text : Theme.text-secondary;
-        font-size: root.label-size;
+        font-size: (root.label-size) * Theme.text-scale;
         font-weight: 600;
     }
     if root.status != "": Text {
@@ -1736,7 +1743,7 @@ component HomeSectionTitle inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
         color: root.status-color;
-        font-size: root.label-size * 0.86;
+        font-size: (root.label-size * 0.86) * Theme.text-scale;
     }
 }
 
@@ -1779,7 +1786,7 @@ component HomeInfoChip inherits Rectangle {
     measure := Text {
         visible: false;
         text: root.text;
-        font-size: 14px * root.s;
+        font-size: (14px * root.s) * Theme.text-scale;
         font-weight: 500;
     }
     Text {
@@ -1788,7 +1795,7 @@ component HomeInfoChip inherits Rectangle {
         width: max(0px, parent.width - self.x - 11px * root.s);
         text: root.text;
         color: root.ink;
-        font-size: 14px * root.s;
+        font-size: (14px * root.s) * Theme.text-scale;
         font-weight: 500;
         vertical-alignment: center;
         overflow: elide;
@@ -1940,7 +1947,7 @@ component HomeEmptyCard inherits Rectangle {
             Text {
                 text: root.headline;
                 color: root.ink;
-                font-size: (root.roomy ? 22px : root.compact ? 15px : 18px) * root.s;
+                font-size: ((root.roomy ? 22px : root.compact ? 15px : 18px) * root.s) * Theme.text-scale;
                 font-weight: 600;
                 wrap: root.compact ? no-wrap : word-wrap;
                 overflow: elide;
@@ -1948,7 +1955,7 @@ component HomeEmptyCard inherits Rectangle {
             Text {
                 text: root.body;
                 color: root.dimmed ? #6f757e : Theme.text-secondary;
-                font-size: (root.roomy ? 15px : root.compact ? 12px : 13px) * root.s;
+                font-size: ((root.roomy ? 15px : root.compact ? 12px : 13px) * root.s) * Theme.text-scale;
                 wrap: root.compact ? no-wrap : word-wrap;
                 overflow: elide;
                 max-height: (root.roomy ? 3 : 2) * 20px * root.s;
@@ -2145,6 +2152,9 @@ component DetailIcon inherits Image {
         : root.icon == 1 ? @image-url("assets/icons/star.svg")
         : root.icon == 2 ? @image-url("assets/icons/layer-group.svg")
         : root.icon == 3 ? @image-url("assets/icons/sliders.svg")
+        : root.icon == 37 ? @image-url("assets/icons/backward-step.svg")
+        : root.icon == 38 ? @image-url("assets/icons/clock-rotate-left.svg")
+        : root.icon == 39 ? @image-url("assets/icons/ellipsis.svg")
         : root.icon == 4 ? @image-url("assets/icons/cloud-arrow-down.svg")
         : root.icon == 5 ? @image-url("assets/icons/rotate.svg")
         : root.icon == 6 ? @image-url("assets/icons/check.svg")
@@ -2228,7 +2238,7 @@ component DetailActionButton inherits Rectangle {
         y: 0; height: parent.height;
         text: root.action.label;
         color: root.ink;
-        font-size: 15px * root.s;
+        font-size: (15px * root.s) * Theme.text-scale;
         font-weight: 600;
         vertical-alignment: center;
         visible: root.open;
@@ -2256,7 +2266,7 @@ component DetailChipView inherits Rectangle {
         Text {
             text: root.chip.text;
             color: root.chip.warn ? Theme.warning : Theme.text;
-            font-size: 13px * root.s;
+            font-size: (13px * root.s) * Theme.text-scale;
             font-weight: 500;
             vertical-alignment: center;
             overflow: elide;
@@ -2336,6 +2346,260 @@ component ChipFlow inherits Rectangle {
         y: root.r4 * (root.row-h + root.gap);
         width: min(self.preferred-width, root.width);
         visible: root.n > 4;
+    }
+}
+
+/* Start Game page (user decision 2026-12-17, "more nuubOS" than the
+ * bottom sheet): like Game Details, the cover behind; a large preview of
+ * the selected save (its RetroArch picture), then a row of cards, newest
+ * first, Start from the Beginning last. index = items.length is that
+ * card. */
+component SavesPage inherits Rectangle {
+    in property <float> s: 1.0;
+    in property <string> title;
+    in property <string> system-name;
+    in property <image> cover;
+    in property <bool> has-cover: false;
+    in property <[StartSheetItem]> items;
+    in property <int> index: 0;
+    in property <int> scroll: 0;
+    in property <bool> hardcore: false;
+    in property <string> continue-label;
+    in property <string> fresh-label;
+    in property <string> section-label;
+    in property <string> latest-label;
+    in property <string> note;
+    /* Opening: the content fades and rises in (the page itself is opaque). */
+    in property <bool> open: false;
+    out property <int> visible-cards: max(1, floor((root.width - 2 * root.pad + root.gap) / (root.card-w + root.gap)));
+
+    /* Short screens (720x480 at scale 1.125: ~325 px of page): smaller
+     * header and cards, so the preview keeps its room. */
+    property <bool> short: root.height < 360px * root.s;
+    property <length> pad: 22px * root.s;
+    property <length> gap: 10px * root.s;
+    property <length> card-w: (root.short ? 96px : 112px) * root.s;
+    property <length> thumb-h: (root.short ? 56px : 76px) * root.s;
+    property <length> card-h: root.thumb-h + (root.short ? 36px : 40px) * root.s * Theme.text-scale;
+    property <length> head-h: (root.short ? 40px : 52px) * root.s * Theme.text-scale;
+    property <length> row-y: root.height - 12px * root.s - root.card-h;
+    property <length> section-y: root.row-y - 26px * root.s;
+    property <length> preview-y: root.pad * 0.6 + root.head-h;
+    property <length> preview-h: root.section-y - 8px * root.s - root.preview-y;
+    property <bool> fresh: root.index >= root.items.length;
+    property <StartSheetItem> cur: root.fresh ? { label: "", detail: "", tile: "", short: "", latest: false, deleting: false, has-thumb: false }
+        : root.items[root.index];
+
+    clip: true;
+    background: Theme.background;
+
+    /* The cover as the backdrop, then scrims (as Game Details). */
+    if root.has-cover: Image {
+        width: parent.width; height: parent.height;
+        source: root.cover;
+        image-fit: ImageFit.cover;
+        opacity: 0.22;
+    }
+    Rectangle {
+        width: parent.width; height: parent.height;
+        background: @linear-gradient(180deg, Theme.background.transparentize(0.35) 0%,
+            Theme.background.transparentize(0.1) 60%, Theme.background 100%);
+    }
+
+    Rectangle {
+        y: root.open ? 0px : 16px * root.s;
+        width: root.width; height: root.height;
+        opacity: root.open ? 1 : 0;
+        animate opacity { duration: 160ms; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
+        animate y { duration: 240ms; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
+        VerticalLayout {
+            x: root.pad; y: root.pad * 0.6; width: root.width - 2 * root.pad; height: root.head-h;
+            spacing: 2px * root.s;
+            alignment: center;
+            Text {
+                text: root.system-name;
+                color: Theme.primary;
+                font-size: (12px * root.s) * Theme.text-scale; font-weight: 700; letter-spacing: 1.2px;
+                overflow: elide;
+            }
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: ((root.short ? 19px : 22px) * root.s) * Theme.text-scale; font-weight: 700;
+                overflow: elide;
+            }
+        }
+
+        /* The selected save, large. */
+        preview := Rectangle {
+            x: root.pad; y: root.preview-y;
+            width: root.width - 2 * root.pad; height: root.preview-h;
+            border-radius: Shape.large;
+            background: #000000;
+            border-width: root.cur.deleting ? 3px : 0px;
+            border-color: Theme.error;
+            clip: true;
+            drop-shadow-blur: 18px * root.s;
+            drop-shadow-color: #00000090;
+
+            if root.cur.has-thumb: Image {
+                width: parent.width; height: parent.height;
+                source: root.cur.thumb;
+                image-fit: contain;
+            }
+            if !root.cur.has-thumb && root.has-cover: Image {
+                y: parent.height * 0.06; width: parent.width; height: parent.height * 0.62;
+                source: root.cover;
+                image-fit: contain;
+                opacity: root.fresh ? 0.9 : 0.45;
+            }
+            if !root.cur.has-thumb && !root.has-cover: DetailIcon {
+                x: (parent.width - self.width) / 2; y: parent.height * 0.22;
+                width: 40px * root.s; height: 40px * root.s;
+                icon: root.fresh ? 37 : 12; ink: Theme.text-faint;
+            }
+            Rectangle {
+                y: parent.height - self.height; width: parent.width; height: 74px * root.s;
+                background: @linear-gradient(180deg, #00000000 0%, #000000c8 70%, #000000e0 100%);
+            }
+            HorizontalLayout {
+                x: 16px * root.s; y: parent.height - 64px * root.s;
+                width: parent.width - 32px * root.s; height: 52px * root.s;
+                spacing: 12px * root.s;
+                Rectangle {
+                    width: 40px * root.s; height: 40px * root.s;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: self.height / 2;
+                    background: Theme.primary;
+                    DetailIcon {
+                        x: (parent.width - self.width) / 2 + (root.fresh ? 0px : 2px * root.s);
+                        y: (parent.height - self.height) / 2;
+                        width: 18px * root.s; height: 18px * root.s;
+                        icon: root.fresh ? 37 : 0; ink: Theme.on-primary;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px * root.s;
+                    Text {
+                        text: root.fresh ? root.fresh-label : root.index == 0 ? root.continue-label : root.cur.label;
+                        color: #ffffff;
+                        font-size: (20px * root.s) * Theme.text-scale; font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.fresh ? root.note : root.index == 0 ? root.cur.label + "  •  " + root.cur.detail : root.cur.detail;
+                        color: root.cur.deleting ? Theme.error : #d8dbe0;
+                        font-size: (13px * root.s) * Theme.text-scale; font-weight: root.cur.deleting ? 600 : 400;
+                        overflow: elide;
+                    }
+                }
+            }
+            if root.cur.latest && !root.fresh: Rectangle {
+                x: parent.width - self.width - 12px * root.s; y: 12px * root.s;
+                width: latest-text.preferred-width + 18px * root.s; height: 24px * root.s;
+                border-radius: self.height / 2;
+                background: Theme.primary-container;
+                latest-text := Text {
+                    x: 9px * root.s; height: parent.height;
+                    vertical-alignment: center;
+                    text: root.latest-label;
+                    color: Theme.on-primary-container; font-size: (12px * root.s) * Theme.text-scale; font-weight: 600;
+                }
+            }
+        }
+
+        Text {
+            x: root.pad; y: root.section-y; width: root.width - 2 * root.pad; height: 20px * root.s;
+            vertical-alignment: center;
+            text: root.items.length == 0 && root.note != "" ? root.note : root.section-label;
+            color: root.items.length == 0 ? Theme.text-dim : Theme.text-secondary;
+            font-size: (12px * root.s) * Theme.text-scale; font-weight: 700; letter-spacing: root.items.length == 0 ? 0px : 1.2px;
+            overflow: elide;
+        }
+
+        /* The cards: the saves, then Start from the Beginning. */
+        Rectangle {
+            x: 0; y: root.row-y - 4px * root.s; width: root.width; height: root.card-h + 8px * root.s;
+            clip: true;
+            for item[i] in root.items: save-card := Rectangle {
+                property <bool> sel: root.index == i;
+                x: root.pad + (i - root.scroll) * (root.card-w + root.gap); y: 4px * root.s;
+                width: root.card-w; height: root.card-h;
+                visible: i >= root.scroll - 1 && i <= root.scroll + root.visible-cards;
+                border-radius: Shape.medium;
+                background: self.sel ? Theme.secondary-container : Theme.surface-container;
+                border-width: self.sel ? 2px : 0px;
+                border-color: item.deleting ? Theme.error : Theme.primary;
+                clip: true;
+                Rectangle {
+                    x: 0; y: 0; width: parent.width; height: root.thumb-h;
+                    background: #000000;
+                    if item.has-thumb: Image {
+                        width: parent.width; height: parent.height;
+                        source: item.thumb;
+                        image-fit: ImageFit.cover;
+                    }
+                    if !item.has-thumb && item.tile != "": Text {
+                        width: parent.width; height: parent.height;
+                        horizontal-alignment: center; vertical-alignment: center;
+                        text: item.tile;
+                        color: Theme.text-dim; font-size: (26px * root.s) * Theme.text-scale; font-weight: 700;
+                    }
+                    if !item.has-thumb && item.tile == "": DetailIcon {
+                        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                        width: 22px * root.s; height: 22px * root.s;
+                        icon: 12; ink: Theme.text-dim;
+                    }
+                }
+                VerticalLayout {
+                    x: 8px * root.s; y: root.thumb-h + 3px * root.s;
+                    width: parent.width - 16px * root.s; height: root.card-h - root.thumb-h - 6px * root.s;
+                    alignment: center;
+                    Text {
+                        text: item.label;
+                        color: save-card.sel ? Theme.on-secondary-container : Theme.text;
+                        font-size: (13px * root.s) * Theme.text-scale; font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: item.short;
+                        color: item.deleting ? Theme.error : Theme.text-dim;
+                        font-size: (11px * root.s) * Theme.text-scale;
+                        overflow: elide;
+                    }
+                }
+            }
+            fresh-card := Rectangle {
+                property <bool> sel: root.fresh;
+                x: root.pad + (root.items.length - root.scroll) * (root.card-w + root.gap); y: 4px * root.s;
+                width: root.card-w; height: root.card-h;
+                border-radius: Shape.medium;
+                background: self.sel ? Theme.secondary-container : Theme.surface-container;
+                border-width: self.sel ? 2px : 0px;
+                border-color: Theme.primary;
+                /* The icon in the upper part, the label (up to three lines:
+                 * narrow cards, larger Text Size) below it. */
+                Rectangle {
+                    x: 0; y: 0; width: parent.width; height: root.thumb-h * 0.6;
+                    DetailIcon {
+                        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2 + 4px * root.s;
+                        width: 26px * root.s; height: 26px * root.s;
+                        icon: 37; ink: fresh-card.sel ? Theme.primary : Theme.text-secondary;
+                    }
+                }
+                Text {
+                    x: 8px * root.s; y: root.thumb-h * 0.6; width: parent.width - 16px * root.s; height: root.card-h - root.thumb-h * 0.6;
+                    vertical-alignment: center; horizontal-alignment: center;
+                    text: root.fresh-label;
+                    wrap: word-wrap;
+                    color: fresh-card.sel ? Theme.on-secondary-container : Theme.text;
+                    /* Two lines in the card at any Text Size. */
+                    font-size: (12px * root.s) * min(Theme.text-scale, 1.12); font-weight: 600;
+                    overflow: elide;
+                }
+            }
+        }
     }
 }
 
@@ -2433,7 +2697,7 @@ component GameDetailsPage inherits Rectangle {
                 width: parent.width - 24px * root.s; height: parent.height * 0.34;
                 text: root.system-name;
                 color: Theme.text-dim;
-                font-size: 13px * root.s;
+                font-size: (13px * root.s) * Theme.text-scale;
                 font-weight: 600;
                 wrap: word-wrap;
                 horizontal-alignment: center;
@@ -2448,7 +2712,7 @@ component GameDetailsPage inherits Rectangle {
             Text {
                 text: root.system-name;
                 color: Theme.primary;
-                font-size: 12px * root.s;
+                font-size: (12px * root.s) * Theme.text-scale;
                 font-weight: 700;
                 letter-spacing: 1.2px;
                 overflow: elide;
@@ -2457,7 +2721,7 @@ component GameDetailsPage inherits Rectangle {
             Text {
                 text: root.title;
                 color: Theme.text;
-                font-size: 26px * root.s;
+                font-size: (26px * root.s) * Theme.text-scale;
                 font-weight: 700;
                 wrap: word-wrap;
                 overflow: elide;
@@ -2467,7 +2731,7 @@ component GameDetailsPage inherits Rectangle {
             if root.meta != "": Text {
                 text: root.meta;
                 color: Theme.text-secondary;
-                font-size: 14px * root.s;
+                font-size: (14px * root.s) * Theme.text-scale;
                 overflow: elide;
                 vertical-stretch: 0;
             }
@@ -2496,7 +2760,7 @@ component GameDetailsPage inherits Rectangle {
             height: self.preferred-height;
             text: root.description;
             color: Theme.text-secondary;
-            font-size: root.desc-size;
+            font-size: (root.desc-size) * Theme.text-scale;
             wrap: word-wrap;
             animate y { duration: 160ms; easing: ease-out; }
         }
@@ -2605,7 +2869,7 @@ component AppEntryRow inherits Rectangle {
             height: 18px * root.s;
             text: root.entry.detail;
             color: root.focused ? Theme.on-secondary-container.transparentize(0.25) : Theme.text-secondary;
-            font-size: 13px * root.s;
+            font-size: (13px * root.s) * Theme.text-scale;
             overflow: elide;
             vertical-alignment: center;
         }
@@ -2620,7 +2884,7 @@ component AppEntryRow inherits Rectangle {
             x: 9px * root.s; height: parent.height;
             text: root.entry.value;
             color: root.entry.good ? Theme.primary : Theme.text-secondary;
-            font-size: 13px * root.s;
+            font-size: (13px * root.s) * Theme.text-scale;
             font-weight: 600;
             vertical-alignment: center;
         }
@@ -2708,7 +2972,7 @@ component AppPage inherits Rectangle {
         Text {
             text: root.kicker;
             color: Theme.primary;
-            font-size: 12px * root.s;
+            font-size: (12px * root.s) * Theme.text-scale;
             font-weight: 700;
             letter-spacing: 1.2px;
             overflow: elide;
@@ -2724,7 +2988,7 @@ component AppPage inherits Rectangle {
         if root.meta != "": Text {
             text: root.meta;
             color: Theme.text-secondary;
-            font-size: 14px * root.s;
+            font-size: (14px * root.s) * Theme.text-scale;
             overflow: elide;
         }
         if root.chips.length > 0: Rectangle {
@@ -2765,7 +3029,7 @@ component AppPage inherits Rectangle {
             x: 20px * root.s; width: parent.width * 0.5; height: parent.height;
             text: root.pin-label;
             color: Theme.on-primary-container;
-            font-size: 15px * root.s;
+            font-size: (15px * root.s) * Theme.text-scale;
             font-weight: 500;
             wrap: word-wrap;
             vertical-alignment: center;
@@ -2774,7 +3038,7 @@ component AppPage inherits Rectangle {
             x: parent.width * 0.5; width: parent.width * 0.5 - 20px * root.s; height: parent.height;
             text: root.pin;
             color: Theme.on-primary-container;
-            font-size: 44px * root.s;
+            font-size: (44px * root.s) * Theme.text-scale;
             font-weight: 700;
             letter-spacing: 8px * root.s;
             horizontal-alignment: right;
@@ -2801,13 +3065,13 @@ component AppPage inherits Rectangle {
         if root.progress >= 0 && root.progress-label != "": Text {
             text: root.progress-label;
             color: Theme.text;
-            font-size: 15px * root.s;
+            font-size: (15px * root.s) * Theme.text-scale;
             font-weight: 600;
         }
         if root.description != "": Text {
             text: root.description;
             color: Theme.text-secondary;
-            font-size: 15px * root.s;
+            font-size: (15px * root.s) * Theme.text-scale;
             wrap: word-wrap;
         }
     }
@@ -2870,7 +3134,7 @@ export component HomeWindow inherits Window {
     changed height => { if (root.lifecycle-on) { root.splash-size-changed(); } }
     /* The Settings dialog belongs to the page that opened it. */
     changed settings-open => { if (!root.settings-open) { root.settings-dialog-open = false; } }
-    in-out property <[string]> i18n-strings: ["Recently Played", "Systems & Collections", "Copy your games to the roms folder on the SD card, one folder per system.", "Settings", "General", "Connectivity", "Controllers & Input", "Display & Audio", "System", "Connect to Wi-Fi", "Saved Networks", "Connect New Device", "My Devices", "Player Assignment", "Controllers", "Input Tester", "Controller Mapping", "Internal Rumble", "RGB Lighting", "Storage", "System Information", "Restore Defaults", "Profiles, language and time", "Scanning nearby networks…", "Refreshing nearby networks…", "Choose a network or add a hidden network", "Saved device-global Wi-Fi networks", "Password is hidden while typing", "Controller or physical keyboard", "Scanning nearby Bluetooth devices…", "Choose a nearby Bluetooth device", "Paired and connected Bluetooth devices", "Preferred slots are compacted when a controller is unavailable", "Available built-in, USB and Bluetooth controllers", "All buttons and axes • Hotkey + Start to exit", "Press the new button now…", "Select an action to remap", "User preference for the internal console rumble", "Screen Reactive • follows compositor color feed", "User RGB baseline and system effects", "Device-global user storage", "Live read-only device information", "Reset System settings without deleting user content", "Sections", "User & Profile", "Language & Region", "Date & Time", "Rumble & RGB", "Updates & Recovery", "SYSTEM", "Performance Profile", "Battery Saver", "Auto", "Automatic Battery Saver", "Off", "Screensaver After", "Sleep After", "After screensaver", "Power Off", "After Sleep • RTC wake unavailable", "After Sleep", "After Screensaver", "Active Storage", "User Data", "SD2", "Not inserted", "Ready", "Available", "Not yet managed by nuubOS", "Automatic Backup", "Daily", "Weekly", "Monthly", "Backup completed", "Backup due", "Clock unavailable", "Clock check needed", "Move User Data to SD1", "Use SD2 for User Data", "Move User Data to SD2", "Working…", "Insert SD2", "Confirm", "Erase & migrate", "Sync & switch", "Activate", "Press again • SD2 will be erased", "Press again • sync & switch to SD1", "Back Up Now", "Requires active SD2", "Storage Job", "Running", "Completed", "Failed", "Idle", "Move to SD2", "Move to SD1", "Back Up to SD1", "Device", "Kernel", "Battery", "CPU", "GPU", "Network", "RAM", "Uptime", "Restores power, display, audio, backup and controller mapping settings to their defaults.", "Games, BIOS, saves, users and network settings are kept.", "Press again to reset system settings", "Reset System Settings", "CONTROLLERS & INPUT", "P1–P8", "Enabled", "Disabled", "Solid", "Breathing", "Orbit", "Aurora", "Spectrum", "Battery Level", "Console Colors", "Speed", "Automatic", "Left Stick Deadzone", "Right Stick Deadzone", "Test Rumble", "Effect", "Brightness", "Color", "SYSTEM SIGNALS", "LIGHTING", "DISPLAY & AUDIO", "Internal display inactive", "Audio Output", "Volume", "Applications", "System Sounds", "Navigation Sounds", "Power Sounds", "Home Music", "Test Sound", "Stop", "Play", "Color Temperature", "Slow", "Normal", "Fast", "Startup & Sleep", "Connections", "Games", "Tasks", "Welcome, sleep, wake and power off", "Low battery, charging and full charge", "Controllers, headphones, Wi-Fi and USB drives", "Save states, screenshots and errors", "Downloads, backups and failures", "WI-FI", "Wi-Fi", "Connect", "Not connected", "BLUETOOTH", "Bluetooth", "Add Hidden Network", "Scanning…", "Searching for nearby networks…", "No saved Wi-Fi networks", "No new Bluetooth devices found", "No paired Bluetooth devices", "Pair & Connect", "Disconnect", "Forget Device", "Pair with PIN", "Password", "None", "Change", "IPv4", "Manual", "Address", "Subnet Mask", "Gateway", "DNS", "Apply Changes", "Forget Network", "Small System. Big Adventures.", "Navigate", "Select", "Back", "Menu", "POWER MENU", "Sleep", "Restart", "Press again to confirm", "Profile", "Language", "Mood", "Default mood", "Current user", "Interface language", "Connected", "Saved", "Excellent", "Good", "Fair", "Weak", "Player", "Unavailable", "Waiting for Wi-Fi service", "Waiting for Bluetooth service", "Waiting for input", "Blue", "Automatic • Speaker", "Unknown", "Open", "System effect • ", "Effective: ", " min", "ABSENT", "SD2 → SD1", "Failed (", " available", "Player ", " • unavailable", "On", "TV / Receiver", " K", " saved", " devices", " • Runtime P", " • Saved", " • Connected", " • Paired", "CONTEXT", "nuubOS Quick Menu", "Quick Menu", "DISPLAY / AUDIO", "Audio", "Performance", "Reboot", "Adjust", "Close", "Speaker", "Unavailable", "Enabling Bluetooth…", "Disabling Bluetooth…", "Bluetooth toggle failed: {0}", "Discovery failed: {0}", "Bluetooth operation failed: {0}", "Pairing with PIN…", "Bluetooth PIN pairing failed: {0}", "Press any control", "Enabling Wi-Fi…", "Disabling Wi-Fi…", "Wi-Fi toggle failed: {0}", "Scan failed: {0}", "Connecting to {0}…", "Connect failed: {0}", "Disconnecting…", "Disconnect failed: {0}", "Forgetting {0}…", "Forget failed: {0}", "IP configuration failed: {0}", "Applying network settings…", "SSID is required", "Password must contain at least 8 characters", "Hidden", "Enter a valid IPv4 address", "Prefix must be between 0 and 32", "Gateway must be empty or a valid IPv4 address", "DNS must contain IPv4 addresses separated by comma or space", "Enter a contiguous IPv4 subnet mask", "PIN/passkey must contain 1 to 16 characters", "This network security mode is not supported", "TV", "Volume controlled by TV / receiver", "Player", "Users", "Startup", "User Picker", "Direct Login", "Default User", "Timezone", "Automatic Time", "Sync Now", "Keyboard Layout", "Edit Profile", "Username", "Profile Picture", "Manage Users", "Add User", "Delete User", "Press again to delete", "Choose Profile", "Switch User", "Profile Pictures", "Custom pictures from your profile folder", "Create User", "Enter username", "Cannot delete the active user", "At least one user is required", "Time synchronized", "Time synchronization failed", "Last Sync", "Never", "Default", "Active", "Profile data only; shared games and apps are kept", "Select a default user", "Show user picker at boot", "Load the default user at boot", "Automatic network time", "Use NTP when network is available", "Physical and virtual keyboard", "USER", "DEVICE", "Avatar {0}", "Custom", "No custom pictures found", "Place PNG or JPG files in {0}", "User created", "User deleted", "Profile updated", "Choose an avatar", "Automatic time is off", "Syncing…", "Boot User", "Other Users", "Date", "Time", "Power Off After", "Skip Track", "Headphones", "Bluetooth Audio", "Analog Audio", "PROFILE", "USERS", "DATE & TIME", "KEYBOARD", "Face South", "Face East", "Face North", "Face West", "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "L1", "R1", "L2", "R2", "L3", "R3", "Start", "Select", "Hotkey", "Left Stick X", "Left Stick Y", "Right Stick X", "Right Stick Y", "Button {0}", "Axis {0}", "Inverted", "Not assigned", "Press the new control • wait 5 s to cancel", "Move the stick right • any button cancels", "Move the stick down • any button cancels", "Restore Default Mapping", "Press again to restore defaults", "BUTTONS", "STICKS", "Now Playing", "Controller connected", "Controller disconnected", "Headphones connected", "Headphones disconnected", "Bluetooth audio connected", "Bluetooth audio disconnected", "Battery Saver on", "Battery at {0}%", "Low battery", "{0}% remaining", "Battery critically low", "{0}% remaining • connect the charger", "Charging", "Fully charged", "Wi-Fi connected", "Wi-Fi connection lost", "Setup", "Welcome", "Welcome to nuubOS", "Let's get your console ready in a few quick steps.", "Get Started", "Continue", "Skip", "You can connect later from Settings", "You're all set", "Your console is ready. You can change these choices at any time in Settings.", "Let's Play", "Finish", "No games yet", "Favorites", "{0} games", "1 game", "today", "yesterday", "{0} days ago", "Never played", "Played {0}", "{0} h {1} min", "{0} min", "Last played {0}", "Searching for games…", "Launching is not available yet", "Favorite", "Play", "Open", "GAME", "Resume", "Save State", "Load State", "State Slot", "Restart Game", "RetroArch", "Quit Game", "Slot {0}", "State saved", "State loaded", "Slot {0} is empty", "The state could not be saved", "The state could not be loaded", "Fast-forward on", "Fast-forward off", "The game could not be started", "The game closed unexpectedly", "No emulator is installed for this system", "This game is not available", "Moonlight", "PCs", "Stream Settings", "Search for PCs", "Add PC by Address", "Searching for PCs…", "PC address", "Paired", "Not paired", "Online", "Offline", "Checking…", "Pair", "Cancel Pairing", "Enter this PIN on your PC", "Remove PC", "Loading applications…", "The PC could not be reached", "No applications", "Resolution", "Frame Rate", "Video Codec", "Bitrate", "No PCs yet", "Enter a valid address", "{0} fps", "{0} Mbps", "PC paired", "Pairing failed", "The stream could not be started", "The stream was interrupted", "The PC must be paired again", "The application is not available on the PC", "STREAM", "Quit Stream", "Quit and Close Application", "Network Latency", "Decode Time", "Video", "PIN", "Waiting for the PC…", "Unavailable while streaming", "Steam Link", "STEAM LINK", "Download Steam Link", "Valve's application, about 35 MB. Downloading it means you accept the Steam Subscriber Agreement.", "Downloading Steam Link", "Press to cancel", "Open Steam Link", "Choose and pair your PC in Steam Link", "Version", "Update to {0}", "Check for Updates", "Checking…", "Up to date", "Remove Steam Link", "Steam Link installed", "Steam Link could not be downloaded", "Not enough free space", "Check the network connection", "Steam Link closed unexpectedly", "Quit Steam Link", "Steam Link could not be started", "Diagnostics", "Recovery", "Save Diagnostic Report", "Saving diagnostic report…", "Report saved", "The report could not be saved", "Useful for getting help. It contains no games, saves, passwords or Wi-Fi keys and is saved in the diagnostics folder.", "Repair Settings", "Check complete", "The operation failed", "Reset User Profile", "Profile reset", "Factory Reset", "Full Factory Reset", "Finds and fixes damaged settings files. Games and saves are not touched.", "Resets the current user's preferences, controls and app settings. Saves are kept. The console restarts.", "Erases users, settings, Wi-Fi networks and Bluetooth pairings, then starts the initial setup. Games and BIOS are kept.", "Like Factory Reset, and also erases every user's saves, states, screenshots and app data. Games and BIOS are kept.", "Press again to confirm • the console restarts", "Press once more to also erase all saves", "Safe Mode", "The interface closed unexpectedly several times. nuubOS started with the default theme so you can fix the problem.", "Restart Normally", "Output Folder", "Game Details", "Details", "Game Settings", "Emulator", "Aspect Ratio", "Video Filter", "Default ({0})", "As the game", "Full Screen", "Scaling", "Sharp", "Smooth", "Pixel Perfect", "Reset Game Settings", "Changes apply the next time the game starts", "Collections", "New Collection", "Collection name", "Hide Game", "Hidden Games", "No hidden games", "Only for you; the game stays available to other users", "Delete Game", "Permanently deletes the game file for every user. Saves are kept.", "Press again to delete permanently", "Game deleted", "The game could not be deleted", "Reset Play Statistics", "Sessions", "Last Played", "Time Played", "Developer", "Publisher", "Release Date", "Genre", "Players", "File", "Get Metadata", "Update Metadata", "Check this match", "Accept Match", "Reject Match", "Game Metadata", "ScreenScraper Account", "Not signed in", "Sign Out", "Get Metadata for All Games", "Uses the Internet only when you ask. Games without metadata keep their file name.", "The metadata service is not available", "Getting metadata", "Metadata updated", "No metadata found for this game", "Daily metadata limit reached, try again later", "Check the account", "BIOS Files", "Missing", "Invalid", "Optional", "Not verifiable", "Copy BIOS files to the bios folder on the SD card. nuubOS never includes them.", "{0} of {1} present", "BIOS missing for this system", "RetroAchievements", "Hardcore Mode", "No save states or fast-forward; achievements count double", "Sign In", "Signed in", "Sign-in failed", "Signing in…", "Your password is used once and never stored", "Screenshot", "Screenshot saved", "The screenshot could not be saved", "Diagnostic report", "Cancelled", "Network", "Press again to reset", "Remote Services", "SSH, SCP and SFTP", "Sign in as root with the device password", "File Sharing (SMB)", "Web Administration", "Only on networks you trust. Never exposed to the Internet.", "Address", "Regenerate Password", "The old password stops working", "Press to show", "Files", "Internal Storage", "Network Shares", "New Folder", "Folder name", "Paste Here", "Copy", "Move", "Rename", "Delete", "Cancel", "Delete \"{0}\"?", "Empty folder", "{0} free", "Copying files", "Moving files", "Removable Media", "Eject", "Safe to remove", "In use; close what uses it first", "No removable media", "Backup & Restore", "Back Up Now", "Include Screenshots", "Include App Data", "No backups found", "Restore", "Replaces this profile's saves, save states and settings. ROMs and BIOS are not affected.", "Backup created", "Restore complete", "The backup could not be created", "The backup could not be restored", "Add Share", "Share name", "Share address (//server/share)", "Remove", "The share could not be reached", "USB drive connected", "USB drive removed", "Install Mood", "Mood installed", "This is not a valid nuubOS mood", "Software Update", "nuubOS {0} available", "Download", "Install and Restart", "Updates are not available in this build", "The update could not be verified", "Your games, saves and settings are kept", "The previous version was restored", "Update installed", "Downloading update", "Online Services", "nuubOS works fully offline. These services use the network only when you enable or start them.", "Only when you check", "Not in use", "Media", "Server address (http://server:8096)", "The media could not be played", "The server could not be reached", "Syncthing", "Keeps your saves in sync with your other devices. It is not a backup.", "This Console's ID", "Add it on your other device; it then appears here to accept", "Saves", "Save States", "Screenshots", "Wants to connect • press to accept", "Syncthing stopped unexpectedly", "Web", "Enter Address", "Web address or search", "Bookmarks", "History", "No bookmarks yet", "Add Bookmark", "Bookmark added", "Clear History", "Clear Browsing Data", "Removes cookies, site sign-ins and cached pages of this profile. Bookmarks are kept.", "The browser could not be started", "The browser closed unexpectedly", "WEB", "Go Back", "Go Forward", "Reload", "Zoom", "Quit Web", "Done", "D-pad moves between links, the left stick moves the pointer and the right stick scrolls.", "Keyboard", "Select a text field first", "Close the browser first", "Gaming", "GAMING", "LIBRARY", "Connect with WPS", "Cancel WPS", "Press the WPS button on your router…", "WPS timed out. Press the router button and try again.", "Several routers are in WPS mode. Try again in a few minutes.", "WPS failed: {0}", "WPS connection failed", "Leaves safe mode and restarts with your theme and settings.", "Connect to Wi-Fi or turn on Remote Services to get help remotely. Back returns here.", "Nothing played yet", "Your adventure log is a blank page. Pick a game and write chapter one!", "Fresh save file", "No games played so far. The controller is warmed up and ready.", "Player 1, ready?", "Your recently played games will appear here. Go make some history!", "Zero high scores… for now", "Start any game and it will be waiting right here for you.", "This shelf is gathering dust", "Insert coin… or better, some games", "The arcade is quiet. Too quiet.", "Nothing to launch yet", "Applications you add will appear here.", "SERVICES", "DISPLAY", "AUDIO", "SOUNDS", "POWER", "STORAGE & SOFTWARE", "TROUBLESHOOTING", "CONTROLLERS", "RUMBLE & LIGHTING", "Saved Backups", "Backup deleted", "The backup could not be deleted", "Network name (SSID)", "Press together to exit", "Lights up only for system signals", "One steady color", "Slowly fades in and out", "A comet of light circles the stick", "Soft shades drift around the ring", "Every color, slowly turning", "Charge left at a glance, pulses while charging", "The color of the system you are playing", "Mood Color", "Cyan", "Mint", "Lime", "Amber", "Orange", "Red", "Pink", "Violet", "White", "Custom", "YOUR SYSTEMS", "OTHER SYSTEMS", "Start Game", "Continue", "Start from the Beginning", "Automatic Save", "Saved {0}", "Console Boot Screens", "Shows the console's start-up logo when its BIOS is available", "Save State Slots", "Rotate Save Slots", "Each save goes to the next slot, then starts again from slot 0", "Game Hotkeys", "Hold Hotkey and press a button", "Performance Overlay", "Bezels", "Frames the game when it does not fill the screen", "CRT Effect", "Scanlines for consoles played on TVs", "Next Slot", "Previous Slot", "Fast Forward", "Show Overlay", "Frame Rate", "Temperature", "Power Draw", "Battery", "Clock", "Empty", "{0}%", "The metadata service is busy, try again later", "Uppercase", "Metadata Source", "Covers, descriptions and ratings in your language. A free ScreenScraper account gives more requests.", "Covers and descriptions in English. A free private API key gives more requests.", "Covers only. No account needed.", "TheGamesDB API Key", "Not set", "Fill Missing Data", "Adds only what is missing, such as covers or descriptions. What is already there is kept.", "Search Name", "Searched as \"{0}\". Change it if the game is not found or the match is wrong.", "Source: {0}", "Optional: more requests per day", "Scan for New Games", "Finds games copied to the SD card since the last scan", "New games found: {0}", "No new games found", "BACKGROUND TASK", "Stop", "Stopping…", "Starting game…", "Muted", "Power", "BATTERY", "ACCESSORY BATTERIES", "Charge", "Battery Health", "Discharging", "Not charging", "Good", "Overheating", "Too cold", "Worn out", "Check the battery", "No accessories connected", "ENERGY SAVING", "Find a Game", "Find", "Random Game", "Random Unplayed Game", "Title", "Decade", "Any", "Never Played Only", "Show Results ({0})", "No games match these filters", "Results", "Add to Collection", "Delete Collection", "Systems", "SURPRISE ME", "SEARCH", "Rename Collection", "Clear Filters", "Picks one of your games for you", "Added to {0}", "Removed from {0}", "Collection deleted", "Manage", "Games stay in your library; only the collection goes away", "Notification Sounds", "Automatic Updates", "Restore Version {0}", "The new version did not start", "Version {0} restored", "New versions install when you open Steam Link; one that does not start is undone automatically", "VIDEO", "PC", "Audio Channels", "Stereo", "5.1 Surround", "7.1 Surround", "Play Audio on the PC", "Optimize Game Settings", "Lets the PC adapt the game to the stream resolution", "Quit the App on the PC After Streaming", "Left and right change it", "Metadata in Your Language", "Gets descriptions and genres in your language; the languages already downloaded stay saved", "Every game with missing data", "Not tried in the last hour", "Not tried in the last day", "Not tried in the last week", "Not tried in the last month", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Day", "Month", "Year", "Hour", "Minute", "RUMBLE", "Charge Limit", "Recharging extra lives...", "Full power. Let's play!", "Press POWER or START to start nuubOS", "SAVE STATES", "Latest", "No saved states yet", "Turn On Hardcore Mode?", "Achievements are earned as on the original console, with no help. While Hardcore Mode is on, save states and fast-forward are off: every game starts from the beginning and only the game's own saves are kept. RetroArch also blocks cheats, rewind and slow motion. You can turn it off at any time.", "Turn On", "Not available in Hardcore Mode", "Save states are off in Hardcore Mode", "SD1", "System and saves", "{0} free of {1}", "Games card", "No card", "Checking…", "Read-only", "The card has errors: games can be played, nothing can be written to it", "Unreadable", "No supported file system (exFAT, FAT32, ext4)", "Ejected", "SD2 ejected: safe to remove", "Eject SD2", "Use SD2 Again", "Create Game Folders", "Adds a folder for each system. Nothing is deleted.", "Format SD2", "Erases everything on the card", "Press again • everything on SD2 will be erased", "BACKUP TO SD2", "SD2 inserted", "Last backup: {0}", "Never backed up", "Insert an SD2 card to back up", "Backup Content", "All", "{0} of {1}", "SD2 removed", "Restore from SD2", "Replaces the data on SD1 with a backup", "Backup of a previous SD1", "Restore it, or keep it aside and start a new backup", "SD2 is read-only", "Profiles & Settings", "Always included. Passwords and accounts are never copied.", "Saves", "Save States", "Game Library", "Play history and collections", "Screenshots & Recordings", "You can format it in Settings › System › Storage", "Covers & Metadata", "Downloaded game information; it can take a lot of space", "New SD2 card: no games found", "Don't Use", "SD2 can't be read", "Erase everything on SD2 ({0})?", "Format", "Restore \"{0}\"?", "SD2 removed: game saved and closed", "This console", "Backup found on SD2", "Start from Scratch", "Restoring…", "Backing up…", "Backup to SD2", "The backup could not be completed", "Formatting SD2", "Formatting…", "SD2 formatted", "The card could not be formatted", "Creating game folders", "Insert the SD2 card with this game", "Its games come back when you insert it again", "Errors found: open Recovery", "Close the game first", "Not in use", "Use SD2", "nuubOS leaves this card alone until you choose to use it", "PROFILE BACKUP", "Backup", "REPAIR & RESET", "Installing update", "Update Channel", "Stable", "RC", "Nightly", "RC and Nightly get new versions first and may have bugs", "The update could not be installed", "Install it from Settings › System › Software Update", "Check Automatically", "Once a day, when connected to Wi-Fi", "Restoring your console", "Keep the console on: it restarts by itself when it is done", "Try Again", "Dusting off your save files…", "Putting the cartridges back in their cases…", "Reminding your games where you left off…", "Untangling the controller cables…", "Giving the high scores back to their owners…", "Polishing every pixel…", "Blowing into the cartridge, just in case…", "Teaching the console your favourite games again…", "What's New", "Scroll", "Polishing the new version…", "Checking every byte twice…", "Making room for new features…", "Tightening a few screws…", "Teaching old buttons new tricks…", "Charge the battery above 30% to install", "The update service cannot be reached. Try again later", "RESTORE", "Destination", "USB Drive", "Restore from Backup", "Entire Console", "What do you want to restore?", "The whole console or a single profile", "Connect a USB drive to back up", "Lost if SD1 is formatted or replaced", "Backup found", "BACKUP", "Starting…", "Waiting for your devices", "No devices yet", "Add a Device", "Another console, a computer or a phone", "DEVICES", "WHAT TO SYNC", "Wants to sync with you", "Accept", "Ignore", "Sync Away from Home", "Finds your devices over the Internet; your data still goes straight between them", "This Console", "Code {0} • Press to show the full ID", "{0}% synced", "Sync Your Saves", "Syncthing keeps your saves the same on all your devices. They travel straight over your network: no account, no cloud. It is not a backup: a save deleted on one device is deleted on the others too.", "What do you want to sync with?", "Another Console", "Two nuubOS consoles share the same saves", "Computer or Server", "A PC or NAS that stays on: where all your consoles meet", "Android Phone", "With the Syncthing-Fork app", "What to Sync", "Choose what this profile shares. Use the same profile on every device: each profile has its own saves.", "On the Other Console", "Turn it on and connect it to the same Wi-Fi network.", "Choose a profile with the same name.", "Open {0}.", "This console: {0}", "Choose the Other Console", "Pick the code the other console shows. If it found this console first, accept its request.", "Looking for consoles on your network…", "Device {0}", "Confirm on the Other Console", "On the other console, accept the request from {0}. The saves start syncing as soon as both consoles connect.", "Waiting for the other device…", "Install Syncthing on the Computer", "Download Syncthing from syncthing.net (Windows, macOS, Linux) or install the Syncthing app on your NAS.", "Start it: its page opens in the browser.", "Keep it running: it is where all your consoles meet.", "Add This Console", "In Syncthing on the computer choose Add Remote Device and pick this console among the nearby devices (code {0}), or type its ID:", "Waiting for the request from the computer…", "Accept the Folders", "The computer now asks to add the nuubOS folders: accept them and choose where to keep them.", "For more consoles, repeat this guide on each one; on the computer, add them to the folders you already have.", "Install Syncthing-Fork", "On your Android phone install Syncthing-Fork from F-Droid or Google Play and open it.", "Connect the phone to the same Wi-Fi network.", "Scan This Code", "In Syncthing-Fork open Devices, tap + and scan this code. Then accept the request that appears here.", "Waiting for the request from the phone…", "The phone now asks to add the nuubOS folders: accept them and choose where to keep them.", "You're All Set", "{0} is connected. From now on your saves sync by themselves whenever both devices are on.", "Add it on your other device, or scan the code with your phone.", "New sync request", "Cannot sync", "Syncthing is still starting. Try again in a moment.", "Device ID", "Allow Relays", "If a direct connection is impossible, the encrypted data may pass through public Syncthing servers", "Covers & Metadata", "Shared by every profile on this console", "Play Activity", "Time played and Recently Played, added up across your devices", "Saves match when the game file has the same name on every device.", "SYNCTHING", "Continue Watching", "Videos", "Recordings", "Music", "Playlists", "Browse", "Shuffle All", "New Playlist", "Playlist name", "Add to Playlist", "Remove from Playlist", "Delete Playlist", "Rename Playlist", "Removed from the playlist", "Shuffle", "Play from the Beginning", "Resume from {0}", "{0} tracks", "{0} videos", "NOW PLAYING", "UP NEXT", "Music Volume", "Screen Off", "The music keeps playing. Press POWER or START to turn the screen back on.", "Songs", "Unknown Artist", "Put videos in the Videos folder and music in the Music folder: on Internal Storage, SD2, a USB drive or a network location.", "Jellyfin", "Sign in to your Jellyfin server", "Signed in as {0}", "Connect to open it", "This playlist is empty. Add songs from an album with Add to Playlist.", "Episode {0}", "Network Location", "Album", "Folder", "Options", "MUSIC", "Pause", "Next Track", "Previous Track", "Game Volume", "Stop Music", "Places", "Copy to Other Panel", "Move to Other Panel", "{0} selected", "{0} items", "Select All", "Clear Selection", "Sort", "Name", "Size", "Date", "Same Folder in Other Panel", "Calculating…", "Delete {0} items?", "Actions", "Mark", "Copying {0}", "Moving {0}", "Loading…", "Open a folder in the other panel first", "A folder cannot go inside itself", "Modified {0}", "Sort: {0}", "Done: {0}", "Remove Location", "Subtitles", "Play", "Albums", "Artists", "{0} albums", "Put your music in a Music folder: on Internal Storage, SD2, a USB drive or a network location.", "Put your videos in a Videos folder: on Internal Storage, SD2, a USB drive or a network location.", "No music yet", "No videos yet", "Add Network Location", "A folder on a PC or NAS", "Server address, for example 192.168.1.10 or nas.local", "Folder on {0}, for example Music", "User name on {0} (empty = guest)", "Password for {0}", "Connected to {0}", "Wrong user name or password", "The server has no folder named {0}", "Cannot reach {0}: check the address and that the computer is on", "Connecting to {0}…", "PC Home Button", "Steam Quick Access", "Wake PC", "Waking up…", "Sends a Wake-on-LAN signal to the PC", "{0} did not wake up", "Check that Wake-on-LAN is enabled on the PC", "Net", "Decode", "Host", "Lost", "Cast Screen", "Stop Casting", "Searching for TVs and receivers…", "No receivers found", "Google Cast", "Miracast", "DLNA • with delay", "Allow the cast on the TV", "Screen Cast", "Casting to {0}", "The picture reaches the TV a few seconds late", "Casting ended", "Casting connection lost", "Casting could not start", "The receiver could not be reached", "The receiver refused the connection", "The receiver cannot show this stream", "Miracast encoder installed", "The Miracast encoder could not be downloaded", "Screen Casting", "Sound on the TV", "Casting Latency", "Low", "Smooth", "Miracast Encoder", "OpenH264 Video Codec provided by Cisco Systems, Inc.", "Installed", "Downloading {0}%", "Low suits playing; Smooth copes with a weak Wi-Fi", "Cisco's H.264 encoder, downloaded from Cisco (about 0.6 MB)", "SCREEN CASTING", "Audio track", "Show track progress", "Off: your global lighting", "Keep lit with the screen off", "Off: the lights turn off with the screen", "Tags", "Backlog", "Playing", "Completed", "100%", "Dropped", "Broken", "Mark your progress, or a game that does not work", "Cheats", "Netplay", "No cheats for this game", "Download Cheats", "Downloading cheats", "Cheat List", "{0} on", "Not available during netplay", "Host Game", "Stop Hosting", "Leave Game", "Hosting • {0} connected", "Connected to {0}", "Waiting for players…", "Cheat {0}", "Get More Emulators", "Downloading emulator", "No other emulators for this system", "Emulator installed", "Cheat Collection", "Not downloaded", "Updated {0}", "About 37 MB from libretro, with cheats for thousands of games", "Update", "Play together with consoles on the same network running nuubOS or RetroArch.", "Search Again", "Searching for netplay games…", "No games found. On the other console, start a game and choose Host Game in its Quick Menu.", "Not in your library", "Needs the emulator {0}", "Hosted by {0}", "Join", "The game could not be joined", "The game restarts from this point as a host", "Looking for emulators…", "Starting netplay…", "Needs a password", "Add to Library", "Which system is {0}?", "Adding {0} to the library", "{0} files added to the library", "Already in the library", "No games found here", "Looking for PCs and NAS on the network…", "Choose a PC or NAS", "Type an Address", "Choose a Folder on {0}", "Type a Folder Name", "Closing game…", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "{0} {1} {2}", "{3} {0} {1} {2}", "No battery", "Screen Layout", "Two Screens", "Large Top Screen", "Picture in Picture", "Single Screen", "Stylus", "Stylus on", "Stylus off", "Right Stick", "Left Stick", "D-Pad", "{0} moves it, L2 touches", "Emulation Accuracy", "Fast", "Accurate", "Choose Accurate if the game misbehaves", "Removes the game, its cover and details from the library for every user. Saves are kept.", "Show Unavailable Games", "Games whose file is missing or on an SD2 card that is not inserted", "Use an Existing Folder", "Join saves, states or screenshots your other devices already share", "Folder ID", "Folder ID {0}", "Shared by {0}", "Leave empty to use the nuubOS folder", "Enter a Folder ID", "Tailscale", "Reach this console from anywhere through your tailnet", "Tailscale's own app, about 25 MB, downloaded from tailscale.com", "Sign in to your tailnet", "Scan the code with your phone, or open the address on another device, and sign in to Tailscale.", "Tailscale could not be downloaded", "Waiting for approval in your tailnet", "Removes Tailscale and takes this console out of your tailnet", "SSH, File Sharing and Web Administration, when on, answer at this address too", "Caps Lock", "Lowercase", "Controller Accessory", "Rumble Pak", "Controller Pak", "One fits at a time: choose Controller Pak if the game saves on it", "AVAILABLE FOLDERS", "Sync {0} as", "Turn Off", "Use the nuubOS Folder", "HyperSleep", "Almost no battery use. Wake with the power button.", "START and the lid also wake it. Uses more battery.", "Diagnostic Mode", "Next {0} starts", "Logs everything for the next 10 starts and saves a report at each restart or power off. Off by default: logging costs performance and card writes.", "No battery: keep the power cable connected until the update is complete", "Fast Startup", "Experimental: starts about 5 seconds faster, but can make the console freeze or restart by itself.", "Checks the memory at every start. Can help if the console freezes or restarts by itself.", "Install PortMaster first", "PortMaster", "Download PortMaster", "Downloading PortMaster", "PortMaster could not be downloaded", "Open PortMaster", "Browse, install and update ports over Wi-Fi", "Remove PortMaster", "The installed ports stay, but need PortMaster to start", "PortMaster could not be started", "Open-source manager of ports: games and engines made for handhelds, downloaded over Wi-Fi. Some ports need files from a game you own.", "New versions install when this page checks for updates", "PORTMASTER", "Quit PortMaster", "Swap Confirm/Back Buttons", "Use the opposite face button to confirm in menus. Games are not affected.", "Experimental: it can make the console unstable. Press again to turn it on.", "1 port", "{0} ports", "Music & Videos Access", "Off: this port cannot see your music and videos", "On: this port can read your music and videos, not change them", "1x", "2x", "Auto: 1x on the console, 2x on a TV", "2x is sharper but can slow the game down", "Fast can draw smoke and glass wrong", "Terminal", "TERMINAL", "Quit Terminal", "The terminal could not be opened", "Press Power to Sleep", "Hold the power button for the power menu.", "The power button opens the power menu.", "RetroArch in the Quick Menu", "Opens RetroArch's own menu during a game", "RetroArch could not be opened", "RETROARCH", "Quit RetroArch", "Reset RetroArch Settings", "Puts the current user's RetroArch options, core options and remaps back to the defaults. Games, saves and states are kept.", "RetroArch settings reset", "Disc", "Disc {0}", "{0} of {1}", "Vibration Intensity", "Light", "Strong", "Skips the faintest vibration some games keep sending", "Every vibration the game asks for", "Vibration", "Picture Position", "Where the game sits when it does not fill the screen", "Top", "Center", "Bottom", "Square Pixels", "Games", "The ROM folder on this console's card, shared by every profile", "Games on SD2", "The SD2 card's ROM folder; it waits while the card is out", "Volume Button Step", "Cover Region", "Box art from this region when there is one. Fill Missing Data changes the covers already downloaded.", "USA", "Europe", "Japan", "World", "Small Screen Position", "Bottom Right", "Bottom Left", "Top Right", "Top Left", "Ports on SD2", "PortMaster and the ports in the ports folder of the SD2 card. The ports of the other card stay there.", "Moving ports", "{0} ports were already there: their copies stayed on the other card", "The ports could not be moved", "Data on SD2", "Moving…", "Waiting for the SD2 card", "{0} files were already there: the other copies are in the conflicts folder", "Saves, states, BIOS and covers", "Use SD1 without the card's data?", "Use SD1", "SD2 holds your data: move it to SD1 first", "Insert the SD2 card with your data", "The data could not be moved", "Offline Achievements", "Sent when you are back online", "Casual only: off in Hardcore Mode", "System ({0})", "{0} games use their own settings", "Apply to All Games", "Reset System Settings", "{0} Settings", "Settings shared by every game of this system", "System Settings", "Emulator and picture for all the games of a system", "Controls", "Choose what each button does in the game", "Reset Controls", "Cross", "Circle", "Triangle", "Square", "Custom", "Frameskip", "Auto (up to 3)", "Auto skips frames only when the game slows down", "Wrap Around Rows", "On Home, going past the last item returns to the first", "Search System", "Change it for a port of a game from another system.", "As in Settings ({0})", "Same as the game ({0})", "Advanced Search", "Change it if the game is not found or the match is wrong.", "Permanently deletes the game's folder and everything in it for every user. Saves are kept.", "USB Audio", "Integer", "Integer (Overscale)", "Smart", "Library", "PICTURE", "SAVES", "EXTRAS", "COVERS & INFO", "FILES", "SPEED", "EMULATOR", "CONTROLS", "Buttons", "Which button confirms?", "Press the button you want to confirm with. The other one goes back. You can change this later in Settings.", "Bottom Button", "Right Button", "Open Lid to Wake", "Opening the lid wakes the console. Sleep with the lid closed uses more battery.", "Closing the lid uses HyperSleep: only the power button wakes it.", "EXPERIMENTAL"];
+    in-out property <[string]> i18n-strings: ["Recently Played", "Systems & Collections", "Copy your games to the roms folder on the SD card, one folder per system.", "Settings", "General", "Connectivity", "Controllers & Input", "Display & Audio", "System", "Connect to Wi-Fi", "Saved Networks", "Connect New Device", "My Devices", "Player Assignment", "Controllers", "Input Tester", "Controller Mapping", "Internal Rumble", "RGB Lighting", "Storage", "System Information", "Restore Defaults", "Profiles, language and time", "Scanning nearby networks…", "Refreshing nearby networks…", "Choose a network or add a hidden network", "Saved device-global Wi-Fi networks", "Password is hidden while typing", "Controller or physical keyboard", "Scanning nearby Bluetooth devices…", "Choose a nearby Bluetooth device", "Paired and connected Bluetooth devices", "Preferred slots are compacted when a controller is unavailable", "Available built-in, USB and Bluetooth controllers", "All buttons and axes • Hotkey + Start to exit", "Press the new button now…", "Select an action to remap", "User preference for the internal console rumble", "Screen Reactive • follows compositor color feed", "User RGB baseline and system effects", "Device-global user storage", "Live read-only device information", "Reset System settings without deleting user content", "Sections", "User & Profile", "Language & Region", "Date & Time", "Rumble & RGB", "Updates & Recovery", "SYSTEM", "Performance Profile", "Battery Saver", "Auto", "Automatic Battery Saver", "Off", "Screensaver After", "Sleep After", "After screensaver", "Power Off", "After Sleep • RTC wake unavailable", "After Sleep", "After Screensaver", "Active Storage", "User Data", "SD2", "Not inserted", "Ready", "Available", "Not yet managed by nuubOS", "Automatic Backup", "Daily", "Weekly", "Monthly", "Backup completed", "Backup due", "Clock unavailable", "Clock check needed", "Move User Data to SD1", "Use SD2 for User Data", "Move User Data to SD2", "Working…", "Insert SD2", "Confirm", "Erase & migrate", "Sync & switch", "Activate", "Press again • SD2 will be erased", "Press again • sync & switch to SD1", "Back Up Now", "Requires active SD2", "Storage Job", "Running", "Completed", "Failed", "Idle", "Move to SD2", "Move to SD1", "Back Up to SD1", "Device", "Kernel", "Battery", "CPU", "GPU", "Network", "RAM", "Uptime", "Restores power, display, audio, backup and controller mapping settings to their defaults.", "Games, BIOS, saves, users and network settings are kept.", "Press again to reset system settings", "Reset System Settings", "CONTROLLERS & INPUT", "P1–P8", "Enabled", "Disabled", "Solid", "Breathing", "Orbit", "Aurora", "Spectrum", "Battery Level", "Console Colors", "Speed", "Automatic", "Left Stick Deadzone", "Right Stick Deadzone", "Test Rumble", "Effect", "Brightness", "Color", "SYSTEM SIGNALS", "LIGHTING", "DISPLAY & AUDIO", "Internal display inactive", "Audio Output", "Volume", "Applications", "System Sounds", "Navigation Sounds", "Power Sounds", "Home Music", "Test Sound", "Stop", "Play", "Color Temperature", "Slow", "Normal", "Fast", "Startup & Sleep", "Connections", "Games", "Tasks", "Welcome, sleep, wake and power off", "Low battery, charging and full charge", "Controllers, headphones, Wi-Fi and USB drives", "Save states, screenshots and errors", "Downloads, backups and failures", "WI-FI", "Wi-Fi", "Connect", "Not connected", "BLUETOOTH", "Bluetooth", "Add Hidden Network", "Scanning…", "Searching for nearby networks…", "No saved Wi-Fi networks", "No new Bluetooth devices found", "No paired Bluetooth devices", "Pair & Connect", "Disconnect", "Forget Device", "Pair with PIN", "Password", "None", "Change", "IPv4", "Manual", "Address", "Subnet Mask", "Gateway", "DNS", "Apply Changes", "Forget Network", "Small System. Big Adventures.", "Navigate", "Select", "Back", "Menu", "POWER MENU", "Sleep", "Restart", "Press again to confirm", "Profile", "Language", "Mood", "Default mood", "Current user", "Interface language", "Connected", "Saved", "Excellent", "Good", "Fair", "Weak", "Player", "Unavailable", "Waiting for Wi-Fi service", "Waiting for Bluetooth service", "Waiting for input", "Blue", "Automatic • Speaker", "Unknown", "Open", "System effect • ", "Effective: ", " min", "ABSENT", "SD2 → SD1", "Failed (", " available", "Player ", " • unavailable", "On", "TV / Receiver", " K", " saved", " devices", " • Runtime P", " • Saved", " • Connected", " • Paired", "CONTEXT", "nuubOS Quick Menu", "Quick Menu", "DISPLAY / AUDIO", "Audio", "Performance", "Reboot", "Adjust", "Close", "Speaker", "Unavailable", "Enabling Bluetooth…", "Disabling Bluetooth…", "Bluetooth toggle failed: {0}", "Discovery failed: {0}", "Bluetooth operation failed: {0}", "Pairing with PIN…", "Bluetooth PIN pairing failed: {0}", "Press any control", "Enabling Wi-Fi…", "Disabling Wi-Fi…", "Wi-Fi toggle failed: {0}", "Scan failed: {0}", "Connecting to {0}…", "Connect failed: {0}", "Disconnecting…", "Disconnect failed: {0}", "Forgetting {0}…", "Forget failed: {0}", "IP configuration failed: {0}", "Applying network settings…", "SSID is required", "Password must contain at least 8 characters", "Hidden", "Enter a valid IPv4 address", "Prefix must be between 0 and 32", "Gateway must be empty or a valid IPv4 address", "DNS must contain IPv4 addresses separated by comma or space", "Enter a contiguous IPv4 subnet mask", "PIN/passkey must contain 1 to 16 characters", "This network security mode is not supported", "TV", "Volume controlled by TV / receiver", "Player", "Users", "Startup", "User Picker", "Direct Login", "Default User", "Timezone", "Automatic Time", "Sync Now", "Keyboard Layout", "Edit Profile", "Username", "Profile Picture", "Manage Users", "Add User", "Delete User", "Press again to delete", "Choose Profile", "Switch User", "Profile Pictures", "Custom pictures from your profile folder", "Create User", "Enter username", "Cannot delete the active user", "At least one user is required", "Time synchronized", "Time synchronization failed", "Last Sync", "Never", "Default", "Active", "Profile data only; shared games and apps are kept", "Select a default user", "Show user picker at boot", "Load the default user at boot", "Automatic network time", "Use NTP when network is available", "Physical and virtual keyboard", "USER", "DEVICE", "Avatar {0}", "Custom", "No custom pictures found", "Place PNG or JPG files in {0}", "User created", "User deleted", "Profile updated", "Choose an avatar", "Automatic time is off", "Syncing…", "Boot User", "Other Users", "Date", "Time", "Power Off After", "Skip Track", "Headphones", "Bluetooth Audio", "Analog Audio", "PROFILE", "USERS", "DATE & TIME", "KEYBOARD", "Face South", "Face East", "Face North", "Face West", "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "L1", "R1", "L2", "R2", "L3", "R3", "Start", "Select", "Hotkey", "Left Stick X", "Left Stick Y", "Right Stick X", "Right Stick Y", "Button {0}", "Axis {0}", "Inverted", "Not assigned", "Press the new control • wait 5 s to cancel", "Move the stick right • any button cancels", "Move the stick down • any button cancels", "Restore Default Mapping", "Press again to restore defaults", "BUTTONS", "STICKS", "Now Playing", "Controller connected", "Controller disconnected", "Headphones connected", "Headphones disconnected", "Bluetooth audio connected", "Bluetooth audio disconnected", "Battery Saver on", "Battery at {0}%", "Low battery", "{0}% remaining", "Battery critically low", "{0}% remaining • connect the charger", "Charging", "Fully charged", "Wi-Fi connected", "Wi-Fi connection lost", "Setup", "Welcome", "Welcome to nuubOS", "Let's get your console ready in a few quick steps.", "Get Started", "Continue", "Skip", "You can connect later from Settings", "You're all set", "Your console is ready. You can change these choices at any time in Settings.", "Let's Play", "Finish", "No games yet", "Favorites", "{0} games", "1 game", "today", "yesterday", "{0} days ago", "Never played", "Played {0}", "{0} h {1} min", "{0} min", "Last played {0}", "Searching for games…", "Launching is not available yet", "Favorite", "Play", "Open", "GAME", "Resume", "Save State", "Load State", "State Slot", "Restart Game", "RetroArch", "Quit Game", "Slot {0}", "State saved", "State loaded", "Slot {0} is empty", "The state could not be saved", "The state could not be loaded", "Fast-forward on", "Fast-forward off", "The game could not be started", "The game closed unexpectedly", "No emulator is installed for this system", "This game is not available", "Moonlight", "PCs", "Stream Settings", "Search for PCs", "Add PC by Address", "Searching for PCs…", "PC address", "Paired", "Not paired", "Online", "Offline", "Checking…", "Pair", "Cancel Pairing", "Enter this PIN on your PC", "Remove PC", "Loading applications…", "The PC could not be reached", "No applications", "Resolution", "Frame Rate", "Video Codec", "Bitrate", "No PCs yet", "Enter a valid address", "{0} fps", "{0} Mbps", "PC paired", "Pairing failed", "The stream could not be started", "The stream was interrupted", "The PC must be paired again", "The application is not available on the PC", "STREAM", "Quit Stream", "Quit and Close Application", "Network Latency", "Decode Time", "Video", "PIN", "Waiting for the PC…", "Unavailable while streaming", "Steam Link", "STEAM LINK", "Download Steam Link", "Valve's application, about 35 MB. Downloading it means you accept the Steam Subscriber Agreement.", "Downloading Steam Link", "Press to cancel", "Open Steam Link", "Choose and pair your PC in Steam Link", "Version", "Update to {0}", "Check for Updates", "Checking…", "Up to date", "Remove Steam Link", "Steam Link installed", "Steam Link could not be downloaded", "Not enough free space", "Check the network connection", "Steam Link closed unexpectedly", "Quit Steam Link", "Steam Link could not be started", "Diagnostics", "Recovery", "Save Diagnostic Report", "Saving diagnostic report…", "Report saved", "The report could not be saved", "Useful for getting help. It contains no games, saves, passwords or Wi-Fi keys and is saved in the diagnostics folder.", "Repair Settings", "Check complete", "The operation failed", "Reset User Profile", "Profile reset", "Factory Reset", "Full Factory Reset", "Finds and fixes damaged settings files. Games and saves are not touched.", "Resets the current user's preferences, controls and app settings. Saves are kept. The console restarts.", "Erases users, settings, Wi-Fi networks and Bluetooth pairings, then starts the initial setup. Games and BIOS are kept.", "Like Factory Reset, and also erases every user's saves, states, screenshots and app data. Games and BIOS are kept.", "Press again to confirm • the console restarts", "Press once more to also erase all saves", "Safe Mode", "The interface closed unexpectedly several times. nuubOS started with the default theme so you can fix the problem.", "Restart Normally", "Output Folder", "Game Details", "Details", "Game Settings", "Emulator", "Aspect Ratio", "Video Filter", "Default ({0})", "As the game", "Full Screen", "Scaling", "Sharp", "Smooth", "Pixel Perfect", "Reset Game Settings", "Changes apply the next time the game starts", "Collections", "New Collection", "Collection name", "Hide Game", "Hidden Games", "No hidden games", "Only for you; the game stays available to other users", "Delete Game", "Permanently deletes the game file for every user. Saves are kept.", "Press again to delete permanently", "Game deleted", "The game could not be deleted", "Reset Play Statistics", "Sessions", "Last Played", "Time Played", "Developer", "Publisher", "Release Date", "Genre", "Players", "File", "Get Metadata", "Update Metadata", "Check this match", "Accept Match", "Reject Match", "Game Metadata", "ScreenScraper Account", "Not signed in", "Sign Out", "Get Metadata for All Games", "Uses the Internet only when you ask. Games without metadata keep their file name.", "The metadata service is not available", "Getting metadata", "Metadata updated", "No metadata found for this game", "Daily metadata limit reached, try again later", "Check the account", "BIOS Files", "Missing", "Invalid", "Optional", "Not verifiable", "Copy BIOS files to the bios folder on the SD card. nuubOS never includes them.", "{0} of {1} present", "BIOS missing for this system", "RetroAchievements", "Hardcore Mode", "No save states or fast-forward; achievements count double", "Sign In", "Signed in", "Sign-in failed", "Signing in…", "Your password is used once and never stored", "Screenshot", "Screenshot saved", "The screenshot could not be saved", "Diagnostic report", "Cancelled", "Network", "Press again to reset", "Remote Services", "SSH, SCP and SFTP", "Sign in as root with the device password", "File Sharing (SMB)", "Web Administration", "Only on networks you trust. Never exposed to the Internet.", "Address", "Regenerate Password", "The old password stops working", "Press to show", "Files", "Internal Storage", "Network Shares", "New Folder", "Folder name", "Paste Here", "Copy", "Move", "Rename", "Delete", "Cancel", "Delete \"{0}\"?", "Empty folder", "{0} free", "Copying files", "Moving files", "Removable Media", "Eject", "Safe to remove", "In use; close what uses it first", "No removable media", "Backup & Restore", "Back Up Now", "Include Screenshots", "Include App Data", "No backups found", "Restore", "Replaces this profile's saves, save states and settings. ROMs and BIOS are not affected.", "Backup created", "Restore complete", "The backup could not be created", "The backup could not be restored", "Add Share", "Share name", "Share address (//server/share)", "Remove", "The share could not be reached", "USB drive connected", "USB drive removed", "Install Mood", "Mood installed", "This is not a valid nuubOS mood", "Software Update", "nuubOS {0} available", "Download", "Install and Restart", "Updates are not available in this build", "The update could not be verified", "Your games, saves and settings are kept", "The previous version was restored", "Update installed", "Downloading update", "Online Services", "nuubOS works fully offline. These services use the network only when you enable or start them.", "Only when you check", "Not in use", "Media", "Server address (http://server:8096)", "The media could not be played", "The server could not be reached", "Syncthing", "Keeps your saves in sync with your other devices. It is not a backup.", "This Console's ID", "Add it on your other device; it then appears here to accept", "Saves", "Save States", "Screenshots", "Wants to connect • press to accept", "Syncthing stopped unexpectedly", "Web", "Enter Address", "Web address or search", "Bookmarks", "History", "No bookmarks yet", "Add Bookmark", "Bookmark added", "Clear History", "Clear Browsing Data", "Removes cookies, site sign-ins and cached pages of this profile. Bookmarks are kept.", "The browser could not be started", "The browser closed unexpectedly", "WEB", "Go Back", "Go Forward", "Reload", "Zoom", "Quit Web", "Done", "D-pad moves between links, the left stick moves the pointer and the right stick scrolls.", "Keyboard", "Select a text field first", "Close the browser first", "Gaming", "GAMING", "LIBRARY", "Connect with WPS", "Cancel WPS", "Press the WPS button on your router…", "WPS timed out. Press the router button and try again.", "Several routers are in WPS mode. Try again in a few minutes.", "WPS failed: {0}", "WPS connection failed", "Leaves safe mode and restarts with your theme and settings.", "Connect to Wi-Fi or turn on Remote Services to get help remotely. Back returns here.", "Nothing played yet", "Your adventure log is a blank page. Pick a game and write chapter one!", "Fresh save file", "No games played so far. The controller is warmed up and ready.", "Player 1, ready?", "Your recently played games will appear here. Go make some history!", "Zero high scores… for now", "Start any game and it will be waiting right here for you.", "This shelf is gathering dust", "Insert coin… or better, some games", "The arcade is quiet. Too quiet.", "Nothing to launch yet", "Applications you add will appear here.", "SERVICES", "DISPLAY", "AUDIO", "SOUNDS", "POWER", "STORAGE & SOFTWARE", "TROUBLESHOOTING", "CONTROLLERS", "RUMBLE & LIGHTING", "Saved Backups", "Backup deleted", "The backup could not be deleted", "Network name (SSID)", "Press together to exit", "Lights up only for system signals", "One steady color", "Slowly fades in and out", "A comet of light circles the stick", "Soft shades drift around the ring", "Every color, slowly turning", "Charge left at a glance, pulses while charging", "The color of the system you are playing", "Mood Color", "Cyan", "Mint", "Lime", "Amber", "Orange", "Red", "Pink", "Violet", "White", "Custom", "YOUR SYSTEMS", "OTHER SYSTEMS", "Start Game", "Continue", "Start from the Beginning", "Automatic Save", "Saved {0}", "Console Boot Screens", "Shows the console's start-up logo when its BIOS is available", "Save State Slots", "Rotate Save Slots", "Each save goes to the next slot, then starts again from slot 0", "Game Hotkeys", "Hold Hotkey and press a button", "Performance Overlay", "Bezels", "Frames the game when it does not fill the screen", "CRT Effect", "Scanlines for consoles played on TVs", "Next Slot", "Previous Slot", "Fast Forward", "Show Overlay", "Frame Rate", "Temperature", "Power Draw", "Battery", "Clock", "Empty", "{0}%", "The metadata service is busy, try again later", "Uppercase", "Metadata Source", "Covers, descriptions and ratings in your language. A free ScreenScraper account gives more requests.", "Covers and descriptions in English. A free private API key gives more requests.", "Covers only. No account needed.", "TheGamesDB API Key", "Not set", "Fill Missing Data", "Adds only what is missing, such as covers or descriptions. What is already there is kept.", "Search Name", "Searched as \"{0}\". Change it if the game is not found or the match is wrong.", "Source: {0}", "Optional: more requests per day", "Scan for New Games", "Finds games copied to the SD card since the last scan", "New games found: {0}", "No new games found", "BACKGROUND TASK", "Stop", "Stopping…", "Starting game…", "Muted", "Power", "BATTERY", "ACCESSORY BATTERIES", "Charge", "Battery Health", "Discharging", "Not charging", "Good", "Overheating", "Too cold", "Worn out", "Check the battery", "No accessories connected", "ENERGY SAVING", "Find a Game", "Find", "Random Game", "Random Unplayed Game", "Title", "Decade", "Any", "Never Played Only", "Show Results ({0})", "No games match these filters", "Results", "Add to Collection", "Delete Collection", "Systems", "SURPRISE ME", "SEARCH", "Rename Collection", "Clear Filters", "Picks one of your games for you", "Added to {0}", "Removed from {0}", "Collection deleted", "Manage", "Games stay in your library; only the collection goes away", "Notification Sounds", "Automatic Updates", "Restore Version {0}", "The new version did not start", "Version {0} restored", "New versions install when you open Steam Link; one that does not start is undone automatically", "VIDEO", "PC", "Audio Channels", "Stereo", "5.1 Surround", "7.1 Surround", "Play Audio on the PC", "Optimize Game Settings", "Lets the PC adapt the game to the stream resolution", "Quit the App on the PC After Streaming", "Left and right change it", "Metadata in Your Language", "Gets descriptions and genres in your language; the languages already downloaded stay saved", "Every game with missing data", "Not tried in the last hour", "Not tried in the last day", "Not tried in the last week", "Not tried in the last month", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Day", "Month", "Year", "Hour", "Minute", "RUMBLE", "Charge Limit", "Recharging extra lives...", "Full power. Let's play!", "Press POWER or START to start nuubOS", "SAVE STATES", "Latest", "No saved states yet", "Turn On Hardcore Mode?", "Achievements are earned as on the original console, with no help. While Hardcore Mode is on, save states and fast-forward are off: every game starts from the beginning and only the game's own saves are kept. RetroArch also blocks cheats, rewind and slow motion. You can turn it off at any time.", "Turn On", "Not available in Hardcore Mode", "Save states are off in Hardcore Mode", "SD1", "System and saves", "{0} free of {1}", "Games card", "No card", "Checking…", "Read-only", "The card has errors: games can be played, nothing can be written to it", "Unreadable", "No supported file system (exFAT, FAT32, ext4)", "Ejected", "SD2 ejected: safe to remove", "Eject SD2", "Use SD2 Again", "Create Game Folders", "Adds a folder for each system. Nothing is deleted.", "Format SD2", "Erases everything on the card", "Press again • everything on SD2 will be erased", "BACKUP TO SD2", "SD2 inserted", "Last backup: {0}", "Never backed up", "Insert an SD2 card to back up", "Backup Content", "All", "{0} of {1}", "SD2 removed", "Restore from SD2", "Replaces the data on SD1 with a backup", "Backup of a previous SD1", "Restore it, or keep it aside and start a new backup", "SD2 is read-only", "Profiles & Settings", "Always included. Passwords and accounts are never copied.", "Saves", "Save States", "Game Library", "Play history and collections", "Screenshots & Recordings", "You can format it in Settings › System › Storage", "Covers & Metadata", "Downloaded game information; it can take a lot of space", "New SD2 card: no games found", "Don't Use", "SD2 can't be read", "Erase everything on SD2 ({0})?", "Format", "Restore \"{0}\"?", "SD2 removed: game saved and closed", "This console", "Backup found on SD2", "Start from Scratch", "Restoring…", "Backing up…", "Backup to SD2", "The backup could not be completed", "Formatting SD2", "Formatting…", "SD2 formatted", "The card could not be formatted", "Creating game folders", "Insert the SD2 card with this game", "Its games come back when you insert it again", "Errors found: open Recovery", "Close the game first", "Not in use", "Use SD2", "nuubOS leaves this card alone until you choose to use it", "PROFILE BACKUP", "Backup", "REPAIR & RESET", "Installing update", "Update Channel", "Stable", "RC", "Nightly", "RC and Nightly get new versions first and may have bugs", "The update could not be installed", "Install it from Settings › System › Software Update", "Check Automatically", "Once a day, when connected to Wi-Fi", "Restoring your console", "Keep the console on: it restarts by itself when it is done", "Try Again", "Dusting off your save files…", "Putting the cartridges back in their cases…", "Reminding your games where you left off…", "Untangling the controller cables…", "Giving the high scores back to their owners…", "Polishing every pixel…", "Blowing into the cartridge, just in case…", "Teaching the console your favourite games again…", "What's New", "Scroll", "Polishing the new version…", "Checking every byte twice…", "Making room for new features…", "Tightening a few screws…", "Teaching old buttons new tricks…", "Charge the battery above 30% to install", "The update service cannot be reached. Try again later", "RESTORE", "Destination", "USB Drive", "Restore from Backup", "Entire Console", "What do you want to restore?", "The whole console or a single profile", "Connect a USB drive to back up", "Lost if SD1 is formatted or replaced", "Backup found", "BACKUP", "Starting…", "Waiting for your devices", "No devices yet", "Add a Device", "Another console, a computer or a phone", "DEVICES", "WHAT TO SYNC", "Wants to sync with you", "Accept", "Ignore", "Sync Away from Home", "Finds your devices over the Internet; your data still goes straight between them", "This Console", "Code {0} • Press to show the full ID", "{0}% synced", "Sync Your Saves", "Syncthing keeps your saves the same on all your devices. They travel straight over your network: no account, no cloud. It is not a backup: a save deleted on one device is deleted on the others too.", "What do you want to sync with?", "Another Console", "Two nuubOS consoles share the same saves", "Computer or Server", "A PC or NAS that stays on: where all your consoles meet", "Android Phone", "With the Syncthing-Fork app", "What to Sync", "Choose what this profile shares. Use the same profile on every device: each profile has its own saves.", "On the Other Console", "Turn it on and connect it to the same Wi-Fi network.", "Choose a profile with the same name.", "Open {0}.", "This console: {0}", "Choose the Other Console", "Pick the code the other console shows. If it found this console first, accept its request.", "Looking for consoles on your network…", "Device {0}", "Confirm on the Other Console", "On the other console, accept the request from {0}. The saves start syncing as soon as both consoles connect.", "Waiting for the other device…", "Install Syncthing on the Computer", "Download Syncthing from syncthing.net (Windows, macOS, Linux) or install the Syncthing app on your NAS.", "Start it: its page opens in the browser.", "Keep it running: it is where all your consoles meet.", "Add This Console", "In Syncthing on the computer choose Add Remote Device and pick this console among the nearby devices (code {0}), or type its ID:", "Waiting for the request from the computer…", "Accept the Folders", "The computer now asks to add the nuubOS folders: accept them and choose where to keep them.", "For more consoles, repeat this guide on each one; on the computer, add them to the folders you already have.", "Install Syncthing-Fork", "On your Android phone install Syncthing-Fork from F-Droid or Google Play and open it.", "Connect the phone to the same Wi-Fi network.", "Scan This Code", "In Syncthing-Fork open Devices, tap + and scan this code. Then accept the request that appears here.", "Waiting for the request from the phone…", "The phone now asks to add the nuubOS folders: accept them and choose where to keep them.", "You're All Set", "{0} is connected. From now on your saves sync by themselves whenever both devices are on.", "Add it on your other device, or scan the code with your phone.", "New sync request", "Cannot sync", "Syncthing is still starting. Try again in a moment.", "Device ID", "Allow Relays", "If a direct connection is impossible, the encrypted data may pass through public Syncthing servers", "Covers & Metadata", "Shared by every profile on this console", "Play Activity", "Time played and Recently Played, added up across your devices", "Saves match when the game file has the same name on every device.", "SYNCTHING", "Continue Watching", "Videos", "Recordings", "Music", "Playlists", "Browse", "Shuffle All", "New Playlist", "Playlist name", "Add to Playlist", "Remove from Playlist", "Delete Playlist", "Rename Playlist", "Removed from the playlist", "Shuffle", "Play from the Beginning", "Resume from {0}", "{0} tracks", "{0} videos", "NOW PLAYING", "UP NEXT", "Music Volume", "Screen Off", "The music keeps playing. Press POWER or START to turn the screen back on.", "Songs", "Unknown Artist", "Put videos in the Videos folder and music in the Music folder: on Internal Storage, SD2, a USB drive or a network location.", "Jellyfin", "Sign in to your Jellyfin server", "Signed in as {0}", "Connect to open it", "This playlist is empty. Add songs from an album with Add to Playlist.", "Episode {0}", "Network Location", "Album", "Folder", "Options", "MUSIC", "Pause", "Next Track", "Previous Track", "Game Volume", "Stop Music", "Places", "Copy to Other Panel", "Move to Other Panel", "{0} selected", "{0} items", "Select All", "Clear Selection", "Sort", "Name", "Size", "Date", "Same Folder in Other Panel", "Calculating…", "Delete {0} items?", "Actions", "Mark", "Copying {0}", "Moving {0}", "Loading…", "Open a folder in the other panel first", "A folder cannot go inside itself", "Modified {0}", "Sort: {0}", "Done: {0}", "Remove Location", "Subtitles", "Play", "Albums", "Artists", "{0} albums", "Put your music in a Music folder: on Internal Storage, SD2, a USB drive or a network location.", "Put your videos in a Videos folder: on Internal Storage, SD2, a USB drive or a network location.", "No music yet", "No videos yet", "Add Network Location", "A folder on a PC or NAS", "Server address, for example 192.168.1.10 or nas.local", "Folder on {0}, for example Music", "User name on {0} (empty = guest)", "Password for {0}", "Connected to {0}", "Wrong user name or password", "The server has no folder named {0}", "Cannot reach {0}: check the address and that the computer is on", "Connecting to {0}…", "PC Home Button", "Steam Quick Access", "Wake PC", "Waking up…", "Sends a Wake-on-LAN signal to the PC", "{0} did not wake up", "Check that Wake-on-LAN is enabled on the PC", "Net", "Decode", "Host", "Lost", "Cast Screen", "Stop Casting", "Searching for TVs and receivers…", "No receivers found", "Google Cast", "Miracast", "DLNA • with delay", "Allow the cast on the TV", "Screen Cast", "Casting to {0}", "The picture reaches the TV a few seconds late", "Casting ended", "Casting connection lost", "Casting could not start", "The receiver could not be reached", "The receiver refused the connection", "The receiver cannot show this stream", "Miracast encoder installed", "The Miracast encoder could not be downloaded", "Screen Casting", "Sound on the TV", "Casting Latency", "Low", "Smooth", "Miracast Encoder", "OpenH264 Video Codec provided by Cisco Systems, Inc.", "Installed", "Downloading {0}%", "Low suits playing; Smooth copes with a weak Wi-Fi", "Cisco's H.264 encoder, downloaded from Cisco (about 0.6 MB)", "SCREEN CASTING", "Audio track", "Show track progress", "Off: your global lighting", "Keep lit with the screen off", "Off: the lights turn off with the screen", "Tags", "Backlog", "Playing", "Completed", "100%", "Dropped", "Broken", "Mark your progress, or a game that does not work", "Cheats", "Netplay", "No cheats for this game", "Download Cheats", "Downloading cheats", "Cheat List", "{0} on", "Not available during netplay", "Host Game", "Stop Hosting", "Leave Game", "Hosting • {0} connected", "Connected to {0}", "Waiting for players…", "Cheat {0}", "Get More Emulators", "Downloading emulator", "No other emulators for this system", "Emulator installed", "Cheat Collection", "Not downloaded", "Updated {0}", "About 37 MB from libretro, with cheats for thousands of games", "Update", "Play together with consoles on the same network running nuubOS or RetroArch.", "Search Again", "Searching for netplay games…", "No games found. On the other console, start a game and choose Host Game in its Quick Menu.", "Not in your library", "Needs the emulator {0}", "Hosted by {0}", "Join", "The game could not be joined", "The game restarts from this point as a host", "Looking for emulators…", "Starting netplay…", "Needs a password", "Add to Library", "Which system is {0}?", "Adding {0} to the library", "{0} files added to the library", "Already in the library", "No games found here", "Looking for PCs and NAS on the network…", "Choose a PC or NAS", "Type an Address", "Choose a Folder on {0}", "Type a Folder Name", "Closing game…", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "{0} {1} {2}", "{3} {0} {1} {2}", "No battery", "Screen Layout", "Two Screens", "Large Top Screen", "Picture in Picture", "Single Screen", "Stylus", "Stylus on", "Stylus off", "Right Stick", "Left Stick", "D-Pad", "{0} moves it, L2 touches", "Emulation Accuracy", "Fast", "Accurate", "Choose Accurate if the game misbehaves", "Removes the game, its cover and details from the library for every user. Saves are kept.", "Show Unavailable Games", "Games whose file is missing or on an SD2 card that is not inserted", "Use an Existing Folder", "Join saves, states or screenshots your other devices already share", "Folder ID", "Folder ID {0}", "Shared by {0}", "Leave empty to use the nuubOS folder", "Enter a Folder ID", "Tailscale", "Reach this console from anywhere through your tailnet", "Tailscale's own app, about 25 MB, downloaded from tailscale.com", "Sign in to your tailnet", "Scan the code with your phone, or open the address on another device, and sign in to Tailscale.", "Tailscale could not be downloaded", "Waiting for approval in your tailnet", "Removes Tailscale and takes this console out of your tailnet", "SSH, File Sharing and Web Administration, when on, answer at this address too", "Caps Lock", "Lowercase", "Controller Accessory", "Rumble Pak", "Controller Pak", "One fits at a time: choose Controller Pak if the game saves on it", "AVAILABLE FOLDERS", "Sync {0} as", "Turn Off", "Use the nuubOS Folder", "HyperSleep", "Almost no battery use. Wake with the power button.", "START and the lid also wake it. Uses more battery.", "Diagnostic Mode", "Next {0} starts", "Logs everything for the next 10 starts and saves a report at each restart or power off. Off by default: logging costs performance and card writes.", "No battery: keep the power cable connected until the update is complete", "Fast Startup", "Experimental: starts about 5 seconds faster, but can make the console freeze or restart by itself.", "Checks the memory at every start. Can help if the console freezes or restarts by itself.", "Install PortMaster first", "PortMaster", "Download PortMaster", "Downloading PortMaster", "PortMaster could not be downloaded", "Open PortMaster", "Browse, install and update ports over Wi-Fi", "Remove PortMaster", "The installed ports stay, but need PortMaster to start", "PortMaster could not be started", "Open-source manager of ports: games and engines made for handhelds, downloaded over Wi-Fi. Some ports need files from a game you own.", "New versions install when this page checks for updates", "PORTMASTER", "Quit PortMaster", "Swap Confirm/Back Buttons", "Use the opposite face button to confirm in menus. Games are not affected.", "Experimental: it can make the console unstable. Press again to turn it on.", "1 port", "{0} ports", "Music & Videos Access", "Off: this port cannot see your music and videos", "On: this port can read your music and videos, not change them", "1x", "2x", "Auto: 1x on the console, 2x on a TV", "2x is sharper but can slow the game down", "Fast can draw smoke and glass wrong", "Terminal", "TERMINAL", "Quit Terminal", "The terminal could not be opened", "Press Power to Sleep", "Hold the power button for the power menu.", "The power button opens the power menu.", "RetroArch in the Quick Menu", "Opens RetroArch's own menu during a game", "RetroArch could not be opened", "RETROARCH", "Quit RetroArch", "Reset RetroArch Settings", "Puts the current user's RetroArch options, core options and remaps back to the defaults. Games, saves and states are kept.", "RetroArch settings reset", "Disc", "Disc {0}", "{0} of {1}", "Vibration Intensity", "Light", "Strong", "Skips the faintest vibration some games keep sending", "Every vibration the game asks for", "Vibration", "Picture Position", "Where the game sits when it does not fill the screen", "Top", "Center", "Bottom", "Square Pixels", "Games", "The ROM folder on this console's card, shared by every profile", "Games on SD2", "The SD2 card's ROM folder; it waits while the card is out", "Volume Button Step", "Cover Region", "Box art from this region when there is one. Fill Missing Data changes the covers already downloaded.", "USA", "Europe", "Japan", "World", "Small Screen Position", "Bottom Right", "Bottom Left", "Top Right", "Top Left", "Ports on SD2", "PortMaster and the ports in the ports folder of the SD2 card. The ports of the other card stay there.", "Moving ports", "{0} ports were already there: their copies stayed on the other card", "The ports could not be moved", "Data on SD2", "Moving…", "Waiting for the SD2 card", "{0} files were already there: the other copies are in the conflicts folder", "Saves, states, BIOS and covers", "Use SD1 without the card's data?", "Use SD1", "SD2 holds your data: move it to SD1 first", "Insert the SD2 card with your data", "The data could not be moved", "Offline Achievements", "Sent when you are back online", "Casual only: off in Hardcore Mode", "System ({0})", "{0} games use their own settings", "Apply to All Games", "Reset System Settings", "{0} Settings", "Settings shared by every game of this system", "System Settings", "Emulator and picture for all the games of a system", "Controls", "Choose what each button does in the game", "Reset Controls", "Cross", "Circle", "Triangle", "Square", "Custom", "Frameskip", "Auto (up to 3)", "Auto skips frames only when the game slows down", "Wrap Around Rows", "On Home, going past the last item returns to the first", "Search System", "Change it for a port of a game from another system.", "As in Settings ({0})", "Same as the game ({0})", "Advanced Search", "Change it if the game is not found or the match is wrong.", "Permanently deletes the game's folder and everything in it for every user. Saves are kept.", "USB Audio", "Integer", "Integer (Overscale)", "Smart", "Library", "PICTURE", "SAVES", "EXTRAS", "COVERS & INFO", "FILES", "SPEED", "EMULATOR", "CONTROLS", "Buttons", "Which button confirms?", "Press the button you want to confirm with. The other one goes back. You can change this later in Settings.", "Bottom Button", "Right Button", "Open Lid to Wake", "Opening the lid wakes the console. Sleep with the lid closed uses more battery. After 3 hours it switches to HyperSleep.", "Closing the lid uses HyperSleep: only the power button wakes it.", "EXPERIMENTAL"];
 
     in-out property <string> topbar-time: "--:--";
     in-out property <string> current-user-name: root.i18n-strings[204];
@@ -2887,6 +3151,8 @@ export component HomeWindow inherits Window {
     property <int> controller-count: root.topbar-controllers.length;
 
     in-out property <bool> settings-open: false;
+    in property <string> list-pos-text: "";
+    in property <bool> list-pos-shown: false;
 
     /* Home (EPIC-001) and Game Library browsing (EPIC-011), fed by
      * nuubos-libraryd. home-row: 0 Recently Played, 1 Systems,
@@ -2922,10 +3188,10 @@ export component HomeWindow inherits Window {
     in-out property <int> home-sheet-index: 0;
     in-out property <int> home-sheet-scroll: 0;
     out property <int> home-sheet-visible-rows: max(3, min(7, floor((root.height - 200px) / 52px)));
-    /* Start Game (Confirm held on a game card, user request 2026-10-11):
-     * a bottom sheet over Home. Row 0 = Start from the Beginning, rows
-     * 1.. = start-sheet-items (newest first); start-sheet-scroll is the
-     * first save shown. */
+    /* Start Game (Confirm held on a game card, user request 2026-10-11;
+     * a full page since 2026-12-17, SavesPage): index 0.. =
+     * start-sheet-items (newest first), items.length = Start from the
+     * Beginning; start-sheet-scroll is the first card shown. */
     in-out property <bool> start-sheet-open: false;
     in-out property <string> start-sheet-title: "";
     in-out property <string> start-sheet-system: "";
@@ -2936,7 +3202,7 @@ export component HomeWindow inherits Window {
     in-out property <bool> start-sheet-hardcore: false;
     in-out property <int> start-sheet-index: 0;
     in-out property <int> start-sheet-scroll: 0;
-    out property <int> start-sheet-visible-rows: max(1, min(8, floor((root.height - 286px) / 50px)));
+    out property <int> start-sheet-visible-rows: saves-page.visible-cards;
     /* A Home modal (sheet) owns Confirm/Back. */
     property <bool> home-modal: root.home-sheet-open || root.start-sheet-open;
     in-out property <bool> library-scanning: false;
@@ -2945,6 +3211,9 @@ export component HomeWindow inherits Window {
     in-out property <int> home-empty-variant: 0;
     in-out property <string> home-notice: "";
     in-out property <bool> library-open: false;
+    /* Game View (GitHub #48, libraryd GAME_VIEW): the games of a system
+     * or collection as a list of titles next to the focused cover. */
+    in property <bool> library-list: false;
     /* Game loading screen (user request 2026-10-09): shown from the launch
      * request until the game session ends; the bar animates only while
      * the game is starting (busy), so Home stops drawing under RetroArch. */
@@ -3025,13 +3294,18 @@ export component HomeWindow inherits Window {
     property <length> library-cell-w: root.library-cell-h * root.library-aspect;
     /* +0.01: when the width sets the cell (square screens) the quotient is
      * the column count itself and float error would floor it one lower. */
-    out property <int> library-columns: max(1, floor((root.width - 2 * root.home-pad + root.home-gap)
+    out property <int> library-columns: root.library-list ? 1 : max(1, floor((root.width - 2 * root.home-pad + root.home-gap)
         / (root.library-cell-w + root.home-gap) + 0.01));
+    /* List view: rows like the Settings lists, the cover column on the
+     * right (about 40 % of the width, half on square screens). */
+    property <length> library-list-row-h: 40px * root.home-s * Theme.text-scale;
+    property <length> library-list-w: (root.width - 2 * root.home-pad) * (root.width < root.height * 1.2 ? 0.5 : 0.56);
     /* Rust decodes covers once at this logical height (x scale factor)
      * and only for grid rows near the visible ones. */
     out property <length> home-cover-h: max(root.home-big-h, root.library-cell-h);
-    out property <int> library-visible-rows: max(1, ceil(root.library-view-h
-        / (root.library-cell-h + root.home-gap)));
+    out property <int> library-visible-rows: root.library-list
+        ? max(1, floor((root.library-view-h - 8px) / root.library-list-row-h))
+        : max(1, ceil(root.library-view-h / (root.library-cell-h + root.home-gap)));
     property <HomeCard> home-focused: root.library-open ? root.library-games[root.library-index]
         : root.find-open ? root.find-results[root.find-result-index]
         : root.home-row == 0 ? root.home-recent[root.home-recent-index]
@@ -3255,8 +3529,11 @@ export component HomeWindow inherits Window {
      * (System Sounds, Navigation Sounds, Power Sounds). Rust reads the
      * section starts to map rows and scroll. */
     out property <int> da-temp: root.display-color-temperature-available ? 1 : 0;
-    out property <int> da-audio-start: 1 + root.da-temp;
-    out property <int> da-sounds-start: 8 + root.da-temp;
+    /* DISPLAY: Brightness, Color Temperature (when supported), Text Size. */
+    out property <int> da-audio-start: 2 + root.da-temp;
+    out property <int> da-sounds-start: 9 + root.da-temp;
+    /* Text Size (GitHub #64): 0 Default, 1 Large, 2 Extra Large. */
+    in-out property <int> text-size: 0;
     /* SCREEN CASTING (EPIC-029): Sound on the TV, Casting Latency, Miracast
      * Encoder; only while nuubos-castd runs. */
     in-out property <bool> cast-available: false;
@@ -3280,7 +3557,9 @@ export component HomeWindow inherits Window {
     out property <int> system-storage-start: 0;
     out property <int> system-support-start: 4;
     out property <int> system-experimental-start: 6;
-    out property <int> system-rows: 7 + (root.system-lid-present ? 1 : 0);
+    out property <int> system-rows: 7 + (root.system-lid-present ? 1 : 0) + (root.system-hdmi-5v-supported ? 1 : 0);
+    /* Power HDMI Adapters: after Open Lid to Wake when that row is shown. */
+    out property <int> system-hdmi-row: 7 + (root.system-lid-present ? 1 : 0);
     /* Power (category 5, settings-view 69): ENERGY SAVING (0-4), BATTERY
      * (5-6, 7 Charge Limit when the battery driver has one), CONNECTED
      * DEVICES (after them; one "none" row when empty). */
@@ -3290,6 +3569,9 @@ export component HomeWindow inherits Window {
     /* Clamshells: Open Lid to Wake (System › EXPERIMENTAL). */
     in-out property <bool> system-lid-present: false;
     in-out property <bool> system-lid-wake: true;
+    /* HDMI 5 V on battery for adapters (System › EXPERIMENTAL). */
+    in-out property <bool> system-hdmi-5v-supported: false;
+    in-out property <bool> system-hdmi-5v: false;
     out property <int> power-battery-start: 5;
     out property <int> power-devices-start: root.power-battery-start + (root.system-charge-limit-supported ? 3 : 2);
     in-out property <string> system-version: root.i18n-strings[205];
@@ -3729,7 +4011,9 @@ export component HomeWindow inherits Window {
      * pane header band is fixed, and every row is placed by srow-y(). Pixel
      * density for HDMI/TV belongs to the compositor output scale, so these
      * logical sizes stay readable at any physical resolution. */
-    property <length> settings-row-height: max(42px, min(60px, root.height * 0.0875));
+    /* Taller with a larger Text Size (two-line rows keep their room); the
+     * visible-row counts below follow, so the lists scroll sooner. */
+    property <length> settings-row-height: max(42px, min(60px, root.height * 0.0875)) * Theme.text-scale;
     property <length> settings-row-gap: 8px;
     property <length> settings-row-step: root.settings-row-height + root.settings-row-gap;
     /* An application header's meta line needs one more band. */
@@ -4102,7 +4386,7 @@ export component HomeWindow inherits Window {
                 width: (parent.width - 76px) / 2 - self.x - 12px;
                 text: root.current-user-name;
                 color: Theme.text;
-                font-size: 19px;
+                font-size: (19px) * Theme.text-scale;
                 font-weight: 500;
                 overflow: elide;
             }
@@ -4115,7 +4399,7 @@ export component HomeWindow inherits Window {
                 horizontal-alignment: center;
                 text: root.topbar-time;
                 color: Theme.text;
-                font-size: 19px;
+                font-size: (19px) * Theme.text-scale;
                 font-weight: 500;
             }
 
@@ -4184,6 +4468,7 @@ export component HomeWindow inherits Window {
                 text: root.battery-label;
                 visible: root.battery-state != "absent";
                 color: #e5e7eb;
+                /* Fixed: the status icons sit at fixed places (Text Size). */
                 font-size: 18px;
                 font-weight: 700;
             }
@@ -4365,7 +4650,7 @@ export component HomeWindow inherits Window {
                             overflow: elide;
                             vertical-alignment: center;
                             color: root.find-query != "" ? Theme.text : Theme.text-faint;
-                            font-size: 18px * find-view.s;
+                            font-size: (18px * find-view.s) * Theme.text-scale;
                             font-weight: root.find-query != "" ? 600 : 400;
                         }
                     }
@@ -4404,7 +4689,7 @@ export component HomeWindow inherits Window {
                                     text: chip.label;
                                     vertical-alignment: center;
                                     color: chip.active || chip-box.sel ? Theme.on-secondary-container : Theme.text-secondary;
-                                    font-size: 14px * find-view.s;
+                                    font-size: (14px * find-view.s) * Theme.text-scale;
                                     font-weight: 600;
                                 }
                             }
@@ -4459,7 +4744,7 @@ export component HomeWindow inherits Window {
                                     vertical-alignment: center;
                                     overflow: elide;
                                     color: pill.sel ? Theme.on-primary : Theme.text;
-                                    font-size: 15px * find-view.s;
+                                    font-size: (15px * find-view.s) * Theme.text-scale;
                                     font-weight: 600;
                                 }
                             }
@@ -4586,7 +4871,7 @@ export component HomeWindow inherits Window {
                         text: home-view.status != "" ? home-view.status
                             : root.library-detail + (root.library-sort-hint != "" ? " · " + root.library-sort-hint : "");
                         color: Theme.text-secondary;
-                        font-size: 14px * root.home-s;
+                        font-size: (14px * root.home-s) * Theme.text-scale;
                         vertical-alignment: center;
                     }
                 }
@@ -4619,7 +4904,7 @@ export component HomeWindow inherits Window {
                             width: root.library-cell-w;
                             height: root.library-cell-h;
                             background: #00000000;
-                            if abs(cell.grid-row - library-grid.focus-row) <= root.library-visible-rows + 1: Rectangle {
+                            if !root.library-list && abs(cell.grid-row - library-grid.focus-row) <= root.library-visible-rows + 1: Rectangle {
                                 property <bool> wide: card.aspect > root.library-aspect;
                                 width: self.wide ? root.library-cell-w : root.library-cell-h * card.aspect;
                                 height: self.wide ? root.library-cell-w / card.aspect : root.library-cell-h;
@@ -4643,7 +4928,7 @@ export component HomeWindow inherits Window {
                             }
                         }
                         /* Under the focused cover, kept inside the grid. */
-                        if root.home-focus-valid: HomeInfoPanel {
+                        if root.home-focus-valid && !root.library-list: HomeInfoPanel {
                             /* Always on the screen's side margin, like the
                              * header (user request 2026-10-10), whatever the
                              * column, cover shape or grid centring. */
@@ -4665,6 +4950,99 @@ export component HomeWindow inherits Window {
                         background: @linear-gradient(180deg, Theme.background 0%, Theme.background.transparentize(1.0) 100%);
                         opacity: library-grid.v-scroll > 0px ? 1.0 : 0.0;
                         animate opacity { duration: 200ms; }
+                    }
+                }
+                /* List view (GitHub #48): titles on the left, the focused
+                 * game's cover and info on the right. */
+                if root.library-list: lib-list := Rectangle {
+                    property <length> step: root.library-list-row-h;
+                    property <length> view-h: root.library-view-h - 4px;
+                    property <length> content-h: root.library-games.length * self.step;
+                    /* The focused row stays in the middle once the list
+                     * scrolls, never past either end. */
+                    property <length> scroll: max(0px, min(root.library-index * self.step - (self.view-h - self.step) / 2,
+                        self.content-h - self.view-h));
+                    property <length> side-x: root.home-pad + root.library-list-w + 16px * root.home-s;
+                    property <length> side-w: parent.width - self.side-x - root.home-pad;
+                    property <length> info-h: root.library-info-h;
+                    x: 0;
+                    y: root.library-head-h;
+                    width: parent.width;
+                    height: self.view-h;
+
+                    Rectangle {
+                        x: root.home-pad;
+                        width: root.library-list-w;
+                        height: parent.height;
+                        clip: true;
+                        Rectangle {
+                            y: -lib-list.scroll;
+                            width: parent.width;
+                            height: lib-list.content-h;
+                            animate y { duration: 140ms; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
+                            for card[i] in root.library-games: Rectangle {
+                                y: i * root.library-list-row-h;
+                                width: parent.width;
+                                height: root.library-list-row-h;
+                                if abs(i - root.library-index) <= root.library-visible-rows + 2: Rectangle {
+                                    property <bool> focused: i == root.library-index;
+                                    x: 0; y: 2px;
+                                    width: parent.width; height: parent.height - 4px;
+                                    border-radius: Shape.medium;
+                                    background: self.focused ? Theme.secondary-container : #00000000;
+                                    Rectangle {
+                                        x: 12px * root.home-s;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 8px * root.home-s; height: self.width;
+                                        border-radius: self.width / 2;
+                                        background: card.accent;
+                                        opacity: card.available ? 1.0 : 0.4;
+                                    }
+                                    MarqueeText {
+                                        x: 30px * root.home-s;
+                                        width: parent.width - self.x - 12px * root.home-s;
+                                        height: parent.height;
+                                        label: card.title;
+                                        active: parent.focused;
+                                        text-color: !card.available ? Theme.text-secondary
+                                            : parent.focused ? Theme.on-secondary-container : Theme.text;
+                                        text-size: 17px * root.home-s;
+                                        text-weight: parent.focused ? 600 : 400;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.home-focus-valid: Rectangle {
+                        property <length> box-h: parent.height - parent.info-h - 10px * root.home-s;
+                        property <float> box-aspect: parent.side-w / max(1px, self.box-h);
+                        property <bool> wide: root.home-focused.aspect > self.box-aspect;
+                        x: parent.side-x;
+                        width: parent.side-w;
+                        height: parent.height;
+                        Rectangle {
+                            width: parent.wide ? parent.width : parent.box-h * root.home-focused.aspect;
+                            height: parent.wide ? parent.width / root.home-focused.aspect : parent.box-h;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.box-h - self.height) / 2;
+                            HomeCardView {
+                                width: parent.width; height: parent.height;
+                                draw-ring: false;
+                                card: root.home-focused;
+                                focused: false;
+                                unavailable-label: root.i18n-strings[205];
+                            }
+                        }
+                        HomeInfoPanel {
+                            x: 0;
+                            y: parent.box-h + 10px * root.home-s;
+                            width: parent.width;
+                            height: lib-list.info-h;
+                            card: root.home-focused;
+                            notice: root.home-notice;
+                            unavailable-label: root.i18n-strings[205];
+                            s: root.home-s * 0.85;
+                        }
                     }
                 }
             }
@@ -4739,157 +5117,30 @@ export component HomeWindow inherits Window {
             }
         }
 
-        /* Start Game: bottom sheet rising from the action bar, the game on
-         * top (cover, title, system), Start from the Beginning first, then
-         * the save states, newest first with a Latest chip. */
-        Rectangle {
-            x: 0; y: 50px; width: parent.width; height: parent.height - 102px;
-            background: root.start-sheet-open ? #000000a0 : #00000000;
+        /* Start Game: a full page between the status bar and the action
+         * bar (SavesPage). */
+        /* An opaque page at once (Home never shows through, also when it
+         * replaces Game Details); only its content rises in. */
+        saves-page := SavesPage {
+            x: 0; y: 50px;
+            width: parent.width; height: parent.height - 102px;
+            open: root.start-sheet-open;
             visible: root.start-sheet-open && !root.settings-open;
-            start-sheet := Rectangle {
-                property <length> row-h: 46px;
-                property <length> step: 50px;
-                property <length> list-y: 160px;
-                property <int> shown: min(root.start-sheet-items.length, root.start-sheet-visible-rows);
-                width: min(parent.width - 24px, 560px);
-                height: self.list-y + (root.start-sheet-items.length == 0 ? 36px : self.shown * self.step) + 8px;
-                x: (parent.width - self.width) / 2;
-                /* Slides up once when opened; nothing moves afterwards. */
-                y: root.start-sheet-open ? parent.height - self.height : parent.height;
-                animate y { duration: 200ms; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
-                background: Theme.surface-container-high;
-                border-top-left-radius: Shape.extra-large;
-                border-top-right-radius: Shape.extra-large;
-                clip: true;
-
-                /* Drag handle (M3 bottom sheet). */
-                Rectangle {
-                    x: (parent.width - self.width) / 2; y: 8px; width: 32px; height: 4px;
-                    border-radius: 2px;
-                    background: Theme.outline-variant;
-                }
-                Rectangle {
-                    x: 20px; y: 22px; width: 36px; height: 48px;
-                    border-radius: 6px;
-                    background: Theme.surface-container-highest;
-                    clip: true;
-                    if root.start-sheet-has-cover: Image {
-                        width: parent.width; height: parent.height;
-                        source: root.start-sheet-cover;
-                        image-fit: cover;
-                    }
-                    if !root.start-sheet-has-cover: Image {
-                        x: 8px; y: 14px; width: 20px; height: 20px;
-                        source: @image-url("assets/icons/gamepad.svg");
-                        colorize: Theme.text-dim;
-                    }
-                }
-                MarqueeText {
-                    x: 68px; y: 22px; width: parent.width - 88px; height: 26px;
-                    label: root.start-sheet-title;
-                    text-color: Theme.text; text-size: 19px; text-weight: 700;
-                    active: true;
-                }
-                MarqueeText {
-                    x: 68px; y: 50px; width: parent.width - 88px; height: 18px;
-                    label: root.start-sheet-system;
-                    text-color: Theme.text-dim; text-size: 13px;
-                    active: false;
-                }
-
-                /* Start from the Beginning. */
-                new-row := Rectangle {
-                    property <bool> sel: root.start-sheet-index == 0;
-                    x: 10px; y: 82px; width: parent.width - 20px; height: start-sheet.row-h;
-                    border-radius: Shape.medium;
-                    background: self.sel ? Theme.secondary-container : #00000000;
-                    Rectangle {
-                        x: 10px; y: (parent.height - self.height) / 2; width: 32px; height: 32px;
-                        border-radius: Shape.small;
-                        background: parent.sel ? Theme.primary : Theme.surface-container-highest;
-                        DetailIcon {
-                            x: 8px; y: 8px; width: 16px; height: 16px;
-                            icon: 9;
-                            ink: new-row.sel ? Theme.on-primary : Theme.text-secondary;
-                        }
-                    }
-                    MarqueeText {
-                        x: 54px; y: 0; width: parent.width - 66px; height: parent.height;
-                        label: root.i18n-strings[764];
-                        text-color: parent.sel ? Theme.on-secondary-container : Theme.text;
-                        text-size: 16px; text-weight: parent.sel ? 600 : 500;
-                        active: parent.sel;
-                    }
-                }
-
-                SettingsSectionHeader {
-                    x: 22px; y: 136px; width: parent.width - 44px;
-                    label: root.i18n-strings[904];
-                }
-                if root.start-sheet-items.length == 0: Text {
-                    x: 22px; y: start-sheet.list-y; width: parent.width - 44px; height: 30px;
-                    vertical-alignment: center;
-                    text: root.start-sheet-hardcore ? root.i18n-strings[911] : root.i18n-strings[906];
-                    color: Theme.text-dim; font-size: 14px;
-                }
-                for item[i] in root.start-sheet-items: save-row := Rectangle {
-                    property <bool> sel: root.start-sheet-index == i + 1;
-                    x: 10px; y: start-sheet.list-y + (i - root.start-sheet-scroll) * start-sheet.step;
-                    width: parent.width - 20px; height: start-sheet.row-h;
-                    visible: i >= root.start-sheet-scroll && i < root.start-sheet-scroll + root.start-sheet-visible-rows;
-                    border-radius: Shape.medium;
-                    background: self.sel ? Theme.secondary-container : #00000000;
-                    Rectangle {
-                        x: 10px; y: (parent.height - self.height) / 2; width: 32px; height: 32px;
-                        border-radius: Shape.small;
-                        background: save-row.sel ? Theme.primary : Theme.surface-container-highest;
-                        if item.tile != "": Text {
-                            width: parent.width; height: parent.height;
-                            horizontal-alignment: center; vertical-alignment: center;
-                            text: item.tile;
-                            color: save-row.sel ? Theme.on-primary : Theme.text-secondary;
-                            font-size: 15px; font-weight: 700;
-                        }
-                        if item.tile == "": DetailIcon {
-                            x: 8px; y: 8px; width: 16px; height: 16px;
-                            icon: 12;
-                            ink: save-row.sel ? Theme.on-primary : Theme.text-secondary;
-                        }
-                    }
-                    latest-chip := Rectangle {
-                        x: parent.width - 12px - self.width; y: (parent.height - self.height) / 2;
-                        width: item.latest ? latest-text.preferred-width + 16px : 0px; height: 22px;
-                        border-radius: 11px;
-                        background: Theme.primary-container;
-                        visible: item.latest;
-                        latest-text := Text {
-                            x: 8px; height: parent.height;
-                            vertical-alignment: center;
-                            text: root.i18n-strings[905];
-                            color: Theme.on-primary-container; font-size: 11px; font-weight: 600;
-                        }
-                    }
-                    VerticalLayout {
-                        x: 54px;
-                        width: latest-chip.x - self.x - 10px;
-                        alignment: center;
-                        MarqueeText {
-                            height: 22px;
-                            label: item.label;
-                            text-color: save-row.sel ? Theme.on-secondary-container : Theme.text;
-                            text-size: 16px; text-weight: save-row.sel ? 600 : 500;
-                            active: save-row.sel;
-                        }
-                        MarqueeText {
-                            height: 16px;
-                            label: item.detail;
-                            text-color: Theme.text-dim;
-                            text-size: 12px;
-                            active: save-row.sel;
-                        }
-                    }
-                }
-            }
+            s: min(root.home-s, max(1.0, self.width / 640px));
+            title: root.start-sheet-title;
+            system-name: root.start-sheet-system;
+            cover: root.start-sheet-cover;
+            has-cover: root.start-sheet-has-cover;
+            items: root.start-sheet-items;
+            index: root.start-sheet-index;
+            scroll: root.start-sheet-scroll;
+            hardcore: root.start-sheet-hardcore;
+            continue-label: root.i18n-strings[763];
+            fresh-label: root.i18n-strings[764];
+            section-label: root.i18n-strings[904];
+            latest-label: root.i18n-strings[905];
+            note: root.start-sheet-hardcore ? root.i18n-strings[911]
+                : root.start-sheet-items.length == 0 ? root.i18n-strings[906] : "";
         }
 
         /* Settings shell: thematic categories only, no fake functionality. */
@@ -4914,7 +5165,7 @@ export component HomeWindow inherits Window {
                     : root.details-active ? (root.details-shell-title != "" ? root.details-shell-title : root.i18n-strings[522])
                     : root.i18n-strings[3];
                 color: Theme.text;
-                font-size: 28px;
+                font-size: (28px) * Theme.text-scale;
                 font-weight: 600;
                 visible: !root.app-shell && !root.shell-covered;
             }
@@ -4963,7 +5214,7 @@ export component HomeWindow inherits Window {
                     Text {
                         text: root.details-title;
                         color: Theme.text;
-                        font-size: 17px;
+                        font-size: (17px) * Theme.text-scale;
                         font-weight: 700;
                         wrap: word-wrap;
                     }
@@ -4971,7 +5222,7 @@ export component HomeWindow inherits Window {
                     Text {
                         text: root.details-subtitle;
                         color: Theme.primary;
-                        font-size: 13px;
+                        font-size: (13px) * Theme.text-scale;
                         font-weight: 600;
                         wrap: word-wrap;
                     }
@@ -4980,7 +5231,7 @@ export component HomeWindow inherits Window {
                     Text {
                         text: root.settings-view == 51 ? "" : root.details-description;
                         color: Theme.text-secondary;
-                        font-size: 13px;
+                        font-size: (13px) * Theme.text-scale;
                         wrap: word-wrap;
                         vertical-stretch: 1;
                         overflow: elide;
@@ -5021,7 +5272,7 @@ export component HomeWindow inherits Window {
                     vertical-alignment: center;
                     text: root.app-shell-kicker.to-uppercase();
                     color: Theme.primary;
-                    font-size: 12px;
+                    font-size: (12px) * Theme.text-scale;
                     font-weight: 700;
                     letter-spacing: 1.2px;
                     overflow: elide;
@@ -5654,6 +5905,21 @@ export component HomeWindow inherits Window {
                     visible: root.page-system && root.system-lid-present
                         && root.sec-row-visible(7, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                 }
+                /* Power HDMI Adapters: 5 V on the HDMI port on battery, for
+                 * adapters that take their power from it (CRT converters). */
+                SettingsSelectableRow {
+                    x: root.settings-content-x;
+                    y: root.sec-row-y(root.system-hdmi-row, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
+                    width: root.settings-content-width;
+                    height: root.settings-row-height;
+                    title: root.i18n-strings[1521];
+                    detail: root.system-hdmi-5v ? root.i18n-strings[1522] : root.i18n-strings[1523];
+                    toggle: true;
+                    toggle-on: root.system-hdmi-5v;
+                    selected: root.settings-view == 19 && root.system-index == root.system-hdmi-row;
+                    visible: root.page-system && root.system-hdmi-5v-supported
+                        && root.sec-row-visible(root.system-hdmi-row, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
+                }
 
                 /* Live System Information. All rows are selectable for consistent
                  * controller navigation, but Confirm intentionally performs no action. */
@@ -5942,12 +6208,12 @@ export component HomeWindow inherits Window {
                     spacing: 8px;
                     visible: root.settings-view == 14;
                     VerticalLayout { alignment: center; MenuActionHint { } }
-                    Text { text: "+"; color: Theme.text-secondary; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "+"; color: Theme.text-secondary; font-size: (16px) * Theme.text-scale; font-weight: 700; vertical-alignment: center; }
                     VerticalLayout { alignment: center; StartActionHint { } }
                     Text {
                         text: root.i18n-strings[740];
                         color: Theme.text-secondary;
-                        font-size: 15px;
+                        font-size: (15px) * Theme.text-scale;
                         vertical-alignment: center;
                         overflow: elide;
                         horizontal-stretch: 0;
@@ -6055,6 +6321,12 @@ export component HomeWindow inherits Window {
                         value: root.display-color-temperature + root.i18n-strings[224],
                         enabled: true, toggle: false, on: false,
                         shown: root.display-color-temperature-available, slider: false, fraction: 0,
+                    },
+                    {
+                        pos: 1 + root.da-temp,
+                        title: root.i18n-strings[1524],
+                        value: root.text-size == 2 ? root.i18n-strings[1526] : root.text-size == 1 ? root.i18n-strings[1525] : root.i18n-strings[303],
+                        enabled: true, toggle: false, on: false, shown: true, slider: false, fraction: 0,
                     },
                     { pos: root.da-audio-start, title: root.i18n-strings[133], value: root.audio-output-label, enabled: true, toggle: false, on: false, shown: true, slider: false, fraction: 0 },
                     {
@@ -6648,6 +6920,10 @@ export component HomeWindow inherits Window {
                 if !root.settings-open && root.home-modal: ActionHint {
                     kind: "face"; face-position: root.select-face-position; label: root.i18n-strings[185];
                 }
+                /* Start Game sheet: North deletes the selected save (twice). */
+                if !root.settings-open && root.start-sheet-open && root.start-sheet-index < root.start-sheet-items.length && !root.start-sheet-hardcore: ActionHint {
+                    kind: "face"; face-position: root.context-face-position; label: root.i18n-strings[618];
+                }
                 if !root.settings-open && !root.home-modal && root.home-focus-valid: ActionHint {
                     kind: "face"; face-position: root.select-face-position;
                     label: root.home-focused.kind == 0 ? root.i18n-strings[413] : root.i18n-strings[414];
@@ -6753,7 +7029,7 @@ export component HomeWindow inherits Window {
                 horizontal-alignment: center;
                 text: root.launch-title;
                 color: Theme.text;
-                font-size: 24px * launch-view.s;
+                font-size: (24px * launch-view.s) * Theme.text-scale;
                 font-weight: 700;
                 overflow: elide;
             }
@@ -6789,7 +7065,7 @@ export component HomeWindow inherits Window {
                 horizontal-alignment: center;
                 text: root.i18n-strings[811];
                 color: Theme.text-secondary;
-                font-size: 15px * launch-view.s;
+                font-size: (15px * launch-view.s) * Theme.text-scale;
             }
         }
     }
@@ -6836,7 +7112,7 @@ export component HomeWindow inherits Window {
             if oob-hero.ready: Text {
                 text: root.i18n-strings[394];
                 color: Theme.text;
-                font-size: 26px * oob-hero.type-scale;
+                font-size: (26px * oob-hero.type-scale) * Theme.text-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 wrap: word-wrap;
@@ -6854,7 +7130,7 @@ export component HomeWindow inherits Window {
                     height: oob-hero.greet-h;
                     text: oob-hero.greetings[Math.mod(oob-hero.greet-n + k, oob-hero.greetings.length)];
                     color: Theme.text;
-                    font-size: 26px * oob-hero.type-scale;
+                    font-size: (26px * oob-hero.type-scale) * Theme.text-scale;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -6869,7 +7145,7 @@ export component HomeWindow inherits Window {
                     max-width: 520px;
                     text: oob-hero.ready ? root.i18n-strings[395] : root.i18n-strings[389];
                     color: Theme.text-secondary;
-                    font-size: 16px * oob-hero.type-scale;
+                    font-size: (16px * oob-hero.type-scale) * Theme.text-scale;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }
@@ -6939,7 +7215,7 @@ export component HomeWindow inherits Window {
             Text {
                 text: root.i18n-strings[1490];
                 color: Theme.text;
-                font-size: 26px * oob-buttons.type-scale;
+                font-size: (26px * oob-buttons.type-scale) * Theme.text-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 wrap: word-wrap;
@@ -6950,7 +7226,7 @@ export component HomeWindow inherits Window {
                     max-width: 520px;
                     text: root.i18n-strings[1491];
                     color: Theme.text-secondary;
-                    font-size: 16px * oob-buttons.type-scale;
+                    font-size: (16px * oob-buttons.type-scale) * Theme.text-scale;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }
@@ -6982,7 +7258,7 @@ export component HomeWindow inherits Window {
                         width: parent.width - 16px;
                         text: card.label;
                         color: Theme.text;
-                        font-size: 16px * oob-buttons.type-scale;
+                        font-size: (16px * oob-buttons.type-scale) * Theme.text-scale;
                         font-weight: 600;
                         horizontal-alignment: center;
                         wrap: word-wrap;
@@ -7059,7 +7335,7 @@ export component HomeWindow inherits Window {
             Text {
                 text: root.i18n-strings[518];
                 color: Theme.text;
-                font-size: 24px * safe-hero.type-scale;
+                font-size: (24px * safe-hero.type-scale) * Theme.text-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
             }
@@ -7069,7 +7345,7 @@ export component HomeWindow inherits Window {
                     width: safe-hero.column;
                     text: root.i18n-strings[519];
                     color: Theme.text-secondary;
-                    font-size: 15px * safe-hero.type-scale;
+                    font-size: (15px * safe-hero.type-scale) * Theme.text-scale;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }
@@ -7119,7 +7395,7 @@ export component HomeWindow inherits Window {
                     height: 2 * 18px * safe-hero.type-scale;
                     text: safe-hero.detail;
                     color: Theme.text-faint;
-                    font-size: 13px * safe-hero.type-scale;
+                    font-size: (13px * safe-hero.type-scale) * Theme.text-scale;
                     horizontal-alignment: center;
                     vertical-alignment: top;
                     wrap: word-wrap;
@@ -7183,7 +7459,7 @@ export component HomeWindow inherits Window {
             width: sync-guide.column - (root.sync-guide-step >= 0 ? 110px : 0px);
             text: root.sync-guide-title;
             color: Theme.text;
-            font-size: 22px * sync-guide.s;
+            font-size: (22px * sync-guide.s) * Theme.text-scale;
             font-weight: 700;
             wrap: word-wrap;
         }
@@ -7229,13 +7505,13 @@ export component HomeWindow inherits Window {
             if root.sync-guide-body != "": Text {
                 text: root.sync-guide-body;
                 color: Theme.text-secondary;
-                font-size: 16px * sync-guide.s;
+                font-size: (16px * sync-guide.s) * Theme.text-scale;
                 wrap: word-wrap;
             }
             if root.sync-guide-code != "": Text {
                 text: root.sync-guide-code;
                 color: Theme.accent;
-                font-size: 28px * sync-guide.s;
+                font-size: (28px * sync-guide.s) * Theme.text-scale;
                 font-weight: 800;
                 letter-spacing: 4px;
                 horizontal-alignment: sync-guide.wide && root.sync-guide-show-qr ? TextHorizontalAlignment.left : TextHorizontalAlignment.center;
@@ -7243,7 +7519,7 @@ export component HomeWindow inherits Window {
             if root.sync-guide-id != "": Text {
                 text: root.sync-guide-id;
                 color: Theme.text;
-                font-size: 15px * sync-guide.s;
+                font-size: (15px * sync-guide.s) * Theme.text-scale;
                 font-weight: 600;
                 wrap: word-wrap;
                 horizontal-alignment: sync-guide.wide && root.sync-guide-show-qr ? TextHorizontalAlignment.left : TextHorizontalAlignment.center;
@@ -7251,13 +7527,13 @@ export component HomeWindow inherits Window {
             if root.sync-guide-waiting != "": Text {
                 text: root.sync-guide-waiting + (sync-guide.dots == 0 ? "" : sync-guide.dots == 1 ? " ·" : sync-guide.dots == 2 ? " · ·" : " · · ·");
                 color: Theme.text-faint;
-                font-size: 15px * sync-guide.s;
+                font-size: (15px * sync-guide.s) * Theme.text-scale;
                 wrap: word-wrap;
             }
             if root.sync-guide-error != "": Text {
                 text: root.sync-guide-error;
                 color: Theme.warning;
-                font-size: 15px * sync-guide.s;
+                font-size: (15px * sync-guide.s) * Theme.text-scale;
                 wrap: word-wrap;
             }
         }
@@ -7313,7 +7589,7 @@ export component HomeWindow inherits Window {
             width: notes-hero.column;
             text: root.notes-title;
             color: Theme.text;
-            font-size: 24px * notes-hero.type-scale;
+            font-size: (24px * notes-hero.type-scale) * Theme.text-scale;
             font-weight: 700;
             wrap: word-wrap;
         }
@@ -7336,7 +7612,7 @@ export component HomeWindow inherits Window {
                 height: self.preferred-height;
                 text: root.notes-text;
                 color: Theme.text-secondary;
-                font-size: 17px * notes-hero.type-scale;
+                font-size: (17px * notes-hero.type-scale) * Theme.text-scale;
                 wrap: word-wrap;
                 animate y { duration: 120ms; easing: ease-out; }
             }
@@ -7422,7 +7698,7 @@ export component HomeWindow inherits Window {
                 text: root.op-failed ? root.i18n-strings[root.op-kind == 1 ? 990 : 640]
                     : root.i18n-strings[root.op-kind == 1 ? 984 : 994];
                 color: Theme.text;
-                font-size: 26px * op-hero.type-scale;
+                font-size: (26px * op-hero.type-scale) * Theme.text-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 wrap: word-wrap;
@@ -7439,7 +7715,7 @@ export component HomeWindow inherits Window {
                     height: op-hero.line-h;
                     text: root.i18n-strings[op-hero.phrases[Math.mod(op-hero.n + k, op-hero.phrases.length)]];
                     color: Theme.text-secondary;
-                    font-size: 20px * op-hero.type-scale;
+                    font-size: (20px * op-hero.type-scale) * Theme.text-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     opacity: self.p;
@@ -7467,7 +7743,7 @@ export component HomeWindow inherits Window {
             if !root.op-failed: Text {
                 text: root.i18n-strings[995];
                 color: Theme.text-faint;
-                font-size: 14px * op-hero.type-scale;
+                font-size: (14px * op-hero.type-scale) * Theme.text-scale;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
@@ -7525,7 +7801,7 @@ export component HomeWindow inherits Window {
                 x: 0; y: 13px; width: parent.width; height: 28px;
                 text: root.i18n-strings[291];
                 color: Theme.text;
-                font-size: 19px;
+                font-size: (19px) * Theme.text-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -7629,7 +7905,7 @@ export component HomeWindow inherits Window {
                 x: dialog.pad; y: dialog.pad; width: parent.width - 2 * dialog.pad;
                 text: root.settings-dialog-title;
                 color: Theme.text;
-                font-size: 22px; font-weight: 600;
+                font-size: (22px) * Theme.text-scale; font-weight: 600;
                 wrap: word-wrap;
             }
             body := Text {
@@ -7637,7 +7913,7 @@ export component HomeWindow inherits Window {
                 height: self.preferred-height;
                 text: root.settings-dialog-body;
                 color: Theme.text-secondary;
-                font-size: 15px;
+                font-size: (15px) * Theme.text-scale;
                 wrap: word-wrap;
             }
             HorizontalLayout {
@@ -7794,7 +8070,7 @@ export component HomeWindow inherits Window {
                 x: 20px; y: 13px; width: parent.width * 0.25 - 20px; height: 28px;
                 text: root.current-user-name;
                 color: Theme.text;
-                font-size: 19px;
+                font-size: (19px) * Theme.text-scale;
                 font-weight: 500;
                 vertical-alignment: center;
                 overflow: elide;
@@ -7803,7 +8079,7 @@ export component HomeWindow inherits Window {
                 x: 0; y: 13px; width: parent.width; height: 28px;
                 text: root.i18n-strings[46];
                 color: Theme.text;
-                font-size: 19px;
+                font-size: (19px) * Theme.text-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -7815,7 +8091,7 @@ export component HomeWindow inherits Window {
             x: 16px; y: root.dt-top; width: parent.width - 32px; height: root.dt-preview-height;
             text: root.datetime-preview;
             color: Theme.text-secondary;
-            font-size: 20px;
+            font-size: (20px) * Theme.text-scale;
             font-weight: 500;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -7836,7 +8112,7 @@ export component HomeWindow inherits Window {
                 x: 0; y: 0; width: parent.width; height: root.dt-label - 4px;
                 text: field.label;
                 color: wheel.focused ? Theme.primary : Theme.text-dim;
-                font-size: 13px;
+                font-size: (13px) * Theme.text-scale;
                 font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -7855,7 +8131,7 @@ export component HomeWindow inherits Window {
                     x: 4px; y: 6px; width: parent.width - 8px; height: parent.height * 0.26;
                     text: field.above;
                     color: Theme.text-faint;
-                    font-size: wheel.value-size * 0.5;
+                    font-size: (wheel.value-size * 0.5) * Theme.text-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     overflow: elide;
@@ -7868,7 +8144,7 @@ export component HomeWindow inherits Window {
                     x: 4px; y: parent.height * 0.3; width: parent.width - 8px; height: parent.height * 0.4;
                     text: field.value;
                     color: wheel.focused ? Theme.on-secondary-container : Theme.text;
-                    font-size: wheel.value-size;
+                    font-size: (wheel.value-size) * Theme.text-scale;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -7882,7 +8158,7 @@ export component HomeWindow inherits Window {
                     x: 4px; y: parent.height * 0.74 - 6px; width: parent.width - 8px; height: parent.height * 0.26;
                     text: field.below;
                     color: Theme.text-faint;
-                    font-size: wheel.value-size * 0.5;
+                    font-size: (wheel.value-size * 0.5) * Theme.text-scale;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     overflow: elide;
@@ -7895,7 +8171,7 @@ export component HomeWindow inherits Window {
             width: root.dt-colon; height: root.dt-wheel;
             text: ":";
             color: Theme.text;
-            font-size: root.layout-class == 2 ? 40px : 34px;
+            font-size: (root.layout-class == 2 ? 40px : 34px) * Theme.text-scale;
             font-weight: 700;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -7941,6 +8217,33 @@ export component HomeWindow inherits Window {
             height: parent.height;
             source: root.atlas-mask;
             image-fit: fill;
+        }
+    }
+
+    /* Position in a long list (nightly 3, Discord TraceFractal: "a sign
+     * that a list has more items, and when it wraps"): "12 / 40" after a
+     * move up or down in a list longer than the screen, fading out a moment
+     * later (main.rs show_list_position). Over Settings and its sheets,
+     * just above the action bar. */
+    list-pos := Rectangle {
+        property <float> k: root.home-s;
+        width: list-pos-text.preferred-width + 20px * self.k;
+        height: 26px * self.k;
+        x: root.width - self.width - 14px * self.k;
+        y: root.height - 52px - self.height - 10px * self.k;
+        z: 192;
+        border-radius: self.height / 2;
+        background: Theme.surface-container-highest;
+        opacity: root.list-pos-shown ? 0.94 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: root.list-pos-shown ? 90ms : 380ms; easing: ease-out; }
+        list-pos-text := Text {
+            text: root.list-pos-text;
+            color: Theme.text;
+            font-size: (13px * parent.k) * Theme.text-scale;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
         }
     }
 

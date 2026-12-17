@@ -1493,7 +1493,7 @@
 1492=Botón inferior
 1493=Botón derecho
 1494=Abrir la tapa para activar
-1495=Al abrir la tapa la consola se activa. La suspensión con la tapa cerrada usa más batería.
+1495=Al abrir la tapa la consola se activa. La suspensión con la tapa cerrada usa más batería. Después de 3 horas pasa a HyperSleep.
 1496=Al cerrar la tapa usa HyperSleep: solo el botón de encendido la activa.
 1497=EXPERIMENTAL
 1498=¿Menos ranuras de guardado?
@@ -1519,3 +1519,14 @@
 1518=Cursor
 1519=Solo notificaciones importantes
 1520=Mientras juegas solo se muestran avisos como la batería baja
+1521=Alimentar adaptadores HDMI
+1522=El puerto HDMI también alimenta adaptadores con batería. Gasta más batería.
+1523=Los adaptadores alimentados por el puerto HDMI solo funcionan mientras se carga.
+1524=Tamaño del texto
+1525=Grande
+1526=Muy grande
+1527=Vista de juegos
+1528=Portadas
+1529=Lista
+1530=Cómo muestran sus juegos los sistemas y las colecciones
+1531=Cuadrícula LCD

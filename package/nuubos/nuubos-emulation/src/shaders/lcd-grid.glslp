@@ -1,0 +1,4 @@
+# nuubOS Video Filter "LCD Grid" (sharp, with a pixel grid).
+shaders = "1"
+shader0 = "/usr/share/nuubos/emulation/shaders/lcd-grid.glsl"
+filter_linear0 = "true"
