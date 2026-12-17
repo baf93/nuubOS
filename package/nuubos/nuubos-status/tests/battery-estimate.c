@@ -20,6 +20,53 @@ int main(void)
     CHECK("curve 3.84 V = 50 %", battery_percent_from_ocv(3840000) == 50);
     CHECK("no voltage: gauge value", battery_estimate_update(&e, BATTERY_DISCHARGING, -1, 0, 63, t) == 63);
 
+    /* Per-model curves: the CubeXX one from its 2026-12-17 rundown
+     * (loaded voltage at half charge 3.584 V, at 10 % 3.369 V); any other
+     * model keeps the generic curve. */
+    {
+        struct battery_estimate m = { 0 };
+        battery_curve_for_model(&m, "Anbernic RG40XX V");
+        CHECK("other models: generic curve", m.curve == NULL);
+        battery_curve_for_model(&m, "Anbernic RG CubeXX ");
+        CHECK("CubeXX: its own curve", m.curve != NULL);
+        CHECK("CubeXX 3.584 V loaded = ~50 %",
+              battery_estimate_update(&m, BATTERY_DISCHARGING, 3584000, 0, 40, t) == 50);
+    }
+    {
+        /* the rundown replayed, a sample a minute: loaded voltage, true % */
+        static const int run[][2] = {
+            { 4113, 100 }, { 3986, 90 }, { 3875, 80 }, { 3778, 70 }, { 3651, 60 },
+            { 3584, 50 }, { 3540, 40 }, { 3500, 30 }, { 3453, 20 }, { 3369, 10 },
+            { 3318, 5 },
+        };
+        struct battery_estimate m = { 0 };
+        long long tm = 5000;
+        int k, worst = 0, last = 101;
+        bool monotonic = true;
+        battery_curve_for_model(&m, "Anbernic RG CubeXX");
+        for (k = 0; k + 1 < (int)(sizeof(run) / sizeof(run[0])); k++) {
+            /* 39 minutes between the table's points (the real pace: 6.5 h
+             * for 100 %), linear in between */
+            int step;
+            for (step = 0; step < 39; step++) {
+                long mv = run[k][0] + (run[k + 1][0] - run[k][0]) * step / 39;
+                int r = battery_estimate_update(&m, BATTERY_DISCHARGING, mv * 1000, 0, 50, tm += 60);
+                double truth = run[k][1] + (run[k + 1][1] - run[k][1]) * step / 39.0;
+                int err = (int)(r - truth < 0 ? truth - r : r - truth);
+                if (r > last)
+                    monotonic = false;
+                last = r;
+                /* the 10 min smoothing lags a falling voltage: skip the
+                 * first half hour */
+                if (tm - 5000 > 1800 && err > worst)
+                    worst = err;
+            }
+        }
+        CHECK("CubeXX rundown replay never rises", monotonic);
+        printf("       (largest difference %d points)\n", worst);
+        CHECK("CubeXX rundown replay within 5 points", worst <= 5);
+    }
+
     /* The RG34XX SP report: 4.039 V on battery right after a charge that
      * ended at the 4.1 V cap, gauge 100 %: not 100. */
     p = battery_estimate_update(&e, BATTERY_DISCHARGING, 4039000, 0, 100, t);

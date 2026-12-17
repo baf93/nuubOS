@@ -874,6 +874,18 @@ int main(void)
 
     (void)mkdir(RUNTIME_DIR, 0755);
 
+    /* the battery curve of this model (battery-estimate.h) */
+    {
+        char model[128] = "";
+        FILE *f = fopen("/proc/device-tree/model", "r");
+        if (f) {
+            size_t n = fread(model, 1, sizeof(model) - 1, f);
+            model[n] = '\0';
+            fclose(f);
+        }
+        battery_curve_for_model(&battery_est, model);
+    }
+
     listen_fd = make_listen_socket();
     inotify_fd = make_inotify();
     uevent_fd = make_uevent_socket();

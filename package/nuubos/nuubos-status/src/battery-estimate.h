@@ -25,6 +25,7 @@
 #define NUUBOS_BATTERY_ESTIMATE_H
 
 #include <stdbool.h>
+#include <string.h>
 
 #define BATTERY_R_MOHM 80
 #define BATTERY_LOAD_COMP_UV 30000
@@ -43,6 +44,9 @@ struct battery_estimate {
     enum battery_flow flow;    /* flow of the last sample */
     long long hold_until_s;    /* no decrease before this time (after unplug) */
     long long last_s;          /* time of the last sample */
+    /* the model's curve (battery_curve_for_model); NULL: the generic one */
+    const int (*curve)[2];
+    int curve_n;
 };
 
 /* Typical lithium-ion (4.2 V) open-circuit curve, mV -> %. */
@@ -54,24 +58,64 @@ static const int battery_ocv_curve[][2] = {
     { 4200, 100 },
 };
 
-static inline int battery_percent_from_ocv(double uv)
+/*
+ * Anbernic RG CubeXX, fitted on a full rundown (2026-12-17: 100 % to the
+ * shutdown in 6 h 32 min, backlight 80, video + busy cores, ~constant load;
+ * charge level = remaining time on battery). Its values are the open-circuit
+ * estimate this code makes on battery (loaded voltage + 30 mV). The cell
+ * spends the whole second half of its charge between 3.61 and 3.12 V, where
+ * the generic curve read 0-5 % (50 % shown as 6 %). One load only: refit
+ * with more rundowns (battery log, docs/dev/platform.md).
+ */
+static const int battery_curve_cubexx[][2] = {
+    { 3120, 0 }, { 3350, 5 }, { 3400, 10 }, { 3450, 15 }, { 3485, 20 },
+    { 3510, 25 }, { 3530, 30 }, { 3555, 35 }, { 3570, 40 }, { 3590, 45 },
+    { 3615, 50 }, { 3640, 55 }, { 3680, 60 }, { 3745, 65 }, { 3810, 70 },
+    { 3845, 75 }, { 3905, 80 }, { 3960, 85 }, { 4015, 90 }, { 4080, 95 },
+    { 4145, 100 },
+};
+
+static inline int battery_percent_from_curve(const int (*curve)[2], int n, double uv)
 {
-    const int n = (int)(sizeof(battery_ocv_curve) / sizeof(battery_ocv_curve[0]));
     double mv = uv / 1000.0;
     int i;
 
-    if (mv <= battery_ocv_curve[0][0])
+    if (mv <= curve[0][0])
         return 0;
-    if (mv >= battery_ocv_curve[n - 1][0])
+    if (mv >= curve[n - 1][0])
         return 100;
     for (i = 1; i < n; i++) {
-        if (mv <= battery_ocv_curve[i][0]) {
-            double lo = battery_ocv_curve[i - 1][0], hi = battery_ocv_curve[i][0];
-            double plo = battery_ocv_curve[i - 1][1], phi = battery_ocv_curve[i][1];
+        if (mv <= curve[i][0]) {
+            double lo = curve[i - 1][0], hi = curve[i][0];
+            double plo = curve[i - 1][1], phi = curve[i][1];
             return (int)(plo + (phi - plo) * (mv - lo) / (hi - lo) + 0.5);
         }
     }
     return 100;
+}
+
+/* The generic curve. */
+static inline int battery_percent_from_ocv(double uv)
+{
+    return battery_percent_from_curve(battery_ocv_curve,
+        (int)(sizeof(battery_ocv_curve) / sizeof(battery_ocv_curve[0])), uv);
+}
+
+/* The curve for a device-tree model string; the generic one for others. */
+static inline void battery_curve_for_model(struct battery_estimate *e, const char *model)
+{
+    e->curve = NULL;
+    e->curve_n = 0;
+    if (model && strstr(model, "CubeXX")) {
+        e->curve = battery_curve_cubexx;
+        e->curve_n = (int)(sizeof(battery_curve_cubexx) / sizeof(battery_curve_cubexx[0]));
+    }
+}
+
+static inline int battery_estimate_percent(const struct battery_estimate *e, double uv)
+{
+    return e->curve ? battery_percent_from_curve(e->curve, e->curve_n, uv)
+                    : battery_percent_from_ocv(uv);
 }
 
 /*
@@ -131,7 +175,7 @@ static inline int battery_estimate_update(struct battery_estimate *e,
     if (!e->started) {
         e->started = true;
         e->ocv_uv = ocv;
-        e->shown = battery_percent_from_ocv(ocv);
+        e->shown = battery_estimate_percent(e, ocv);
         e->flow = flow;
         e->hold_until_s = 0;
         return e->shown;
@@ -154,7 +198,7 @@ static inline int battery_estimate_update(struct battery_estimate *e,
     }
     e->flow = flow;
 
-    pct = battery_percent_from_ocv(e->ocv_uv);
+    pct = battery_estimate_percent(e, e->ocv_uv);
     if (flow == BATTERY_DISCHARGING) {
         if (now_s < e->hold_until_s)
             return e->shown;
