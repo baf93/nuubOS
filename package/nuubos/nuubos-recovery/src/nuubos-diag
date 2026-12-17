@@ -249,6 +249,13 @@ logs_dir()
         mkdir -p "$1/unclean"
         redact < "$f" > "$1/unclean/${f##*/}"
     done
+    # Battery log (statusd, one line a minute; community rundowns for the
+    # voltage curve per model, user decision 2026-12-17).
+    for f in "$R"/userdata/.nuubos/logs/battery.csv "$R"/userdata/.nuubos/logs/battery.csv.1; do
+        [ -f "$f" ] || continue
+        mkdir -p "$1/logs"
+        cp "$f" "$1/logs/${f##*/}"
+    done
     # This start's heartbeat (nuubos-diag-persist).
     for f in "$R"/state/diagnostics/persist/*.log; do
         [ -f "$f" ] || continue

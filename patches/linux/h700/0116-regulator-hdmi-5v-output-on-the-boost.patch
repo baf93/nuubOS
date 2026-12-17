@@ -1,0 +1,86 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] regulator: userspace-consumer shared supply; H700 HDMI 5 V output
+
+On Anbernic H700 boards the HDMI connector 5 V pin has power only with
+a charger plugged, so adapters powered from that pin (HDMI to composite
+for CRTs) go dark on battery. Add an hdmi-5v regulator-output on the
+AXP717 boost that userspace turns on through sysfs state, and let
+regulator-output take a supply shared with other consumers
+("regulator-shared": usb0-vbus also hangs on the boost; the regulator
+core counts both enables). The PI16 VBUS switch stays off: with it on
+the PMIC no longer detects a charger.
+
+diff --git a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-usb0-otg.dtsi b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-usb0-otg.dtsi
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-usb0-otg.dtsi
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-usb0-otg.dtsi
+@@ -19,6 +19,21 @@
+ 		gpio = <&pio 8 16 GPIO_ACTIVE_HIGH>; /* PI16 */
+ 		enable-active-high;
+ 	};
++
++	/*
++	 * 5 V on the HDMI connector without a charger (nuubOS, Discord
++	 * 2026-12-13: an HDMI to composite adapter powered from the HDMI
++	 * 5 V pin went dark on battery; it works with a charger plugged).
++	 * Only the AXP717 boost: with the PI16 switch on too, the boost
++	 * drives the USB-C VBUS and the PMIC no longer sees a charger
++	 * (CubeXX 2026-12-17); the boost alone leaves charging working.
++	 * Userspace turns it on and off through state (systemd, Settings).
++	 */
++	hdmi-5v {
++		compatible = "regulator-output";
++		vout-supply = <&reg_boost>;
++		regulator-shared;
++	};
+ };
+ 
+ &usbphy {
+diff --git a/drivers/regulator/userspace-consumer.c b/drivers/regulator/userspace-consumer.c
+--- a/drivers/regulator/userspace-consumer.c
++++ b/drivers/regulator/userspace-consumer.c
+@@ -26,6 +26,7 @@
+ 	struct mutex lock;
+ 	bool enabled;
+ 	bool no_autoswitch;
++	bool shared;
+ 
+ 	int num_supplies;
+ 	struct regulator_bulk_data *supplies;
+@@ -153,11 +154,22 @@
+ 	drvdata->num_supplies = pdata->num_supplies;
+ 	drvdata->supplies = pdata->supplies;
+ 	drvdata->no_autoswitch = pdata->no_autoswitch;
++	/*
++	 * nuubOS: "regulator-shared" takes the supply like any other consumer
++	 * (the H700 hdmi-5v output uses the AXP717 boost, which usb0-vbus
++	 * also hangs on); the regulator core counts both enables.
++	 */
++	drvdata->shared = pdev->dev.of_node &&
++			  of_property_read_bool(pdev->dev.of_node, "regulator-shared");
+ 
+ 	mutex_init(&drvdata->lock);
+ 
+-	ret = devm_regulator_bulk_get_exclusive(&pdev->dev, drvdata->num_supplies,
+-						drvdata->supplies);
++	if (drvdata->shared)
++		ret = devm_regulator_bulk_get(&pdev->dev, drvdata->num_supplies,
++					      drvdata->supplies);
++	else
++		ret = devm_regulator_bulk_get_exclusive(&pdev->dev, drvdata->num_supplies,
++							drvdata->supplies);
+ 	if (ret)
+ 		return dev_err_probe(&pdev->dev, ret, "Failed to get supplies\n");
+ 
+@@ -177,6 +189,12 @@
+ 		}
+ 	}
+ 
++	/* A shared supply may be on for another consumer: ours starts off. */
++	if (drvdata->shared) {
++		drvdata->enabled = false;
++		return 0;
++	}
++
+ 	ret = regulator_is_enabled(pdata->supplies[0].consumer);
+ 	if (ret < 0) {
+ 		dev_err(&pdev->dev, "Failed to get regulator status\n");

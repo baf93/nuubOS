@@ -74,6 +74,13 @@ int main(void)
     for (i = 0; i < 20; i++)
         q = battery_estimate_update(&e, BATTERY_FULL, 3900000, 394000, 79, t += 60);
     CHECK("resting on the charger never lowers it", q == p);
+    /* The gauge re-learns to 100 while the limit (80) holds: still the
+     * resting voltage, no jump to 100 (nightly 3, 0.3 a). */
+    CHECK("Full under a limit rests", battery_flow_with_limit(BATTERY_FULL, 80) == BATTERY_IDLE);
+    CHECK("Full without a limit stays Full", battery_flow_with_limit(BATTERY_FULL, 100) == BATTERY_FULL);
+    CHECK("charging under a limit unchanged", battery_flow_with_limit(BATTERY_CHARGING, 80) == BATTERY_CHARGING);
+    p = battery_estimate_update(&e, battery_flow_with_limit(BATTERY_FULL, 80), 3920000, 0, 100, t += 60);
+    CHECK("gauge at 100 under the limit: no jump to 100", p == q);
     p = battery_estimate_update(&e, BATTERY_FULL, 4180000, 0, 100, t += 60);
     CHECK("Full at the end of a charge is 100", p == 100);
 

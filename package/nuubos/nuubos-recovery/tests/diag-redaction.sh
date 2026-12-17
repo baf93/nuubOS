@@ -25,6 +25,9 @@ printf 'SSH_PASSWORD=swordfish\nSETUP_COMPLETE=1\nTOKEN: abc123tokenvalue\n' > "
 printf 'pairing pin=4821 host\nAuthorization: Bearer zzzsecretzzz\nkey 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\npinctrl-sunxi: ok\n' > "$T/root/run/nuubos/streamd.log"
 echo 'NEVER-IN-BUNDLE-SSHKEY' > "$T/root/state/users/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/secrets/key"
 printf 'NUUBOS_USER_PROFILE_VERSION=1\n' > "$T/root/state/users/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/profile.conf"
+# statusd's battery log (community rundowns) goes into the bundle.
+mkdir -p "$T/root/userdata/.nuubos/logs"
+printf '2026-12-17T12:00:00,100,Discharging,57,19,3651,391,0,1200,80,0.50\n' > "$T/root/userdata/.nuubos/logs/battery.csv"
 
 OUT="$(NUUBOS_ROOT="$T/root" sh "$DIAG" bundle "$T/out")" || { echo "[FAIL] bundle command"; exit 1; }
 [ -f "$OUT" ] || { echo "[FAIL] no bundle at $OUT"; exit 1; }
@@ -34,7 +37,7 @@ for s in SuperSecretPassphrase1 hunter2hunter2 swordfish abc123tokenvalue zzzsec
          0123456789abcdef0123456789abcdef NEVER-IN-BUNDLE-SSHKEY 4821; do
     if grep -rqF "$s" "$T/x"; then echo "[FAIL] secret leaked: $s"; FAIL=1; fi
 done
-for k in HomeNet "SETUP_COMPLETE=1" "pinctrl-sunxi: ok"; do
+for k in HomeNet "SETUP_COMPLETE=1" "pinctrl-sunxi: ok" "Discharging,57,19,3651"; do
     grep -rqF "$k" "$T/x" || { echo "[FAIL] useful data lost: $k"; FAIL=1; }
 done
 ls "$T/out" | grep -q '^\.stage' && { echo "[FAIL] staging left behind"; FAIL=1; }

@@ -14,7 +14,8 @@ trap 'rm -rf "$T"' EXIT
 static int fails;
 static void t(const char *what, int limit, int shown, int gauge, const char *state, int want)
 {
-    int got = charge_threshold_for(limit, shown, gauge, state);
+    int got = charge_threshold_for(limit, shown, gauge);
+    (void)state; /* the battery state no longer matters: kept as documentation */
     printf("[%s] %s (%d)\n", got == want ? "PASS" : "FAIL", what, got);
     fails += got != want;
 }
@@ -28,10 +29,13 @@ int main(void)
     t("held (full) stays held", 80, 81, 88, "full", 88);
     t("resting (not-charging) above: hold", 80, 82, 90, "not-charging", 90);
     t("on battery: gauge + distance for a charge in sleep", 80, 60, 66, "discharging", 86);
-    t("on battery above the limit: still a step above the gauge", 80, 85, 90, "discharging", 91);
+    t("on battery above the limit: hold at the gauge, no charge on plug-in", 80, 85, 90, "discharging", 90);
+    t("limit lowered below the shown value on battery: hold", 80, 94, 88, "discharging", 88);
+    t("on battery exactly at the limit: hold", 80, 80, 84, "discharging", 84);
     t("gauge behind the shown value: at least gauge + 1", 80, 79, 70, "charging", 71);
     t("never below 50", 60, 70, 40, "charging", 50);
-    t("never above 100", 90, 50, 95, "charging", 100);
+    t("never 100 while on (100 = no limit for the driver)", 90, 50, 95, "charging", 99);
+    t("gauge re-learned to 100 while held: still held", 80, 80, 100, "full", 99);
     return fails != 0;
 }
 EOC

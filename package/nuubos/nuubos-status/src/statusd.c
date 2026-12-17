@@ -35,6 +35,17 @@
 #define ACTIVE_USER USER_DIR "/active"
 #define MAX_SUBSCRIBERS 8
 #define GAUGE_ONLY_FILE "/state/battery-gauge-only"
+/*
+ * Battery log (user decision 2026-12-17, Beacon nightly 3): one line a
+ * minute, awake only (the minute timer does not run in sleep), so a
+ * community rundown (full charge -> the console switches itself off) can be
+ * sent with Diagnostics and a voltage curve fitted per model. Diagnostics
+ * heartbeats keep only ~2.8 h. ~70 bytes a line, rotated at 512 KB into
+ * battery.csv.1: about ten days kept.
+ */
+#define BATTERY_LOG_DIR "/userdata/.nuubos/logs"
+#define BATTERY_LOG BATTERY_LOG_DIR "/battery.csv"
+#define BATTERY_LOG_MAX (512 * 1024)
 
 struct topbar_state {
     char time_hhmm[8];
@@ -51,6 +62,16 @@ struct topbar_state {
 };
 
 static struct battery_estimate battery_est;
+
+/* The console battery's last raw sample (refresh_battery), for the log. */
+static struct {
+    bool valid;
+    char status[24];
+    int gauge;
+    int voltage_uv;
+    int current_ua;
+    char base[384];
+} battery_raw;
 
 /* Console battery alerts (EPIC-006, owner: Battery & Charging). Re-armed
  * only after charging or recovering above the re-arm level, so gauge jitter
@@ -302,6 +323,7 @@ static void refresh_battery(struct topbar_state *state)
     enum battery_flow flow;
     struct timespec now;
 
+    battery_raw.valid = false;
     state->battery_percent = -1;
     state->battery_gauge = -1;
     snprintf(state->battery_state, sizeof(state->battery_state), "unknown");
@@ -384,7 +406,22 @@ static void refresh_battery(struct topbar_state *state)
         flow = BATTERY_DISCHARGING;
     else
         flow = BATTERY_IDLE;
+    /* "Full" under the charge limit: battery_flow_with_limit(). */
+    if (flow == BATTERY_FULL) {
+        int end = 100;
+        snprintf(path, sizeof(path), "%s/charge_control_end_threshold", best_base);
+        if (!read_int_file(path, &end))
+            end = 100;
+        flow = battery_flow_with_limit(flow, end);
+    }
     clock_gettime(CLOCK_BOOTTIME, &now);
+
+    battery_raw.valid = true;
+    copy_text(battery_raw.status, sizeof(battery_raw.status), status);
+    battery_raw.gauge = percent;
+    battery_raw.voltage_uv = voltage_uv;
+    battery_raw.current_ua = current_ua;
+    copy_text(battery_raw.base, sizeof(battery_raw.base), best_base);
 
     state->battery_gauge = percent;
     /* Testers can compare with the gauge's own value (no UI: Beacon
@@ -404,6 +441,86 @@ static void refresh_battery(struct topbar_state *state)
         snprintf(state->battery_state, sizeof(state->battery_state), "not-charging");
     else
         snprintf(state->battery_state, sizeof(state->battery_state), "unknown");
+}
+
+/* One line of the battery log (BATTERY_LOG); errors are ignored: the log
+ * is a diagnostic aid, USERDATA may be missing or full. */
+static void battery_log_minute(const struct topbar_state *state)
+{
+    char line[256], path[448], text[64];
+    struct timespec up;
+    struct stat st;
+    time_t now = time(NULL);
+    struct tm tm;
+    int usb = -1, cpu_khz = -1, bl = -1;
+    FILE *fp;
+    bool header;
+
+    if (!battery_raw.valid || access("/userdata", W_OK) != 0)
+        return;
+    if (mkdir("/userdata/.nuubos", 0755) != 0 && errno != EEXIST)
+        return;
+    if (mkdir(BATTERY_LOG_DIR, 0755) != 0 && errno != EEXIST)
+        return;
+    if (stat(BATTERY_LOG, &st) == 0 && st.st_size > BATTERY_LOG_MAX)
+        (void)rename(BATTERY_LOG, BATTERY_LOG ".1");
+    header = stat(BATTERY_LOG, &st) != 0;
+
+    /* The charger: the first online Mains/USB supply. */
+    {
+        DIR *dir = opendir("/sys/class/power_supply");
+        struct dirent *e;
+
+        while (dir && (e = readdir(dir)) != NULL) {
+            int online = 0;
+
+            if (e->d_name[0] == '.')
+                continue;
+            snprintf(path, sizeof(path), "/sys/class/power_supply/%s/type", e->d_name);
+            if (!read_first_line(path, text, sizeof(text)) ||
+                (strcmp(text, "USB") != 0 && strcmp(text, "Mains") != 0))
+                continue;
+            snprintf(path, sizeof(path), "/sys/class/power_supply/%s/online", e->d_name);
+            if (read_int_file(path, &online)) {
+                usb = online ? 1 : (usb < 0 ? 0 : usb);
+            }
+        }
+        if (dir)
+            closedir(dir);
+    }
+    (void)read_int_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", &cpu_khz);
+    {
+        DIR *dir = opendir("/sys/class/backlight");
+        struct dirent *e;
+
+        while (dir && (e = readdir(dir)) != NULL) {
+            if (e->d_name[0] == '.')
+                continue;
+            snprintf(path, sizeof(path), "/sys/class/backlight/%s/brightness", e->d_name);
+            if (read_int_file(path, &bl))
+                break;
+        }
+        if (dir)
+            closedir(dir);
+    }
+    if (!read_first_line("/proc/loadavg", text, sizeof(text)))
+        text[0] = '\0';
+    text[strcspn(text, " ")] = '\0';
+    clock_gettime(CLOCK_BOOTTIME, &up);
+    localtime_r(&now, &tm);
+
+    fp = fopen(BATTERY_LOG, "a");
+    if (!fp)
+        return;
+    if (header)
+        fputs("# nuubOS battery log: time,boot_s,status,gauge_pct,shown_pct,voltage_mv,current_ma,charger,cpu_mhz,backlight,load1\n", fp);
+    snprintf(line, sizeof(line), "%04d-%02d-%02dT%02d:%02d:%02d,%lld,%s,%d,%d,%d,%d,%d,%d,%d,%s\n",
+             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
+             (long long)up.tv_sec, battery_raw.status, battery_raw.gauge, state->battery_percent,
+             battery_raw.voltage_uv < 0 ? -1 : battery_raw.voltage_uv / 1000,
+             battery_raw.current_ua / 1000, usb, cpu_khz < 0 ? -1 : cpu_khz / 1000, bl, text);
+    fputs(line, fp);
+    fclose(fp);
 }
 
 static bool state_equal(const struct topbar_state *a,
@@ -866,6 +983,7 @@ int main(void)
                 refresh_time(&next);
                 /* The voltage moves without a uevent. */
                 refresh_battery(&next);
+                battery_log_minute(&next);
                 commit_if_changed(&current, &next);
                 maybe_time_sync(&current);
             } else if (map[i] == -5) {

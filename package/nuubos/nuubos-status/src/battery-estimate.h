@@ -79,6 +79,17 @@ static inline int battery_percent_from_ocv(double uv)
  * current_ua: the charge current (only used while charging). now_s: a
  * monotonic clock in seconds.
  */
+/*
+ * With the charge limit on (the driver's charge_control_end_threshold
+ * below 100), "Full" means the limit holds charging, even when the gauge
+ * re-learned to 100 % meanwhile: the battery rests on the charger, it is
+ * not full (nightly 3: the shown value jumped from the limit to 100 %).
+ */
+static inline enum battery_flow battery_flow_with_limit(enum battery_flow flow, int end_threshold)
+{
+    return flow == BATTERY_FULL && end_threshold < 100 ? BATTERY_IDLE : flow;
+}
+
 static inline int battery_estimate_update(struct battery_estimate *e,
                                           enum battery_flow flow,
                                           long voltage_uv, long current_ua,
