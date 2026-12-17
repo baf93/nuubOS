@@ -1789,8 +1789,17 @@ int main(void)
 				p[n] = (struct pollfd){ clients[i].fd, POLLIN, 0 };
 				map[n++] = i;
 			}
-		if (poll(p, (nfds_t)n, -1) < 0 && errno != EINTR)
+		/* Syncthing started but not answering yet: its socket file
+		 * appears at bind(), before listen(), and a connect in between
+		 * is refused with no further inotify event, so ask again. */
+		int rc = poll(p, (nfds_t)n, child > 0 && !ready ? 250 : -1);
+
+		if (rc < 0 && errno != EINTR)
 			break;
+		if (rc == 0 && access(GUI_SOCKET, F_OK) == 0) {
+			on_ready();
+			changed = ready;
+		}
 		for (int j = 0; j < n; j++) {
 			if (!p[j].revents)
 				continue;

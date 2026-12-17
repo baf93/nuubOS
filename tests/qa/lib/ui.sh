@@ -81,4 +81,17 @@ pa, pb = a[3][start:], b[3][start:]
 print(sum(1 for i in range(0, len(pa), 3) if pa[i:i+3] != pb[i:i+3]))
 PY
 }
-export -f ui_ctx ui_pid ui_press ui_wait_ctx ui_shot ui_shot_check ui_shot_same ui_shot_pixels
+# ui_shot_until NAME SECONDS CHECK...: takes NAME again every half second
+# until CHECK (e.g. ui_shot_same NAME top) passes or SECONDS pass: the UI
+# settles later under load, a fixed sleep made UI-4/UI-5 flaky. Prints the
+# last CHECK's output, returns its status.
+ui_shot_until() {
+    local name=$1 end=$((SECONDS + $2)) out rc; shift 2
+    while :; do
+        ui_shot "$name"; out="$("$@")"; rc=$?
+        if [ "$rc" = 0 ] || [ "$SECONDS" -ge "$end" ]; then break; fi
+        sleep 0.5
+    done
+    printf '%s\n' "$out"; return "$rc"
+}
+export -f ui_shot_until ui_ctx ui_pid ui_press ui_wait_ctx ui_shot ui_shot_check ui_shot_same ui_shot_pixels

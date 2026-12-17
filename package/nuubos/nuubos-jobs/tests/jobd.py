@@ -120,6 +120,16 @@ try:
     check('not cancellable', cmd('CANCEL\t' + n).startswith('ERR not-cancellable'))
     for x in (b, c, n):
         cmd('CANCEL\t' + x)
+    for x in (b, c):
+        wait_state(x, ('cancelled',))
+    # A cancel right after the start (the worker not yet in its own
+    # process group, or still with jobd's handlers) is not lost.
+    quick = 0
+    for _ in range(20):
+        q = cmd('SUBMIT\tslow2').split()[1]
+        cmd('CANCEL\t' + q)
+        quick += (wait_state(q, ('cancelled',)) or [''] * 3)[2] == 'cancelled'
+    check('cancel right after the start (%d/20)' % quick, quick == 20)
 finally:
     proc.terminate(); proc.wait(); ns.close()
     subprocess.call(['pkill', '-f', t + '/slow'])

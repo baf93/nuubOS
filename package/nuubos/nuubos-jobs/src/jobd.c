@@ -406,6 +406,7 @@ static void start_worker(struct job *j)
 	int out[2];
 	char *save = NULL;
 	pid_t pid;
+	sigset_t all, old;
 
 	copy_text(command, sizeof(command), j->type.command);
 	for (char *tok = strtok_r(command, " ", &save); tok && argc < 16;
@@ -421,7 +422,16 @@ static void start_worker(struct job *j)
 		changed(j);
 		return;
 	}
+	/* Signals stay blocked across the fork: a cancel that comes before
+	 * the child has its own process group or default handlers then
+	 * waits as pending (cancel() falls back to the pid) and stops the
+	 * child once it unblocks, instead of being lost (on_stop in the
+	 * child, or kill(-pid) before setsid(): QA HOST-1 under load). */
+	sigfillset(&all);
+	sigprocmask(SIG_BLOCK, &all, &old);
 	pid = fork();
+	if (pid != 0)
+		sigprocmask(SIG_SETMASK, &old, NULL);
 	if (pid < 0) {
 		close(out[0]);
 		close(out[1]);
@@ -435,12 +445,13 @@ static void start_worker(struct job *j)
 		sigset_t none;
 		int devnull;
 
-		sigemptyset(&none);
-		sigprocmask(SIG_SETMASK, &none, NULL);
 		signal(SIGCHLD, SIG_DFL);
 		signal(SIGPIPE, SIG_DFL);
 		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
 		setsid();
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
 		dup2(out[1], STDOUT_FILENO);
 		devnull = open("/dev/null", O_RDONLY);
 		if (devnull >= 0)
@@ -721,7 +732,8 @@ static void cancel(struct client *c, const char *arg)
 	} else if (j->pid > 0) {
 		/* The worker stops at its next safe point and removes partial
 		 * output; its exit completes the job. */
-		kill(-j->pid, SIGTERM);
+		if (kill(-j->pid, SIGTERM) != 0 && errno == ESRCH)
+			kill(j->pid, SIGTERM);
 	}
 	reply(c, "OK\n");
 }

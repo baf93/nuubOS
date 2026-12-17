@@ -26,13 +26,15 @@ ui_shot top; r="$(ui_shot_check top)"; check "first category opens: $r" test $? 
 ui_press U
 ui_shot wrapped; r="$(ui_shot_check wrapped top)"; check "Up on the first row wraps to the last: $r" test $? = 0
 ui_press D
-ui_shot back; r="$(ui_shot_check back wrapped)"; check "Down on the last row wraps to the first: $r" test $? = 0
-r="$(ui_shot_same back top)"; check "wrapping round lands on the first screen again: $r" test $? = 0
+r="$(ui_shot_until back 4 ui_shot_same back top)"; ok=$?
+r2="$(ui_shot_check back wrapped)"; check "Down on the last row wraps to the first: $r2" test $? = 0
+check "wrapping round lands on the first screen again: $r" test $ok = 0
 ui_press ']'
 ui_shot paged; r="$(ui_shot_check paged top)"; check "R1 pages down: $r" test $? = 0
 ui_press '['
-ui_shot unpaged; r="$(ui_shot_check unpaged paged)"; check "L1 pages up: $r" test $? = 0
-r="$(ui_shot_same unpaged top)"; check "L1 after R1 lands on the first screen again: $r" test $? = 0
+r="$(ui_shot_until unpaged 4 ui_shot_same unpaged top)"; ok=$?
+r2="$(ui_shot_check unpaged paged)"; check "L1 pages up: $r2" test $? = 0
+check "L1 after R1 lands on the first screen again: $r" test $ok = 0
 # The keyboard: General > Profile > Username opens it on the QA profile's
 # name; L2 moves the cursor left, R2 back; B cancels (nothing is saved).
 ui_press A

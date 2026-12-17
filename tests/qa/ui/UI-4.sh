@@ -24,9 +24,7 @@ for _ in $(seq 1 10); do [ "$(ui_ctx)" = home ] && break; sleep 1; done
 sleep 3
 ui_shot c0; r="$(ui_shot_check c0)"; check "Home with the game in Recently Played: $r" test $? = 0
 remote "cp '$other' '$cover' && nuubos-libraryctl played $game 1 >/dev/null"
-sleep 4
-ui_shot c1; r="$(ui_shot_check c1 c0)"; check "new picture at the same path shown after the change: $r" test $? = 0
+r="$(ui_shot_until c1 10 ui_shot_check c1 c0)"; check "new picture at the same path shown after the change: $r" test $? = 0
 remote "cp -p '$backup' '$cover' && rm -f '$backup' && nuubos-libraryctl played $game 1 >/dev/null"
-sleep 4
-ui_shot c2; r="$(ui_shot_check c2 c1)"; check "original cover back: $r" test $? = 0
+r="$(ui_shot_until c2 10 ui_shot_check c2 c1)"; check "original cover back: $r" test $? = 0
 qa_done

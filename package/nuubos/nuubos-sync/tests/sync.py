@@ -122,7 +122,10 @@ class H(http.server.BaseHTTPRequestHandler):
 class S(socketserver.ThreadingMixIn, socketserver.UnixStreamServer): daemon_threads = True
 try: os.unlink(sock)
 except OSError: pass
-srv = S(sock, H)
+# Like Syncthing under load: the socket file is there (bind) a moment
+# before it accepts (listen); syncd must ask again.
+srv = S(sock, H, bind_and_activate=False)
+srv.server_bind(); time.sleep(0.4); srv.server_activate()
 def later():
     time.sleep(0.5)
     emit("StateChanged", {"folder": "nuubos-mario-saves", "from": "idle", "to": "syncing"})
