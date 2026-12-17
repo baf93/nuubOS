@@ -18,6 +18,7 @@ config BR2_PACKAGE_NUUBOS_EMULATION
 	# Default core matrix qualified for H700 (cores.conf). Other
 	# cores can be downloaded by the user from RetroArch.
 	select BR2_PACKAGE_LIBRETRO_FCEUMM
+	select BR2_PACKAGE_LIBRETRO_NESTOPIA
 	select BR2_PACKAGE_LIBRETRO_SNES9X
 	select BR2_PACKAGE_LIBRETRO_GAMBATTE
 	select BR2_PACKAGE_LIBRETRO_MGBA

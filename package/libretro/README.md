@@ -17,6 +17,7 @@ the game does not start.
 | Systems (folders) | Core | Licence | Notes |
 |---|---|---|---|
 | NES, FDS | FCEUmm | GPL-2.0+ | FDS: BIOS `disksys.rom` |
+| NES, FDS (second core, nightly 3) | Nestopia UE | GPL-2.0+ | a Core choice in Game/System Settings; FDS: BIOS `disksys.rom` |
 | SNES, Satellaview, Sufami Turbo | Snes9x | **non-commercial** | BS-X / Sufami: BIOS |
 | Game Boy / Color | Gambatte | GPL-2.0 | |
 | Game Boy Advance | mGBA | MPL-2.0 | |
