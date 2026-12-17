@@ -505,8 +505,10 @@ static int apply_pipewire_volume(const struct audio_state *state, int volume)
 	}
 
 	/* wpctl normally completes in a few milliseconds. Poll at 1 ms instead
-	 * of the old 10 ms granularity while retaining a bounded timeout. */
-	for (int i = 0; i < 100; i++) {
+	 * of the old 10 ms granularity while retaining a bounded timeout: 1 s
+	 * (100 ms lost volume changes when the CPU was busy, e.g. under a heavy
+	 * game or a parallel test run). */
+	for (int i = 0; i < 1000; i++) {
 		pid_t rc = waitpid(pid, &status, WNOHANG);
 
 		if (rc == pid)

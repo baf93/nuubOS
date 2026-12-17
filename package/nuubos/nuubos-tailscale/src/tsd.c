@@ -430,8 +430,18 @@ static void stop_events(void)
 
 static void on_ready(void)
 {
+	bool applied = false;
+
 	ready = true;
-	if (!apply_policy())
+	/* The local API can refuse the first PATCH right after tailscaled
+	 * reports ready (busy CPU): try again for up to 3 s, else tailscaled
+	 * keeps its own defaults (CorpDNS, netfilter) for the whole session. */
+	for (int i = 0; i < 10 && !applied; i++) {
+		if (i)
+			usleep(300000);
+		applied = apply_policy();
+	}
+	if (!applied)
 		fprintf(stderr, "tsd: policy not fully applied\n");
 	pthread_mutex_lock(&ev_lock);
 	ev_active = true;
