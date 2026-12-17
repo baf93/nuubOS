@@ -150,6 +150,14 @@ display_audio()
     for h in "$R"/proc/asound/card*/pcm*p/sub0/hw_params; do
         [ -r "$h" ] && { echo "-- $h"; cat "$h"; }
     done
+    # an open PCM whose hw_ptr does not move between the two reads is a
+    # stalled codec (everything playing through PipeWire then blocks)
+    for pass in 1 2; do
+        for s in "$R"/proc/asound/card*/pcm*p/sub0/status; do
+            [ -r "$s" ] && ! grep -q '^closed' "$s" && { echo "-- $s ($pass)"; cat "$s"; }
+        done
+        [ "$pass" = 1 ] && sleep 1
+    done
     printf -- '-- nuubos-audioctl status\n'
     bounded 5 nuubos-audioctl status
     printf -- '-- wpctl status\n'
