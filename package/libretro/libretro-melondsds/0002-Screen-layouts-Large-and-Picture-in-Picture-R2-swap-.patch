@@ -1,0 +1,566 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 21:45:10 +0100
+Subject: [PATCH 2/6] Screen layouts Large and Picture in Picture, R2 swap, PiP
+ corner and auto swap (nuubOS)
+
+---
+ src/libretro/config/config.cpp             | 37 ++++++++++
+ src/libretro/config/config.hpp             | 10 +++
+ src/libretro/config/constants.hpp          |  5 ++
+ src/libretro/config/definitions/screen.hpp | 57 +++++++++++++++
+ src/libretro/config/types.hpp              |  7 ++
+ src/libretro/core/core.cpp                 |  3 +
+ src/libretro/format.cpp                    | 12 ++++
+ src/libretro/input/joypad.cpp              |  9 +++
+ src/libretro/input/joypad.hpp              |  3 +
+ src/libretro/render/software.cpp           | 80 +++++++++++++++++++++-
+ src/libretro/render/software.hpp           |  5 ++
+ src/libretro/screenlayout.cpp              | 41 +++++++++++
+ src/libretro/screenlayout.hpp              | 73 +++++++++++++++++++-
+ 13 files changed, 340 insertions(+), 2 deletions(-)
+
+diff --git a/src/libretro/config/config.cpp b/src/libretro/config/config.cpp
+index aa04d01..e95d07d 100644
+--- a/src/libretro/config/config.cpp
++++ b/src/libretro/config/config.cpp
+@@ -864,6 +864,43 @@ static void MelonDsDs::config::ParseScreenOptions(CoreConfig& config) noexcept {
+     }
+ 
+     config.SetScreenLayouts(layouts);
++
++    // nuubOS: a layout set through melonds_screen_layout replaces the list
++    // (one layout, R2 swaps its screens); the touch screen then follows the
++    // pointer only, R2 being the swap
++    {
++        static constexpr std::pair<std::string_view, ScreenLayout> nuubLayouts[] = {
++            {"Top/Bottom", ScreenLayout::TopBottom},
++            {"Bottom/Top", ScreenLayout::BottomTop},
++            {"Large Top", ScreenLayout::NuubLargeTop},
++            {"Large Bottom", ScreenLayout::NuubLargeBottom},
++            {"Picture in Picture Top", ScreenLayout::NuubPipTop},
++            {"Picture in Picture Bottom", ScreenLayout::NuubPipBottom},
++            {"Top Only", ScreenLayout::TopOnly},
++            {"Bottom Only", ScreenLayout::BottomOnly},
++        };
++        std::string_view value = get_variable(NUUB_SCREEN_LAYOUT);
++        config.SetNuubLayout(false);
++        for (const auto& [name, layout] : nuubLayouts) {
++            if (value == name) {
++                layouts[0] = layout;
++                config.SetScreenLayouts(layouts);
++                config.SetNumberOfScreenLayouts(1);
++                config.SetNuubLayout(true);
++                config.SetTouchMode(TouchMode::Pointer);
++                break;
++            }
++        }
++
++        static constexpr std::string_view corners[] = {"bottom-right", "bottom-left", "top-right", "top-left"};
++        std::string_view corner = get_variable(NUUB_PIP_CORNER);
++        config.SetPipCorner(0);
++        for (unsigned i = 0; i < 4; i++) {
++            if (corner == corners[i]) config.SetPipCorner(i);
++        }
++
++        config.SetAutoSwap(get_variable(NUUB_AUTO_SWAP) == "on");
++    }
+ }
+ 
+ static void MelonDsDs::config::ParseVideoOptions(CoreConfig& config) noexcept {
+diff --git a/src/libretro/config/config.hpp b/src/libretro/config/config.hpp
+index a0e5244..20ecf2d 100644
+--- a/src/libretro/config/config.hpp
++++ b/src/libretro/config/config.hpp
+@@ -256,6 +256,13 @@ namespace MelonDsDs {
+         [[nodiscard]] unsigned FlushDelay() const noexcept { return _flushDelay; }
+         void SetFlushDelay(unsigned delay) noexcept { _flushDelay = delay; }
+ 
++        // nuubOS layouts (melonds_screen_layout): R2 swaps the screens
++        [[nodiscard]] bool NuubLayout() const noexcept { return _nuubLayout; }
++        void SetNuubLayout(bool nuub) noexcept { _nuubLayout = nuub; }
++        [[nodiscard]] unsigned PipCorner() const noexcept { return _pipCorner; }
++        void SetPipCorner(unsigned corner) noexcept { _pipCorner = corner; }
++        [[nodiscard]] bool AutoSwap() const noexcept { return _autoSwap; }
++        void SetAutoSwap(bool autoSwap) noexcept { _autoSwap = autoSwap; }
+         [[nodiscard]] unsigned NumberOfScreenLayouts() const noexcept { return _numberOfScreenLayouts; }
+         void SetNumberOfScreenLayouts(unsigned numberOfScreenLayouts) noexcept { _numberOfScreenLayouts = numberOfScreenLayouts; }
+ 
+@@ -511,6 +518,9 @@ namespace MelonDsDs {
+         uint64_t _dsiSdImageSize;
+         unsigned _flushDelay = 120; // TODO: Make configurable
+         unsigned _numberOfScreenLayouts = 1;
++        bool _nuubLayout = false;
++        unsigned _pipCorner = 0;
++        bool _autoSwap = false;
+         std::array<ScreenLayout, config::screen::MAX_SCREEN_LAYOUTS> _screenLayouts;
+         unsigned _screenGap = 0;
+         unsigned _secondaryScreenScale = 100;
+diff --git a/src/libretro/config/constants.hpp b/src/libretro/config/constants.hpp
+index c160acf..f2fdd64 100644
+--- a/src/libretro/config/constants.hpp
++++ b/src/libretro/config/constants.hpp
+@@ -118,6 +118,11 @@ namespace MelonDsDs::config {
+         static constexpr const char *const SCREEN_LAYOUT8 = "melonds_screen_layout8";
+         static constexpr const char *const SHOW_CURSOR = "melonds_show_cursor";
+         static constexpr const char *const TOUCH_MODE = "melonds_touch_mode";
++        // nuubOS: the layout nuubOS sets (R2 swaps its screens), the corner
++        // of the Picture in Picture screen and the automatic swap
++        static constexpr const char *const NUUB_SCREEN_LAYOUT = "melonds_screen_layout";
++        static constexpr const char *const NUUB_PIP_CORNER = "melonds_nuubos_pip_corner";
++        static constexpr const char *const NUUB_AUTO_SWAP = "melonds_nuubos_auto_swap";
+         static constexpr const char *const JOYSTICK_CURSOR_DEADZONE = "melonds_joystick_cursor_deadzone";
+         static constexpr const char *const JOYSTICK_CURSOR_MAXSPEED = "melonds_joystick_cursor_maxspeed";
+         static constexpr const char *const JOYSTICK_CURSOR_RESPONSE = "melonds_joystick_cursor_response";
+diff --git a/src/libretro/config/definitions/screen.hpp b/src/libretro/config/definitions/screen.hpp
+index 5a23347..d3a7181 100644
+--- a/src/libretro/config/definitions/screen.hpp
++++ b/src/libretro/config/definitions/screen.hpp
+@@ -668,7 +668,64 @@ namespace MelonDsDs::config::definitions {
+         MelonDsDs::config::values::BOTTOM
+     };
+ 
++    // nuubOS
++    constexpr retro_core_option_v2_definition NuubScreenLayout {
++        config::screen::NUUB_SCREEN_LAYOUT,
++        "Screen Layout",
++        nullptr,
++        "How the two screens are arranged. R2 swaps them.",
++        nullptr,
++        config::screen::CATEGORY,
++        {
++            {"Top/Bottom", nullptr},
++            {"Bottom/Top", nullptr},
++            {"Large Top", nullptr},
++            {"Large Bottom", nullptr},
++            {"Picture in Picture Top", nullptr},
++            {"Picture in Picture Bottom", nullptr},
++            {"Top Only", nullptr},
++            {"Bottom Only", nullptr},
++            {nullptr, nullptr},
++        },
++        "Top/Bottom"
++    };
++
++    constexpr retro_core_option_v2_definition NuubPipCorner {
++        config::screen::NUUB_PIP_CORNER,
++        "Picture in Picture Corner",
++        nullptr,
++        "The corner of the small screen in the Picture in Picture layouts.",
++        nullptr,
++        config::screen::CATEGORY,
++        {
++            {"bottom-right", "Bottom Right"},
++            {"bottom-left", "Bottom Left"},
++            {"top-right", "Top Right"},
++            {"top-left", "Top Left"},
++            {nullptr, nullptr},
++        },
++        "bottom-right"
++    };
++
++    constexpr retro_core_option_v2_definition NuubAutoSwap {
++        config::screen::NUUB_AUTO_SWAP,
++        "Auto Swap Screens",
++        nullptr,
++        "Keeps the screen with the 3D picture as the main screen of the layout.",
++        nullptr,
++        config::screen::CATEGORY,
++        {
++            {"off", "Off"},
++            {"on", "On"},
++            {nullptr, nullptr},
++        },
++        "off"
++    };
++
+     constexpr std::initializer_list<retro_core_option_v2_definition> ScreenOptionDefinitions {
++        NuubScreenLayout,
++        NuubPipCorner,
++        NuubAutoSwap,
+         ShowCursor,
+         CursorTimeout,
+         TouchMode,
+diff --git a/src/libretro/config/types.hpp b/src/libretro/config/types.hpp
+index 629711f..a453db0 100644
+--- a/src/libretro/config/types.hpp
++++ b/src/libretro/config/types.hpp
+@@ -175,6 +175,13 @@ namespace MelonDsDs {
+         LargescreenBottom = 14,
+         FlippedLargescreenTop = 15,
+         FlippedLargescreenBottom = 16,
++        // nuubOS: one screen at twice the size, the other one below it at
++        // its own size (Large) or shrunk to 2/3 and blended over a corner
++        // of the big one (Picture in Picture)
++        NuubLargeTop = 17,
++        NuubLargeBottom = 18,
++        NuubPipTop = 19,
++        NuubPipBottom = 20,
+     };
+ 
+     enum class HybridSideScreenDisplay {
+diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
+index df32f07..52ea639 100644
+--- a/src/libretro/core/core.cpp
++++ b/src/libretro/core/core.cpp
+@@ -258,6 +258,9 @@ void MelonDsDs::CoreState::Run() noexcept {
+                 nds.RunFrame();
+             }
+ 
++            // nuubOS auto swap: POWCNT1 bit 15 puts engine A (the 3D) on top
++            _screenLayout.UpdateAutoSwap(!nds.GPU.ScreenSwap);
++
+             // The Rumble Pak was flipped an unknown number of times during that frame;
+             // turn those into a single level before anything else can block.
+             _inputState.UpdateRumble();
+diff --git a/src/libretro/format.cpp b/src/libretro/format.cpp
+index 78ab324..72f5a4f 100644
+--- a/src/libretro/format.cpp
++++ b/src/libretro/format.cpp
+@@ -516,6 +516,18 @@ auto fmt::formatter<MelonDsDs::ScreenLayout>::format(MelonDsDs::ScreenLayout lay
+         case MelonDsDs::ScreenLayout::FlippedLargescreenBottom:
+             name = "FlippedLargescreenBottom";
+             break;
++        case MelonDsDs::ScreenLayout::NuubLargeTop:
++            name = "NuubLargeTop";
++            break;
++        case MelonDsDs::ScreenLayout::NuubLargeBottom:
++            name = "NuubLargeBottom";
++            break;
++        case MelonDsDs::ScreenLayout::NuubPipTop:
++            name = "NuubPipTop";
++            break;
++        case MelonDsDs::ScreenLayout::NuubPipBottom:
++            name = "NuubPipBottom";
++            break;
+         default:
+             name = "<unknown>";
+             break;
+diff --git a/src/libretro/input/joypad.cpp b/src/libretro/input/joypad.cpp
+index fabccaa..9d1b221 100644
+--- a/src/libretro/input/joypad.cpp
++++ b/src/libretro/input/joypad.cpp
+@@ -49,6 +49,7 @@ constexpr uint32_t LIGHT_LEVEL_DOWN_COMBO_ALT = (1 << RETRO_DEVICE_ID_JOYPAD_SEL
+ 
+ void JoypadState::SetConfig(const CoreConfig& config) noexcept {
+     _touchMode = config.TouchMode();
++    _nuubLayout = config.NuubLayout();
+ }
+ 
+ #define ADD_KEY_TO_MASK(key, i, bits) \
+@@ -97,6 +98,10 @@ void JoypadState::Update(const InputPollResult& poll) noexcept {
+     _previousCycleLayoutButton = _cycleLayoutButton;
+     _cycleLayoutButton = poll.JoypadButtons & (1 << RETRO_DEVICE_ID_JOYPAD_R3);
+ 
++    // nuubOS layouts: R2 swaps the screens
++    _previousSwapButton = _swapButton;
++    _swapButton = _nuubLayout && (poll.JoypadButtons & (1 << RETRO_DEVICE_ID_JOYPAD_R2));
++
+     _previousJoystickTouchButton = _joystickTouchButton;
+     _previousJoystickRawDirection = _joystickRawDirection;
+ 
+@@ -136,6 +141,10 @@ void JoypadState::Apply(melonDS::NDS& nds) const noexcept {
+ 
+ 
+ void JoypadState::Apply(ScreenLayoutData& layout) const noexcept {
++    if (_swapButton && !_previousSwapButton) {
++        layout.ToggleSwap();
++    }
++
+     if (_cycleLayoutButton && !_previousCycleLayoutButton) {
+         // If the "cycle screen layout" button was just pressed (and is not being held)...
+ 
+diff --git a/src/libretro/input/joypad.hpp b/src/libretro/input/joypad.hpp
+index 6a571be..794d909 100644
+--- a/src/libretro/input/joypad.hpp
++++ b/src/libretro/input/joypad.hpp
+@@ -84,6 +84,9 @@ namespace MelonDsDs {
+         bool _previousMicButton;
+         bool _cycleLayoutButton;
+         bool _previousCycleLayoutButton;
++        bool _nuubLayout = false;
++        bool _swapButton = false;
++        bool _previousSwapButton = false;
+         bool _joystickSpeedupCursorButton;
+         bool _joystickTouchButton;
+         bool _previousJoystickTouchButton;
+diff --git a/src/libretro/render/software.cpp b/src/libretro/render/software.cpp
+index 0884b70..e509f4c 100644
+--- a/src/libretro/render/software.cpp
++++ b/src/libretro/render/software.cpp
+@@ -224,9 +224,15 @@ void MelonDsDs::SoftwareRenderState::CombineScreens(
+ ) noexcept {
+     ZoneScopedN(TracyFunction);
+ 
+-    buffer.Clear();
+     ScreenLayout layout = screenLayout.Layout();
+ 
++    if (IsNuubLayout(layout)) {
++        CombineNuubScreens(topBuffer, bottomBuffer, screenLayout);
++        return;
++    }
++
++    buffer.Clear();
++
+     if (IsHybridLayout(layout)) {
+         auto primaryBuffer = layout == ScreenLayout::HybridTop || layout == ScreenLayout::FlippedHybridTop ? topBuffer : bottomBuffer;
+ 
+@@ -294,3 +300,75 @@ void MelonDsDs::SoftwareRenderState::CombineScreens(
+     }
+ }
+ 
++
++// nuubOS Large and Picture in Picture: the main screen doubled; the other
++// one copied below it (Large) or shrunk to 2/3 and blended three parts to
++// one over a corner (Picture in Picture)
++void MelonDsDs::SoftwareRenderState::CombineNuubScreens(
++    std::span<const uint32_t, NDS_SCREEN_AREA<size_t>> topBuffer,
++    std::span<const uint32_t, NDS_SCREEN_AREA<size_t>> bottomBuffer,
++    const ScreenLayoutData& screenLayout
++) noexcept {
++    ZoneScopedN(TracyFunction);
++    ScreenLayout layout = screenLayout.Layout();
++    bool topMain = layout == ScreenLayout::NuubLargeTop || layout == ScreenLayout::NuubPipTop;
++    const uint32_t* main = topMain ? topBuffer.data() : bottomBuffer.data();
++    const uint32_t* small = topMain ? bottomBuffer.data() : topBuffer.data();
++    uvec2 smallAt = topMain ? screenLayout.GetBottomScreenTranslation() : screenLayout.GetTopScreenTranslation();
++
++    for (unsigned y = 0; y < NDS_SCREEN_HEIGHT; y++) {
++        const uint32_t* src = main + y * NDS_SCREEN_WIDTH;
++        uint32_t* d0 = buffer[2 * y];
++        uint32_t* d1 = buffer[2 * y + 1];
++        for (unsigned x = 0; x < NDS_SCREEN_WIDTH; x++) {
++            uint32_t p = src[x];
++            d0[2 * x] = d0[2 * x + 1] = p;
++            d1[2 * x] = d1[2 * x + 1] = p;
++        }
++    }
++
++    if (!IsNuubPipLayout(layout)) {
++        // the strips beside the small screen
++        for (unsigned y = NDS_SCREEN_HEIGHT * 2; y < buffer.Height(); y++)
++            memset(buffer[y], 0, buffer.Width() * sizeof(uint32_t));
++        buffer.CopyRows(small, smallAt, NDS_SCREEN_SIZE<unsigned>);
++        return;
++    }
++
++    // 3x3 source blocks to 2x2: each output pixel weighs its nearest source
++    // pixel twice and the middle one once per axis (per 8-bit channel)
++    auto mix = [](uint32_t a, uint32_t b) noexcept -> uint32_t {
++        // (2a + b) / 3 per channel, close enough as (5a + 3b) / 8
++        uint32_t rb = (((a & 0xFF00FF) * 5 + (b & 0xFF00FF) * 3) >> 3) & 0xFF00FF;
++        uint32_t g = (((a & 0x00FF00) * 5 + (b & 0x00FF00) * 3) >> 3) & 0x00FF00;
++        return rb | g;
++    };
++    auto blend = [](uint32_t over, uint32_t under) noexcept -> uint32_t {
++        // three parts the small screen, one part the picture under it
++        uint32_t rb = (((over & 0xFF00FF) * 3 + (under & 0xFF00FF)) >> 2) & 0xFF00FF;
++        uint32_t g = (((over & 0x00FF00) * 3 + (under & 0x00FF00)) >> 2) & 0x00FF00;
++        return 0xFF000000 | rb | g;
++    };
++    uint32_t row[2][NUUB_PIP_SMALL_WIDTH];
++    for (unsigned by = 0; by < NUUB_PIP_SMALL_HEIGHT / 2; by++) {
++        const uint32_t* s0 = small + (3 * by) * NDS_SCREEN_WIDTH;
++        const uint32_t* s1 = s0 + NDS_SCREEN_WIDTH;
++        const uint32_t* s2 = s1 + NDS_SCREEN_WIDTH;
++        for (unsigned bx = 0; bx < NUUB_PIP_SMALL_WIDTH / 2; bx++) {
++            unsigned x = 3 * bx;
++            // columns first: left (x, x+1), right (x+2, x+1)
++            uint32_t tl = mix(s0[x], s0[x + 1]), tr = mix(s0[x + 2], s0[x + 1]);
++            uint32_t ml = mix(s1[x], s1[x + 1]), mr = mix(s1[x + 2], s1[x + 1]);
++            uint32_t bl = mix(s2[x], s2[x + 1]), br = mix(s2[x + 2], s2[x + 1]);
++            row[0][2 * bx] = mix(tl, ml);
++            row[0][2 * bx + 1] = mix(tr, mr);
++            row[1][2 * bx] = mix(bl, ml);
++            row[1][2 * bx + 1] = mix(br, mr);
++        }
++        for (unsigned r = 0; r < 2; r++) {
++            uint32_t* dst = buffer[smallAt.y + 2 * by + r] + smallAt.x;
++            for (unsigned x = 0; x < NUUB_PIP_SMALL_WIDTH; x++)
++                dst[x] = blend(row[r][x], dst[x]);
++        }
++    }
++}
+diff --git a/src/libretro/render/software.hpp b/src/libretro/render/software.hpp
+index c08c753..c6115c5 100644
+--- a/src/libretro/render/software.hpp
++++ b/src/libretro/render/software.hpp
+@@ -62,6 +62,11 @@ namespace MelonDsDs {
+         void PrepareBuffers(const CoreConfig& config, const ScreenLayoutData& screenLayout) noexcept;
+         void CopyScreen(const uint32_t* src, glm::uvec2 destTranslation, ScreenLayout layout) noexcept;
+         void DrawCursor(const InputState& input, const CoreConfig& config, const ScreenLayoutData& screenLayout) noexcept;
++        void CombineNuubScreens(
++            std::span<const uint32_t, NDS_SCREEN_AREA<size_t>> topBuffer,
++            std::span<const uint32_t, NDS_SCREEN_AREA<size_t>> bottomBuffer,
++            const ScreenLayoutData& screenLayout
++        ) noexcept;
+         void CombineScreens(
+             std::span<const uint32_t, NDS_SCREEN_AREA<size_t>> topBuffer,
+             std::span<const uint32_t, NDS_SCREEN_AREA<size_t>> bottomBuffer,
+diff --git a/src/libretro/screenlayout.cpp b/src/libretro/screenlayout.cpp
+index fb727c9..cc3aeb5 100644
+--- a/src/libretro/screenlayout.cpp
++++ b/src/libretro/screenlayout.cpp
+@@ -168,9 +168,35 @@ constexpr mat3 FlippedHybridSouthwestMatrix(unsigned resolutionScale, unsigned h
+     );
+ }
+ 
++// nuubOS layouts: the main screen at twice the size in the top left corner
++mat3 MelonDsDs::ScreenLayoutData::NuubMainMatrix(unsigned scale) const noexcept {
++    return math::ts<float>(vec2(0), vec2(2.0f * scale));
++}
++
++// the other screen: below the main one at its own size (Large), or shrunk
++// to 2/3 in a corner of it (Picture in Picture: bottom right, bottom left,
++// top right, top left)
++mat3 MelonDsDs::ScreenLayoutData::NuubSmallMatrix(unsigned scale) const noexcept {
++    if (IsNuubPipLayout(Layout())) {
++        float x = (_pipCorner == 1 || _pipCorner == 3) ? 0 : NDS_SCREEN_WIDTH * 2 - NUUB_PIP_SMALL_WIDTH;
++        float y = (_pipCorner >= 2) ? 0 : NDS_SCREEN_HEIGHT * 2 - NUUB_PIP_SMALL_HEIGHT;
++        return math::ts<float>(
++            vec2(x * scale, y * scale),
++            vec2(float(NUUB_PIP_SMALL_WIDTH) / NDS_SCREEN_WIDTH * scale, float(NUUB_PIP_SMALL_HEIGHT) / NDS_SCREEN_HEIGHT * scale)
++        );
++    }
++    return math::ts<float>(vec2((NDS_SCREEN_WIDTH / 2) * scale, (NDS_SCREEN_HEIGHT * 2) * scale), vec2(scale));
++}
++
+ mat3 MelonDsDs::ScreenLayoutData::GetTopScreenMatrix(unsigned scale) const noexcept {
+     ZoneScopedN(TracyFunction);
+     switch (Layout()) {
++        case ScreenLayout::NuubLargeTop:
++        case ScreenLayout::NuubPipTop:
++            return NuubMainMatrix(scale);
++        case ScreenLayout::NuubLargeBottom:
++        case ScreenLayout::NuubPipBottom:
++            return NuubSmallMatrix(scale);
+         case ScreenLayout::TopBottom:
+         case ScreenLayout::TopOnly:
+         case ScreenLayout::LeftRight:
+@@ -204,6 +230,12 @@ mat3 MelonDsDs::ScreenLayoutData::GetTopScreenMatrix(unsigned scale) const noexc
+ mat3 MelonDsDs::ScreenLayoutData::GetBottomScreenMatrix(unsigned scale) const noexcept {
+     ZoneScopedN(TracyFunction);
+     switch (Layout()) {
++        case ScreenLayout::NuubLargeBottom:
++        case ScreenLayout::NuubPipBottom:
++            return NuubMainMatrix(scale);
++        case ScreenLayout::NuubLargeTop:
++        case ScreenLayout::NuubPipTop:
++            return NuubSmallMatrix(scale);
+         case ScreenLayout::TurnLeft:
+         case ScreenLayout::TurnRight:
+         case ScreenLayout::UpsideDown:
+@@ -261,6 +293,15 @@ void MelonDsDs::ScreenLayoutData::Apply(const CoreConfig& config, const RenderSt
+     secondaryScreenScale = config.SecondaryScreenScale();
+     secondaryScreenScaleFactor = static_cast<float>(secondaryScreenScale) / 100.0f;
+     HybridRatio(config.HybridRatio());
++    if (config.PipCorner() != _pipCorner) {
++        _pipCorner = config.PipCorner();
++        _dirty = true;
++    }
++    _autoSwapEnabled = config.AutoSwap();
++    if (!_autoSwapEnabled && _autoSwapped) {
++        _autoSwapped = false;
++        _autoStable = 0;
++    }
+     Update();
+ }
+ 
+diff --git a/src/libretro/screenlayout.hpp b/src/libretro/screenlayout.hpp
+index 6edc64e..0eff445 100644
+--- a/src/libretro/screenlayout.hpp
++++ b/src/libretro/screenlayout.hpp
+@@ -81,6 +81,44 @@ namespace MelonDsDs {
+         }
+     }
+ 
++    constexpr bool IsNuubLayout(ScreenLayout layout) noexcept {
++        switch (layout) {
++            case ScreenLayout::NuubLargeTop:
++            case ScreenLayout::NuubLargeBottom:
++            case ScreenLayout::NuubPipTop:
++            case ScreenLayout::NuubPipBottom:
++                return true;
++            default:
++                return false;
++        }
++    }
++
++    constexpr bool IsNuubPipLayout(ScreenLayout layout) noexcept {
++        return layout == ScreenLayout::NuubPipTop || layout == ScreenLayout::NuubPipBottom;
++    }
++
++    // nuubOS: the same layout with the two screens exchanged
++    constexpr ScreenLayout SwappedLayout(ScreenLayout layout) noexcept {
++        switch (layout) {
++            case ScreenLayout::TopBottom: return ScreenLayout::BottomTop;
++            case ScreenLayout::BottomTop: return ScreenLayout::TopBottom;
++            case ScreenLayout::LeftRight: return ScreenLayout::RightLeft;
++            case ScreenLayout::RightLeft: return ScreenLayout::LeftRight;
++            case ScreenLayout::TopOnly: return ScreenLayout::BottomOnly;
++            case ScreenLayout::BottomOnly: return ScreenLayout::TopOnly;
++            case ScreenLayout::NuubLargeTop: return ScreenLayout::NuubLargeBottom;
++            case ScreenLayout::NuubLargeBottom: return ScreenLayout::NuubLargeTop;
++            case ScreenLayout::NuubPipTop: return ScreenLayout::NuubPipBottom;
++            case ScreenLayout::NuubPipBottom: return ScreenLayout::NuubPipTop;
++            default: return layout;
++        }
++    }
++
++    // nuubOS Picture in Picture: the main screen doubled (512x384), the
++    // corner one shrunk to 2/3 (every 3x3 block to 2x2: 170x128)
++    constexpr unsigned NUUB_PIP_SMALL_WIDTH = 170;
++    constexpr unsigned NUUB_PIP_SMALL_HEIGHT = 128;
++
+     constexpr bool IsLargeScreenLayout(ScreenLayout layout) noexcept {
+         switch (layout) {
+             case ScreenLayout::LargescreenTop:
+@@ -162,7 +200,33 @@ namespace MelonDsDs {
+ 
+         unsigned LayoutIndex() const noexcept { return _layoutIndex; }
+         unsigned NumberOfLayouts() const noexcept { return _numberOfLayouts; }
+-        ScreenLayout Layout() const noexcept { return _layouts[_layoutIndex]; }
++        ScreenLayout Layout() const noexcept {
++            ScreenLayout layout = _layouts[_layoutIndex];
++            return (_swapped != _autoSwapped) ? SwappedLayout(layout) : layout;
++        }
++
++        // nuubOS: R2 swaps the screens of the layout; a swap stays across
++        // option changes
++        void ToggleSwap() noexcept { _swapped = !_swapped; _dirty = true; }
++
++        // nuubOS auto swap: the screen engine A draws (the one with the 3D)
++        // stays the main screen; a move counts after 20 stable frames, so
++        // games with 3D on both screens (the engine flips every frame) keep
++        // their layout
++        void UpdateAutoSwap(bool engineAOnBottom) noexcept {
++            bool want = _autoSwapEnabled && engineAOnBottom;
++            if (want == _autoSwapped) {
++                _autoStable = 0;
++                return;
++            }
++            if (!_autoSwapEnabled || ++_autoStable >= 20) {
++                _autoSwapped = want;
++                _autoStable = 0;
++                _dirty = true;
++            }
++        }
++
++        unsigned PipCorner() const noexcept { return _pipCorner; }
+         void SetLayouts(const std::array<ScreenLayout, config::screen::MAX_SCREEN_LAYOUTS>& layouts, unsigned numberOfLayouts) noexcept {
+             ScreenLayout oldLayout = Layout();
+ 
+@@ -295,6 +359,13 @@ namespace MelonDsDs {
+ 
+         unsigned _layoutIndex;
+         unsigned _numberOfLayouts;
++        bool _swapped = false;
++        bool _autoSwapped = false;
++        bool _autoSwapEnabled = false;
++        unsigned _autoStable = 0;
++        unsigned _pipCorner = 0;
++        glm::mat3 NuubMainMatrix(unsigned scale) const noexcept;
++        glm::mat3 NuubSmallMatrix(unsigned scale) const noexcept;
+         std::array<ScreenLayout, config::screen::MAX_SCREEN_LAYOUTS> _layouts;
+ 
+         // Offset in pixels, not bytes

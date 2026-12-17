@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 21:38:15 +0100
+Subject: [PATCH 1/6] Accuracy option and the melonDS-nuubOS core name (nuubOS)
+
+- Core option melonds_accuracy (accurate, fast; default accurate): fast
+  runs geometry commands reaching an idle engine at once and syncs the
+  ARM9 and ARM7 every 512 cycles instead of 64 (core patches). Applied
+  when the console is created and on every option change.
+- library_name melonDS-nuubOS: nuubOS bundles this patched build in place
+  of the 0.9.5-based melonDS-nuubOS and lets users download upstream
+  melonDS DS next to it; RetroArch keeps per-core settings by library
+  name.
+---
+ src/libretro/config/config.cpp          |  2 ++
+ src/libretro/config/config.hpp          |  3 +++
+ src/libretro/config/console.cpp         |  7 +++++++
+ src/libretro/config/constants.hpp       |  4 ++++
+ src/libretro/config/definitions/cpu.hpp | 20 ++++++++++++++++++++
+ src/libretro/libretro.cpp               |  6 +++++-
+ 6 files changed, 41 insertions(+), 1 deletion(-)
+
+diff --git a/src/libretro/config/config.cpp b/src/libretro/config/config.cpp
+index 641ce91..aa04d01 100644
+--- a/src/libretro/config/config.cpp
++++ b/src/libretro/config/config.cpp
+@@ -398,6 +398,8 @@ void MelonDsDs::config::ParseOsdOptions(CoreConfig& config) noexcept {
+ }
+ 
+ static void MelonDsDs::config::ParseJitOptions(CoreConfig& config) noexcept {
++    config.SetFastAccuracy(retro::get_variable(cpu::ACCURACY) == cpu::ACCURACY_FAST);
++
+ #ifdef HAVE_JIT
+     ZoneScopedN(TracyFunction);
+     using retro::get_variable;
+diff --git a/src/libretro/config/config.hpp b/src/libretro/config/config.hpp
+index 20c526d..a0e5244 100644
+--- a/src/libretro/config/config.hpp
++++ b/src/libretro/config/config.hpp
+@@ -132,6 +132,8 @@ namespace MelonDsDs {
+         void SetDnsServer(optional<melonDS::IpAddress> dnsServer) noexcept { _dnsServer = dnsServer; }
+ 
+ #ifdef HAVE_JIT
++        [[nodiscard]] bool FastAccuracy() const noexcept { return _fastAccuracy; }
++        void SetFastAccuracy(bool fast) noexcept { _fastAccuracy = fast; }
+         [[nodiscard]] bool JitEnable() const noexcept { return _jitEnable; }
+         void SetJitEnable(bool enable) noexcept { _jitEnable = enable; }
+ 
+@@ -465,6 +467,7 @@ namespace MelonDsDs {
+         MelonDsDs::RumbleMotorType _rumbleMotors = *ParseRumbleMotorType(config::definitions::RumbleType.default_value);
+         bool _useRealLightSensor = *ParseBoolean(config::definitions::SolarSensorMode.default_value);
+ #ifdef JIT_ENABLED
++        bool _fastAccuracy = false;
+         bool _jitEnable;
+         unsigned _maxBlockSize;
+         bool _literalOptimizations;
+diff --git a/src/libretro/config/console.cpp b/src/libretro/config/console.cpp
+index 73b7e24..9946b13 100644
+--- a/src/libretro/config/console.cpp
++++ b/src/libretro/config/console.cpp
+@@ -297,6 +297,7 @@ std::unique_ptr<melonDS::NDS> MelonDsDs::CreateConsole(
+         DSiArgs args = GetDSiArgs(config, ndsInfo);
+         unique_ptr<melonDS::DSi> console = std::make_unique<melonDS::DSi>(std::move(args.args), &state);
+         console->SetNDSCart(std::move(args.ndsCart));
++        UpdateConsole(config, *console);
+         return console;
+     }
+     else {
+@@ -305,6 +306,7 @@ std::unique_ptr<melonDS::NDS> MelonDsDs::CreateConsole(
+         unique_ptr<melonDS::NDS> console = std::make_unique<melonDS::NDS>(std::move(args.args), &state);
+         console->SetNDSCart(std::move(args.ndsCart));
+         console->SetGBACart(std::move(args.gbaCart));
++        UpdateConsole(config, *console);
+         return console;
+     }
+ }
+@@ -314,6 +316,11 @@ void MelonDsDs::UpdateConsole(const CoreConfig& config, melonDS::NDS& nds) noexc
+ 
+     nds.SPU.SetInterpolation(config.Interpolation());
+     nds.SPU.SetDegrade10Bit(config.BitDepth());
++
++    // nuubOS fast accuracy: immediate geometry, ARM9/ARM7 synchronised every
++    // 512 cycles instead of 64
++    nds.GPU.GPU3D.ImmediateGeometry = config.FastAccuracy();
++    nds.MaxIterationCycles = config.FastAccuracy() ? 512 : 64;
+ }
+ 
+ // First, load the system files
+diff --git a/src/libretro/config/constants.hpp b/src/libretro/config/constants.hpp
+index e51359f..c160acf 100644
+--- a/src/libretro/config/constants.hpp
++++ b/src/libretro/config/constants.hpp
+@@ -55,6 +55,10 @@ namespace MelonDsDs::config {
+         static constexpr const char *const JIT_ENABLE = "melonds_jit_enable";
+         static constexpr const char *const JIT_FAST_MEMORY = "melonds_jit_fast_memory";
+         static constexpr const char *const JIT_LITERAL_OPTIMISATIONS = "melonds_jit_literal_optimisations";
++        // nuubOS: accurate (upstream timing) or fast
++        static constexpr const char *const ACCURACY = "melonds_accuracy";
++        static constexpr const char *const ACCURACY_ACCURATE = "accurate";
++        static constexpr const char *const ACCURACY_FAST = "fast";
+     }
+ 
+     namespace firmware {
+diff --git a/src/libretro/config/definitions/cpu.hpp b/src/libretro/config/definitions/cpu.hpp
+index 20370d8..26eefe4 100644
+--- a/src/libretro/config/definitions/cpu.hpp
++++ b/src/libretro/config/definitions/cpu.hpp
+@@ -147,7 +147,27 @@ namespace MelonDsDs::config::definitions {
+ #   endif
+ #endif
+ 
++    // nuubOS
++    constexpr retro_core_option_v2_definition Accuracy {
++        config::cpu::ACCURACY,
++        "Accuracy",
++        nullptr,
++        "Fast: the 3D geometry engine runs each command at once instead of "
++        "timing it cycle by cycle, and the ARM9 and ARM7 are synchronised "
++        "less often. Much faster; a game relying on that timing may misbehave "
++        "(use Accurate for it).",
++        nullptr,
++        MelonDsDs::config::cpu::CATEGORY,
++        {
++            {config::cpu::ACCURACY_ACCURATE, "Accurate"},
++            {config::cpu::ACCURACY_FAST, "Fast"},
++            {nullptr, nullptr},
++        },
++        config::cpu::ACCURACY_ACCURATE
++    };
++
+     constexpr std::initializer_list<retro_core_option_v2_definition> CpuOptionDefinitions {
++        Accuracy,
+ #ifdef JIT_ENABLED
+         JitEnabled,
+         JitBlockSize,
+diff --git a/src/libretro/libretro.cpp b/src/libretro/libretro.cpp
+index b56f23a..56a1635 100644
+--- a/src/libretro/libretro.cpp
++++ b/src/libretro/libretro.cpp
+@@ -169,7 +169,11 @@ PUBLIC_SYMBOL unsigned retro_api_version(void) {
+ }
+ 
+ PUBLIC_SYMBOL void retro_get_system_info(struct retro_system_info *info) {
+-    info->library_name = MELONDSDS_NAME;
++    // nuubOS build (H700 performance patches): told apart from upstream
++    // melonDS DS, which users may download next to it; RetroArch keeps
++    // per-core settings by library name (the name of the 0.9.5-based
++    // melonDS-nuubOS it replaces)
++    info->library_name = "melonDS-nuubOS";
+     info->block_extract = false;
+     info->library_version = MELONDSDS_VERSION;
+     info->need_fullpath = false;

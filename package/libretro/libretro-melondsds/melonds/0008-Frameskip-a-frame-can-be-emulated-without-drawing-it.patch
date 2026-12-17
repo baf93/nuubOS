@@ -1,0 +1,145 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 21:51:42 +0100
+Subject: [PATCH 08/10] Frameskip: a frame can be emulated without drawing it
+ (nuubOS)
+
+GPU::FrameSkip skips the 2D engines and sprites of the frame being
+emulated and keeps the last picture in front; GPU::FrameSkipNext skips
+the 3D render the next frame would show. A frame with a display capture
+is always drawn. Set by the frontend before NDS::RunFrame.
+---
+ src/GPU.cpp        | 17 +++++++++++++----
+ src/GPU.h          |  8 ++++++++
+ src/GPU3D_Soft.cpp | 17 +++++++++++++++--
+ src/GPU3D_Soft.h   |  4 ++++
+ 4 files changed, 40 insertions(+), 6 deletions(-)
+
+diff --git a/src/GPU.cpp b/src/GPU.cpp
+index b695ee9..0d17e4d 100644
+--- a/src/GPU.cpp
++++ b/src/GPU.cpp
+@@ -1151,11 +1151,16 @@ void GPU::StartHBlank(u32 line) noexcept
+ 
+     if (VCount < 192)
+     {
++        // frameskip: a display capture writes VRAM the game reads back,
++        // so a frame with one is always drawn
++        if (VCount == 0)
++            FrameDrawSkipped = FrameSkip && !CaptureEnable;
++
+         // draw
+         // note: this should start 48 cycles after the scanline start
+-        if (line < 192)
++        if (line < 192 && !FrameDrawSkipped)
+             Rend->DrawScanline(line);
+-        if (line < 191)
++        if (line < 191 && !FrameDrawSkipped)
+             Rend->DrawSprites(line+1);
+ 
+         NDS.CheckDMAs(0, 0x02);
+@@ -1167,7 +1172,8 @@ void GPU::StartHBlank(u32 line) noexcept
+     else if (VCount == 262)
+     {
+         // sprites are pre-rendered one scanline in advance
+-        Rend->DrawSprites(0);
++        if (!FrameSkipNext || (CaptureCnt & (1u<<31)))
++            Rend->DrawSprites(0);
+     }
+ 
+     GPU2D_A.UpdateRegistersPostDraw(resetregs);
+@@ -1184,7 +1190,10 @@ void GPU::StartHBlank(u32 line) noexcept
+ 
+ void GPU::FinishFrame(u32 lines) noexcept
+ {
+-    Rend->SwapBuffers();
++    // a skipped frame keeps the last picture in front
++    if (!FrameDrawSkipped)
++        Rend->SwapBuffers();
++    FrameDrawSkipped = false;
+ 
+     TotalScanlines = lines;
+ 
+diff --git a/src/GPU.h b/src/GPU.h
+index b0e1faf..bafbe6e 100644
+--- a/src/GPU.h
++++ b/src/GPU.h
+@@ -633,6 +633,14 @@ public:
+     alignas(8) u16 DispFIFOBuffer[256];
+ 
+     u32 CaptureCnt;
++
++    // Frameskip (nuubOS): the frame being emulated is not drawn (2D
++    // engines, sprites) / the next one will not be (its 3D picture is not
++    // rendered). Set by the frontend before NDS::RunFrame(); emulation is
++    // unchanged and a display capture is always drawn. Not serialized.
++    bool FrameSkip = false;
++    bool FrameSkipNext = false;
++    bool FrameDrawSkipped = false;
+     bool CaptureEnable;
+ 
+     alignas(u64) u8 Palette[2*1024] {};
+diff --git a/src/GPU3D_Soft.cpp b/src/GPU3D_Soft.cpp
+index 77ce973..d870f64 100644
+--- a/src/GPU3D_Soft.cpp
++++ b/src/GPU3D_Soft.cpp
+@@ -109,6 +109,7 @@ void SoftRenderer3D::EnableRenderThread()
+ {
+     if (Threaded && Sema_RenderStart)
+     {
++        RenderIssued = true;
+         Platform::Semaphore_Post(Sema_RenderStart);
+     }
+ }
+@@ -1925,22 +1926,34 @@ void SoftRenderer3D::RenderPolygons(bool threaded, Polygon** polygons, int npoly
+ 
+ void SoftRenderer3D::FinishRendering()
+ {
+-    if (RenderThreadRunning.load(std::memory_order_relaxed) && !GPU3D.AbortFrame)
++    if (RenderThreadRunning.load(std::memory_order_relaxed) && !GPU3D.AbortFrame && RenderIssued)
+         Platform::Semaphore_Wait(Sema_RenderDone);
++    RenderIssued = false;
+ }
+ 
+ void SoftRenderer3D::RenderFrame()
+ {
++    // frameskip: the next frame is not drawn, nothing reads this picture
++    // (the VRAM dirty state keeps accumulating for the next render)
++    if (GPU.FrameSkipNext && !(GPU.CaptureCnt & (1u<<31)))
++    {
++        RenderSkipped = true;
++        RenderIssued = false;
++        return;
++    }
++
+     auto textureDirty = GPU.VRAMDirty_Texture.DeriveState(GPU.VRAMMap_Texture, GPU);
+     auto texPalDirty = GPU.VRAMDirty_TexPal.DeriveState(GPU.VRAMMap_TexPal, GPU);
+ 
+     bool textureChanged = GPU.MakeVRAMFlat_TextureCoherent(textureDirty);
+     bool texPalChanged = GPU.MakeVRAMFlat_TexPalCoherent(texPalDirty);
+ 
+-    FrameIdentical = !(textureChanged || texPalChanged) && GPU3D.RenderFrameIdentical;
++    FrameIdentical = !(textureChanged || texPalChanged) && GPU3D.RenderFrameIdentical && !RenderSkipped;
++    RenderSkipped = false;
+ 
+     if (RenderThreadRunning.load(std::memory_order_relaxed))
+     {
++        RenderIssued = true;
+         // an identical frame keeps the buffer, and its lines stay ready
+         if (!FrameIdentical)
+             for (auto& ready : LineReady)
+diff --git a/src/GPU3D_Soft.h b/src/GPU3D_Soft.h
+index c1a7ea7..693f7f9 100644
+--- a/src/GPU3D_Soft.h
++++ b/src/GPU3D_Soft.h
+@@ -514,6 +514,10 @@ private:
+     bool Enabled;
+ 
+     bool FrameIdentical;
++    // frameskip: a render was started for the frame being displayed / the
++    // last render was skipped (the buffer is older than the polygons)
++    bool RenderIssued = false;
++    bool RenderSkipped = false;
+ 
+     u32 ScrolledLine[256];
+ 

@@ -1,0 +1,7 @@
+config BR2_PACKAGE_LIBRETRO_MELONDSDS
+	bool "libretro-melondsds"
+	depends on BR2_PACKAGE_RETROARCH
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  libretro core: melonDS DS (Nintendo DS / DSi), built on melonDS
+	  1.x.

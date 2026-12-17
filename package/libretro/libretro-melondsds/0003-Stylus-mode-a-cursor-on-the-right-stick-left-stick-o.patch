@@ -1,0 +1,380 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 21:48:03 +0100
+Subject: [PATCH 3/6] Stylus mode: a cursor on the right stick, left stick or
+ D-pad, L2 touches (nuubOS)
+
+Also sets InputState's touch mode, which upstream never did.
+---
+ src/libretro/config/config.cpp             |  7 ++
+ src/libretro/config/config.hpp             |  4 ++
+ src/libretro/config/constants.hpp          |  1 +
+ src/libretro/config/definitions/screen.hpp | 18 +++++
+ src/libretro/input/cursor.cpp              | 24 +++++++
+ src/libretro/input/cursor.hpp              |  4 ++
+ src/libretro/input/input.cpp               |  8 +++
+ src/libretro/input/input.hpp               | 10 +--
+ src/libretro/input/joypad.cpp              | 82 ++++++++++++++++++----
+ src/libretro/input/joypad.hpp              | 12 ++++
+ 10 files changed, 153 insertions(+), 17 deletions(-)
+
+diff --git a/src/libretro/config/config.cpp b/src/libretro/config/config.cpp
+index e95d07d..9b9ef96 100644
+--- a/src/libretro/config/config.cpp
++++ b/src/libretro/config/config.cpp
+@@ -900,6 +900,13 @@ static void MelonDsDs::config::ParseScreenOptions(CoreConfig& config) noexcept {
+         }
+ 
+         config.SetAutoSwap(get_variable(NUUB_AUTO_SWAP) == "on");
++
++        static constexpr std::string_view styluses[] = {"off", "right", "left", "dpad"};
++        std::string_view stylus = get_variable(NUUB_STYLUS);
++        config.SetStylus(0);
++        for (unsigned i = 0; i < 4; i++) {
++            if (stylus == styluses[i]) config.SetStylus(i);
++        }
+     }
+ }
+ 
+diff --git a/src/libretro/config/config.hpp b/src/libretro/config/config.hpp
+index 20ecf2d..991c243 100644
+--- a/src/libretro/config/config.hpp
++++ b/src/libretro/config/config.hpp
+@@ -261,6 +261,9 @@ namespace MelonDsDs {
+         void SetNuubLayout(bool nuub) noexcept { _nuubLayout = nuub; }
+         [[nodiscard]] unsigned PipCorner() const noexcept { return _pipCorner; }
+         void SetPipCorner(unsigned corner) noexcept { _pipCorner = corner; }
++        // nuubOS stylus: 0 off, 1 right stick, 2 left stick, 3 D-pad
++        [[nodiscard]] unsigned Stylus() const noexcept { return _stylus; }
++        void SetStylus(unsigned stylus) noexcept { _stylus = stylus; }
+         [[nodiscard]] bool AutoSwap() const noexcept { return _autoSwap; }
+         void SetAutoSwap(bool autoSwap) noexcept { _autoSwap = autoSwap; }
+         [[nodiscard]] unsigned NumberOfScreenLayouts() const noexcept { return _numberOfScreenLayouts; }
+@@ -521,6 +524,7 @@ namespace MelonDsDs {
+         bool _nuubLayout = false;
+         unsigned _pipCorner = 0;
+         bool _autoSwap = false;
++        unsigned _stylus = 0;
+         std::array<ScreenLayout, config::screen::MAX_SCREEN_LAYOUTS> _screenLayouts;
+         unsigned _screenGap = 0;
+         unsigned _secondaryScreenScale = 100;
+diff --git a/src/libretro/config/constants.hpp b/src/libretro/config/constants.hpp
+index f2fdd64..4bd6796 100644
+--- a/src/libretro/config/constants.hpp
++++ b/src/libretro/config/constants.hpp
+@@ -123,6 +123,7 @@ namespace MelonDsDs::config {
+         static constexpr const char *const NUUB_SCREEN_LAYOUT = "melonds_screen_layout";
+         static constexpr const char *const NUUB_PIP_CORNER = "melonds_nuubos_pip_corner";
+         static constexpr const char *const NUUB_AUTO_SWAP = "melonds_nuubos_auto_swap";
++        static constexpr const char *const NUUB_STYLUS = "melonds_nuubos_stylus";
+         static constexpr const char *const JOYSTICK_CURSOR_DEADZONE = "melonds_joystick_cursor_deadzone";
+         static constexpr const char *const JOYSTICK_CURSOR_MAXSPEED = "melonds_joystick_cursor_maxspeed";
+         static constexpr const char *const JOYSTICK_CURSOR_RESPONSE = "melonds_joystick_cursor_response";
+diff --git a/src/libretro/config/definitions/screen.hpp b/src/libretro/config/definitions/screen.hpp
+index d3a7181..58270aa 100644
+--- a/src/libretro/config/definitions/screen.hpp
++++ b/src/libretro/config/definitions/screen.hpp
+@@ -722,8 +722,26 @@ namespace MelonDsDs::config::definitions {
+         "off"
+     };
+ 
++    constexpr retro_core_option_v2_definition NuubStylus {
++        config::screen::NUUB_STYLUS,
++        "Stylus",
++        nullptr,
++        "A cursor on the touch screen moved with the chosen control; L2 touches.",
++        nullptr,
++        config::screen::CATEGORY,
++        {
++            {"off", "Off"},
++            {"right", "Right Stick"},
++            {"left", "Left Stick"},
++            {"dpad", "D-Pad"},
++            {nullptr, nullptr},
++        },
++        "off"
++    };
++
+     constexpr std::initializer_list<retro_core_option_v2_definition> ScreenOptionDefinitions {
+         NuubScreenLayout,
++        NuubStylus,
+         NuubPipCorner,
+         NuubAutoSwap,
+         ShowCursor,
+diff --git a/src/libretro/input/cursor.cpp b/src/libretro/input/cursor.cpp
+index 98b8766..58e3e0a 100644
+--- a/src/libretro/input/cursor.cpp
++++ b/src/libretro/input/cursor.cpp
+@@ -54,6 +54,7 @@ void CursorState::SetConfig(const CoreConfig& config) noexcept {
+     _cursorMode = config.CursorMode();
+     _maxCursorTimeout = config.CursorTimeout();
+     _touchMode = config.TouchMode();
++    _stylus = config.NuubLayout() ? config.Stylus() : 0;
+ }
+ 
+ void CursorState::Update(const CoreConfig& config, const ScreenLayoutData& layout, const PointerState& pointer, const JoypadState& joypad) noexcept {
+@@ -66,6 +67,17 @@ void CursorState::Update(const CoreConfig& config, const ScreenLayoutData& layou
+     _pointerCursorLastUpdate = pointer.LastPointerUpdate();
+     _isTouchReleased = pointer.CursorReleased() || joypad.TouchReleased();
+ 
++    if (_stylus != 0) {
++        // nuubOS stylus: replaces the pointer and the joystick cursor
++        _stylusPosition = clamp(_stylusPosition + joypad.StylusMove(), ivec2(0), ivec2((NDS_SCREEN_WIDTH - 1) << 8, (NDS_SCREEN_HEIGHT - 1) << 8));
++        _stylusTouching = joypad.StylusTouching();
++        _isTouchReleased = joypad.StylusReleased();
++        _consoleTouchPosition = uvec2(_stylusPosition >> 8);
++        _cursorSettingsDirty = false;
++        return;
++    }
++    _stylusTouching = false;
++
+     if (_touchMode == TouchMode::Pointer || _touchMode == TouchMode::Auto) {
+         _pointerRawPosition = pointer.RawPosition();
+         _pointerCursorTouching = pointer.IsTouching();
+@@ -210,6 +222,10 @@ uvec2 CursorState::ConsoleTouchPosition(const ScreenLayoutData& layout) const no
+ }
+ 
+ ivec2 CursorState::TouchPosition() const noexcept {
++    if (_stylus != 0) {
++        return _stylusPosition >> 8;
++    }
++
+     if (_touchMode == TouchMode::Joystick) {
+         // If we're using joystick mode, ignore the pointer entirely
+         return _joystickCursorPosition;
+@@ -239,6 +255,10 @@ ivec2 CursorState::TouchPosition() const noexcept {
+ }
+ 
+ bool CursorState::IsTouching() const noexcept {
++    if (_stylus != 0) {
++        return _stylusTouching;
++    }
++
+     switch (_touchMode) {
+         case TouchMode::Joystick:
+             return _joypadCursorTouching;
+@@ -252,6 +272,10 @@ bool CursorState::IsTouching() const noexcept {
+ }
+ 
+ bool CursorState::CursorVisible() const noexcept {
++    if (_stylus != 0) {
++        return true;
++    }
++
+     bool modeAllowsCursor = false;
+     switch (_cursorMode) {
+         case CursorMode::Always:
+diff --git a/src/libretro/input/cursor.hpp b/src/libretro/input/cursor.hpp
+index 774b10b..4ef1dd5 100644
+--- a/src/libretro/input/cursor.hpp
++++ b/src/libretro/input/cursor.hpp
+@@ -54,6 +54,10 @@ namespace MelonDsDs {
+         [[nodiscard]] bool IsCursorInputInBounds() const noexcept;
+         [[nodiscard]] glm::uvec2 ConsoleTouchPosition(const ScreenLayoutData& layout) const noexcept;
+         bool _cursorSettingsDirty = true;
++        // nuubOS stylus (see JoypadState::Stylus)
++        unsigned _stylus = 0;
++        glm::ivec2 _stylusPosition = glm::ivec2(128 << 8, 96 << 8); // 1/256 NDS pixel
++        bool _stylusTouching = false;
+         CursorMode _cursorMode;
+         TouchMode _touchMode;
+         unsigned _cursorTimeout = 0;
+diff --git a/src/libretro/input/input.cpp b/src/libretro/input/input.cpp
+index 0b0b101..538547c 100644
+--- a/src/libretro/input/input.cpp
++++ b/src/libretro/input/input.cpp
+@@ -108,6 +108,10 @@ void InputState::Update(const CoreConfig& config, const ScreenLayoutData& layout
+     InputPollResult pollResult;
+ 
+     pollResult.JoypadButtons = retro::joypad_state(0);
++    if (_nuubLayout) {
++        pollResult.LeftStick = retro::analog_state(0, RETRO_DEVICE_INDEX_ANALOG_LEFT);
++        pollResult.RightStick = retro::analog_state(0, RETRO_DEVICE_INDEX_ANALOG_RIGHT);
++    }
+     if (_touchMode == TouchMode::Joystick || _touchMode == TouchMode::Auto) {
+         // We don't yet know if the player is using the touch screen with a joypad or a pointer,
+         // so if the touch mode is Auto then we need to check both.
+@@ -164,6 +168,10 @@ void InputState::Apply(melonDS::NDS& nds, ScreenLayoutData& layout, MicrophoneSt
+ 
+ void InputState::SetConfig(const CoreConfig& config) noexcept {
+     ZoneScopedN(TracyFunction);
++    // (upstream never set this one, so the right stick and the pointer
++    // were polled depending on whatever the member held)
++    _touchMode = config.TouchMode();
++    _nuubLayout = config.NuubLayout();
+     _joypad.SetConfig(config);
+     _cursor.SetConfig(config);
+     _pointer.SetConfig(config);
+diff --git a/src/libretro/input/input.hpp b/src/libretro/input/input.hpp
+index c37e7a6..6985ce3 100644
+--- a/src/libretro/input/input.hpp
++++ b/src/libretro/input/input.hpp
+@@ -49,6 +49,9 @@ namespace MelonDsDs {
+     struct InputPollResult {
+         uint32_t JoypadButtons;
+         i16vec2 AnalogCursorDirection;
++        // nuubOS: the sticks, read only for the nuubOS layouts and stylus
++        i16vec2 LeftStick;
++        i16vec2 RightStick;
+         i16vec2 PointerPosition;
+         bool PointerPressed;
+         retro_perf_tick_t Timestamp;
+@@ -70,9 +73,7 @@ namespace MelonDsDs {
+         void Apply(ScreenLayoutData& layout) const noexcept;
+         [[nodiscard]] bool CursorVisible() const noexcept { return _cursor.CursorVisible(); }
+         [[nodiscard]] bool IsTouching() const noexcept { return _cursor.IsTouching(); }
+-        [[nodiscard]] bool TouchReleased() const noexcept {
+-            return _pointer.CursorReleased() || _joypad.TouchReleased();
+-        }
++        [[nodiscard]] bool TouchReleased() const noexcept { return _cursor.TouchReleased(); }
+         [[nodiscard]] ivec2 TouchPosition() const noexcept { return _cursor.TouchPosition(); };
+         [[nodiscard]] ivec2 ConsoleTouchPosition() const noexcept { return _cursor.ConsoleTouchPosition(); }
+         [[nodiscard]] ivec2 PointerTouchPosition() const noexcept { return _cursor.PointerTouchPosition(); }
+@@ -120,7 +121,8 @@ namespace MelonDsDs {
+         CursorState _cursor;
+ 
+         unsigned _inputDeviceType;
+-        enum TouchMode _touchMode;
++        enum TouchMode _touchMode = TouchMode::Auto;
++        bool _nuubLayout = false;
+ 
+         Slot2State _slot2;
+     };
+diff --git a/src/libretro/input/joypad.cpp b/src/libretro/input/joypad.cpp
+index 9d1b221..e7c2343 100644
+--- a/src/libretro/input/joypad.cpp
++++ b/src/libretro/input/joypad.cpp
+@@ -50,8 +50,25 @@ constexpr uint32_t LIGHT_LEVEL_DOWN_COMBO_ALT = (1 << RETRO_DEVICE_ID_JOYPAD_SEL
+ void JoypadState::SetConfig(const CoreConfig& config) noexcept {
+     _touchMode = config.TouchMode();
+     _nuubLayout = config.NuubLayout();
++    _stylus = _nuubLayout ? config.Stylus() : 0;
+ }
+ 
++// nuubOS stylus: stick deflection past a dead zone to cursor speed in
++// 1/256 NDS pixel per frame, growing with the square of the deflection
++static int StickSpeed(int v) noexcept {
++    constexpr int dead = 4096;
++    int a = v < 0 ? -v : v;
++    if (a <= dead)
++        return 0;
++    long long m = (long long)(a - dead) * 256 / (32767 - dead); // 0..256
++    int speed = (int)(m * m * 5 / 256);
++    return v < 0 ? -speed : speed;
++}
++
++constexpr uint32_t DPAD_BITS =
++    (1 << RETRO_DEVICE_ID_JOYPAD_LEFT) | (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT) |
++    (1 << RETRO_DEVICE_ID_JOYPAD_UP) | (1 << RETRO_DEVICE_ID_JOYPAD_DOWN);
++
+ #define ADD_KEY_TO_MASK(key, i, bits) \
+     do { \
+         if (bits & (1 << (key))) {               \
+@@ -65,25 +82,64 @@ void JoypadState::SetConfig(const CoreConfig& config) noexcept {
+ void JoypadState::Update(const InputPollResult& poll) noexcept {
+     ZoneScopedN(TracyFunction);
+     uint32_t ndsInputBits = 0xFFF; // Input bits passed to the emulated DS
++    uint32_t buttons = poll.JoypadButtons;
++
++    if (_nuubLayout && _stylus != 2) {
++        // nuubOS: the left stick works as the D-pad unless it moves the
++        // stylus (RetroArch stops doing that once a core reads a stick)
++        if (poll.LeftStick.x <= -16384) buttons |= 1 << RETRO_DEVICE_ID_JOYPAD_LEFT;
++        if (poll.LeftStick.x >= 16384) buttons |= 1 << RETRO_DEVICE_ID_JOYPAD_RIGHT;
++        if (poll.LeftStick.y <= -16384) buttons |= 1 << RETRO_DEVICE_ID_JOYPAD_UP;
++        if (poll.LeftStick.y >= 16384) buttons |= 1 << RETRO_DEVICE_ID_JOYPAD_DOWN;
++    }
++
++    _previousStylusTouch = _stylusTouch;
++    _stylusMove = glm::ivec2(0);
++    _stylusTouch = false;
++    if (_stylus != 0) {
++        switch (_stylus) {
++            case 1:
++                _stylusMove = glm::ivec2(StickSpeed(poll.RightStick.x), StickSpeed(poll.RightStick.y));
++                break;
++            case 2:
++                _stylusMove = glm::ivec2(StickSpeed(poll.LeftStick.x), StickSpeed(poll.LeftStick.y));
++                break;
++            case 3: {
++                // starts slow, speeds up while held; the D-pad is the cursor now
++                int step = _dpadFrames < 12 ? 384 : std::min(1280, 384 + int(_dpadFrames - 12) * 32);
++                if (buttons & (1 << RETRO_DEVICE_ID_JOYPAD_LEFT)) _stylusMove.x -= step;
++                if (buttons & (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT)) _stylusMove.x += step;
++                if (buttons & (1 << RETRO_DEVICE_ID_JOYPAD_UP)) _stylusMove.y -= step;
++                if (buttons & (1 << RETRO_DEVICE_ID_JOYPAD_DOWN)) _stylusMove.y += step;
++                _dpadFrames = (buttons & DPAD_BITS) ? _dpadFrames + 1 : 0;
++                buttons &= ~DPAD_BITS;
++                break;
++            }
++            default:
++                break;
++        }
++        _stylusTouch = buttons & (1 << RETRO_DEVICE_ID_JOYPAD_L2);
++    }
+ 
+     // Delicate bit manipulation; do not touch!
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_A, 0, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_B, 1, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_SELECT, 2, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_START, 3, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_RIGHT, 4, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_LEFT, 5, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_UP, 6, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_DOWN, 7, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_R, 8, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_L, 9, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_X, 10, poll.JoypadButtons);
+-    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_Y, 11, poll.JoypadButtons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_A, 0, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_B, 1, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_SELECT, 2, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_START, 3, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_RIGHT, 4, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_LEFT, 5, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_UP, 6, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_DOWN, 7, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_R, 8, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_L, 9, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_X, 10, buttons);
++    ADD_KEY_TO_MASK(RETRO_DEVICE_ID_JOYPAD_Y, 11, buttons);
+ 
+     // We'll send these bits to the DS in Apply() later
+     _consoleButtons = ndsInputBits;
+ 
+-    _joystickSpeedupCursorButton = poll.JoypadButtons & (1 << RETRO_DEVICE_ID_JOYPAD_L2);
++    // (L2 touches in stylus mode, so neither the speedup nor L2+Y then)
++    _joystickSpeedupCursorButton = _stylus == 0 && (poll.JoypadButtons & (1 << RETRO_DEVICE_ID_JOYPAD_L2));
+ 
+     _previousMicButton = _micButton;
+     _micButton = poll.JoypadButtons & (1 << RETRO_DEVICE_ID_JOYPAD_L3);
+diff --git a/src/libretro/input/joypad.hpp b/src/libretro/input/joypad.hpp
+index 794d909..9e697b1 100644
+--- a/src/libretro/input/joypad.hpp
++++ b/src/libretro/input/joypad.hpp
+@@ -73,6 +73,13 @@ namespace MelonDsDs {
+             return CursorMoved() || (_joystickTouchButton != _previousJoystickTouchButton);
+         }
+ 
++        // nuubOS stylus: the cursor's move this frame (1/256 NDS pixel)
++        // and L2, which touches
++        [[nodiscard]] unsigned Stylus() const noexcept { return _stylus; }
++        [[nodiscard]] glm::ivec2 StylusMove() const noexcept { return _stylusMove; }
++        [[nodiscard]] bool StylusTouching() const noexcept { return _stylusTouch; }
++        [[nodiscard]] bool StylusReleased() const noexcept { return !_stylusTouch && _previousStylusTouch; }
++
+         [[nodiscard]] glm::i16vec2 RawCursorDirection() const noexcept {
+             return _joystickRawDirection;
+         }
+@@ -87,6 +94,11 @@ namespace MelonDsDs {
+         bool _nuubLayout = false;
+         bool _swapButton = false;
+         bool _previousSwapButton = false;
++        unsigned _stylus = 0;
++        unsigned _dpadFrames = 0;
++        glm::ivec2 _stylusMove = glm::ivec2(0);
++        bool _stylusTouch = false;
++        bool _previousStylusTouch = false;
+         bool _joystickSpeedupCursorButton;
+         bool _joystickTouchButton;
+         bool _previousJoystickTouchButton;

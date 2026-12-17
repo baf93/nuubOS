@@ -1,0 +1,566 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 21:28:06 +0100
+Subject: [PATCH 07/10] Faster geometry intake, early frustum reject and fast
+ accuracy mode (nuubOS)
+
+Ported from the 0.9.5 fork patches 0003, 0009, 0011, 0025 and the
+geometry part of 0026:
+- ARM9IOWrite32 sends the geometry command ports straight to
+  GPU3D::WriteGXPort32 (same effect as Write32 for those addresses).
+- DMA::Run9, main RAM -> geometry FIFO DMA: own loop with the main RAM
+  burst timing UnitTimings9_32 computes for this case; the packed commands
+  are unpacked with WriteToGXFIFO's state in locals, entries run at once
+  while the engine is in immediate mode, a queued entry writes the state
+  back first and reads it again after. Per-word DMA timing is unchanged.
+- CmdFIFOWrite: small hot path (stall and push/pop/test counting out of
+  line); CmdFIFORead starts waiting geometry FIFO DMAs only when the FIFO
+  drops below half full; CheckFIFOIRQ only touches IF when the bit changes.
+- SubmitPolygon rejects polygons whose vertices all lie beyond the same
+  clip plane (in clipping order) before the culling maths, with the side
+  effects ClipPolygon returning 0 has.
+- Fast accuracy (GPU3D::ImmediateGeometry, NDS::MaxIterationCycles = 512,
+  set by the frontend): a command reaching an idle geometry engine runs at
+  once instead of going through the FIFO, the pipe and the cycle timing,
+  and the timing bookkeeping of such an entry is skipped.
+
+Accurate mode: results and emulated timing unchanged.
+
+Upstream: not submitted (nuubOS H700 performance work).
+---
+ src/DMA.cpp   | 114 ++++++++++++++++++++++++++++++++++
+ src/GPU3D.cpp | 169 +++++++++++++++++++++++++++++++++++++++++++-------
+ src/GPU3D.h   |  38 ++++++++++++
+ src/NDS.cpp   |  10 ++-
+ src/NDS.h     |   3 +
+ 5 files changed, 310 insertions(+), 24 deletions(-)
+
+diff --git a/src/DMA.cpp b/src/DMA.cpp
+index b154273..c718237 100644
+--- a/src/DMA.cpp
++++ b/src/DMA.cpp
+@@ -579,6 +579,120 @@ void DMA::Run9()
+             if (NDS.ARM9Timestamp >= NDS.ARM9Target) break;
+         }
+     }
++    else if (NDS.ConsoleType == 0 && IsGXFIFODMA && SrcAddrInc > 0)
++    {
++        // display list from main RAM to the geometry FIFO: what
++        // UnitTimings9_32 and WriteToGXFIFO do for this case, without
++        // classifying both addresses for every word. The DMA's and the FIFO
++        // port's state live in locals for the loop; queueing an entry (not
++        // immediate mode) can stall or start DMAs, so around it the state is
++        // written back and read again (nuubOS)
++        GPU3D& gpu3d = NDS.GPU.GPU3D;
++        u32 dst_n = NDS.ARM9MemTimings[CurDstAddr >> 14][6];
++        const u8* freshTable = DMATiming::MRAMRead32Bursts[dst_n == 2 ? 0 : 1].data();
++        u32 srcInc = SrcAddrInc<<2;
++        const u32 shift = NDS.ARM9ClockShift;
++        const u64 target = NDS.ARM9Target;
++        const u8* ram = NDS.MainRAM;
++        const u32 ramMask = NDS.MainRAMMask;
++        const bool geometry = gpu3d.GeometryEnabled;
++
++        u64 ts = NDS.ARM9Timestamp;
++        u32 src = CurSrcAddr, iter = IterCount, rem = RemCount;
++        u32 burstCount = MRAMBurstCount;
++        const u8* burstTable = MRAMBurstTable.data();
++        u32 numCmds = gpu3d.NumCommands, curCmd = gpu3d.CurCommand;
++        u32 paramCount = gpu3d.ParamCount, totalParams = gpu3d.TotalParams;
++        bool immediate = gpu3d.ImmediateReady();
++
++        // MRAMBurstTable is a copy: a fresh burst only points at the table,
++        // copied back when the state is written back
++        auto writeBack = [&]() {
++            NDS.ARM9Timestamp = ts;
++            CurSrcAddr = src; IterCount = iter; RemCount = rem;
++            MRAMBurstCount = burstCount;
++            if (burstTable != MRAMBurstTable.data())
++            {
++                memcpy(MRAMBurstTable.data(), burstTable, MRAMBurstTable.size());
++                burstTable = MRAMBurstTable.data();
++            }
++            gpu3d.NumCommands = numCmds; gpu3d.CurCommand = curCmd;
++            gpu3d.ParamCount = paramCount; gpu3d.TotalParams = totalParams;
++        };
++
++        while (iter > 0 && !Stall)
++        {
++            if (burststart || burstTable[burstCount] == 0)
++            {
++                burstCount = 0;
++                burstTable = freshTable;
++            }
++            ts += (u64)burstTable[burstCount++] << shift;
++            burststart = false;
++
++            if (geometry)
++            {
++                // GPU3D::WriteToGXFIFO
++                u32 val = *(u32*)&ram[src & ramMask];
++                bool params = true;
++                if (numCmds == 0)
++                {
++                    numCmds = 4;
++                    curCmd = val;
++                    paramCount = 0;
++                    totalParams = CmdNumParams[curCmd & 0xFF];
++                    params = (totalParams == 0);
++                }
++                else
++                    paramCount++;
++
++                while (params)
++                {
++                    if ((curCmd & 0xFF) || (numCmds == 4 && curCmd == 0))
++                    {
++                        if (immediate)
++                        {
++                            gpu3d.ExecuteImmediateEntry(curCmd & 0xFF, val);
++                            if ((curCmd & 0xFF) == 0x50)
++                                immediate = gpu3d.ImmediateReady();
++                        }
++                        else
++                        {
++                            writeBack();
++
++                            gpu3d.CmdFIFOWriteEntry(curCmd & 0xFF, val);
++
++                            ts = NDS.ARM9Timestamp;
++                            src = CurSrcAddr; iter = IterCount; rem = RemCount;
++                            burstCount = MRAMBurstCount; burstTable = MRAMBurstTable.data();
++                            srcInc = SrcAddrInc<<2;
++                            immediate = gpu3d.ImmediateReady();
++                        }
++                    }
++
++                    if (paramCount >= totalParams)
++                    {
++                        curCmd >>= 8;
++                        numCmds--;
++                        if (numCmds == 0) break;
++
++                        paramCount = 0;
++                        totalParams = CmdNumParams[curCmd & 0xFF];
++                    }
++                    if (paramCount < totalParams)
++                        break;
++                }
++            }
++
++            src += srcInc;
++            iter--;
++            rem--;
++
++            if (ts >= target) break;
++        }
++
++        writeBack();
++    }
+     else
+     {
+         while (IterCount > 0 && !Stall)
+diff --git a/src/GPU3D.cpp b/src/GPU3D.cpp
+index b37eb6e..2849845 100644
+--- a/src/GPU3D.cpp
++++ b/src/GPU3D.cpp
+@@ -692,6 +692,8 @@ void GPU3D::UpdateClipMatrix() noexcept
+ 
+ void GPU3D::AddCycles(s32 num) noexcept
+ {
++    if (ImmediateEntry) return;
++
+     CycleCount += num;
+ 
+     if (VertexPipeline > 0)
+@@ -723,6 +725,8 @@ void GPU3D::AddCycles(s32 num) noexcept
+ 
+ void GPU3D::NextVertexSlot() noexcept
+ {
++    if (ImmediateEntry) return;
++
+     s32 num = (9 - VertexSlotCounter) + 1;
+ 
+     for (;;)
+@@ -766,6 +770,8 @@ void GPU3D::NextVertexSlot() noexcept
+ 
+ void GPU3D::StallPolygonPipeline(s32 delay, s32 nonstalldelay) noexcept
+ {
++    if (ImmediateEntry) return;
++
+     if (PolygonPipeline > 0)
+     {
+         CycleCount += PolygonPipeline + delay;
+@@ -975,6 +981,35 @@ void GPU3D::SubmitPolygon() noexcept
+     VertexSlotCounter = 1;
+     VertexSlotsFree = 0b11110;
+ 
++    // polygons entirely outside the view volume (most of them in scenes that
++    // send a whole level): rejected here as ClipPolygon would, without the
++    // culling maths and the vertex copies. Only the cases where clipping
++    // provably yields nothing: every vertex beyond the same Z plane (or one
++    // beyond the far plane without far-plane clipping), else, with nothing
++    // outside Z, every vertex beyond the same Y plane, else, with nothing
++    // outside Z or Y, the same X plane; the planes are clipped in that order
++    // and earlier clipping could move vertices (nuubOS)
++    {
++        u32 outAll = 0x3F, outAny = 0;
++        for (int i = 0; i < nverts; i++)
++        {
++            const s32* p = TempVertexBuffer[i].Position;
++            u32 o = (p[2] > p[3] ? 0x01 : 0) | (p[2] < -p[3] ? 0x02 : 0) |
++                    (p[1] > p[3] ? 0x04 : 0) | (p[1] < -p[3] ? 0x08 : 0) |
++                    (p[0] > p[3] ? 0x10 : 0) | (p[0] < -p[3] ? 0x20 : 0);
++            outAll &= o;
++            outAny |= o;
++        }
++        if ((outAll & 0x03) ||
++            ((outAny & 0x01) && !(CurPolygonAttr & (1<<12))) ||
++            (!(outAny & 0x03) && ((outAll & 0x0C) ||
++                                  (!(outAny & 0x0C) && (outAll & 0x30)))))
++        {
++            LastStripPolygon = NULL;
++            return;
++        }
++    }
++
+     // culling
+     // TODO: work out how it works on the real thing
+     // the normalization part is a wild guess
+@@ -1689,7 +1724,83 @@ void GPU3D::VecTest(u32 param) noexcept
+ 
+ 
+ 
++// rare paths of CmdFIFOQueue, out of line so its hot path stays small
++// (nuubOS: it runs for every word of every display list)
++__attribute__((noinline, cold)) void GPU3D::CmdFIFOStall(const CmdFIFOEntry& entry) noexcept
++{
++    // store it to the stall queue. stall the system.
++    // worst case is if a STMxx opcode causes this, which is why our stall queue
++    // has 64 entries. this is less complicated than trying to make STMxx stall-able.
++
++    CmdStallQueue.Write(entry);
++    NDS.GXFIFOStall();
++}
++
++__attribute__((noinline)) void GPU3D::CmdFIFOCountSpecial(u8 cmd) noexcept
++{
++    if (cmd == 0x11 || cmd == 0x12)
++    {
++        GXStat |= (1<<14); // push/pop matrix
++        NumPushPopCommands++;
++    }
++    else
++    {
++        GXStat |= (1<<0); // box/pos/vec test
++        NumTestCommands++;
++    }
++}
++
++__attribute__((noinline)) void GPU3D::ExecuteImmediate(const CmdFIFOEntry& entry) noexcept
++{
++    u8 cmd = entry.Command;
++    if (cmd == 0x11 || cmd == 0x12) NumPushPopCommands++;
++    else if (cmd >= 0x70 && cmd <= 0x72) NumTestCommands++;
++
++    ImmediateEntry = true;
++    ExecuteEntry(entry);
++    ImmediateEntry = false;
++
++    // the engine is idle again right away: no busy time, no pipeline stalls
++    // left for the next command (a SWAP_BUFFERS keeps its FlushRequest)
++    CycleCount = 0;
++    VertexPipeline = 0;
++    NormalPipeline = 0;
++    PolygonPipeline = 0;
++    VertexSlotCounter = 0;
++    VertexSlotsFree = 1;
++    GXStat &= ~(1<<27);
++    if (NumPushPopCommands == 0) GXStat &= ~(1<<14);
++    if (NumTestCommands == 0)    GXStat &= ~(1<<0);
++}
++
+ void GPU3D::CmdFIFOWrite(const CmdFIFOEntry& entry) noexcept
++{
++    if (ImmediateReady())
++    {
++        ExecuteImmediate(entry);
++        return;
++    }
++
++    CmdFIFOQueue(entry);
++}
++
++void GPU3D::ExecuteImmediateEntry(u8 command, u32 param) noexcept
++{
++    CmdFIFOEntry entry;
++    entry.Command = command;
++    entry.Param = param;
++    ExecuteImmediate(entry);
++}
++
++void GPU3D::CmdFIFOWriteEntry(u8 command, u32 param) noexcept
++{
++    CmdFIFOEntry entry;
++    entry.Command = command;
++    entry.Param = param;
++    CmdFIFOWrite(entry);
++}
++
++void GPU3D::CmdFIFOQueue(const CmdFIFOEntry& entry) noexcept
+ {
+     if (CmdFIFO.IsEmpty() && !CmdPIPE.IsFull())
+     {
+@@ -1697,14 +1808,9 @@ void GPU3D::CmdFIFOWrite(const CmdFIFOEntry& entry) noexcept
+     }
+     else
+     {
+-        if (CmdFIFO.IsFull())
++        if (__builtin_expect(CmdFIFO.IsFull(), 0))
+         {
+-            // store it to the stall queue. stall the system.
+-            // worst case is if a STMxx opcode causes this, which is why our stall queue
+-            // has 64 entries. this is less complicated than trying to make STMxx stall-able.
+-
+-            CmdStallQueue.Write(entry);
+-            NDS.GXFIFOStall();
++            CmdFIFOStall(entry);
+             return;
+         }
+ 
+@@ -1713,16 +1819,9 @@ void GPU3D::CmdFIFOWrite(const CmdFIFOEntry& entry) noexcept
+ 
+     GXStat |= (1<<27);
+ 
+-    if (entry.Command == 0x11 || entry.Command == 0x12)
+-    {
+-        GXStat |= (1<<14); // push/pop matrix
+-        NumPushPopCommands++;
+-    }
+-    else if (entry.Command == 0x70 || entry.Command == 0x71 || entry.Command == 0x72)
+-    {
+-        GXStat |= (1<<0); // box/pos/vec test
+-        NumTestCommands++;
+-    }
++    u8 cmd = entry.Command;
++    if (__builtin_expect(cmd == 0x11 || cmd == 0x12 || (cmd >= 0x70 && cmd <= 0x72), 0))
++        CmdFIFOCountSpecial(cmd);
+ }
+ 
+ GPU3D::CmdFIFOEntry GPU3D::CmdFIFORead() noexcept
+@@ -1731,6 +1830,7 @@ GPU3D::CmdFIFOEntry GPU3D::CmdFIFORead() noexcept
+ 
+     if (CmdPIPE.Level() <= 2)
+     {
++        u32 levelBefore = CmdFIFO.Level();
+         if (!CmdFIFO.IsEmpty())
+             CmdPIPE.Write(CmdFIFO.Read());
+         if (!CmdFIFO.IsEmpty())
+@@ -1744,14 +1844,19 @@ GPU3D::CmdFIFOEntry GPU3D::CmdFIFORead() noexcept
+             {
+                 if (CmdFIFO.IsFull()) break;
+                 CmdFIFOEntry entry = CmdStallQueue.Read();
+-                CmdFIFOWrite(entry);
++                CmdFIFOQueue(entry);
+             }
+ 
+             if (CmdStallQueue.IsEmpty())
+                 NDS.GXFIFOUnstall();
+         }
+ 
+-        CheckFIFODMA();
++        // a geometry FIFO DMA waits for the FIFO to drop below half full;
++        // enabling one and the end of each of its 112-word chunks check by
++        // themselves, so here only the crossing matters (nuubOS: this ran
++        // for every command)
++        if (levelBefore >= 128 && CmdFIFO.Level() < 128)
++            CheckFIFODMA();
+         CheckFIFOIRQ();
+     }
+ 
+@@ -1760,8 +1865,11 @@ GPU3D::CmdFIFOEntry GPU3D::CmdFIFORead() noexcept
+ 
+ void GPU3D::ExecuteCommand() noexcept
+ {
+-    CmdFIFOEntry entry = CmdFIFORead();
++    ExecuteEntry(CmdFIFORead());
++}
+ 
++void GPU3D::ExecuteEntry(CmdFIFOEntry entry) noexcept
++{
+     //printf("FIFO: processing %02X %08X. Levels: FIFO=%d, PIPE=%d\n", entry.Command, entry.Param, CmdFIFO->Level(), CmdPIPE->Level());
+ 
+     // each FIFO entry takes 1 cycle to be processed
+@@ -2426,8 +2534,11 @@ void GPU3D::CheckFIFOIRQ() noexcept
+     case 2: irq = CmdFIFO.IsEmpty(); break;
+     }
+ 
+-    if (irq) NDS.SetIRQ(0, IRQ_GXFIFO);
+-    else     NDS.ClearIRQ(0, IRQ_GXFIFO);
++    // called for nearly every command: only touch IF when the bit changes
++    // (nuubOS)
++    bool set = NDS.IF[0] & (1 << IRQ_GXFIFO);
++    if (irq && !set)      NDS.SetIRQ(0, IRQ_GXFIFO);
++    else if (!irq && set) NDS.ClearIRQ(0, IRQ_GXFIFO);
+ }
+ 
+ void GPU3D::CheckFIFODMA() noexcept
+@@ -2535,6 +2646,20 @@ void GPU3D::SetRenderXPos(u16 xpos, u16 mask) noexcept
+ }
+ 
+ 
++void GPU3D::WriteGXPort32(u32 addr, u32 val) noexcept
++{
++    if (!GeometryEnabled) return;
++    if (addr < 0x04000440)
++    {
++        WriteToGXFIFO(val);
++        return;
++    }
++    CmdFIFOEntry entry;
++    entry.Command = (addr & 0x1FC) >> 2;
++    entry.Param = val;
++    CmdFIFOWrite(entry);
++}
++
+ void GPU3D::WriteToGXFIFO(u32 val) noexcept
+ {
+     if (NumCommands == 0)
+diff --git a/src/GPU3D.h b/src/GPU3D.h
+index 0851f83..f76e594 100644
+--- a/src/GPU3D.h
++++ b/src/GPU3D.h
+@@ -85,6 +85,9 @@ struct Polygon
+ class Renderer3D;
+ class NDS;
+ 
++// geometry command parameter counts (GPU3D.cpp); read by DMA::Run9 (nuubOS)
++extern const u8 CmdNumParams[256];
++
+ class GPU3D
+ {
+ public:
+@@ -110,6 +113,28 @@ public:
+ 
+     void WriteToGXFIFO(u32 val) noexcept;
+ 
++    // nuubOS: geometry command ports (0x04000400-0x040005CB) without the
++    // generic I/O dispatch; same effect as Write32 for those addresses.
++    void WriteGXPort32(u32 addr, u32 val) noexcept;
++
++    // nuubOS "fast" accuracy: a command reaching an idle geometry engine
++    // runs at once instead of going through the FIFOs and the cycle timing
++    bool ImmediateGeometry = false;
++
++    // nuubOS: the main RAM -> geometry FIFO DMA (DMA::Run9) unpacks the
++    // commands itself with WriteToGXFIFO's state kept in locals. While
++    // ImmediateReady() holds an entry runs at once (ExecuteImmediateEntry);
++    // only a SWAP_BUFFERS run that way or a queued entry can change it.
++    // Otherwise the caller writes its state back and queues the entry with
++    // CmdFIFOWriteEntry.
++    bool ImmediateReady() const noexcept
++    {
++        return ImmediateGeometry && GeometryEnabled && !FlushRequest &&
++               CmdPIPE.IsEmpty() && CmdFIFO.IsEmpty() && CmdStallQueue.IsEmpty();
++    }
++    void ExecuteImmediateEntry(u8 command, u32 param) noexcept;
++    void CmdFIFOWriteEntry(u8 command, u32 param) noexcept;
++
+     u8 Read8(u32 addr) noexcept;
+     u16 Read16(u32 addr) noexcept;
+     u32 Read32(u32 addr) noexcept;
+@@ -142,11 +167,21 @@ private:
+     void PosTest() noexcept;
+     void VecTest(u32 param) noexcept;
+     void CmdFIFOWrite(const CmdFIFOEntry& entry) noexcept;
++    void CmdFIFOQueue(const CmdFIFOEntry& entry) noexcept;
++    void CmdFIFOStall(const CmdFIFOEntry& entry) noexcept;
++    void CmdFIFOCountSpecial(u8 cmd) noexcept;
++    void ExecuteImmediate(const CmdFIFOEntry& entry) noexcept;
++    void ExecuteEntry(CmdFIFOEntry entry) noexcept;
+     CmdFIFOEntry CmdFIFORead() noexcept;
++    // set while ExecuteImmediate runs an entry: it zeroes the engine's busy
++    // time and pipeline state afterwards, so the timing bookkeeping of that
++    // entry (AddCycles, vertex slots, pipeline stalls) is skipped (nuubOS)
++    bool ImmediateEntry = false;
+     void FinishWork(s32 cycles) noexcept;
+     void VertexPipelineSubmitCmd() noexcept
+     {
+         // vertex commands 0x24, 0x25, 0x26, 0x27, 0x28
++        if (ImmediateEntry) return;
+         if (!(VertexSlotsFree & 0x1)) NextVertexSlot();
+         else                          AddCycles(1);
+         NormalPipeline = 0;
+@@ -155,6 +190,7 @@ private:
+     void VertexPipelineCmdDelayed6() noexcept
+     {
+         // commands 0x20, 0x30, 0x31, 0x72 that can run 6 cycles after a vertex
++        if (ImmediateEntry) return;
+         if (VertexPipeline > 2) AddCycles((VertexPipeline - 2) + 1);
+         else                    AddCycles(NormalPipeline + 1);
+         NormalPipeline = 0;
+@@ -163,6 +199,7 @@ private:
+     void VertexPipelineCmdDelayed8() noexcept
+     {
+         // commands 0x29, 0x2A, 0x2B, 0x33, 0x34, 0x41, 0x60, 0x71 that can run 8 cycles after a vertex
++        if (ImmediateEntry) return;
+         if (VertexPipeline > 0) AddCycles(VertexPipeline + 1);
+         else                    AddCycles(NormalPipeline + 1);
+         NormalPipeline = 0;
+@@ -172,6 +209,7 @@ private:
+     {
+         // all other commands can run 4 cycles after a vertex
+         // no need to do much here since that is the minimum
++        if (ImmediateEntry) return;
+         AddCycles(NormalPipeline + 1);
+         NormalPipeline = 0;
+     }
+diff --git a/src/NDS.cpp b/src/NDS.cpp
+index c6dc85f..ea6c8fa 100644
+--- a/src/NDS.cpp
++++ b/src/NDS.cpp
+@@ -49,7 +49,6 @@ namespace melonDS
+ {
+ using namespace Platform;
+ 
+-const s32 kMaxIterationCycles = 64;
+ const s32 kIterationCycleMargin = 8;
+ 
+ // timing notes
+@@ -830,7 +829,7 @@ u64 NDS::NextTarget()
+         mask >>= 1;
+     }
+ 
+-    u64 max = SysTimestamp + kMaxIterationCycles;
++    u64 max = SysTimestamp + MaxIterationCycles;
+ 
+     if (minEvent < max + kIterationCycleMargin)
+         return minEvent;
+@@ -3448,6 +3447,13 @@ void NDS::ARM9IOWrite16(u32 addr, u16 val)
+ 
+ void NDS::ARM9IOWrite32(u32 addr, u32 val)
+ {
++    // geometry command ports: the hottest I/O writes in 3D games (nuubOS)
++    if (addr - 0x04000400 < 0x1CC)
++    {
++        GPU.GPU3D.WriteGXPort32(addr, val);
++        return;
++    }
++
+     switch (addr)
+     {
+     case 0x04000004:
+diff --git a/src/NDS.h b/src/NDS.h
+index 729706b..1006a1d 100644
+--- a/src/NDS.h
++++ b/src/NDS.h
+@@ -274,6 +274,9 @@ public: // TODO: Encapsulate the rest of these members
+ 
+     // no need to worry about those overflowing, they can keep going for atleast 4350 years
+     u64 ARM9Timestamp, ARM9Target;
++    // longest stretch the ARM9 and ARM7 run apart (nuubOS: 512 in the fast
++    // accuracy mode, upstream 64)
++    s32 MaxIterationCycles = 64;
+     u64 ARM7Timestamp, ARM7Target;
+     u32 ARM9ClockShift;
+ 

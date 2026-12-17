@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 23:03:32 +0100
+Subject: [PATCH 6/6] nuubOS: register the nuubOS options and accept mapped
+ content
+
+The nuubOS options (screen layout, PiP corner, auto swap, stylus,
+frameskip) go in CoreOptionDefinitions, the list the core registers;
+the content check no longer rejects content loaded by path
+(need_fullpath gives no data, the file is mapped later).
+---
+ src/libretro/config/definitions.hpp |  8 ++++++++
+ src/libretro/core/core.cpp          | 19 +++++++++++--------
+ 2 files changed, 19 insertions(+), 8 deletions(-)
+
+diff --git a/src/libretro/config/definitions.hpp b/src/libretro/config/definitions.hpp
+index 8f0f52d..16e1758 100644
+--- a/src/libretro/config/definitions.hpp
++++ b/src/libretro/config/definitions.hpp
+@@ -35,6 +35,14 @@
+ 
+ namespace MelonDsDs::config::definitions {
+     constexpr std::array CoreOptionDefinitions {
++        // nuubOS (melonDS-nuubOS): emud and the nuubOS defaults set these
++        Accuracy,
++        NuubScreenLayout,
++        NuubPipCorner,
++        NuubAutoSwap,
++        NuubStylus,
++        NuubFrameskip,
++
+         MicInput,
+         MicInputButton,
+         BitDepth,
+diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
+index 719d9cd..93d4d5e 100644
+--- a/src/libretro/core/core.cpp
++++ b/src/libretro/core/core.cpp
+@@ -978,8 +978,9 @@ void MelonDsDs::CoreState::InitContent(unsigned type, std::span<const retro_game
+         case MELONDSDS_GAME_TYPE_SLOT_1_2_BOOT_NO_SRAM:
+             if (game.size() > 1) {
+                 // If we got a GBA ROM...
+-                retro_assert(game[1].data != nullptr);
++                // (nuubOS: the frontend gives its path only, GameInfo maps it)
+                 _gbaInfo = game[1];
++                retro_assert(!_gbaInfo->GetData().empty());
+             }
+ 
+             [[fallthrough]];
+@@ -994,15 +995,17 @@ void MelonDsDs::CoreState::InitContent(unsigned type, std::span<const retro_game
+                     throw content_exception("Loaded a save file instead of a ROM, ensure that you opened the right file.");
+                 }
+ 
+-                if (game[0].size == 0) {
+-                    throw content_exception("Loaded an empty file as content, please load a valid Nintendo DS ROM.");
+-                }
++                // nuubOS: the frontend gives the path only (content_overrides);
++                // GameInfo maps the file, so check what it holds
++                _ndsInfo = game[0];
+ 
+-                if (game[0].data == nullptr) {
+-                    throw content_exception("Failed to load the content data, the frontend may have a bug.");
++                if (_ndsInfo->GetData().empty()) {
++                    bool unreadable = game[0].path && !path_is_valid(game[0].path);
++                    _ndsInfo = std::nullopt;
++                    if (unreadable)
++                        throw content_exception("Failed to load the content data, the frontend may have a bug.");
++                    throw content_exception("Loaded an empty file as content, please load a valid Nintendo DS ROM.");
+                 }
+-
+-                _ndsInfo = game[0];
+             }
+             break;
+         default:

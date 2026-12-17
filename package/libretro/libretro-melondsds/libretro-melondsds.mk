@@ -1,0 +1,79 @@
+################################################################################
+#
+# libretro-melondsds
+#
+################################################################################
+
+# melonDS DS: libretro core on melonDS 1.x (nightly 3, GitHub #34: the 0.9.5
+# based libretro fork behind melonDS-nuubOS draws NSMB's coin bubbles solid
+# blue). A second DS core next to melonDS-nuubOS (cores.conf), software 3D
+# renderer, ARM64 JIT. Pinned release; its CMake FetchContent dependencies
+# are pinned to the commits v1.4.0 asks for and extracted where FetchContent
+# expects them (FETCHCONTENT_BASE_DIR/<name>-src), fully disconnected.
+LIBRETRO_MELONDSDS_VERSION = 1.4.0
+LIBRETRO_MELONDSDS_SITE = $(call github,JesseTG,melonds-ds,v$(LIBRETRO_MELONDSDS_VERSION))
+LIBRETRO_MELONDSDS_LICENSE = GPL-3.0+
+LIBRETRO_MELONDSDS_LICENSE_FILES = LICENSE
+LIBRETRO_MELONDSDS_DEPENDENCIES =
+LIBRETRO_MELONDSDS_SUPPORTS_IN_SOURCE_BUILD = NO
+
+# name|github owner/repo|commit (the FetchContent name, lower case)
+LIBRETRO_MELONDSDS_DEPS = \
+	melonds|JesseTG/melonDS|16f127dbb587a73371827ce79689c5d237c4b59b \
+	libretro-common|libretro/libretro-common|fa8a1b572a444fcb552007019f8caf68281108aa \
+	embed-binaries|andoalon/embed-binaries|078b62beba97e8192c99bfb16d5e17220cfc7598 \
+	glm|g-truc/glm|6f14f4792a0cde5d0cf2c910506724d61cb95834 \
+	libslirp|JesseTG/libslirp-mirror|e61dbd459c8c06607b3a84694489427e8ec60f17 \
+	pntr|robloach/pntr|a47fe167703b0ac3bfad00785b20b0dce6712509 \
+	fmt|fmtlib/fmt|1be298e1bd68957e4cd352e1f676f00e07dcfb57 \
+	yamc|yohhoy/yamc|4e015a7e8eb0d61c34e6928676c8c78881a72d73 \
+	span-lite|martinmoene/span-lite|f63fe2974943b5f555b928b10d910e457fbb93d4 \
+	date|HowardHinnant/date|179a6b921ccd6179b5b04dce812a89f71a51b4df \
+	zlib|madler/zlib|da607da739fa6047df13e66a2af6b8bec7c2a498
+
+LIBRETRO_MELONDSDS_EXTRA_DOWNLOADS = $(foreach d,$(LIBRETRO_MELONDSDS_DEPS),\
+	https://github.com/$(word 2,$(subst |, ,$(d)))/archive/$(word 3,$(subst |, ,$(d))).tar.gz)
+
+LIBRETRO_MELONDSDS_DEPS_DIR = $(@D)/deps
+
+define LIBRETRO_MELONDSDS_EXTRACT_DEPS
+	$(foreach d,$(LIBRETRO_MELONDSDS_DEPS),\
+		mkdir -p $(LIBRETRO_MELONDSDS_DEPS_DIR)/$(word 1,$(subst |, ,$(d)))-src && \
+		gzip -dc $(LIBRETRO_MELONDSDS_DL_DIR)/$(word 3,$(subst |, ,$(d))).tar.gz | \
+		$(TAR) --strip-components=1 \
+			-C $(LIBRETRO_MELONDSDS_DEPS_DIR)/$(word 1,$(subst |, ,$(d)))-src $(TAR_OPTIONS) - && ) true
+endef
+LIBRETRO_MELONDSDS_POST_EXTRACT_HOOKS += LIBRETRO_MELONDSDS_EXTRACT_DEPS
+
+# Our melonDS core patches (package/libretro/libretro-melondsds/melonds/)
+# go on the vendored melonDS tree; the top-level *.patch files are the
+# usual Buildroot patches for the melonDS DS frontend.
+define LIBRETRO_MELONDSDS_PATCH_MELONDS
+	$(foreach p,$(sort $(wildcard $(LIBRETRO_MELONDSDS_PKGDIR)/melonds/*.patch)),\
+		$(APPLY_PATCHES) $(LIBRETRO_MELONDSDS_DEPS_DIR)/melonds-src \
+			$(dir $(p)) $(notdir $(p)) || exit 1;)
+endef
+LIBRETRO_MELONDSDS_POST_PATCH_HOOKS += LIBRETRO_MELONDSDS_PATCH_MELONDS
+
+# FETCHCONTENT_SOURCE_DIR_<NAME>: upper case, '-' -> '_'.
+LIBRETRO_MELONDSDS_CONF_OPTS = \
+	-DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+	-DFETCHCONTENT_BASE_DIR=$(LIBRETRO_MELONDSDS_DEPS_DIR) \
+	$(foreach d,$(LIBRETRO_MELONDSDS_DEPS),\
+		-DFETCHCONTENT_SOURCE_DIR_$(subst -,_,$(call UPPERCASE,$(word 1,$(subst |, ,$(d)))))=$(LIBRETRO_MELONDSDS_DEPS_DIR)/$(word 1,$(subst |, ,$(d)))-src) \
+	-DENABLE_OPENGL=OFF \
+	-DENABLE_JIT=ON \
+	-DENABLE_NETWORKING=ON \
+	-DBUILD_SHARED_LIBS=OFF \
+	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+	-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
+	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) -O2" \
+	-DCMAKE_CXX_FLAGS="$(TARGET_CXXFLAGS) -O2"
+
+define LIBRETRO_MELONDSDS_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0755 \
+		$(LIBRETRO_MELONDSDS_BUILDDIR)/src/libretro/melondsds_libretro.so \
+		$(TARGET_DIR)/usr/lib/libretro/melondsds_libretro.so
+endef
+
+$(eval $(cmake-package))

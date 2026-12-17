@@ -1,0 +1,559 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 20:58:26 +0100
+Subject: [PATCH 03/10] Three-lane 3D software renderer (nuubOS)
+
+The threaded 3D renderer renders bands of lines on three threads
+(H700: one A53 rasterizes Mario Kart DS in ~23 ms a frame). Each lane
+places the polygon edges at its first line (SetupPolygon*Edge gives the
+same position as stepping) and has its own polygon list and stencil
+buffer. Each frame the band edges move halfway towards an even split of
+the previous frame's thread CPU time per band (BalanceLanes), at least 8
+lines a band, so the lanes finish together. At each edge the final pass
+of the line before it waits for the raw first line of the band below,
+and the band's first line is finished last.
+
+The lanes finish their lines out of order, so GetLine waits on a
+per-line ready flag (set by the final pass, cleared on the emulation
+thread before a new render starts) instead of counting lines.
+
+Upstream: not submitted (nuubOS H700 performance work).
+---
+ src/GPU3D_Soft.cpp | 249 +++++++++++++++++++++++++++++++++++++--------
+ src/GPU3D_Soft.h   |  44 ++++++--
+ 2 files changed, 244 insertions(+), 49 deletions(-)
+
+diff --git a/src/GPU3D_Soft.cpp b/src/GPU3D_Soft.cpp
+index e620270..59a0f5f 100644
+--- a/src/GPU3D_Soft.cpp
++++ b/src/GPU3D_Soft.cpp
+@@ -19,6 +19,7 @@
+ #include "GPU3D_Soft.h"
+ 
+ #include <algorithm>
++#include <time.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include "NDS.h"
+@@ -42,6 +43,14 @@ void SoftRenderer3D::StopRenderThread()
+         Platform::Thread_Wait(RenderThread);
+         Platform::Thread_Free(RenderThread);
+         RenderThread = nullptr;
++
++        for (int k = 1; k < NumLanes; k++)
++        {
++            Platform::Semaphore_Post(Sema_LaneStart[k]);
++            Platform::Thread_Wait(LaneThreads[k]);
++            Platform::Thread_Free(LaneThreads[k]);
++            LaneThreads[k] = nullptr;
++        }
+     }
+ }
+ 
+@@ -55,6 +64,10 @@ void SoftRenderer3D::SetupRenderThread()
+             RenderThread = Platform::Thread_Create([this]() {
+                 RenderThreadFunc();
+             });
++            for (int k = 1; k < NumLanes; k++)
++                LaneThreads[k] = Platform::Thread_Create([this, k]() {
++                    LaneThreadFunc(k);
++                });
+         }
+ 
+         // "Be on standby, but don't start rendering until I tell you to!"
+@@ -80,6 +93,11 @@ void SoftRenderer3D::SetupRenderThread()
+         // "I might need some of your scanlines before you finish the whole buffer,"
+         // "so let me know as soon as you're done with each one."
+         Platform::Semaphore_Reset(Sema_ScanlineCount);
++        for (int k = 0; k < NumLanes; k++)
++        {
++            Platform::Semaphore_Reset(Sema_FirstLine[k]);
++            Platform::Semaphore_Reset(Sema_LastLine[k]);
++        }
+     }
+     else
+     {
+@@ -101,6 +119,18 @@ SoftRenderer3D::SoftRenderer3D(melonDS::GPU3D& gpu3D, SoftRenderer& parent) noex
+     Sema_RenderStart = Platform::Semaphore_Create();
+     Sema_RenderDone = Platform::Semaphore_Create();
+     Sema_ScanlineCount = Platform::Semaphore_Create();
++    for (int k = 0; k < NumLanes; k++)
++    {
++        Sema_LaneStart[k] = Platform::Semaphore_Create();
++        Sema_LaneDone[k] = Platform::Semaphore_Create();
++        Sema_FirstLine[k] = Platform::Semaphore_Create();
++        Sema_LastLine[k] = Platform::Semaphore_Create();
++        LaneStart[k] = (192 * k) / NumLanes;
++        LaneTime[k] = 0;
++    }
++    LaneStart[NumLanes] = 192;
++    for (auto& ready : LineReady)
++        ready.store(1, std::memory_order_relaxed);
+ 
+     RenderThreadRunning = false;
+     RenderThreadRendering = false;
+@@ -114,6 +144,13 @@ SoftRenderer3D::~SoftRenderer3D()
+     Platform::Semaphore_Free(Sema_RenderStart);
+     Platform::Semaphore_Free(Sema_RenderDone);
+     Platform::Semaphore_Free(Sema_ScanlineCount);
++    for (int k = 0; k < NumLanes; k++)
++    {
++        Platform::Semaphore_Free(Sema_LaneStart[k]);
++        Platform::Semaphore_Free(Sema_LaneDone[k]);
++        Platform::Semaphore_Free(Sema_FirstLine[k]);
++        Platform::Semaphore_Free(Sema_LastLine[k]);
++    }
+ }
+ 
+ void SoftRenderer3D::Reset()
+@@ -121,8 +158,11 @@ void SoftRenderer3D::Reset()
+     memset(ColorBuffer, 0, BufferSize * 2 * 4);
+     memset(DepthBuffer, 0, BufferSize * 2 * 4);
+     memset(AttrBuffer, 0, BufferSize * 2 * 4);
++    for (auto& ready : LineReady)
++        ready.store(1, std::memory_order_relaxed);
+ 
+-    PrevIsShadowMask = false;
++    for (Lane& lane : Lanes)
++        lane.PrevIsShadowMask = false;
+ 
+     SetupRenderThread();
+     EnableRenderThread();
+@@ -708,7 +748,7 @@ void SoftRenderer3D::SetupPolygon(SoftRenderer3D::RendererPolygon* rp, Polygon*
+     }
+ }
+ 
+-void SoftRenderer3D::RenderShadowMaskScanline(RendererPolygon* rp, s32 y)
++void SoftRenderer3D::RenderShadowMaskScanline(Lane* L, RendererPolygon* rp, s32 y)
+ {
+     Polygon* polygon = rp->PolyData;
+ 
+@@ -726,10 +766,10 @@ void SoftRenderer3D::RenderShadowMaskScanline(RendererPolygon* rp, s32 y)
+     else
+         fnDepthTest = DepthTest_LessThan;
+ 
+-    if (!PrevIsShadowMask)
+-        memset(&StencilBuffer[256 * (y&0x1)], 0, 256);
++    if (!L->PrevIsShadowMask)
++        memset(&L->StencilBuffer[256 * (y&0x1)], 0, 256);
+ 
+-    PrevIsShadowMask = true;
++    L->PrevIsShadowMask = true;
+ 
+     if (polygon->YTop != polygon->YBottom)
+     {
+@@ -870,13 +910,13 @@ void SoftRenderer3D::RenderShadowMaskScanline(RendererPolygon* rp, s32 y)
+         u32 dstattr = AttrBuffer[pixeladdr];
+ 
+         if (!fnDepthTest(DepthBuffer[pixeladdr], z, dstattr))
+-            StencilBuffer[256*(y&0x1) + x] = 1;
++            L->StencilBuffer[256*(y&0x1) + x] = 1;
+ 
+         if (dstattr & 0xF)
+         {
+             pixeladdr += BufferSize;
+             if (!fnDepthTest(DepthBuffer[pixeladdr], z, AttrBuffer[pixeladdr]))
+-                StencilBuffer[256*(y&0x1) + x] |= 0x2;
++                L->StencilBuffer[256*(y&0x1) + x] |= 0x2;
+         }
+     }
+ 
+@@ -896,13 +936,13 @@ void SoftRenderer3D::RenderShadowMaskScanline(RendererPolygon* rp, s32 y)
+         u32 dstattr = AttrBuffer[pixeladdr];
+ 
+         if (!fnDepthTest(DepthBuffer[pixeladdr], z, dstattr))
+-            StencilBuffer[256*(y&0x1) + x] = 1;
++            L->StencilBuffer[256*(y&0x1) + x] = 1;
+ 
+         if (dstattr & 0xF)
+         {
+             pixeladdr += BufferSize;
+             if (!fnDepthTest(DepthBuffer[pixeladdr], z, AttrBuffer[pixeladdr]))
+-                StencilBuffer[256*(y&0x1) + x] |= 0x2;
++                L->StencilBuffer[256*(y&0x1) + x] |= 0x2;
+         }
+     }
+ 
+@@ -922,13 +962,13 @@ void SoftRenderer3D::RenderShadowMaskScanline(RendererPolygon* rp, s32 y)
+         u32 dstattr = AttrBuffer[pixeladdr];
+ 
+         if (!fnDepthTest(DepthBuffer[pixeladdr], z, dstattr))
+-            StencilBuffer[256*(y&0x1) + x] = 1;
++            L->StencilBuffer[256*(y&0x1) + x] = 1;
+ 
+         if (dstattr & 0xF)
+         {
+             pixeladdr += BufferSize;
+             if (!fnDepthTest(DepthBuffer[pixeladdr], z, AttrBuffer[pixeladdr]))
+-                StencilBuffer[256*(y&0x1) + x] |= 0x2;
++                L->StencilBuffer[256*(y&0x1) + x] |= 0x2;
+         }
+     }
+ 
+@@ -936,7 +976,7 @@ void SoftRenderer3D::RenderShadowMaskScanline(RendererPolygon* rp, s32 y)
+     rp->XR = rp->SlopeR.Step();
+ }
+ 
+-void SoftRenderer3D::RenderPolygonScanline(RendererPolygon* rp, s32 y)
++void SoftRenderer3D::RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y)
+ {
+     Polygon* polygon = rp->PolyData;
+ 
+@@ -954,7 +994,7 @@ void SoftRenderer3D::RenderPolygonScanline(RendererPolygon* rp, s32 y)
+     else
+         fnDepthTest = DepthTest_LessThan;
+ 
+-    PrevIsShadowMask = false;
++    L->PrevIsShadowMask = false;
+ 
+     if (polygon->YTop != polygon->YBottom)
+     {
+@@ -1122,7 +1162,7 @@ void SoftRenderer3D::RenderPolygonScanline(RendererPolygon* rp, s32 y)
+         // check stencil buffer for shadows
+         if (polygon->IsShadow)
+         {
+-            u8 stencil = StencilBuffer[256*(y&0x1) + x];
++            u8 stencil = L->StencilBuffer[256*(y&0x1) + x];
+             if (!stencil)
+                 continue;
+             if (!(stencil & 0x1))
+@@ -1218,7 +1258,7 @@ void SoftRenderer3D::RenderPolygonScanline(RendererPolygon* rp, s32 y)
+         // check stencil buffer for shadows
+         if (polygon->IsShadow)
+         {
+-            u8 stencil = StencilBuffer[256*(y&0x1) + x];
++            u8 stencil = L->StencilBuffer[256*(y&0x1) + x];
+             if (!stencil)
+                 continue;
+             if (!(stencil & 0x1))
+@@ -1310,7 +1350,7 @@ void SoftRenderer3D::RenderPolygonScanline(RendererPolygon* rp, s32 y)
+         // check stencil buffer for shadows
+         if (polygon->IsShadow)
+         {
+-            u8 stencil = StencilBuffer[256*(y&0x1) + x];
++            u8 stencil = L->StencilBuffer[256*(y&0x1) + x];
+             if (!stencil)
+                 continue;
+             if (!(stencil & 0x1))
+@@ -1394,19 +1434,19 @@ void SoftRenderer3D::RenderPolygonScanline(RendererPolygon* rp, s32 y)
+     rp->XR = rp->SlopeR.Step();
+ }
+ 
+-void SoftRenderer3D::RenderScanline(s32 y, int npolys)
++void SoftRenderer3D::RenderScanline(Lane* L, s32 y, int npolys)
+ {
+     for (int i = 0; i < npolys; i++)
+     {
+-        RendererPolygon* rp = &PolygonList[i];
++        RendererPolygon* rp = &L->PolygonList[i];
+         Polygon* polygon = rp->PolyData;
+ 
+         if (y >= polygon->YTop && (y < polygon->YBottom || (y == polygon->YTop && polygon->YBottom == polygon->YTop)))
+         {
+             if (polygon->IsShadowMask)
+-                RenderShadowMaskScanline(rp, y);
++                RenderShadowMaskScanline(L, rp, y);
+             else
+-                RenderPolygonScanline(rp, y);
++                RenderPolygonScanline(L, rp, y);
+         }
+     }
+ }
+@@ -1618,6 +1658,8 @@ void SoftRenderer3D::ScanlineFinalPass(s32 y)
+             ColorBuffer[pixeladdr] = topR | (topG << 8) | (topB << 16) | (topA << 24);
+         }
+     }
++
++    MarkLineReady(y);
+ }
+ 
+ void SoftRenderer3D::ClearBuffers()
+@@ -1709,32 +1751,151 @@ void SoftRenderer3D::ClearBuffers()
+     }
+ }
+ 
+-void SoftRenderer3D::RenderPolygons(bool threaded, Polygon** polygons, int npolys)
++// Sets up the polygons of a lane for rendering from line y: edges of the
++// polygons already started are placed at y directly (SetupPolygon*Edge
++// computes the same position as stepping line by line).
++int SoftRenderer3D::SetupLane(Lane* L, Polygon** polygons, int npolys, s32 y) const
+ {
+     int j = 0;
+     for (int i = 0; i < npolys; i++)
+     {
+-        if (polygons[i]->Degenerate) continue;
+-        SetupPolygon(&PolygonList[j++], polygons[i]);
++        Polygon* polygon = polygons[i];
++        if (polygon->Degenerate) continue;
++        RendererPolygon* rp = &L->PolygonList[j++];
++        SetupPolygon(rp, polygon);
++        if (polygon->YTop < y && polygon->YTop != polygon->YBottom)
++        {
++            SetupPolygonLeftEdge(rp, y);
++            SetupPolygonRightEdge(rp, y);
++        }
++    }
++    L->PrevIsShadowMask = false;
++    return j;
++}
++
++static s64 LaneClock()
++{
++    struct timespec t;
++    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
++    return (s64)t.tv_sec * 1000000000 + t.tv_nsec;
++}
++
++// Renders the band of lane k. The final pass of a line needs the raw lines
++// above and below it: at each band edge the line before it is finished by
++// the lane above once this lane has rendered its first line, and the first
++// line is finished here last, once the lane above has rendered its last one.
++void SoftRenderer3D::RenderLane(int k)
++{
++    Lane* L = &Lanes[k];
++    s32 y0 = LaneStart[k], y1 = LaneStart[k+1];
++    s64 t0 = LaneClock();
++
++    int j = SetupLane(L, LanePolygons, LaneNumPolygons, y0);
++
++    RenderScanline(L, y0, j);
++    if (k > 0)
++        Platform::Semaphore_Post(Sema_FirstLine[k]);
++
++    for (s32 y = y0+1; y < y1; y++)
++    {
++        RenderScanline(L, y, j);
++        if (k == 0 || y-1 > y0)
++            ScanlineFinalPass(y-1);
++    }
++
++    if (k < NumLanes-1)
++    {
++        Platform::Semaphore_Post(Sema_LastLine[k]);
++        Platform::Semaphore_Wait(Sema_FirstLine[k+1]);
++    }
++    ScanlineFinalPass(y1-1);
++
++    if (k > 0)
++    {
++        Platform::Semaphore_Wait(Sema_LastLine[k-1]);
++        ScanlineFinalPass(y0);
++    }
++
++    LaneTime[k] = LaneClock() - t0;
++}
++
++void SoftRenderer3D::LaneThreadFunc(int k)
++{
++    for (;;)
++    {
++        Platform::Semaphore_Wait(Sema_LaneStart[k]);
++        if (!RenderThreadRunning) return;
++
++        RenderLane(k);
++        Platform::Semaphore_Post(Sema_LaneDone[k]);
++    }
++}
++
++// Moves the band edges halfway towards an even split of the last frame's
++// cost (taken as uniform within each band), at least MinLines per band.
++void SoftRenderer3D::BalanceLanes()
++{
++    constexpr int MinLines = 8;
++    double cost[NumLanes], total = 0;
++    for (int k = 0; k < NumLanes; k++)
++    {
++        if (LaneTime[k] <= 0) return;
++        cost[k] = (double)LaneTime[k] / (LaneStart[k+1] - LaneStart[k]);
++        total += LaneTime[k];
+     }
+ 
+-    RenderScanline(0, j);
++    int edges[NumLanes+1];
++    edges[0] = 0;
++    edges[NumLanes] = 192;
++    int k = 0;
++    double acc = 0;
++    for (int m = 1; m < NumLanes; m++)
++    {
++        double target = total * m / NumLanes;
++        while (k < NumLanes && acc + LaneTime[k] < target)
++            acc += LaneTime[k++];
++        double line = (k < NumLanes) ? LaneStart[k] + (target - acc) / cost[k] : 192;
++        edges[m] = (int)(line + 0.5);
++    }
+ 
+-    for (s32 y = 1; y < 192; y++)
++    for (int m = 1; m < NumLanes; m++)
+     {
+-        RenderScanline(y, j);
+-        ScanlineFinalPass(y-1);
++        int e = (LaneStart[m] + edges[m] + 1) / 2;
++        int lo = LaneStart[m-1] + MinLines;
++        int hi = 192 - (NumLanes - m) * MinLines;
++        LaneStart[m] = std::clamp(e, lo, hi);
++    }
++}
+ 
+-        if (threaded)
+-            // Notify the main thread that we're done with a scanline.
+-            Platform::Semaphore_Post(Sema_ScanlineCount);
++void SoftRenderer3D::RenderPolygons(bool threaded, Polygon** polygons, int npolys)
++{
++    if (!threaded)
++    {
++        Lane* L = &Lanes[0];
++        int j = SetupLane(L, polygons, npolys, 0);
++
++        RenderScanline(L, 0, j);
++        for (s32 y = 1; y < 192; y++)
++        {
++            RenderScanline(L, y, j);
++            ScanlineFinalPass(y-1);
++        }
++        ScanlineFinalPass(191);
++        return;
+     }
+ 
+-    ScanlineFinalPass(191);
++    // the other lanes start now, on their threads (buffers are cleared)
++    LanePolygons = polygons;
++    LaneNumPolygons = npolys;
++    for (int k = 1; k < NumLanes; k++)
++        Platform::Semaphore_Post(Sema_LaneStart[k]);
++
++    RenderLane(0);
+ 
+-    if (threaded)
+-        // If this renderer is threaded, notify the main thread that we're done with the frame.
+-        Platform::Semaphore_Post(Sema_ScanlineCount);
++    for (int k = 1; k < NumLanes; k++)
++        Platform::Semaphore_Wait(Sema_LaneDone[k]);
++
++    BalanceLanes();
+ }
+ 
+ void SoftRenderer3D::FinishRendering()
+@@ -1755,6 +1916,11 @@ void SoftRenderer3D::RenderFrame()
+ 
+     if (RenderThreadRunning.load(std::memory_order_relaxed))
+     {
++        // an identical frame keeps the buffer, and its lines stay ready
++        if (!FrameIdentical)
++            for (auto& ready : LineReady)
++                ready.store(0, std::memory_order_relaxed);
++
+         // "Render thread, you're up! Get moving."
+         Platform::Semaphore_Post(Sema_RenderStart);
+     }
+@@ -1787,8 +1953,7 @@ void SoftRenderer3D::RenderThreadFunc()
+         // (since some of the GPU state includes pointers).
+         RenderThreadRendering = true;
+         if (FrameIdentical)
+-        { // If no rendering is needed, just say we're done.
+-            Platform::Semaphore_Post(Sema_ScanlineCount, 192);
++        { // If no rendering is needed, its lines are already ready.
+         }
+         else
+         {
+@@ -1813,13 +1978,13 @@ u32* SoftRenderer3D::GetLine(int line)
+         return ScrolledLine;
+     }
+ 
+-    if (RenderThreadRunning.load(std::memory_order_relaxed))
++    if (RenderThreadRunning.load(std::memory_order_relaxed) && line < 192)
+     {
+-        if (line < 192)
+-            // We need a scanline, so let's wait for the render thread to finish it.
+-            // (both threads process scanlines from top-to-bottom,
+-            // so we don't need to wait for a specific row)
+-            Platform::Semaphore_Wait(Sema_ScanlineCount);
++        // the lanes finish their lines out of order: wait for this one
++        // (the renderer is normally lines ahead of the 2D engines)
++        std::atomic<u8>& ready = LineReady[line];
++        while (!ready.load(std::memory_order_acquire))
++            std::this_thread::yield();
+     }
+ 
+     u32* rawline = &ColorBuffer[(line * ScanlineWidth) + FirstPixelOffset];
+diff --git a/src/GPU3D_Soft.h b/src/GPU3D_Soft.h
+index f6034f2..33bb97a 100644
+--- a/src/GPU3D_Soft.h
++++ b/src/GPU3D_Soft.h
+@@ -444,16 +444,35 @@ private:
+ 
+     };
+ 
+-    RendererPolygon PolygonList[2048];
++    // Per-scanline state of one renderer lane (nuubOS). The threaded renderer
++    // splits the screen in bands of lines (H700: one A53 rasterizes Mario
++    // Kart DS in ~23 ms a frame): lane k renders lines [LaneStart[k],
++    // LaneStart[k+1]), lane 0 on the render thread, each other one on its
++    // own thread. The bands follow the cost of the last frame (BalanceLanes)
++    // so that the lanes finish together.
++    struct Lane
++    {
++        RendererPolygon PolygonList[2048];
++        u8 StencilBuffer[256*2];
++        bool PrevIsShadowMask;
++    };
++    static constexpr int NumLanes = 3;
++    Lane Lanes[NumLanes];
++    int LaneStart[NumLanes+1];
++    s64 LaneTime[NumLanes];
+     void TextureLookup(u32 texparam, u32 texpal, s16 s, s16 t, u16* color, u8* alpha) const;
+     u32 RenderPixel(const Polygon* polygon, u8 vr, u8 vg, u8 vb, s16 s, s16 t) const;
+     void PlotTranslucentPixel(u32 pixeladdr, u32 color, u32 z, u32 polyattr, u32 shadow);
+     void SetupPolygonLeftEdge(RendererPolygon* rp, s32 y) const;
+     void SetupPolygonRightEdge(RendererPolygon* rp, s32 y) const;
+     void SetupPolygon(RendererPolygon* rp, Polygon* polygon) const;
+-    void RenderShadowMaskScanline(RendererPolygon* rp, s32 y);
+-    void RenderPolygonScanline(RendererPolygon* rp, s32 y);
+-    void RenderScanline(s32 y, int npolys);
++    void RenderShadowMaskScanline(Lane* L, RendererPolygon* rp, s32 y);
++    void RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y);
++    void RenderScanline(Lane* L, s32 y, int npolys);
++    int SetupLane(Lane* L, Polygon** polygons, int npolys, s32 y) const;
++    void RenderLane(int k);
++    void LaneThreadFunc(int k);
++    void BalanceLanes();
+     u32 CalculateFogDensity(u32 pixeladdr) const;
+     void ScanlineFinalPass(s32 y);
+     void ClearBuffers();
+@@ -473,6 +492,10 @@ private:
+     static constexpr int FirstPixelOffset = ScanlineWidth + 1;
+ 
+     u32 ColorBuffer[BufferSize * 2];
++    // per line: final pass done (nuubOS). The lanes finish their lines out
++    // of order, so GetLine waits on these instead of counting lines.
++    std::atomic<u8> LineReady[192];
++    void MarkLineReady(s32 y) { LineReady[y].store(1, std::memory_order_release); }
+     u32 DepthBuffer[BufferSize * 2];
+     u32 AttrBuffer[BufferSize * 2];
+ 
+@@ -485,9 +508,6 @@ private:
+     // bit22: translucent flag
+     // bit24-29: polygon ID for opaque pixels
+ 
+-    u8 StencilBuffer[256*2];
+-    bool PrevIsShadowMask;
+-
+     bool Enabled;
+ 
+     bool FrameIdentical;
+@@ -510,5 +530,15 @@ private:
+     // Used to allow the main thread to read some scanlines
+     // before (the 3D portion of) the entire frame is rasterized.
+     Platform::Semaphore* Sema_ScanlineCount;
++
++    // lanes 1..NumLanes-1: their threads and the handshakes at the band
++    // edges (index 0 unused for the thread and start/done)
++    Platform::Thread* LaneThreads[NumLanes] = {};
++    Platform::Semaphore* Sema_LaneStart[NumLanes];
++    Platform::Semaphore* Sema_LaneDone[NumLanes];
++    Platform::Semaphore* Sema_FirstLine[NumLanes]; // raw line LaneStart[k] rendered
++    Platform::Semaphore* Sema_LastLine[NumLanes];  // raw line LaneStart[k+1]-1 rendered
++    Polygon** LanePolygons;
++    int LaneNumPolygons;
+ };
+ }

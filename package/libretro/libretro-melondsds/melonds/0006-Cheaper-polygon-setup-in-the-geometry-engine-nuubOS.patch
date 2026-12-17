@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 21:01:01 +0100
+Subject: [PATCH 06/10] Cheaper polygon setup in the geometry engine (nuubOS)
+
+- ClipAgainstPlane: when no vertex lies outside the plane pair (the usual
+  case) return at once with the colour fix-up applied; the two passes
+  copied every vertex twice per axis without changing it.
+- Hi-res screen positions (two 64-bit divisions per vertex) are only
+  computed for the accelerated renderers, the only ones reading them
+  (Renderer3D sets GPU3D::HiresPositions).
+
+Results are identical; geometry timing is unchanged.
+
+Upstream: not submitted (nuubOS H700 performance work).
+---
+ src/GPU3D.cpp      | 29 ++++++++++++++++++++++++++++-
+ src/GPU3D.h        |  9 ++++++++-
+ src/GPU3D_Soft.cpp |  2 +-
+ 3 files changed, 37 insertions(+), 3 deletions(-)
+
+diff --git a/src/GPU3D.cpp b/src/GPU3D.cpp
+index 3272a34..b37eb6e 100644
+--- a/src/GPU3D.cpp
++++ b/src/GPU3D.cpp
+@@ -821,6 +821,32 @@ void ClipSegment(Vertex* outbuf, Vertex* vin, Vertex* vout)
+ template<int comp, bool attribs>
+ int ClipAgainstPlane(const GPU3D& gpu, Vertex* vertices, int nverts, int clipstart)
+ {
++    // nothing outside this plane pair (the usual case): the two passes
++    // below would copy every vertex twice and change nothing but the
++    // colour fix-up (nuubOS)
++    bool inside = true;
++    for (int i = clipstart; i < nverts; i++)
++    {
++        if (vertices[i].Position[comp] > vertices[i].Position[3] ||
++            vertices[i].Position[comp] < -vertices[i].Position[3])
++        {
++            inside = false;
++            break;
++        }
++    }
++    if (inside)
++    {
++        for (int i = 0; i < nverts; i++)
++        {
++            Vertex* vtx = &vertices[i];
++
++            vtx->Color[0] &= ~0xFFF; vtx->Color[0] += 0xFFF;
++            vtx->Color[1] &= ~0xFFF; vtx->Color[1] += 0xFFF;
++            vtx->Color[2] &= ~0xFFF; vtx->Color[2] += 0xFFF;
++        }
++        return nverts;
++    }
++
+     Vertex temp[10];
+     int prev, next;
+     int c = clipstart;
+@@ -1125,7 +1151,8 @@ void GPU3D::SubmitPolygon() noexcept
+ 
+         // hi-res positions
+         // to consider: only do this when using the GL renderer? apply the aforementioned quirk to this?
+-        if (w != 0)
++        // nuubOS: only the accelerated renderers read them
++        if (w != 0 && HiresPositions)
+         {
+             posX = ((((s64)(vtx->Position[0] + w) * Viewport[4]) << 4) / (((s64)w) << 1)) + (Viewport[0] << 4);
+             posY = ((((s64)(-vtx->Position[1] + w) * Viewport[5]) << 4) / (((s64)w) << 1)) + (Viewport[3] << 4);
+diff --git a/src/GPU3D.h b/src/GPU3D.h
+index 73eff2f..0851f83 100644
+--- a/src/GPU3D.h
++++ b/src/GPU3D.h
+@@ -316,12 +316,19 @@ public:
+ 
+     u32 FlushRequest = 0;
+     u32 FlushAttributes = 0;
++
++    // nuubOS: only the accelerated renderers read the hi-res vertex
++    // positions (two 64-bit divisions per vertex): set by Renderer3D
++    bool HiresPositions = true;
+ };
+ 
+ class Renderer3D
+ {
+ public:
+-    explicit Renderer3D(melonDS::GPU3D& gpu3D) : GPU(gpu3D.GPU), GPU3D(gpu3D) {}
++    explicit Renderer3D(melonDS::GPU3D& gpu3D, bool hiresPositions = true) : GPU(gpu3D.GPU), GPU3D(gpu3D)
++    {
++        gpu3D.HiresPositions = hiresPositions;
++    }
+     virtual ~Renderer3D() = default;
+ 
+     Renderer3D(const Renderer3D&) = delete;
+diff --git a/src/GPU3D_Soft.cpp b/src/GPU3D_Soft.cpp
+index cb9fa45..77ce973 100644
+--- a/src/GPU3D_Soft.cpp
++++ b/src/GPU3D_Soft.cpp
+@@ -114,7 +114,7 @@ void SoftRenderer3D::EnableRenderThread()
+ }
+ 
+ SoftRenderer3D::SoftRenderer3D(melonDS::GPU3D& gpu3D, SoftRenderer& parent) noexcept
+-    : Renderer3D(gpu3D), Parent(parent)
++    : Renderer3D(gpu3D, false), Parent(parent)
+ {
+     Sema_RenderStart = Platform::Semaphore_Create();
+     Sema_RenderDone = Platform::Semaphore_Create();

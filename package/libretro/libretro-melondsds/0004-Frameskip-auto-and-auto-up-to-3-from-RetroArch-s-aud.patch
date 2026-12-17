@@ -1,0 +1,215 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 21:51:43 +0100
+Subject: [PATCH 4/6] Frameskip auto and auto (up to 3) from RetroArch's audio
+ buffer (nuubOS)
+
+---
+ src/libretro/config/config.cpp             |  3 +
+ src/libretro/config/config.hpp             |  4 ++
+ src/libretro/config/constants.hpp          |  1 +
+ src/libretro/config/definitions/screen.hpp | 17 ++++++
+ src/libretro/core/core.cpp                 | 66 +++++++++++++++++++++-
+ src/libretro/core/core.hpp                 |  7 +++
+ 6 files changed, 97 insertions(+), 1 deletion(-)
+
+diff --git a/src/libretro/config/config.cpp b/src/libretro/config/config.cpp
+index 9b9ef96..7758318 100644
+--- a/src/libretro/config/config.cpp
++++ b/src/libretro/config/config.cpp
+@@ -901,6 +901,9 @@ static void MelonDsDs::config::ParseScreenOptions(CoreConfig& config) noexcept {
+ 
+         config.SetAutoSwap(get_variable(NUUB_AUTO_SWAP) == "on");
+ 
++        std::string_view frameskip = get_variable(NUUB_FRAMESKIP);
++        config.SetFrameskipMax(frameskip == "auto" ? 1 : frameskip == "auto_max" ? 3 : 0);
++
+         static constexpr std::string_view styluses[] = {"off", "right", "left", "dpad"};
+         std::string_view stylus = get_variable(NUUB_STYLUS);
+         config.SetStylus(0);
+diff --git a/src/libretro/config/config.hpp b/src/libretro/config/config.hpp
+index 991c243..95d3799 100644
+--- a/src/libretro/config/config.hpp
++++ b/src/libretro/config/config.hpp
+@@ -264,6 +264,9 @@ namespace MelonDsDs {
+         // nuubOS stylus: 0 off, 1 right stick, 2 left stick, 3 D-pad
+         [[nodiscard]] unsigned Stylus() const noexcept { return _stylus; }
+         void SetStylus(unsigned stylus) noexcept { _stylus = stylus; }
++        // nuubOS frameskip: the most frames skipped in a row (0 = off)
++        [[nodiscard]] unsigned FrameskipMax() const noexcept { return _frameskipMax; }
++        void SetFrameskipMax(unsigned max) noexcept { _frameskipMax = max; }
+         [[nodiscard]] bool AutoSwap() const noexcept { return _autoSwap; }
+         void SetAutoSwap(bool autoSwap) noexcept { _autoSwap = autoSwap; }
+         [[nodiscard]] unsigned NumberOfScreenLayouts() const noexcept { return _numberOfScreenLayouts; }
+@@ -525,6 +528,7 @@ namespace MelonDsDs {
+         unsigned _pipCorner = 0;
+         bool _autoSwap = false;
+         unsigned _stylus = 0;
++        unsigned _frameskipMax = 0;
+         std::array<ScreenLayout, config::screen::MAX_SCREEN_LAYOUTS> _screenLayouts;
+         unsigned _screenGap = 0;
+         unsigned _secondaryScreenScale = 100;
+diff --git a/src/libretro/config/constants.hpp b/src/libretro/config/constants.hpp
+index 4bd6796..f57a645 100644
+--- a/src/libretro/config/constants.hpp
++++ b/src/libretro/config/constants.hpp
+@@ -124,6 +124,7 @@ namespace MelonDsDs::config {
+         static constexpr const char *const NUUB_PIP_CORNER = "melonds_nuubos_pip_corner";
+         static constexpr const char *const NUUB_AUTO_SWAP = "melonds_nuubos_auto_swap";
+         static constexpr const char *const NUUB_STYLUS = "melonds_nuubos_stylus";
++        static constexpr const char *const NUUB_FRAMESKIP = "melonds_frameskip";
+         static constexpr const char *const JOYSTICK_CURSOR_DEADZONE = "melonds_joystick_cursor_deadzone";
+         static constexpr const char *const JOYSTICK_CURSOR_MAXSPEED = "melonds_joystick_cursor_maxspeed";
+         static constexpr const char *const JOYSTICK_CURSOR_RESPONSE = "melonds_joystick_cursor_response";
+diff --git a/src/libretro/config/definitions/screen.hpp b/src/libretro/config/definitions/screen.hpp
+index 58270aa..4653c45 100644
+--- a/src/libretro/config/definitions/screen.hpp
++++ b/src/libretro/config/definitions/screen.hpp
+@@ -739,9 +739,26 @@ namespace MelonDsDs::config::definitions {
+         "off"
+     };
+ 
++    constexpr retro_core_option_v2_definition NuubFrameskip {
++        config::screen::NUUB_FRAMESKIP,
++        "Frameskip",
++        nullptr,
++        "Auto: when emulation falls behind (RetroArch's audio buffer running low) the next frame is emulated without drawing it, never two in a row; Auto (up to 3): up to three in a row. Emulation and audio keep full speed.",
++        nullptr,
++        config::screen::CATEGORY,
++        {
++            {"disabled", "Off"},
++            {"auto", "Auto"},
++            {"auto_max", "Auto (up to 3)"},
++            {nullptr, nullptr},
++        },
++        "disabled"
++    };
++
+     constexpr std::initializer_list<retro_core_option_v2_definition> ScreenOptionDefinitions {
+         NuubScreenLayout,
+         NuubStylus,
++        NuubFrameskip,
+         NuubPipCorner,
+         NuubAutoSwap,
+         ShowCursor,
+diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
+index 52ea639..719d9cd 100644
+--- a/src/libretro/core/core.cpp
++++ b/src/libretro/core/core.cpp
+@@ -77,6 +77,50 @@ constexpr size_t ITCM_DISCONNECT = 0x01FF8000;
+ /// though most games move it somewhere else.
+ constexpr size_t DTCM_PSEUDO_ADDRESS = 0x0E000000;
+ 
++// nuubOS frameskip: RetroArch reports how full its audio buffer is; while it
++// is below FRAMESKIP_THRESHOLD % or about to underrun, the next frame is
++// emulated without drawing it (the frontend shows the last one again)
++static constexpr unsigned FRAMESKIP_THRESHOLD = 33;
++static bool AudioBufferActive = false;
++static unsigned AudioBufferOccupancy = 0;
++static bool AudioUnderrunLikely = false;
++
++static void AudioBufferStatus(bool active, unsigned occupancy, bool underrunLikely) {
++    AudioBufferActive = active;
++    AudioBufferOccupancy = occupancy;
++    AudioUnderrunLikely = underrunLikely;
++}
++
++void MelonDsDs::CoreState::UpdateFrameskip() noexcept {
++    // frameskip only covers the software renderer (the OpenGL ones draw
++    // on the frontend's thread)
++    unsigned max = _renderState.GetRenderMode() == RenderMode::Software ? Config.FrameskipMax() : 0;
++    if ((max != 0) == (_frameskipRegistered != 0)) {
++        _frameskipRegistered = max;
++        return;
++    }
++
++    retro_audio_buffer_status_callback cb { AudioBufferStatus };
++    bool ok = retro::environment(RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK, max ? &cb : nullptr);
++    _frameskipRegistered = (ok && max) ? max : 0;
++    if (!_frameskipRegistered) {
++        AudioBufferActive = false;
++        AudioUnderrunLikely = false;
++        _skipCurrent = false;
++    }
++    if (!retro::environment(RETRO_ENVIRONMENT_GET_CAN_DUPE, &_canDupe))
++        _canDupe = false;
++}
++
++bool MelonDsDs::CoreState::NextFrameSkipped(const melonDS::NDS& nds) noexcept {
++    // never while the game captures the display (it reads the pictures back)
++    if (!_frameskipRegistered || !AudioBufferActive || !_canDupe || (nds.GPU.CaptureCnt & (1u << 31)))
++        return false;
++    if (_framesSkipped >= _frameskipRegistered)
++        return false;
++    return AudioUnderrunLikely || AudioBufferOccupancy < FRAMESKIP_THRESHOLD;
++}
++
+ static const char* const INTERNAL_ERROR_MESSAGE =
+     "An internal error occurred with melonDS DS. "
+     "Please contact the developer with the log file.";
+@@ -222,6 +266,12 @@ void MelonDsDs::CoreState::Run() noexcept {
+         // (see Platform::Mic_ReadInput in platform/mic.cpp),
+         // so there's nothing to push here.
+ 
++        // frameskip: a frame emulated without drawing is shown again by the
++        // frontend, unless the layout just changed (then the last picture,
++        // still in front, is composed anew)
++        bool frameSkipped = false;
++        bool layoutChanged = _screenLayout.Dirty();
++
+         if (_screenLayout.Dirty()) {
+             // If the active screen layout has changed (either by settings or by hotkey)...
+ 
+@@ -253,11 +303,20 @@ void MelonDsDs::CoreState::Run() noexcept {
+         if (!compiling) [[likely]] {
+             // NDS::RunFrame renders the Nintendo DS state to a framebuffer,
+             // which is then drawn to the screen by _renderState.Render
++            UpdateFrameskip();
++            // frames skipped in a row, this one included
++            _framesSkipped = _skipCurrent ? _framesSkipped + 1 : 0;
++            bool skipNext = NextFrameSkipped(nds);
++            nds.GPU.FrameSkip = _skipCurrent;
++            nds.GPU.FrameSkipNext = skipNext;
+             {
+                 ZoneScopedN("NDS::RunFrame");
+                 nds.RunFrame();
+             }
+ 
++            frameSkipped = _skipCurrent;
++            _skipCurrent = skipNext;
++
+             // nuubOS auto swap: POWCNT1 bit 15 puts engine A (the 3D) on top
+             _screenLayout.UpdateAutoSwap(!nds.GPU.ScreenSwap);
+ 
+@@ -270,7 +329,12 @@ void MelonDsDs::CoreState::Run() noexcept {
+             _inputState.StopRumble();
+         }
+ 
+-        _renderState.Render(nds, _inputState, Config, _screenLayout);
++        if (frameSkipped && !layoutChanged) {
++            // a skipped frame: the frontend shows the last one again
++            retro::video_refresh(nullptr, _screenLayout.BufferWidth(), _screenLayout.BufferHeight(), _screenLayout.BufferWidth() * sizeof(uint32_t));
++        } else {
++            _renderState.Render(nds, _inputState, Config, _screenLayout);
++        }
+         RenderAudio(*Console);
+ 
+         // Among other things, this is what compiles the shaders
+diff --git a/src/libretro/core/core.hpp b/src/libretro/core/core.hpp
+index bb52319..9a53918 100644
+--- a/src/libretro/core/core.hpp
++++ b/src/libretro/core/core.hpp
+@@ -190,6 +190,13 @@ namespace MelonDsDs {
+         // regardless of the state of the underlying resources
+         const bool _initialized = true;
+         bool _ndsSramInstalled = false;
++        // nuubOS frameskip (see UpdateFrameskip in core.cpp)
++        unsigned _frameskipRegistered = 0;
++        bool _canDupe = false;
++        bool _skipCurrent = false;
++        unsigned _framesSkipped = 0;
++        void UpdateFrameskip() noexcept;
++        bool NextFrameSkipped(const melonDS::NDS& nds) noexcept;
+         bool _deferredInitializationPending = false;
+         /// If set, we report a maximum geometry one row taller than we need,
+         /// so that we can change it whenever the frontend needs to rebuild its video driver.

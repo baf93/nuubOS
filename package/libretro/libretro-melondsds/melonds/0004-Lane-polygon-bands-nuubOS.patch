@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 20:59:36 +0100
+Subject: [PATCH 04/10] Lane polygon bands (nuubOS)
+
+Each lane of the threaded soft renderer sets up only the polygons drawn
+on a line of its band (RenderScanline's own test; the others touch
+neither the band nor its shadow-mask state), and the per-scanline test
+reads their Y range from a compact array instead of each polygon. In
+scenes with ~600 polygons every lane set up and scanned all of them per
+line.
+
+Upstream: not submitted (nuubOS H700 performance work).
+---
+ src/GPU3D_Soft.cpp | 20 ++++++++++++++------
+ src/GPU3D_Soft.h   |  4 +++-
+ 2 files changed, 17 insertions(+), 7 deletions(-)
+
+diff --git a/src/GPU3D_Soft.cpp b/src/GPU3D_Soft.cpp
+index 59a0f5f..a5d321d 100644
+--- a/src/GPU3D_Soft.cpp
++++ b/src/GPU3D_Soft.cpp
+@@ -1438,11 +1438,12 @@ void SoftRenderer3D::RenderScanline(Lane* L, s32 y, int npolys)
+ {
+     for (int i = 0; i < npolys; i++)
+     {
+-        RendererPolygon* rp = &L->PolygonList[i];
+-        Polygon* polygon = rp->PolyData;
++        s32 ytop = L->PolyYRange[i][0], ybot = L->PolyYRange[i][1];
+ 
+-        if (y >= polygon->YTop && (y < polygon->YBottom || (y == polygon->YTop && polygon->YBottom == polygon->YTop)))
++        if (y >= ytop && (y < ybot || (y == ytop && ybot == ytop)))
+         {
++            RendererPolygon* rp = &L->PolygonList[i];
++            Polygon* polygon = rp->PolyData;
+             if (polygon->IsShadowMask)
+                 RenderShadowMaskScanline(L, rp, y);
+             else
+@@ -1754,13 +1755,20 @@ void SoftRenderer3D::ClearBuffers()
+ // Sets up the polygons of a lane for rendering from line y: edges of the
+ // polygons already started are placed at y directly (SetupPolygon*Edge
+ // computes the same position as stepping line by line).
+-int SoftRenderer3D::SetupLane(Lane* L, Polygon** polygons, int npolys, s32 y) const
++// Only the polygons drawn on a line of [y, yend) (RenderScanline's test):
++// the others do not touch the band or its shadow-mask state.
++int SoftRenderer3D::SetupLane(Lane* L, Polygon** polygons, int npolys, s32 y, s32 yend) const
+ {
+     int j = 0;
+     for (int i = 0; i < npolys; i++)
+     {
+         Polygon* polygon = polygons[i];
+         if (polygon->Degenerate) continue;
++        s32 ytop = polygon->YTop, ybot = polygon->YBottom;
++        if (ytop == ybot ? (ytop < y || ytop >= yend) : (ytop >= yend || ybot <= y))
++            continue;
++        L->PolyYRange[j][0] = ytop;
++        L->PolyYRange[j][1] = ybot;
+         RendererPolygon* rp = &L->PolygonList[j++];
+         SetupPolygon(rp, polygon);
+         if (polygon->YTop < y && polygon->YTop != polygon->YBottom)
+@@ -1790,7 +1798,7 @@ void SoftRenderer3D::RenderLane(int k)
+     s32 y0 = LaneStart[k], y1 = LaneStart[k+1];
+     s64 t0 = LaneClock();
+ 
+-    int j = SetupLane(L, LanePolygons, LaneNumPolygons, y0);
++    int j = SetupLane(L, LanePolygons, LaneNumPolygons, y0, y1);
+ 
+     RenderScanline(L, y0, j);
+     if (k > 0)
+@@ -1872,7 +1880,7 @@ void SoftRenderer3D::RenderPolygons(bool threaded, Polygon** polygons, int npoly
+     if (!threaded)
+     {
+         Lane* L = &Lanes[0];
+-        int j = SetupLane(L, polygons, npolys, 0);
++        int j = SetupLane(L, polygons, npolys, 0, 192);
+ 
+         RenderScanline(L, 0, j);
+         for (s32 y = 1; y < 192; y++)
+diff --git a/src/GPU3D_Soft.h b/src/GPU3D_Soft.h
+index 33bb97a..acd6e2e 100644
+--- a/src/GPU3D_Soft.h
++++ b/src/GPU3D_Soft.h
+@@ -453,6 +453,8 @@ private:
+     struct Lane
+     {
+         RendererPolygon PolygonList[2048];
++        // YTop/YBottom of PolygonList[i], read by every scanline (nuubOS)
++        s32 PolyYRange[2048][2];
+         u8 StencilBuffer[256*2];
+         bool PrevIsShadowMask;
+     };
+@@ -469,7 +471,7 @@ private:
+     void RenderShadowMaskScanline(Lane* L, RendererPolygon* rp, s32 y);
+     void RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y);
+     void RenderScanline(Lane* L, s32 y, int npolys);
+-    int SetupLane(Lane* L, Polygon** polygons, int npolys, s32 y) const;
++    int SetupLane(Lane* L, Polygon** polygons, int npolys, s32 y, s32 yend) const;
+     void RenderLane(int k);
+     void LaneThreadFunc(int k);
+     void BalanceLanes();

@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 21:00:29 +0100
+Subject: [PATCH 05/10] Depth test per polygon and inline pixel path (nuubOS)
+
+RenderPolygonScanline called the depth test through a function pointer
+for every pixel, and RenderPixel/TextureLookup were calls too. The
+scanline is now a template on the depth test (four instances, chosen once
+per polygon) with RenderPixel and TextureLookup inlined.
+
+Upstream: not submitted (nuubOS H700 performance work).
+---
+ src/GPU3D_Soft.cpp | 49 +++++++++++++++++++++++++++++++---------------
+ src/GPU3D_Soft.h   |  5 +++--
+ 2 files changed, 36 insertions(+), 18 deletions(-)
+
+diff --git a/src/GPU3D_Soft.cpp b/src/GPU3D_Soft.cpp
+index a5d321d..cb9fa45 100644
+--- a/src/GPU3D_Soft.cpp
++++ b/src/GPU3D_Soft.cpp
+@@ -178,7 +178,7 @@ void SoftRenderer3D::SetThreaded(bool threaded) noexcept
+     }
+ }
+ 
+-void SoftRenderer3D::TextureLookup(u32 texparam, u32 texpal, s16 s, s16 t, u16* color, u8* alpha) const
++inline void SoftRenderer3D::TextureLookup(u32 texparam, u32 texpal, s16 s, s16 t, u16* color, u8* alpha) const
+ {
+     // TODO: consider using texture cache
+     // however, I like the idea of having a "hardware accurate" path
+@@ -494,7 +494,7 @@ u32 SoftRenderer3D::AlphaBlend(u32 srccolor, u32 dstcolor, u32 alpha) const noex
+     return srcR | (srcG << 8) | (srcB << 16) | (dstalpha << 24);
+ }
+ 
+-u32 SoftRenderer3D::RenderPixel(const Polygon* polygon, u8 vr, u8 vg, u8 vb, s16 s, s16 t) const
++inline u32 SoftRenderer3D::RenderPixel(const Polygon* polygon, u8 vr, u8 vg, u8 vb, s16 s, s16 t) const
+ {
+     u8 r, g, b, a;
+ 
+@@ -976,7 +976,19 @@ void SoftRenderer3D::RenderShadowMaskScanline(Lane* L, RendererPolygon* rp, s32
+     rp->XR = rp->SlopeR.Step();
+ }
+ 
+-void SoftRenderer3D::RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y)
++// the depth test is fixed per polygon: one instance per test, inlined in
++// the pixel loops instead of a call through a pointer per pixel (nuubOS)
++template<int depthTest>
++__attribute__((always_inline)) static inline bool DepthTestT(s32 dstz, s32 z, u32 dstattr)
++{
++    if (depthTest == 0) return DepthTest_Equal_W(dstz, z, dstattr);
++    if (depthTest == 1) return DepthTest_Equal_Z(dstz, z, dstattr);
++    if (depthTest == 2) return DepthTest_LessThan_FrontFacing(dstz, z, dstattr);
++    return DepthTest_LessThan(dstz, z, dstattr);
++}
++
++template<int depthTest>
++void SoftRenderer3D::RenderPolygonScanlineT(Lane* L, RendererPolygon* rp, s32 y)
+ {
+     Polygon* polygon = rp->PolyData;
+ 
+@@ -986,13 +998,6 @@ void SoftRenderer3D::RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y)
+     u32 polyalpha = (polygon->Attr >> 16) & 0x1F;
+     bool wireframe = (polyalpha == 0);
+ 
+-    bool (*fnDepthTest)(s32 dstz, s32 z, u32 dstattr);
+-    if (polygon->Attr & (1<<14))
+-        fnDepthTest = polygon->WBuffer ? DepthTest_Equal_W : DepthTest_Equal_Z;
+-    else if (polygon->FacingView)
+-        fnDepthTest = DepthTest_LessThan_FrontFacing;
+-    else
+-        fnDepthTest = DepthTest_LessThan;
+ 
+     L->PrevIsShadowMask = false;
+ 
+@@ -1177,13 +1182,13 @@ void SoftRenderer3D::RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y)
+ 
+         // if depth test against the topmost pixel fails, test
+         // against the pixel underneath
+-        if (!fnDepthTest(DepthBuffer[pixeladdr], z, dstattr))
++        if (!DepthTestT<depthTest>(DepthBuffer[pixeladdr], z, dstattr))
+         {
+             if (!(dstattr & 0xF) || pixeladdr >= BufferSize) continue;
+ 
+             pixeladdr += BufferSize;
+             dstattr = AttrBuffer[pixeladdr];
+-            if (!fnDepthTest(DepthBuffer[pixeladdr], z, dstattr))
++            if (!DepthTestT<depthTest>(DepthBuffer[pixeladdr], z, dstattr))
+                 continue;
+         }
+ 
+@@ -1273,13 +1278,13 @@ void SoftRenderer3D::RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y)
+ 
+         // if depth test against the topmost pixel fails, test
+         // against the pixel underneath
+-        if (!fnDepthTest(DepthBuffer[pixeladdr], z, dstattr))
++        if (!DepthTestT<depthTest>(DepthBuffer[pixeladdr], z, dstattr))
+         {
+             if (!(dstattr & 0xF) || pixeladdr >= BufferSize) continue;
+ 
+             pixeladdr += BufferSize;
+             dstattr = AttrBuffer[pixeladdr];
+-            if (!fnDepthTest(DepthBuffer[pixeladdr], z, dstattr))
++            if (!DepthTestT<depthTest>(DepthBuffer[pixeladdr], z, dstattr))
+                 continue;
+         }
+ 
+@@ -1365,13 +1370,13 @@ void SoftRenderer3D::RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y)
+ 
+         // if depth test against the topmost pixel fails, test
+         // against the pixel underneath
+-        if (!fnDepthTest(DepthBuffer[pixeladdr], z, dstattr))
++        if (!DepthTestT<depthTest>(DepthBuffer[pixeladdr], z, dstattr))
+         {
+             if (!(dstattr & 0xF) || pixeladdr >= BufferSize) continue;
+ 
+             pixeladdr += BufferSize;
+             dstattr = AttrBuffer[pixeladdr];
+-            if (!fnDepthTest(DepthBuffer[pixeladdr], z, dstattr))
++            if (!DepthTestT<depthTest>(DepthBuffer[pixeladdr], z, dstattr))
+                 continue;
+         }
+ 
+@@ -1434,6 +1439,18 @@ void SoftRenderer3D::RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y)
+     rp->XR = rp->SlopeR.Step();
+ }
+ 
++void SoftRenderer3D::RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y)
++{
++    Polygon* polygon = rp->PolyData;
++    if (polygon->Attr & (1<<14))
++    {
++        if (polygon->WBuffer) RenderPolygonScanlineT<0>(L, rp, y);
++        else                  RenderPolygonScanlineT<1>(L, rp, y);
++    }
++    else if (polygon->FacingView) RenderPolygonScanlineT<2>(L, rp, y);
++    else                          RenderPolygonScanlineT<3>(L, rp, y);
++}
++
+ void SoftRenderer3D::RenderScanline(Lane* L, s32 y, int npolys)
+ {
+     for (int i = 0; i < npolys; i++)
+diff --git a/src/GPU3D_Soft.h b/src/GPU3D_Soft.h
+index acd6e2e..c1a7ea7 100644
+--- a/src/GPU3D_Soft.h
++++ b/src/GPU3D_Soft.h
+@@ -462,14 +462,15 @@ private:
+     Lane Lanes[NumLanes];
+     int LaneStart[NumLanes+1];
+     s64 LaneTime[NumLanes];
+-    void TextureLookup(u32 texparam, u32 texpal, s16 s, s16 t, u16* color, u8* alpha) const;
+-    u32 RenderPixel(const Polygon* polygon, u8 vr, u8 vg, u8 vb, s16 s, s16 t) const;
++    __attribute__((always_inline)) inline void TextureLookup(u32 texparam, u32 texpal, s16 s, s16 t, u16* color, u8* alpha) const;
++    __attribute__((always_inline)) inline u32 RenderPixel(const Polygon* polygon, u8 vr, u8 vg, u8 vb, s16 s, s16 t) const;
+     void PlotTranslucentPixel(u32 pixeladdr, u32 color, u32 z, u32 polyattr, u32 shadow);
+     void SetupPolygonLeftEdge(RendererPolygon* rp, s32 y) const;
+     void SetupPolygonRightEdge(RendererPolygon* rp, s32 y) const;
+     void SetupPolygon(RendererPolygon* rp, Polygon* polygon) const;
+     void RenderShadowMaskScanline(Lane* L, RendererPolygon* rp, s32 y);
+     void RenderPolygonScanline(Lane* L, RendererPolygon* rp, s32 y);
++    template<int depthTest> void RenderPolygonScanlineT(Lane* L, RendererPolygon* rp, s32 y);
+     void RenderScanline(Lane* L, s32 y, int npolys);
+     int SetupLane(Lane* L, Polygon** polygons, int npolys, s32 y, s32 yend) const;
+     void RenderLane(int k);

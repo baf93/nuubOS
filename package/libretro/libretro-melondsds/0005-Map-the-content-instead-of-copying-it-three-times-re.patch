@@ -1,0 +1,236 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 21:57:24 +0100
+Subject: [PATCH 5/6] Map the content instead of copying it three times;
+ real-time emulation thread (nuubOS)
+
+nds/dsi/ids/gba ask RetroArch for the path only: GameInfo maps the file
+read-only and the DS cart maps it privately (NDSCart::ParseROMFile), one
+page cache copy instead of the frontend's, GameInfo's and the cart's in
+RAM (a 512 MB ROM on a 1 GB device).
+
+The emulation thread runs SCHED_FIFO 5 from the first frame until the
+game unloads; the core's threads reset themselves to SCHED_OTHER.
+---
+ src/libretro/config/console.cpp  |  9 ++++++-
+ src/libretro/info.cpp            |  7 ++---
+ src/libretro/libretro.cpp        | 28 ++++++++++++++++++++
+ src/libretro/platform/thread.cpp | 11 ++++++++
+ src/libretro/retro/info.cpp      | 45 +++++++++++++++++++++++++++++---
+ src/libretro/retro/info.hpp      | 14 +++++++++-
+ 6 files changed, 106 insertions(+), 8 deletions(-)
+
+diff --git a/src/libretro/config/console.cpp b/src/libretro/config/console.cpp
+index 9946b13..b82b6fb 100644
+--- a/src/libretro/config/console.cpp
++++ b/src/libretro/config/console.cpp
+@@ -707,7 +707,14 @@ static unique_ptr<melonDS::NDSCart::CartCommon> MelonDsDs::LoadNdsCart(const Cor
+     std::unique_ptr<melonDS::NDSCart::CartCommon> cart;
+     {
+         ZoneScopedN("NDSCart::ParseROM");
+-        cart = melonDS::NDSCart::ParseROM(reinterpret_cast<const uint8_t*>(rom.data()), rom.size(), nullptr, std::move(sdargs));
++        if (ndsInfo.IsMapped()) {
++            // nuubOS: the cart maps the file too (privately, so the secure
++            // area it re-encrypts is the only part copied)
++            std::string path(ndsInfo.GetPath());
++            cart = melonDS::NDSCart::ParseROMFile(path.c_str(), nullptr, std::move(sdargs));
++        } else {
++            cart = melonDS::NDSCart::ParseROM(reinterpret_cast<const uint8_t*>(rom.data()), rom.size(), nullptr, std::move(sdargs));
++        }
+     }
+ 
+     if (!cart) {
+diff --git a/src/libretro/info.cpp b/src/libretro/info.cpp
+index 9ba200b..f2886b9 100644
+--- a/src/libretro/info.cpp
++++ b/src/libretro/info.cpp
+@@ -28,9 +28,10 @@ const struct retro_system_content_info_override MelonDsDs::content_overrides[] =
+     },
+     {
+         "nds|dsi|ids|gba",
+-        false,
+-        true
+-        // We need to keep the ROM around for reloads
++        true,
++        false
++        // nuubOS: the path only; GameInfo maps the file and the cart maps it
++        // again privately (one page cache copy instead of three in RAM)
+     },
+     {}
+ };
+diff --git a/src/libretro/libretro.cpp b/src/libretro/libretro.cpp
+index 56a1635..820bb52 100644
+--- a/src/libretro/libretro.cpp
++++ b/src/libretro/libretro.cpp
+@@ -24,6 +24,10 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <ctime>
++#if defined(__linux__)
++#include <pthread.h>
++#include <sched.h>
++#endif
+ #include <memory>
+ #include <span>
+ 
+@@ -111,7 +115,28 @@ PUBLIC_SYMBOL void retro_set_controller_port_device(unsigned port, unsigned devi
+     MelonDsDs::Core.GetInputState().SetControllerPortDevice(port, device);
+ }
+ 
++// nuubOS (H700): the emulation thread is the limit and shares four cores
++// with the renderer threads, which preempted it about nine times a frame.
++// A low real-time priority (below PipeWire's audio threads) keeps it on its
++// core. Set on the first frame (RetroArch's main thread), dropped when the
++// game unloads.
++static bool EmuThreadRealTime = false;
++static bool EmuThreadRealTimeTried = false; // once per game
++
++static void SetEmuThreadRealTime(bool on) noexcept {
++#if defined(__linux__)
++    struct sched_param sp {};
++    sp.sched_priority = on ? 5 : 0;
++    if (pthread_setschedparam(pthread_self(), on ? SCHED_FIFO : SCHED_OTHER, &sp) == 0)
++        EmuThreadRealTime = on;
++#endif
++}
++
+ PUBLIC_SYMBOL [[gnu::hot]] void retro_run(void) {
++    if (!EmuThreadRealTimeTried) [[unlikely]] {
++        EmuThreadRealTimeTried = true;
++        SetEmuThreadRealTime(true);
++    }
+     {
+         ZoneScopedN(TracyFunction);
+         MelonDsDs::Core.Run();
+@@ -123,6 +148,9 @@ PUBLIC_SYMBOL void retro_unload_game(void) {
+     ZoneScopedN(TracyFunction);
+     using MelonDsDs::Core;
+     retro::debug("retro_unload_game()");
++    if (EmuThreadRealTime)
++        SetEmuThreadRealTime(false);
++    EmuThreadRealTimeTried = false;
+     // No need to flush SRAM to the buffer, Platform::WriteNDSSave has been doing that for us this whole time
+     // No need to flush the homebrew save data either, the CartHomebrew destructor does that
+ 
+diff --git a/src/libretro/platform/thread.cpp b/src/libretro/platform/thread.cpp
+index e116538..dc8dfc7 100644
+--- a/src/libretro/platform/thread.cpp
++++ b/src/libretro/platform/thread.cpp
+@@ -20,6 +20,11 @@
+ 
+ #include <utility>
+ 
++#if defined(__linux__)
++#include <pthread.h>
++#include <sched.h>
++#endif
++
+ using namespace melonDS;
+ using Platform::Thread;
+ struct Platform::Thread {
+@@ -31,6 +36,12 @@ struct ThreadData {
+ 
+ static void function_trampoline(void *param) {
+     auto *data = (ThreadData *) param;
++#if defined(__linux__)
++    // nuubOS: the emulation thread runs SCHED_FIFO (see retro_run);
++    // the core's own threads are ordinary ones, whoever creates them
++    struct sched_param sp {};
++    pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
++#endif
+     data->fn();
+     delete data;
+ }
+diff --git a/src/libretro/retro/info.cpp b/src/libretro/retro/info.cpp
+index c55aa81..7a6d4ed 100644
+--- a/src/libretro/retro/info.cpp
++++ b/src/libretro/retro/info.cpp
+@@ -19,14 +19,53 @@ Copyright 2023 Jesse Talavera-Greenberg
+ #include <cstring>
+ #include <libretro.h>
+ 
++#if defined(__unix__) || defined(__APPLE__)
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#endif
++
++void retro::GameInfo::DataDeleter::operator()(std::byte* data) const noexcept {
++#if defined(__unix__) || defined(__APPLE__)
++    if (MapSize) {
++        munmap(data, MapSize);
++        return;
++    }
++#endif
++    delete[] data;
++}
++
+ retro::GameInfo::GameInfo(const retro_game_info& info) noexcept :
+     _path(info.path ? info.path : ""),
+-    _data(info.data && info.size ? std::make_unique<std::byte[]>(info.size) : nullptr),
+-    _size(info.size),
++    _data(nullptr),
++    _size(0),
+     _meta(info.meta ? info.meta : "")
+ {
+-    if (_data) {
++    if (info.data && info.size) {
++        _data.reset(new std::byte[info.size]);
+         memcpy(_data.get(), info.data, info.size);
++        _size = info.size;
++        return;
++    }
++
++#if defined(__unix__) || defined(__APPLE__)
++    // nuubOS: the content asks for its path only (see content_overrides);
++    // map the file instead of reading it
++    if (info.path) {
++        int fd = ::open(info.path, O_RDONLY | O_CLOEXEC);
++        if (fd >= 0) {
++            struct stat st {};
++            if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
++                void* map = mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
++                if (map != MAP_FAILED) {
++                    _data = std::unique_ptr<std::byte[], DataDeleter>((std::byte*)map, DataDeleter((size_t)st.st_size));
++                    _size = (size_t)st.st_size;
++                }
++            }
++            ::close(fd);
++        }
+     }
++#endif
+ }
+ 
+diff --git a/src/libretro/retro/info.hpp b/src/libretro/retro/info.hpp
+index f5e8175..f51927a 100644
+--- a/src/libretro/retro/info.hpp
++++ b/src/libretro/retro/info.hpp
+@@ -32,6 +32,10 @@ namespace retro {
+     public:
+         GameInfo(const retro_game_info& info) noexcept;
+ 
++        /// nuubOS: true if the frontend gave only the path and the data is
++        /// a read-only mapping of the file (not a copy of it)
++        bool IsMapped() const noexcept { return _data.get_deleter().MapSize != 0; }
++
+         std::string_view GetPath() const noexcept { return _path; }
+         std::span<const std::byte> GetData() const noexcept {
+             return std::span(_data.get(), _size);
+@@ -39,7 +43,15 @@ namespace retro {
+         std::string_view GetMeta() const noexcept { return _meta; }
+     private:
+         std::string _path;
+-        std::unique_ptr<std::byte[]> _data;
++        // nuubOS: new[] memory, or a read-only mapping of the file when
++        // the frontend gives only the path (no copy of a 512 MB ROM)
++        struct DataDeleter {
++            size_t MapSize;
++            DataDeleter() noexcept : MapSize(0) {}
++            explicit DataDeleter(size_t mapSize) noexcept : MapSize(mapSize) {}
++            void operator()(std::byte* data) const noexcept;
++        };
++        std::unique_ptr<std::byte[], DataDeleter> _data;
+         size_t _size;
+         std::string _meta;
+     };

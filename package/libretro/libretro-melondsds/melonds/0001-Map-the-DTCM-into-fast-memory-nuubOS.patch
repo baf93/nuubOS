@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nuubOS <nuubos@localhost>
+Date: Thu, 17 Dec 2026 19:30:13 +0100
+Subject: [PATCH 01/10] Map the DTCM into fast memory (nuubOS)
+
+MapAtAddress and Mapping::Unmap cut the DTCM out of the regions that
+overlap it, but the test also matched the DTCM region itself: mapping the
+DTCM then mapped nothing while its pages were marked mapped, so every
+DTCM access (the stack of most games) took a fault and its JIT code was
+rewritten to the slow path for good (melonDS 0.9.5 fork, Mario Kart DS:
+~6,500 rewrites, ~41,000 slow DTCM accesses a frame; afterwards 78).
+
+Upstream: should be submitted (bug in ARMJIT_Memory).
+---
+ src/ARMJIT_Memory.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/ARMJIT_Memory.cpp b/src/ARMJIT_Memory.cpp
+index c64bad1..6aed3e4 100644
+--- a/src/ARMJIT_Memory.cpp
++++ b/src/ARMJIT_Memory.cpp
+@@ -471,7 +471,11 @@ void ARMJIT_Memory::Mapping::Unmap(int region, melonDS::NDS& nds) noexcept
+ 
+ #ifndef __SWITCH__
+     u32 dtcmEnd = dtcmStart + dtcmSize;
++    // the hole for the DTCM is cut out of the other regions only: the DTCM
++    // always "overlaps" itself, and this branch then unmapped nothing of it
++    // (nuubOS)
+     if (Num == 0
++        && region != memregion_DTCM
+         && dtcmEnd >= Addr
+         && dtcmStart < Addr + Size)
+     {
+@@ -653,7 +657,13 @@ bool ARMJIT_Memory::MapAtAddress(u32 addr) noexcept
+     u32 dtcmSize = ~NDS.ARM9.DTCMMask + 1;
+     u32 dtcmEnd = dtcmStart + dtcmSize;
+ #ifndef __SWITCH__
++    // the hole for the DTCM is cut out of the other regions only: the DTCM
++    // always "overlaps" itself, and this branch then mapped nothing of it
++    // while its pages were marked mapped. Every DTCM access (the stack of
++    // most games) faulted and was rewritten to the slow path for good
++    // (nuubOS)
+     if (num == 0
++        && region != memregion_DTCM
+         && dtcmEnd >= mirrorStart
+         && dtcmStart < mirrorStart + mirrorSize)
+     {

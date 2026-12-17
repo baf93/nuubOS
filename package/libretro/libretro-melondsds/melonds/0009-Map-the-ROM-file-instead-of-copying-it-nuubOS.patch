@@ -1,0 +1,406 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Thu, 17 Dec 2026 21:57:24 +0100
+Subject: [PATCH 09/10] Map the ROM file instead of copying it (nuubOS)
+
+NDSCart::ParseROMFile maps the ROM privately at the start of a zeroed
+region of the power-of-two size: page cache, copied only where the
+emulator writes (the secure area). The cart's ROM becomes ROMData, a
+unique_ptr whose deleter unmaps a mapping; a plain unique_ptr<u8[]>
+converts to it, so the other callers are unchanged.
+---
+ src/NDSCart.cpp                | 18 +++++++++-
+ src/NDSCart.h                  |  4 +++
+ src/NDSCart/CartCommon.cpp     | 63 +++++++++++++++++++++++++++++++++-
+ src/NDSCart/CartCommon.h       | 26 ++++++++++++--
+ src/NDSCart/CartHomebrew.cpp   |  2 +-
+ src/NDSCart/CartHomebrew.h     |  2 +-
+ src/NDSCart/CartR4.cpp         |  2 +-
+ src/NDSCart/CartR4.h           |  2 +-
+ src/NDSCart/CartRetail.cpp     |  2 +-
+ src/NDSCart/CartRetail.h       |  2 +-
+ src/NDSCart/CartRetailBT.cpp   |  2 +-
+ src/NDSCart/CartRetailBT.h     |  2 +-
+ src/NDSCart/CartRetailIR.cpp   |  2 +-
+ src/NDSCart/CartRetailIR.h     |  2 +-
+ src/NDSCart/CartRetailNAND.cpp |  2 +-
+ src/NDSCart/CartRetailNAND.h   |  2 +-
+ src/NDSCart/CartSD.cpp         |  2 +-
+ src/NDSCart/CartSD.h           |  2 +-
+ 18 files changed, 121 insertions(+), 18 deletions(-)
+
+diff --git a/src/NDSCart.cpp b/src/NDSCart.cpp
+index 35394c9..4168439 100644
+--- a/src/NDSCart.cpp
++++ b/src/NDSCart.cpp
+@@ -383,6 +383,18 @@ std::unique_ptr<CartCommon> ParseROM(const u8* romdata, u32 romlen, void* userda
+     return ParseROM(CopyToUnique(romdata, romlen), romlen, userdata, std::move(args));
+ }
+ 
++static std::unique_ptr<CartCommon> ParsePaddedROM(ROMData&& cartrom, u32 cartromsize, u32 romlen, void* userdata, std::optional<NDSCartArgs>&& args);
++
++std::unique_ptr<CartCommon> ParseROMFile(const char* path, void* userdata, std::optional<NDSCartArgs>&& args)
++{
++    u32 romlen = 0, size = 0;
++    ROMData rom = MapROMFile(path, romlen, size);
++    if (!rom)
++        return nullptr;
++
++    return ParsePaddedROM(std::move(rom), size, romlen, userdata, std::move(args));
++}
++
+ std::unique_ptr<CartCommon> ParseROM(std::unique_ptr<u8[]>&& romdata, u32 romlen, void* userdata, std::optional<NDSCartArgs>&& args)
+ {
+     if (romdata == nullptr)
+@@ -403,8 +415,12 @@ std::unique_ptr<CartCommon> ParseROM(std::unique_ptr<u8[]>&& romdata, u32 romlen
+         return nullptr;
+     }
+ 
+-    auto [cartrom, cartromsize] = PadToPowerOf2(std::move(romdata), romlen);
++    auto [paddedrom, paddedsize] = PadToPowerOf2(std::move(romdata), romlen);
++    return ParsePaddedROM(std::move(paddedrom), paddedsize, romlen, userdata, std::move(args));
++}
+ 
++static std::unique_ptr<CartCommon> ParsePaddedROM(ROMData&& cartrom, u32 cartromsize, u32 romlen, void* userdata, std::optional<NDSCartArgs>&& args)
++{
+     NDSHeader header {};
+     memcpy(&header, cartrom.get(), sizeof(header));
+ 
+diff --git a/src/NDSCart.h b/src/NDSCart.h
+index d61806f..5869d75 100644
+--- a/src/NDSCart.h
++++ b/src/NDSCart.h
+@@ -245,6 +245,10 @@ private:
+ /// or \c nullptr if the ROM data couldn't be parsed.
+ std::unique_ptr<CartCommon> ParseROM(const u8* romdata, u32 romlen, void* userdata = nullptr, std::optional<NDSCartArgs>&& args = std::nullopt);
+ std::unique_ptr<CartCommon> ParseROM(std::unique_ptr<u8[]>&& romdata, u32 romlen, void* userdata = nullptr, std::optional<NDSCartArgs>&& args = std::nullopt);
++
++/// nuubOS: parses the ROM file at \c path through a private mapping of it
++/// (see MapROMFile); \c nullptr if it cannot be mapped or parsed.
++std::unique_ptr<CartCommon> ParseROMFile(const char* path, void* userdata = nullptr, std::optional<NDSCartArgs>&& args = std::nullopt);
+ }
+ 
+ #endif
+diff --git a/src/NDSCart/CartCommon.cpp b/src/NDSCart/CartCommon.cpp
+index c7256b4..8a7c0fb 100644
+--- a/src/NDSCart/CartCommon.cpp
++++ b/src/NDSCart/CartCommon.cpp
+@@ -17,6 +17,12 @@
+ */
+ 
+ #include "CartCommon.h"
++#if defined(__unix__) || defined(__APPLE__)
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#endif
+ #include "../NDS.h"
+ #include "../Utils.h"
+ 
+@@ -36,12 +42,67 @@ constexpr u32 ByteSwap(u32 val)
+ }
+ 
+ 
++void ROMDeleter::operator()(u8* rom) const noexcept
++{
++#if defined(__unix__) || defined(__APPLE__)
++    if (MapSize)
++    {
++        munmap(rom, MapSize);
++        return;
++    }
++#endif
++    delete[] rom;
++}
++
++ROMData MapROMFile(const char* path, u32& romlen, u32& mapsize)
++{
++#if defined(__unix__) || defined(__APPLE__)
++    int fd = ::open(path, O_RDONLY | O_CLOEXEC);
++    if (fd < 0)
++        return nullptr;
++
++    struct stat st {};
++    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0x1000 || st.st_size > 512*1024*1024)
++    {
++        ::close(fd);
++        return nullptr;
++    }
++
++    u32 len = (u32)st.st_size;
++    u32 size = 1;
++    while (size < len)
++        size <<= 1;
++
++    // the padding past the file reads as zeroes, as with new[]
++    void* base = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    if (base == MAP_FAILED)
++    {
++        ::close(fd);
++        return nullptr;
++    }
++    void* file = mmap(base, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, 0);
++    ::close(fd);
++    if (file == MAP_FAILED)
++    {
++        munmap(base, size);
++        return nullptr;
++    }
++
++    romlen = len;
++    mapsize = size;
++    return ROMData((u8*)base, ROMDeleter(size));
++#else
++    (void)path; (void)romlen; (void)mapsize;
++    return nullptr;
++#endif
++}
++
+ CartCommon::CartCommon(const u8* rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, melonDS::NDSCart::CartType type, void* userdata) :
+     CartCommon(CopyToUnique(rom, len), len, chipid, badDSiDump, romparams, type, userdata)
+ {
+ }
+ 
+-CartCommon::CartCommon(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, melonDS::NDSCart::CartType type, void* userdata) :
++CartCommon::CartCommon(ROMData&& rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, melonDS::NDSCart::CartType type, void* userdata) :
+     ROM(std::move(rom)),
+     ROMLength(len),
+     ChipID(chipid),
+diff --git a/src/NDSCart/CartCommon.h b/src/NDSCart/CartCommon.h
+index 1a51278..a717fc3 100644
+--- a/src/NDSCart/CartCommon.h
++++ b/src/NDSCart/CartCommon.h
+@@ -26,6 +26,8 @@
+ #include "../NDS_Header.h"
+ #include "../ROMList.h"
+ 
++#include <cstddef>
++
+ namespace melonDS
+ {
+ class NDS;
+@@ -47,11 +49,31 @@ enum CartType
+ class NDSCartSlot;
+ 
+ // CartCommon -- base code shared by all cart types
++// nuubOS: a cart's ROM is either new[] memory or a private mapping of the
++// ROM file (page cache, copied only where the emulator writes: the secure
++// area), so a 512 MB ROM no longer takes 512 MB of a 1 GB device's RAM.
++// A plain std::unique_ptr<u8[]> converts to it.
++struct ROMDeleter
++{
++    size_t MapSize = 0; // 0: new[]; else the length of the mapping
++
++    ROMDeleter() noexcept = default;
++    ROMDeleter(std::default_delete<u8[]>) noexcept {}
++    explicit ROMDeleter(size_t mapSize) noexcept : MapSize(mapSize) {}
++    void operator()(u8* rom) const noexcept;
++};
++using ROMData = std::unique_ptr<u8[], ROMDeleter>;
++
++/// Maps the ROM file at \c path privately at the start of a zeroed region
++/// of the next power of two in size. Returns \c nullptr (and leaves
++/// \c romlen alone) if it cannot.
++ROMData MapROMFile(const char* path, u32& romlen, u32& mapsize);
++
+ class CartCommon
+ {
+ public:
+     CartCommon(const u8* rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, CartType type, void* userdata);
+-    CartCommon(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, CartType type, void* userdata);
++    CartCommon(ROMData&& rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, CartType type, void* userdata);
+     virtual ~CartCommon();
+ 
+     [[nodiscard]] u32 Type() const { return CartType; };
+@@ -95,7 +117,7 @@ protected:
+ 
+     bool ResetState;
+ 
+-    std::unique_ptr<u8[]> ROM = nullptr;
++    ROMData ROM = nullptr;
+     u32 ROMLength = 0;
+     u32 ROMMask = 0;
+     u32 ChipID = 0;
+diff --git a/src/NDSCart/CartHomebrew.cpp b/src/NDSCart/CartHomebrew.cpp
+index ab53126..f89d0df 100644
+--- a/src/NDSCart/CartHomebrew.cpp
++++ b/src/NDSCart/CartHomebrew.cpp
+@@ -36,7 +36,7 @@ CartHomebrew::CartHomebrew(const u8* rom, u32 len, u32 chipid, ROMListEntry romp
+     CartSD(rom, len, chipid, romparams, userdata, std::move(sdcard))
+ {}
+ 
+-CartHomebrew::CartHomebrew(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, ROMListEntry romparams, void* userdata, std::optional<FATStorage>&& sdcard) :
++CartHomebrew::CartHomebrew(ROMData&& rom, u32 len, u32 chipid, ROMListEntry romparams, void* userdata, std::optional<FATStorage>&& sdcard) :
+     CartSD(std::move(rom), len, chipid, romparams, userdata, std::move(sdcard))
+ {}
+ 
+diff --git a/src/NDSCart/CartHomebrew.h b/src/NDSCart/CartHomebrew.h
+index 7e7ea98..ed72bb5 100644
+--- a/src/NDSCart/CartHomebrew.h
++++ b/src/NDSCart/CartHomebrew.h
+@@ -29,7 +29,7 @@ class CartHomebrew : public CartSD
+ {
+ public:
+     CartHomebrew(const u8* rom, u32 len, u32 chipid, ROMListEntry romparams, void* userdata, std::optional<FATStorage>&& sdcard = std::nullopt);
+-    CartHomebrew(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, ROMListEntry romparams, void* userdata, std::optional<FATStorage>&& sdcard = std::nullopt);
++    CartHomebrew(ROMData&& rom, u32 len, u32 chipid, ROMListEntry romparams, void* userdata, std::optional<FATStorage>&& sdcard = std::nullopt);
+     ~CartHomebrew() override;
+ 
+     void Reset() override;
+diff --git a/src/NDSCart/CartR4.cpp b/src/NDSCart/CartR4.cpp
+index 21cf41f..7773b0d 100644
+--- a/src/NDSCart/CartR4.cpp
++++ b/src/NDSCart/CartR4.cpp
+@@ -64,7 +64,7 @@ static void DecryptR4Sector(u8* dest, u8* src, u16 key1)
+     }
+ }
+ 
+-CartR4::CartR4(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, ROMListEntry romparams, CartR4Type ctype, CartR4Language clanguage, void* userdata,
++CartR4::CartR4(ROMData&& rom, u32 len, u32 chipid, ROMListEntry romparams, CartR4Type ctype, CartR4Language clanguage, void* userdata,
+             std::optional<FATStorage>&& sdcard)
+     : CartSD(std::move(rom), len, chipid, romparams, userdata, std::move(sdcard))
+ {
+diff --git a/src/NDSCart/CartR4.h b/src/NDSCart/CartR4.h
+index 56f1ec6..e97f497 100644
+--- a/src/NDSCart/CartR4.h
++++ b/src/NDSCart/CartR4.h
+@@ -47,7 +47,7 @@ enum CartR4Language
+ class CartR4 : public CartSD
+ {
+ public:
+-    CartR4(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, ROMListEntry romparams, CartR4Type ctype, CartR4Language clanguage, void* userdata,
++    CartR4(ROMData&& rom, u32 len, u32 chipid, ROMListEntry romparams, CartR4Type ctype, CartR4Language clanguage, void* userdata,
+            std::optional<FATStorage>&& sdcard = std::nullopt);
+     ~CartR4() override;
+ 
+diff --git a/src/NDSCart/CartRetail.cpp b/src/NDSCart/CartRetail.cpp
+index 71e8abf..3b19ad1 100644
+--- a/src/NDSCart/CartRetail.cpp
++++ b/src/NDSCart/CartRetail.cpp
+@@ -37,7 +37,7 @@ CartRetail::CartRetail(const u8* rom, u32 len, u32 chipid, bool badDSiDump, ROML
+ {
+ }
+ 
+-CartRetail::CartRetail(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata, melonDS::NDSCart::CartType type) :
++CartRetail::CartRetail(ROMData&& rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata, melonDS::NDSCart::CartType type) :
+     CartCommon(std::move(rom), len, chipid, badDSiDump, romparams, type, userdata)
+ {
+     LenientAddressing = false;
+diff --git a/src/NDSCart/CartRetail.h b/src/NDSCart/CartRetail.h
+index ce442f3..c88f65c 100644
+--- a/src/NDSCart/CartRetail.h
++++ b/src/NDSCart/CartRetail.h
+@@ -40,7 +40,7 @@ public:
+             melonDS::NDSCart::CartType type = CartType::Retail
+     );
+     CartRetail(
+-            std::unique_ptr<u8[]>&& rom,
++            ROMData&& rom,
+             u32 len, u32 chipid,
+             bool badDSiDump,
+             ROMListEntry romparams,
+diff --git a/src/NDSCart/CartRetailBT.cpp b/src/NDSCart/CartRetailBT.cpp
+index b695041..723654f 100644
+--- a/src/NDSCart/CartRetailBT.cpp
++++ b/src/NDSCart/CartRetailBT.cpp
+@@ -36,7 +36,7 @@ CartRetailBT::CartRetailBT(const u8* rom, u32 len, u32 chipid, ROMListEntry romp
+ {
+ }
+ 
+-CartRetailBT::CartRetailBT(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata) :
++CartRetailBT::CartRetailBT(ROMData&& rom, u32 len, u32 chipid, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata) :
+     CartRetail(std::move(rom), len, chipid, false, romparams, std::move(sram), sramlen, userdata, CartType::RetailBT)
+ {
+     Log(LogLevel::Info,"POKETYPE CART\n");
+diff --git a/src/NDSCart/CartRetailBT.h b/src/NDSCart/CartRetailBT.h
+index 34d1342..c99392a 100644
+--- a/src/NDSCart/CartRetailBT.h
++++ b/src/NDSCart/CartRetailBT.h
+@@ -29,7 +29,7 @@ class CartRetailBT : public CartRetail
+ {
+ public:
+     CartRetailBT(const u8* rom, u32 len, u32 chipid, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata);
+-    CartRetailBT(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata);
++    CartRetailBT(ROMData&& rom, u32 len, u32 chipid, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata);
+     ~CartRetailBT() override;
+ 
+     u8 SPITransmitReceive(u8 val) override;
+diff --git a/src/NDSCart/CartRetailIR.cpp b/src/NDSCart/CartRetailIR.cpp
+index 4e1588e..56de3ac 100644
+--- a/src/NDSCart/CartRetailIR.cpp
++++ b/src/NDSCart/CartRetailIR.cpp
+@@ -37,7 +37,7 @@ CartRetailIR::CartRetailIR(const u8* rom, u32 len, u32 chipid, u32 irversion, bo
+ }
+ 
+ CartRetailIR::CartRetailIR(
+-    std::unique_ptr<u8[]>&& rom,
++    ROMData&& rom,
+     u32 len,
+     u32 chipid,
+     u32 irversion,
+diff --git a/src/NDSCart/CartRetailIR.h b/src/NDSCart/CartRetailIR.h
+index 2919cdb..1d5d76d 100644
+--- a/src/NDSCart/CartRetailIR.h
++++ b/src/NDSCart/CartRetailIR.h
+@@ -29,7 +29,7 @@ class CartRetailIR : public CartRetail
+ {
+ public:
+     CartRetailIR(const u8* rom, u32 len, u32 chipid, u32 irversion, bool badDSiDump, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata);
+-    CartRetailIR(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, u32 irversion, bool badDSiDump, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata);
++    CartRetailIR(ROMData&& rom, u32 len, u32 chipid, u32 irversion, bool badDSiDump, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata);
+     ~CartRetailIR() override;
+ 
+     void Reset() override;
+diff --git a/src/NDSCart/CartRetailNAND.cpp b/src/NDSCart/CartRetailNAND.cpp
+index 19346fa..21dd359 100644
+--- a/src/NDSCart/CartRetailNAND.cpp
++++ b/src/NDSCart/CartRetailNAND.cpp
+@@ -37,7 +37,7 @@ CartRetailNAND::CartRetailNAND(const u8* rom, u32 len, u32 chipid, ROMListEntry
+ {
+ }
+ 
+-CartRetailNAND::CartRetailNAND(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata) :
++CartRetailNAND::CartRetailNAND(ROMData&& rom, u32 len, u32 chipid, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata) :
+     CartRetail(std::move(rom), len, chipid, false, romparams, std::move(sram), sramlen, userdata, CartType::RetailNAND)
+ {
+     BuildSRAMID();
+diff --git a/src/NDSCart/CartRetailNAND.h b/src/NDSCart/CartRetailNAND.h
+index af32395..a6661ad 100644
+--- a/src/NDSCart/CartRetailNAND.h
++++ b/src/NDSCart/CartRetailNAND.h
+@@ -29,7 +29,7 @@ class CartRetailNAND : public CartRetail
+ {
+ public:
+     CartRetailNAND(const u8* rom, u32 len, u32 chipid, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata);
+-    CartRetailNAND(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata);
++    CartRetailNAND(ROMData&& rom, u32 len, u32 chipid, ROMListEntry romparams, std::unique_ptr<u8[]>&& sram, u32 sramlen, void* userdata);
+     ~CartRetailNAND() override;
+ 
+     void Reset() override;
+diff --git a/src/NDSCart/CartSD.cpp b/src/NDSCart/CartSD.cpp
+index 510ff3e..c82d2b3 100644
+--- a/src/NDSCart/CartSD.cpp
++++ b/src/NDSCart/CartSD.cpp
+@@ -35,7 +35,7 @@ CartSD::CartSD(const u8* rom, u32 len, u32 chipid, ROMListEntry romparams, void*
+     CartSD(CopyToUnique(rom, len), len, chipid, romparams, userdata, std::move(sdcard))
+ {}
+ 
+-CartSD::CartSD(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, ROMListEntry romparams, void* userdata, std::optional<FATStorage>&& sdcard) :
++CartSD::CartSD(ROMData&& rom, u32 len, u32 chipid, ROMListEntry romparams, void* userdata, std::optional<FATStorage>&& sdcard) :
+     CartCommon(std::move(rom), len, chipid, false, romparams, CartType::Homebrew, userdata),
+     SD(std::move(sdcard))
+ {
+diff --git a/src/NDSCart/CartSD.h b/src/NDSCart/CartSD.h
+index 9e2723b..7070544 100644
+--- a/src/NDSCart/CartSD.h
++++ b/src/NDSCart/CartSD.h
+@@ -30,7 +30,7 @@ class CartSD : public CartCommon
+ {
+ public:
+     CartSD(const u8* rom, u32 len, u32 chipid, ROMListEntry romparams, void* userdata, std::optional<FATStorage>&& sdcard = std::nullopt);
+-    CartSD(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, ROMListEntry romparams, void* userdata, std::optional<FATStorage>&& sdcard = std::nullopt);
++    CartSD(ROMData&& rom, u32 len, u32 chipid, ROMListEntry romparams, void* userdata, std::optional<FATStorage>&& sdcard = std::nullopt);
+     ~CartSD() override;
+ 
+     [[nodiscard]] const std::optional<FATStorage>& GetSDCard() const noexcept { return SD; }

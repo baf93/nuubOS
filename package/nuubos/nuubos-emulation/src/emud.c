@@ -2969,6 +2969,8 @@ static const struct {
 	 * firmware; with its FreeBIOS that start-up never reaches the game
 	 * (white screen, 2026-10-25 on the CubeXX with the boot screens on). */
 	{ "melonds_boot_directly", "disabled", "enabled", { "bios7.bin", "bios9.bin", "firmware.bin" } },
+	/* the same for melonDS-nuubOS on melonDS 1.x (melonDS DS options) */
+	{ "melonds_boot_mode", "native", "direct", { "bios7.bin", "bios9.bin", "firmware.bin" } },
 };
 
 /* The console start-up for option i: wanted, and possible. */
