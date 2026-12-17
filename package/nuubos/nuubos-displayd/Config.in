@@ -1,6 +1,7 @@
 config BR2_PACKAGE_NUUBOS_DISPLAYD
 	bool "nuubOS display hotplug service"
 	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_WAYLAND
 	help
 	  nuubOS display hotplug policy service.
 

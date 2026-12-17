@@ -210,7 +210,9 @@ pub fn topic(t: &str, q: &dyn Fn(&str) -> String) -> R {
             let hdmi = tool(&d, &["hdmi"], None).unwrap_or_default();
             let temp_ok = tool(&d, &["temperature-supported"], None).is_ok();
             let temp = tool(&d, &["temperature"], None).unwrap_or_default();
-            json!({ "brightness": b.trim(), "hdmi": hdmi.trim() == "connected", "temperature_supported": temp_ok, "temperature": temp.trim() })
+            /* Night Light: mode, strength, start, end, active. */
+            let night = kv(&tool(&d, &["night-light"], None).unwrap_or_default());
+            json!({ "brightness": b.trim(), "hdmi": hdmi.trim() == "connected", "temperature_supported": temp_ok, "temperature": temp.trim(), "night": night })
         }
         "wifi" => {
             let (enabled, state, ssid, ipv4, signal): (bool, String, String, String, i32) = call("Wifi", "GetSnapshot", &())?;
@@ -356,6 +358,16 @@ pub fn action(b: &Value) -> R {
         /* Display (nuubos-displayd). */
         "display.brightness" => { tool_ok("nuubos-displayctl", &["brightness", &int(&a("v"), 1, 100)?.to_string()])?; done("display") }
         "display.temperature" => { tool_ok("nuubos-displayctl", &["temperature", &int(&a("v"), 3500, 7500)?.to_string()])?; done("display") }
+        "display.nightlight" => { tool_ok("nuubos-displayctl", &["night-light", &one_of(&a("v"), &["off", "on", "auto"])?])?; done("display") }
+        "display.nightlight.strength" => { tool_ok("nuubos-displayctl", &["night-light-strength", &int(&a("v"), 10, 100)?.to_string()])?; done("display") }
+        "display.nightlight.schedule" => {
+            let hhmm = |v: String| -> Result<String, String> {
+                let m = int(&v, 0, 1439)?;
+                Ok(format!("{:02}:{:02}", m / 60, m % 60))
+            };
+            tool_ok("nuubos-displayctl", &["night-light-schedule", &hhmm(a("start"))?, &hhmm(a("end"))?])?;
+            done("display")
+        }
 
         /* Audio (nuubos-audiod). */
         "audio.output" => { call0("Audio", "SetOutput", &(one_of(&a("v"), &["auto", "analog", "bluetooth", "usb", "hdmi"])?.as_str(),))?; ok() }

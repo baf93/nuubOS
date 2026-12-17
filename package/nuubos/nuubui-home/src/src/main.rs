@@ -2604,20 +2604,54 @@ fn refresh_display_state(ui: &HomeWindow) {
             .ok()
             .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<i32>().ok())
             .unwrap_or(6500);
+        /* Night Light: mode=, strength=, start=, end= lines. */
+        let night = Command::new(DISPLAYCTL)
+            .arg("night-light")
+            .stdin(Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let night_value = |key: &str| {
+            night
+                .lines()
+                .find_map(|l| l.strip_prefix(key).and_then(|v| v.strip_prefix('=')))
+                .unwrap_or("")
+                .to_owned()
+        };
+        let night_mode = match night_value("mode").as_str() {
+            "on" => "on",
+            "auto" => "auto",
+            _ => "off",
+        }
+        .to_owned();
+        let night_strength = night_value("strength").parse::<i32>().unwrap_or(50).clamp(10, 100);
+        let night_start = Some(night_value("start")).filter(|v| v.len() == 5).unwrap_or_else(|| "21:00".to_owned());
+        let night_end = Some(night_value("end")).filter(|v| v.len() == 5).unwrap_or_else(|| "07:00".to_owned());
 
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_display_brightness(brightness);
                 ui.set_display_brightness_available(!hdmi_connected);
-                /* Color Temperature is Display & Audio row 1: keep the focus
-                 * on the same function when it appears or disappears. */
+                /* Color Temperature and the Night Light rows are Display &
+                 * Audio rows 1-5: keep the focus on the same function when
+                 * they appear or disappear (HDMI has no gamma table). */
                 let was = ui.get_display_color_temperature_available();
                 let index = ui.get_display_audio_index();
                 if was != temp_available && index >= 1 {
-                    ui.set_display_audio_index(if temp_available { index + 1 } else { index - 1 });
+                    ui.set_display_audio_index(if temp_available {
+                        index + DA_TEMP_ROWS
+                    } else if index > DA_TEMP_ROWS {
+                        index - DA_TEMP_ROWS
+                    } else {
+                        1
+                    });
                 }
                 ui.set_display_color_temperature_available(temp_available);
                 ui.set_display_color_temperature(temperature);
+                ui.set_night_light_mode(night_mode.into());
+                ui.set_night_light_strength(night_strength);
+                ui.set_night_light_start(night_start.into());
+                ui.set_night_light_end(night_end.into());
             }
         });
     });
@@ -2706,6 +2740,72 @@ fn adjust_display_color_temperature(ui: &HomeWindow, delta: i32) {
     });
 }
 
+/// Runs nuubos-displayctl with `args` off the UI thread, then reads the
+/// display state back.
+fn displayctl_then_refresh(ui: &HomeWindow, args: Vec<String>) {
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        if let Err(error) = Command::new(DISPLAYCTL).args(&args).stdin(Stdio::null()).output() {
+            eprintln!("home: displayctl {} failed={error}", args.join(" "));
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                refresh_display_state(&ui);
+            }
+        });
+    });
+}
+
+/// Night Light (Discord request): Off, On, Scheduled.
+fn set_night_light_mode(ui: &HomeWindow, mode: &str) {
+    ui.set_night_light_mode(mode.into());
+    displayctl_then_refresh(ui, vec!["night-light".into(), mode.into()]);
+}
+
+fn cycle_night_light_mode(ui: &HomeWindow, step: i32) {
+    const MODES: [&str; 3] = ["off", "on", "auto"];
+    let current = MODES.iter().position(|m| *m == ui.get_night_light_mode().as_str()).unwrap_or(0) as i32;
+    let next = (current + if step == 0 { 1 } else { step }).rem_euclid(3) as usize;
+    set_night_light_mode(ui, MODES[next]);
+}
+
+fn open_night_light_choice(ui: &HomeWindow) {
+    let options = vec![
+        ("off".to_owned(), tr(ui, 54, "Off")),
+        ("on".to_owned(), tr(ui, 222, "On")),
+        ("auto".to_owned(), tr(ui, 1534, "Scheduled")),
+    ];
+    open_settings_choice(ui, "night-light", &tr(ui, 1533, "Night Light"), options, &ui.get_night_light_mode().to_string());
+}
+
+fn adjust_night_light_strength(ui: &HomeWindow, step: i32) {
+    if ui.get_night_light_mode().as_str() == "off" {
+        return;
+    }
+    let value = (ui.get_night_light_strength() + 10 * step).clamp(10, 100);
+    ui.set_night_light_strength(value);
+    displayctl_then_refresh(ui, vec!["night-light-strength".into(), value.to_string()]);
+}
+
+/// Schedule times move by 30 minutes and wrap around midnight.
+fn adjust_night_light_time(ui: &HomeWindow, end: bool, step: i32) {
+    if ui.get_night_light_mode().as_str() != "auto" {
+        return;
+    }
+    let minutes = |t: &str| {
+        let (h, m) = t.split_once(':').unwrap_or(("0", "0"));
+        h.parse::<i32>().unwrap_or(0) * 60 + m.parse::<i32>().unwrap_or(0)
+    };
+    let format = |m: i32| format!("{:02}:{:02}", m / 60, m % 60);
+    let mut start = minutes(ui.get_night_light_start().as_str());
+    let mut stop = minutes(ui.get_night_light_end().as_str());
+    let moved = if end { &mut stop } else { &mut start };
+    *moved = ((*moved / 30 + step) * 30).rem_euclid(24 * 60);
+    ui.set_night_light_start(format(start).into());
+    ui.set_night_light_end(format(stop).into());
+    displayctl_then_refresh(ui, vec!["night-light-schedule".into(), format(start), format(stop)]);
+}
+
 fn apply_settings_choice(ui: &HomeWindow) {
     let index = ui.get_settings_choice_index().max(0) as usize;
     let Some(entry) = ui.get_settings_choice_options().row_data(index) else {
@@ -2721,6 +2821,7 @@ fn apply_settings_choice(ui: &HomeWindow) {
         c if c.starts_with("moonlight-") => moonlight::apply_choice(c, &value),
         "theme" => themes::select(ui, value),
         "text-size" => set_text_size(ui, value.parse().unwrap_or(0)),
+        "night-light" => set_night_light_mode(ui, &value),
         c if c.starts_with("game-") || c.starts_with("emu-") || c == "update-channel" => gameui::apply_choice(ui, c, value),
         c if c.starts_with("files-") || c.starts_with("share-") || c.starts_with("backup-") => filesui::apply_choice(ui, c, value),
         c if c.starts_with("find-") => findui::apply_choice(ui, c, value),
@@ -4582,24 +4683,27 @@ fn update_display_audio_scroll(ui: &HomeWindow, count: i32) {
     ));
 }
 
-/// Display & Audio rows by function. Color Temperature (row 1) exists only
-/// when the panel supports it; the rows below it move up when it does not.
+/// Display & Audio rows by function. Color Temperature and the Night Light
+/// rows (rows 1-5) exist only when the screen takes a gamma ramp; the rows
+/// below them move up when it does not.
 #[derive(Clone, Copy, PartialEq)]
-enum DaRow { Brightness, ColorTemperature, TextSize, Output, Volume, VolumeStep, Applications, HomeMusicOn, HomeMusic, TestSound, SystemSounds, NavigationSounds, NotifySounds, PowerSounds,
+enum DaRow { Brightness, ColorTemperature, NightLight, NightLightStrength, NightLightStart, NightLightEnd, TextSize, Output, Volume, VolumeStep, Applications, HomeMusicOn, HomeMusic, TestSound, SystemSounds, NavigationSounds, NotifySounds, PowerSounds,
  }
 
-/* Rows without Color Temperature. */
+/* Rows without Color Temperature and Night Light. */
 const DA_ROWS: i32 = 13;
+const DA_TEMP_ROWS: i32 = 5;
 
 fn display_audio_count(ui: &HomeWindow) -> i32 {
     DA_ROWS + ui.get_da_temp()
 }
 
 fn display_audio_row(ui: &HomeWindow) -> DaRow {
-    const ROWS: [DaRow; 14] = [DaRow::Brightness, DaRow::ColorTemperature, DaRow::TextSize, DaRow::Output, DaRow::Volume, DaRow::VolumeStep, DaRow::Applications,
+    const ROWS: [DaRow; 18] = [DaRow::Brightness, DaRow::ColorTemperature, DaRow::NightLight, DaRow::NightLightStrength,
+        DaRow::NightLightStart, DaRow::NightLightEnd, DaRow::TextSize, DaRow::Output, DaRow::Volume, DaRow::VolumeStep, DaRow::Applications,
         DaRow::HomeMusicOn, DaRow::HomeMusic, DaRow::TestSound, DaRow::SystemSounds, DaRow::NavigationSounds, DaRow::NotifySounds, DaRow::PowerSounds];
     let index = ui.get_display_audio_index().clamp(0, display_audio_count(ui) - 1);
-    let logical = if ui.get_da_temp() == 0 && index >= 1 { index + 1 } else { index };
+    let logical = if ui.get_da_temp() == 0 && index >= 1 { index + DA_TEMP_ROWS } else { index };
     ROWS[logical as usize]
 }
 
@@ -5678,6 +5782,10 @@ fn handle_settings_action_inner(
                 "menu_left" | "menu_right" => match row {
                     DaRow::Brightness => adjust_display_brightness(ui, step),
                     DaRow::ColorTemperature => adjust_display_color_temperature(ui, 250 * step),
+                    DaRow::NightLight => cycle_night_light_mode(ui, step),
+                    DaRow::NightLightStrength => adjust_night_light_strength(ui, step),
+                    DaRow::NightLightStart => adjust_night_light_time(ui, false, step),
+                    DaRow::NightLightEnd => adjust_night_light_time(ui, true, step),
                     DaRow::TextSize => set_text_size(ui, (ui.get_text_size() + step).clamp(0, 2)),
                     DaRow::Volume => audio_adjust_volume(ui, step),
                     DaRow::Applications => adjust_applications_volume(ui, step),
@@ -5690,6 +5798,7 @@ fn handle_settings_action_inner(
                     _ => {}
                 },
                 "menu_confirm" => match row {
+                    DaRow::NightLight => open_night_light_choice(ui),
                     DaRow::TextSize => open_text_size_choice(ui),
                     DaRow::Output => open_audio_output_dropdown(ui),
                     DaRow::Volume => audio_toggle_mute(ui),

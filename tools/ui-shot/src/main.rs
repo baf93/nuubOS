@@ -713,7 +713,16 @@ fn main() {
         ("display_audio_music_off", Box::new(|ui| { ui.set_home_music_enabled(false); ui.set_display_audio_index(6); })),
         /* Volume Button Step (GitHub #6) focused. */
         ("display_audio_volume_step", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(5); ui.set_settings_view(18); ui.set_volume_step(5); ui.set_display_audio_index(4); ui.set_display_audio_scroll_offset(0); })),
-        ("display_audio_sounds", Box::new(|ui| { ui.set_home_music_enabled(true); ui.set_display_color_temperature_available(true); ui.set_display_audio_index(12); ui.set_display_audio_scroll_offset(8); })),
+        ("display_audio_sounds", Box::new(|ui| { ui.set_home_music_enabled(true); ui.set_display_color_temperature_available(true); ui.set_display_audio_index(16); ui.set_display_audio_scroll_offset(12); })),
+        /* Night Light (gamma ramp on the LCD): Scheduled, Strength focused. */
+        ("display_night_light", Box::new(|ui| {
+            ui.set_display_color_temperature_available(true); ui.set_night_light_mode("auto".into());
+            ui.set_night_light_strength(60); ui.set_display_audio_index(3); ui.set_display_audio_scroll_offset(0);
+        })),
+        /* Night Light off (Strength and the times ignore input). */
+        ("display_night_light_off", Box::new(|ui| {
+            ui.set_night_light_mode("off".into()); ui.set_night_light_strength(50); ui.set_display_audio_index(2);
+        })),
         ("display_text_size", Box::new(|ui| {
             /* GitHub #64: Text Size on Extra Large, focused. */
             ui.set_display_color_temperature_available(false); ui.set_display_audio_index(1); ui.set_display_audio_scroll_offset(0);

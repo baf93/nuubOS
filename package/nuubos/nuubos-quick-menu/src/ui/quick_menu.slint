@@ -784,6 +784,8 @@ export component QuickMenuWindow inherits Window {
     in-out property <int> game-nds-layout: 0;
     /* Row 52, Picture in Picture only: emud's nds_corners index. */
     in-out property <int> game-nds-corner: 0;
+    /* Row 55: Auto Swap Screens (melonDS patch 0028). */
+    in-out property <bool> game-nds-autoswap: false;
     in-out property <bool> game-layout-dropdown-open: false;
     in-out property <int> game-layout-dropdown-index: 0;
     /* RetroAchievements hardcore session: no Save State, Load State or
@@ -947,7 +949,7 @@ export component QuickMenuWindow inherits Window {
     /* Stylus and Screen Layout of an NDS game, before Restart Game, and
      * Small Screen Position under Picture in Picture (GitHub #5). */
     property <bool> game-nds-pip: root.game-nds && root.game-nds-layout == 2;
-    property <int> game-nds-rows: root.game-section-visible && root.game-nds ? (root.game-nds-pip ? 3 : 2) : 0;
+    property <int> game-nds-rows: root.game-section-visible && root.game-nds ? (root.game-nds-pip ? 4 : 3) : 0;
     property <int> game-disc-rows: root.game-section-visible && root.game-discs > 1 ? 1 : 0;
     property <int> game-mid-rows: root.game-nds-rows + root.game-disc-rows;
     property <int> game-ra: root.game-retroarch ? 1 : 0;
@@ -990,7 +992,8 @@ export component QuickMenuWindow inherits Window {
     property <length> net-row-y: root.game-row0-y + (3 + root.game-states + root.game-extra + root.game-mid-rows) * root.game-step;
     property <length> stylus-row-y: root.game-row0-y + (1 + root.game-states + root.game-extra) * root.game-step;
     property <length> layout-row-y: root.stylus-row-y + root.game-step;
-    property <length> corner-row-y: root.layout-row-y + root.game-step;
+    property <length> autoswap-row-y: root.layout-row-y + root.game-step;
+    property <length> corner-row-y: root.autoswap-row-y + root.game-step;
     /* Disc (51) sits where an NDS game has Stylus: never both. */
     property <length> disc-row-y: root.stylus-row-y;
     property <length> system-y: root.switch-user-visible
@@ -1016,6 +1019,7 @@ export component QuickMenuWindow inherits Window {
         : root.selected-index == 42 ? root.stylus-row-y
         : root.selected-index == 43 ? root.layout-row-y
         : root.selected-index == 52 ? root.corner-row-y
+        : root.selected-index == 55 ? root.autoswap-row-y
         : root.selected-index == 51 ? root.disc-row-y
         /* PORT: 44 Resume, 45 Quit Game. */
         : root.selected-index == 44 ? root.game-row0-y
@@ -1222,6 +1226,15 @@ export component QuickMenuWindow inherits Window {
             title: root.i18n-strings[1302];
             value: root.i18n-strings[1303 + root.game-nds-layout];
             selected: root.selected-index == 43;
+            visible: root.game-section-visible && root.game-nds;
+        }
+        QmRow {
+            x: 16px; y: root.autoswap-row-y - root.scroll;
+            width: parent.width - 32px; height: root.row-height;
+            title: root.i18n-strings[1532];
+            toggle: true;
+            toggle-on: root.game-nds-autoswap;
+            selected: root.selected-index == 55;
             visible: root.game-section-visible && root.game-nds;
         }
         QmRow {

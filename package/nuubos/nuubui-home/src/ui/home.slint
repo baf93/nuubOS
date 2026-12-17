@@ -3500,6 +3500,12 @@ export component HomeWindow inherits Window {
     in-out property <bool> display-brightness-available: true;
     in-out property <bool> display-color-temperature-available: false;
     in-out property <int> display-color-temperature: 6500;
+    /* Night Light (nuubos-nightlight): off | on | auto, strength 10-100 %,
+     * schedule "HH:MM". */
+    in-out property <string> night-light-mode: "off";
+    in-out property <int> night-light-strength: 50;
+    in-out property <string> night-light-start: "21:00";
+    in-out property <string> night-light-end: "07:00";
     in-out property <bool> audio-test-tone-playing: false;
     in-out property <string> audio-mode: "auto";
     in-out property <string> audio-selected: "speaker";
@@ -3528,8 +3534,9 @@ export component HomeWindow inherits Window {
      * Test Sound) and SOUNDS
      * (System Sounds, Navigation Sounds, Power Sounds). Rust reads the
      * section starts to map rows and scroll. */
-    out property <int> da-temp: root.display-color-temperature-available ? 1 : 0;
-    /* DISPLAY: Brightness, Color Temperature (when supported), Text Size. */
+    out property <int> da-temp: root.display-color-temperature-available ? 5 : 0;
+    /* DISPLAY: Brightness, Color Temperature + Night Light, Strength, Starts,
+     * Ends (when the screen takes a gamma ramp), Text Size. */
     out property <int> da-audio-start: 2 + root.da-temp;
     out property <int> da-sounds-start: 9 + root.da-temp;
     /* Text Size (GitHub #64): 0 Default, 1 Large, 2 Extra Large. */
@@ -6320,6 +6327,34 @@ export component HomeWindow inherits Window {
                         title: root.i18n-strings[143],
                         value: root.display-color-temperature + root.i18n-strings[224],
                         enabled: true, toggle: false, on: false,
+                        shown: root.display-color-temperature-available, slider: false, fraction: 0,
+                    },
+                    {
+                        pos: 2,
+                        title: root.i18n-strings[1533],
+                        value: root.night-light-mode == "on" ? root.i18n-strings[222] : root.night-light-mode == "auto" ? root.i18n-strings[1534] : root.i18n-strings[54],
+                        enabled: true, toggle: false, on: false,
+                        shown: root.display-color-temperature-available, slider: false, fraction: 0,
+                    },
+                    {
+                        pos: 3,
+                        title: root.i18n-strings[1535],
+                        value: root.night-light-strength + "%",
+                        enabled: root.night-light-mode != "off", toggle: false, on: false,
+                        shown: root.display-color-temperature-available, slider: false, fraction: 0,
+                    },
+                    {
+                        pos: 4,
+                        title: root.i18n-strings[1536],
+                        value: root.night-light-start,
+                        enabled: root.night-light-mode == "auto", toggle: false, on: false,
+                        shown: root.display-color-temperature-available, slider: false, fraction: 0,
+                    },
+                    {
+                        pos: 5,
+                        title: root.i18n-strings[1537],
+                        value: root.night-light-end,
+                        enabled: root.night-light-mode == "auto", toggle: false, on: false,
                         shown: root.display-color-temperature-available, slider: false, fraction: 0,
                     },
                     {

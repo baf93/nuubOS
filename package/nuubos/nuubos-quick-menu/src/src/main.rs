@@ -2950,6 +2950,7 @@ struct GameSnapshot {
      * whether the stylus mode is on (Stylus / Screen Layout rows). */
     nds_layout: Option<i32>,
     nds_corner: i32,
+    nds_autoswap: bool,
     stylus: bool,
     /* Multi-disc game: the disc in use (0-based) and how many (0 = no
      * disc control; read by emud when the menu opens). */
@@ -2983,6 +2984,7 @@ fn parse_game_snapshot(reply: &str) -> GameSnapshot {
             }
             Some(("nds_corner", value)) => snapshot.nds_corner = value.parse::<i32>().ok().filter(|v| (0..4).contains(v)).unwrap_or(0),
             Some(("stylus", value)) => snapshot.stylus = value != "off",
+            Some(("nds_autoswap", value)) => snapshot.nds_autoswap = value == "1",
             Some(("disc", value)) => snapshot.disc = value.parse().unwrap_or(0),
             Some(("discs", value)) => snapshot.discs = value.parse().unwrap_or(0),
             _ => {}
@@ -3003,6 +3005,8 @@ const STYLUS_ROW: i32 = 42;
 const LAYOUT_ROW: i32 = 43;
 /* Small Screen Position, Picture in Picture only (GitHub #5). */
 const CORNER_ROW: i32 = 52;
+/* Auto Swap Screens (melonDS patch 0028): the 3D screen stays the main one. */
+const AUTOSWAP_ROW: i32 = 55;
 const NDS_PIP: i32 = 2;
 /* GAME → Disc (51) of a multi-disc game (.m3u), where Stylus would be:
  * the disc dropdown; a choice goes back to the game, emud changes the
@@ -3021,6 +3025,15 @@ fn toggle_stylus(ui: &QuickMenuWindow) {
         .unwrap_or_else(|| "right".to_owned());
     if let Err(error) = emulation_command(&format!("HOTKEY\tstylus {control}")) {
         eprintln!("quick-menu: game stylus failed={error}");
+    }
+    apply_game_snapshot(ui, &read_game_snapshot());
+}
+
+/* Auto Swap Screens: emud saves it for the game and applies it live. */
+fn toggle_nds_autoswap(ui: &QuickMenuWindow) {
+    let on = if ui.get_game_nds_autoswap() { 0 } else { 1 };
+    if let Err(error) = emulation_command(&format!("NDS_AUTOSWAP\t{on}")) {
+        eprintln!("quick-menu: game NDS_AUTOSWAP failed={error}");
     }
     apply_game_snapshot(ui, &read_game_snapshot());
 }
@@ -3304,11 +3317,11 @@ fn read_game_snapshot() -> GameSnapshot {
 
 fn apply_game_snapshot(ui: &QuickMenuWindow, snapshot: &GameSnapshot) {
     let selected = ui.get_selected_index();
-    if !snapshot.running && ((8..TASK_ROW).contains(&selected) || matches!(selected, STYLUS_ROW | LAYOUT_ROW | CORNER_ROW | DISC_ROW)) {
+    if !snapshot.running && ((8..TASK_ROW).contains(&selected) || matches!(selected, STYLUS_ROW | LAYOUT_ROW | AUTOSWAP_ROW | CORNER_ROW | DISC_ROW)) {
         ui.set_selected_index(3);
     }
     let nds = snapshot.running && snapshot.nds_layout.is_some();
-    if !nds && matches!(ui.get_selected_index(), STYLUS_ROW | LAYOUT_ROW | CORNER_ROW) {
+    if !nds && matches!(ui.get_selected_index(), STYLUS_ROW | LAYOUT_ROW | AUTOSWAP_ROW | CORNER_ROW) {
         ui.set_selected_index(8);
     }
     if nds && snapshot.nds_layout != Some(NDS_PIP) && ui.get_selected_index() == CORNER_ROW {
@@ -3331,6 +3344,7 @@ fn apply_game_snapshot(ui: &QuickMenuWindow, snapshot: &GameSnapshot) {
     );
     ui.set_game_nds_layout(snapshot.nds_layout.unwrap_or(0));
     ui.set_game_nds_corner(snapshot.nds_corner);
+    ui.set_game_nds_autoswap(snapshot.nds_autoswap);
     ui.set_game_stylus_on(nds && snapshot.stylus);
     if !snapshot.running {
         ui.set_game_confirm_index(-1);
@@ -5061,7 +5075,7 @@ fn selectable_menu_indices(ui: &QuickMenuWindow) -> Vec<i32> {
             indices.push(PLAYERS_ROW);
         }
         if ui.get_game_nds() {
-            indices.extend_from_slice(&[STYLUS_ROW, LAYOUT_ROW]);
+            indices.extend_from_slice(&[STYLUS_ROW, LAYOUT_ROW, AUTOSWAP_ROW]);
             if ui.get_game_nds_layout() == NDS_PIP {
                 indices.push(CORNER_ROW);
             }
@@ -6145,6 +6159,11 @@ fn activate_game_row(
             open_layout_dropdown(ui);
             return redraw_overlay(ui, queue, state, qh, conn);
         }
+        AUTOSWAP_ROW if ui.get_game_nds() => {
+            /* Switch, applied live; the menu stays open. */
+            toggle_nds_autoswap(ui);
+            return redraw_overlay(ui, queue, state, qh, conn);
+        }
         CORNER_ROW if ui.get_game_nds() => {
             /* The next corner, applied live; the menu stays open. */
             step_nds_corner(ui, 1);
@@ -6554,6 +6573,14 @@ fn handle_event(
             && ui.get_selected_index() == 4 =>
         {
             cycle_system_profile(ui, 1);
+            redraw_overlay(ui, queue, state, qh, conn)?;
+        }
+        "menu_left" | "menu_right" if *mapped
+            && !ui.get_lifecycle_active()
+            && ui.get_selected_index() == AUTOSWAP_ROW
+            && ui.get_game_nds() =>
+        {
+            toggle_nds_autoswap(ui);
             redraw_overlay(ui, queue, state, qh, conn)?;
         }
         "menu_left" | "menu_right" if *mapped

@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,8 +30,14 @@ static void usage(const char *argv0)
 		"  %s hdmi\n"
 		"  %s restore\n"
 		"  %s reset\n"
-		"  %s screen on|off|status\n",
-		argv0, argv0, argv0, argv0, argv0, argv0, argv0);
+		"  %s screen on|off|status\n"
+		"  %s temperature [3500..7500]\n"
+		"  %s temperature-supported\n"
+		"  %s night-light [off|on|auto]\n"
+		"  %s night-light-strength 10..100\n"
+		"  %s night-light-schedule HH:MM HH:MM\n",
+		argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0,
+		argv0, argv0, argv0);
 }
 
 static int parse_percent(const char *text, unsigned int *value)
@@ -291,14 +298,13 @@ static int read_config_brightness(unsigned int *percent)
 	return 1;
 }
 
-static int update_config(unsigned int percent)
+static int update_config_key(const char *key, const char *value)
 {
 	FILE *in;
 	FILE *out;
 	char line[256];
-	char value[16];
 	bool replaced = false;
-	const size_t key_len = strlen(CONFIG_KEY);
+	const size_t key_len = strlen(key);
 	int fd;
 
 	in = fopen(CONFIG_PATH, "r");
@@ -311,12 +317,10 @@ static int update_config(unsigned int percent)
 		return -1;
 	}
 
-	snprintf(value, sizeof(value), "%u", percent);
-
 	while (fgets(line, sizeof(line), in)) {
-		if (strncmp(line, CONFIG_KEY, key_len) == 0 &&
+		if (strncmp(line, key, key_len) == 0 &&
 		    line[key_len] == '=') {
-			if (fprintf(out, "%s=%s\n", CONFIG_KEY, value) < 0)
+			if (fprintf(out, "%s=%s\n", key, value) < 0)
 				goto fail;
 			replaced = true;
 		} else {
@@ -329,7 +333,7 @@ static int update_config(unsigned int percent)
 		goto fail;
 
 	if (!replaced &&
-	    fprintf(out, "%s=%s\n", CONFIG_KEY, value) < 0)
+	    fprintf(out, "%s=%s\n", key, value) < 0)
 		goto fail;
 
 	if (fflush(out) != 0)
@@ -364,6 +368,167 @@ fail:
 	fclose(in);
 	unlink(CONFIG_TMP);
 	return -1;
+}
+
+static int update_config(unsigned int percent)
+{
+	char value[16];
+
+	snprintf(value, sizeof(value), "%u", percent);
+	return update_config_key(CONFIG_KEY, value);
+}
+
+/*
+ * Color Temperature and Night Light (nuubos-nightlight, kernel patch 0117):
+ * the settings live in nuubos.conf, the daemon of the labwc session applies
+ * them on SIGHUP and reports in its state file whether the screen takes a
+ * gamma ramp (not HDMI).
+ */
+#define NIGHTLIGHT_PID   "/run/nuubos/nightlight.pid"
+#define NIGHTLIGHT_STATE "/run/nuubos/nightlight.state"
+
+static int config_value(const char *key, char *out, size_t size)
+{
+	FILE *f = fopen(CONFIG_PATH, "r");
+	char line[256];
+	size_t key_len = strlen(key);
+	int found = -1;
+
+	if (!f)
+		return -1;
+	while (fgets(line, sizeof(line), f)) {
+		if (strncmp(line, key, key_len) || line[key_len] != '=')
+			continue;
+		line[strcspn(line, "\r\n")] = '\0';
+		snprintf(out, size, "%s", line + key_len + 1);
+		found = 0;
+	}
+	fclose(f);
+	return found;
+}
+
+static int config_int(const char *key, int fallback, int lo, int hi)
+{
+	char value[32];
+	char *end;
+	long v;
+
+	if (config_value(key, value, sizeof(value)) != 0)
+		return fallback;
+	v = strtol(value, &end, 10);
+	if (end == value || *end || v < lo || v > hi)
+		return fallback;
+	return (int)v;
+}
+
+static int state_int(const char *key)
+{
+	FILE *f = fopen(NIGHTLIGHT_STATE, "r");
+	char line[64];
+	size_t key_len = strlen(key);
+	int v = 0;
+
+	if (!f)
+		return 0;
+	while (fgets(line, sizeof(line), f))
+		if (!strncmp(line, key, key_len) && line[key_len] == '=')
+			v = atoi(line + key_len + 1);
+	fclose(f);
+	return v;
+}
+
+static void nightlight_reload(void)
+{
+	FILE *f = fopen(NIGHTLIGHT_PID, "r");
+	int pid = 0;
+
+	if (!f)
+		return;
+	if (fscanf(f, "%d", &pid) == 1 && pid > 1)
+		kill(pid, SIGHUP);
+	fclose(f);
+}
+
+static int set_int_key(const char *key, const char *text, int lo, int hi)
+{
+	char *end;
+	long v;
+	char value[16];
+
+	errno = 0;
+	v = strtol(text, &end, 10);
+	if (errno || end == text || *end || v < lo || v > hi)
+		return 2;
+	snprintf(value, sizeof(value), "%ld", v);
+	if (update_config_key(key, value) != 0) {
+		fprintf(stderr, "nuubos-displayctl: cannot persist %s: %s\n", key,
+			strerror(errno));
+		return 1;
+	}
+	nightlight_reload();
+	return 0;
+}
+
+static int parse_hhmm(const char *text)
+{
+	int h, m;
+	char tail;
+
+	if (sscanf(text, "%d:%d%c", &h, &m, &tail) != 2 || h < 0 || h > 23 ||
+	    m < 0 || m > 59)
+		return -1;
+	return h * 60 + m;
+}
+
+static int command_temperature(int argc, char **argv)
+{
+	if (argc == 2) {
+		printf("%d\n", config_int("DISPLAY_TEMPERATURE", 6500, 3500, 7500));
+		return 0;
+	}
+	return set_int_key("DISPLAY_TEMPERATURE", argv[2], 3500, 7500);
+}
+
+static int command_night_light(int argc, char **argv)
+{
+	char mode[16] = "off";
+	int start, end;
+
+	if (argc == 2) {
+		config_value("NIGHT_LIGHT", mode, sizeof(mode));
+		if (strcmp(mode, "on") && strcmp(mode, "auto"))
+			strcpy(mode, "off");
+		start = config_int("NIGHT_LIGHT_START", 21 * 60, 0, 1439);
+		end = config_int("NIGHT_LIGHT_END", 7 * 60, 0, 1439);
+		printf("mode=%s\nstrength=%d\nstart=%02d:%02d\nend=%02d:%02d\nactive=%d\n",
+		       mode, config_int("NIGHT_LIGHT_STRENGTH", 50, 10, 100),
+		       start / 60, start % 60, end / 60, end % 60,
+		       state_int("active"));
+		return 0;
+	}
+	if (strcmp(argv[2], "off") && strcmp(argv[2], "on") && strcmp(argv[2], "auto"))
+		return 2;
+	if (update_config_key("NIGHT_LIGHT", argv[2]) != 0)
+		return 1;
+	nightlight_reload();
+	return 0;
+}
+
+static int command_night_light_schedule(const char *from, const char *to)
+{
+	int start = parse_hhmm(from), end = parse_hhmm(to);
+	char value[16];
+
+	if (start < 0 || end < 0)
+		return 2;
+	snprintf(value, sizeof(value), "%d", start);
+	if (update_config_key("NIGHT_LIGHT_START", value) != 0)
+		return 1;
+	snprintf(value, sizeof(value), "%d", end);
+	if (update_config_key("NIGHT_LIGHT_END", value) != 0)
+		return 1;
+	nightlight_reload();
+	return 0;
 }
 
 static int command_hdmi(void)
@@ -585,6 +750,12 @@ static int command_reset(void)
 		return 1;
 	}
 
+	/* Color Temperature neutral, Night Light off (strength and times stay). */
+	if (update_config_key("DISPLAY_TEMPERATURE", "6500") != 0 ||
+	    update_config_key("NIGHT_LIGHT", "off") != 0)
+		fprintf(stderr, "nuubos-displayctl: cannot reset night light\n");
+	nightlight_reload();
+
 	if (find_variable_backlight(path, sizeof(path), &max) != 0)
 		return 0;
 
@@ -620,6 +791,22 @@ int main(int argc, char **argv)
 
 	if (argc == 2 && strcmp(argv[1], "reset") == 0)
 		return command_reset();
+
+	if ((argc == 2 || argc == 3) && strcmp(argv[1], "temperature") == 0)
+		return command_temperature(argc, argv);
+
+	/* Exit 0 while the screen takes a gamma ramp (nuubUI shows the rows). */
+	if (argc == 2 && strcmp(argv[1], "temperature-supported") == 0)
+		return state_int("supported") ? 0 : 1;
+
+	if ((argc == 2 || argc == 3) && strcmp(argv[1], "night-light") == 0)
+		return command_night_light(argc, argv);
+
+	if (argc == 3 && strcmp(argv[1], "night-light-strength") == 0)
+		return set_int_key("NIGHT_LIGHT_STRENGTH", argv[2], 10, 100);
+
+	if (argc == 4 && strcmp(argv[1], "night-light-schedule") == 0)
+		return command_night_light_schedule(argv[2], argv[3]);
 
 	usage(argv[0]);
 	return 2;

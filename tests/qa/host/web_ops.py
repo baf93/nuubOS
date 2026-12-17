@@ -105,6 +105,7 @@ def build_args(arm, root):
         'ssh.key.add': {'key': 'ssh-ed25519 AAAAqa qa'},
         'scraper.apikey': {'key': 'qakey'},
         'scraper.game': {'id': '0123456789abcdef', 'mode': ''},
+        'display.nightlight.schedule': {'start': '1260', 'end': '420'},
     }
     args.update(special.get(op, {}))
     if op in ('scraper.bulk', 'time.set'):

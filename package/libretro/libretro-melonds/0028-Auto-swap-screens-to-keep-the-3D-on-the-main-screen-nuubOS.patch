@@ -1,0 +1,127 @@
+From: nuubOS <nuubos@localhost>
+Date: Thu, 17 Dec 2026 18:00:00 +0100
+Subject: [PATCH] Auto swap screens to keep the 3D on the main screen (nuubOS)
+
+Core option melonds_nuubos_auto_swap (off by default): the screen engine
+A draws, the one with the 3D, stays the main screen of the layout. The
+game moves engine A between the screens with POWCNT1 bit 15 (set = top);
+while it stays on the bottom screen the layout is swapped, on top of the
+user's own swap (R2) (Discord, crathiin: DraStic's behaviour, Sonic Rush
+moves between the screens). A move counts after 20 stable frames: games
+with 3D on both screens flip the bit every frame and keep their layout.
+---
+diff --git a/src/libretro/libretro_core_options.h b/src/libretro/libretro_core_options.h
+--- a/src/libretro/libretro_core_options.h
++++ b/src/libretro/libretro_core_options.h
+@@ -394,6 +394,20 @@
+       "off"
+    },
+    {
++      "melonds_nuubos_auto_swap",
++      "Auto Swap Screens",
++      NULL,
++      "The screen with the 3D stays the main one when the game moves it to the other screen (nuubOS).",
++      NULL,
++      "screen",
++      {
++         { "off", "Off" },
++         { "on",  "On" },
++         { NULL, NULL },
++      },
++      "off"
++   },
++   {
+       "melonds_nuubos_pip_corner",
+       "Picture in Picture Corner",
+       NULL,
+diff --git a/src/libretro/libretro.cpp b/src/libretro/libretro.cpp
+--- a/src/libretro/libretro.cpp
++++ b/src/libretro/libretro.cpp
+@@ -62,6 +62,25 @@
+ bool swapped_screens = false;
+ bool toggle_swap_screen = false;
+ bool swap_screen_toggled = false;
++/* nuubOS: the screen with the 3D engine stays the main one (melonds_nuubos_auto_swap). */
++static bool auto_swap = false;
++static bool auto_swapped = false;   /* the 3D engine is on the bottom screen */
++static bool layout_swapped = false; /* the swap the current layout was built with */
++static unsigned auto_stable = 0;    /* frames the 3D has stayed on the other screen */
++
++/* The user's swap (R2), turned over while the game shows engine A, the
++ * one with the 3D, on the bottom screen (POWCNT1 bit 15 clear). */
++static bool effective_swap(void)
++{
++   bool user = toggle_swap_screen ? swap_screen_toggled : swapped_screens;
++   return user != (auto_swap && auto_swapped);
++}
++
++static void apply_swap(ScreenLayout layout)
++{
++   layout_swapped = effective_swap();
++   update_screenlayout(layout, &screen_layout_data, enable_opengl, layout_swapped);
++}
+ 
+ const int SLOT_1_2_BOOT = 1;
+ 
+@@ -713,6 +732,9 @@
+          input_state.stylus = Stylus::Dpad;
+    }
+ 
++   var.key = "melonds_nuubos_auto_swap";
++   auto_swap = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value && !strcmp(var.value, "on");
++
+    var.key = "melonds_nuubos_pip_corner";
+    screen_layout_data.pip_left = false;
+    screen_layout_data.pip_top = false;
+@@ -723,8 +745,7 @@
+    }
+ 
+    // a toggled swap stays across option changes (nuubOS)
+-   update_screenlayout(layout, &screen_layout_data, enable_opengl,
+-                       toggle_swap_screen ? swap_screen_toggled : swapped_screens);
++   apply_swap(layout);
+ 
+    update_option_visibility();
+ }
+@@ -1021,7 +1042,7 @@
+          if (swapped_screens == false)
+          {
+             swap_screen_toggled = !swap_screen_toggled;
+-            update_screenlayout(current_screen_layout, &screen_layout_data, enable_opengl, swap_screen_toggled);
++            apply_swap(current_screen_layout);
+             refresh_opengl = true;
+          }
+ 
+@@ -1030,11 +1051,31 @@
+       else
+       {
+          swapped_screens = input_state.swap_screens_btn; 
+-         update_screenlayout(current_screen_layout, &screen_layout_data, enable_opengl, swapped_screens);
++         apply_swap(current_screen_layout);
+          refresh_opengl = true;
+       }
+    }
+ 
++   /* Auto swap: follow the game when it moves the 3D to the other screen
++    * and keeps it there for 20 frames. Games with 3D on both screens flip
++    * POWCNT1 bit 15 every frame (one screen live, the other captured):
++    * they never settle, so the layout stays as it is. */
++   if (!(NDS::PowerControl9 & (1 << 15)) != auto_swapped)
++   {
++      if (++auto_stable >= 20)
++      {
++         auto_swapped = !auto_swapped;
++         auto_stable = 0;
++      }
++   }
++   else
++      auto_stable = 0;
++   if (effective_swap() != layout_swapped)
++   {
++      apply_swap(current_screen_layout);
++      refresh_opengl = true;
++   }
++
+    if (input_state.holding_noise_btn)
+    {
+       if (micNoiseType)

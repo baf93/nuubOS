@@ -449,6 +449,8 @@ struct session {
 	bool pixel_crop;
 	int nds_layout;
 	int nds_corner;
+	/* The screen with the 3D stays the main one (melonDS patch 0028). */
+	bool nds_autoswap;
 	bool stylus;
 	char stylus_control[8];
 	/* Disc control (multi-disc games, RetroArch patch 0013): the disc
@@ -563,6 +565,8 @@ struct game_overrides {
 	char stylus[8];
 	/* Picture in Picture corner (nds_corners), "" = bottom right. */
 	char nds_corner[16];
+	/* Auto Swap Screens: "1" on, "" off (the default). */
+	char nds_autoswap[4];
 	/* Nintendo 64: the accessory in the controllers' slot, rumble (the
 	 * default, empty) or memory (Controller Pak saves). One slot, as on the
 	 * console (user request 2026-10-21: "scelta per gioco"). */
@@ -1365,6 +1369,7 @@ static size_t build_status(char *out, size_t size)
 			 "netplay_peer=%s\n"
 			 "nds_layout=%d\n"
 			 "nds_corner=%d\n"
+			 "nds_autoswap=%d\n"
 			 "stylus=%s\n"
 			 "disc=%d\n"
 			 "discs=%d\n"
@@ -1396,6 +1401,7 @@ static size_t build_status(char *out, size_t size)
 			 session.state != SESSION_IDLE && !strcmp(session.core, MELONDS_NUUBOS)
 			 ? session.nds_layout : -1,
 			 session.nds_corner,
+			 session.state != SESSION_IDLE && session.nds_autoswap ? 1 : 0,
 			 session.state != SESSION_IDLE && session.stylus ? session.stylus_control : "off",
 			 session.disc, session.discs,
 			 /* The game is closing: quit asked (its automatic save may
@@ -2160,6 +2166,8 @@ static void load_overrides_at(const char *path, struct game_overrides *o)
 			copy_text(o->stylus, sizeof(o->stylus), eq);
 		else if (!strcmp(line, "nds_corner"))
 			copy_text(o->nds_corner, sizeof(o->nds_corner), eq);
+		else if (!strcmp(line, "nds_autoswap"))
+			copy_text(o->nds_autoswap, sizeof(o->nds_autoswap), !strcmp(eq, "1") ? "1" : "");
 		else if (!strcmp(line, "n64_pak"))
 			copy_text(o->n64_pak, sizeof(o->n64_pak), eq);
 		else if (!strcmp(line, "resolution"))
@@ -2250,6 +2258,7 @@ static int save_overrides_at(const char *dir, const char *path, const struct gam
 	/* Nothing overridden: no file, everything is inherited. */
 	if (!o->core[0] && !o->aspect[0] && !o->scaling[0] && !o->filter[0] && !o->accuracy[0] &&
 	    !o->cheat_file[0] && !o->cheats[0] && !o->nds_layout[0] && !o->stylus[0] && !o->nds_corner[0] &&
+	    !o->nds_autoswap[0] &&
 	    !o->n64_pak[0] && !o->resolution[0] && !o->frameskip[0] && !o->cpu_level[0] && !remap_set(o))
 		return unlink(path) == 0 || errno == ENOENT ? 0 : -1;
 	if (mkdir_p(dir) != 0)
@@ -2278,6 +2287,8 @@ static int save_overrides_at(const char *dir, const char *path, const struct gam
 		fprintf(fp, "stylus=%s\n", o->stylus);
 	if (o->nds_corner[0])
 		fprintf(fp, "nds_corner=%s\n", o->nds_corner);
+	if (o->nds_autoswap[0])
+		fprintf(fp, "nds_autoswap=%s\n", o->nds_autoswap);
 	if (o->n64_pak[0])
 		fprintf(fp, "n64_pak=%s\n", o->n64_pak);
 	if (o->resolution[0])
@@ -5024,6 +5035,8 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			if (!strcmp(overrides.nds_corner, nds_corners[i]))
 				session.nds_corner = i;
 		write_core_option(path, "melonds_nuubos_pip_corner", nds_corners[session.nds_corner]);
+		session.nds_autoswap = overrides.nds_autoswap[0] == '1';
+		write_core_option(path, "melonds_nuubos_auto_swap", session.nds_autoswap ? "on" : "off");
 		if (read_core_option(path, "melonds_screen_layout", value, sizeof(value)))
 			for (int i = 0; i < NDS_LAYOUTS; i++)
 				if (!strcmp(value, nds_layouts[i].value))
@@ -5780,6 +5793,7 @@ static void save_nds_choice(void)
 	copy_text(o.nds_layout, sizeof(o.nds_layout), nds_layouts[session.nds_layout].name);
 	copy_text(o.stylus, sizeof(o.stylus), session.stylus ? session.stylus_control : "off");
 	copy_text(o.nds_corner, sizeof(o.nds_corner), session.nds_corner ? nds_corners[session.nds_corner] : "");
+	copy_text(o.nds_autoswap, sizeof(o.nds_autoswap), session.nds_autoswap ? "1" : "");
 	if (save_overrides(session.user, session.game, &o) != 0)
 		log_msg("emud: saving the NDS layout of %s failed", session.game);
 }
@@ -5804,6 +5818,15 @@ static void set_nds_corner(int corner)
 	session.nds_corner = corner;
 	save_nds_choice();
 	ra_command("SET_CORE_OPTION melonds_nuubos_pip_corner %s", nds_corners[corner]);
+	notify_subscribers();
+}
+
+/* Auto Swap Screens, live (Quick Menu, melonDS patch 0028). */
+static void set_nds_autoswap(bool on)
+{
+	session.nds_autoswap = on;
+	save_nds_choice();
+	ra_command("SET_CORE_OPTION melonds_nuubos_auto_swap %s", on ? "on" : "off");
 	notify_subscribers();
 }
 
@@ -6940,6 +6963,16 @@ static void handle_command(struct client *c, char *line)
 			return;
 		}
 		set_nds_corner(atoi(arg));
+		reply(c, "OK\n");
+	} else if (!strcmp(line, "NDS_AUTOSWAP") && arg && (!strcmp(arg, "0") || !strcmp(arg, "1"))) {
+		/* NDS_AUTOSWAP 0|1: the screen with the 3D stays the main one. */
+		if (!running(c))
+			return;
+		if (strcmp(session.core, MELONDS_NUUBOS) != 0) {
+			reply(c, "ERR core\n");
+			return;
+		}
+		set_nds_autoswap(arg[0] == '1');
 		reply(c, "OK\n");
 	} else if (!strcmp(line, "HOTKEY") && arg) {
 		/* A game hotkey by name, as inputd sends it (tests, remote). */

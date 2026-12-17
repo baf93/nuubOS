@@ -1542,6 +1542,32 @@ async function overlayPage() {
 
 /* =================================================== DISPLAY & AUDIO */
 
+/* Night Light (nuubos-nightlight): Off / On / Scheduled, strength, and the
+ * schedule in half hours. */
+function nightLightRows(n) {
+  const mode = n.mode || 'off';
+  const modes = [{ value: 'off', label: C(54, 'Off') }, { value: 'on', label: C(222, 'On') }, { value: 'auto', label: C(1534, 'Scheduled') }];
+  const mins = (t) => { const [h, m] = String(t || '0:0').split(':'); return (Number(h) || 0) * 60 + (Number(m) || 0); };
+  const start = mins(n.start || '21:00');
+  const end = mins(n.end || '07:00');
+  const fmt = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  const times = Array.from({ length: 48 }, (_, i) => ({ value: String(i * 30), label: fmt(i * 30) }));
+  const pickTime = async (title, which) => {
+    const v = await choose(title, times, String(which === 'start' ? start : end));
+    if (v !== null) await act('display.nightlight.schedule', which === 'start' ? { start: v, end } : { start, end: v }, { topics: ['display'] });
+  };
+  return [
+    row({ key: 'night', title: C(1533, 'Night Light'), value: (modes.find((o) => o.value === mode) || modes[0]).label, chevron: true,
+      on: () => pickAndAct(C(1533, 'Night Light'), modes, mode, 'display.nightlight', 'v', ['display']) }),
+    row({ key: 'nightstr', title: C(1535, 'Night Light Strength'), disabled: mode === 'off',
+      slider: { value: Number(n.strength) || 50, min: 10, max: 100, step: 10, set: (v) => act('display.nightlight.strength', { v }, { quiet: true }) } }),
+    row({ key: 'nightfrom', title: C(1536, 'Night Light Starts'), value: fmt(start), chevron: true, disabled: mode !== 'auto',
+      on: () => pickTime(C(1536, 'Night Light Starts'), 'start') }),
+    row({ key: 'nightto', title: C(1537, 'Night Light Ends'), value: fmt(end), chevron: true, disabled: mode !== 'auto',
+      on: () => pickTime(C(1537, 'Night Light Ends'), 'end') }),
+  ];
+}
+
 page('display', 'settings', () => C(7, 'Display & Audio'), async () => {
   const [d, a, s] = await Promise.all([get('display'), get('audio'), get('system')]);
   const sizes = [{ value: '0', label: C(303, 'Default') }, { value: '1', label: C(1525, 'Large') }, { value: '2', label: C(1526, 'Extra Large') }];
@@ -1554,6 +1580,7 @@ page('display', 'settings', () => C(7, 'Display & Audio'), async () => {
       : row({ key: 'bri', title: C(127, 'Brightness'), slider: { value: Number(d.brightness) || 60, min: 1, max: 100, set: (v) => act('display.brightness', { v }, { quiet: true }) } }),
     d.temperature_supported ? row({ key: 'temp', title: C(143, 'Color Temperature'), slider: { value: Number(d.temperature) || 6500, min: 3500, max: 7500, step: 250, text: (v) => v + C(224, ' K'),
       set: (v) => act('display.temperature', { v }, { quiet: true }) } }) : null,
+    ...(d.temperature_supported ? nightLightRows(d.night || {}) : []),
     /* GitHub #64: the console's Text Size (nuubos-systemd text_size). */
     row({ key: 'textsize', title: C(1524, 'Text Size'), value: (sizes.find((o) => o.value === size) || sizes[0]).label, chevron: true,
       on: () => pickAndAct(C(1524, 'Text Size'), sizes, size, 'system.textsize', 'v', ['system']) })),
