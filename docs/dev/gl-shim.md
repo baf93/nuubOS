@@ -103,8 +103,9 @@ nuubOS has no GLX (Mesa is built without X11). `nuubos_glx.c`, included at the e
 - Xlib functions are resolved at run time from the port's own libX11 (`dlopen("libX11.so.6", RTLD_NOLOAD)`, then RTLD_DEFAULT): a library loaded RTLD_LOCAL (Python ctypes in PORT-1) is invisible to RTLD_DEFAULT.
 - `libGL.so.1` is no longer a symlink to the shim but a code-less library (soname libGL.so.1, NEEDED shim + libGLESv2 + libEGL), so a BIND_NOW port finds GLES entry points through it.
 - Legacy GL the ports use: glRasterPos2f/2i/3f, glWindowPos2i and glBitmap are real (bitmap -> alpha texture, window-space quad in the raster colour with a private program, GL state restored); glRectf/i via glBegin; selection (glRenderMode/names), glPixelZoom, glLineStipple, client attrib stack are no-ops.
-- Not done: compat `libGLX.so.0`/`libOpenGL.so.0` (glvnd, jammy) still win through the ports' loader cache; pointing them at the shim needs sonames.txt + lock.sh. Pixmaps are stubs.
-- QA: PORT-1 runs a ctypes GLX probe in the sandbox (red clear -> XGetPixel = ff0000).
+- glvnd's split `libGLX.so.0` / `libOpenGL.so.0` (Ubuntu-built ports, the compat libGLU and Qt6OpenGL) are code-less libraries like libGL.so.1 (2026-12-17): the compat set had jammy's glvnd (libglx0, libopengl0, libglvnd0), which dispatched to a vendor `libGLX_mesa` nuubOS does not have. lock.sh skips sonames the system has, so the compat set no longer takes them (files.txt, debs.mk, hashes updated by hand the same way). On a device updated by deploy instead of an image: remove the six glvnd files from `/usr/lib/nuubos/ports-compat` and `/run/nuubos/ports-ld.so.cache`. Pixmaps are stubs.
+- RetroArch cores: libGL.so.1 / libGLX.so.0 / libOpenGL.so.0 / the shim count as missing in `core-check.h` (`core_ports_only_library`): RetroArch has no desktop GL context, a core that needs one still cannot run.
+- QA: PORT-1 runs a ctypes GLX probe in the sandbox (red clear -> XGetPixel = ff0000), through libGL.so.1 and through libGLX.so.0 + libOpenGL.so.0.
 
 ## Status in Beacon (2026-12-04)
 - aarch64 build in the image (`BR2_PACKAGE_GL_NUUBOS_SHIM`, selected by

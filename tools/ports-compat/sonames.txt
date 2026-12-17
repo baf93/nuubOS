@@ -31,6 +31,7 @@ libXrandr.so.2
 libGLU.so.1
 libcrypto.so.1.1
 libssl.so.1.1
+# libGLX.so.0 / libOpenGL.so.0: gl-nuubos-shim since 2026-12-17 (in /usr/lib, so skipped)
 libGLX.so.0
 libOpenGL.so.0
 libxcb.so.1

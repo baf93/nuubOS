@@ -53,9 +53,23 @@ static inline off_t core_elf_offset(const Elf64_Phdr *ph, int count, Elf64_Addr 
 	return 0;
 }
 
+/* Desktop GL libraries in /usr/lib that are the ports' GL shim
+ * (gl-nuubos-shim, docs/dev/gl-shim.md "GLX"): RetroArch has no desktop
+ * GL context, so a core that needs one of them still cannot run. */
+static inline bool core_ports_only_library(const char *name)
+{
+	static const char *const names[] = { "libGL.so.1", "libGLX.so.0", "libOpenGL.so.0",
+					     "libgl_nuubos_shim.so" };
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		if (!strcmp(name, names[i]))
+			return true;
+	return false;
+}
+
 /* Every DT_NEEDED library of the core at path is in /lib or /usr/lib (the
- * dynamic loader's paths on nuubOS). A file that is not a 64-bit ELF
- * cannot be loaded either. */
+ * dynamic loader's paths on nuubOS), and none is a ports-only one. A file
+ * that is not a 64-bit ELF cannot be loaded either. */
 static inline bool core_libraries_present(const char *path)
 {
 	Elf64_Ehdr eh;
@@ -106,7 +120,8 @@ static inline bool core_libraries_present(const char *path)
 		if (dyn[i].d_tag != DT_NEEDED)
 			continue;
 		n = pread(fd, name, sizeof(name) - 1, stroff + (off_t)dyn[i].d_un.d_val);
-		if (n <= 0 || !memchr(name, '\0', (size_t)n) || strchr(name, '/')) {
+		if (n <= 0 || !memchr(name, '\0', (size_t)n) || strchr(name, '/') ||
+		    core_ports_only_library(name)) {
 			ok = false;
 			break;
 		}

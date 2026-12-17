@@ -57,10 +57,14 @@ d=/roms/ports/qa-port
   python3 -I -c 'import ctypes; x = ctypes.CDLL("libX11.so.6"); x.XOpenDisplay.restype = ctypes.c_void_p; assert x.XOpenDisplay(None)' 2>/dev/null &&
     echo "x11=ok display=$DISPLAY" || echo "x11=missing display=$DISPLAY"
   # GLX on EGL (gl-shim.md "GLX"): a GLX context on an X window, cleared red,
-  # swapped (pbuffer -> XPutImage), read back through X.
-  python3 -I - <<'PY' 2>/dev/null || echo "glx=failed"
-import ctypes as c
-x = c.CDLL("libX11.so.6"); gl = c.CDLL("libGL.so.1")
+  # swapped (pbuffer -> XPutImage), read back through X. Twice: through
+  # libGL.so.1, and through glvnd's split libGLX.so.0 + libOpenGL.so.0 the
+  # Ubuntu-built ports link (the shim's too, not the compat set's glvnd
+  # that dispatched to no vendor library: 2026-12-17).
+  probe="$(cat <<'PY'
+import ctypes as c, sys
+key, glx_lib, gl_lib = sys.argv[1:4]
+x = c.CDLL("libX11.so.6"); glx = c.CDLL(glx_lib); gl = c.CDLL(gl_lib)
 V = c.c_void_p
 for f, r, a in (("XOpenDisplay", V, [V]), ("XDefaultRootWindow", c.c_ulong, [V]),
                 ("XCreateSimpleWindow", c.c_ulong, [V, c.c_ulong, c.c_int, c.c_int, c.c_uint, c.c_uint, c.c_uint, c.c_ulong, c.c_ulong]),
@@ -68,21 +72,24 @@ for f, r, a in (("XOpenDisplay", V, [V]), ("XDefaultRootWindow", c.c_ulong, [V])
                 ("XGetImage", V, [V, c.c_ulong, c.c_int, c.c_int, c.c_uint, c.c_uint, c.c_ulong, c.c_int]),
                 ("XGetPixel", c.c_ulong, [V, c.c_int, c.c_int])):
     getattr(x, f).restype = r; getattr(x, f).argtypes = a
-for f, r, a in (("glXChooseVisual", V, [V, c.c_int, V]), ("glXCreateContext", V, [V, V, V, c.c_int]),
-                ("glXMakeCurrent", c.c_int, [V, c.c_ulong, V]), ("glXSwapBuffers", None, [V, c.c_ulong]),
-                ("glClearColor", None, [c.c_float] * 4), ("glClear", None, [c.c_uint]), ("glFinish", None, [])):
-    getattr(gl, f).restype = r; getattr(gl, f).argtypes = a
+for lib, f, r, a in ((glx, "glXChooseVisual", V, [V, c.c_int, V]), (glx, "glXCreateContext", V, [V, V, V, c.c_int]),
+                     (glx, "glXMakeCurrent", c.c_int, [V, c.c_ulong, V]), (glx, "glXSwapBuffers", None, [V, c.c_ulong]),
+                     (gl, "glClearColor", None, [c.c_float] * 4), (gl, "glClear", None, [c.c_uint])):
+    getattr(lib, f).restype = r; getattr(lib, f).argtypes = a
 d = x.XOpenDisplay(None)
-vi = gl.glXChooseVisual(d, 0, (c.c_int * 3)(4, 5, 0))
+vi = glx.glXChooseVisual(d, 0, (c.c_int * 3)(4, 5, 0))
 w = x.XCreateSimpleWindow(d, x.XDefaultRootWindow(d), 0, 0, 64, 64, 0, 0, 0)
 x.XMapWindow(d, w); x.XSync(d, 0)
-ctx = gl.glXCreateContext(d, vi, None, 1)
-ok = bool(vi and ctx and gl.glXMakeCurrent(d, w, ctx))
-gl.glClearColor(1.0, 0.0, 0.0, 1.0); gl.glClear(0x4000); gl.glXSwapBuffers(d, w); x.XSync(d, 0)
+ctx = glx.glXCreateContext(d, vi, None, 1)
+ok = bool(vi and ctx and glx.glXMakeCurrent(d, w, ctx))
+gl.glClearColor(1.0, 0.0, 0.0, 1.0); gl.glClear(0x4000); glx.glXSwapBuffers(d, w); x.XSync(d, 0)
 img = x.XGetImage(d, w, 0, 0, 64, 64, 0xffffffff, 2)
 px = x.XGetPixel(img, 32, 32) & 0xffffff if img else 0
-print("glx=%s pixel=%06x" % ("ok" if ok and px == 0xff0000 else "wrong", px))
+print("%s=%s pixel=%06x" % (key, "ok" if ok and px == 0xff0000 else "wrong", px))
 PY
+)"
+  python3 -I -c "$probe" glx libGL.so.1 libGL.so.1 2>/dev/null || echo "glx=failed"
+  python3 -I -c "$probe" glvnd libGLX.so.0 libOpenGL.so.0 2>/dev/null || echo "glvnd=failed"
   # A bundled gl4es folder first in LD_LIBRARY_PATH (libgl_default.txt): the
   # shim's redirect of gl4es's libEGL must load Mesa's, not gl4es's again
   # (doukutsu-rs overflowed its stack, 2026-12-12).
@@ -115,6 +122,7 @@ check "pulse server socket in the session" grep -q '^pulse=ok' <<<"$res"
 check "compatibility libraries load by name (ld.so.cache)" grep -q '^compat=ok' <<<"$res"
 check "X11 port: Xwayland display reachable" grep -q '^x11=ok' <<<"$res"
 check "X11 port: GLX on EGL draws into an X window ($(grep -o '^glx=.*' <<<"$res"))" grep -q '^glx=ok' <<<"$res"
+check "X11 port: GLX through glvnd's libGLX.so.0 + libOpenGL.so.0 ($(grep -o '^glvnd=.*' <<<"$res"))" grep -q '^glvnd=ok' <<<"$res"
 check "GL shim: gl4es libEGL redirected to Mesa's, not found again in LD_LIBRARY_PATH" grep -q '^egl_redirect=mesa' <<<"$res"
 check "GL shim: doukutsu-rs without the desktop GL identity (bash-env.sh)" grep -q '^douk_quirk=ok' <<<"$res"
 remote 'nuubos-portsctl pause' >/dev/null;  check "pause (cgroup frozen)" w paused 1 5
@@ -136,8 +144,8 @@ check "PortMaster session running" w state running 20
 # windows in fullscreen; a fixed-size SDL window forced to the screen size
 # can lose its surface and stay black, rc.xml 2026-10-27).
 if [[ " $QA_HAVE " == *" drm-grab "* ]]; then
-    sleep 8
-    ui_shot pm-ui && check "PortMaster interface drawn (not black)" ui_shot_check pm-ui
+    # Up to 20 s: a cold first start (loader cache just rebuilt) took over 8.
+    r="$(ui_shot_until pm-ui 20 ui_shot_check pm-ui)"; check "PortMaster interface drawn (not black): $r" test $? = 0
     qa_log "PortMaster window: $(remote 'cat /run/nuubos/labwc.log 2>/dev/null | grep -i -E "fullscreen|nuubos-port" | tail -2' | tr '\n' ' ')"
 fi
 remote 'nuubos-portsctl quit' >/dev/null; check "PortMaster closed" w state idle 20

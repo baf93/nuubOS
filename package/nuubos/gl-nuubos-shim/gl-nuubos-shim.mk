@@ -24,22 +24,31 @@ define GL_NUUBOS_SHIM_BUILD_CMDS
 	# code, only its dependencies, the shim first so its wrappers win and
 	# Mesa's GLES/EGL behind it for every other entry point at load time
 	# (docs/dev/gl-shim.md "GLX").
+	# glvnd's libGLX.so.0 / libOpenGL.so.0 (ports built on Ubuntu, and
+	# the compat libGLU / Qt6OpenGL) are the same: glvnd's own would
+	# dispatch to a vendor library nuubOS does not have.
 	printf '/* libGL.so.1: dependencies only */\n' > $(@D)/libgl_wrap.c
-	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -shared -fPIC \
-		$(@D)/libgl_wrap.c -o $(@D)/libGL.so.1 -Wl,-soname,libGL.so.1 \
-		-Wl,--no-as-needed -L$(@D) -l:libgl_nuubos_shim.so -lGLESv2 -lEGL
+	for so in libGL.so.1 libGLX.so.0 libOpenGL.so.0; do \
+		$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -shared -fPIC \
+			$(@D)/libgl_wrap.c -o $(@D)/$$so -Wl,-soname,$$so \
+			-Wl,--no-as-needed -L$(@D) -l:libgl_nuubos_shim.so -lGLESv2 -lEGL \
+			|| exit 1; \
+	done
 endef
 
 # LD_PRELOAD by SONAME (bash-env.sh) resolves through each ABI's own ld.so:
 # /usr/lib here, /usr/lib/arm-linux-gnueabihf inside the 32-bit runtime.
-# libGL.so.1 (DT_NEEDED of desktop GL ports without a bundled gl4es): the
-# shim supplies the desktop GL entry points; no GLX. Nothing else in the
-# image uses libGL.
+# libGL.so.1, libGLX.so.0, libOpenGL.so.0 (DT_NEEDED of desktop GL ports
+# without a bundled gl4es): the shim supplies the desktop GL and GLX entry
+# points. Nothing else in the image uses them. tools/ports-compat/lock.sh
+# skips sonames the system has, so the compat set takes no glvnd.
 define GL_NUUBOS_SHIM_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/libgl_nuubos_shim.so \
 		$(TARGET_DIR)/usr/lib/libgl_nuubos_shim.so
-	rm -f $(TARGET_DIR)/usr/lib/libGL.so.1
-	$(INSTALL) -D -m 0755 $(@D)/libGL.so.1 $(TARGET_DIR)/usr/lib/libGL.so.1
+	for so in libGL.so.1 libGLX.so.0 libOpenGL.so.0; do \
+		rm -f $(TARGET_DIR)/usr/lib/$$so; \
+		$(INSTALL) -D -m 0755 $(@D)/$$so $(TARGET_DIR)/usr/lib/$$so || exit 1; \
+	done
 endef
 
 $(eval $(generic-package))
