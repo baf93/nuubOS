@@ -616,9 +616,10 @@ fn move_cursor(ui: &HomeWindow, delta: i32) {
             return;
         }
         let i = st.panes[a].index as i32;
-        st.panes[a].index = (i + delta).rem_euclid(n) as usize;
+        st.panes[a].index = crate::move_model_selection(i, n, delta) as usize;
         st.details.clear();
     });
+    crate::set_list_visible_rows(ui.get_files_visible_rows());
     render_cursor(ui);
 }
 

@@ -8,6 +8,7 @@ export component MarqueeText inherits Rectangle {
     in property <color> text-color: #ffffff;
     in property <length> text-size: 16px;
     in property <int> text-weight: 400;
+    in property <length> text-letter-spacing: 0px;
     in property <bool> active: true;
     in property <bool> align-right: false;
     in property <bool> align-center: false;
@@ -47,6 +48,7 @@ export component MarqueeText inherits Rectangle {
         color: root.text-color;
         font-size: (root.text-size) * Theme.text-scale;
         font-weight: root.text-weight;
+        letter-spacing: root.text-letter-spacing;
         /* At rest an overflowing label ends in "…" instead of being cut
          * mid-letter (larger Text Size: rail items, values). */
         width: !root.active && self.preferred-width > parent.width ? parent.width : self.preferred-width;
@@ -77,6 +79,7 @@ export component MarqueeText inherits Rectangle {
         color: root.text-color;
         font-size: (root.text-size) * Theme.text-scale;
         font-weight: root.text-weight;
+        letter-spacing: root.text-letter-spacing;
         width: self.preferred-width;
         height: parent.height;
         vertical-alignment: center;

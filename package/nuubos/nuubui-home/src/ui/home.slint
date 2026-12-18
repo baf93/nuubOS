@@ -371,19 +371,21 @@ component SettingsSectionHeader inherits Rectangle {
     height: 20px;
     background: #00000000;
 
-    section-label := Text {
+    /* A long section name (a system's full name) scrolls instead of
+     * running under the scope chip (user 2026-12-18). */
+    section-label := MarqueeText {
         x: 0;
         y: 0;
+        width: min(self.content-width, root.width - (root.scope-label != "" ? scope-text.preferred-width + 22px : 0px));
         height: parent.height;
-        vertical-alignment: center;
-        text: root.label;
-        color: Theme.primary;
-        font-size: (13px) * Theme.text-scale;
-        font-weight: 600;
+        label: root.label;
+        text-color: Theme.primary;
+        text-size: 13px;
+        text-weight: 600;
     }
 
     Rectangle {
-        x: root.label == "" ? 0px : section-label.preferred-width + 8px;
+        x: root.label == "" ? 0px : section-label.width + 8px;
         y: (parent.height - self.height) / 2;
         width: scope-text.preferred-width + 14px;
         height: 18px;
@@ -1159,6 +1161,9 @@ export struct HomeCard {
     key: string,
     kind: int,
     title: string,
+    /* The title's longest word: a showcase card whose word does not fit
+     * scrolls its title on one line instead of breaking the word. */
+    title-word: string,
     detail: string,
     /* Games: the info panel's chips (detail stays the one-line form). */
     last-played: string,
@@ -1394,7 +1399,17 @@ component HomeCardView inherits Rectangle {
             colorize: root.ink;
             image-fit: contain;
         }
-        if root.tile: Text {
+        /* A marquee only on the focused card (cached layers, ui.md). */
+        if root.tile && root.focused: MarqueeText {
+            x: parent.width * 0.06; y: parent.height * 0.66;
+            width: parent.width * 0.88; height: parent.height * 0.24;
+            label: root.card.title;
+            align-center: true;
+            text-color: root.ink;
+            text-size: max(13px, parent.height * 0.12);
+            text-weight: 500;
+        }
+        if root.tile && !root.focused: Text {
             x: parent.width * 0.06; y: parent.height * 0.66;
             width: parent.width * 0.88; height: parent.height * 0.24;
             text: root.card.title;
@@ -1557,12 +1572,18 @@ component HomeTileView inherits Rectangle {
                 font-size: (18px * root.s) * Theme.text-scale;
                 font-weight: 600;
             }
-            if root.card.detail != "": Text {
+            if root.focused && root.card.detail != "": MarqueeText {
+                height: 19px * root.s;
+                label: root.card.detail;
+                text-color: Theme.on-secondary-container.transparentize(0.25);
+                text-size: 14px * root.s;
+            }
+            if !root.focused && root.card.detail != "": Text {
                 height: 19px * root.s;
                 text: root.card.detail;
                 overflow: elide;
                 vertical-alignment: center;
-                color: root.focused ? Theme.on-secondary-container.transparentize(0.25) : Theme.text-secondary;
+                color: Theme.text-secondary;
                 font-size: (14px * root.s) * Theme.text-scale;
             }
         }
@@ -1590,8 +1611,18 @@ component HomeShowcaseView inherits Rectangle {
     property <length> step: root.cover-w * 0.5;
     property <length> front-x: root.width - root.pad - root.cover-w;
     property <color> ink: root.focused ? Theme.on-secondary-container : Theme.text;
+    property <length> title-size: (root.card.title.character-count > 22 ? 15px : 18px) * root.s;
+    property <length> title-w: (root.card.previews > 0 ? root.front-x - root.step : root.width * 0.62) - root.pad;
+    property <bool> title-long: word-measure.preferred-width > root.title-w;
 
     background: #00000000;
+
+    word-measure := Text {
+        visible: false;
+        text: root.card.title-word;
+        font-size: (root.title-size) * Theme.text-scale;
+        font-weight: 700;
+    }
 
     Rectangle {
         width: parent.width; height: parent.height;
@@ -1683,20 +1714,38 @@ component HomeShowcaseView inherits Rectangle {
         }
         VerticalLayout {
             x: root.pad; y: parent.height * 0.42;
-            width: (root.card.previews > 0 ? root.front-x - root.step : root.width * 0.62) - root.pad;
+            width: root.title-w;
             height: parent.height * 0.58 - root.pad * 0.6;
             alignment: end;
             spacing: 1px;
-            Text {
+            /* Long names get a smaller size so a long word is not
+             * broken ("Entertainme/nt" on 720x720, 2026-10-20); a word that
+             * still does not fit (720x480) puts the title on one line,
+             * scrolling on the focused card (user 2026-12-18). */
+            if !root.title-long: Text {
                 text: root.card.title;
                 wrap: word-wrap;
                 overflow: elide;
                 max-height: 2 * 23px * root.s;
                 vertical-alignment: bottom;
                 color: root.ink;
-                /* Long names get a smaller size so a long word is not
-                 * broken ("Entertainme/nt" on 720x720, 2026-10-20). */
-                font-size: ((root.card.title.character-count > 22 ? 15px : 18px) * root.s) * Theme.text-scale;
+                font-size: (root.title-size) * Theme.text-scale;
+                font-weight: 700;
+            }
+            if root.title-long && root.focused: MarqueeText {
+                height: 23px * root.s * Theme.text-scale;
+                label: root.card.title;
+                text-color: root.ink;
+                text-size: root.title-size;
+                text-weight: 700;
+            }
+            if root.title-long && !root.focused: Text {
+                height: 23px * root.s * Theme.text-scale;
+                text: root.card.title;
+                overflow: elide;
+                vertical-alignment: center;
+                color: root.ink;
+                font-size: (root.title-size) * Theme.text-scale;
                 font-weight: 700;
             }
             if root.card.detail != "": Text {
@@ -1725,16 +1774,16 @@ component HomeSectionTitle inherits Rectangle {
         background: Theme.primary;
         visible: root.active;
     }
-    Text {
+    /* Long system names scroll on the selected section (user 2026-12-18). */
+    MarqueeText {
         x: root.active ? 14px : 0px;
         animate x { duration: 200ms; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
         y: 0; width: parent.width - self.x - (root.status != "" ? root.status-w + 8px : 0px); height: parent.height;
-        text: root.label;
-        vertical-alignment: center;
-        overflow: elide;
-        color: root.active ? Theme.text : Theme.text-secondary;
-        font-size: (root.label-size) * Theme.text-scale;
-        font-weight: 600;
+        label: root.label;
+        active: root.active;
+        text-color: root.active ? Theme.text : Theme.text-secondary;
+        text-size: root.label-size;
+        text-weight: 600;
     }
     if root.status != "": Text {
         x: parent.width - root.status-w; y: 0; width: root.status-w; height: parent.height;
@@ -2416,17 +2465,17 @@ component SavesPage inherits Rectangle {
             x: root.pad; y: root.pad * 0.6; width: root.width - 2 * root.pad; height: root.head-h;
             spacing: 2px * root.s;
             alignment: center;
-            Text {
-                text: root.system-name;
-                color: Theme.primary;
-                font-size: (12px * root.s) * Theme.text-scale; font-weight: 700; letter-spacing: 1.2px;
-                overflow: elide;
+            MarqueeText {
+                height: 14.4px * root.s * Theme.text-scale;
+                label: root.system-name;
+                text-color: Theme.primary;
+                text-size: 12px * root.s; text-weight: 700; text-letter-spacing: 1.2px;
             }
-            Text {
-                text: root.title;
-                color: Theme.text;
-                font-size: ((root.short ? 19px : 22px) * root.s) * Theme.text-scale; font-weight: 700;
-                overflow: elide;
+            MarqueeText {
+                height: (root.short ? 23px : 26.4px) * root.s * Theme.text-scale;
+                label: root.title;
+                text-color: Theme.text;
+                text-size: (root.short ? 19px : 22px) * root.s; text-weight: 700;
             }
         }
 
@@ -2481,17 +2530,17 @@ component SavesPage inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     spacing: 2px * root.s;
-                    Text {
-                        text: root.fresh ? root.fresh-label : root.index == 0 ? root.continue-label : root.cur.label;
-                        color: #ffffff;
-                        font-size: (20px * root.s) * Theme.text-scale; font-weight: 700;
-                        overflow: elide;
+                    MarqueeText {
+                        height: 24px * root.s * Theme.text-scale;
+                        label: root.fresh ? root.fresh-label : root.index == 0 ? root.continue-label : root.cur.label;
+                        text-color: #ffffff;
+                        text-size: 20px * root.s; text-weight: 700;
                     }
-                    Text {
-                        text: root.fresh ? root.note : root.index == 0 ? root.cur.label + "  •  " + root.cur.detail : root.cur.detail;
-                        color: root.cur.deleting ? Theme.error : #d8dbe0;
-                        font-size: (13px * root.s) * Theme.text-scale; font-weight: root.cur.deleting ? 600 : 400;
-                        overflow: elide;
+                    MarqueeText {
+                        height: 15.6px * root.s * Theme.text-scale;
+                        label: root.fresh ? root.note : root.index == 0 ? root.cur.label + "  •  " + root.cur.detail : root.cur.detail;
+                        text-color: root.cur.deleting ? Theme.error : #d8dbe0;
+                        text-size: 13px * root.s; text-weight: root.cur.deleting ? 600 : 400;
                     }
                 }
             }
@@ -2556,11 +2605,12 @@ component SavesPage inherits Rectangle {
                     x: 8px * root.s; y: root.thumb-h + 3px * root.s;
                     width: parent.width - 16px * root.s; height: root.card-h - root.thumb-h - 6px * root.s;
                     alignment: center;
-                    Text {
-                        text: item.label;
-                        color: save-card.sel ? Theme.on-secondary-container : Theme.text;
-                        font-size: (13px * root.s) * Theme.text-scale; font-weight: 600;
-                        overflow: elide;
+                    MarqueeText {
+                        height: 15.6px * root.s * Theme.text-scale;
+                        label: item.label;
+                        active: save-card.sel;
+                        text-color: save-card.sel ? Theme.on-secondary-container : Theme.text;
+                        text-size: 13px * root.s; text-weight: 600;
                     }
                     Text {
                         text: item.short;
@@ -2709,13 +2759,13 @@ component GameDetailsPage inherits Rectangle {
             width: root.width - root.text-x - root.pad; height: root.hero-h;
             spacing: 6px * root.s;
 
-            Text {
-                text: root.system-name;
-                color: Theme.primary;
-                font-size: (12px * root.s) * Theme.text-scale;
-                font-weight: 700;
-                letter-spacing: 1.2px;
-                overflow: elide;
+            MarqueeText {
+                height: 14.4px * root.s * Theme.text-scale;
+                label: root.system-name;
+                text-color: Theme.primary;
+                text-size: 12px * root.s;
+                text-weight: 700;
+                text-letter-spacing: 1.2px;
                 vertical-stretch: 0;
             }
             Text {
@@ -2728,11 +2778,11 @@ component GameDetailsPage inherits Rectangle {
                 max-height: 26px * root.s * 2.6;
                 vertical-stretch: 0;
             }
-            if root.meta != "": Text {
-                text: root.meta;
-                color: Theme.text-secondary;
-                font-size: (14px * root.s) * Theme.text-scale;
-                overflow: elide;
+            if root.meta != "": MarqueeText {
+                height: 16.8px * root.s * Theme.text-scale;
+                label: root.meta;
+                text-color: Theme.text-secondary;
+                text-size: 14px * root.s;
                 vertical-stretch: 0;
             }
             if root.chips.length > 0: Rectangle {
@@ -2865,13 +2915,12 @@ component AppEntryRow inherits Rectangle {
             text-weight: 600;
             active: root.focused;
         }
-        if root.entry.detail != "": Text {
+        if root.entry.detail != "": MarqueeText {
             height: 18px * root.s;
-            text: root.entry.detail;
-            color: root.focused ? Theme.on-secondary-container.transparentize(0.25) : Theme.text-secondary;
-            font-size: (13px * root.s) * Theme.text-scale;
-            overflow: elide;
-            vertical-alignment: center;
+            label: root.entry.detail;
+            active: root.focused;
+            text-color: root.focused ? Theme.on-secondary-container.transparentize(0.25) : Theme.text-secondary;
+            text-size: 13px * root.s;
         }
     }
     Rectangle {
@@ -2969,13 +3018,13 @@ component AppPage inherits Rectangle {
         width: root.width - root.text-x - root.pad; height: root.hero;
         alignment: center;
         spacing: 6px * root.s;
-        Text {
-            text: root.kicker;
-            color: Theme.primary;
-            font-size: (12px * root.s) * Theme.text-scale;
-            font-weight: 700;
-            letter-spacing: 1.2px;
-            overflow: elide;
+        MarqueeText {
+            height: 14.4px * root.s * Theme.text-scale;
+            label: root.kicker;
+            text-color: Theme.primary;
+            text-size: 12px * root.s;
+            text-weight: 700;
+            text-letter-spacing: 1.2px;
         }
         MarqueeText {
             height: 34px * root.s;
@@ -2985,11 +3034,11 @@ component AppPage inherits Rectangle {
             text-weight: 700;
             active: true;
         }
-        if root.meta != "": Text {
-            text: root.meta;
-            color: Theme.text-secondary;
-            font-size: (14px * root.s) * Theme.text-scale;
-            overflow: elide;
+        if root.meta != "": MarqueeText {
+            height: 16.8px * root.s * Theme.text-scale;
+            label: root.meta;
+            text-color: Theme.text-secondary;
+            text-size: 14px * root.s;
         }
         if root.chips.length > 0: Rectangle {
             height: app-chips.height + 4px * root.s;
@@ -3151,6 +3200,8 @@ export component HomeWindow inherits Window {
     property <int> controller-count: root.topbar-controllers.length;
 
     in-out property <bool> settings-open: false;
+    /* Rows of the focused Files pane (the position chip of Files). */
+    out property <int> files-visible-rows: files-app.visible-rows;
     in property <string> list-pos-text: "";
     in property <bool> list-pos-shown: false;
 
@@ -5161,19 +5212,20 @@ export component HomeWindow inherits Window {
              * is a whole shading pass per frame on the Mali-G31. */
             visible: root.settings-open;
 
-            Text {
+            MarqueeText {
                 x: 18px;
                 y: 14px;
                 /* Within the rail: a long translation ("Λεπτομέρειες
-                 * παιχνιδιού") ran into the page title. A static header. */
+                 * παιχνιδιού") ran into the page title; a long system name
+                 * scrolls (user 2026-12-18). */
                 width: root.settings-rail-width;
-                overflow: elide;
-                text: root.oob-active ? root.i18n-strings[386]
+                height: 34px * Theme.text-scale;
+                label: root.oob-active ? root.i18n-strings[386]
                     : root.details-active ? (root.details-shell-title != "" ? root.details-shell-title : root.i18n-strings[522])
                     : root.i18n-strings[3];
-                color: Theme.text;
-                font-size: (28px) * Theme.text-scale;
-                font-weight: 600;
+                text-color: Theme.text;
+                text-size: 28px;
+                text-weight: 600;
                 visible: !root.app-shell && !root.shell-covered;
             }
 
@@ -5273,16 +5325,14 @@ export component HomeWindow inherits Window {
                     x: 0; y: 0; width: parent.width; height: root.settings-content-y + 24px;
                     background: @linear-gradient(180deg, Theme.primary.transparentize(0.68) 0%, Theme.background.transparentize(1.0) 100%);
                 }
-                if root.app-shell: Text {
+                if root.app-shell: MarqueeText {
                     x: root.settings-content-x; y: 6px;
                     width: root.settings-content-width; height: 16px;
-                    vertical-alignment: center;
-                    text: root.app-shell-kicker.to-uppercase();
-                    color: Theme.primary;
-                    font-size: (12px) * Theme.text-scale;
-                    font-weight: 700;
-                    letter-spacing: 1.2px;
-                    overflow: elide;
+                    label: root.app-shell-kicker.to-uppercase();
+                    text-color: Theme.primary;
+                    text-size: 12px;
+                    text-weight: 700;
+                    text-letter-spacing: 1.2px;
                 }
                 if root.app-shell && root.app-shell-meta != "": MarqueeText {
                     x: root.settings-content-x; y: 54px;
@@ -6851,7 +6901,7 @@ export component HomeWindow inherits Window {
                     enabled: false;
                 }
             }
-            FilesApp {
+            files-app := FilesApp {
                 x: 0; y: 0; width: parent.width; height: parent.height;
                 visible: root.files-open && root.settings-title-view == 58;
                 s: min(root.home-s, max(1.0, self.width / 640px));
@@ -7060,13 +7110,13 @@ export component HomeWindow inherits Window {
                     }
                 }
             }
-            Text {
-                horizontal-alignment: center;
-                text: root.launch-title;
-                color: Theme.text;
-                font-size: (24px * launch-view.s) * Theme.text-scale;
-                font-weight: 700;
-                overflow: elide;
+            MarqueeText {
+                height: 28.8px * launch-view.s * Theme.text-scale;
+                align-center: true;
+                label: root.launch-title;
+                text-color: Theme.text;
+                text-size: 24px * launch-view.s;
+                text-weight: 700;
             }
             HorizontalLayout {
                 alignment: center;

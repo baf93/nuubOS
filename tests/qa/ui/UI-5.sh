@@ -1,4 +1,4 @@
-# title: Settings lists: Up on the first row wraps to the last, Down on the last back to the first; R1/L1 page a screen; L2/R2 move the keyboard cursor; nothing restarts
+# title: Settings lists: Up on the first row wraps to the last, Down on the last back to the first; R1/L1 page a screen; Connectivity shows the position chip; L2/R2 move the keyboard cursor; nothing restarts
 # level: nightly
 # layer: D
 # timeout: 180
@@ -44,6 +44,18 @@ ui_press '{'
 ui_shot kb1; n="$(ui_shot_pixels kb1 kb0)"; check "L2 moves the caret ($n pixels change)" test "$n" -gt 20 -a "$n" -lt 5000
 ui_press '}'
 ui_shot kb2; n="$(ui_shot_pixels kb2 kb0)"; check "R2 moves it back ($n pixels differ from before, antialiasing only)" test "$n" -ge 0 -a "$n" -lt 20
+# The position chip ("3 / 12") in a list with its own moves: Connectivity
+# (user 2026-12-18: it showed only in the lists of the Settings router).
+# Keyboard, Profile and General closed, then the rail's next category.
+ui_press BBB 400
+ui_press D
+ui_press A
+ui_shot conn0
+ui_press D 100
+ui_shot conn1
+sleep 2
+ui_shot conn2
+n="$(ui_shot_pixels conn1 conn2)"; check "Connectivity: Down shows the position chip, it goes again ($n pixels)" test "$n" -gt 300
 ui_press BBBB 400
 check "back to Home (ui-context home)" ui_wait_ctx home 5
 check "idle (no game started)" qa_idle

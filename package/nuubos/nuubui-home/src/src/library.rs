@@ -938,9 +938,14 @@ fn with_previews(ui: &HomeWindow, mut card: HomeCard, paths: &[String]) -> HomeC
     card
 }
 
+fn longest_word(title: &str) -> String {
+    title.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("").to_string()
+}
+
 fn with_x_units(mut cards: Vec<HomeCard>) -> Vec<HomeCard> {
     let mut units = 0.0;
     for c in cards.iter_mut() {
+        c.title_word = longest_word(&c.title).into();
         c.x_units = units;
         units += c.aspect;
     }
@@ -1896,20 +1901,31 @@ pub fn set_list_view(ui: &HomeWindow, on: bool) {
     }
 }
 
-fn move_grid(ui: &HomeWindow, delta: i32) -> bool {
+fn move_grid(ui: &HomeWindow, delta: i32, sideways: bool) -> bool {
     let count = ui.get_library_games().row_count() as i32;
     let next = ui.get_library_index() + delta;
     if count == 0 || next < 0 || next >= count {
         return false;
     }
-    /* Left/right stay on the current grid row. */
+    /* Left/right stay on the current grid row. Up/down in the one-column
+     * list also move by one: they were taken for left/right and never
+     * moved (nightly 3, found 2026-12-18). */
     let cols = ui.get_library_columns().max(1);
-    if delta.abs() == 1 && next / cols != ui.get_library_index() / cols {
+    if sideways && next / cols != ui.get_library_index() / cols {
         return false;
     }
     ui.set_library_index(next);
     refresh_grid_window(ui);
+    if !sideways || ui.get_library_list() {
+        flash_grid_position(ui, next, count);
+    }
     true
+}
+
+/* "12 / 58" for a moment, as in the Settings lists. */
+fn flash_grid_position(ui: &HomeWindow, index: i32, count: i32) {
+    let visible = ui.get_library_visible_rows().max(1) * ui.get_library_columns().max(1);
+    crate::flash_list_position(ui, index, count, visible);
 }
 
 /* L2/R2 in a game list (GitHub #14): one screen of rows up or down,
@@ -1929,6 +1945,7 @@ fn page_grid(ui: &HomeWindow, delta: i32) -> bool {
     }
     ui.set_library_index(next);
     refresh_grid_window(ui);
+    flash_grid_position(ui, next, count);
     true
 }
 
@@ -1977,13 +1994,13 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
     let grid = ui.get_library_open();
     let cols = ui.get_library_columns().max(1);
     let moved = match action {
-        "menu_up" => if grid { move_grid(ui, -cols) } else { move_row(ui, -1) },
-        "menu_down" => if grid { move_grid(ui, cols) } else { move_row(ui, 1) },
+        "menu_up" => if grid { move_grid(ui, -cols, false) } else { move_row(ui, -1) },
+        "menu_down" => if grid { move_grid(ui, cols, false) } else { move_row(ui, 1) },
         /* The list has one column: left/right page it. */
         "menu_left" if grid && ui.get_library_list() => page_grid(ui, -1),
         "menu_right" if grid && ui.get_library_list() => page_grid(ui, 1),
-        "menu_left" => if grid { move_grid(ui, -1) } else { move_column(ui, -1) },
-        "menu_right" => if grid { move_grid(ui, 1) } else { move_column(ui, 1) },
+        "menu_left" => if grid { move_grid(ui, -1, true) } else { move_column(ui, -1) },
+        "menu_right" => if grid { move_grid(ui, 1, true) } else { move_column(ui, 1) },
         "page_prev" | "page_next" if grid => {
             if switch_grid(ui, if action == "page_prev" { -1 } else { 1 }) {
                 play_ui_sound("menu_right");

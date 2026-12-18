@@ -125,6 +125,8 @@ component FilePaneView inherits Rectangle {
     property <length> head-h: 54px * root.s;
     property <length> row-h: (root.pane.places ? 52px : 32px) * root.s;
     property <length> list-h: root.height - root.head-h - 4px * root.s;
+    /* Rows that fit (the list position chip, ui.md "List position"). */
+    out property <int> visible-rows: max(1, floor(root.list-h / root.row-h));
     property <length> scroll: max(0px, min(root.pane.index * root.row-h - (root.list-h - root.row-h) / 2,
         root.pane.rows.length * root.row-h - root.list-h));
 
@@ -136,14 +138,13 @@ component FilePaneView inherits Rectangle {
     Rectangle {
         x: 0; y: 0; width: parent.width; height: root.head-h;
         background: root.active ? Theme.accent.mix(Theme.background, 0.34) : Theme.surface-container;
-        Text {
+        MarqueeText {
             x: 12px * root.s; y: 6px * root.s; width: parent.width - 24px * root.s; height: 22px * root.s;
-            text: root.pane.title;
-            color: root.active ? Theme.accent-text : Theme.text-secondary;
-            font-size: (16px * root.s) * Theme.text-scale;
-            font-weight: 700;
-            overflow: elide;
-            vertical-alignment: center;
+            label: root.pane.title;
+            active: root.active;
+            text-color: root.active ? Theme.accent-text : Theme.text-secondary;
+            text-size: 16px * root.s;
+            text-weight: 700;
         }
         MarqueeText {
             x: 12px * root.s; y: 29px * root.s; width: parent.width - 24px * root.s; height: 20px * root.s;
@@ -213,6 +214,7 @@ export component FilesApp inherits Rectangle {
     property <length> status-h: 32px * root.s;
     property <length> pane-w: (root.width - 2 * root.pad - 6px * root.s) / 2;
     property <length> pane-h: root.height - root.title-h - root.status-h - root.pad;
+    out property <int> visible-rows: root.active == 0 ? left-pane.visible-rows : right-pane.visible-rows;
 
     background: Theme.background;
 
@@ -232,7 +234,7 @@ export component FilesApp inherits Rectangle {
         font-size: (13px * root.s) * Theme.text-scale;
         vertical-alignment: center;
     }
-    FilePaneView {
+    left-pane := FilePaneView {
         x: root.pad; y: root.title-h; width: root.pane-w; height: root.pane-h;
         pane: root.left;
         active: root.active == 0;
@@ -240,7 +242,7 @@ export component FilesApp inherits Rectangle {
         empty-text: root.empty-text;
         loading-text: root.loading-text;
     }
-    FilePaneView {
+    right-pane := FilePaneView {
         x: root.pad + root.pane-w + 6px * root.s; y: root.title-h; width: root.pane-w; height: root.pane-h;
         pane: root.right;
         active: root.active == 1;

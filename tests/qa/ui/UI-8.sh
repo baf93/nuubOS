@@ -42,7 +42,14 @@ ui_press UUUD 200
 ui_shot s0
 ui_press A 400
 ui_shot l0; r="$(ui_shot_check l0 s0)"; check "a system opens as a list: $r" test $? = 0
-ui_press D; ui_shot l1; r="$(ui_shot_check l1 l0)"; check "Down moves in the list: $r" test $? = 0
+# Two Downs: the highlight leaves the first row. Only the list column below
+# it is compared: the selected title's marquee alone changed 1 % of the
+# screen, so a list that never moved passed (found 2026-12-18).
+ui_press DD 300; ui_shot l1
+n="$(ui_shot_region l1 l0 0.03 0.36 0.5 0.9)"; check "Down moves in the list ($n pixels of the list change)" test "$n" -gt 2000
+# The position chip ("3 / 58") bottom right, gone a moment later.
+sleep 2; ui_shot l1b
+n="$(ui_shot_region l1 l1b 0.8 0.83 1 0.95)"; check "the list shows its position chip, then hides it ($n pixels)" test "$n" -gt 300
 ui_press R; ui_shot l2; n="$(ui_shot_pixels l2 l1)"
 check "Right pages the list or stays at its end ($n pixels differ)" test "$n" -ge 0
 ui_press B 400

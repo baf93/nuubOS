@@ -668,20 +668,20 @@ export component MediaApp inherits Rectangle {
             text-weight: 700;
             active: true;
         }
-        Text {
+        MarqueeText {
             x: album.info-x; y: root.pad + 40px * root.s; width: album.info-w;
-            text: root.album-artist;
-            color: Theme.accent-light;
-            font-size: (18px * root.s) * Theme.text-scale;
-            font-weight: 600;
-            overflow: elide;
+            height: 21.6px * root.s * Theme.text-scale;
+            label: root.album-artist;
+            text-color: Theme.accent-light;
+            text-size: 18px * root.s;
+            text-weight: 600;
         }
-        Text {
+        MarqueeText {
             x: album.info-x; y: root.pad + 66px * root.s; width: album.info-w;
-            text: root.album-meta;
-            color: Theme.text-secondary;
-            font-size: (14px * root.s) * Theme.text-scale;
-            overflow: elide;
+            height: 16.8px * root.s * Theme.text-scale;
+            label: root.album-meta;
+            text-color: Theme.text-secondary;
+            text-size: 14px * root.s;
         }
         Rectangle {
             x: album.list-x; y: album.list-y; width: album.list-w; height: album.list-h;
@@ -756,22 +756,22 @@ export component MediaApp inherits Rectangle {
             align-center: np.stacked;
             active: true;
         }
-        Text {
+        MarqueeText {
             x: np.col-x; y: np.text-y + 42px * root.s; width: np.col-w;
-            text: root.np-artist;
-            color: Theme.text;
-            font-size: (19px * root.s) * Theme.text-scale;
-            font-weight: 600;
-            overflow: elide;
-            horizontal-alignment: np.stacked ? center : left;
+            height: 22.8px * root.s * Theme.text-scale;
+            label: root.np-artist;
+            text-color: Theme.text;
+            text-size: 19px * root.s;
+            text-weight: 600;
+            align-center: np.stacked;
         }
-        Text {
+        MarqueeText {
             x: np.col-x; y: np.text-y + 68px * root.s; width: np.col-w;
-            text: root.np-album;
-            color: Theme.text-secondary;
-            font-size: (15px * root.s) * Theme.text-scale;
-            overflow: elide;
-            horizontal-alignment: np.stacked ? center : left;
+            height: 19px * root.s * Theme.text-scale;
+            label: root.np-album;
+            text-color: Theme.text-secondary;
+            text-size: 15px * root.s;
+            align-center: np.stacked;
         }
         MediaProgress {
             x: np.col-x; y: np.progress-y; width: np.col-w;

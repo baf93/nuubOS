@@ -81,6 +81,25 @@ pa, pb = a[3][start:], b[3][start:]
 print(sum(1 for i in range(0, len(pa), 3) if pa[i:i+3] != pb[i:i+3]))
 PY
 }
+# ui_shot_region NAME OTHER X0 Y0 X1 Y1: pixels that differ inside a box
+# given in fractions of the screen (a marquee elsewhere does not count).
+ui_shot_region() {
+    python3 - "$QA_RUN/shots/$1.ppm" "$QA_RUN/shots/$2.ppm" "$3" "$4" "$5" "$6" <<'PY'
+import sys
+a, b = (open(p, 'rb').read().split(b'\n', 3) for p in sys.argv[1:3])
+if a[1] != b[1]:
+    print(-1); sys.exit(0)
+w, h = map(int, a[1].split())
+x0, y0, x1, y1 = (float(v) for v in sys.argv[3:7])
+n = 0
+for y in range(int(y0 * h), int(y1 * h)):
+    for x in range(int(x0 * w), int(x1 * w)):
+        i = (y * w + x) * 3
+        if a[3][i:i+3] != b[3][i:i+3]:
+            n += 1
+print(n)
+PY
+}
 # ui_shot_until NAME SECONDS CHECK...: takes NAME again every half second
 # until CHECK (e.g. ui_shot_same NAME top) passes or SECONDS pass: the UI
 # settles later under load, a fixed sleep made UI-4/UI-5 flaky. Prints the
@@ -94,4 +113,4 @@ ui_shot_until() {
     done
     printf '%s\n' "$out"; return "$rc"
 }
-export -f ui_shot_until ui_ctx ui_pid ui_press ui_wait_ctx ui_shot ui_shot_check ui_shot_same ui_shot_pixels
+export -f ui_shot_region ui_shot_until ui_ctx ui_pid ui_press ui_wait_ctx ui_shot ui_shot_check ui_shot_same ui_shot_pixels

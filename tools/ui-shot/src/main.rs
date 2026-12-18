@@ -1504,7 +1504,10 @@ fn main() {
     }
     fn units(mut v: Vec<HomeCard>) -> ModelRc<HomeCard> {
         let mut u = 0.0;
-        for c in v.iter_mut() { c.x_units = u; u += c.aspect; }
+        for c in v.iter_mut() {
+            c.title_word = c.title.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("").into();
+            c.x_units = u; u += c.aspect;
+        }
         ModelRc::from(Rc::new(VecModel::from(v)))
     }
     let recent = units(vec![

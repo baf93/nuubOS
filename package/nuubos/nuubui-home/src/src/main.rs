@@ -4011,7 +4011,8 @@ thread_local! {
 thread_local! {
     /* The last list move of a Settings action: (row, count), for the
      * position indicator (show_list_position). */
-    static LIST_POS: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+    /* (row, count, rows on screen; 0 = the Settings list's) */
+    static LIST_POS: std::cell::Cell<Option<(i32, i32, i32)>> = const { std::cell::Cell::new(None) };
     static LIST_POS_TIMER: slint::Timer = slint::Timer::default();
 }
 
@@ -4024,21 +4025,37 @@ fn move_model_selection(current: i32, count: i32, delta: i32) -> i32 {
     } else {
         (current + delta).rem_euclid(count)
     };
-    LIST_POS.with(|p| p.set(Some((next, count))));
+    LIST_POS.with(|p| p.set(Some((next, count, 0))));
     next
+}
+
+/* A list with its own row height (Files) tells how many rows fit. */
+pub(crate) fn set_list_visible_rows(rows: i32) {
+    LIST_POS.with(|p| {
+        if let Some((i, n, _)) = p.get() {
+            p.set(Some((i, n, rows)));
+        }
+    });
 }
 
 /* "12 / 40" for a moment after a move up or down in a list longer than
  * the screen (home.slint list-pos); a wrap shows "1 / 40". Not on the
  * keyboard (its keys move through the same function) nor in pickers. */
 fn show_list_position(ui: &HomeWindow, action: &str) {
-    let Some((index, count)) = LIST_POS.with(|p| p.take()) else { return };
+    let Some((index, count, rows)) = LIST_POS.with(|p| p.take()) else { return };
     if !matches!(action, "menu_up" | "menu_down" | "page_prev" | "page_next") || ui.get_settings_view() == 6
         || ui.get_avatar_picker_open() || ui.get_datetime_picker_open() || ui.get_notes_open() {
         return;
     }
-    let visible = if ui.get_settings_choice_open() { ui.get_settings_choice_visible_rows() }
+    let visible = if rows > 0 { rows }
+        else if ui.get_settings_choice_open() { ui.get_settings_choice_visible_rows() }
         else { ui.get_settings_list_visible_rows() };
+    flash_list_position(ui, index, count, visible);
+}
+
+/* The chip itself, also for the game lists (library.rs: nightly 3, the
+ * game list had none). */
+pub(crate) fn flash_list_position(ui: &HomeWindow, index: i32, count: i32, visible: i32) {
     if count <= visible.max(1) {
         return;
     }
@@ -4050,6 +4067,18 @@ fn show_list_position(ui: &HomeWindow, action: &str) {
             ui.set_list_pos_shown(false);
         }
     }));
+}
+
+/* One input action of a page with its own router (Files, Media, Web,
+ * Game Settings, PortMaster, ...): afterwards the position chip of the
+ * list it moved, as handle_settings_action does for Settings (nightly 3:
+ * the chip showed only in the Settings router's lists). */
+fn routed(ui: &HomeWindow, action: &str, f: impl FnOnce()) {
+    LIST_POS.with(|p| p.set(None));
+    f();
+    if !PAGING.with(|p| p.get()) {
+        show_list_position(ui, action);
+    }
 }
 
 /* L2/R2 in a Settings list (Discord 2026-12-10, TraceFractal: a faster way
@@ -5204,7 +5233,7 @@ fn handle_settings_action_inner(
         0 => match action {
             "menu_up" | "menu_down" => {
                 let current = ui.get_settings_selected_index();
-                let next = (current + if action == "menu_up" { 7 } else { 1 }).rem_euclid(8);
+                let next = move_model_selection(current, 8, if action == "menu_up" { -1 } else { 1 });
                 ui.set_settings_selected_index(next);
                 preview_category(ui, next);
             }
@@ -5261,7 +5290,7 @@ fn handle_settings_action_inner(
             "menu_up" | "menu_down" => {
                 let count = gameui::services_first(ui) + gameui::service_count();
                 let current = ui.get_connectivity_selected_index();
-                let next = (current + if action == "menu_up" { count - 1 } else { 1 }).rem_euclid(count);
+                let next = move_model_selection(current, count, if action == "menu_up" { -1 } else { 1 });
                 ui.set_connectivity_selected_index(next);
                 ui.set_connectivity_scroll(sectioned_scroll(ui, next, count, ui.get_connectivity_scroll(), (3, 6, ui.get_conn_split3())));
                 gameui::services_disarm(ui);
@@ -5345,11 +5374,11 @@ fn handle_settings_action_inner(
         }
         4 => match action {
             "menu_up" => {
-                ui.set_wifi_detail_index((ui.get_wifi_detail_index() + 9).rem_euclid(10));
+                ui.set_wifi_detail_index(move_model_selection(ui.get_wifi_detail_index(), 10, -1));
                 update_wifi_detail_scroll(ui);
             }
             "menu_down" => {
-                ui.set_wifi_detail_index((ui.get_wifi_detail_index() + 1).rem_euclid(10));
+                ui.set_wifi_detail_index(move_model_selection(ui.get_wifi_detail_index(), 10, 1));
                 update_wifi_detail_scroll(ui);
             }
             "menu_left" | "menu_right" if ui.get_wifi_detail_index() == 3 => {
@@ -5980,7 +6009,7 @@ fn route_input_action(
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    findui::handle_action(&ui, &action, &settings_active);
+                    routed(&ui, &action, || findui::handle_action(&ui, &action, &settings_active));
                 }
             });
         }
@@ -5998,7 +6027,7 @@ fn route_input_action(
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    webui::handle_action(&ui, &action, &settings_active);
+                    routed(&ui, &action, || webui::handle_action(&ui, &action, &settings_active));
                 }
             });
         }
@@ -6016,7 +6045,7 @@ fn route_input_action(
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    mediaui::handle_action(&ui, &action, &settings_active);
+                    routed(&ui, &action, || mediaui::handle_action(&ui, &action, &settings_active));
                 }
             });
         }
@@ -6034,7 +6063,7 @@ fn route_input_action(
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    filesui::handle_action(&ui, &action, &settings_active);
+                    routed(&ui, &action, || filesui::handle_action(&ui, &action, &settings_active));
                 }
             });
         }
@@ -6052,7 +6081,7 @@ fn route_input_action(
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    gameui::handle_details_action(&ui, &action, &settings_active);
+                    routed(&ui, &action, || gameui::handle_details_action(&ui, &action, &settings_active));
                 }
             });
         }
@@ -6071,7 +6100,7 @@ fn route_input_action(
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    moonlight::handle_action(&ui, &action, &settings_active);
+                    routed(&ui, &action, || moonlight::handle_action(&ui, &action, &settings_active));
                     apppage::refresh(&ui);
                 }
             });
@@ -6086,7 +6115,7 @@ fn route_input_action(
             let weak = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    portmasterui::handle_action(&ui, &action);
+                    routed(&ui, &action, || portmasterui::handle_action(&ui, &action));
                 }
             });
         }
@@ -6099,7 +6128,7 @@ fn route_input_action(
             let weak = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    netplayui::handle_action(&ui, &action);
+                    routed(&ui, &action, || netplayui::handle_action(&ui, &action));
                     netplayui::refresh(&ui);
                 }
             });
@@ -6117,7 +6146,7 @@ fn route_input_action(
             let weak = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    steamlink::handle_action(&ui, &action);
+                    routed(&ui, &action, || steamlink::handle_action(&ui, &action));
                     apppage::refresh(&ui);
                 }
             });
