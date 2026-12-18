@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Fri, 18 Dec 2026 09:06:55 +0100
+Subject: [PATCH] Finish the 2D lines before the next 3D render, not at VBlank;
+ screens stacked in memory (nuubOS)
+
+The emulation thread waited about 2 ms a frame at VBlank for the 2D
+workers (a game that halts until VBlank lets the last lines of the frame
+go by at once). Only the next 3D render (line 215) overwrites what they
+read, and the game's VBlank work hides the backlog until then. Each job
+carries the 3D layer's X scroll of its line, which the game may change
+in VBlank. The bottom screen's framebuffer follows the top one, so a
+frontend can show both stacked without a copy.
+---
+ src/GPU3D_Soft.cpp |  8 +++++++-
+ src/GPU3D_Soft.h   |  1 +
+ src/GPU_Soft.cpp   | 17 ++++++++++-------
+ src/GPU_Soft.h     |  9 ++++++---
+ 4 files changed, 24 insertions(+), 11 deletions(-)
+
+diff --git a/src/GPU3D_Soft.cpp b/src/GPU3D_Soft.cpp
+index d870f64..dda44c0 100644
+--- a/src/GPU3D_Soft.cpp
++++ b/src/GPU3D_Soft.cpp
+@@ -2008,6 +2008,13 @@ void SoftRenderer3D::RenderThreadFunc()
+ }
+ 
+ u32* SoftRenderer3D::GetLine(int line)
++{
++    return GetLine(line, GPU3D.RenderXPos);
++}
++
++// xpos: the 3D layer's X scroll when the line was emulated (the 2D workers
++// draw it later, after the game may have changed it)
++u32* SoftRenderer3D::GetLine(int line, u16 xpos)
+ {
+     if (GPU3D.AbortFrame)
+     {
+@@ -2026,7 +2033,6 @@ u32* SoftRenderer3D::GetLine(int line)
+     }
+ 
+     u32* rawline = &ColorBuffer[(line * ScanlineWidth) + FirstPixelOffset];
+-    u16 xpos = GPU3D.RenderXPos;
+     if (xpos == 0)
+         return rawline;
+ 
+diff --git a/src/GPU3D_Soft.h b/src/GPU3D_Soft.h
+index 693f7f9..befa104 100644
+--- a/src/GPU3D_Soft.h
++++ b/src/GPU3D_Soft.h
+@@ -43,6 +43,7 @@ public:
+     void RestartFrame() override;
+ 
+     u32* GetLine(int line) override;
++    u32* GetLine(int line, u16 xpos);
+ 
+     void SetupRenderThread();
+     void EnableRenderThread();
+diff --git a/src/GPU_Soft.cpp b/src/GPU_Soft.cpp
+index 3898e56..7bb93c1 100644
+--- a/src/GPU_Soft.cpp
++++ b/src/GPU_Soft.cpp
+@@ -40,11 +40,13 @@ SoftRenderer::SoftRenderer(melonDS::NDS& nds)
+     Jobs = std::make_unique<Job2D[]>(NumJobs);
+     PalSlots = std::make_unique<PalSlot2D[]>(NumPalSlots);
+ 
++    // the bottom screen right after the top one: a frontend can show both
++    // stacked straight from here, without a copy
+     const size_t len = 256 * 192;
+-    Framebuffer[0][0] = new u32[len];
+-    Framebuffer[0][1] = new u32[len];
+-    Framebuffer[1][0] = new u32[len];
+-    Framebuffer[1][1] = new u32[len];
++    Framebuffer[0][0] = new u32[2 * len];
++    Framebuffer[0][1] = Framebuffer[0][0] + len;
++    Framebuffer[1][0] = new u32[2 * len];
++    Framebuffer[1][1] = Framebuffer[1][0] + len;
+     BackBuffer = 0;
+ 
+     // the 2D renderers read the shadow units (see Job2D)
+@@ -57,9 +59,7 @@ SoftRenderer::~SoftRenderer()
+ {
+     Stop2DWorker();
+     delete[] Framebuffer[0][0];
+-    delete[] Framebuffer[0][1];
+     delete[] Framebuffer[1][0];
+-    delete[] Framebuffer[1][1];
+ }
+ 
+ void SoftRenderer::Reset()
+@@ -277,6 +277,7 @@ void SoftRenderer::FillJob(Job2D& job, u8 kind, u32 line)
+     job.ScreensEnabled = GPU.ScreensEnabled;
+     job.MasterBrightnessA = GPU.MasterBrightnessA;
+     job.MasterBrightnessB = GPU.MasterBrightnessB;
++    job.RenderXPos = GPU.GPU3D.GetRenderXPos();
+     GPU.GPU2D_A.SaveState(job.UnitA);
+     GPU.GPU2D_B.SaveState(job.UnitB);
+ }
+@@ -432,7 +433,7 @@ void SoftRenderer::DrawScanlineJob(const Job2D& job, int engine)
+         if (engine == 0)
+         {
+             // retrieve 3D output
+-            Output3D = Rend3D->GetLine(line);
++            Output3D = static_cast<SoftRenderer3D*>(Rend3D.get())->GetLine(line, job.RenderXPos);
+             // draw BG/OBJ layers, then the final screen output
+             Rend2D_A->DrawScanline(line);
+             DrawScanlineA(line, dst, job.MasterBrightnessA);
+@@ -754,6 +755,8 @@ void SoftRenderer::ExpandColor(u32* dst)
+ 
+ bool SoftRenderer::GetFramebuffers(void** top, void** bottom)
+ {
++    // normally drained at line 215 already
++    Drain2D();
+     int frontbuf = BackBuffer ^ 1;
+     *top = Framebuffer[frontbuf][0];
+     *bottom = Framebuffer[frontbuf][1];
+diff --git a/src/GPU_Soft.h b/src/GPU_Soft.h
+index 60c6a11..d79fcb1 100644
+--- a/src/GPU_Soft.h
++++ b/src/GPU_Soft.h
+@@ -47,9 +47,11 @@ public:
+     void DrawScanline(u32 line) override;
+     void DrawSprites(u32 line) override;
+ 
+-    // the 2D workers finish the frame's lines before VBlank (the 3D
+-    // render of the next frame overwrites the lines it reads)
+-    void VBlank() override { Drain2D(); }
++    // the 2D workers finish the frame's lines before the 3D render of the
++    // next frame starts (line 215: it overwrites the 3D lines engine A
++    // reads), not at VBlank: the game's VBlank work hides the backlog
++    void VBlank() override {}
++    void Start3DRendering() override { Drain2D(); Rend3D->RenderFrame(); }
+     void VBlankEnd() override {};
+ 
+     void AllocCapture(u32 bank, u32 start, u32 len) override {};
+@@ -82,6 +84,7 @@ private:
+         u16 VCount;
+         u16 MasterBrightnessA;
+         u16 MasterBrightnessB;
++        u16 RenderXPos;
+         u32 PalSlot;
+         alignas(8) u8 UnitA[GPU2D::StateMax];
+         alignas(8) u8 UnitB[GPU2D::StateMax];
