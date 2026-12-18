@@ -135,7 +135,11 @@ if [ "$NEED_DEVICE" = 1 ]; then
 . /etc/os-release; echo "version=$VERSION_ID"
 nuubos-updatectl status | grep -E '^(build|channel)='
 nuubos-update-apply status | grep -E '^slot='
-b=none; for d in /sys/class/power_supply/*; do [ "$(cat $d/type 2>/dev/null)" = Battery ] && b=$(cat $d/capacity) && echo "charging=$(cat $d/status)" && break; done; echo "battery=$b"
+# The percentage the console shows (statusd, per-model curve): the gauge's
+# own capacity reads ~20 points low on the CubeXX (29 % with 61 % shown,
+# 2026-12-18); it is only the fallback.
+b=none; for d in /sys/class/power_supply/*; do [ "$(cat $d/type 2>/dev/null)" = Battery ] && b=$(cat $d/capacity) && echo "charging=$(cat $d/status)" && echo "battery_gauge=$b" && break; done
+s=$(nuubos-systemctl status 2>/dev/null | sed -n 's/^battery.percent=//p'); [ "$b" != none ] && [ -n "$s" ] && [ "$s" -ge 0 ] 2>/dev/null && b=$s; echo "battery=$b"
 echo "model=$(tr -d '\0' < /proc/device-tree/model)"
 echo "dmesg_lines=$(dmesg | wc -l)"
 grep -q ' /media/sd2 ' /proc/mounts 2>/dev/null && echo have=sd2

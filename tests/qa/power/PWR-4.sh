@@ -22,5 +22,9 @@ else
     check "shown $shown < 80: threshold $thr above gauge $gauge" test "$thr" -gt "$gauge" -o "$thr" -eq 99
 fi
 check "limit restored ($orig)" remote "nuubos-systemctl set-charge-limit ${orig:-100}"
-check "off: threshold 100" bash -c "[ \"\${orig:-100}\" != 100 ] || [ \"\$(remote 'cat $B/charge_control_end_threshold')\" = 100 ]"
+# Off (100) only when that was the user's value: the check ran in a
+# sub-shell without $orig or remote(), so it failed with any other limit.
+if [ "${orig:-100}" = 100 ]; then
+    check "off: threshold 100" test "$(remote "cat $B/charge_control_end_threshold")" = 100
+fi
 qa_done
