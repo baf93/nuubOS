@@ -9,6 +9,7 @@
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <stdbool.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -195,6 +196,10 @@ struct client {
 	bool owns_gamepads;
 	/* This connection switched Web Mode input on (nuubos-webd). */
 	bool owns_web;
+	/* The gamepad owner takes the screenshot chord itself (SCREENSHOTS
+	 * OWN: the Emulation Service, RetroArch's own picture of the game);
+	 * otherwise inputd runs nuubos-screenshot (the screen as shown). */
+	bool takes_screenshots;
 	enum client_role role;
 	char buf[MAX_LINE];
 	size_t used;
@@ -1816,6 +1821,8 @@ static int stream_keys_fd = -1;
  */
 static bool hotkey_held;
 static bool hotkey_used;
+/* The same modifier outside games (ui_screenshot_event). */
+static bool ui_mod_held, ui_mod_used, ui_mod_sent;
 
 struct game_hotkey {
 	enum pad_control control;
@@ -2431,6 +2438,7 @@ static void set_gamepads(bool enabled)
 	pad_inject = 0;
 	hotkey_held = false;
 	hotkey_used = false;
+	ui_mod_held = false;
 	/* Every session starts with its controls as they are (REMAP). */
 	reset_game_remap();
 	log_message("gamepads %s", enabled ? "on" : "off");
@@ -2613,6 +2621,52 @@ static void send_game_hotkey(const char *action)
 	}
 }
 
+/* The screen as shown, into the active profile's screenshots folder
+ * (nuubos-screenshot posts the same notification as a game screenshot).
+ * Detached: a double fork, so no child is left to reap. At most one a
+ * second. */
+static void run_screenshot(void)
+{
+	static struct timespec last;
+	struct timespec now;
+	pid_t pid;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (last.tv_sec && (now.tv_sec - last.tv_sec) * 1000 +
+	    (now.tv_nsec - last.tv_nsec) / 1000000 < 1000)
+		return;
+	last = now;
+	if (diag_verbose())
+		log_message("screenshot: nuubos-screenshot");
+	pid = fork();
+	if (pid == 0) {
+		if (fork() == 0) {
+			setsid();
+			execl("/usr/bin/nuubos-screenshot", "nuubos-screenshot", (char *)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (pid > 0)
+		(void)waitpid(pid, NULL, 0);
+	else
+		log_message("screenshot: fork failed: %s", strerror(errno));
+}
+
+/* The screenshot chord: to the gamepad owner when it takes screenshots
+ * itself (games), otherwise the screen as shown. */
+static void screenshot_hotkey(void)
+{
+	size_t i;
+
+	for (i = 0; i < MAX_CLIENTS; i++)
+		if (clients[i].fd >= 0 && clients[i].owns_gamepads && clients[i].takes_screenshots) {
+			send_game_hotkey("screenshot");
+			return;
+		}
+	run_screenshot();
+}
+
 /* The Quick Menu button of a game controller. Returns true if consumed. */
 static bool game_modifier_event(const struct input_dev *input,
 				const struct input_event *ev)
@@ -2671,8 +2725,10 @@ static bool game_hotkey_event(const struct input_dev *input,
 		const struct pad_source *src = &map->src[c];
 		bool fire = false;
 
-		/* Browser and terminal: only Quit closes them like a game. */
-		if (web_on && strcmp(game_hotkeys[i].action, "quit") != 0)
+		/* Browser and terminal: only Quit closes them like a game
+		 * (and the screenshot chord works everywhere). */
+		if (web_on && strcmp(game_hotkeys[i].action, "quit") != 0 &&
+		    strcmp(game_hotkeys[i].action, "screenshot") != 0)
 			continue;
 		if (src->code < 0 || src->code != ev->code)
 			continue;
@@ -2692,6 +2748,8 @@ static bool game_hotkey_event(const struct input_dev *input,
 			hotkey_used = true;
 			if (!strcmp(game_hotkeys[i].action, "stylus"))
 				send_game_hotkey(stylus_hotkey(map));
+			else if (!strcmp(game_hotkeys[i].action, "screenshot"))
+				screenshot_hotkey();
 			else
 				send_game_hotkey(game_hotkeys[i].action);
 		}
@@ -3021,6 +3079,7 @@ static void set_web(bool enabled, bool terminal)
 	web_on = enabled;
 	hotkey_held = false;
 	hotkey_used = false;
+	ui_mod_held = false;
 	if (enabled) {
 		web_terminal = terminal;
 		web_map = terminal ? term_keys : web_keys;
@@ -3432,6 +3491,12 @@ static void handle_command(struct client *client, const char *line)
 		return;
 	}
 
+	if (strcmp(line, "SCREENSHOTS OWN") == 0 && client->owns_gamepads) {
+		client->takes_screenshots = true;
+		(void)write_all(client->fd, "OK\n");
+		return;
+	}
+
 	if (strncmp(line, "HOTKEYS ", 8) == 0 && client->owns_gamepads) {
 		set_game_hotkeys(line + 8);
 		(void)write_all(client->fd, "OK\n");
@@ -3453,6 +3518,7 @@ static void handle_command(struct client *client, const char *line)
 
 	if (strcmp(line, "GAMEPADS OFF") == 0) {
 		client->owns_gamepads = false;
+		client->takes_screenshots = false;
 		set_gamepads(false);
 		(void)write_all(client->fd, "OK\n");
 		return;
@@ -3628,6 +3694,7 @@ static void process_client(struct client *client)
 		client->fd = -1;
 		client->owns_gamepads = false;
 		client->owns_web = false;
+		client->takes_screenshots = false;
 		client->subscribed = false;
 		client->role = CLIENT_ROLE_GENERIC;
 		client->used = 0;
@@ -3715,6 +3782,7 @@ static void accept_client(int server_fd)
 			clients[i].subscribed = false;
 			clients[i].owns_gamepads = false;
 			clients[i].owns_web = false;
+			clients[i].takes_screenshots = false;
 			clients[i].role = CLIENT_ROLE_GENERIC;
 			clients[i].used = 0;
 			return;
@@ -3863,6 +3931,81 @@ static void process_navigation_abs(struct input_dev *input,
 	}
 }
 
+/*
+ * The screenshot chord outside games (Home, Settings, the Quick Menu over
+ * them): the Quick Menu button is held back until it is released; the
+ * screenshot control pressed meanwhile takes a screenshot and the menu
+ * does not open. Any other control while it is held lets the press
+ * through first (the menu opens on press as before). The control is the
+ * user's screenshot chord (HOTKEYS), an axis with the game thresholds.
+ */
+static bool ui_screenshot_event(const struct input_dev *input,
+				const struct input_event *ev)
+{
+	const struct padmap *map = padmap_for(input->controller_id);
+	const struct pad_source *mode, *shot = NULL;
+	size_t i;
+
+	if (!map || (ev->type != EV_KEY && ev->type != EV_ABS))
+		return false;
+	mode = &map->src[PAD_MODE];
+	if (ev->type == EV_KEY && mode->is_key && mode->code == ev->code) {
+		if (ev->value == 1) {
+			ui_mod_held = true;
+			ui_mod_used = false;
+			ui_mod_sent = false;
+			memset(hotkey_axis_down, 0, sizeof(hotkey_axis_down));
+		} else if (ev->value == 0 && ui_mod_held) {
+			ui_mod_held = false;
+			if (!ui_mod_used && !ui_mod_sent) {
+				mapped_press_count++;
+				emit_action_state("quick_menu", "pressed");
+			}
+			if (!ui_mod_used)
+				emit_action_state("quick_menu", "released");
+		} else if (ev->value == 0) {
+			return false;
+		}
+		return true;
+	}
+	if (!ui_mod_held)
+		return false;
+	for (i = 0; i < GAME_HOTKEY_COUNT; i++)
+		if (!strcmp(game_hotkeys[i].action, "screenshot"))
+			shot = &map->src[game_hotkeys[i].control];
+	if (shot && shot->code >= 0 && shot->code == ev->code &&
+	    (ev->type == EV_KEY) == shot->is_key) {
+		bool fire;
+
+		if (ev->type == EV_KEY) {
+			fire = ev->value == 1;
+		} else {
+			enum pad_control c = (enum pad_control)(shot - map->src);
+			int n = normalize_abs(input, ev->code, ev->value);
+			int travel = shot->dir == 1 ? n : shot->dir == -1 ? -n :
+				     shot->dir == 2 ? (n + 100) / 2 : (100 - n) / 2;
+			bool down = hotkey_axis_down[c] ? travel >= 30 : travel >= 50;
+
+			fire = down && !hotkey_axis_down[c];
+			hotkey_axis_down[c] = down;
+		}
+		if (fire && !ui_mod_sent) {
+			ui_mod_used = true;
+			run_screenshot();
+			return true;
+		}
+		if (!ui_mod_sent)
+			return true;
+	}
+	if (ev->type == EV_KEY && ev->value == 1 && !ui_mod_used && !ui_mod_sent) {
+		/* another control: the menu opens now, as it always did */
+		ui_mod_sent = true;
+		mapped_press_count++;
+		emit_action_state("quick_menu", "pressed");
+	}
+	return false;
+}
+
 static void process_events(struct input_dev *input,
 			   const struct input_event *events, size_t count)
 {
@@ -3910,6 +4053,10 @@ static void process_events(struct input_dev *input,
 					continue;
 			}
 		}
+
+		if (!gamepads_on && !web_on && input_is_pad(input) &&
+		    ui_screenshot_event(input, &events[i]))
+			continue;
 
 		if (events[i].type == EV_ABS) {
 			process_navigation_abs(input, &events[i]);

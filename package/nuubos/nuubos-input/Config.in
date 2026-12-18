@@ -1,4 +1,9 @@
 config BR2_PACKAGE_NUUBOS_INPUT
 	bool "nuubOS logical input service"
+	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_ZLIB
+	select BR2_PACKAGE_NUUBOS_NOTIFY
 	help
 	  Owns semantic controller bindings and publishes logical input actions.
+	  nuubos-screenshot: the screen as shown, as a PNG (screenshot chord
+	  outside games).

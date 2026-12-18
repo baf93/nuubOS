@@ -499,7 +499,7 @@ try:
         f = conn.makefile('rw')
         for line in f:
             input_lines.append(line.strip())
-            if line.startswith('GAMEPADS ON'):
+            if line.startswith('GAMEPADS ON') or line.startswith('SCREENSHOTS OWN'):
                 f.write('OK\n'); f.flush()
             elif line.startswith('BIND GET'):
                 f.write('304\n'); f.flush()

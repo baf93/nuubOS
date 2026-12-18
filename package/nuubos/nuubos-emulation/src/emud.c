@@ -1567,6 +1567,13 @@ static int input_gamepads_on(void)
 		close(fd);
 		return -1;
 	}
+	/* The screenshot chord comes here (RetroArch's own picture of the
+	 * game); without this inputd captures the screen as shown. */
+	if (write_all(fd, "SCREENSHOTS OWN\n", 16) != 0 ||
+	    read_line_fd(fd, answer, sizeof(answer)) != 0) {
+		close(fd);
+		return -1;
+	}
 	(void)fcntl(fd, F_SETFL, O_NONBLOCK);
 	return fd;
 }

@@ -42,9 +42,10 @@ try:
     other = Conn(d)
     check('REMAP refused to a connection that does not own the pads', other.say('REMAP a=b') != 'OK\n')
     check('HOTKEYS refused to a non-owner', other.say('HOTKEYS menu') != 'OK\n')
+    check('SCREENSHOTS OWN refused to a non-owner', other.say('SCREENSHOTS OWN') != 'OK\n')
     game = Conn(d)
     check('GAMEPADS ON', game.say('GAMEPADS ON') == 'OK\n' and st('gamepads') == '1')
-    for l in ('REMAP a=b', 'REMAP', 'HOTKEYS menu', 'PADPRESS 1', 'PADKEY F6'):
+    for l in ('REMAP a=b', 'REMAP', 'HOTKEYS menu', 'PADPRESS 1', 'PADKEY F6', 'SCREENSHOTS OWN'):
         check('%s by the owner' % l, game.say(l) == 'OK\n')
     game.close()
     time.sleep(0.3)

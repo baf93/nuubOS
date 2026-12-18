@@ -152,6 +152,16 @@ EOF
         if [ "$bat" -lt "$min" ]; then echo "battery $bat % (< $min %): not starting" >&2; exit 2; fi
     fi
     # Console-side test tools (tests/qa/device/build.sh), in /tmp for this run only.
+    # A tool older than its source is rebuilt first (2026-12-18: UI-10 failed
+    # with a uinput-nav from before its new "P" chord, which it ignored).
+    for src in tests/qa/device/qa-sock.c tests/qa/device/evdev-press.c tools/uinput-nav/uinput-nav.c tools/drm-grab/drm-grab.c; do
+        bin="$REPO/.cache/nuubos/$(basename "$src" .c)"
+        if [ -x "$bin" ] && [ "$REPO/$src" -nt "$bin" ]; then
+            echo "rebuilding the console test tools ($(basename "$bin") is older than its source)"
+            "$REPO/tests/qa/device/build.sh" >/dev/null 2>&1 || { echo "tests/qa/device/build.sh failed" >&2; exit 2; }
+            break
+        fi
+    done
     push_tools
     for tool in qa-sock uinput-nav drm-grab evdev-press; do
         [ -x "$REPO/.cache/nuubos/$tool" ] && QA_HAVE="$QA_HAVE $tool"

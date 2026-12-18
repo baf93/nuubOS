@@ -10,7 +10,7 @@ ui_pad_start() {
     remote 'rm -f /tmp/qa-nav; mkfifo /tmp/qa-nav; (sleep 100000 > /tmp/qa-nav &) ; (/tmp/uinput-nav @ < /tmp/qa-nav > /tmp/qa-nav.log 2>&1 &)' </dev/null
     sleep 2   # the pad appears, its toast goes
 }
-# ui_press PATTERN [INTERVAL_MS]: R L U D A B N W S E M + - [ ] Q (uinput-nav)
+# ui_press PATTERN [INTERVAL_MS]: R L U D A B N W S E M + - [ ] Q P (uinput-nav; Q = Menu+Start, P = Menu+L2)
 ui_press() { remote "echo '$1 ${2:-250}' > /tmp/qa-nav" </dev/null; sleep "$(python3 -c "print(${#1} * ${2:-250} / 1000 + 0.6)")"; }
 ui_pad_stop() {
     remote 'pkill -f "uinput-nav [@]"; pkill -f "sleep 10000[0]"; rm -f /tmp/qa-nav' </dev/null
