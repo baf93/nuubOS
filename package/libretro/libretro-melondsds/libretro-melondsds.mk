@@ -55,6 +55,32 @@ define LIBRETRO_MELONDSDS_PATCH_MELONDS
 endef
 LIBRETRO_MELONDSDS_POST_PATCH_HOOKS += LIBRETRO_MELONDSDS_PATCH_MELONDS
 
+# Profile-guided optimisation, as for libretro-melonds (docs/dev/
+# emulation.md "melonDS PGO"): pgo/ holds the GCC counters of the
+# instrumented build trained on the device; they match these sources and
+# flags only, so retrain after a patch that touches a hot path or a
+# compiler bump (a changed function only loses its profile, with a
+# warning). NUUBOS_MELONDSDS_PGO=generate builds the instrumented core
+# (counters to /tmp/nuubos-pgo on the device when RetroArch exits; ~8 fps,
+# never ship it). The counter files are named after the full object
+# paths (/workspace/output/... in the Docker build; the melonDS core
+# builds outside the CMake build dir, so no prefix is stripped).
+# Training: the temporary QA test EMU-94 (QA profile, see emulation.md).
+# (not via _PKGDIR: that is only set by the cmake-package eval below,
+# after this test)
+LIBRETRO_MELONDSDS_PGO_DIR = $(BR2_EXTERNAL_NUUBOS_PATH)/package/libretro/libretro-melondsds/pgo
+ifeq ($(NUUBOS_MELONDSDS_PGO),generate)
+LIBRETRO_MELONDSDS_PGO_FLAGS = \
+	-fprofile-generate=/tmp/nuubos-pgo \
+	-fprofile-update=prefer-atomic
+else ifneq ($(wildcard $(LIBRETRO_MELONDSDS_PGO_DIR)),)
+LIBRETRO_MELONDSDS_PGO_FLAGS = \
+	-fprofile-use=$(LIBRETRO_MELONDSDS_PGO_DIR) \
+	-fprofile-partial-training \
+	-Wno-missing-profile \
+	-Wno-error=coverage-mismatch
+endif
+
 # FETCHCONTENT_SOURCE_DIR_<NAME>: upper case, '-' -> '_'.
 LIBRETRO_MELONDSDS_CONF_OPTS = \
 	-DFETCHCONTENT_FULLY_DISCONNECTED=ON \
@@ -67,8 +93,9 @@ LIBRETRO_MELONDSDS_CONF_OPTS = \
 	-DBUILD_SHARED_LIBS=OFF \
 	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 	-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
-	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) -O2" \
-	-DCMAKE_CXX_FLAGS="$(TARGET_CXXFLAGS) -O2"
+	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) -O2 $(LIBRETRO_MELONDSDS_PGO_FLAGS)" \
+	-DCMAKE_CXX_FLAGS="$(TARGET_CXXFLAGS) -O2 $(LIBRETRO_MELONDSDS_PGO_FLAGS)" \
+	-DCMAKE_SHARED_LINKER_FLAGS="$(LIBRETRO_MELONDSDS_PGO_FLAGS)"
 
 define LIBRETRO_MELONDSDS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 \
