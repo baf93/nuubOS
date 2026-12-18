@@ -24,7 +24,6 @@ mednafen_pce_fast_libretro.so
 mednafen_vb_libretro.so
 mednafen_wswan_libretro.so
 melonds_nuubos_libretro.so
-melondsds_libretro.so
 mgba_libretro.so
 minivmac_libretro.so
 mu_libretro.so

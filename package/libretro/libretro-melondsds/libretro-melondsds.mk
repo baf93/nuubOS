@@ -4,17 +4,21 @@
 #
 ################################################################################
 
-# melonDS DS: libretro core on melonDS 1.x (nightly 3, GitHub #34: the 0.9.5
-# based libretro fork behind melonDS-nuubOS draws NSMB's coin bubbles solid
-# blue). A second DS core next to melonDS-nuubOS (cores.conf), software 3D
-# renderer, ARM64 JIT. Pinned release; its CMake FetchContent dependencies
+# melonDS-nuubOS (melonds_nuubos): melonDS DS on melonDS 1.x with the
+# nuubOS H700 patches (nightly 3, GitHub #34: the 0.9.5 based libretro fork
+# that melonDS-nuubOS was before drew NSMB's coin bubbles solid blue; it is
+# gone). Software 3D renderer, ARM64 JIT. Its library name is already
+# "melonDS-nuubOS" (patch 0001); the .info comes from upstream melonDS's,
+# like the old core's, so the user's RetroArch folders keep their name.
+# Pinned release; its CMake FetchContent dependencies
 # are pinned to the commits v1.4.0 asks for and extracted where FetchContent
 # expects them (FETCHCONTENT_BASE_DIR/<name>-src), fully disconnected.
 LIBRETRO_MELONDSDS_VERSION = 1.4.0
 LIBRETRO_MELONDSDS_SITE = $(call github,JesseTG,melonds-ds,v$(LIBRETRO_MELONDSDS_VERSION))
 LIBRETRO_MELONDSDS_LICENSE = GPL-3.0+
 LIBRETRO_MELONDSDS_LICENSE_FILES = LICENSE
-LIBRETRO_MELONDSDS_DEPENDENCIES =
+# core-info file to derive melonds_nuubos_libretro.info from
+LIBRETRO_MELONDSDS_DEPENDENCIES = libretro-core-info
 LIBRETRO_MELONDSDS_SUPPORTS_IN_SOURCE_BUILD = NO
 
 # name|github owner/repo|commit (the FetchContent name, lower case)
@@ -97,10 +101,10 @@ LIBRETRO_MELONDSDS_CONF_OPTS = \
 	-DCMAKE_CXX_FLAGS="$(TARGET_CXXFLAGS) -O2 $(LIBRETRO_MELONDSDS_PGO_FLAGS)" \
 	-DCMAKE_SHARED_LINKER_FLAGS="$(LIBRETRO_MELONDSDS_PGO_FLAGS)"
 
+# (melondsds_libretro.so, the name of the nightly 3 test builds, removed)
 define LIBRETRO_MELONDSDS_INSTALL_TARGET_CMDS
-	$(INSTALL) -D -m 0755 \
-		$(LIBRETRO_MELONDSDS_BUILDDIR)/src/libretro/melondsds_libretro.so \
-		$(TARGET_DIR)/usr/lib/libretro/melondsds_libretro.so
+	$(call LIBRETRO_NUUBOS_CORE_INSTALL,melonds,melonds_nuubos,$(LIBRETRO_MELONDSDS_BUILDDIR)/src/libretro/melondsds_libretro.so)
+	rm -f $(TARGET_DIR)/usr/lib/libretro/melondsds_libretro.so
 endef
 
 $(eval $(cmake-package))

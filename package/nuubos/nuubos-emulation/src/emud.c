@@ -848,6 +848,33 @@ static int seed_file(const char *src, const char *dst)
 	return rc;
 }
 
+/* melonDS-nuubOS on melonDS 1.x (nightly 3) keeps a game's save memory
+ * through RetroArch, <rom name>.srm; the old core wrote <rom name>.sav
+ * itself into the same folder. The same bytes: copied once when there is
+ * no .srm yet, the .sav stays as it is (also for going back). */
+static void migrate_nds_save(const char *saves, const char *content)
+{
+	char name[NAME_MAX + 1];
+	char sav[PATH_MAX];
+	char srm[PATH_MAX];
+	const char *base = strrchr(content, '/');
+	char *dot;
+
+	copy_text(name, sizeof(name), base ? base + 1 : content);
+	dot = strrchr(name, '.');
+	if (dot && dot != name)
+		*dot = '\0';
+	if (snprintf(sav, sizeof(sav), "%s/%s.sav", saves, name) >= (int)sizeof(sav) ||
+	    snprintf(srm, sizeof(srm), "%s/%s.srm", saves, name) >= (int)sizeof(srm))
+		return;
+	if (!file_exists(sav) || file_exists(srm))
+		return;
+	if (seed_file(sav, srm) == 0)
+		log_msg("nds save %s.sav copied to %s.srm", name, name);
+	else
+		log_msg("nds save %s.sav could not be copied: %s", name, strerror(errno));
+}
+
 /* Appends to dst the "key = value" lines of src whose key dst does not
  * have yet: options of cores added by a newer image reach existing users,
  * values the user already has are never changed. */
@@ -5007,6 +5034,8 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	    mkdir_p(BIOS_DIR) != 0)
 		return "storage";
 	move_renamed_core_dirs(ra_dir);
+	if (!strcmp(session.core, MELONDS_NUUBOS))
+		migrate_nds_save(saves, session.content);
 	wait_system_seed(session.core);
 	place_bios(session.system);
 	snprintf(path, sizeof(path), "%s/retroarch.cfg", ra_dir);
