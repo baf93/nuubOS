@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Baf <oibaf.vallo@gmail.com>
 Date: Thu, 17 Dec 2026 21:57:24 +0100
-Subject: [PATCH 09/10] Map the ROM file instead of copying it (nuubOS)
+Subject: [PATCH] Map the ROM file instead of copying it (nuubOS)
 
 NDSCart::ParseROMFile maps the ROM privately at the start of a zeroed
 region of the power-of-two size: page cache, copied only where the

@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baf <oibaf.vallo@gmail.com>
+Date: Fri, 18 Dec 2026 07:33:06 +0100
+Subject: [PATCH] nuubOS: stylus cross-hair, no layout counter with the nuubOS
+ layouts
+
+The stylus cursor is a white cross-hair with a black border (arms of
+5 NDS pixels) scaled with the touch screen, as in melonDS-nuubOS; the
+2-pixel inverted square was lost on a handheld's screen. The OSD's
+layout counter (always 1/1) stays off with the nuubOS layouts: the
+session manager shows the layout itself.
+---
+ src/libretro/core/tasks.cpp      |  3 ++-
+ src/libretro/input/cursor.hpp    |  1 +
+ src/libretro/input/input.hpp     |  1 +
+ src/libretro/render/software.cpp | 33 ++++++++++++++++++++++++++++++++
+ src/libretro/render/software.hpp |  1 +
+ 5 files changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/src/libretro/core/tasks.cpp b/src/libretro/core/tasks.cpp
+index 87bfa2a..5730436 100644
+--- a/src/libretro/core/tasks.cpp
++++ b/src/libretro/core/tasks.cpp
+@@ -414,7 +414,8 @@ retro::task::TaskSpec MelonDsDs::CoreState::OnScreenDisplayTask() noexcept {
+                 // (kind of like a blinking "recording" light)
+             }
+ 
+-            if (Config.ShowCurrentLayout()) {
++            // nuubOS layouts: one layout, emud shows its own toast
++            if (Config.ShowCurrentLayout() && !Config.NuubLayout()) {
+                 fmt::format_to(
+                     inserter,
+                     "{}Layout {}/{}",
+diff --git a/src/libretro/input/cursor.hpp b/src/libretro/input/cursor.hpp
+index 4ef1dd5..b330790 100644
+--- a/src/libretro/input/cursor.hpp
++++ b/src/libretro/input/cursor.hpp
+@@ -50,6 +50,7 @@ namespace MelonDsDs {
+         [[nodiscard]] bool IsTouching() const noexcept;
+         [[nodiscard]] bool TouchReleased() const noexcept { return _isTouchReleased; }
+         [[nodiscard]] bool CursorVisible() const noexcept;
++        [[nodiscard]] bool StylusOn() const noexcept { return _stylus != 0; }
+     private:
+         [[nodiscard]] bool IsCursorInputInBounds() const noexcept;
+         [[nodiscard]] glm::uvec2 ConsoleTouchPosition(const ScreenLayoutData& layout) const noexcept;
+diff --git a/src/libretro/input/input.hpp b/src/libretro/input/input.hpp
+index 6985ce3..81ca030 100644
+--- a/src/libretro/input/input.hpp
++++ b/src/libretro/input/input.hpp
+@@ -72,6 +72,7 @@ namespace MelonDsDs {
+         /// (such as on the error screen).
+         void Apply(ScreenLayoutData& layout) const noexcept;
+         [[nodiscard]] bool CursorVisible() const noexcept { return _cursor.CursorVisible(); }
++        [[nodiscard]] bool StylusOn() const noexcept { return _cursor.StylusOn(); }
+         [[nodiscard]] bool IsTouching() const noexcept { return _cursor.IsTouching(); }
+         [[nodiscard]] bool TouchReleased() const noexcept { return _cursor.TouchReleased(); }
+         [[nodiscard]] ivec2 TouchPosition() const noexcept { return _cursor.TouchPosition(); };
+diff --git a/src/libretro/render/software.cpp b/src/libretro/render/software.cpp
+index e509f4c..c09be4e 100644
+--- a/src/libretro/render/software.cpp
++++ b/src/libretro/render/software.cpp
+@@ -182,6 +182,11 @@ void MelonDsDs::SoftwareRenderState::DrawCursor(const InputState& input, const C
+     if (screenLayout.Layout() == ScreenLayout::TopOnly)
+         return;
+ 
++    if (input.StylusOn()) {
++        DrawStylusCrosshair(input.ConsoleTouchPosition(), screenLayout);
++        return;
++    }
++
+     float cursorRadius = config.CursorSize();
+     if (screenLayout.Layout() == ScreenLayout::LargescreenBottom || screenLayout.Layout() == ScreenLayout::FlippedLargescreenBottom) {
+         cursorRadius *= static_cast<float>(screenLayout.HybridRatio());
+@@ -217,6 +222,34 @@ void MelonDsDs::SoftwareRenderState::DrawCursor(const InputState& input, const C
+     }
+ }
+ 
++// nuubOS stylus: a white cross-hair with a black border (arms of 5 NDS
++// pixels), scaled with the touch screen; the 2-pixel inverted square is
++// lost on a handheld's screen.
++void MelonDsDs::SoftwareRenderState::DrawStylusCrosshair(ivec2 touch, const ScreenLayoutData& screenLayout) noexcept {
++    constexpr int ARM = 5;
++    const mat3& m = screenLayout.GetBottomScreenMatrix();
++    auto fill = [&](int px, int py, uint32_t color) {
++        if (px < 0 || py < 0 || px >= NDS_SCREEN_WIDTH || py >= NDS_SCREEN_HEIGHT)
++            return;
++        vec3 p0 = m * vec3(px, py, 1.0f);
++        vec3 p1 = m * vec3(px + 1, py + 1, 1.0f);
++        ivec2 s = clamp(ivec2(int(std::floor(std::min(p0.x, p1.x))), int(std::floor(std::min(p0.y, p1.y)))), ivec2(0), ivec2(buffer.Size()));
++        ivec2 e = clamp(ivec2(int(std::ceil(std::max(p0.x, p1.x))), int(std::ceil(std::max(p0.y, p1.y)))), ivec2(0), ivec2(buffer.Size()));
++        for (int y = s.y; y < e.y; y++)
++            for (int x = s.x; x < e.x; x++)
++                buffer[uvec2(x, y)] = color;
++    };
++    for (int i = -ARM - 1; i <= ARM + 1; i++)
++        for (int w = -1; w <= 1; w++) {
++            fill(touch.x + i, touch.y + w, 0xFF000000);
++            fill(touch.x + w, touch.y + i, 0xFF000000);
++        }
++    for (int i = -ARM; i <= ARM; i++) {
++        fill(touch.x + i, touch.y, 0xFFFFFFFF);
++        fill(touch.x, touch.y + i, 0xFFFFFFFF);
++    }
++}
++
+ void MelonDsDs::SoftwareRenderState::CombineScreens(
+     std::span<const uint32_t, NDS_SCREEN_AREA<size_t>> topBuffer,
+     std::span<const uint32_t, NDS_SCREEN_AREA<size_t>> bottomBuffer,
+diff --git a/src/libretro/render/software.hpp b/src/libretro/render/software.hpp
+index c6115c5..5f5c6c7 100644
+--- a/src/libretro/render/software.hpp
++++ b/src/libretro/render/software.hpp
+@@ -62,6 +62,7 @@ namespace MelonDsDs {
+         void PrepareBuffers(const CoreConfig& config, const ScreenLayoutData& screenLayout) noexcept;
+         void CopyScreen(const uint32_t* src, glm::uvec2 destTranslation, ScreenLayout layout) noexcept;
+         void DrawCursor(const InputState& input, const CoreConfig& config, const ScreenLayoutData& screenLayout) noexcept;
++        void DrawStylusCrosshair(glm::ivec2 touch, const ScreenLayoutData& screenLayout) noexcept;
+         void CombineNuubScreens(
+             std::span<const uint32_t, NDS_SCREEN_AREA<size_t>> topBuffer,
+             std::span<const uint32_t, NDS_SCREEN_AREA<size_t>> bottomBuffer,

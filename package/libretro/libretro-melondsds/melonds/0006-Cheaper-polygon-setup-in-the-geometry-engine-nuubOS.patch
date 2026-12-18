@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Baf <oibaf.vallo@gmail.com>
 Date: Thu, 17 Dec 2026 21:01:01 +0100
-Subject: [PATCH 06/10] Cheaper polygon setup in the geometry engine (nuubOS)
+Subject: [PATCH] Cheaper polygon setup in the geometry engine (nuubOS)
 
 - ClipAgainstPlane: when no vertex lies outside the plane pair (the usual
   case) return at once with the colour fix-up applied; the two passes

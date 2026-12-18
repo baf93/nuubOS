@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: nuubOS <nuubos@localhost>
 Date: Thu, 17 Dec 2026 19:30:29 +0100
-Subject: [PATCH 02/10] Cheaper condition and flag code in the A64 JIT (nuubOS)
+Subject: [PATCH] Cheaper condition and flag code in the A64 JIT (nuubOS)
 
 - Conditions HI..LE: one or two ALU operations fold the condition into a
   bit of W1 that TBZ/TBNZ tests, instead of the 1 << (flags >> 28) table

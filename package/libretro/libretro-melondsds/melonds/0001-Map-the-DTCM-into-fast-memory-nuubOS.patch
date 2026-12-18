@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: nuubOS <nuubos@localhost>
 Date: Thu, 17 Dec 2026 19:30:13 +0100
-Subject: [PATCH 01/10] Map the DTCM into fast memory (nuubOS)
+Subject: [PATCH] Map the DTCM into fast memory (nuubOS)
 
 MapAtAddress and Mapping::Unmap cut the DTCM out of the regions that
 overlap it, but the test also matched the DTCM region itself: mapping the

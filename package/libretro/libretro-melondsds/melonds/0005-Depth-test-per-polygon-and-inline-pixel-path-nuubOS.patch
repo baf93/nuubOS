@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Baf <oibaf.vallo@gmail.com>
 Date: Thu, 17 Dec 2026 21:00:29 +0100
-Subject: [PATCH 05/10] Depth test per polygon and inline pixel path (nuubOS)
+Subject: [PATCH] Depth test per polygon and inline pixel path (nuubOS)
 
 RenderPolygonScanline called the depth test through a function pointer
 for every pixel, and RenderPixel/TextureLookup were calls too. The
