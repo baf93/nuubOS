@@ -14,7 +14,7 @@
 
 use crate::{on_game_session, play_ui_sound, tr, tr_arg, HomeCard, HomeSheetItem, HomeWindow};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedPixelBuffer, Rgba8Pixel, Timer, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -1394,6 +1394,22 @@ thread_local! {
     static LAUNCH_TIMER: Timer = Timer::default();
 }
 
+/* Wait for Sync After Sleep (user request 2026-12-19): a game started
+ * while syncd settles after a wake waits on its loading screen until the
+ * saves are in sync, at most SYNC_WAIT_S seconds counted down on the
+ * screen (user decision 2026-12-20: 10 s); Confirm starts it at once,
+ * Back cancels the launch. */
+const SYNC_WAIT_S: i32 = 10;
+pub static SYNC_WAIT: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /* (game id, launch mode) waiting for the sync. */
+    static SYNC_PENDING: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    static SYNC_TIMER: Timer = Timer::default();
+    /* Seconds left before the game starts anyway. */
+    static SYNC_LEFT: Cell<i32> = const { Cell::new(0) };
+}
+
 /* Loading screen for the game being launched, from the card Home shows
  * for it (Recently Played, the open grid, else a title-only screen). */
 fn show_launch_screen(ui: &HomeWindow, id: &str) {
@@ -1418,6 +1434,10 @@ fn show_launch_screen(ui: &HomeWindow, id: &str) {
     }
     ui.set_launch_busy(true);
     ui.set_launch_open(true);
+    arm_launch_timer(ui);
+}
+
+fn arm_launch_timer(ui: &HomeWindow) {
     let weak = ui.as_weak();
     LAUNCH_TIMER.with(|t| {
         t.start(slint::TimerMode::SingleShot, Duration::from_millis(LAUNCH_SCREEN_TIMEOUT_MS), move || {
@@ -1432,6 +1452,7 @@ fn show_launch_screen(ui: &HomeWindow, id: &str) {
 
 fn hide_launch_screen(ui: &HomeWindow) {
     LAUNCH_TIMER.with(|t| t.stop());
+    ui.set_launch_sync_wait(false);
     ui.set_launch_busy(false);
     ui.set_launch_open(false);
     ui.set_launch_cover(Image::default());
@@ -1484,14 +1505,78 @@ pub fn launch_with_mode(ui: &HomeWindow, id: &str, available: bool, mode: &str) 
         show_notice(ui, unavailable_text(ui, id));
         return;
     }
-    if GAME_RUNNING.load(Ordering::SeqCst) || PORT_RUNNING.load(Ordering::SeqCst) {
+    if GAME_RUNNING.load(Ordering::SeqCst) || PORT_RUNNING.load(Ordering::SeqCst) || SYNC_WAIT.load(Ordering::SeqCst) {
         return;
     }
+    play_ui_sound("launch");
+    show_launch_screen(ui, id);
+    /* Saves from another device may still be on their way (ports keep
+     * theirs elsewhere, Syncthing does not carry them). */
+    if !is_port_game(id) && crate::syncui::waiting_for_sync() {
+        LAUNCH_TIMER.with(|t| t.stop());
+        ui.set_launch_sync_wait(true);
+        SYNC_PENDING.with(|p| *p.borrow_mut() = Some((id.to_owned(), mode.to_owned())));
+        SYNC_WAIT.store(true, Ordering::SeqCst);
+        SYNC_LEFT.with(|l| l.set(SYNC_WAIT_S));
+        ui.set_launch_sync_left(SYNC_WAIT_S);
+        let weak = ui.as_weak();
+        SYNC_TIMER.with(|t| {
+            t.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let left = SYNC_LEFT.with(|l| {
+                    l.set(l.get() - 1);
+                    l.get()
+                });
+                if left <= 0 {
+                    end_sync_wait(&ui, true);
+                } else {
+                    ui.set_launch_sync_left(left);
+                }
+            })
+        });
+        return;
+    }
+    send_launch(ui, id, mode);
+}
+
+/* The sync is over (syncd), or the user stopped waiting (Back, or the
+ * wait ran out: syncd stops settling for this wake). */
+fn end_sync_wait(ui: &HomeWindow, skip: bool) {
+    let Some((id, mode)) = SYNC_PENDING.with(|p| p.borrow_mut().take()) else { return };
+    SYNC_TIMER.with(|t| t.stop());
+    SYNC_WAIT.store(false, Ordering::SeqCst);
+    ui.set_launch_sync_wait(false);
+    if skip {
+        crate::syncui::skip_wait();
+    }
+    arm_launch_timer(ui);
+    send_launch(ui, &id, &mode);
+}
+
+pub fn sync_settled(ui: &HomeWindow) {
+    end_sync_wait(ui, false);
+}
+
+/* Confirm on the waiting screen: play now. */
+pub fn skip_sync_wait(ui: &HomeWindow) {
+    end_sync_wait(ui, true);
+}
+
+/* Back on the waiting screen: no game, back to Home. syncd keeps
+ * settling, so the next game started waits again. */
+pub fn cancel_sync_wait(ui: &HomeWindow) {
+    if SYNC_PENDING.with(|p| p.borrow_mut().take()).is_none() {
+        return;
+    }
+    SYNC_TIMER.with(|t| t.stop());
+    SYNC_WAIT.store(false, Ordering::SeqCst);
+    hide_launch_screen(ui);
+}
+
+fn send_launch(ui: &HomeWindow, id: &str, mode: &str) {
     /* A port has no save states: always its own start. */
     let port = is_port_game(id);
     let command = if port { format!("LAUNCH_GAME\t{}", id) } else { format!("LAUNCH\t{}\t{}", id, mode) };
-    play_ui_sound("launch");
-    show_launch_screen(ui, id);
     let weak = ui.as_weak();
     thread::spawn(move || {
         let reply = if port { ports_command(&command) } else { emulation_command(&command) };

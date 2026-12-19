@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """D-SYNCD: nuubos-syncd (Syncthing policy, per user) in the host sandbox:
-folders, Internet, relays, folder ids, USE of an offered folder, all
+folders, Internet, relays, Wait for Sync After Sleep, folder ids, USE of an
+offered folder, all
 validated and persisted in the user's nuubos.conf; ENABLE/DISABLE; device
 commands check the device id and need Syncthing running (not in the
 sandbox: refused cleanly). A running Syncthing is the console's (SYNC-1)."""
@@ -32,18 +33,18 @@ try:
     c = lambda *a, **k: d.cmd('\t'.join(a), **k)
     st = c('STATUS')
     check('STATUS: off, not running, saves folder on by default', kv(st, 'enabled') == ['0'] and kv(st, 'running') == ['0'] and 'saves\t1\t' in st)
-    for args in (('FOLDER', 'states', '1'), ('FOLDER', 'roms', '1'), ('INTERNET', '1'), ('RELAYS', '1'), ('FOLDER_ID', 'screenshots', 'abc-123')):
+    for args in (('FOLDER', 'states', '1'), ('FOLDER', 'roms', '1'), ('INTERNET', '1'), ('RELAYS', '1'), ('WAIT_WAKE', '1'), ('FOLDER_ID', 'screenshots', 'abc-123')):
         r = c(*args)
         check('%s -> OK (%s)' % (' '.join(args), r.strip()), r == 'OK\n')
     st = c('STATUS')
-    check('STATUS shows them', 'states\t1\t' in st and 'roms\t1\t' in st and kv(st, 'internet') == ['1'] and kv(st, 'relays') == ['1'] and 'folderid=screenshots\tabc-123' in st)
-    for args in (('FOLDER', 'qa', '1'), ('FOLDER', 'saves', '7'), ('INTERNET', 'x'), ('FOLDER_ID', 'library', 'x'), ('FOLDER_ID', 'saves', 'bad\x01id')):
+    check('STATUS shows them', 'states\t1\t' in st and 'roms\t1\t' in st and kv(st, 'internet') == ['1'] and kv(st, 'relays') == ['1'] and kv(st, 'wait_wake') == ['1'] and 'folderid=screenshots\tabc-123' in st)
+    for args in (('FOLDER', 'qa', '1'), ('FOLDER', 'saves', '7'), ('INTERNET', 'x'), ('WAIT_WAKE', '2'), ('FOLDER_ID', 'library', 'x'), ('FOLDER_ID', 'saves', 'bad\x01id')):
         check('%s refused' % ' '.join(args), c(*args).startswith('ERR'))
     check('FOLDER_ID back to nuubOS\'s own (-)', c('FOLDER_ID', 'screenshots', '-') == 'OK\n')
     check('USE an offered folder as saves', c('USE', 'f1', 'saves') == 'OK\n' and 'folderid=saves\tf1\t1' in c('STATUS'))
     check('USE with a bad kind refused', c('USE', 'f1', 'qa').startswith('ERR'))
     text = open(conf).read()
-    check('settings persisted per user', 'INTERNET=1' in text and 'RELAYS=1' in text and 'ID_saves=f1' in text and 'FOLDERS=' in text)
+    check('settings persisted per user', 'INTERNET=1' in text and 'RELAYS=1' in text and 'WAIT_WAKE=1' in text and 'ID_saves=f1' in text and 'FOLDERS=' in text)
     check('ENABLE', c('ENABLE') == 'OK\n')
     key = open(conf).read().split('APIKEY=')[1].split('\n')[0]
     check('API key generated at ENABLE, never in STATUS', len(key) >= 32 and key not in c('STATUS'))
@@ -53,6 +54,8 @@ try:
         check('%s with a valid id without Syncthing answers cleanly (%s)' % (cmd, r.strip()), r.startswith(('OK', 'ERR not-running', 'ERR syncthing')))
     r = c('DECLINE', 'f1')
     check('DECLINE without Syncthing answers cleanly (%s)' % r.strip(), r.startswith(('OK', 'ERR not-running')))
+    check('WAKE without Syncthing: OK, nothing to wait for', c('WAKE') == 'OK\n' and kv(c('STATUS'), 'settling') == ['0'])
+    check('SKIP_WAIT', c('SKIP_WAIT') == 'OK\n')
     check('DISABLE', c('DISABLE') == 'OK\n' and kv(c('STATUS'), 'enabled') == ['0'])
     d.restart()
     st = d.cmd('STATUS')

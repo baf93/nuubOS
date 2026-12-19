@@ -58,11 +58,33 @@
  *   USE <folder> <kind>          take a folder another device offers as
  *                                that kind (FOLDER_ID + FOLDER on)
  *   DECLINE <folder>             refuse an offered folder (does not come back)
+ *   WAIT_WAKE 0|1                Wait for Sync After Sleep (below)
+ *   WAKE                         the console woke up (post-wake hook)
+ *   SKIP_WAIT                    the user does not wait for this wake's sync
  * Replies: OK | ERR <reason> (no-user, not-running, device, syncthing,
  * storage, value, unknown).
  *
+ * Wait for Sync After Sleep (WAIT_WAKE=1, user request 2026-12-19, off by
+ * default): after a sleep Home starts a game only once the saves are in
+ * sync, so a save played further on another device is not overwritten.
+ * WAKE starts "settling" when Syncthing runs and Wi-Fi was not turned off
+ * or disconnected by the user. Syncthing's connections from before the
+ * sleep are stale (still "connected", the peer may have dropped them) and
+ * its next dial can be up to a minute away, so once wlan0 is running
+ * (operstate at WAKE, then rtnetlink link events, a socket kept only while
+ * settling) every unpaused device is paused and resumed: that closes the
+ * connections and makes Syncthing dial them at once. Settled = every
+ * unpaused device connected again since that kick (DeviceConnected), every
+ * folder idle with nothing to pull (needTotalItems 0), held for
+ * SETTLE_QUIET_MS (index exchange right after a connection). It also ends
+ * after SETTLE_MAX_MS, on SKIP_WAIT (Home: the user pressed Back or its
+ * 30 s ran out), when Syncthing stops or the setting goes off. A device
+ * that is off keeps it settling until one of those: Home's wait is
+ * bounded.
+ *
  * Snapshot (key=value, ends with end=1):
- *   enabled= running= ready= failed= internet= relays= device_id= device_name=
+ *   enabled= running= ready= failed= internet= relays= wait_wake= settling=
+ *   device_id= device_name=
  *   folder=<kind>\t<on>\t<state>      kind: saves states screenshots library
  *                                     history roms roms-sd2; state: Syncthing's (idle, scanning,
  *                                     syncing, sync-preparing, error...)
@@ -104,6 +126,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
+#include <net/if.h>
+
 #include <cjson/cJSON.h>
 #include <curl/curl.h>
 #include <nuubos/notify.h>
@@ -141,6 +167,14 @@
 #endif
 #define SD2_STATUS STORAGE_DIR "/sd2.status"
 #define ACTIVE_FILE USER_DIR "/active"
+#define WIFI_IFACE "wlan0"
+#ifndef WIFI_OPERSTATE
+#define WIFI_OPERSTATE "/sys/class/net/" WIFI_IFACE "/operstate"
+#endif
+/* nuubos-wifid: the user's Disconnect or Wi-Fi off stands. */
+#define WIFI_USER_DISCONNECT RUN_ROOT "/wifi-user-disconnected"
+#define SETTLE_QUIET_MS 3000
+#define SETTLE_MAX_MS (5 * 60 * 1000)
 
 #define KINDS 7
 #define FOLDERS 8
@@ -189,7 +223,7 @@ static bool custom_kind(int kind)
 #define FOLDER_ID_MAX 200
 
 struct conf {
-	bool enabled, internet, relays, folder[KINDS];
+	bool enabled, internet, relays, wait_wake, folder[KINDS];
 	char key[64];
 	char custom[KINDS][FOLDER_ID_MAX];
 };
@@ -227,6 +261,15 @@ static struct {
 	char id[ID_MAX];
 	int pct[FOLDERS];
 } completion[MAX_DEVICES];
+/* Devices connected again since the last kick (settling). */
+static char fresh[MAX_DEVICES][ID_MAX];
+
+/* Settling after a wake (main thread). */
+static bool settling, kick_pending, link_running;
+static long long settle_start, settle_quiet;
+/* settle_check's next look (monotonic ms), -1 = at the next pass. */
+static long long settle_due = -1;
+static int nl = -1;
 
 static void wake(void)
 {
@@ -314,6 +357,7 @@ static void conf_load(const char *user, struct conf *c)
 	c->enabled = file_value(path, "ENABLED", v, sizeof(v)) && !strcmp(v, "1");
 	c->internet = file_value(path, "INTERNET", v, sizeof(v)) && !strcmp(v, "1");
 	c->relays = file_value(path, "RELAYS", v, sizeof(v)) && !strcmp(v, "1");
+	c->wait_wake = file_value(path, "WAIT_WAKE", v, sizeof(v)) && !strcmp(v, "1");
 	if (file_value(path, "APIKEY", v, sizeof(v)) && !strpbrk(v, " \t"))
 		snprintf(c->key, sizeof(c->key), "%.63s", v);
 	if (file_value(path, "FOLDERS", v, sizeof(v))) {
@@ -361,6 +405,8 @@ static int conf_save(const char *user, const struct conf *c)
 		return -1;
 	fprintf(fp, "ENABLED=%d\nAPIKEY=%s\nINTERNET=%d\nRELAYS=%d\nFOLDERS=%s\n", c->enabled, c->key, c->internet,
 		c->relays, folders);
+	if (c->wait_wake)
+		fputs("WAIT_WAKE=1\n", fp);
 	for (int i = 0; i < KINDS; i++)
 		if (c->custom[i][0])
 			fprintf(fp, "ID_%s=%s\n", KIND[i], c->custom[i]);
@@ -829,7 +875,23 @@ static void record_event(const cJSON *e)
 	const cJSON *data = cJSON_GetObjectItemCaseSensitive(e, "data");
 	int k = folder_of(jstr(data, "folder"));
 
-	if (!strcmp(type, "StateChanged") && k >= 0) {
+	if (!strcmp(type, "DeviceConnected") || !strcmp(type, "DeviceDisconnected")) {
+		/* Settling: which devices connected again since the kick. */
+		const char *dev = jstr(data, "id");
+		bool up = type[6] == 'C';
+		int slot = -1;
+
+		for (int i = 0; i < MAX_DEVICES; i++)
+			if (fresh[i][0] && !strcmp(fresh[i], dev))
+				slot = i;
+		if (!up && slot >= 0)
+			fresh[slot][0] = '\0';
+		for (int i = 0; up && slot < 0 && i < MAX_DEVICES && dev[0]; i++)
+			if (!fresh[i][0]) {
+				snprintf(fresh[i], sizeof(fresh[i]), "%s", dev);
+				slot = i;
+			}
+	} else if (!strcmp(type, "StateChanged") && k >= 0) {
 		/* Covers, metadata or ROMs pulled from another device. */
 		if ((FOLDER[k].kind == KIND_LIBRARY || FOLDER[k].kind == KIND_ROMS || FOLDER[k].kind == KIND_ROMS_SD2) &&
 		    !strcmp(jstr(data, "from"), "syncing") && !strcmp(jstr(data, "to"), "idle"))
@@ -1115,8 +1177,8 @@ static char *build_snapshot(void)
 		conf_load(user, &c);
 	else
 		memset(&c, 0, sizeof(c));
-	fprintf(out, "enabled=%d\nrunning=%d\nready=%d\nfailed=%d\ninternet=%d\nrelays=%d\n",
-		c.enabled, running, running && ready, failed, c.internet, c.relays);
+	fprintf(out, "enabled=%d\nrunning=%d\nready=%d\nfailed=%d\ninternet=%d\nrelays=%d\nwait_wake=%d\nsettling=%d\n",
+		c.enabled, running, running && ready, failed, c.internet, c.relays, c.wait_wake, settling);
 	if (running && ready) {
 		long status;
 		cJSON *devices = rest("GET", "/rest/config/devices", NULL, &status);
@@ -1376,6 +1438,213 @@ static void reconcile(void)
 }
 
 /* ---------------------------------------------------------------- */
+/* Wait for Sync After Sleep                                        */
+/* ---------------------------------------------------------------- */
+
+static long long now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static bool wifi_running(void)
+{
+	char v[32];
+
+	return read_line(WIFI_OPERSTATE, v, sizeof(v)) && !strcmp(v, "up");
+}
+
+static void settle_end(const char *why)
+{
+	if (!settling)
+		return;
+	settling = false;
+	kick_pending = false;
+	settle_due = -1;
+	if (nl >= 0) {
+		close(nl);
+		nl = -1;
+	}
+	fprintf(stderr, "syncd: wake settling over after %lld ms (%s)\n", now_ms() - settle_start, why);
+}
+
+/* Link events of wlan0, only while settling. */
+static void settle_netlink(void)
+{
+	struct sockaddr_nl a = { .nl_family = AF_NETLINK, .nl_groups = RTMGRP_LINK };
+
+	nl = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_ROUTE);
+	if (nl >= 0 && bind(nl, (struct sockaddr *)&a, sizeof(a))) {
+		close(nl);
+		nl = -1;
+	}
+}
+
+/* wlan0 went to running (associated, authorized): the devices are dialed. */
+static void settle_link_events(void)
+{
+	char buf[8192] __attribute__((aligned(__alignof__(struct nlmsghdr))));
+	ssize_t len;
+
+	while ((len = recv(nl, buf, sizeof(buf), 0)) > 0) {
+		for (struct nlmsghdr *h = (struct nlmsghdr *)buf; NLMSG_OK(h, (size_t)len); h = NLMSG_NEXT(h, len)) {
+			struct ifinfomsg *ifi = NLMSG_DATA(h);
+			int alen = (int)IFLA_PAYLOAD(h);
+			bool ours = false;
+
+			if (h->nlmsg_type != RTM_NEWLINK && h->nlmsg_type != RTM_DELLINK)
+				continue;
+			for (struct rtattr *at = IFLA_RTA(ifi); RTA_OK(at, alen); at = RTA_NEXT(at, alen))
+				if (at->rta_type == IFLA_IFNAME && !strcmp(RTA_DATA(at), WIFI_IFACE))
+					ours = true;
+			if (!ours)
+				continue;
+			{
+				bool up = h->nlmsg_type == RTM_NEWLINK && (ifi->ifi_flags & IFF_RUNNING);
+
+				if (up && !link_running)
+					kick_pending = true;
+				link_running = up;
+			}
+		}
+	}
+}
+
+/* Close the connections from before the sleep and dial every device now:
+ * pausing and resuming a device does both (Syncthing's
+ * checkAndSignalConnectLoopOnUpdatedDevices). */
+static void settle_kick(void)
+{
+	long status;
+	cJSON *devices = rest("GET", "/rest/config/devices", NULL, &status);
+	const cJSON *d;
+	int n = 0;
+
+	kick_pending = false;
+	pthread_mutex_lock(&ev_lock);
+	memset(fresh, 0, sizeof(fresh));
+	pthread_mutex_unlock(&ev_lock);
+	settle_quiet = 0;
+	cJSON_ArrayForEach(d, devices) {
+		const char *id = jstr(d, "deviceID");
+		char path[ID_MAX + 40];
+
+		if (!strcmp(id, my_id) || !valid_device(id) ||
+		    cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "paused")))
+			continue;
+		snprintf(path, sizeof(path), "/rest/system/pause?device=%s", id);
+		rest_ok("POST", path, NULL);
+		snprintf(path, sizeof(path), "/rest/system/resume?device=%s", id);
+		if (!rest_ok("POST", path, NULL))
+			fprintf(stderr, "syncd: %s not resumed\n", id);
+		n++;
+	}
+	cJSON_Delete(devices);
+	fprintf(stderr, "syncd: wake: Wi-Fi up, %d devices dialed\n", n);
+}
+
+/* Settled yet? The poll timeout it still needs (-1 none). */
+static int settle_check(void)
+{
+	long long now = now_ms(), left;
+	long status;
+	cJSON *devices;
+	const cJSON *d;
+	bool done = true, any = false;
+
+	if (!settling)
+		return -1;
+	if (child <= 0 || !ready || !cur.enabled || !cur.wait_wake) {
+		settle_end("syncthing or setting off");
+		return -1;
+	}
+	left = settle_start + SETTLE_MAX_MS - now;
+	if (left <= 0) {
+		settle_end("time limit");
+		return -1;
+	}
+	if (kick_pending)
+		settle_kick();
+	devices = rest("GET", "/rest/config/devices", NULL, &status);
+	pthread_mutex_lock(&ev_lock);
+	cJSON_ArrayForEach(d, devices) {
+		const char *id = jstr(d, "deviceID");
+		bool seen = false;
+
+		if (!strcmp(id, my_id) || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "paused")))
+			continue;
+		any = true;
+		for (int i = 0; i < MAX_DEVICES && !seen; i++)
+			seen = !strcmp(fresh[i], id);
+		done = done && seen;
+	}
+	for (int i = 0; i < FOLDERS && done; i++)
+		if (cur.folder[FOLDER[i].kind] && folder_state[i][0] && strcmp(folder_state[i], "idle"))
+			done = false;
+	pthread_mutex_unlock(&ev_lock);
+	cJSON_Delete(devices);
+	if (status != 200)
+		done = false;
+	if (status == 200 && !any) {
+		settle_end("no device");
+		return -1;
+	}
+	/* Nothing left to pull from the devices. */
+	for (int i = 0; i < FOLDERS && done; i++) {
+		char q[FOLDER_ID_MAX * 3 + 32];
+		const cJSON *need;
+		cJSON *st;
+
+		if (!cur.folder[FOLDER[i].kind] || !folder_id[i][0])
+			continue;
+		folder_url(q, sizeof(q), "/rest/db/status?folder=", folder_id[i]);
+		st = rest("GET", q, NULL, &status);
+		need = cJSON_GetObjectItemCaseSensitive(st, "needTotalItems");
+		if (status != 200 || (cJSON_IsNumber(need) && need->valuedouble > 0) ||
+		    (jstr(st, "state")[0] && strcmp(jstr(st, "state"), "idle")))
+			done = false;
+		cJSON_Delete(st);
+	}
+	if (!done) {
+		settle_quiet = 0;
+		/* Folder and connection changes arrive as events; a timer only
+		 * for the time limit. */
+		return (int)(left < INT_MAX ? left : INT_MAX);
+	}
+	if (!settle_quiet)
+		settle_quiet = now;
+	if (now - settle_quiet >= SETTLE_QUIET_MS) {
+		settle_end("in sync");
+		return -1;
+	}
+	return (int)(settle_quiet + SETTLE_QUIET_MS - now);
+}
+
+/* The console woke up. */
+static void cmd_wake(void)
+{
+	settle_end("woke again");
+	if (child <= 0 || !ready || !cur.enabled || !cur.wait_wake)
+		return;
+	/* The user turned Wi-Fi off or disconnected: nothing to wait for. */
+	if (access(WIFI_USER_DISCONNECT, F_OK) == 0 || access(WIFI_OPERSTATE, F_OK) != 0)
+		return;
+	settling = true;
+	settle_start = now_ms();
+	settle_quiet = 0;
+	pthread_mutex_lock(&ev_lock);
+	memset(fresh, 0, sizeof(fresh));
+	pthread_mutex_unlock(&ev_lock);
+	settle_netlink();
+	/* Already associated (a short sleep): dial at once (after the reply). */
+	link_running = wifi_running();
+	kick_pending = link_running;
+	fprintf(stderr, "syncd: wake: waiting for sync (Wi-Fi %s)\n", link_running ? "up" : "down");
+}
+
+/* ---------------------------------------------------------------- */
 /* Commands                                                         */
 /* ---------------------------------------------------------------- */
 
@@ -1421,6 +1690,13 @@ static const char *cmd_conf(const char *what, const char *arg, const char *value
 		c.folder[k] = value[0] == '1';
 	} else if (!strcmp(what, "RELAYS")) {
 		c.relays = value[0] == '1';
+	} else if (!strcmp(what, "WAIT_WAKE")) {
+		c.wait_wake = value[0] == '1';
+		if (conf_save(user, &c))
+			return "storage";
+		if (!strcmp(child_user, user))
+			cur.wait_wake = c.wait_wake;
+		return NULL;
 	} else {
 		c.internet = value[0] == '1';
 	}
@@ -1610,8 +1886,12 @@ static void command(struct client *c, char *line)
 		err = cmd_enable(f[0][0] == 'E');
 	else if (n == 3 && !strcmp(f[0], "FOLDER"))
 		err = cmd_conf(f[0], f[1], f[2]);
-	else if (n == 2 && (!strcmp(f[0], "INTERNET") || !strcmp(f[0], "RELAYS")))
+	else if (n == 2 && (!strcmp(f[0], "INTERNET") || !strcmp(f[0], "RELAYS") || !strcmp(f[0], "WAIT_WAKE")))
 		err = cmd_conf(f[0], "", f[1]);
+	else if (n == 1 && !strcmp(f[0], "WAKE"))
+		err = (cmd_wake(), NULL);
+	else if (n == 1 && !strcmp(f[0], "SKIP_WAIT"))
+		err = (settle_end("skipped"), NULL);
 	else if ((n == 2 || n == 3) && !strcmp(f[0], "ADD"))
 		err = cmd_device(f[0], f[1], n == 3 ? f[2] : NULL);
 	else if (n == 2 && (!strcmp(f[0], "REMOVE") || !strcmp(f[0], "IGNORE")))
@@ -1769,8 +2049,8 @@ int main(void)
 	reconcile();
 	publish();
 	while (!stop_requested) {
-		struct pollfd p[3 + MAX_CLIENTS];
-		int map[3 + MAX_CLIENTS], n = 0, status;
+		struct pollfd p[4 + MAX_CLIENTS];
+		int map[4 + MAX_CLIENTS], n = 0, status;
 		bool changed = false, sd2_changed = false;
 		char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
 		ssize_t len;
@@ -1784,6 +2064,10 @@ int main(void)
 			p[n] = (struct pollfd){ in, POLLIN, 0 };
 			map[n++] = -3;
 		}
+		if (nl >= 0) {
+			p[n] = (struct pollfd){ nl, POLLIN, 0 };
+			map[n++] = -4;
+		}
 		for (int i = 0; i < MAX_CLIENTS; i++)
 			if (clients[i].fd >= 0) {
 				p[n] = (struct pollfd){ clients[i].fd, POLLIN, 0 };
@@ -1792,11 +2076,21 @@ int main(void)
 		/* Syncthing started but not answering yet: its socket file
 		 * appears at bind(), before listen(), and a connect in between
 		 * is refused with no further inotify event, so ask again. */
-		int rc = poll(p, (nfds_t)n, child > 0 && !ready ? 250 : -1);
+		int timeout = child > 0 && !ready ? 250 : -1;
+
+		/* Settling after a wake: the quiet window or the time limit. */
+		if (settling && settle_due >= 0) {
+			long long ms = settle_due - now_ms();
+			int s = ms < 0 ? 0 : ms > INT_MAX ? INT_MAX : (int)ms;
+
+			if (timeout < 0 || s < timeout)
+				timeout = s;
+		}
+		int rc = poll(p, (nfds_t)n, timeout);
 
 		if (rc < 0 && errno != EINTR)
 			break;
-		if (rc == 0 && access(GUI_SOCKET, F_OK) == 0) {
+		if (rc == 0 && child > 0 && !ready && access(GUI_SOCKET, F_OK) == 0) {
 			on_ready();
 			changed = ready;
 		}
@@ -1810,6 +2104,9 @@ int main(void)
 				changed = true;
 			} else if (map[j] == -2) {
 				accept_clients(l);
+			} else if (map[j] == -4) {
+				if (nl >= 0)
+					settle_link_events();
 			} else if (map[j] == -3) {
 				while ((len = read(in, buf, sizeof(buf))) > 0)
 					for (char *q = buf; q < buf + len;) {
@@ -1855,10 +2152,18 @@ int main(void)
 				fprintf(stderr, "syncd: SD2 ROM folder not updated\n");
 			changed = true;
 		}
+		/* A WAKE just answered (its dial), a link event, a timer. */
+		if (settling && (kick_pending || settle_due < 0 || now_ms() >= settle_due))
+			changed = true;
 		if (changed) {
 			bool rescan;
 
 			reconcile();
+			if (settling) {
+				int ms = settle_check();
+
+				settle_due = ms < 0 ? -1 : now_ms() + ms;
+			}
 			publish();
 			pthread_mutex_lock(&ev_lock);
 			rescan = library_changed;

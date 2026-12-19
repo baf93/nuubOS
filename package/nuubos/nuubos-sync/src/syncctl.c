@@ -8,6 +8,9 @@
  *   folder saves|states|screenshots|library|history on|off
  *   internet on|off              also sync away from the local network
  *   relays on|off                allow the public relays (with internet on)
+ *   wait-wake on|off             Wait for Sync After Sleep
+ *   wake                         the console woke up (post-wake hook)
+ *   skip-wait                    do not wait for this wake's sync
  *   add DEVICE [NAME]            accept a request / add a nearby device
  *   accept DEVICE [NAME]         same as add
  *   ignore DEVICE                refuse a request
@@ -113,10 +116,14 @@ int main(int argc, char **argv)
 		snprintf(line, sizeof(line), "FOLDER\t%.32s\t%d", argv[2], !strcmp(argv[3], "on"));
 		return request(line, false);
 	}
-	if (argc == 3 && (!strcmp(argv[1], "internet") || !strcmp(argv[1], "relays")) && on_off(argv[2])) {
-		snprintf(line, sizeof(line), "%s\t%d", argv[1][0] == 'i' ? "INTERNET" : "RELAYS", !strcmp(argv[2], "on"));
+	if (argc == 3 && (!strcmp(argv[1], "internet") || !strcmp(argv[1], "relays") || !strcmp(argv[1], "wait-wake")) &&
+	    on_off(argv[2])) {
+		snprintf(line, sizeof(line), "%s\t%d",
+			 argv[1][0] == 'i' ? "INTERNET" : argv[1][0] == 'r' ? "RELAYS" : "WAIT_WAKE", !strcmp(argv[2], "on"));
 		return request(line, false);
 	}
+	if (argc == 2 && (!strcmp(argv[1], "wake") || !strcmp(argv[1], "skip-wait")))
+		return request(argv[1][0] == 'w' ? "WAKE" : "SKIP_WAIT", false);
 	if ((argc == 3 || argc == 4) && (!strcmp(argv[1], "add") || !strcmp(argv[1], "accept"))) {
 		char name[96] = "";
 
@@ -147,6 +154,7 @@ int main(int argc, char **argv)
 		return request(line, false);
 	}
 	fprintf(stderr, "Usage: nuubos-syncctl status | enable | disable | folder KIND on|off | internet on|off | relays on|off |\n"
+			"       wait-wake on|off | wake | skip-wait |\n"
 			"       add DEVICE [NAME] | ignore DEVICE | remove DEVICE |\n"
 			"       folder-id KIND ID|- | use FOLDER KIND | decline FOLDER\n");
 	return 2;

@@ -24,6 +24,8 @@ define NUUBOS_SYNC_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-syncd $(TARGET_DIR)/usr/sbin/nuubos-syncd
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-syncctl $(TARGET_DIR)/usr/bin/nuubos-syncctl
 	$(INSTALL) -D -m 0755 $(@D)/S49nuubos-syncd $(TARGET_DIR)/etc/init.d/S49nuubos-syncd
+	$(INSTALL) -D -m 0755 $(@D)/45-sync-wake \
+		$(TARGET_DIR)/usr/lib/nuubos/lifecycle-hooks/post-wake.d/45-sync-wake
 endef
 
 $(eval $(generic-package))

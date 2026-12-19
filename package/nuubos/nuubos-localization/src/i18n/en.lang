@@ -1538,3 +1538,7 @@
 1537=Night Light Ends
 1538=Quick Menu on Sleep
 1539=Sleeping during a game opens the Quick Menu, so the game waits paused
+1540=Wait for Sync After Sleep
+1541=After waking up, a game starts once your saves are in sync
+1542=Syncing your saves…
+1543=Play Now
