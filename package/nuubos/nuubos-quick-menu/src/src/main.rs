@@ -6561,6 +6561,19 @@ fn handle_event(
             move_menu_selection(ui, 1);
             redraw_overlay(ui, queue, state, qh, conn)?;
         }
+        /* State Slot: Left/Right step the slot without the dropdown
+         * (Discord TraceFractal 2026-12-14); A still opens the list. */
+        "menu_left" | "menu_right" if *mapped
+            && !ui.get_lifecycle_active()
+            && ui.get_selected_index() == 11 =>
+        {
+            let step = if event.action == "menu_left" { "-1" } else { "+1" };
+            if let Err(error) = emulation_command(&format!("SLOT\t{step}")) {
+                eprintln!("quick-menu: game SLOT {step} failed={error}");
+            }
+            apply_game_snapshot(ui, &read_game_snapshot());
+            redraw_overlay(ui, queue, state, qh, conn)?;
+        }
         "menu_left" if *mapped
             && !ui.get_lifecycle_active()
             && ui.get_selected_index() == 4 =>

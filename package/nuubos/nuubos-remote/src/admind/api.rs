@@ -315,7 +315,7 @@ fn job(kind: &str, args: &[&str]) -> R {
 }
 
 fn emu_key(k: &str) -> Result<String, String> {
-    let fixed = ["boot_screens", "slots", "slot_rotation", "save_sort", "state_sort", "bezels", "crt", "position", "overlay", "overlay_items", "retroarch_menu", "quiet_notifications"];
+    let fixed = ["boot_screens", "slots", "slot_rotation", "save_sort", "state_sort", "bezels", "crt", "position", "overlay", "overlay_items", "retroarch_menu", "quiet_notifications", "menu_on_sleep"];
     if fixed.contains(&k) || (k.starts_with("hotkey_") && token(k).is_ok()) {
         Ok(k.to_owned())
     } else {

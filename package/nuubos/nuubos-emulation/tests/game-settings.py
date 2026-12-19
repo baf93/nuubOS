@@ -648,6 +648,43 @@ try:
           and 'state=running' in cmd('emud.sock', 'STATUS'))
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
 
+    # Menu on Sleep (nightly 4): PRE_POWER sleep asks inputd to show the
+    # Quick Menu, only with the setting on.
+    sleep_lines = []
+    isrv = socket.socket(socket.AF_UNIX)
+    isrv.bind(run + '/inputd.sock')
+    isrv.listen(8)
+    def sleep_conn(conn):
+        f = conn.makefile('rw')
+        for line in f:
+            sleep_lines.append(line.strip())
+            if line.startswith(('GAMEPADS ON', 'SCREENSHOTS OWN', 'MENU SHOW')):
+                f.write('OK\n'); f.flush()
+    def sleep_inputd():
+        while True:
+            try:
+                conn, _ = isrv.accept()
+            except OSError:
+                return
+            threading.Thread(target=sleep_conn, args=(conn,), daemon=True).start()
+    threading.Thread(target=sleep_inputd, daemon=True).start()
+    check('menu on sleep off by default', 'menu_on_sleep=0\n' in cmd('emud.sock', 'SETTINGS'))
+    check('menu on sleep: launch', launch())
+    cmd('emud.sock', 'PRE_POWER\tsleep')
+    check('menu on sleep off: no Quick Menu', 'MENU SHOW' not in sleep_lines)
+    check('menu on sleep: set', cmd('emud.sock', 'SET\tmenu_on_sleep\t1').startswith('OK')
+          and 'menu_on_sleep=1\n' in cmd('emud.sock', 'SETTINGS'))
+    check('menu on sleep: bad value refused', cmd('emud.sock', 'SET\tmenu_on_sleep\tyes').startswith('ERR'))
+    check('menu on sleep: Quick Menu shown before the sleep', cmd('emud.sock', 'PRE_POWER\tsleep').startswith('OK')
+          and wait(lambda: 'MENU SHOW' in sleep_lines))
+    del sleep_lines[:]
+    check('menu on sleep: not before a restart', cmd('emud.sock', 'PRE_POWER\trestart').startswith('OK')
+          and 'MENU SHOW' not in sleep_lines)
+    wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'SET\tmenu_on_sleep\t0')
+    isrv.close()
+    os.unlink(run + '/inputd.sock')
+
     # Without rotation RetroArch keeps the automatic state.
     check('rotation off', cmd('emud.sock', 'SET\tslot_rotation\t0').startswith('OK'))
     check('launch, rotation off', launch())

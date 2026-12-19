@@ -1435,7 +1435,8 @@ page('gaming', 'settings', () => C(702, 'Gaming'), async (path) => {
     row({ key: 'boot', title: C(767, 'Console Boot Screens'), detail: C(768, "Shows the console's start-up logo when its BIOS is available"), toggle: on01(emu.boot_screens), set: (v) => set('boot_screens', v ? '1' : '0') }),
     row({ key: 'ov', title: C(774, 'Performance Overlay'), value: on01(emu.overlay) ? C(222, 'On') : C(54, 'Off'), chevron: true, on: () => go('gaming/overlay') }),
     row({ key: 'ramenu', title: C(1391, 'RetroArch in the Quick Menu'), detail: C(1392, "Opens RetroArch's own menu during a game"), toggle: on01(emu.retroarch_menu), set: (v) => set('retroarch_menu', v ? '1' : '0') }),
-    row({ key: 'quietnotify', title: C(1519, 'Only Important Notifications'), detail: C(1520, 'While you play, only warnings such as low battery are shown'), toggle: on01(emu.quiet_notifications), set: (v) => set('quiet_notifications', v ? '1' : '0') }))];
+    row({ key: 'quietnotify', title: C(1519, 'Only Important Notifications'), detail: C(1520, 'While you play, only warnings such as low battery are shown'), toggle: on01(emu.quiet_notifications), set: (v) => set('quiet_notifications', v ? '1' : '0') }),
+    row({ key: 'menusleep', title: C(1538, 'Quick Menu on Sleep'), detail: C(1539, 'Sleeping during a game opens the Quick Menu, so the game waits paused'), toggle: on01(emu.menu_on_sleep), set: (v) => set('menu_on_sleep', v ? '1' : '0') }))];
   return { title: C(702, 'Gaming'), nodes, topics: ['emu_settings', 'ra', 'sync'] };
 });
 

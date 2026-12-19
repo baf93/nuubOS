@@ -268,6 +268,9 @@ enum pending_kind {
  *   quiet_notifications only important notifications (warnings, errors)
  *                 while a game runs (off by default, user decision
  *                 2026-12-13); the Quick Menu filters its cards
+ *   menu_on_sleep going to sleep during a game opens the Quick Menu, so
+ *                 the game waits paused at the wake (off by default;
+ *                 Discord TraceFractal 2026-12-14, nightly 4)
  *   hotkey_<action> chord control, held with the Quick Menu button
  */
 enum hotkey_index {
@@ -337,6 +340,7 @@ struct emu_settings {
 	char overlay_items[96];
 	bool retroarch_menu;
 	bool quiet_notifications;
+	bool menu_on_sleep;
 	char hotkey[HK_COUNT][16];
 };
 
@@ -2548,7 +2552,8 @@ static bool settings_set(struct emu_settings *e, const char *key, const char *v)
 
 	if (!strcmp(key, "boot_screens") || !strcmp(key, "slot_rotation") ||
 	    !strcmp(key, "bezels") || !strcmp(key, "crt") || !strcmp(key, "overlay") ||
-	    !strcmp(key, "retroarch_menu") || !strcmp(key, "quiet_notifications")) {
+	    !strcmp(key, "retroarch_menu") || !strcmp(key, "quiet_notifications") ||
+	    !strcmp(key, "menu_on_sleep")) {
 		if (strcmp(v, "0") && strcmp(v, "1"))
 			return false;
 		if (!strcmp(key, "boot_screens"))
@@ -2563,6 +2568,8 @@ static bool settings_set(struct emu_settings *e, const char *key, const char *v)
 			e->retroarch_menu = flag;
 		else if (!strcmp(key, "quiet_notifications"))
 			e->quiet_notifications = flag;
+		else if (!strcmp(key, "menu_on_sleep"))
+			e->menu_on_sleep = flag;
 		else
 			e->overlay = flag;
 		return true;
@@ -2645,11 +2652,11 @@ static size_t format_settings(const struct emu_settings *e, char *out, size_t si
 			 "boot_screens=%d\nslots=%d\nslot_rotation=%d\n"
 			 "save_sort=%s\nstate_sort=%s\nbezels=%d\ncrt=%d\n"
 			 "position=%s\noverlay=%d\noverlay_items=%s\nretroarch_menu=%d\n"
-			 "quiet_notifications=%d\n",
+			 "quiet_notifications=%d\nmenu_on_sleep=%d\n",
 			 e->boot_screens, e->slots, e->slot_rotation,
 			 e->save_sort, e->state_sort, e->bezels, e->crt,
 			 e->position, e->overlay, e->overlay_items, e->retroarch_menu,
-			 e->quiet_notifications);
+			 e->quiet_notifications, e->menu_on_sleep);
 
 	len = n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 	for (int i = 0; i < HK_COUNT && len < size; i++) {
@@ -6457,6 +6464,7 @@ static void handle_settings(struct client *c, const char *key, const char *value
 		  e.overlay_items);
 	session.settings.retroarch_menu = e.retroarch_menu;
 	session.settings.quiet_notifications = e.quiet_notifications;
+	session.settings.menu_on_sleep = e.menu_on_sleep;
 	if (!strncmp(key, "hotkey_", 7))
 		send_hotkeys();
 	session.overlay_tick_ms = monotonic_ms();
@@ -7076,6 +7084,14 @@ static void handle_command(struct client *c, char *line)
 		copy_text(session.power_action, sizeof(session.power_action), arg);
 		if (session.disc_insert_ms)
 			close_disc_tray();
+		/* Menu on Sleep: the Quick Menu opens over the game (which it
+		 * pauses) before the console sleeps, so the wake finds it
+		 * waiting. inputd opens it only when it is closed. */
+		if (!strcmp(arg, "sleep") && session.settings.menu_on_sleep &&
+		    session.state == SESSION_RUNNING && !session.menu &&
+		    session.input_fd >= 0 &&
+		    write_all(session.input_fd, "MENU SHOW\n", 10) != 0)
+			log_msg("emud: Quick Menu on sleep to inputd failed");
 		/* Progress is safe before every power action (CLAUDE §20.1):
 		 * in the automatic slot, or with slot rotation in the next slot
 		 * (the quit before restart/poweroff then does not save again);

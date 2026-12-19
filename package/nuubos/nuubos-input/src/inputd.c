@@ -3563,6 +3563,16 @@ static void handle_command(struct client *client, const char *line)
 		return;
 	}
 
+	/* The game's owner (emud, Menu on Sleep) opens the Quick Menu as the
+	 * Quick Menu button would, only when it is not open already. */
+	if (strcmp(line, "MENU SHOW") == 0 && client->owns_gamepads) {
+		if (!menu_open) {
+			emit_action_state("quick_menu", "pressed");
+			emit_action_state("quick_menu", "released");
+		}
+		(void)write_all(client->fd, "OK\n");
+		return;
+	}
 	if (strcmp(line, "MENU OPEN") == 0) {
 		set_menu_grab(true);
 		(void)write_all(client->fd, "OK\n");
