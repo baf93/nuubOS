@@ -93,4 +93,11 @@ publish "$T/a" 302 "http://127.0.0.1:18601 http://127.0.0.1:18602"; publish "$T/
 "$U" check >/dev/null
 check "GitHub listed without the slash is a source too" '"$U" check >/dev/null && grep -q "serial=303" "$T/dev/data/manifest"'
 
+# The running release's manifest signed again with a new list: no update
+# offered, but the list is taken at once (how the consoles on a release
+# learn a new host without installing anything).
+echo 400 > "$T/dev/serial"; rm -rf "$T/b/channel-rc"
+publish "$T/a" 400 "http://127.0.0.1:18601 http://127.0.0.1:18603"
+check "same release re-signed with new sources: OK current, list taken" '"$U" check | grep -q "OK current" && [ "$(sed -n 2p "$T/dev/update/sources")" = "http://127.0.0.1:18603" ]'
+
 [ $FAIL = 0 ] && echo "[PASS] update sources" || echo "[FAIL] update sources"
