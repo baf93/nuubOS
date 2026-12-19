@@ -8,3 +8,4 @@
 - [ ] OTA-3 Update from the previous release through Settings → Software Update, console confirms the new version
 - [ ] MAN-2 Settings → Gaming → System Settings → a system → Emulator → Get More Emulators: the list opens; an emulator downloaded there becomes the system's emulator (Discord 2026-12-05)
 - [ ] MAN-2 First setup (or any text field): X cycles lowercase → one uppercase letter → Caps Lock → lowercase on the on-screen keyboard (Discord 2026-12-05: X did nothing in the setup)
+- [ ] MAN-2 Dreamcast, if Tokyo Xtreme Racer 2 is on the console: Quick Race shows the HUD (SP bars, map, speedometer) and Start shows the pause menu (Flycast 0010, nightly 4)

@@ -33,7 +33,7 @@ At most two more nightlies, then FEATURE FREEZE and as many stabilisation RCs as
 Order (mine, user: "fai tu un ordine che abbia senso"):
 0. Releases first. Upload nightly 3 (SourceForge back, or the payload as a GitHub pre-release asset: consoles fall back to GitHub for the payload, SourceForge answers a clean 404). Then a second download host for nightlies in the signed `sources=` list (updatectl takes up to 4), so one host down never blocks a release again; publish-sf.sh -> publish to every host.
 1. Reports, before the big work (testers wait on these):
-   1. Flycast Tokyo Xtreme Racer 2: whole HUD and pause menu missing, Fast and Accurate; parallel_dc "doesn't work at all" (Discord K1aus 2026-12-18, #bug-reports 1583484462706983005; flycastvl elsewhere draws it).
+   1. Flycast Tokyo Xtreme Racer 2: whole HUD and pause menu missing, Fast and Accurate; parallel_dc "doesn't work at all" (Discord K1aus 2026-12-18, #bug-reports 1583484462706983005; flycastvl elsewhere draws it). DONE 2026-12-19: Flycast patch 0010 (w capped for overlays at a huge 1/w, emulation.md "Overlays at a huge 1/w"), deployed on the CubeXX; parallel_dc = the buildbot core (desktop GL). Reply to K1aus: draft 26.
    2. PortMaster: Shovel Knight and AM2R hidden in the app (Discord Plebonese 2026-12-18: requirements filter on nuubOS?).
    3. Audio stall after a long lid sleep (nightly 3 item 3b): reproduce on the CubeXX, audiod recovers the sink after LIFECYCLE RESUME.
    4. Ports: Stardew strip, doukutsu-rs black in the shim's desktop mode, #53, #40.
