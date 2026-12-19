@@ -25,7 +25,9 @@
  *
  * Sources (user decision 2026-11-10): the same layout is served by
  * SourceForge (UPDATE_SOURCES, the backend for every channel) and, for
- * stable releases, by GitHub (UPDATE_URL, the emergency fallback only). A
+ * stable releases, by GitHub (UPDATE_URL, the emergency fallback only;
+ * since nightly 4 the manifests also list GitHub in sources=, a second
+ * host of every channel, asked like the others). A
  * verified manifest may carry "sources=" (up to MAX_SOURCES https base
  * URLs, space separated), kept in SOURCES_FILE, which then replaces
  * UPDATE_SOURCES. Every check asks all those sources and keeps the newest
@@ -478,8 +480,18 @@ static int sources(char list[MAX_SOURCES + 1][512])
 	FILE *fp = fopen(SOURCES_FILE, "r");
 
 	while (fp && n < MAX_SOURCES && fgets(line, sizeof(line), fp)) {
+		size_t len;
+
 		line[strcspn(line, "\r\n")] = '\0';
-		if (!strncmp(line, SOURCE_SCHEME, strlen(SOURCE_SCHEME)) && strcmp(line, UPDATE_URL))
+		/* GitHub may be one of them (a second host for every channel since
+		 * nightly 4): then it is asked like the others, at every check.
+		 * Manifests list it with a trailing "/", which builds before
+		 * nightly 4 did not recognise as UPDATE_URL (they skipped it) and
+		 * so take as a source too; "//" in the path is fine for GitHub. */
+		len = strlen(line);
+		while (len > strlen(SOURCE_SCHEME) && line[len - 1] == '/')
+			line[--len] = '\0';
+		if (!strncmp(line, SOURCE_SCHEME, strlen(SOURCE_SCHEME)))
 			snprintf(list[n++], sizeof(list[0]), "%s", line);
 	}
 	if (fp)

@@ -40,7 +40,7 @@ tools/ota/make-update.sh ~/nuubos-release nightly ~/nuubos-release-notes.txt
 tools/ota/add-image.sh ~/nuubos-release
 ```
 
-- Other download hosts: `NUUBOS_UPDATE_SOURCES="https://host1/path https://host2/path"` in front of `make-update.sh` writes them into the signed manifest; consoles that install that release try them before GitHub (same folder layout as the GitHub releases). Without it the consoles use GitHub only.
+- Download hosts: the manifest's signed `sources=` lists SourceForge and GitHub by default (since nightly 4); consoles that install the release ask both at every check and keep the newest. `NUUBOS_UPDATE_SOURCES="https://host1/path ..."` in front of `make-update.sh` replaces the list (keep GitHub's address with its trailing `/`: older consoles skip it without).
 - `make-update.sh` asks for the passphrase, checks it against `update-key.pub`,
   compresses `rootfs.ext4` into the payload and signs the manifest. The notes file
   is plain text, at most 4000 bytes, one item per line: it appears on the console
@@ -59,24 +59,23 @@ tools/ota/add-image.sh ~/nuubos-release
 
 ## 4. Publish
 
-SourceForge is the download and update backend of every channel (since
-1.0.0-rc.5). GitHub Releases carry the stable releases only, and serve the consoles
-as a fallback when SourceForge does not answer.
+SourceForge and GitHub Releases both serve every channel (GitHub for nightly
+and RC releases too since nightly 4, as pre-releases): one host down or late no
+longer holds a release back.
 
 ```sh
 git push
-NUUBOS_SF_USER=<sourceforge user> tools/ota/publish-sf.sh ~/nuubos-release
-# stable releases only, afterwards:
-tools/ota/publish.sh ~/nuubos-release
+NUUBOS_SF_USER=<sourceforge user> tools/ota/publish-all.sh ~/nuubos-release
 ```
 
-`publish-sf.sh` uploads `v<version>/` (payload, image, legal-info, checksums and the
-notes as `README.txt`) with rsync over SSH, then the manifest and signature to
-`channel-<channel>/`. `publish.sh` does the same on GitHub: the versioned release,
-then the manifest in the `channel-<channel>` release; it refuses nightly and RC
-releases (`NUUBOS_GITHUB_PRERELEASE=1` overrides it, used once for 1.0.0-rc.5, the
-last release the RC4 consoles find on GitHub). Devices on that channel see the
-update at their next check (within a day, or at once with Check).
+`publish-all.sh` runs `publish-sf.sh` and `publish.sh`, each on its own: if one host
+fails, the other is still published; run it again with `NUUBOS_PUBLISH_HOSTS=sf` or
+`github` for the one that failed. `publish-sf.sh` uploads `v<version>/` (payload,
+image, legal-info, checksums and the notes as `README.txt`) with rsync over SSH,
+then the manifest and signature to `channel-<channel>/`. `publish.sh` does the same
+on GitHub: the versioned release, then the manifest in the `channel-<channel>`
+release. The payload always goes up before the manifest. Devices on that channel
+see the update at their next check (within a day, or at once with Check).
 
 Space out the GitHub steps (account suspended on 2026-10-30 after a burst of
 automated actions on release day).

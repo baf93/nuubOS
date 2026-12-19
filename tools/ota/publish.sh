@@ -1,7 +1,8 @@
 #!/bin/sh
-# Publish a stable OTA release made by tools/ota/make-update.sh on GitHub
-# (EPIC-048), after tools/ota/publish-sf.sh. GitHub is the fallback of the
-# consoles and the page of the stable releases.
+# Publish an OTA release made by tools/ota/make-update.sh on GitHub
+# (EPIC-048), the second host of every channel besides SourceForge
+# (tools/ota/publish-sf.sh; tools/ota/publish-all.sh runs both) and the
+# page of the stable releases.
 #
 #   tools/ota/publish.sh OUTDIR
 #
@@ -23,13 +24,10 @@ OUT="${1:-}"
 [ -f "$OUT/release.env" ] || { echo "Usage: $0 OUTDIR (made by tools/ota/make-update.sh)" >&2; exit 2; }
 command -v gh >/dev/null || { echo "[FAIL] GitHub CLI (gh) not installed" >&2; exit 1; }
 . "$OUT/release.env"
-# GitHub carries stable releases only (maintainer decision 2026-11-10:
-# SourceForge is the backend, tools/ota/publish-sf.sh). 1.0.0-rc.5 is the
-# one exception: consoles on RC4 only know GitHub.
-if [ "$CHANNEL" != stable ] && [ "${NUUBOS_GITHUB_PRERELEASE:-}" != 1 ]; then
-    echo "[FAIL] $CHANNEL releases go to SourceForge only (tools/ota/publish-sf.sh); NUUBOS_GITHUB_PRERELEASE=1 overrides" >&2
-    exit 2
-fi
+# Every channel since nightly 4 (user 2026-12-19): GitHub is the second
+# host of nightly and RC releases too (pre-releases), listed in the signed
+# sources= of the manifest (make-update.sh), so SourceForge being down no
+# longer blocks a release. tools/ota/publish-all.sh publishes on both.
 M="$OUT/channel-$CHANNEL/nuubos-update.manifest"
 [ -f "$OUT/$TAG/$PAYLOAD" ] && [ -f "$M" ] && [ -f "$M.sig" ] || { echo "[FAIL] $OUT is incomplete" >&2; exit 1; }
 COMMIT="$(git -C "$(dirname "$0")/../.." rev-parse HEAD)"

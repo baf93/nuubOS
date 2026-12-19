@@ -78,4 +78,19 @@ check "payload missing on one source: the next one" '"$U" check >/dev/null && "$
 publish "$T/a" 204 ""; rm -rf "$T/c/channel-rc"
 check "a manifest without sources= goes back to the compiled backend" '"$U" check >/dev/null && [ ! -e "$T/dev/update/sources" ]'
 check "https only from a signed list" 'publish "$T/a" 205 "ftp://x http://127.0.0.1:18603" && "$U" check >/dev/null && [ "$(cat "$T/dev/update/sources")" = "http://127.0.0.1:18603" ]'
+# GitHub as a second host of every channel (nightly 4): listed in sources=
+# with a trailing "/" (older builds skipped the bare UPDATE_URL there). The
+# backend answering with an older release (its upload server down,
+# 2026-12-18) must not hide GitHub's newer one.
+publish "$T/a" 300 "http://127.0.0.1:18601 http://127.0.0.1:18602/"
+publish "$T/c" 300 "http://127.0.0.1:18601 http://127.0.0.1:18602/"   # the list so far: C only
+check "GitHub listed with a trailing slash is a source" '"$U" check >/dev/null && rm -rf "$T/c/channel-rc" && [ "$(sed -n 2p "$T/dev/update/sources")" = "http://127.0.0.1:18602/" ]'
+publish "$T/b" 301 "http://127.0.0.1:18601 http://127.0.0.1:18602/"; : > "$T/b.log"
+check "backend serves an older release: GitHub's newer one wins" '"$U" check | grep -q "OK available" && grep -q "serial=301" "$T/dev/data/manifest" && [ -s "$T/b.log" ]'
+rm -rf "$T/dev/data/payload"; rm -f "$T/a/v9/p.img.gz"
+check "payload from GitHub as a source" '"$U" download | grep -q downloaded'
+publish "$T/a" 302 "http://127.0.0.1:18601 http://127.0.0.1:18602"; publish "$T/b" 303 "http://127.0.0.1:18601 http://127.0.0.1:18602"
+"$U" check >/dev/null
+check "GitHub listed without the slash is a source too" '"$U" check >/dev/null && grep -q "serial=303" "$T/dev/data/manifest"'
+
 [ $FAIL = 0 ] && echo "[PASS] update sources" || echo "[FAIL] update sources"

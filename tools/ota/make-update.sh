@@ -17,9 +17,15 @@
 # post-build.sh from VERSION and the image's channel, which must be CHANNEL). The manifest is signed with the release key,
 # derived from the release passphrase (tools/ota/release-key.py: asked once
 # here, checked against update-key.pub before the long compression).
-# NUUBOS_UPDATE_SOURCES: other https hosts with the same layout, space
-# separated, tried before GitHub by the consoles that install this release
-# (empty: GitHub only).
+# NUUBOS_UPDATE_SOURCES: the https hosts with the same layout, space
+# separated, that the consoles installing this release ask at every check
+# (they keep the newest signed manifest of all, and take the payload from
+# the first that has it). Default since nightly 4: SourceForge and GitHub,
+# so one host down or behind (SourceForge's upload server, 2026-12-18) never
+# holds a release back. GitHub's address ends with "/": builds before
+# nightly 4 skip the bare one in this list (their fallback). Set it empty
+# for the compiled backend plus the GitHub fallback only.
+SOURCES="${NUUBOS_UPDATE_SOURCES-https://downloads.sourceforge.net/project/nuubos https://github.com/baf93/nuubOS/releases/download/}"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${1:-}"; CHANNEL="${2:-}"; NOTES_FILE="${3:-}"
@@ -64,7 +70,7 @@ SHA="$(sha256sum < "$OUT/$TAG/$PAYLOAD" | cut -d' ' -f1)"
 SIZE="$(stat -c %s "$OUT/$TAG/$PAYLOAD")"
 M="$OUT/channel-$CHANNEL/nuubos-update.manifest"
 printf 'format=2\nchannel=%s\nversion=%s\nserial=%s\nbuild=%s\npayload=%s/%s\nsize=%s\nsha256=%s\nimage_size=%s\nimage_sha256=%s\nnotes=%s\nsources=%s\n' \
-    "$CHANNEL" "$VERSION" "$SERIAL" "$BUILD" "$TAG" "$PAYLOAD" "$SIZE" "$SHA" "$IMAGE_SIZE" "$IMAGE_SHA" "$NOTES" "${NUUBOS_UPDATE_SOURCES:-}" > "$M"
+    "$CHANNEL" "$VERSION" "$SERIAL" "$BUILD" "$TAG" "$PAYLOAD" "$SIZE" "$SHA" "$IMAGE_SIZE" "$IMAGE_SHA" "$NOTES" "$SOURCES" > "$M"
 python3 "$KEYTOOL" sign "$M" "$M.sig" || exit 1
 printf 'TAG=%s\nCHANNEL=%s\nVERSION=%s\nPAYLOAD=%s\n' "$TAG" "$CHANNEL" "$VERSION" "$PAYLOAD" > "$OUT/release.env"
 if [ -n "$NOTES_FILE" ]; then cp "$NOTES_FILE" "$OUT/release-notes.txt"; else rm -f "$OUT/release-notes.txt"; fi
