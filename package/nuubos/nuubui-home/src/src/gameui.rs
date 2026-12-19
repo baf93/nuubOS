@@ -2600,6 +2600,9 @@ fn gaming_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
     /* Quick Menu cards during a game: warnings and errors only (user decision 2026-12-13). */
     rows.push(("quiet_notifications".into(), toggle(tr(ui, 1519, "Only Important Notifications"), on("quiet_notifications"),
         tr(ui, 1520, "While you play, only warnings such as low battery are shown")), true));
+    /* Sleep in a game opens the Quick Menu first (Discord TraceFractal 2026-12-14). */
+    rows.push(("menu_on_sleep".into(), toggle(tr(ui, 1538, "Quick Menu on Sleep"), on("menu_on_sleep"),
+        tr(ui, 1539, "Sleeping during a game opens the Quick Menu, so the game waits paused")), true));
     /* Per system (GitHub #12): emulator and picture for all its games. */
     let mut systems = nav(tr(ui, 1454, "System Settings"), String::new());
     systems.detail = tr(ui, 1455, "Emulator and picture for all the games of a system").into();
@@ -2706,8 +2709,8 @@ fn start_bulk(ui: &HomeWindow, scope: String) {
 }
 
 /* Gaming's rows, in page order; every other row is Library's. */
-const GAMING_PAGE: [&str; 15] = ["systems", "position", "bezels", "crt", "slots", "slot_rotation", "save_sort", "state_sort", "sync", "sync-add",
-    "ra", "boot_screens", "overlay", "retroarch_menu", "quiet_notifications"];
+const GAMING_PAGE: [&str; 16] = ["systems", "position", "bezels", "crt", "slots", "slot_rotation", "save_sort", "state_sort", "sync", "sync-add",
+    "ra", "boot_screens", "overlay", "retroarch_menu", "quiet_notifications", "menu_on_sleep"];
 
 fn is_gaming_page(view: i32) -> bool {
     view == GAMING_VIEW || view == LIBRARY_VIEW
@@ -2826,7 +2829,7 @@ pub fn handle_gaming(ui: &HomeWindow, action: &str) {
                 "bios" => open_bios(ui),
                 "systems" => open_systems(ui),
                 "cheats" if !STATE.with(|st| st.borrow().cheats_job) => update_cheats(ui),
-                "boot_screens" | "slot_rotation" | "bezels" | "crt" | "retroarch_menu" | "quiet_notifications" => {
+                "boot_screens" | "slot_rotation" | "bezels" | "crt" | "retroarch_menu" | "quiet_notifications" | "menu_on_sleep" => {
                     let on = STATE.with(|st| emu_get(&st.borrow(), &key) == "1");
                     emu_set(ui, &key, if on { "0" } else { "1" }.to_owned());
                 }

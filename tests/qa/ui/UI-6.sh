@@ -29,11 +29,13 @@ qm0="$(remote 'pidof nuubos-quick-menu')"; home0="$(ui_pid)"
 ui_pad_start
 qa_restore 'pkill -f "uinput-nav [@]"; pkill -f "sleep 10000[0]"; rm -f /tmp/qa-nav; true'
 qa_restore "dbus-send --system --print-reply --dest=org.nuubOS.Bluetooth /org/nuubOS/Bluetooth org.nuubOS.Bluetooth1.SetEnabled boolean:$p0 >/dev/null; true"
+# The focus file outlives the menu: a stale 54 would press A on another row.
+remote 'rm -f /run/nuubos/quick-menu-focus' >/dev/null
 ui_press M
 check "Menu key opens the Quick Menu" wmenu 1 6
 for _ in $(seq 1 12); do
-    [ "$(focus)" = 54 ] && break
     ui_press U
+    [ "$(focus)" = 54 ] && break
 done
 check "Up reaches the Bluetooth row (focus $(focus))" test "$(focus)" = 54
 if [ "$(focus)" = 54 ]; then
