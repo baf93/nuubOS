@@ -57,6 +57,14 @@ if [[ " $QA_HAVE " == *" uinput-nav "* ]]; then
         ui_press L
         s2="$(remote 'nuubos-emuctl status' | kv slot)"
         check "Right steps the slot up, Left back ($s0 -> $s1 -> $s2)" test "$s1" = "$((s0 + 1))" -a "$s2" = "$s0"
+        # Load State (row 10) steps it too (user 2026-12-19); Save is row 9.
+        ui_press U
+        check "Up reaches Load State (focus $(focus))" test "$(focus)" = 10
+        ui_press R
+        s3="$(remote 'nuubos-emuctl status' | kv slot)"
+        ui_press L
+        s4="$(remote 'nuubos-emuctl status' | kv slot)"
+        check "on Load State too ($s0 -> $s3 -> $s4, nothing loaded)" test "$s3" = "$((s0 + 1))" -a "$s4" = "$s0"
     fi
     # B closes the Quick Menu: it would stay open over Home after the kill.
     ui_press B
