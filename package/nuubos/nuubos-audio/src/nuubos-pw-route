@@ -85,7 +85,34 @@ select_sink()
 }
 
 
+# A stalled playback PCM (audiod's watch, card number $1, ALSA id $2):
+# suspend every sink on that card; PipeWire closes the PCM and opens it
+# again for the streams still linked. Prints the ids it suspended.
+recover_card()
+{
+    card="$1"; card_id="$2"; done=1
+    for id in $(sink_ids); do
+        text="$(wpctl inspect "$id" 2>/dev/null)"
+        case "$text" in
+            *"api.alsa.path = \"hw:$card\""*|*"api.alsa.path = \"hw:$card,"*|*"alsa.card = \"$card\""*) ;;
+            *)
+                [ -n "$card_id" ] || continue
+                case "$text" in
+                    *"api.alsa.path = \"hw:$card_id\""*|*"api.alsa.path = \"hw:$card_id,"*) ;;
+                    *) continue ;;
+                esac
+                ;;
+        esac
+        "${PW_CLI:-pw-cli}" send-command "$id" Suspend '{}' >/dev/null 2>&1 && { echo "$id"; done=0; }
+    done
+    return $done
+}
+
 case "${1:-}" in
+    recover)
+        case "${2:-}" in ''|*[!0-9]*) exit 2 ;; esac
+        recover_card "$2" "${3:-}"
+        ;;
     select)
         select_sink "${2:-}"
         ;;

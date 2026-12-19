@@ -86,6 +86,35 @@
 #define NUUBOS_NBITS(n) \
 	(((n) + NUUBOS_BITS_PER_LONG - 1U) / NUUBOS_BITS_PER_LONG)
 
+/*
+ * Stalled playback (nightly 4; Discord 2026-12-17: after a 4-day lid sleep
+ * on an RG35XX SP every emulator froze and no sound played anywhere,
+ * nuubOS's own menus kept working). A PCM that PipeWire keeps open (the
+ * analog sink never suspends) and whose hardware pointer stops while ALSA
+ * still says RUNNING blocks the whole graph: every client waits, and
+ * RetroArch's synchronous audio output freezes the emulator with it.
+ * audiod reads each playback PCM's status every PCM_WATCH_MS; RUNNING with
+ * the same hw_ptr twice in a row is a stall (a playing PCM moves ~88000
+ * frames in that time, a paused or idle one is not RUNNING). It is then
+ * recovered by `nuubos-pw-route recover`: PipeWire suspends that sink's
+ * node, which closes the PCM and opens it again at once (checked on the
+ * CubeXX with a GBA game: hw_ptr restarts, the game keeps its 60 fps), at
+ * most once per PCM_RECOVER_GAP_MS for each PCM.
+ */
+#ifndef ASOUND_DIR
+#define ASOUND_DIR "/proc/asound"
+#endif
+#define PCM_WATCH_CARDS 4
+#define PCM_WATCH_DEVICES 2
+#define PCM_WATCH_MS 2000ULL
+#define PCM_RECOVER_GAP_MS 10000ULL
+
+struct pcm_watch {
+	bool running;
+	unsigned long long hw_ptr;
+	unsigned long long recovered_at;
+};
+
 struct audio_state {
 	char mode[16];
 	char selected[16];
@@ -177,6 +206,9 @@ struct audio_state {
 	bool route_retry;
 	unsigned long long route_retry_due;
 	struct timespec pipewire_volume_due;
+	/* Playback PCMs watched for a stall (watch_pcms()). */
+	struct pcm_watch pcm_watch[PCM_WATCH_CARDS][PCM_WATCH_DEVICES];
+	unsigned long long pcm_watch_due;
 
 	int subscribers[MAX_SUBSCRIBERS];
 	size_t subscriber_count;
@@ -1072,6 +1104,14 @@ static int main_loop_timeout_ms(const struct audio_state *state)
 		if (timeout < 0 || remaining < timeout)
 			timeout = remaining;
 	}
+	{
+		unsigned long long now = monotonic_ms();
+
+		remaining = state->pcm_watch_due > now ?
+			(long long)(state->pcm_watch_due - now) : 0;
+		if (timeout < 0 || remaining < timeout)
+			timeout = remaining;
+	}
 	return timeout > 60000 ? 60000 : (int)timeout;
 }
 
@@ -1953,6 +1993,113 @@ static void stop_test(struct audio_state *state)
 
 #define RUN_MARK_DIR "/run/nuubos"
 
+/* 1 = RUNNING (hw_ptr set), 0 = any other state, -1 = no such PCM. */
+static int pcm_status(int card, int device, unsigned long long *hw_ptr)
+{
+	char path[128], line[128];
+	bool running = false, have_ptr = false;
+	FILE *fp;
+
+	snprintf(path, sizeof(path), ASOUND_DIR "/card%d/pcm%dp/sub0/status", card, device);
+	fp = fopen(path, "re");
+	if (!fp)
+		return -1;
+	while (fgets(line, sizeof(line), fp)) {
+		if (strncmp(line, "state:", 6) == 0)
+			running = strstr(line + 6, "RUNNING") != NULL;
+		else if (sscanf(line, "hw_ptr : %llu", hw_ptr) == 1)
+			have_ptr = true;
+	}
+	fclose(fp);
+	return running && have_ptr ? 1 : 0;
+}
+
+/* One line per recovery in RUN_MARK_DIR/audio-stalls (tmpfs, read by
+ * nuubos-diag): audiod's own log goes nowhere on a user's console. */
+#ifndef AUDIO_STALLS_FILE
+#define AUDIO_STALLS_FILE RUN_MARK_DIR "/audio-stalls"
+#endif
+static void note_stall(int card, int device, unsigned long long hw_ptr)
+{
+	FILE *fp = fopen(AUDIO_STALLS_FILE, "ae");
+	struct timespec ts;
+
+	if (!fp)
+		return;
+	clock_gettime(CLOCK_BOOTTIME, &ts);
+	fprintf(fp, "boottime=%lld card=%d pcm=%dp hw_ptr=%llu\n", (long long)ts.tv_sec, card, device, hw_ptr);
+	fclose(fp);
+}
+
+/* `nuubos-pw-route recover <card> <id>` without waiting for it (it takes a
+ * few hundred ms of wpctl): the intermediate child exits at once. */
+static void recover_pcm(int card)
+{
+	char path[64], id[32] = "", number[8];
+	pid_t pid;
+	FILE *fp;
+
+	snprintf(path, sizeof(path), ASOUND_DIR "/card%d/id", card);
+	if ((fp = fopen(path, "re")) != NULL) {
+		if (fgets(id, sizeof(id), fp))
+			id[strcspn(id, "\r\n")] = '\0';
+		fclose(fp);
+	}
+	snprintf(number, sizeof(number), "%d", card);
+	pid = fork();
+	if (pid < 0)
+		return;
+	if (pid == 0) {
+		if (fork() == 0) {
+			int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+
+			if (null >= 0) {
+				(void)dup2(null, STDIN_FILENO);
+				(void)dup2(null, STDOUT_FILENO);
+			}
+			execl(PW_ROUTE_HELPER, PW_ROUTE_HELPER, "recover", number, id, (char *)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	(void)waitpid(pid, NULL, 0);
+}
+
+static void watch_pcms(struct audio_state *state)
+{
+	unsigned long long now = monotonic_ms();
+
+	if (now < state->pcm_watch_due)
+		return;
+	state->pcm_watch_due = now + PCM_WATCH_MS;
+	for (int card = 0; card < PCM_WATCH_CARDS; card++)
+		for (int device = 0; device < PCM_WATCH_DEVICES; device++) {
+			struct pcm_watch *w = &state->pcm_watch[card][device];
+			unsigned long long hw_ptr = 0;
+			int rc = pcm_status(card, device, &hw_ptr);
+
+			if (rc == 1 && w->running && hw_ptr == w->hw_ptr &&
+			    (!w->recovered_at || now - w->recovered_at >= PCM_RECOVER_GAP_MS)) {
+				fprintf(stderr, "nuubos-audiod: card%d pcm%dp stalled at hw_ptr %llu: recovering\n",
+					card, device, hw_ptr);
+				recover_pcm(card);
+				w->recovered_at = now;
+				note_stall(card, device, hw_ptr);
+			}
+			w->running = rc == 1;
+			w->hw_ptr = hw_ptr;
+		}
+}
+
+/* A sleep stops every PCM: the pointers from before it say nothing. */
+static void forget_pcm_pointers(struct audio_state *state)
+{
+	for (int card = 0; card < PCM_WATCH_CARDS; card++)
+		for (int device = 0; device < PCM_WATCH_DEVICES; device++)
+			state->pcm_watch[card][device].running = false;
+	state->pcm_watch_due = monotonic_ms() + PCM_WATCH_MS;
+}
+
 static void speaker_park(struct audio_state *state, bool park)
 {
 	if (!park && state->lifecycle_parked)
@@ -2530,6 +2677,7 @@ static void handle_command(struct audio_state *state,
 
 	if (strcmp(command, "LIFECYCLE PARK") == 0) {
 		state->lifecycle_parked = true;
+		forget_pcm_pointers(state);
 		speaker_park(state, true);
 		snprintf(reply, reply_size,
 			 state->speaker_parked ? "OK\n" : "ERR park failed\n");
@@ -2538,6 +2686,7 @@ static void handle_command(struct audio_state *state,
 
 	if (strcmp(command, "LIFECYCLE RESUME") == 0) {
 		state->lifecycle_parked = false;
+		forget_pcm_pointers(state);
 		reconcile_speaker_park(state);
 		snprintf(reply, reply_size, "OK\n");
 		return;
@@ -3928,6 +4077,7 @@ int main(int argc, char **argv)
 			drain_sigchld_pipe(sigchld_fd);
 
 		service_owned_streams(&state);
+		watch_pcms(&state);
 		if (pipewire_volume_apply_is_due(&state) &&
 		    flush_pipewire_volume(&state) != 0)
 			fprintf(stderr,

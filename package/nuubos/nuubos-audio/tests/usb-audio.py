@@ -82,6 +82,25 @@ else:
     route("find", "analog", expected=1)
     print("[PASS] route helper: USB identity, no analog fallback to USB, missing sinks, helper failure")
 
+    # recover: the sinks of the stalled card get a Suspend command.
+    pwcli = root / "pw-cli"
+    pwcli.write_text('#!/bin/sh\necho "$*" >> "$PW_CLI_LOG"\n')
+    pwcli.chmod(0o755)
+    env["PW_CLI"] = str(pwcli)
+    env["PW_CLI_LOG"] = str(root / "pw-cli-route.log")
+    def alsa(name, path, card=None):
+        d = node(name); d["api.alsa.path"] = path
+        if card is not None: d["alsa.card"] = card
+        return d
+    fixture({"30": alsa("nuubos_analog", "hw:Codec,0"), "46": alsa("alsa_output.hdmi", "hw:1", "1"),
+             "70": node("bluez_output.Headset")})
+    assert route("recover", "0", "Codec") == "30"
+    assert route("recover", "1", "HDMI") == "46"
+    route("recover", "2", "USB", expected=1)
+    route("recover", "x", expected=2)
+    assert (root / "pw-cli-route.log").read_text() == "send-command 30 Suspend {}\nsend-command 46 Suspend {}\n"
+    print("[PASS] route helper: recover suspends only the stalled card's sinks")
+
     # Compile the actual audiod translation unit as a host unit test. No daemon
     # is started: config and helpers are isolated in this temporary directory.
     include = root / "include" / "nuubos"
@@ -104,7 +123,17 @@ else:
                     '-DCONFIG_TMP="' + str(root / "nuubos.conf.tmp") + '"',
                     '-DWPCTL_PATH="' + str(wpctl) + '"',
                     '-DPW_ROUTE_HELPER="' + str(SRC / "nuubos-pw-route") + '"',
+                    '-DASOUND_DIR="' + str(root / "asound") + '"',
+                    '-DAUDIO_STALLS_FILE="' + str(root / "audio-stalls") + '"',
                     *flags, str(HERE / "usb-audio.c"), *libs, "-o", str(binary)], check=True)
+    for card in (0, 1):
+        (root / "asound" / ("card%d" % card) / "pcm0p" / "sub0").mkdir(parents=True)
+    (root / "asound" / "card0" / "id").write_text("Codec\n")
+    (root / "asound" / "card1" / "id").write_text("HDMI\n")
+    env["PW_CLI"] = str(pwcli)
+    env["PW_CLI_LOG"] = str(root / "pw-cli.log")
     fixture({"30": node("alsa_output.usb-Headset.analog-stereo")})
-    subprocess.run([str(binary)], env=env, check=True, timeout=10)
+    subprocess.run([str(binary)], env=env, check=True, timeout=20)
+    stalls = (root / "audio-stalls").read_text().splitlines()
+    assert len(stalls) == 1 and stalls[0].endswith(" card=0 pcm=0p hw_ptr=89000"), stalls
     assert "set-volume 30 23%\n" in log.read_text()

@@ -158,6 +158,8 @@ display_audio()
         done
         [ "$pass" = 1 ] && sleep 1
     done
+    # audiod's recoveries of such a stall since boot (nightly 4)
+    [ -r "$R/run/nuubos/audio-stalls" ] && { echo "-- audio stalls recovered"; cat "$R/run/nuubos/audio-stalls"; }
     printf -- '-- nuubos-audioctl status\n'
     bounded 5 nuubos-audioctl status
     printf -- '-- wpctl status\n'

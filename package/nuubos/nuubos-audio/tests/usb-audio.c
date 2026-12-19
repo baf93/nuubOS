@@ -221,7 +221,86 @@ static void test_route_retry(void)
 	state.route_retry_due = 0; /* the timer fired */
 	reconcile_selection(&state);
 	assert(!state.route_retry && strcmp(state.applied_route, "hdmi") == 0);
-	assert(main_loop_timeout_ms(&state) == -1);
+	/* Only the playback watch's timer is left. */
+	state.pcm_watch_due = monotonic_ms() + PCM_WATCH_MS;
+	assert(main_loop_timeout_ms(&state) > (int)ROUTE_RETRY_MS);
+}
+
+static void write_pcm(int card, const char *state, unsigned long long hw_ptr)
+{
+	char path[512];
+	FILE *fp;
+
+	snprintf(path, sizeof(path), ASOUND_DIR "/card%d/pcm0p/sub0/status", card);
+	assert((fp = fopen(path, "w")) != NULL);
+	if (strcmp(state, "closed") == 0)
+		fputs("closed\n", fp);
+	else
+		fprintf(fp, "state: %s\nowner_pid   : 987\ntrigger_time: 1.0\ntstamp      : 0.0\ndelay       : 1024\navail       : 0\navail_max   : 1024\n-----\nhw_ptr      : %llu\nappl_ptr    : %llu\n",
+			state, hw_ptr, hw_ptr + 1024);
+	fclose(fp);
+}
+
+static int recover_calls(void)
+{
+	FILE *fp = fopen(getenv("PW_CLI_LOG"), "r");
+	char line[128];
+	int n = 0;
+
+	if (!fp)
+		return 0;
+	while (fgets(line, sizeof(line), fp))
+		n += strstr(line, "send-command") != NULL;
+	fclose(fp);
+	return n;
+}
+
+/* A RUNNING PCM whose pointer stops is recovered once (then not again
+ * within PCM_RECOVER_GAP_MS); moving, paused or closed ones never; a sleep
+ * forgets the pointers from before it. */
+static int wait_recover(int want)
+{
+	for (int i = 0; i < 100 && recover_calls() < want; i++)
+		usleep(20000);
+	return recover_calls();
+}
+
+static void test_pcm_watch(void)
+{
+	struct audio_state state = {0};
+
+	assert(setenv("PW_FIXTURE", "{\"30\":{\"node.name\":\"nuubos_analog\",\"media.class\":\"Audio/Sink\",\"api.alsa.path\":\"hw:Codec,0\"},"
+			  "\"46\":{\"node.name\":\"alsa_output.platform-sound_hdmi\",\"media.class\":\"Audio/Sink\",\"api.alsa.path\":\"hw:1\"}}", 1) == 0);
+	write_pcm(0, "RUNNING", 1000);
+	write_pcm(1, "closed", 0);
+	watch_pcms(&state);
+	write_pcm(0, "RUNNING", 89000);
+	state.pcm_watch_due = 0;
+	watch_pcms(&state);
+	assert(recover_calls() == 0);                 /* moving */
+	state.pcm_watch_due = 0;
+	watch_pcms(&state);
+	assert(wait_recover(1) == 1);                 /* stopped: card 0 = Codec = node 30 only */
+	state.pcm_watch_due = 0;
+	watch_pcms(&state);
+	usleep(300000);
+	assert(recover_calls() == 1);                 /* not again inside the gap */
+	write_pcm(0, "PAUSED", 89000);
+	state.pcm_watch_due = 0;
+	watch_pcms(&state);
+	state.pcm_watch_due = 0;
+	watch_pcms(&state);
+	write_pcm(0, "RUNNING", 89000);
+	forget_pcm_pointers(&state);                  /* LIFECYCLE RESUME */
+	state.pcm_watch_due = 0;
+	watch_pcms(&state);
+	usleep(300000);
+	assert(recover_calls() == 1);                 /* paused, then a sleep: never */
+	FILE *fp = fopen(getenv("PW_CLI_LOG"), "r");
+	char line[128] = "";
+	assert(fp && fgets(line, sizeof(line), fp));
+	fclose(fp);
+	assert(strcmp(line, "send-command 30 Suspend {}\n") == 0);
 }
 
 int main(void)
@@ -231,6 +310,7 @@ int main(void)
 	test_volume_and_contract();
 	test_registry_routing();
 	test_route_retry();
-	puts("[PASS] audio policy, USB registry hotplug, volume persistence/mute, D-Bus compatibility, route retry timer");
+	test_pcm_watch();
+	puts("[PASS] audio policy, USB registry hotplug, volume persistence/mute, D-Bus compatibility, route retry timer, playback stall watch");
 	return 0;
 }

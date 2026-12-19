@@ -35,5 +35,9 @@ for n in 1 2 3; do
     check "cycle $n: kernel log clean across sleep" test -z "$bad"
     [ -n "$bad" ] && qa_log "$(head -3 <<<"$bad")"
     check "cycle $n: idle (no game started by the wake)" qa_idle
+    # audiod recovers a playback PCM that stopped (audio.md "Stalled
+    # playback"): it must never be needed across a sleep.
+    stalls="$(remote 'cat /run/nuubos/audio-stalls 2>/dev/null | wc -l')"
+    check "cycle $n: no stalled audio recovered (${stalls:-0} since boot)" test "${stalls:-0}" = 0
 done
 qa_done
