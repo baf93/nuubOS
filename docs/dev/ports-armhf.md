@@ -84,7 +84,7 @@ download, status builtin).
   `armhf_job=idle|installing|removing`, `armhf_progress=`, `armhf_error=`
   (`network|space|checksum|write`; a cancel is no error), `armhf_size=`.
   `nuubos-portsctl armhf install|remove|cancel`.
-- A port session mounts the squashfs on `/run/nuubos/ports-armhf` before the
+- Every session (a port, and since nightly 4 PortMaster's interface too: harbourmaster lists armhf, and with it every 32-bit-only port such as Shovel Knight and AM2R, only when `/lib/ld-linux-armhf.so.3` resolves; Discord 2026-12-18) mounts the squashfs on `/run/nuubos/ports-armhf` before the
   fork and bubblewrap binds its `usr/lib/arm-linux-gnueabihf` and
   `usr/share/glvnd` read-only over the mount points; unmounted when the
   session ends (and on a failed fork). Nothing is mounted outside sessions.

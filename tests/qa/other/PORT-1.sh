@@ -138,8 +138,37 @@ if [ -n "$pid" ]; then
     check "session of the game running" w session_game "$pid" 15
     remote 'nuubos-portsctl quit' >/dev/null; check "quit, idle" w state idle 15
 fi
+# A catalogue source cut short (json.dump stopped half way) is given back
+# its header so that PortMaster downloads it again (the CubeXX lost its
+# main catalogue that way on 2026-11-09). A test source of its own, with an
+# address that answers nothing.
+cfg="$root/PortMaster/config"
+qa_restore "rm -rf '$cfg/099_qa.source.json' '$cfg/.099_qa.source.json.tmp' '$cfg/images_qacut'; true"
+remote "cat > '$cfg/099_qa.source.json'" <<'SRC'
+{
+    "prefix": "qacut",
+    "api": "PortMasterV3",
+    "name": "QA cut source",
+    "url": "http://127.0.0.1:9/ports.json",
+    "last_checked": "2026-11-09T10:00:00.000000",
+    "version": 4,
+    "data": {
+        "ports": [
+            "qa.zip",
+SRC
 check "PortMaster interface opens" bash -c "remote 'nuubos-portsctl open' | grep -q '^OK'"
+source_whole() {
+    remote "python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get(\"prefix\") != \"qacut\")' '$cfg/099_qa.source.json'"
+}
+check "a catalogue source cut short gets its header back, to be downloaded again" source_whole
 check "PortMaster session running" w state running 20
+# 32-bit-only ports are listed only when the interface sees the 32-bit
+# loader (harbourmaster: /lib/ld-linux-armhf.so.3; Shovel Knight and AM2R
+# were hidden, Discord 2026-12-18). Its target is looked at: the link is
+# absolute, /proc/PID/root would resolve it on the host.
+if [ "$(remote 'nuubos-portsctl status' | kv armhf)" = installed ]; then
+    check "PortMaster interface sees the 32-bit loader" bash -c "remote 'for i in \$(seq 1 20); do p=\$(pgrep -f -n \"[p]ugwash|[h]arbourmaster\"); [ -n \"\$p\" ] && [ -e /proc/\$p/root/usr/lib/arm-linux-gnueabihf/ld-linux-armhf.so.3 ] && exit 0; sleep 1; done; exit 1'"
+fi
 # What is on the screen, not only the session (1.1, PR #56: labwc puts port
 # windows in fullscreen; a fixed-size SDL window forced to the screen size
 # can lose its surface and stay black, rc.xml 2026-10-27).
@@ -148,6 +177,17 @@ if [[ " $QA_HAVE " == *" drm-grab "* ]]; then
     r="$(ui_shot_until pm-ui 20 ui_shot_check pm-ui)"; check "PortMaster interface drawn (not black): $r" test $? = 0
     qa_log "PortMaster window: $(remote 'cat /run/nuubos/labwc.log 2>/dev/null | grep -i -E "fullscreen|nuubos-port" | tail -2' | tr '\n' ' ')"
 fi
+# harbourmaster writes a catalogue it downloads in place (not atomic): a
+# quit in the middle cuts it short. The sources it is still fetching are
+# waited for (up to 60 s), so the test never leaves the real catalogue cut
+# (it did on 2026-12-19, closing after 10 s).
+sources_whole() {
+    remote "for i in \$(seq 1 60); do python3 -c 'import json,glob,sys
+for f in glob.glob(sys.argv[1] + \"/[0-9]*.source.json\"):
+    d = json.load(open(f))
+    if d.get(\"prefix\") != \"qacut\" and not d.get(\"last_checked\"): sys.exit(1)' '$cfg' 2>/dev/null && exit 0; sleep 1; done; exit 1"
+}
+check "PortMaster's catalogue sources whole before closing" sources_whole
 remote 'nuubos-portsctl quit' >/dev/null; check "PortMaster closed" w state idle 20
 sleep 2
 remote "$cleanup" >/dev/null

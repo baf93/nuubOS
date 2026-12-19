@@ -18,7 +18,8 @@
  * 32-bit runtime (one squashfs in <ports>/.nuubos, SHA-256 pinned in the
  * image), RT_REMOVE deletes it, RT_CANCEL stops the download; STATUS
  * armhf=, armhf_job=, armhf_progress=, armhf_error=, armhf_size= (bytes).
- * A port session gets it mounted read-only on /usr/lib/arm-linux-gnueabihf;
+ * Every session (a port, PortMaster's interface) gets it mounted read-only
+ * on /usr/lib/arm-linux-gnueabihf;
  * LAUNCH/LAUNCH_GAME of a port with only 32-bit ARM programs answers
  * "ERR armhf" while it is missing (Home then offers the download).
  * Installing or updating PortMaster, and every PortMaster check, start the
@@ -278,7 +279,7 @@ static char pm_latest[32];    /* the stable channel's release, once checked */
 static int pm_progress = -1;  /* download percent while installing */
 static char pm_error[16];     /* last install failure */
 /* The downloadable 32-bit runtime (docs/dev/ports-armhf.md): one squashfs in
- * <ports>/.nuubos, mounted at RT_MOUNT for a port session only (never kept
+ * <ports>/.nuubos, mounted at RT_MOUNT for a session only (never kept
  * open: an SD2 card with the ports must stay ejectable). */
 #ifndef ARMHF_RUNTIME_FILE
 #define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-2.squashfs"
@@ -1261,6 +1262,110 @@ static void battery_refresh(void)
 	close(fd);
 }
 
+/* A source of PortMaster's catalogue (config/<n>.source.json) cut short is
+ * never read again: harbourmaster skips a file that is not JSON and makes
+ * the defaults only on its first run, so the catalogue lost every port of
+ * that source for good (the CubeXX's main catalogue, cut at 986290 bytes on
+ * 2026-11-09: json.dump() is not atomic, and a session can end in the middle
+ * of it). Such a file gets its header back with "last_checked": null and no
+ * data, which harbourmaster downloads again at its next start ("First
+ * check"). json.dump(indent=4) ends a whole file with "}" at the start of a
+ * line; a cut one ends inside. Only regular files right in config/, opened
+ * without following links (the folder is the sandbox's). */
+#define LC_NULL "\"last_checked\": null"
+#define DATA_EMPTY "\n    \"data\": {}\n}\n"
+static void pm_repair_sources(void)
+{
+	struct open_how how;
+	DIR *dir;
+	struct dirent *de;
+	int dfd, base;
+
+	if (!ports_root[0])
+		return;
+	base = open(ports_root, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	if (base < 0)
+		return;
+	memset(&how, 0, sizeof(how));
+	how.flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
+	how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS;
+	dfd = (int)syscall(SYS_openat2, base, "PortMaster/config", &how, sizeof(how));
+	close(base);
+	if (dfd < 0)
+		return;
+	dir = fdopendir(dfd);
+	if (!dir) {
+		close(dfd);
+		return;
+	}
+	while ((de = readdir(dir)) != NULL) {
+		size_t len = strlen(de->d_name), n, end, head;
+		char *data, *p, tmp[NAME_MAX + 8];
+		struct stat st;
+		bool whole;
+		int fd;
+
+		if (len <= 12 || strcmp(de->d_name + len - 12, ".source.json") != 0 || de->d_name[0] == '.')
+			continue;
+		fd = openat(dirfd(dir), de->d_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+		if (fd < 0)
+			continue;
+		if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 64 << 20 ||
+		    !(data = malloc((size_t)st.st_size + 1))) {
+			close(fd);
+			continue;
+		}
+		n = 0;
+		while (n < (size_t)st.st_size) {
+			ssize_t r = read(fd, data + n, (size_t)st.st_size - n);
+			if (r <= 0)
+				break;
+			n += (size_t)r;
+		}
+		close(fd);
+		data[n] = '\0';
+		end = n;
+		while (end > 0 && isspace((unsigned char)data[end - 1]))
+			end--;
+		whole = n == (size_t)st.st_size && end >= 2 && data[end - 1] == '}' && data[end - 2] == '\n';
+		p = whole ? NULL : strstr(data, "\n    \"data\":");
+		if (whole || !p) {
+			if (!whole)
+				log_msg("portsd: PortMaster %s is cut short and has no header to keep", de->d_name);
+			free(data);
+			continue;
+		}
+		head = (size_t)(p - data);
+		snprintf(tmp, sizeof(tmp), ".%s.tmp", de->d_name);
+		fd = openat(dirfd(dir), tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+		if (fd >= 0) {
+			/* The header, last_checked made null, then empty data. */
+			char *lc = strstr(data, "\"last_checked\":");
+			bool ok = true;
+
+			if (lc && lc < p) {
+				char *comma = strchr(lc, ',');
+				if (comma && comma < p) {
+					ok = write(fd, data, (size_t)(lc - data)) == lc - data &&
+					     write(fd, LC_NULL, strlen(LC_NULL)) == (ssize_t)strlen(LC_NULL) &&
+					     write(fd, comma, (size_t)(p - comma)) == p - comma;
+				} else
+					ok = write(fd, data, head) == (ssize_t)head;
+			} else
+				ok = write(fd, data, head) == (ssize_t)head;
+			ok = ok && write(fd, DATA_EMPTY, strlen(DATA_EMPTY)) == (ssize_t)strlen(DATA_EMPTY) && fsync(fd) == 0;
+			close(fd);
+			if (ok && renameat(dirfd(dir), tmp, dirfd(dir), de->d_name) == 0)
+				log_msg("portsd: PortMaster %s was cut short (%zu bytes): downloaded again at the next start",
+					de->d_name, n);
+			else
+				unlinkat(dirfd(dir), tmp, 0);
+		}
+		free(data);
+	}
+	closedir(dir);
+}
+
 /* The system's os-release with VERSION= for PortMaster. */
 static void write_os_release(void)
 {
@@ -1772,9 +1877,15 @@ static const char *launch_session(const char *port)
 		log_msg("portsd: inputd game gamepads unavailable");
 	battery_refresh();
 	write_os_release();
+	if (!port)
+		pm_repair_sources();
 	retroarch_fullscreen();
+	/* The 32-bit runtime for PortMaster's interface too: harbourmaster
+	 * lists armhf only when /lib/ld-linux-armhf.so.3 resolves, and hid
+	 * every 32-bit-only port without it (Shovel Knight, AM2R: Discord
+	 * 2026-12-18). */
+	rt_mount();
 	if (port) {
-		rt_mount();
 		pulse_start();
 		compat_cache();
 		if (port_needs_x11(host))
