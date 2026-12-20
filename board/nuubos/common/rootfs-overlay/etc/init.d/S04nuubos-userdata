@@ -258,11 +258,11 @@ prepare_layout()
     # Native PICO-8 (EPIC-057): the user's own pico8_64 + pico8.dat go
     # here; a short readme names the two files.
     #
-    mkdir -p "$MOUNT_DIR/bios/pico8" || return 1
-    if [ ! -f "$MOUNT_DIR/bios/pico8/README.txt" ] &&
+    mkdir -p "$MOUNT_DIR/bios/pico-8" || return 1
+    if [ ! -f "$MOUNT_DIR/bios/pico-8/README.txt" ] &&
        [ -f /usr/share/nuubos/emulation/pico8/README.txt ]; then
         cp /usr/share/nuubos/emulation/pico8/README.txt \
-            "$MOUNT_DIR/bios/pico8/README.txt" || return 1
+            "$MOUNT_DIR/bios/pico-8/README.txt" || return 1
     fi
 
     #

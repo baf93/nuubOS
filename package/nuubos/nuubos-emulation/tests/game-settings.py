@@ -221,8 +221,8 @@ def wait(cond, secs=5):
 
 try:
     wait(lambda: 'games=4' in cmd('libraryd.sock', 'STATUS'))
-    check('pico8 readme seeded by emud', wait(lambda: os.path.exists(ud + '/bios/pico8/README.txt')
-          and open(ud + '/bios/pico8/README.txt').read() == 'PICO-8 readme\n'))
+    check('pico8 readme seeded by emud', wait(lambda: os.path.exists(ud + '/bios/pico-8/README.txt')
+          and open(ud + '/bios/pico-8/README.txt').read() == 'PICO-8 readme\n'))
     check('splore app hidden without the user files', 'pico8_splore' not in cmd('libraryd.sock', 'STATUS'))
     game = [l for l in cmd('libraryd.sock', 'GAMES\tsystem:snes').splitlines() if l.startswith('game=')][0].split('=')[1].split('\t')[0]
     gs = cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game)
@@ -1142,7 +1142,7 @@ try:
         host.close()
 
     # Native PICO-8 (EPIC-057): the user's own pico8_64 + pico8.dat in
-    # /userdata/bios/pico8, found at once; no states, cheats or netplay.
+    # /userdata/bios/pico-8, found at once; no states, cheats or netplay.
     os.makedirs(ud + '/roms/pico8', exist_ok=True)
     open(ud + '/roms/pico8/Native.p8.png', 'wb').write(b'\0' * 64)
     check('pico8 scan', cmd('libraryd.sock', 'SCAN').startswith('OK'))
@@ -1154,9 +1154,9 @@ try:
     p8home = ud + '/users/' + user + '/appdata/pico8'
     p8saves = ud + '/users/' + user + '/saves/pico8'
     p8shots = ud + '/users/' + user + '/screenshots'
-    os.makedirs(ud + '/bios/pico8', exist_ok=True)
-    open(ud + '/bios/pico8/pico8.dat', 'wb').write(b'pico8 data')
-    open(ud + '/bios/pico8/pico8_64', 'w').write(r'''#!/usr/bin/env python3
+    os.makedirs(ud + '/bios/pico-8', exist_ok=True)
+    open(ud + '/bios/pico-8/pico8.dat', 'wb').write(b'pico8 data')
+    open(ud + '/bios/pico-8/pico8_64', 'w').write(r'''#!/usr/bin/env python3
 import json, os, signal, sys, time
 home = os.environ.get("HOME", "")
 stop = False
@@ -1174,7 +1174,7 @@ while not stop:
     time.sleep(0.02)
 sys.exit(0)
 ''')
-    os.chmod(ud + '/bios/pico8/pico8_64', 0o755)
+    os.chmod(ud + '/bios/pico-8/pico8_64', 0o755)
     check('files make native available at once',
           wait(lambda: 'core=pico8_native\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tpico8' % p8)
                and 'cores=pico8_native,fake08_nuubos\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tpico8' % p8)))

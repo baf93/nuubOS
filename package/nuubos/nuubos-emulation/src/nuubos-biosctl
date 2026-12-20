@@ -62,7 +62,7 @@ for f in "$DOWNLOADED"/*_libretro.so; do
     avail="$avail D:${f%_libretro.so}"
 done
 # Native PICO-8 (EPIC-057): available once the user's own files are there.
-if [ -f "$BIOS_DIR/pico8/pico8_64" ] && [ -f "$BIOS_DIR/pico8/pico8.dat" ]; then
+if [ -f "$BIOS_DIR/pico-8/pico8_64" ] && [ -f "$BIOS_DIR/pico-8/pico8.dat" ]; then
     avail="$avail N:pico8_native"
 fi
 

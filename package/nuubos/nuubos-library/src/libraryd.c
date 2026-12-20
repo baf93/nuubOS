@@ -92,7 +92,7 @@
 #define METADATA_ROOT CATALOG_DIR "/metadata"
 #define SYSTEM_APPS_DIR SHARE_ROOT "/applications"
 #define USER_APPS_DIR USERDATA_ROOT "/applications"
-#define PICO8_DIR USERDATA_ROOT "/bios/pico8"
+#define PICO8_DIR USERDATA_ROOT "/bios/pico-8"
 /* Games card (docs/dev/platform.md "SD2 = games card"): nuubos-storagectl
  * publishes its ROM folder; its games are catalogued as "sd2:<path>".
  * ':' never occurs in a USERDATA path (exFAT forbids it). */

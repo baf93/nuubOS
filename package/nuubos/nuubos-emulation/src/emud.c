@@ -327,13 +327,13 @@ static const char *const hotkey_controls[] = {
  * two screens of each) and their notification names. */
 #define MELONDS_NUUBOS "melonds_nuubos"
 /* Native PICO-8 (EPIC-057): Lexaloffle's own engine, brought by the user
- * as pico8_64 + pico8.dat in /userdata/bios/pico8. It runs as a session
+ * as pico8_64 + pico8.dat in /userdata/bios/pico-8. It runs as a session
  * like a libretro game, driven directly (no RetroArch): pause/resume with
  * SIGSTOP/SIGCONT, quit with SIGTERM (PICO-8 saves its config and exits),
  * screenshots with its own F6 key through inputd's stream keyboard. It
  * has no save states, RetroAchievements, cheats or netplay. */
 #define PICO8_NATIVE "pico8_native"
-#define PICO8_DIR BIOS_DIR "/pico8"
+#define PICO8_DIR BIOS_DIR "/pico-8"
 #define PICO8_BIN PICO8_DIR "/pico8_64"
 #define PICO8_DAT PICO8_DIR "/pico8.dat"
 
@@ -857,7 +857,7 @@ static bool file_exists(const char *path)
 }
 
 /* The user's own PICO-8 files (EPIC-057): both files, dropped into
- * /userdata/bios/pico8, enable the native engine at once (no restart). */
+ * /userdata/bios/pico-8, enable the native engine at once (no restart). */
 static bool pico8_engine_present(void)
 {
 	return file_exists(PICO8_BIN) && file_exists(PICO8_DAT);
@@ -8140,7 +8140,7 @@ static void accept_client(int server)
 	close(fd);
 }
 
-/* EPIC-057: /userdata/bios/pico8 is always there with a short readme
+/* EPIC-057: /userdata/bios/pico-8 is always there with a short readme
  * naming the two files of the user's own PICO-8 copy. */
 static void ensure_pico8_folder(void)
 {
