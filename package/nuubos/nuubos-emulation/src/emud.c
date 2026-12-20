@@ -4620,7 +4620,7 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 {
 	char tmp[] = SESSION_CFG ".tmp";
 	bool auto_save = !session.settings.slot_rotation && !session.hardcore;
-	const char *sysdir = !strcmp(session.system, "j2me") ? SHARE_DIR "/freej2me" : BIOS_DIR;
+	const char *sysdir = j2me_core(session.core) ? SHARE_DIR "/freej2me" : BIOS_DIR;
 	FILE *fp;
 	int player;
 	int rc;

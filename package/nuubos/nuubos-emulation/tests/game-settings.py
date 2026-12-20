@@ -42,7 +42,7 @@ import zlib
 nes_header = b'NES\x1a\x02\x01\x01' + b'\0' * 9
 open(ud + '/roms/nes/Pal.nes', 'wb').write(nes_header + b'P' * 4096)
 open(ud + '/roms/nes/Ntsc.nes', 'wb').write(nes_header + b'N' * 4096)
-open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos,ppsspp_standalone\nzxspectrum|fuse\nnds|melonds_nuubos\nj2me|freej2me_plus\n')
+open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos,ppsspp_standalone\nzxspectrum|fuse\nnds|melonds_nuubos\nj2me|freej2me_plus,fceumm\n')
 for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith', 'ppsspp_nuubos', 'fuse', 'melonds_nuubos', 'freej2me_plus'):
     open(cores + '/%s_libretro.so' % c, 'w').write('')
 open(emu_share + '/retroarch.cfg', 'w').write(
@@ -1155,6 +1155,17 @@ try:
           and 'freej2me_resolution = "Auto"\n' in open(copts).read())
     check('j2me reset system resolution', cmd('emud.sock', 'SYSTEM_RESET\tj2me').startswith('OK')
           and 'system_resolution=\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tj2me' % j2))
+    # The runtime system_directory follows the core, even when another core
+    # is chosen for a J2ME game.
+    check('j2me other core chosen', cmd('emud.sock', 'GAME_SET\t%s\tj2me\tcore\tfceumm' % j2).startswith('OK'))
+    check('j2me other core launch', cmd('emud.sock', 'LAUNCH\t%s\tnew' % j2).startswith('OK')
+          and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS')
+                   and 'core=fceumm\n' in cmd('emud.sock', 'STATUS')))
+    check('other core on j2me keeps the BIOS system directory',
+          wait(lambda: ('system_directory = "%s/bios"' % ud) in open(t + '/last-session.cfg').read()))
+    check('j2me other core quit', cmd('emud.sock', 'QUIT').startswith('OK')
+          and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS')))
+    check('j2me core override cleared', cmd('emud.sock', 'GAME_SET\t%s\tj2me\tcore\t' % j2).startswith('OK'))
 
     # LAN discovery: a fake RetroArch host answering the broadcast.
     import struct

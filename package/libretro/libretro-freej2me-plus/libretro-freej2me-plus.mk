@@ -7,9 +7,10 @@
 # FreeJ2ME-Plus (J2ME / Java ME), stable 1.53. Pinned upstream commit; part
 # of the default H700 core matrix (package/libretro/README.md). The core
 # starts freej2me_plus-lr.jar, which is built here from the same sources and
-# run by the OpenJDK JRE in the image. (devel after 1.53, 72e8e72, crashes at
-# libretro startup: Mobile.config.loadSystemSettings() is called before
-# Mobile.setPlatform() creates it.)
+# run by a minimal OpenJDK jlink runtime (java.base, java.desktop) in the
+# image. (devel after 1.53, 72e8e72, crashes at libretro startup:
+# Mobile.config.loadSystemSettings() is called before Mobile.setPlatform()
+# creates it.)
 LIBRETRO_FREEJ2ME_PLUS_VERSION = 52b25f75824d247c23e352625be45157bfe87620
 LIBRETRO_FREEJ2ME_PLUS_SITE = $(call github,TASEmulators,freej2me-plus,$(LIBRETRO_FREEJ2ME_PLUS_VERSION))
 LIBRETRO_FREEJ2ME_PLUS_LICENSE = GPL-3.0+, BSD-3-Clause (ObjectWeb ASM)
@@ -55,5 +56,36 @@ define LIBRETRO_FREEJ2ME_PLUS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/nuubos-build/freej2me_plus-lr.jar \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/freej2me/freej2me_plus-lr.jar
 endef
+
+# Buildroot's openjdk package selects CUPS unconditionally (printing API).
+# nuubOS has no printing: drop the print daemon's init script and USB
+# printer rules at finalize, so a later CUPS reinstall cannot bring them back.
+define LIBRETRO_FREEJ2ME_PLUS_REMOVE_CUPS_INIT
+	rm -f $(TARGET_DIR)/etc/init.d/S81cupsd
+	rm -f $(TARGET_DIR)/lib/udev/rules.d/70-usb-printers.rules
+endef
+LIBRETRO_FREEJ2ME_PLUS_TARGET_FINALIZE_HOOKS += LIBRETRO_FREEJ2ME_PLUS_REMOVE_CUPS_INIT
+
+# OpenJDK's legacy JRE image is ~150 MiB; the FreeJ2ME-Plus jar needs only
+# java.base and java.desktop (jdeps). Link a minimal runtime from the target
+# jmods using the host OpenJDK's jlink (same version as the target, see
+# BR2_PACKAGE_OPENJDK_VERSION_*), replacing the legacy JRE installed by
+# openjdk, and refresh /usr/bin symlinks for the files the runtime has.
+define LIBRETRO_FREEJ2ME_PLUS_JLINK_RUNTIME
+	rm -rf $(TARGET_DIR)/usr/lib/jvm
+	$(HOST_DIR)/lib/jvm/bin/jlink \
+		--module-path $(OPENJDK_DIR)/build/linux-*-release/images/jmods \
+		--add-modules java.base,java.desktop \
+		--strip-debug --no-header-files --no-man-pages \
+		--compress=zip-6 \
+		--output $(TARGET_DIR)/usr/lib/jvm
+	for f in $(TARGET_DIR)/usr/bin/*; do \
+		if [ -L "$$f" ] && [ "$$(readlink "$$f")" = "../../usr/lib/jvm/bin/$${f##*/}" ]; then rm -f "$$f"; fi; \
+	done
+	for f in $(TARGET_DIR)/usr/lib/jvm/bin/*; do \
+		ln -sf ../../usr/lib/jvm/bin/$${f##*/} $(TARGET_DIR)/usr/bin/$${f##*/}; \
+	done
+endef
+LIBRETRO_FREEJ2ME_PLUS_TARGET_FINALIZE_HOOKS += LIBRETRO_FREEJ2ME_PLUS_JLINK_RUNTIME
 
 $(eval $(generic-package))
