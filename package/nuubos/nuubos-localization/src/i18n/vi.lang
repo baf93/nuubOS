@@ -1508,9 +1508,9 @@
 1507=Port này cần hỗ trợ 32-bit: tải về tại đây
 1508=Không thể tải hỗ trợ 32-bit
 1509=Thư mục tệp lưu
-1510=Nhóm tệp lưu theo hệ máy hoặc theo lõi. Các bản lưu hiện có sẽ không bị di chuyển.
+1510=Chọn cách nhóm tệp lưu. Các bản lưu hiện có sẽ không bị di chuyển.
 1511=Thư mục lưu trạng thái
-1512=Nhóm trạng thái lưu theo hệ máy hoặc theo lõi. Các trạng thái hiện có sẽ không bị di chuyển.
+1512=Chọn cách nhóm trạng thái lưu. Các trạng thái hiện có sẽ không bị di chuyển.
 1513=Theo hệ máy
 1514=Theo lõi
 1515=Tùy chỉnh
@@ -1554,3 +1554,5 @@
 1557=Không tìm thấy mạng
 1558=Nhấn lần nữa để rời mạng này
 1559=ID mạng không hợp lệ
+1560=Một thư mục
+1561=Theo thư mục trò chơi

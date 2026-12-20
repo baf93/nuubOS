@@ -1508,9 +1508,9 @@
 1507=Tento port potřebuje podporu 32 bitů: stáhněte ji zde
 1508=Podporu 32 bitů se nepodařilo stáhnout
 1509=Složky uložených pozic
-1510=Seskupit uložené pozice podle systému nebo jádra. Stávající pozice se nepřesouvají.
+1510=Vyberte, jak seskupit uložené pozice. Stávající pozice se nepřesouvají.
 1511=Složky uložených stavů
-1512=Seskupit uložené stavy podle systému nebo jádra. Stávající stavy se nepřesouvají.
+1512=Vyberte, jak seskupit uložené stavy. Stávající stavy se nepřesouvají.
 1513=Podle systému
 1514=Podle jádra
 1515=Vlastní
@@ -1554,3 +1554,5 @@
 1557=Síť nenalezena
 1558=Stiskněte znovu pro opuštění této sítě
 1559=Neplatné ID sítě
+1560=Jedna složka
+1561=Podle složky her

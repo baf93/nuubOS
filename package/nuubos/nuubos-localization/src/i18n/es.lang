@@ -1508,9 +1508,9 @@
 1507=Este port necesita soporte de 32 bits: descárgalo aquí
 1508=No se pudo descargar el soporte de 32 bits
 1509=Carpetas de guardado
-1510=Agrupar las partidas guardadas por sistema o por núcleo. Las existentes no se mueven.
+1510=Elige cómo agrupar las partidas guardadas. Las existentes no se mueven.
 1511=Carpetas de estados
-1512=Agrupar los estados guardados por sistema o por núcleo. Los existentes no se mueven.
+1512=Elige cómo agrupar los estados guardados. Los existentes no se mueven.
 1513=Por sistema
 1514=Por núcleo
 1515=Personalizado
@@ -1554,3 +1554,5 @@
 1557=Red no encontrada
 1558=Pulsa de nuevo para salir de esta red
 1559=ID de red no válido
+1560=Una carpeta
+1561=Por carpeta de juegos

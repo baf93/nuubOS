@@ -256,8 +256,9 @@ enum pending_kind {
  *   boot_screens  start with the console's own boot sequence (BIOS logo)
  *   slots         save state slots per game
  *   slot_rotation each save goes to the next slot, wrapping to 0
- *   save_sort     how save files are grouped: system or core
- *   state_sort    how save states are grouped: system or core
+ *   save_sort     how save files are grouped: system, core, folder (the
+ *                 games' folder under roms, e.g. genesis) or flat (one folder)
+ *   state_sort    how save states are grouped: the same choices
  *   bezels, crt   picture presentation (RetroArch patch 0010, crt.glsl)
  *   position      top, center or bottom: where a picture lower than the
  *                 screen sits (GitHub #13, user decision 2026-10-28:
@@ -2471,13 +2472,50 @@ static void core_dir_name(const char *core, char *out, size_t size)
 }
 
 /* Subdirectory under saves/ or states/ for the selected sort mode. */
+/* The folder below saves/ or states/ for a mode (save_sort/state_sort):
+ * "" = flat, RetroArch's default (Syncthing with other devices, Discord
+ * 2026-12-09); folder = the games' folder name under roms (genesis, sfc:
+ * the Batocera/Knulli layout; was always our system id). */
 static void sort_subdir(const char *mode, const char *system, const char *core,
-			char *out, size_t size)
+			const char *content, char *out, size_t size)
 {
-	if (!strcmp(mode, "core") && core && core[0])
+	if (!strcmp(mode, "flat")) {
+		copy_text(out, size, "");
+	} else if (!strcmp(mode, "core") && core && core[0]) {
 		core_dir_name(core, out, size);
-	else
+	} else if (!strcmp(mode, "folder") && content) {
+		const char *p = content, *hit = NULL, *end;
+
+		while ((p = strstr(p, "/roms/"))) {
+			hit = p + 6;
+			p++;
+		}
+		if (!hit) {
+			/* Not under a roms folder: the game's own folder. */
+			end = strrchr(content, '/');
+			hit = end;
+			while (hit && hit > content && hit[-1] != '/')
+				hit--;
+		}
+		end = hit ? strchr(hit, '/') : NULL;
+		if (end && end > hit && (size_t)(end - hit) < size && hit[0] != '.') {
+			memcpy(out, hit, (size_t)(end - hit));
+			out[end - hit] = '\0';
+		} else {
+			copy_text(out, size, system);
+		}
+	} else {
 		copy_text(out, size, system);
+	}
+}
+
+/* base/kind or base/kind/sub (no trailing slash when flat). */
+static void sorted_dir(char *out, size_t size, const char *base, const char *kind, const char *sub)
+{
+	if (sub[0])
+		snprintf(out, size, "%s/%s/%s", base, kind, sub);
+	else
+		snprintf(out, size, "%s/%s", base, kind);
 }
 
 /* Resolves the effective core after system and per-game overrides. */
@@ -2584,7 +2622,7 @@ static bool settings_set(struct emu_settings *e, const char *key, const char *v)
 		return true;
 	}
 	if (!strcmp(key, "save_sort") || !strcmp(key, "state_sort")) {
-		if (strcmp(v, "system") && strcmp(v, "core"))
+		if (strcmp(v, "system") && strcmp(v, "core") && strcmp(v, "folder") && strcmp(v, "flat"))
 			return false;
 		if (!strcmp(key, "save_sort"))
 			copy_text(e->save_sort, sizeof(e->save_sort), v);
@@ -4545,8 +4583,8 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 		"screenshot_directory = \"%s\"\n"
 		"sort_savefiles_enable = \"%s\"\n"
 		"sort_savestates_enable = \"%s\"\n"
-		"sort_savefiles_by_content_enable = \"false\"\n"
-		"sort_savestates_by_content_enable = \"false\"\n"
+		"sort_savefiles_by_content_enable = \"%s\"\n"
+		"sort_savestates_by_content_enable = \"%s\"\n"
 		"savefiles_in_content_dir = \"false\"\n"
 		"savestates_in_content_dir = \"false\"\n"
 		"systemfiles_in_content_dir = \"false\"\n"
@@ -4578,6 +4616,8 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 		saves, states, screenshots,
 		session.menu && !strcmp(session.settings.save_sort, "core") ? "true" : "false",
 		session.menu && !strcmp(session.settings.state_sort, "core") ? "true" : "false",
+		session.menu && !strcmp(session.settings.save_sort, "folder") ? "true" : "false",
+		session.menu && !strcmp(session.settings.state_sort, "folder") ? "true" : "false",
 		ra_dir, ra_dir, ra_dir, ra_dir,
 		ra_dir, ra_dir, ra_dir, ui_confirm_is_east() ? "false" : "true",
 		retroarch_language(session.user));
@@ -5010,12 +5050,11 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		const char *slash = strrchr(session.content, '/');
 
 		sort_subdir(session.settings.save_sort, session.system, session.core,
-			    save_sub, sizeof(save_sub));
+			    session.content, save_sub, sizeof(save_sub));
 		sort_subdir(session.settings.state_sort, session.system, session.core,
-			    state_sub, sizeof(state_sub));
-		snprintf(saves, sizeof(saves), "%s/saves/%s", base, save_sub);
-		snprintf(session.states_dir, sizeof(session.states_dir), "%s/states/%s",
-			 base, state_sub);
+			    session.content, state_sub, sizeof(state_sub));
+		sorted_dir(saves, sizeof(saves), base, "saves", save_sub);
+		sorted_dir(session.states_dir, sizeof(session.states_dir), base, "states", state_sub);
 		if (psp_folder_game(session.system, session.content, folder, sizeof(folder))) {
 			size_t len = strlen(session.states_dir);
 
@@ -6509,12 +6548,17 @@ static const char *states_base(const char *game, char *base, size_t size, int *s
 		content_base_name(tab + 1, name, sizeof(name));
 		if (!strcmp(e.state_sort, "core"))
 			(void)resolve_effective_core(user, game, answer + 3, core, sizeof(core));
-		sort_subdir(e.state_sort, answer + 3, core, state_sub, sizeof(state_sub));
-		if (psp_folder_game(answer + 3, tab + 1, folder, sizeof(folder)))
-			snprintf(base, size, USERS_DIR "/%s/states/%s/%s/%s", user, state_sub,
-				 folder, name);
-		else
-			snprintf(base, size, USERS_DIR "/%s/states/%s/%s", user, state_sub, name);
+		sort_subdir(e.state_sort, answer + 3, core, tab + 1, state_sub, sizeof(state_sub));
+		{
+			char user_dir[PATH_MAX], dir[PATH_MAX];
+
+			snprintf(user_dir, sizeof(user_dir), USERS_DIR "/%s", user);
+			sorted_dir(dir, sizeof(dir), user_dir, "states", state_sub);
+			if (psp_folder_game(answer + 3, tab + 1, folder, sizeof(folder)))
+				snprintf(base, size, "%s/%s/%s", dir, folder, name);
+			else
+				snprintf(base, size, "%s/%s", dir, name);
+		}
 	} else if (session.state == SESSION_RUNNING) {
 		*slots = session.settings.slots;
 		*hardcore = session.hardcore;

@@ -1508,9 +1508,9 @@
 1507=Port ini memerlukan dukungan 32-bit: unduh di sini
 1508=Dukungan 32-bit tidak dapat diunduh
 1509=Folder File Simpanan
-1510=Kelompokkan simpanan menurut sistem atau core. Simpanan yang ada tidak dipindahkan.
+1510=Pilih cara mengelompokkan simpanan. Simpanan yang ada tidak dipindahkan.
 1511=Folder Save State
-1512=Kelompokkan save state menurut sistem atau core. State yang ada tidak dipindahkan.
+1512=Pilih cara mengelompokkan save state. State yang ada tidak dipindahkan.
 1513=Menurut Sistem
 1514=Menurut Core
 1515=Kustom
@@ -1554,3 +1554,5 @@
 1557=Jaringan tidak ditemukan
 1558=Tekan lagi untuk keluar dari jaringan ini
 1559=ID Jaringan tidak valid
+1560=Satu Folder
+1561=Menurut Folder Game

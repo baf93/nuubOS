@@ -117,11 +117,14 @@ fn output_scale(w: u32, h: u32) -> f32 {
 fn shot(win: &Rc<MinimalSoftwareWindow>, w: u32, h: u32, name: &str) {
     win.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: output_scale(w, h) });
     win.set_size(slint::PhysicalSize::new(w, h));
-    // Every snapshot starts on a 60 s boundary of the mock clock, so endless
-    // animations show the same frame whatever scenes come before it; then
-    // 180 ms Home scroll animations settle (mock time: no real wait).
+    // Every snapshot starts on a boundary of the mock clock that every
+    // endless animation's period divides (60 s, and 1.3 s for the launch
+    // progress bar: 780 s), so they show the same frame whatever scenes come
+    // before it (a new scene used to shift `launch`); then 180 ms Home
+    // scroll animations settle (mock time: no real wait).
+    const BOUNDARY_MS: u64 = 780_000;
     let now = MOCK_MS.load(std::sync::atomic::Ordering::SeqCst);
-    MOCK_MS.store((now / 60_000 + 1) * 60_000, std::sync::atomic::Ordering::SeqCst);
+    MOCK_MS.store((now / BOUNDARY_MS + 1) * BOUNDARY_MS, std::sync::atomic::Ordering::SeqCst);
     slint::platform::update_timers_and_animations();
     for _ in 0..4 {
         advance_clock(250);
@@ -785,7 +788,17 @@ fn main() {
         })),
         ("gaming", Box::new(|ui| { ui.set_settings_selected_index(3); ui.set_settings_view(68); ui.set_gaming_index(0); ui.set_gaming_scroll(0); })),
         ("gaming_saves", Box::new(|ui| { ui.set_gaming_index(5); ui.set_gaming_scroll(2); })),
-        ("gaming_extras", Box::new(|ui| { ui.set_gaming_index(12); ui.set_gaming_scroll(8); })),
+        /* Save File Folders: the four groupings (emud save_sort). */
+        ("gaming_save_sort", Box::new(|ui| {
+            ui.set_gaming_index(6);
+            ui.set_settings_choice_open(true); ui.set_settings_choice_title(s(ui, 1509).into());
+            let o = vec![SettingsChoiceEntry { value: "system".into(), label: s(ui, 1513).into() },
+                SettingsChoiceEntry { value: "core".into(), label: s(ui, 1514).into() },
+                SettingsChoiceEntry { value: "folder".into(), label: s(ui, 1561).into() },
+                SettingsChoiceEntry { value: "flat".into(), label: s(ui, 1560).into() }];
+            ui.set_settings_choice_options(ModelRc::from(Rc::new(VecModel::from(o)))); ui.set_settings_choice_index(3);
+        })),
+        ("gaming_extras", Box::new(|ui| { ui.set_settings_choice_open(false); ui.set_gaming_index(12); ui.set_gaming_scroll(8); })),
         ("library_preview", Box::new(|ui| {
             ui.set_settings_selected_index(4); ui.set_settings_view(0); ui.set_gaming_index(0); ui.set_gaming_scroll(0);
             ui.set_gaming_split(3); ui.set_gaming_split2(10); ui.set_gaming_split3(0);

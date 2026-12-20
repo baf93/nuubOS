@@ -1508,9 +1508,9 @@
 1507=This port needs 32-bit support: download it here
 1508=32-bit support could not be downloaded
 1509=Save File Folders
-1510=Group save files by system or by core. Existing saves are not moved.
+1510=Choose how save files are grouped. Existing saves are not moved.
 1511=Save State Folders
-1512=Group save states by system or by core. Existing states are not moved.
+1512=Choose how save states are grouped. Existing states are not moved.
 1513=By System
 1514=By Core
 1515=Custom
@@ -1554,3 +1554,5 @@
 1557=Network not found
 1558=Press again to leave this network
 1559=Invalid Network ID
+1560=One Folder
+1561=By Game Folder

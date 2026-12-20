@@ -1508,9 +1508,9 @@
 1507=Deze port heeft 32-bitsondersteuning nodig: download die hier
 1508=32-bitsondersteuning kon niet worden gedownload
 1509=Mappen voor opslagbestanden
-1510=Groepeer opslagbestanden per systeem of per core. Bestaande bestanden worden niet verplaatst.
+1510=Kies hoe opslagbestanden worden gegroepeerd. Bestaande bestanden worden niet verplaatst.
 1511=Mappen voor savestates
-1512=Groepeer states per systeem of per core. Bestaande states worden niet verplaatst.
+1512=Kies hoe states worden gegroepeerd. Bestaande states worden niet verplaatst.
 1513=Per systeem
 1514=Per core
 1515=Aangepast
@@ -1554,3 +1554,5 @@
 1557=Netwerk niet gevonden
 1558=Druk opnieuw om dit netwerk te verlaten
 1559=Ongeldige netwerk-ID
+1560=Eén map
+1561=Per gamemap

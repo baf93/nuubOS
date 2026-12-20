@@ -1508,9 +1508,9 @@
 1507=Denne port kræver 32-bit-understøttelse: download den her
 1508=32-bit-understøttelse kunne ikke downloades
 1509=Mapper til gemte spil
-1510=Gruppér gemte spil efter system eller efter kerne. Eksisterende gemte spil flyttes ikke.
+1510=Vælg, hvordan gemte spil grupperes. Eksisterende gemte spil flyttes ikke.
 1511=Mapper til gemte tilstande
-1512=Gruppér gemte tilstande efter system eller efter kerne. Eksisterende tilstande flyttes ikke.
+1512=Vælg, hvordan gemte tilstande grupperes. Eksisterende tilstande flyttes ikke.
 1513=Efter system
 1514=Efter kerne
 1515=Brugerdefineret
@@ -1554,3 +1554,5 @@
 1557=Netværket blev ikke fundet
 1558=Tryk igen for at forlade dette netværk
 1559=Ugyldigt netværks-ID
+1560=Én mappe
+1561=Efter spilmappe

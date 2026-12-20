@@ -1508,9 +1508,9 @@
 1507=Ehhez a porthoz 32 bites támogatás kell: itt töltheted le
 1508=A 32 bites támogatást nem sikerült letölteni
 1509=Mentési mappák
-1510=Mentések csoportosítása rendszer vagy mag szerint. A meglévő mentések nem kerülnek áthelyezésre.
+1510=Válaszd ki, hogyan legyenek csoportosítva a mentések. A meglévő mentések nem kerülnek áthelyezésre.
 1511=Állásmentési mappák
-1512=Állapotmentések csoportosítása rendszer vagy mag szerint. A meglévő állapotok nem kerülnek áthelyezésre.
+1512=Válaszd ki, hogyan legyenek csoportosítva az állapotmentések. A meglévő állapotok nem kerülnek áthelyezésre.
 1513=Rendszer szerint
 1514=Mag szerint
 1515=Egyéni
@@ -1554,3 +1554,5 @@
 1557=A hálózat nem található
 1558=Nyomd meg újra a hálózat elhagyásához
 1559=Érvénytelen hálózatazonosító
+1560=Egy mappa
+1561=Játékmappa szerint

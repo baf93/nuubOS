@@ -1508,9 +1508,9 @@
 1507=Tämä portti tarvitsee 32-bittisen tuen: lataa se täältä
 1508=32-bittistä tukea ei voitu ladata
 1509=Tallennuskansiot
-1510=Ryhmittele tallennukset järjestelmän tai ytimen mukaan. Nykyisiä tallennuksia ei siirretä.
+1510=Valitse, miten tallennukset ryhmitellään. Nykyisiä tallennuksia ei siirretä.
 1511=Pelitilakansiot
-1512=Ryhmittele tilat järjestelmän tai ytimen mukaan. Nykyisiä tiloja ei siirretä.
+1512=Valitse, miten tilat ryhmitellään. Nykyisiä tiloja ei siirretä.
 1513=Järjestelmän mukaan
 1514=Ytimen mukaan
 1515=Mukautettu
@@ -1554,3 +1554,5 @@
 1557=Verkkoa ei löytynyt
 1558=Paina uudelleen poistuaksesi tästä verkosta
 1559=Virheellinen verkon tunnus
+1560=Yksi kansio
+1561=Pelikansion mukaan

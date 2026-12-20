@@ -2567,8 +2567,18 @@ fn position_label(ui: &HomeWindow, v: &str) -> String {
 fn save_sort_label(ui: &HomeWindow, v: &str) -> String {
     match v {
         "core" => tr(ui, 1514, "By Core"),
+        "folder" => tr(ui, 1561, "By Game Folder"),
+        "flat" => tr(ui, 1560, "One Folder"),
         _ => tr(ui, 1513, "By System"),
     }
+}
+
+/* save_sort / state_sort choices (emud): system, core, the games' folder
+ * under roms, or one folder (RetroArch's default). */
+const SORT_MODES: [&str; 4] = ["system", "core", "folder", "flat"];
+
+fn sort_current(v: &str) -> &'static str {
+    SORT_MODES.iter().copied().find(|m| *m == v).unwrap_or("system")
 }
 
 fn gaming_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
@@ -2582,13 +2592,13 @@ fn gaming_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
     rows.push(("slots".into(), nav(tr(ui, 769, "Save State Slots"), emu_get(st, "slots")), true));
     rows.push(("slot_rotation".into(), toggle(tr(ui, 770, "Rotate Save Slots"), on("slot_rotation"),
         tr(ui, 771, "Each save goes to the next slot, then starts again from slot 0")), true));
-    /* How save files and save states are grouped (by system or by core). */
+    /* How save files and save states are grouped. */
     rows.push(("save_sort".into(), GenRow { navigates: true, ..row(tr(ui, 1509, "Save File Folders"),
         save_sort_label(ui, &emu_get(st, "save_sort")),
-        tr(ui, 1510, "Group save files by system or by core. Existing saves are not moved.")) }, true));
+        tr(ui, 1510, "Choose how save files are grouped. Existing saves are not moved.")) }, true));
     rows.push(("state_sort".into(), GenRow { navigates: true, ..row(tr(ui, 1511, "Save State Folders"),
         save_sort_label(ui, &emu_get(st, "state_sort")),
-        tr(ui, 1512, "Group save states by system or by core. Existing states are not moved.")) }, true));
+        tr(ui, 1512, "Choose how save states are grouped. Existing states are not moved.")) }, true));
     rows.push(("overlay".into(), nav(tr(ui, 774, "Performance Overlay"),
         if on("overlay") { tr(ui, 222, "On") } else { tr(ui, 54, "Off") }), true));
     /* Where a picture lower than the screen sits (GitHub #13). */
@@ -2853,15 +2863,13 @@ pub fn handle_gaming(ui: &HomeWindow, action: &str) {
                     open_settings_choice(ui, "emu-position", &tr(ui, 1408, "Picture Position"), options, &current);
                 }
                 "save_sort" => {
-                    let current = STATE.with(|st| emu_get(&st.borrow(), "save_sort"));
-                    let current = if current == "core" { "core" } else { "system" };
-                    let options = ["system", "core"].iter().map(|v| (v.to_string(), save_sort_label(ui, v))).collect();
+                    let current = sort_current(&STATE.with(|st| emu_get(&st.borrow(), "save_sort")));
+                    let options = SORT_MODES.iter().map(|v| (v.to_string(), save_sort_label(ui, v))).collect();
                     open_settings_choice(ui, "emu-save-sort", &tr(ui, 1509, "Save File Folders"), options, current);
                 }
                 "state_sort" => {
-                    let current = STATE.with(|st| emu_get(&st.borrow(), "state_sort"));
-                    let current = if current == "core" { "core" } else { "system" };
-                    let options = ["system", "core"].iter().map(|v| (v.to_string(), save_sort_label(ui, v))).collect();
+                    let current = sort_current(&STATE.with(|st| emu_get(&st.borrow(), "state_sort")));
+                    let options = SORT_MODES.iter().map(|v| (v.to_string(), save_sort_label(ui, v))).collect();
                     open_settings_choice(ui, "emu-state-sort", &tr(ui, 1511, "Save State Folders"), options, current);
                 }
                 "overlay" => {

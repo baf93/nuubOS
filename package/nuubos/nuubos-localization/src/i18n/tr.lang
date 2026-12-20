@@ -1508,9 +1508,9 @@
 1507=Bu port 32 bit desteği gerektiriyor: buradan indir
 1508=32 bit desteği indirilemedi
 1509=Kayıt Dosyası Klasörleri
-1510=Kayıt dosyalarını sisteme veya çekirdeğe göre grupla. Mevcut kayıtlar taşınmaz.
+1510=Kayıt dosyalarının nasıl gruplanacağını seç. Mevcut kayıtlar taşınmaz.
 1511=Durum Kaydı Klasörleri
-1512=Durum kayıtlarını sisteme veya çekirdeğe göre grupla. Mevcut durumlar taşınmaz.
+1512=Durum kayıtlarının nasıl gruplanacağını seç. Mevcut durumlar taşınmaz.
 1513=Sisteme göre
 1514=Çekirdeğe göre
 1515=Özel
@@ -1554,3 +1554,5 @@
 1557=Ağ bulunamadı
 1558=Bu ağdan ayrılmak için tekrar basın
 1559=Geçersiz ağ kimliği
+1560=Tek klasör
+1561=Oyun klasörüne göre

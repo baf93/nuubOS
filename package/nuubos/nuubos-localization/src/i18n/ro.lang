@@ -1508,9 +1508,9 @@
 1507=Acest port are nevoie de suportul pe 32 de biți: descarcă-l aici
 1508=Suportul pe 32 de biți nu a putut fi descărcat
 1509=Dosare pentru salvări
-1510=Grupează salvările după sistem sau după nucleu. Salvările existente nu sunt mutate.
+1510=Alege cum sunt grupate salvările. Salvările existente nu sunt mutate.
 1511=Dosare pentru stări
-1512=Grupează stările după sistem sau după nucleu. Stările existente nu sunt mutate.
+1512=Alege cum sunt grupate stările. Stările existente nu sunt mutate.
 1513=După sistem
 1514=După nucleu
 1515=Personalizat
@@ -1554,3 +1554,5 @@
 1557=Rețeaua nu a fost găsită
 1558=Apasă din nou pentru a părăsi această rețea
 1559=ID de rețea invalid
+1560=Un singur dosar
+1561=După dosarul jocurilor

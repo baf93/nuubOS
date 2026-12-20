@@ -24,6 +24,9 @@ open(share + '/systems.conf', 'w').write(open(lib + '/systems.conf').read())
 open(run + '/user/active', 'w').write(user + '\n')
 open(run + '/ui-ready', 'w').write('')
 open(ud + '/roms/snes/Mario.sfc', 'w').write('x' * 64)
+# An alias folder (superfamicom = snes) for save_sort folder.
+os.makedirs(ud + '/roms/superfamicom', exist_ok=True)
+open(ud + '/roms/superfamicom/Yoshi.sfc', 'w').write('y' * 64)
 open(ud + '/roms/psx/Crash.chd', 'w').write('x' * 64)
 open(ud + '/roms/amiga/Disk.adf', 'w').write('x' * 64)
 open(ud + '/roms/amiga/Whd.lha', 'w').write('x' * 64)
@@ -962,6 +965,38 @@ try:
           ('savefile_directory = "%s/users/%s/saves/snes"' % (ud, user)) in sess
           and ('savestate_directory = "%s/users/%s/states/Snes9x"' % (ud, user)) in sess)
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+
+    # One folder (RetroArch's default) and the games' folder under roms.
+    check('accept flat and folder', cmd('emud.sock', 'SET\tsave_sort\tflat').startswith('OK')
+          and cmd('emud.sock', 'SET\tstate_sort\tfolder').startswith('OK'))
+    check('launch flat/folder', launch('new'))
+    sess = session()
+    check('flat saves, folder states',
+          ('savefile_directory = "%s/users/%s/saves"' % (ud, user)) in sess
+          and ('savestate_directory = "%s/users/%s/states/snes"' % (ud, user)) in sess
+          and 'sort_savefiles_by_content_enable = "false"' in sess)
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    yoshi = [l for l in cmd('libraryd.sock', 'GAMES\tsystem:snes').splitlines() if 'Yoshi' in l][0].split('=')[1].split('\t')[0]
+    check('launch alias folder game', run_raw('LAUNCH\t%s\tnew' % yoshi))
+    sess = session()
+    check('folder states named after the alias folder',
+          ('savestate_directory = "%s/users/%s/states/superfamicom"' % (ud, user)) in sess)
+    check('save state in the alias folder', cmd('emud.sock', 'SAVE_STATE').startswith('OK'))
+    idle_state()
+    check('alias folder state file', os.path.exists('%s/users/%s/states/superfamicom/Yoshi.state' % (ud, user)))
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    check('STATES finds the alias folder state', 'state=0\t' in cmd('emud.sock', 'STATES\t' + yoshi))
+    cmd('emud.sock', 'SET\tstate_sort\tflat')
+    check('STATES flat does not see it', 'state=' not in cmd('emud.sock', 'STATES\t' + yoshi))
+    cmd('emud.sock', 'SET\tsave_sort\tfolder')
+    check('launch menu with folder sort', run_raw('MENU'))
+    sess = session()
+    check('menu folder sort flags',
+          'sort_savefiles_by_content_enable = "true"' in sess
+          and 'sort_savestates_by_content_enable = "false"' in sess
+          and 'sort_savefiles_enable = "false"' in sess)
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'SET\tstate_sort\tcore')
 
     # Standalone RetroArch menu (MENU) mirrors save_sort/state_sort to sort_*_enable.
     cmd('emud.sock', 'SET\tsave_sort\tcore')

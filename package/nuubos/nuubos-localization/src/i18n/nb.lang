@@ -1508,9 +1508,9 @@
 1507=Denne porten trenger 32-bitsstøtte: last den ned her
 1508=32-bitsstøtten kunne ikke lastes ned
 1509=Mapper for lagringsfiler
-1510=Grupper lagringsfiler etter system eller etter kjerne. Eksisterende lagringer flyttes ikke.
+1510=Velg hvordan lagringsfiler grupperes. Eksisterende lagringer flyttes ikke.
 1511=Mapper for lagrede tilstander
-1512=Grupper lagrede tilstander etter system eller etter kjerne. Eksisterende tilstander flyttes ikke.
+1512=Velg hvordan lagrede tilstander grupperes. Eksisterende tilstander flyttes ikke.
 1513=Etter system
 1514=Etter kjerne
 1515=Egendefinert
@@ -1554,3 +1554,5 @@
 1557=Fant ikke nettverket
 1558=Trykk igjen for å forlate dette nettverket
 1559=Ugyldig nettverks-ID
+1560=Én mappe
+1561=Etter spillmappe

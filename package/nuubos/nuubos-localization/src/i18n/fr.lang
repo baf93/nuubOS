@@ -1508,9 +1508,9 @@
 1507=Ce port nécessite la prise en charge 32 bits : téléchargez-la ici
 1508=Impossible de télécharger la prise en charge 32 bits
 1509=Dossiers des sauvegardes
-1510=Regrouper les sauvegardes par système ou par cœur. Les sauvegardes existantes ne sont pas déplacées.
+1510=Choisissez comment regrouper les sauvegardes. Les sauvegardes existantes ne sont pas déplacées.
 1511=Dossiers des états
-1512=Regrouper les états par système ou par cœur. Les états existants ne sont pas déplacés.
+1512=Choisissez comment regrouper les états. Les états existants ne sont pas déplacés.
 1513=Par système
 1514=Par cœur
 1515=Personnalisé
@@ -1554,3 +1554,5 @@
 1557=Réseau introuvable
 1558=Appuyez à nouveau pour quitter ce réseau
 1559=ID de réseau non valide
+1560=Un seul dossier
+1561=Par dossier de jeux
