@@ -29,9 +29,11 @@
  *                        position= duration= shuffle=0|1 repeat=off|all|one
  *                        volume= codec= rate= bits= queue_id= last_item=
  *                        last_position= end=1
- *   PLAY <path|url> [start seconds] [audio]   one item (video unless audio;
+ *   PLAY <path|url> [start seconds] [audio] [title]
+ *                                             one item (video unless audio;
  *                                             a start, even 0, overrides the
- *                                             saved position)
+ *                                             saved position; a title names
+ *                                             a video stream, IPTV channel)
  *   PLAYDIR <dir> <file>                      the folder's audio files
  *   PLAYLIST <start> <count> [shuffle 0|1]    then <count> lines
  *                                             "<path|url>[\t<title>]"
@@ -43,9 +45,13 @@
  *                        first one only shows the on-screen controls, the
  *                        next ones act while they are shown
  *   LABELS <pause> <play> <subtitles> <audio> <stop> <off> <confirm pos>
- *          <back pos> <north pos> <west pos>   the OSD's localized words and
- *                        face-button positions (0 top, 1 right, 2 bottom,
- *                        3 left), from nuubUI
+ *          <back pos> <north pos> <west pos> [<crop> <fill>]   the OSD's
+ *                        localized words and face-button positions (0 top,
+ *                        1 right, 2 bottom, 3 left), from nuubUI
+ *   Crop (IPTV request 2026-12-14: 4:3 inside 16:9): during a video R1
+ *   (KEY page_next) steps Off, 4:3 (side bars cut), 16:9 (top and bottom
+ *   bars cut), Fill (the screen filled); kept per item in the user's
+ *   appdata/media/crop.conf (last CROP_KEEP items).
  *
  * Video OSD (user request 2026-10-12: "un'interfaccia a comparsa"): drawn by
  * mpv as an ASS osd-overlay over the picture: title, audio/subtitle track,
@@ -97,6 +103,7 @@
 #define PIDFILE RUN_ROOT "/mediad.pid"
 #define ACTIVE_USER_FILE RUN_ROOT "/user/active"
 #define MPV_LOG RUN_ROOT "/mpv.log"
+#define CA_FILE "/etc/ssl/certs/ca-certificates.crt"
 /* Exists while something plays (not paused): nuubos-systemd does not enter
  * idle Sleep then (music with the screen off, a film). */
 #define PLAYING_MARK RUN_ROOT "/media-playing"
@@ -203,6 +210,8 @@ struct session {
 	/* Decoded width and whether Cedrus frames are being copied (see
 	 * hwdec_fit()). */
 	int video_w;
+	int video_h;
+	int crop;		/* CROP_* of this item */
 	bool hwdec_copy;
 	bool hwdec_settled;
 	long long deadline_ms;
@@ -218,9 +227,11 @@ static struct queue q;
 static enum repeat repeat_mode = REPEAT_OFF;
 static long queue_id;
 static struct pending pending;
+/* The title of the next video PLAY (IPTV channel name; "" = mpv's own). */
+static char play_title[256];
 static int music_volume = -1;
 /* OSD words and face positions (LABELS). */
-static char osd_label[6][64] = { "Pause", "Play", "Subtitles", "Audio", "Stop", "Off" };
+static char osd_label[8][64] = { "Pause", "Play", "Subtitles", "Audio", "Stop", "Off", "Crop", "Fill" };
 static int osd_pos[4] = { 2, 1, 0, 3 };
 static char last_item[PATH_MAX];
 static double last_position = -1;
@@ -319,6 +330,115 @@ static int flac_bits(const char *path)
 		return 0;
 	/* STREAMINFO: 3 bits channels-1, then 5 bits bits-per-sample-1. */
 	return (((h[8 + 12] & 0x01) << 4) | (h[8 + 13] >> 4)) + 1;
+}
+
+enum { CROP_OFF, CROP_43, CROP_169, CROP_FILL, CROP_MODES };
+#define CROP_KEEP 300
+
+static const char *crop_name(int mode)
+{
+	return mode == CROP_43 ? "4:3" : mode == CROP_169 ? "16:9" : mode == CROP_FILL ? osd_label[7] : osd_label[5];
+}
+
+static void settings_path(char *out, size_t size);
+
+static void crop_path(char *out, size_t size)
+{
+	char *slash;
+
+	settings_path(out, size);
+	if (out[0] && (slash = strrchr(out, '/')))
+		snprintf(slash + 1, size - (size_t)(slash + 1 - out), "crop.conf");
+}
+
+/* crop.conf: "<mode>\t<item>" per line, newest last. */
+static int crop_load(const char *item)
+{
+	char path[PATH_MAX], line[PATH_MAX + 16];
+	int mode = CROP_OFF;
+	FILE *fp;
+
+	crop_path(path, sizeof(path));
+	if (!path[0] || !item[0] || !(fp = fopen(path, "r")))
+		return CROP_OFF;
+	while (fgets(line, sizeof(line), fp)) {
+		char *tab = strchr(line, '\t');
+
+		line[strcspn(line, "\n")] = '\0';
+		if (tab && !strcmp(tab + 1, item))
+			mode = atoi(line);
+	}
+	fclose(fp);
+	return mode >= 0 && mode < CROP_MODES ? mode : CROP_OFF;
+}
+
+static void crop_save(const char *item, int mode)
+{
+	char path[PATH_MAX], tmp[PATH_MAX + 16], line[PATH_MAX + 16];
+	char (*keep)[PATH_MAX + 16] = calloc(CROP_KEEP, sizeof(*keep));
+	size_t n = 0, first = 0;
+	FILE *fp;
+
+	crop_path(path, sizeof(path));
+	if (!keep || !path[0] || !item[0]) {
+		free(keep);
+		return;
+	}
+	if ((fp = fopen(path, "r"))) {
+		/* A ring of the last CROP_KEEP lines, without this item. */
+		while (fgets(line, sizeof(line), fp)) {
+			char *tab = strchr(line, '\t');
+
+			line[strcspn(line, "\n")] = '\0';
+			if (!tab || !strcmp(tab + 1, item))
+				continue;
+			copy_text(keep[(first + n) % CROP_KEEP], sizeof(keep[0]), line);
+			if (n < CROP_KEEP - 1)
+				n++;
+			else
+				first = (first + 1) % CROP_KEEP;
+		}
+		fclose(fp);
+	}
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	if ((fp = fopen(tmp, "w"))) {
+		for (size_t i = 0; i < n; i++)
+			fprintf(fp, "%s\n", keep[(first + i) % CROP_KEEP]);
+		if (mode != CROP_OFF)
+			fprintf(fp, "%d\t%s\n", mode, item);
+		if (fclose(fp) == 0)
+			rename(tmp, path);
+		else
+			unlink(tmp);
+	}
+	free(keep);
+}
+
+static void mpv_send(const char *json);
+
+/* The picture of this item cut to the crop mode (mpv video-crop is in
+ * source pixels: needs the video size). */
+static void crop_apply(void)
+{
+	char json[192], rect[64] = "0x0+0+0";
+	int w = s.video_w, h = s.video_h;
+
+	if (s.audio)
+		return;
+	if (s.crop == CROP_43 && w > 0 && h > 0 && w * 3 > h * 4) {
+		int cw = h * 4 / 3;
+
+		snprintf(rect, sizeof(rect), "%dx%d+%d+0", cw, h, (w - cw) / 2);
+	} else if (s.crop == CROP_169 && w > 0 && h > 0 && w * 9 < h * 16) {
+		int ch = w * 9 / 16;
+
+		snprintf(rect, sizeof(rect), "%dx%d+0+%d", w, ch, (h - ch) / 2);
+	}
+	snprintf(json, sizeof(json), "{\"command\":[\"set_property\",\"video-crop\",\"%s\"]}", rect);
+	mpv_send(json);
+	snprintf(json, sizeof(json), "{\"command\":[\"set_property\",\"panscan\",%s]}",
+		 s.crop == CROP_FILL ? "1.0" : "0.0");
+	mpv_send(json);
 }
 
 static void settings_path(char *out, size_t size)
@@ -882,12 +1002,16 @@ static void osd_draw(void)
 	 * narrow screens, on the times line. */
 	appendf(ev, sizeof(ev), "{\\an1\\pos(%.0f,%d)\\fs%d\\b1\\bord0\\shad1\\1c&HFFFFFF&\\q0}%s\n",
 		m, 506, narrow ? 38 : 44, title);
-	if (narrow)
+	/* Narrow: the crop mode on a line of its own below the times (on
+	 * the times line it ran into them, CubeXX 2026-12-20). */
+	if (narrow) {
 		appendf(ev, sizeof(ev), "{\\an8\\pos(%.0f,536)\\fs24\\bord0\\shad0\\1c&HC8C8C8&\\q2}%s: %s   %s: %s\n",
 			W / 2, osd_label[3], a[0] ? a : "-", osd_label[2], sub);
-	else
-		appendf(ev, sizeof(ev), "{\\an3\\pos(%.0f,504)\\fs28\\bord0\\shad0\\1c&HC8C8C8&\\q2}%s: %s   %s: %s\n",
-			W - m, osd_label[3], a[0] ? a : "-", osd_label[2], sub);
+		appendf(ev, sizeof(ev), "{\\an8\\pos(%.0f,568)\\fs22\\bord0\\shad0\\1c&HC8C8C8&\\q2}R1 %s: %s\n",
+			W / 2, osd_label[6], crop_name(s.crop));
+	} else
+		appendf(ev, sizeof(ev), "{\\an3\\pos(%.0f,504)\\fs28\\bord0\\shad0\\1c&HC8C8C8&\\q2}%s: %s   %s: %s   R1 %s: %s\n",
+			W - m, osd_label[3], a[0] ? a : "-", osd_label[2], sub, osd_label[6], crop_name(s.crop));
 	/* Progress. */
 	appendf(ev, sizeof(ev), "{\\an7\\pos(0,0)\\bord0\\shad0\\1c&HFFFFFF&\\1a&HA0&\\p1}m %.0f 520 l %.0f 520 l %.0f 528 l %.0f 528{\\p0}\n",
 		m, W - m, W - m, m);
@@ -898,7 +1022,7 @@ static void osd_draw(void)
 	/* Controller hints: two rows of three cells, icon then word (one row
 	 * of six was too crowded, user report 2026-10-13). */
 	{
-		const double y1 = 590, y2 = 650;
+		const double y1 = narrow ? 602 : 590, y2 = narrow ? 658 : 650;
 		const char *play = s.eof || s.state == PAUSED ? osd_label[1] : osd_label[0];
 
 		ass_face(ev, sizeof(ev), m, y1, osd_pos[0]);
@@ -1187,6 +1311,12 @@ static void handle_mpv_line(const char *line)
 		} else if (!strcmp(name->valuestring, "video-params/w")) {
 			s.video_w = cJSON_IsNumber(data) ? data->valueint : 0;
 			hwdec_fit();
+			if (s.crop)
+				crop_apply();
+		} else if (!strcmp(name->valuestring, "video-params/h")) {
+			s.video_h = cJSON_IsNumber(data) ? data->valueint : 0;
+			if (s.crop)
+				crop_apply();
 		} else if (!strcmp(name->valuestring, "hwdec-current")) {
 			s.hwdec_copy = cJSON_IsString(data) && !strcmp(data->valuestring, "v4l2request-copy");
 			hwdec_fit();
@@ -1218,6 +1348,9 @@ static void handle_mpv_line(const char *line)
 		} else if (!strcmp(name->valuestring, "path") && cJSON_IsString(data)) {
 			copy_text(s.item, sizeof(s.item), data->valuestring);
 			flatten(s.item);
+			s.crop = crop_load(s.item);
+			if (s.crop)
+				crop_apply();
 			s.started = true;
 			changed = true;
 		} else if (!strcmp(name->valuestring, "playlist-pos") && cJSON_IsNumber(data)) {
@@ -1267,7 +1400,7 @@ static void process_ipc(void)
 static const char *start_mpv(bool audio, const char *target, double start_seconds)
 {
 	char user[64], home[PATH_MAX], later[PATH_MAX], arg_later[PATH_MAX + 32];
-	char arg_start[64], arg_volume[32];
+	char arg_start[64], arg_volume[32], arg_title[300];
 	bool video_top;
 	int sv[2];
 	pid_t pid;
@@ -1283,6 +1416,7 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 		return "spawn";
 	snprintf(arg_later, sizeof(arg_later), "--watch-later-dir=%s", later);
 	snprintf(arg_start, sizeof(arg_start), "--start=%.0f", start_seconds);
+	snprintf(arg_title, sizeof(arg_title), "--force-media-title=%s", play_title);
 	music_volume = load_music_volume();
 	snprintf(arg_volume, sizeof(arg_volume), "--volume=%d", music_volume);
 	video_top = display_is_internal();
@@ -1329,6 +1463,10 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 		argv[argc++] = (char *)"--ao=pipewire,alsa";
 		argv[argc++] = (char *)"--input-default-bindings=no";
 		argv[argc++] = (char *)"--input-vo-keyboard=no";
+		/* FFmpeg's TLS does not load OpenSSL's default CA paths: without
+		 * this every https stream fails "certificate verify failed"
+		 * (IPTV, found 2026-12-20). */
+		argv[argc++] = (char *)"--tls-ca-file=" CA_FILE;
 		if (audio) {
 			argv[argc++] = (char *)"--idle=yes";
 			argv[argc++] = (char *)"--audio-client-name=nuubOS Music";
@@ -1362,8 +1500,12 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 			if (video_top)
 				argv[argc++] = (char *)"--video-align-y=-1";
 			argv[argc++] = (char *)"--osd-level=1";
-			argv[argc++] = (char *)"--save-position-on-quit=yes";
-			argv[argc++] = (char *)"--resume-playback=yes";
+			/* A stream (IPTV, Jellyfin: its own start) keeps no
+			 * position: a live channel starts live. */
+			argv[argc++] = is_url(target) ? (char *)"--save-position-on-quit=no"
+						      : (char *)"--save-position-on-quit=yes";
+			argv[argc++] = is_url(target) ? (char *)"--resume-playback=no"
+						      : (char *)"--resume-playback=yes";
 			argv[argc++] = (char *)"--write-filename-in-watch-later-config=yes";
 			argv[argc++] = arg_later;
 			argv[argc++] = (char *)"--sub-auto=fuzzy";
@@ -1373,6 +1515,8 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 			argv[argc++] = (char *)"--keep-open=yes";
 			if (start_seconds >= 0)
 				argv[argc++] = arg_start;
+			if (play_title[0])
+				argv[argc++] = arg_title;
 			argv[argc++] = (char *)"--";
 			argv[argc++] = (char *)target;
 		}
@@ -1395,7 +1539,8 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 	s.eof = false;
 	s.audio_track[0] = s.sub_track[0] = '\0';
 	s.has_sub = false;
-	s.video_w = 0;
+	s.video_w = s.video_h = 0;
+	s.crop = CROP_OFF;
 	s.hwdec_copy = s.hwdec_settled = false;
 	s.video = false;
 	s.index = 0;
@@ -1427,6 +1572,7 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 		observe(13, "current-tracks/audio/title");
 		observe(14, "current-tracks/sub/title");
 		observe(18, "video-params/w");
+		observe(20, "video-params/h");
 		observe(19, "hwdec-current");
 	}
 	log_msg("playing %s (pid %d)", audio ? "music" : target, (int)pid);
@@ -1624,7 +1770,14 @@ static void handle(struct client *c, char *line)
 		if (send(c->fd, status, len, MSG_NOSIGNAL) < 0)
 			close_client(c);
 	} else if (!strcmp(line, "PLAY") && arg && arg[0]) {
-		bool audio = (arg3 && !strcmp(arg3, "audio")) || (!is_url(arg) && audio_name(arg));
+		char *title = arg3 ? strchr(arg3, '\t') : NULL;
+		bool audio;
+
+		if (title)
+			*title++ = '\0';
+		audio = (arg3 && !strcmp(arg3, "audio")) || (!is_url(arg) && audio_name(arg));
+		copy_text(play_title, sizeof(play_title), title && !audio ? title : "");
+		flatten(play_title);
 
 		if (!valid_source(arg)) {
 			reply(c, "ERR file\n");
@@ -1739,11 +1892,11 @@ static void handle(struct client *c, char *line)
 		publish();
 	} else if (!strcmp(line, "LABELS") && arg) {
 		/* Tab-separated words then positions; arg/arg2/arg3 were split. */
-		char all[MAX_LINE], *f[10] = { 0 };
+		char all[MAX_LINE], *f[12] = { 0 };
 		int n = 0;
 
 		snprintf(all, sizeof(all), "%s\t%s\t%s", arg, arg2 ? arg2 : "", arg3 ? arg3 : "");
-		for (char *t = strtok(all, "\t"); t && n < 10; t = strtok(NULL, "\t"))
+		for (char *t = strtok(all, "\t"); t && n < 12; t = strtok(NULL, "\t"))
 			f[n++] = t;
 		for (int i = 0; i < 6 && i < n; i++) {
 			copy_text(osd_label[i], sizeof(osd_label[i]), f[i]);
@@ -1751,6 +1904,10 @@ static void handle(struct client *c, char *line)
 		}
 		for (int i = 0; i < 4 && 6 + i < n; i++)
 			osd_pos[i] = atoi(f[6 + i]) & 3;
+		for (int i = 6; i < 8 && 4 + i < n; i++) {
+			copy_text(osd_label[i], sizeof(osd_label[i]), f[4 + i]);
+			ass_text(osd_label[i], sizeof(osd_label[i]), osd_label[i]);
+		}
 		if (s.osd_until_ms)
 			osd_draw();
 		reply(c, "OK\n");
@@ -1797,6 +1954,10 @@ static void handle(struct client *c, char *line)
 			mpv_send("{\"command\":[\"cycle\",\"sub\"]}");
 		} else if (!strcmp(arg, "face_west")) {
 			mpv_send("{\"command\":[\"cycle\",\"audio\"]}");
+		} else if (!strcmp(arg, "page_next")) {
+			s.crop = (s.crop + 1) % CROP_MODES;
+			crop_apply();
+			crop_save(s.item, s.crop);
 		} else if (!strcmp(arg, "menu_back")) {
 			osd_hide();
 			stop_session();

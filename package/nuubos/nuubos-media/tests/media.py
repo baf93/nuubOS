@@ -74,11 +74,15 @@ for line in f:
         elif n == "vid": ev("vid", 1 if cur.endswith(".mkv") else False)
         elif n == "osd-width": ev("osd-width", 720)
         elif n == "osd-height": ev("osd-height", 720)
+        elif n == "video-params/w" and cur.endswith(".mkv"): ev("video-params/w", 1920)
+        elif n == "video-params/h" and cur.endswith(".mkv"): ev("video-params/h", 1080)
         if n == "vid": send({"event": "playback-restart"})
     elif c[:1] == ["loadfile"]:
         load(c[1], c[4] if len(c) > 4 else "")
     elif c == ["cycle", "pause"]:
         paused = not paused; ev("pause", paused)
+    elif c[:2] in (["set_property", "video-crop"], ["set_property", "panscan"]):
+        open(os.environ.get("HOME", "/tmp") + "/props", "a").write("%s=%s\\n" % (c[1], c[2]))
     elif c[:2] == ["set_property", "pause"]:
         paused = c[2]; ev("pause", paused)
     elif c[:1] == ["seek"]:
@@ -133,6 +137,19 @@ try:
     check('key while shown acts', pc('key', 'menu_confirm').startswith('OK') and wait(lambda: status().get('state') == 'paused'))
     check('osd localized, paused sign', wait(lambda: 'Riproduci' in osd() and 'Sottotitoli' in osd()))
     check('osd canvas follows a square screen', '"res_x": 720' in osd())
+    # Crop (IPTV request 2026-12-14): R1 steps Off, 4:3, 16:9, Fill, kept per item.
+    props = lambda: open(home_v + 'props').read() if os.path.exists(home_v + 'props') else ''
+    home_v = users + '/' + user + '/appdata/media/'
+    check('crop 4:3 cuts the side bars', pc('key', 'page_next').startswith('OK')
+          and wait(lambda: 'video-crop=1440x1080+240+0' in props()) and wait(lambda: 'R1 Crop: 4:3' in osd()))
+    check('crop kept per item', wait(lambda: os.path.exists(home_v + 'crop.conf')
+          and ('1\t%s/movie.mkv' % t) in open(home_v + 'crop.conf').read()))
+    pc('key', 'page_next'); pc('key', 'page_next')
+    check('crop fill = panscan', wait(lambda: 'panscan=1.0' in props()))
+    pc('key', 'page_next')
+    check('crop off again, forgotten', wait(lambda: props().rstrip().endswith('panscan=0.0'))
+          and 'movie.mkv' not in open(home_v + 'crop.conf').read())
+    pc('key', 'page_next')
     mh = users + '/' + user + '/appdata/media/'
     open(mh + 'seeks', 'w').close()
     for k in range(4):
@@ -143,6 +160,12 @@ try:
     check('stop', pc('stop').startswith('OK'))
     check('idle after stop + position kept', wait(lambda: status().get('state') == 'idle') and status().get('last_position') == '42' and status().get('last_item', '').endswith('movie.mkv'))
     home = users + '/' + user + '/appdata/media/'
+    check('play a stream', pc('play', 'http://127.0.0.1:9/live.m3u8', '', '', 'News 24').startswith('OK'))
+    check('a stream keeps no position', wait(lambda: 'live.m3u8' in open(home_v + 'args').read())
+          and '--resume-playback=no' in open(home_v + 'args').read() and '--save-position-on-quit=no' in open(home_v + 'args').read()
+          and '--tls-ca-file=/etc/ssl/certs/ca-certificates.crt' in open(home_v + 'args').read()
+          and '--force-media-title=News 24' in open(home_v + 'args').read())
+    pc('stop'); wait(lambda: status().get('state') == 'idle')
     check('playdir', pc('playdir', t + '/music', 'b.mp3').startswith('OK'))
     check('audio queue from file', wait(lambda: status().get('kind') == 'audio' and status().get('count') == '3' and status().get('index') == '1' and status().get('item', '').endswith('b.mp3')))
     check('music has no window', wait(lambda: '--idle=yes' in open(home + 'args').read()))
@@ -256,6 +279,21 @@ check('all tracks below', out.count('track=') == 5)
 out = ml('resume', user)
 check('resume: existing local videos', ('resume=%s/videos/Film.mkv\t754\t' % ud) in out and '/gone/' not in out and 'Film.jpg' in out)
 check('outside user storage refused', ml('videos', '/etc').startswith('ERR'))
+# IPTV playlists (request 2026-12-14): .m3u with streams in a Videos folder.
+open(ud + '/videos/Live TV.m3u', 'w').write('\ufeff#EXTM3U\n'
+    '#EXTINF:-1 tvg-id="a" tvg-logo="http://x/a.png" group-title="News",Channel A\nhttps://example.invalid/a.m3u8\n'
+    '#EXTINF:-1 group-title="Sport, Live",Channel, B\r\nhttp://example.invalid/b.ts\r\n'
+    '#EXTGRP:Kids\n#EXTINF:-1,Channel C\nhttp://example.invalid/c\n'
+    'rtmp://example.invalid/unplayable\n# comment\n')
+open(ud + '/videos/Local.m3u', 'w').write('#EXTM3U\nFilm.mkv\n')
+out = ml('tv', ud + '/videos')
+check('tv: stream playlists only, counted', ('tv=%s/videos/Live TV.m3u\tLive TV\t3' % ud) in out and 'Local' not in out)
+out = ml('channels', ud + '/videos/Live TV.m3u')
+check('channels: name, group-title, EXTGRP, http(s) only',
+      'channel=https://example.invalid/a.m3u8\tChannel A\tNews\n' in out
+      and 'channel=http://example.invalid/b.ts\tChannel, B\tSport, Live\n' in out
+      and 'channel=http://example.invalid/c\tChannel C\tKids\n' in out and 'rtmp' not in out and out.endswith('end=1\n'))
+check('channels outside user storage refused', ml('channels', '/etc/passwd').startswith('ERR'))
 out = ml('playlist-new', user, 'Road Trip')
 pl = out.strip()[3:]
 check('playlist created', out.startswith('OK ') and pl.endswith('/appdata/media/playlists/Road Trip.m3u'))

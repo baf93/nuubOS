@@ -788,7 +788,7 @@ fn strings(ui: &HomeWindow) -> HashMap<i32, String> {
      (1123, "Sign in to your Jellyfin server"), (1124, "Signed in as {0}"), (1125, "Connect to open it"),
      (1128, "Network Location"), (1016, "USB Drive"), (622, "{0} free"), (1120, "Unknown Artist"),
      (1168, "Put your music in a Music folder"), (1169, "Put your videos in a Videos folder"),
-     (1170, "No music yet"), (1171, "No videos yet")]
+     (1170, "No music yet"), (1171, "No videos yet"), (1562, "TV Channels"), (1563, "{0} channels")]
         .iter()
         .map(|(i, f)| (*i, tr(ui, *i as usize, f)))
         .collect()
@@ -821,6 +821,7 @@ fn load_home(ui: &HomeWindow) {
             }
         }
         let mut videos = Vec::new();
+        let mut tv = Vec::new();
         let mut recordings = Vec::new();
         let mut albums = Vec::new();
         let mut music_dirs = Vec::new();
@@ -829,7 +830,16 @@ fn load_home(ui: &HomeWindow) {
                 continue;
             }
             match f[0] {
-                "videos" => videos.extend(video_tiles(&run_tool(MEDIALIB, &["videos", f[1], &user], None), s)),
+                "videos" => {
+                    videos.extend(video_tiles(&run_tool(MEDIALIB, &["videos", f[1], &user], None), s));
+                    /* IPTV playlists (.m3u with streams) in the same folders. */
+                    for p in parse_lines(&run_tool(MEDIALIB, &["tv", f[1]], None), "tv") {
+                        if p.len() >= 3 {
+                            tv.push(Tile { key: format!("iptv:{}", p[0]), title: p[1].into(), kind: K_LIBRARY,
+                                progress: -1.0, subtitle: s[&1563].replace("{0}", p[2]), ..Default::default() });
+                        }
+                    }
+                }
                 "recordings" => recordings.extend(video_tiles(&run_tool(MEDIALIB, &["videos", f[1], &user], None), s)),
                 "music" => {
                     music_dirs.push(f[1].to_owned());
@@ -854,7 +864,7 @@ fn load_home(ui: &HomeWindow) {
             albums.insert(0, Tile { key: format!("shuffleall:{}", music_dirs.join("\t")), title: s[&1101].clone(),
                 kind: K_SHUFFLE, progress: -1.0, ..Default::default() });
         }
-        if videos.is_empty() && recordings.is_empty() && cont.is_empty() {
+        if videos.is_empty() && recordings.is_empty() && cont.is_empty() && tv.is_empty() {
             videos.push(Tile { key: "info:videos".into(), title: s[&1171].clone(), subtitle: s[&1169].clone(),
                 kind: K_INFO, progress: -1.0, ..Default::default() });
         }
@@ -907,6 +917,7 @@ fn load_home(ui: &HomeWindow) {
                 ("mbrowse", MUSIC_SECTION, String::new(), browse.clone(), SQUARE),
                 ("continue", VIDEO_SECTION, String::new(), cont.clone(), WIDE),
                 ("videos", VIDEO_SECTION, String::new(), videos, POSTER),
+                ("tv", VIDEO_SECTION, String::new(), tv, WIDE),
                 ("recordings", VIDEO_SECTION, String::new(), recordings, WIDE),
                 ("browse", VIDEO_SECTION, String::new(), browse.clone(), SQUARE),
             ],
@@ -961,6 +972,7 @@ fn shelf_title(ui: &HomeWindow, id: &str, title: &str) -> String {
         "continue" => tr(ui, 1095, "Continue Watching"),
         "videos" => tr(ui, 1096, "Videos"),
         "recordings" => tr(ui, 1097, "Recordings"),
+        "tv" => tr(ui, 1562, "TV Channels"),
         "albums" => tr(ui, 1165, "Albums"),
         "playlists" => tr(ui, 1099, "Playlists"),
         "browse" | "mbrowse" => tr(ui, 1100, "Browse"),
@@ -1139,6 +1151,28 @@ fn load_grid(ui: &HomeWindow, source: String) {
         let s = &strings;
         let tiles = if let Some(dir) = source.strip_prefix("vdir:") {
             video_tiles(&run_tool(MEDIALIB, &["videos", dir, &user], None), s)
+        } else if let Some(rest) = source.strip_prefix("iptv:") {
+            /* An IPTV playlist: its groups as folders when it has more
+             * than one, else (or inside a group) its channels. */
+            let (file, group) = rest.split_once('\t').map(|(f, g)| (f, Some(g))).unwrap_or((rest, None));
+            let out = run_tool(MEDIALIB, &["channels", file], None);
+            let chans = parse_lines(&out, "channel");
+            let mut groups: Vec<(String, usize)> = Vec::new();
+            for c in chans.iter().filter(|c| c.len() >= 3) {
+                match groups.iter_mut().find(|(g, _)| g == c[2]) {
+                    Some(g) => g.1 += 1,
+                    None => groups.push((c[2].to_owned(), 1)),
+                }
+            }
+            if group.is_none() && groups.len() > 1 {
+                groups.into_iter().map(|(g, n)| Tile { key: format!("iptvgroup:{file}\t{g}"),
+                    title: if g.is_empty() { s[&1562].clone() } else { g }, kind: K_FOLDER, progress: -1.0,
+                    badge: n.to_string(), subtitle: s[&1563].replace("{0}", &n.to_string()), ..Default::default() }).collect()
+            } else {
+                chans.iter().filter(|c| c.len() >= 3 && group.map_or(true, |g| c[2] == g))
+                    .map(|c| Tile { key: format!("stream:{}", c[0]), title: c[1].into(), kind: K_VIDEO, progress: -1.0,
+                        subtitle: c[2].into(), ..Default::default() }).collect()
+            }
         } else if let Some(id) = source.strip_prefix("jfdir:") {
             jellyfin_tiles(&run_tool(JELLYFIN, &["items", &user, id], None), s)
         } else if let Some(dir) = source.strip_prefix("bdir:") {
@@ -1437,6 +1471,16 @@ fn confirm_tile(ui: &HomeWindow, t: Tile) {
         play_video(ui, path, false);
     } else if let Some(dir) = k.strip_prefix("vdir:") {
         push_grid(ui, t.title.clone(), format!("vdir:{dir}"), POSTER);
+    } else if let Some(url) = k.strip_prefix("stream:") {
+        /* A live channel: no position kept (mediad, URLs), its name
+         * as the title (not the URL's file name). */
+        *JELLYFIN_ITEM.lock().unwrap() = String::new();
+        send_osd_labels(ui);
+        start(ui, format!("PLAY\t{url}\t\t\t{}", t.title.replace(['\t', '\n'], " ")));
+    } else if let Some(file) = k.strip_prefix("iptv:") {
+        push_grid(ui, t.title.clone(), format!("iptv:{file}"), WIDE);
+    } else if let Some(rest) = k.strip_prefix("iptvgroup:") {
+        push_grid(ui, t.title.clone(), format!("iptv:{rest}"), WIDE);
     } else if let Some(dir) = k.strip_prefix("album:") {
         let artist = t.subtitle.split(" • ").next().filter(|_| t.subtitle.contains(" • ")).unwrap_or("").to_owned();
         push_album(ui, t.title.clone(), artist, t.art.clone(), AlbumSource::Dir(dir.into()));
@@ -2250,7 +2294,7 @@ pub fn screen_off_input(weak: &slint::Weak<HomeWindow>, action: &str) -> bool {
  * acts on the next ones. */
 pub fn handle_player(action: &str) {
     if matches!(action, "menu_confirm" | "menu_back" | "menu_left" | "menu_right" | "menu_up" | "menu_down"
-        | "face_north" | "face_west") {
+        | "face_north" | "face_west" | "page_next") {
         send(format!("KEY\t{action}"));
     }
 }
@@ -2269,6 +2313,11 @@ fn send_osd_labels(ui: &HomeWindow) {
     }
     for p in pos {
         line.push_str(&format!("\t{}", p.clamp(0, 3)));
+    }
+    /* Crop (R1), after the positions: older mediad stops before them. */
+    for w in [tr(ui, 1564, "Crop"), tr(ui, 1565, "Fill")] {
+        line.push('\t');
+        line.push_str(&w.replace(['\t', '\n'], " "));
     }
     send(line);
 }

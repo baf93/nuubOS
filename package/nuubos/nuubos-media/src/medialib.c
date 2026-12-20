@@ -32,6 +32,12 @@
  *                     User playlists (user request 2026-10-12) are plain
  *                     M3U files, one per playlist, in the user's
  *                     appdata/media/playlists: other players read them too.
+ *   tv DIR            tv=<file>\t<name>\t<channels>: IPTV playlists, the
+ *                     .m3u/.m3u8 files in a Videos folder that list streams
+ *                     (IPTV request 2026-12-14; user playlists of local
+ *                     files stay in Music)
+ *   channels FILE     channel=<url>\t<name>\t<group> of an IPTV playlist
+ *                     (#EXTINF name and group-title, else #EXTGRP)
  * Every list ends with end=1. Dot-names are skipped; values never hold
  * tabs or line breaks (such names are skipped).
  */
@@ -793,6 +799,123 @@ static int cmd_videos(const char *dir, const char *user)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* IPTV playlists                                                      */
+/* ------------------------------------------------------------------ */
+
+#define MAX_CHANNELS 20000
+
+/* A stream nuubOS can play (FFmpeg: http, https, HLS over them). */
+static bool is_stream(const char *line)
+{
+	return !strncmp(line, "http://", 7) || !strncmp(line, "https://", 8);
+}
+
+/* An attribute of an #EXTINF line: key="value". */
+static void extinf_attr(const char *line, const char *key, char *out, size_t size)
+{
+	char pat[32];
+	const char *p, *end;
+
+	out[0] = '\0';
+	snprintf(pat, sizeof(pat), "%s=\"", key);
+	if (!(p = strstr(line, pat)))
+		return;
+	p += strlen(pat);
+	if (!(end = strchr(p, '"')))
+		return;
+	snprintf(out, size, "%.*s", (int)(end - p), p);
+}
+
+/* The display name: after the first comma outside quotes. */
+static void extinf_name(const char *line, char *out, size_t size)
+{
+	bool quoted = false;
+
+	out[0] = '\0';
+	for (const char *p = line; *p; p++) {
+		if (*p == '"')
+			quoted = !quoted;
+		else if (*p == ',' && !quoted) {
+			while (*++p == ' ')
+				;
+			snprintf(out, size, "%s", p);
+			return;
+		}
+	}
+}
+
+static void clean_field(char *s)
+{
+	size_t n = strcspn(s, "\r\n");
+
+	s[n] = '\0';
+	for (char *p = s; *p; p++)
+		if (*p == '\t')
+			*p = ' ';
+	while (n && s[n - 1] == ' ')
+		s[--n] = '\0';
+}
+
+/* Streams of an IPTV playlist: print them (out) or only count them. */
+static size_t channels_of(const char *file, bool out)
+{
+	char line[4096], name[512] = "", group[256] = "", grp[256] = "";
+	size_t n = 0;
+	FILE *fp = fopen(file, "r");
+
+	if (!fp)
+		return 0;
+	while (n < MAX_CHANNELS && fgets(line, sizeof(line), fp)) {
+		char *l = line;
+
+		if (n == 0 && !strncmp(l, "\xEF\xBB\xBF", 3))
+			l += 3;
+		clean_field(l);
+		while (*l == ' ')
+			l++;
+		if (!strncmp(l, "#EXTINF:", 8)) {
+			extinf_name(l, name, sizeof(name));
+			extinf_attr(l, "group-title", group, sizeof(group));
+		} else if (!strncmp(l, "#EXTGRP:", 8)) {
+			snprintf(grp, sizeof(grp), "%s", l + 8);
+		} else if (l[0] && l[0] != '#' && is_stream(l)) {
+			if (out) {
+				const char *shown = name[0] ? name : l;
+
+				printf("channel=%s\t%s\t%s\n", l, shown, group[0] ? group : grp);
+			}
+			n++;
+			name[0] = group[0] = '\0';
+		}
+	}
+	fclose(fp);
+	return n;
+}
+
+static int cmd_tv(const char *dir)
+{
+	char path[PATH_MAX], title[NAME_MAX + 1];
+	struct listing l;
+	static const char *const m3u_exts[] = { "m3u", "m3u8", NULL };
+
+	list_dir(dir, &l);
+	for (size_t i = 0; i < l.n; i++) {
+		size_t n;
+
+		if (l.e[i].dir || !has_ext(l.e[i].name, m3u_exts))
+			continue;
+		snprintf(path, sizeof(path), "%s/%s", dir, l.e[i].name);
+		if (!(n = channels_of(path, false)))
+			continue;
+		title_of(l.e[i].name, title, sizeof(title), NULL);
+		printf("tv=%s\t%s\t%zu\n", path, title, n);
+	}
+	free_listing(&l);
+	puts("end=1");
+	return 0;
+}
+
 static void albums_in(const char *dir, const char *top, const char *parent_name, int depth)
 {
 	char path[PATH_MAX], cover[PATH_MAX];
@@ -1157,7 +1280,8 @@ int main(int argc, char **argv)
 		return playlist_edit(argc, argv);
 	if (argc < 3) {
 		fprintf(stderr, "usage: nuubos-medialib sources USER | resume USER | videos DIR [USER] | "
-				"albums DIR | tracks DIR | cover PATH | playlists USER | playlist FILE |\n"
+				"albums DIR | tracks DIR | cover PATH | tv DIR | channels FILE |\n"
+				"  playlists USER | playlist FILE |\n"
 				"  playlist-new USER NAME | playlist-add FILE PATH... | playlist-remove FILE N |\n"
 				"  playlist-rename FILE NAME | playlist-delete FILE\n");
 		return 2;
@@ -1170,6 +1294,13 @@ int main(int argc, char **argv)
 		return cmd_videos(real, argc > 3 ? argv[3] : NULL);
 	if (!strcmp(cmd, "albums"))
 		return cmd_albums(real);
+	if (!strcmp(cmd, "tv"))
+		return cmd_tv(real);
+	if (!strcmp(cmd, "channels")) {
+		channels_of(real, true);
+		puts("end=1");
+		return 0;
+	}
 	if (!strcmp(cmd, "tracks"))
 		return cmd_tracks(real, argc > 3 && !strcmp(argv[3], "all"));
 	if (!strcmp(cmd, "cover")) {
