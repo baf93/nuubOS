@@ -1076,7 +1076,8 @@ try:
     check('standalone folders', ('NUUBOS_STATE_BASE=%s/states/psp/HomeBrew/EBOOT\n' % base) in env
           and ('NUUBOS_SAVES=%s/saves/psp\n' % base) in env
           and ('NUUBOS_CONFIG=%s/appdata/ppsspp_standalone\n' % base) in env
-          and 'NUUBOS_ENTRY_STATE' not in env and 'NUUBOS_SYSTEM=psp\n' in env)
+          and 'NUUBOS_ENTRY_STATE' not in env and 'NUUBOS_SYSTEM=psp\n' in env
+          and 'NUUBOS_PICTURE_POSITION=center\n' in env)
     check('standalone gets the game', open(t + '/sa-args').read().strip().endswith('EBOOT.PBP'))
     st = cmd('emud.sock', 'STATUS')
     check('standalone in the snapshot', 'standalone=1\n' in st and 'core=ppsspp_standalone\n' in st)

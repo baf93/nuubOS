@@ -9,17 +9,19 @@ set. The memory stick and the configuration folders come from
 NUUBOS_PPSSPP_MEMSTICK / NUUBOS_PPSSPP_CONFIG, and the end of a game
 exits instead of showing the game browser. The nuubOS bezel
 (NUUBOS_RA_BEZEL, RetroArch patch 0010's look) and the performance overlay
-(OSD_TEXT, RetroArch patches 0004/0007) are drawn into the frame.
+(OSD_TEXT, RetroArch patches 0004/0007) are drawn into the frame, and the
+picture follows nuubOS's Picture Position (NUUBOS_PICTURE_POSITION).
 
 Upstream-Status: Inappropriate [nuubOS specific]
 ---
- CMakeLists.txt       |   2 +
- UI/EmuScreen.cpp     |   5 +
- UI/MainScreen.cpp    |   7 +
- UI/NativeApp.cpp     |  17 +-
- UI/NuubosControl.cpp | 554 +++++++++++++++++++++++++++++++++++++++++++
- UI/NuubosControl.h   |  19 ++
- 6 files changed, 603 insertions(+), 1 deletion(-)
+ CMakeLists.txt                    |   2 +
+ GPU/Common/PresentationCommon.cpp |  10 +
+ UI/EmuScreen.cpp                  |   5 +
+ UI/MainScreen.cpp                 |   7 +
+ UI/NativeApp.cpp                  |  17 +-
+ UI/NuubosControl.cpp              | 554 ++++++++++++++++++++++++++++++
+ UI/NuubosControl.h                |  19 +
+ 7 files changed, 613 insertions(+), 1 deletion(-)
  create mode 100644 UI/NuubosControl.cpp
  create mode 100644 UI/NuubosControl.h
 
@@ -36,6 +38,34 @@ index 910f322..742bd8a 100644
  	UI/GameInfoCache.h
  	UI/GameInfoCache.cpp
  	UI/IAPScreen.cpp
+diff --git a/GPU/Common/PresentationCommon.cpp b/GPU/Common/PresentationCommon.cpp
+index 37bf677..1e113e3 100644
+--- a/GPU/Common/PresentationCommon.cpp
++++ b/GPU/Common/PresentationCommon.cpp
+@@ -17,6 +17,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstring>
+ #include <set>
+ #include <cstdint>
+ #include "Common/GPU/thin3d.h"
+@@ -178,6 +179,15 @@ void CalculateDisplayOutputRect(const DisplayLayoutConfig &config, FRect *rc, fl
+ 		rc->y = floorf(frame.y + frame.h * offsetY - outH * 0.5f);
+ 		rc->w = floorf(outW);
+ 		rc->h = floorf(outH);
++		// nuubOS Picture Position (emud, like RetroArch's viewport bias):
++		// a picture shorter than the screen sits at the top or the bottom.
++		static const char *position = getenv("NUUBOS_PICTURE_POSITION");
++		if (position && outH < frame.h) {
++			if (!strcmp(position, "top"))
++				rc->y = floorf(frame.y);
++			else if (!strcmp(position, "bottom"))
++				rc->y = floorf(frame.y + frame.h - outH);
++		}
+ 	}
+ }
+ 
 diff --git a/UI/EmuScreen.cpp b/UI/EmuScreen.cpp
 index b294842..9b90768 100644
 --- a/UI/EmuScreen.cpp

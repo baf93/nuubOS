@@ -4961,6 +4961,9 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 		setenv("NUUBOS_SAVES", session.saves_dir, 1);
 		setenv("NUUBOS_SCREENSHOTS", session.screenshots_dir, 1);
 		setenv("NUUBOS_BIOS", BIOS_DIR, 1);
+		/* Picture Position (top, center, bottom): RetroArch gets it as
+		 * its viewport bias (write_presentation). */
+		setenv("NUUBOS_PICTURE_POSITION", session.settings.position, 1);
 		snprintf(path, sizeof(path), "%s/appdata/%s", base, session.core);
 		setenv("NUUBOS_CONFIG", path, 1);
 		if (session.entry_state[0])
