@@ -73,14 +73,19 @@
  * its next dial can be up to a minute away, so once wlan0 is running
  * (operstate at WAKE, then rtnetlink link events, a socket kept only while
  * settling) every unpaused device is paused and resumed: that closes the
- * connections and makes Syncthing dial them at once. Settled = every
- * unpaused device connected again since that kick (DeviceConnected), every
- * folder idle with nothing to pull (needTotalItems 0), held for
- * SETTLE_QUIET_MS (index exchange right after a connection). It also ends
- * after SETTLE_MAX_MS, on SKIP_WAIT (Home: the user pressed Back or its
- * 30 s ran out), when Syncthing stops or the setting goes off. A device
- * that is off keeps it settling until one of those: Home's wait is
- * bounded.
+ * connections and makes Syncthing dial them at once. One kick per wake,
+ * once wlan0 is running with an IPv4 address (a dial before DHCP fails and
+ * blocks that address for a minute): Syncthing force-dials a device at
+ * most 3 times in 2 min, then not for 5 min (connections/service.go
+ * redialDevice), and a pause + resume counts 1-2. Settled = every
+ * unpaused device sent its ClusterConfig since the WAKE (it then sends the
+ * index changes we lack right away), every folder idle with nothing to
+ * pull (needTotalItems 0), and no ClusterConfig, index update or folder
+ * state change for SETTLE_QUIET_MS. A device not back SETTLE_AWAY_MS after
+ * the last dial counts as away (switched off, another network): no wait
+ * for it (user 2026-12-20: wait only when needed). It also ends after
+ * SETTLE_MAX_MS, on SKIP_WAIT (Home: Confirm or its countdown ran out),
+ * when Syncthing stops or the setting goes off.
  *
  * Snapshot (key=value, ends with end=1):
  *   enabled= running= ready= failed= internet= relays= wait_wake= settling=
@@ -128,6 +133,7 @@
 
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
+#include <ifaddrs.h>
 #include <net/if.h>
 
 #include <cjson/cJSON.h>
@@ -173,7 +179,8 @@
 #endif
 /* nuubos-wifid: the user's Disconnect or Wi-Fi off stands. */
 #define WIFI_USER_DISCONNECT RUN_ROOT "/wifi-user-disconnected"
-#define SETTLE_QUIET_MS 3000
+#define SETTLE_QUIET_MS 1000
+#define SETTLE_AWAY_MS 6000
 #define SETTLE_MAX_MS (5 * 60 * 1000)
 
 #define KINDS 7
@@ -261,12 +268,14 @@ static struct {
 	char id[ID_MAX];
 	int pct[FOLDERS];
 } completion[MAX_DEVICES];
-/* Devices connected again since the last kick (settling). */
+/* Devices whose ClusterConfig came since the WAKE (settling), and the
+ * time of the last ClusterConfig, index update or folder state change. */
 static char fresh[MAX_DEVICES][ID_MAX];
+static long long sync_activity;
 
 /* Settling after a wake (main thread). */
-static bool settling, kick_pending, link_running;
-static long long settle_start, settle_quiet;
+static bool settling, kick_pending, kicked, link_running;
+static long long settle_start, settle_quiet, kick_at;
 /* settle_check's next look (monotonic ms), -1 = at the next pass. */
 static long long settle_due = -1;
 static int nl = -1;
@@ -869,16 +878,27 @@ static int folder_of(const char *id)
 	return -1;
 }
 
+static long long now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static void record_event(const cJSON *e)
 {
 	const char *type = jstr(e, "type");
 	const cJSON *data = cJSON_GetObjectItemCaseSensitive(e, "data");
 	int k = folder_of(jstr(data, "folder"));
 
-	if (!strcmp(type, "DeviceConnected") || !strcmp(type, "DeviceDisconnected")) {
-		/* Settling: which devices connected again since the kick. */
-		const char *dev = jstr(data, "id");
-		bool up = type[6] == 'C';
+	if (!strcmp(type, "ClusterConfigReceived") || !strcmp(type, "RemoteIndexUpdated") || !strcmp(type, "StateChanged"))
+		sync_activity = now_ms();
+	if (!strcmp(type, "ClusterConfigReceived") || !strcmp(type, "DeviceDisconnected")) {
+		/* Settling: which devices told us where they are since the
+		 * WAKE (a ClusterConfig comes with every new connection). */
+		const char *dev = jstr(data, type[0] == 'C' ? "device" : "id");
+		bool up = type[0] == 'C';
 		int slot = -1;
 
 		for (int i = 0; i < MAX_DEVICES; i++)
@@ -943,7 +963,8 @@ static void *event_thread(void *arg)
 			snprintf(path, sizeof(path),
 				 "/rest/events?since=%ld&timeout=300&events=DeviceConnected,DeviceDisconnected,"
 				 "DeviceDiscovered,DevicePaused,DeviceResumed,PendingDevicesChanged,ConfigSaved,"
-				 "PendingFoldersChanged,StateChanged,FolderCompletion,FolderErrors", since);
+				 "PendingFoldersChanged,StateChanged,FolderCompletion,FolderErrors,"
+				 "ClusterConfigReceived,RemoteIndexUpdated", since);
 			list = rest_with(key, "GET", path, NULL, &status, 330L);
 			pthread_mutex_lock(&ev_lock);
 			current = ev_active && ev_gen == gen;
@@ -1441,14 +1462,6 @@ static void reconcile(void)
 /* Wait for Sync After Sleep                                        */
 /* ---------------------------------------------------------------- */
 
-static long long now_ms(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static bool wifi_running(void)
 {
 	char v[32];
@@ -1473,7 +1486,7 @@ static void settle_end(const char *why)
 /* Link events of wlan0, only while settling. */
 static void settle_netlink(void)
 {
-	struct sockaddr_nl a = { .nl_family = AF_NETLINK, .nl_groups = RTMGRP_LINK };
+	struct sockaddr_nl a = { .nl_family = AF_NETLINK, .nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR };
 
 	nl = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_ROUTE);
 	if (nl >= 0 && bind(nl, (struct sockaddr *)&a, sizeof(a))) {
@@ -1482,7 +1495,25 @@ static void settle_netlink(void)
 	}
 }
 
-/* wlan0 went to running (associated, authorized): the devices are dialed. */
+static bool wifi_has_ipv4(void)
+{
+	struct ifaddrs *list, *a;
+	bool found = false;
+
+#ifdef WIFI_IPV4_FILE
+	/* Host tests: no wlan0 there. */
+	return access(WIFI_IPV4_FILE, F_OK) == 0;
+#endif
+	if (getifaddrs(&list))
+		return false;
+	for (a = list; a && !found; a = a->ifa_next)
+		found = a->ifa_addr && a->ifa_addr->sa_family == AF_INET && !strcmp(a->ifa_name, WIFI_IFACE);
+	freeifaddrs(list);
+	return found;
+}
+
+/* wlan0 running (associated, authorized) with an IPv4 address: the
+ * devices are dialed (once per wake). */
 static void settle_link_events(void)
 {
 	char buf[8192] __attribute__((aligned(__alignof__(struct nlmsghdr))));
@@ -1494,6 +1525,13 @@ static void settle_link_events(void)
 			int alen = (int)IFLA_PAYLOAD(h);
 			bool ours = false;
 
+			if (h->nlmsg_type == RTM_NEWADDR) {
+				const struct ifaddrmsg *ifa = NLMSG_DATA(h);
+
+				if (link_running && !kicked && ifa->ifa_index == if_nametoindex(WIFI_IFACE))
+					kick_pending = true;
+				continue;
+			}
 			if (h->nlmsg_type != RTM_NEWLINK && h->nlmsg_type != RTM_DELLINK)
 				continue;
 			for (struct rtattr *at = IFLA_RTA(ifi); RTA_OK(at, alen); at = RTA_NEXT(at, alen))
@@ -1504,7 +1542,7 @@ static void settle_link_events(void)
 			{
 				bool up = h->nlmsg_type == RTM_NEWLINK && (ifi->ifi_flags & IFF_RUNNING);
 
-				if (up && !link_running)
+				if (up && !link_running && !kicked && wifi_has_ipv4())
 					kick_pending = true;
 				link_running = up;
 			}
@@ -1512,9 +1550,18 @@ static void settle_link_events(void)
 	}
 }
 
+static bool is_fresh(const char *id)
+{
+	for (int i = 0; i < MAX_DEVICES; i++)
+		if (fresh[i][0] && !strcmp(fresh[i], id))
+			return true;
+	return false;
+}
+
 /* Close the connections from before the sleep and dial every device now:
  * pausing and resuming a device does both (Syncthing's
- * checkAndSignalConnectLoopOnUpdatedDevices). */
+ * checkAndSignalConnectLoopOnUpdatedDevices). A device already back since
+ * the WAKE is left alone. */
 static void settle_kick(void)
 {
 	long status;
@@ -1523,16 +1570,23 @@ static void settle_kick(void)
 	int n = 0;
 
 	kick_pending = false;
-	pthread_mutex_lock(&ev_lock);
-	memset(fresh, 0, sizeof(fresh));
-	pthread_mutex_unlock(&ev_lock);
+	if (kicked)
+		return;
+	kicked = true;
+	kick_at = now_ms();
 	settle_quiet = 0;
 	cJSON_ArrayForEach(d, devices) {
 		const char *id = jstr(d, "deviceID");
 		char path[ID_MAX + 40];
+		bool back;
 
 		if (!strcmp(id, my_id) || !valid_device(id) ||
 		    cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "paused")))
+			continue;
+		pthread_mutex_lock(&ev_lock);
+		back = is_fresh(id);
+		pthread_mutex_unlock(&ev_lock);
+		if (back)
 			continue;
 		snprintf(path, sizeof(path), "/rest/system/pause?device=%s", id);
 		rest_ok("POST", path, NULL);
@@ -1542,17 +1596,18 @@ static void settle_kick(void)
 		n++;
 	}
 	cJSON_Delete(devices);
-	fprintf(stderr, "syncd: wake: Wi-Fi up, %d devices dialed\n", n);
+	fprintf(stderr, "syncd: wake: Wi-Fi up, %d devices dialed after %lld ms\n", n, kick_at - settle_start);
 }
 
 /* Settled yet? The poll timeout it still needs (-1 none). */
 static int settle_check(void)
 {
-	long long now = now_ms(), left;
+	long long now = now_ms(), left, activity, away_due = -1;
 	long status;
 	cJSON *devices;
 	const cJSON *d;
 	bool done = true, any = false;
+	int away = 0;
 
 	if (!settling)
 		return -1;
@@ -1569,16 +1624,24 @@ static int settle_check(void)
 		settle_kick();
 	devices = rest("GET", "/rest/config/devices", NULL, &status);
 	pthread_mutex_lock(&ev_lock);
+	activity = sync_activity;
 	cJSON_ArrayForEach(d, devices) {
 		const char *id = jstr(d, "deviceID");
-		bool seen = false;
 
 		if (!strcmp(id, my_id) || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "paused")))
 			continue;
 		any = true;
-		for (int i = 0; i < MAX_DEVICES && !seen; i++)
-			seen = !strcmp(fresh[i], id);
-		done = done && seen;
+		if (is_fresh(id))
+			continue;
+		/* Not back: waited for until SETTLE_AWAY_MS after the last
+		 * dial (none yet: Wi-Fi not up, Home's countdown bounds it). */
+		if (kick_at && now - kick_at >= SETTLE_AWAY_MS) {
+			away++;
+		} else {
+			done = false;
+			if (kick_at)
+				away_due = kick_at + SETTLE_AWAY_MS - now;
+		}
 	}
 	for (int i = 0; i < FOLDERS && done; i++)
 		if (cur.folder[FOLDER[i].kind] && folder_state[i][0] && strcmp(folder_state[i], "idle"))
@@ -1609,14 +1672,17 @@ static int settle_check(void)
 	}
 	if (!done) {
 		settle_quiet = 0;
-		/* Folder and connection changes arrive as events; a timer only
-		 * for the time limit. */
+		/* Folder and connection changes arrive as events; a timer for
+		 * a device becoming away and the time limit. */
+		if (away_due >= 0 && away_due < left)
+			left = away_due;
 		return (int)(left < INT_MAX ? left : INT_MAX);
 	}
-	if (!settle_quiet)
-		settle_quiet = now;
+	/* Quiet: nothing from the devices for SETTLE_QUIET_MS (an index
+	 * update right after a ClusterConfig starts a pull). */
+	settle_quiet = activity > settle_start ? activity : settle_start;
 	if (now - settle_quiet >= SETTLE_QUIET_MS) {
-		settle_end("in sync");
+		settle_end(away ? "in sync, devices away" : "in sync");
 		return -1;
 	}
 	return (int)(settle_quiet + SETTLE_QUIET_MS - now);
@@ -1634,13 +1700,15 @@ static void cmd_wake(void)
 	settling = true;
 	settle_start = now_ms();
 	settle_quiet = 0;
+	kick_at = 0;
 	pthread_mutex_lock(&ev_lock);
 	memset(fresh, 0, sizeof(fresh));
 	pthread_mutex_unlock(&ev_lock);
 	settle_netlink();
 	/* Already associated (a short sleep): dial at once (after the reply). */
 	link_running = wifi_running();
-	kick_pending = link_running;
+	kicked = false;
+	kick_pending = link_running && wifi_has_ipv4();
 	fprintf(stderr, "syncd: wake: waiting for sync (Wi-Fi %s)\n", link_running ? "up" : "down");
 }
 

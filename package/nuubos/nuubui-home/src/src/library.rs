@@ -1398,7 +1398,9 @@ thread_local! {
  * while syncd settles after a wake waits on its loading screen until the
  * saves are in sync, at most SYNC_WAIT_S seconds counted down on the
  * screen (user decision 2026-12-20: 10 s); Confirm starts it at once,
- * Back cancels the launch. */
+ * Back cancels the launch. The first second shows the plain loading
+ * screen: an already synced console settles in about that (user
+ * 2026-12-20: wait only when needed), so the countdown is rarely seen. */
 const SYNC_WAIT_S: i32 = 10;
 pub static SYNC_WAIT: AtomicBool = AtomicBool::new(false);
 
@@ -1514,7 +1516,6 @@ pub fn launch_with_mode(ui: &HomeWindow, id: &str, available: bool, mode: &str) 
      * theirs elsewhere, Syncthing does not carry them). */
     if !is_port_game(id) && crate::syncui::waiting_for_sync() {
         LAUNCH_TIMER.with(|t| t.stop());
-        ui.set_launch_sync_wait(true);
         SYNC_PENDING.with(|p| *p.borrow_mut() = Some((id.to_owned(), mode.to_owned())));
         SYNC_WAIT.store(true, Ordering::SeqCst);
         SYNC_LEFT.with(|l| l.set(SYNC_WAIT_S));
@@ -1531,6 +1532,7 @@ pub fn launch_with_mode(ui: &HomeWindow, id: &str, available: bool, mode: &str) 
                     end_sync_wait(&ui, true);
                 } else {
                     ui.set_launch_sync_left(left);
+                    ui.set_launch_sync_wait(true);
                 }
             })
         });

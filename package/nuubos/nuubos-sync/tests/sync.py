@@ -97,8 +97,9 @@ class H(http.server.BaseHTTPRequestHandler):
         # Pause closes the device's connections, resume dials it at once.
         open(home + "/kicks", "a").write(p.rpartition("/")[2] + " " + dev + "\n")
         st["devices"][dev]["paused"] = p.endswith("pause"); save()
-        if p.endswith("resume"):
+        if p.endswith("resume") and not os.path.exists(home + "/away"):
             emit("DeviceConnected", {"id": dev})
+            emit("ClusterConfigReceived", {"device": dev})
             for f in list(st["folders"]): emit("StateChanged", {"folder": f, "from": "syncing", "to": "idle"})
         self.out(200)
     def do_PUT(self):
@@ -173,7 +174,7 @@ threading.Thread(target=libraryd, daemon=True).start()
 
 cc = ['gcc', '-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation', '-I' + t + '/inc',
       '-DRUN_ROOT="%s"' % run, '-DUSERDATA_USERS="%s"' % users, '-DSTATE_USERS="%s"' % state_users,
-      '-DMODEL_FILE="%s"' % (t + '/model'), '-DWIFI_OPERSTATE="%s"' % (t + '/operstate'), '-DNUUBOS_NOTIFY_SOCKET="%s"' % nsock,
+      '-DMODEL_FILE="%s"' % (t + '/model'), '-DWIFI_OPERSTATE="%s"' % (t + '/operstate'), '-DWIFI_IPV4_FILE="%s"' % (t + '/ipv4'), '-DNUUBOS_NOTIFY_SOCKET="%s"' % nsock,
       '-DUSERDATA_ROOT="%s"' % (t + '/ud'), '-DLIBRARY_SOCKET="%s"' % (run + '/libraryd.sock')]
 subprocess.check_call(cc + ['-DSYNCTHING_BIN="%s"' % fake, src + '/syncd.c', t + '/inc/cJSON.c', '-o', t + '/syncd',
                             '-lcurl', '-lpthread'])
@@ -260,6 +261,7 @@ try:
     check('wait-wake on', ctl('wait-wake', 'on').startswith('OK') and 'WAIT_WAKE=1' in conf()
           and wait(lambda: 'wait_wake=1' in last()))
     open(t + '/operstate', 'w').write('up\n')
+    open(t + '/ipv4', 'w').close()
     open(home1 + '/need', 'w').write('2')
     check('wake: settling, devices redialed (pause + resume)', ctl('wake').startswith('OK')
           and wait(lambda: 'settling=1' in last())
@@ -269,14 +271,33 @@ try:
     check('files still to pull: still settling', 'settling=1' in ctl('status'))
     open(home1 + '/need', 'w').write('0')
     ctl('internet', 'off')  # any Syncthing event: syncd looks again
+    check('in sync: settling over (quiet since the last change)', wait(lambda: 'settling=0' in last(), 4))
+    # Already in sync: over right after the device is back plus the quiet window.
+    open(home1 + '/kicks', 'w').close()
     t0 = time.time()
-    check('in sync: settling over after the quiet window', wait(lambda: 'settling=0' in last(), 8)
-          and time.time() - t0 >= 2.5)
+    ctl('wake')
+    check('already in sync: over in about a second', wait(lambda: 'pause' in kicks() and 'settling=0' in last(), 5)
+          and 0.9 <= time.time() - t0 < 2.5)
+    # A device that does not come back (off, another network): no wait for it.
+    open(home1 + '/away', 'w').close()
+    open(home1 + '/kicks', 'w').close()
+    t0 = time.time()
+    check('device away: still settling right after the dial', ctl('wake').startswith('OK')
+          and wait(lambda: 'resume' in kicks()) and 'settling=1' in ctl('status'))
+    check('device away: over once it counts as away (6 s)', wait(lambda: 'settling=0' in last(), 10)
+          and 5.5 <= time.time() - t0 < 9)
+    os.unlink(home1 + '/away')
     open(t + '/operstate', 'w').write('down\n')
     open(home1 + '/kicks', 'w').close()
     check('wake with Wi-Fi down: settling, no dial yet', ctl('wake').startswith('OK')
           and wait(lambda: 'settling=1' in last()) and not kicks())
     check('skip-wait ends it', ctl('skip-wait').startswith('OK') and wait(lambda: 'settling=0' in last()))
+    open(t + '/operstate', 'w').write('up\n')
+    os.unlink(t + '/ipv4')
+    check('Wi-Fi up without an address yet: settling, no dial yet', ctl('wake').startswith('OK')
+          and wait(lambda: 'settling=1' in last()) and time.sleep(1) is None and not kicks())
+    ctl('skip-wait')
+    open(t + '/ipv4', 'w').close()
     open(run + '/wifi-user-disconnected', 'w').close()
     check('Wi-Fi off by the user: no wait', ctl('wake').startswith('OK') and 'settling=0' in ctl('status'))
     os.unlink(run + '/wifi-user-disconnected')
