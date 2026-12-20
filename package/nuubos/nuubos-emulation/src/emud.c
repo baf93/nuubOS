@@ -190,6 +190,13 @@
 #ifndef STANDALONE_DIR
 #define STANDALONE_DIR "/usr/lib/nuubos/standalone"
 #endif
+/* SDL mapping of inputd's "nuubOS Gamepad" (same as streamd's). */
+#define NUUBOS_GAMEPAD_MAPPING \
+	"060000006e7575624f532047616d6500,nuubOS Gamepad," \
+	"a:b0,b:b1,y:b2,x:b3,leftshoulder:b4,rightshoulder:b5," \
+	"lefttrigger:b6,righttrigger:b7,back:b8,start:b9," \
+	"leftstick:b10,rightstick:b11,leftx:a0,lefty:a1,rightx:a2,righty:a3," \
+	"dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,platform:Linux,"
 #define STANDALONE_INFO SHARE_DIR "/standalone"
 #define RA_AUTOCONFIG_DIR "/usr/share/retroarch/autoconfig"
 
@@ -4971,6 +4978,10 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 		if (slash)
 			setenv("NUUBOS_GAME_NAME", slash + 1, 1);
 		setenv("SDL_JOYSTICK_HIDAPI", "0", 1);
+		/* inputd's game gamepad by its role (as streamd gives Moonlight):
+		 * without it SDL guessed and swapped west and north (PSP Square
+		 * and Triangle, user 2026-12-20). */
+		setenv("SDL_GAMECONTROLLERCONFIG", NUUBOS_GAMEPAD_MAPPING, 1);
 		setenv("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", "0", 1);
 	}
 	execv(bin, argv);

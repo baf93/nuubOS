@@ -112,7 +112,7 @@ os.makedirs(sa_dir)
 os.makedirs(emu_share + '/standalone')
 open(emu_share + '/standalone/ppsspp_standalone.info', 'w').write('corename = "PPSSPP-nuubOS"\n')
 open(sa_dir + '/ppsspp_standalone', 'w').write(r'''#!/bin/sh
-env | grep '^NUUBOS_' | sort > "%s/sa-env"
+env | grep -E '^(NUUBOS_|SDL_GAMECONTROLLERCONFIG=)' | sort > "%s/sa-env"
 echo "$*" > "%s/sa-args"
 while read -r line; do
   case "$line" in
@@ -1078,6 +1078,7 @@ try:
           and ('NUUBOS_CONFIG=%s/appdata/ppsspp_standalone\n' % base) in env
           and 'NUUBOS_ENTRY_STATE' not in env and 'NUUBOS_SYSTEM=psp\n' in env
           and 'NUUBOS_PICTURE_POSITION=center\n' in env)
+    check('standalone gets the gamepad mapping', ',nuubOS Gamepad,a:b0,b:b1,y:b2,x:b3,' in open(t + '/sa-env').read())
     check('standalone gets the game', open(t + '/sa-args').read().strip().endswith('EBOOT.PBP'))
     st = cmd('emud.sock', 'STATUS')
     check('standalone in the snapshot', 'standalone=1\n' in st and 'core=ppsspp_standalone\n' in st)
