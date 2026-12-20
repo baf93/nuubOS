@@ -105,25 +105,38 @@ static uint64_t next_scan_due_ms = 0;
 static uint64_t loss_due_ms = 0;
 static uint64_t loss_suspended_ms = 0;
 static char loss_ssid[128];
-/* Re-association within the same network (a roam to another access point
- * of the SSID, a reauthentication): connected -> connecting with the SSID
- * kept -> connected. Not a new connection: no banner (Discord, user
- * decision 2026-12-09). */
-static char roam_ssid[128];
+/* Back on the same network soon after an unrequested drop (a roam to
+ * another access point of the SSID, a reauthentication, a drop through
+ * DISCONNECTED or SCANNING, a wake from sleep): not a new connection, no
+ * banner (Discord, user decision 2026-12-09; user 2026-12-20: the banner
+ * still came now and then, after connected -> connecting -> disconnected
+ * -> connected, which the old roam rule and the wifi.lost grace both
+ * missed). Away = left "connected" at away_ms (CLOCK_MONOTONIC: time
+ * asleep does not count); a user action forgets it (reconnect_forget). */
+#define RECONNECT_GRACE_MS 15000ULL
+static char away_ssid[128];
+static uint64_t away_ms;
 
-/* One state change; true when it ends such a re-association. */
-static bool roam_step(const char *cur_state, const char *cur_ssid,
-                      const char *next_state, const char *next_ssid)
+static void reconnect_forget(void)
 {
-    bool roamed = strcmp(next_state, "connected") == 0 && roam_ssid[0] != '\0' &&
-        strcmp(roam_ssid, next_ssid) == 0;
+    away_ssid[0] = '\0';
+}
 
-    if (strcmp(cur_state, "connected") == 0 && strcmp(next_state, "connecting") == 0 &&
-        next_ssid[0] != '\0' && strcmp(next_ssid, cur_ssid) == 0)
-        snprintf(roam_ssid, sizeof(roam_ssid), "%s", cur_ssid);
-    else if (strcmp(next_state, "connecting") != 0)
-        roam_ssid[0] = '\0';
-    return roamed;
+/* One state change at now_ms; true when it is such a return. */
+static bool reconnect_step(const char *cur_state, const char *cur_ssid,
+                           const char *next_state, const char *next_ssid, uint64_t now_ms)
+{
+    bool back = false;
+
+    if (strcmp(cur_state, "connected") == 0 && strcmp(next_state, "connected") != 0) {
+        snprintf(away_ssid, sizeof(away_ssid), "%s", cur_ssid);
+        away_ms = now_ms;
+    } else if (strcmp(next_state, "connected") == 0 && strcmp(cur_state, "connected") != 0) {
+        back = away_ssid[0] != '\0' && strcmp(away_ssid, next_ssid) == 0 &&
+            now_ms - away_ms <= RECONNECT_GRACE_MS;
+        away_ssid[0] = '\0';
+    }
+    return back;
 }
 /* A WPS push-button session is running in wpa_supplicant. It ends with
  * WPS-SUCCESS, WPS-FAIL, WPS-TIMEOUT (walk time), an overlap or a cancel. */
@@ -2151,6 +2164,46 @@ static void post_wifi_notification(const char *event, const char *ssid)
     (void)nuubos_notify_send(&n);
 }
 
+/* Every state change wifid observes (its own refresh, a client's
+ * GetSnapshot, scan results) goes through here, so a drop or a roam is
+ * never skipped: a GetSnapshot or a scan landing in the middle of a roam
+ * used to take the "connecting" step without this logic, and the return
+ * posted a "Connected" banner (user 2026-12-20, dual-band router, about
+ * one roam in five). The handlers of user actions set the state directly. */
+static void observe_state(DBusConnection *conn, struct wifi_state *current,
+                          const struct wifi_state *next)
+{
+    bool newly_connected, lost, roamed;
+    char lost_ssid[sizeof(current->ssid)];
+
+    if (state_equal(current, next))
+        return;
+    newly_connected = strcmp(next->state, "connected") == 0 &&
+        (strcmp(current->state, "connected") != 0 || strcmp(current->ssid, next->ssid) != 0);
+    /* User-initiated Disconnect/Forget/Off update the state in their
+     * handlers, so a drop observed here was not requested. A rekey or
+     * handshake keeps the association (same SSID) and is not a loss. */
+    lost = strcmp(current->state, "connected") == 0 &&
+        strcmp(next->state, "connected") != 0 && next->enabled &&
+        strcmp(next->ssid, current->ssid) != 0 && !wps_active;
+    roamed = reconnect_step(current->state, current->ssid, next->state, next->ssid, monotonic_ms());
+    copy_string(lost_ssid, sizeof(lost_ssid), current->ssid);
+    *current = *next;
+    emit_state_changed(conn, current);
+    if (newly_connected) {
+        bool resumed = loss_due_ms != 0 && strcmp(loss_ssid, current->ssid) == 0;
+
+        power_save_dirty = 1;
+        loss_due_ms = 0;
+        if (!resumed && !roamed)
+            post_wifi_notification("wifi.connected", current->ssid);
+    } else if (lost && loss_due_ms == 0) {
+        copy_string(loss_ssid, sizeof(loss_ssid), lost_ssid);
+        loss_due_ms = monotonic_ms() + LOSS_GRACE_MS;
+        loss_suspended_ms = suspended_ms();
+    }
+}
+
 static void handle_message(DBusConnection *conn, DBusMessage *message,
                            struct wifi_state *state)
 {
@@ -2161,8 +2214,10 @@ static void handle_message(DBusConnection *conn, DBusMessage *message,
         dbus_message_is_method_call(message, INTERFACE_NAME, "Connect") ||
         dbus_message_is_method_call(message, INTERFACE_NAME, "Disconnect") ||
         dbus_message_is_method_call(message, INTERFACE_NAME, "Forget") ||
-        dbus_message_is_method_call(message, INTERFACE_NAME, "StartWps"))
+        dbus_message_is_method_call(message, INTERFACE_NAME, "StartWps")) {
         loss_due_ms = 0;
+        reconnect_forget();
+    }
 
     /* Connecting, disconnecting or turning Wi-Fi off ends a WPS session. */
     if (wps_active &&
@@ -2177,10 +2232,7 @@ static void handle_message(DBusConnection *conn, DBusMessage *message,
     if (dbus_message_is_method_call(message, INTERFACE_NAME, "GetSnapshot")) {
         struct wifi_state next;
         refresh_state(&next);
-        if (!state_equal(state, &next)) {
-            *state = next;
-            emit_state_changed(conn, state);
-        }
+        observe_state(conn, state, &next);
         reply = dbus_message_new_method_return(message);
         if (reply == NULL)
             return;
@@ -2834,34 +2886,7 @@ int main(void)
             struct wifi_state next;
             refresh_requested = 0;
             refresh_state(&next);
-            if (!state_equal(&current, &next)) {
-                bool newly_connected = strcmp(next.state, "connected") == 0 &&
-                    (strcmp(current.state, "connected") != 0 || strcmp(current.ssid, next.ssid) != 0);
-                /* User-initiated Disconnect/Forget/Off update the state in
-                 * their handlers, so a drop observed here was not requested.
-                 * A rekey/handshake keeps the association (same SSID) and is
-                 * not a loss. */
-                bool lost = strcmp(current.state, "connected") == 0 &&
-                    strcmp(next.state, "connected") != 0 && next.enabled &&
-                    strcmp(next.ssid, current.ssid) != 0 && !wps_active;
-                char lost_ssid[sizeof(current.ssid)];
-                bool roamed = roam_step(current.state, current.ssid, next.state, next.ssid);
-                copy_string(lost_ssid, sizeof(lost_ssid), current.ssid);
-                current = next;
-                emit_state_changed(conn, &current);
-                if (newly_connected) {
-                    bool resumed = loss_due_ms != 0 &&
-                        strcmp(loss_ssid, current.ssid) == 0;
-                    power_save_dirty = 1;
-                    loss_due_ms = 0;
-                    if (!resumed && !roamed)
-                        post_wifi_notification("wifi.connected", current.ssid);
-                } else if (lost && loss_due_ms == 0) {
-                    copy_string(loss_ssid, sizeof(loss_ssid), lost_ssid);
-                    loss_due_ms = monotonic_ms() + LOSS_GRACE_MS;
-                    loss_suspended_ms = suspended_ms();
-                }
-            }
+            observe_state(conn, &current, &next);
         }
 
         if (loss_due_ms != 0 && monotonic_ms() >= loss_due_ms) {
@@ -2879,8 +2904,11 @@ int main(void)
         }
 
         if (scan_results_requested) {
+            struct wifi_state next;
+
             scan_results_requested = false;
-            refresh_state(&current);
+            refresh_state(&next);
+            observe_state(conn, &current, &next);
             emit_networks_snapshot(conn, current.ssid);
             emit_empty_signal(conn, "NetworksChanged");
             /* wpa_supplicant also scans on its own: only a requested scan
