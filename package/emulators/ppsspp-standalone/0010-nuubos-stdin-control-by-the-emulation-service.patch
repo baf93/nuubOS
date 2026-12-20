@@ -1,0 +1,733 @@
+From: nuubOS
+Subject: [PATCH] nuubOS: stdin control by the emulation service
+
+nuubos-emud drives the standalone PPSSPP like RetroArch: the commands
+and replies of RetroArch's stdin interface with the nuubOS patches
+(save/load a state file named like RetroArch's, pause, quit, reset,
+screenshot, fast forward, mute, fps), only when NUUBOS_STATE_BASE is
+set. The memory stick and the configuration folders come from
+NUUBOS_PPSSPP_MEMSTICK / NUUBOS_PPSSPP_CONFIG, and the end of a game
+exits instead of showing the game browser. The nuubOS bezel
+(NUUBOS_RA_BEZEL, RetroArch patch 0010's look) and the performance overlay
+(OSD_TEXT, RetroArch patches 0004/0007) are drawn into the frame.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+---
+ CMakeLists.txt       |   2 +
+ UI/EmuScreen.cpp     |   5 +
+ UI/MainScreen.cpp    |   7 +
+ UI/NativeApp.cpp     |  17 +-
+ UI/NuubosControl.cpp | 554 +++++++++++++++++++++++++++++++++++++++++++
+ UI/NuubosControl.h   |  19 ++
+ 6 files changed, 603 insertions(+), 1 deletion(-)
+ create mode 100644 UI/NuubosControl.cpp
+ create mode 100644 UI/NuubosControl.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 910f322..742bd8a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1620,6 +1620,8 @@ list(APPEND NativeAppSource
+ 	UI/DisplayLayoutScreen.h
+ 	UI/EmuScreen.h
+ 	UI/EmuScreen.cpp
++	UI/NuubosControl.cpp
++	UI/NuubosControl.h
+ 	UI/GameInfoCache.h
+ 	UI/GameInfoCache.cpp
+ 	UI/IAPScreen.cpp
+diff --git a/UI/EmuScreen.cpp b/UI/EmuScreen.cpp
+index b294842..9b90768 100644
+--- a/UI/EmuScreen.cpp
++++ b/UI/EmuScreen.cpp
+@@ -83,6 +83,7 @@ using namespace std::placeholders;
+ #include "UI/MainScreen.h"
+ #include "UI/Background.h"
+ #include "UI/EmuScreen.h"
++#include "UI/NuubosControl.h"
+ #include "UI/DevScreens.h"
+ #include "UI/GameInfoCache.h"
+ #include "UI/BaseScreens.h"
+@@ -1664,6 +1665,7 @@ ScreenRenderFlags EmuScreen::render(ScreenRenderMode mode) {
+ 		}
+ 		draw->SetViewport(viewport);
+ 		draw->SetScissorRect(0, 0, g_display.pixel_xres, g_display.pixel_yres);
++		NuubosControl::DrawFrame(screenManager()->getUIContext(), displayLayoutConfig);
+ 		darken();
+ 		return screenRenderFlags;
+ 	}
+@@ -1715,6 +1717,9 @@ ScreenRenderFlags EmuScreen::render(ScreenRenderMode mode) {
+ 	// NOTE: We don't check for powerdown if we're not the top screen.
+ 	checkPowerDown();
+ 
++	// nuubOS: bezel and performance overlay inside the frame.
++	NuubosControl::DrawFrame(screenManager()->getUIContext(), displayLayoutConfig);
++
+ 	if (hasVisibleUI()) {
+ 		if (clearColor_) {
+ 			// This is used on the exception bluescreen for example.
+diff --git a/UI/MainScreen.cpp b/UI/MainScreen.cpp
+index 1af913c..09b670f 100644
+--- a/UI/MainScreen.cpp
++++ b/UI/MainScreen.cpp
+@@ -51,6 +51,7 @@
+ #include "UI/InstallZipScreen.h"
+ #include "UI/Background.h"
+ #include "UI/GameBrowser.h"
++#include "UI/NuubosControl.h"
+ #include "Core/Config.h"
+ #include "Core/Loaders.h"
+ #include "Common/Data/Text/I18n.h"
+@@ -582,6 +583,12 @@ void MainScreen::sendMessage(UIMessage message, const char *value) {
+ 
+ void MainScreen::update() {
+ 	UIScreen::update();
++	// nuubOS: a game ended (Exit to Menu, the game quit): back to nuubOS,
++	// never PPSSPP's game browser.
++	if (NuubosControl::Active()) {
++		System_ExitApp();
++		return;
++	}
+ 	UpdateUIState(UISTATE_MENU);
+ 
+ 	if (searchChanged_) {
+diff --git a/UI/NativeApp.cpp b/UI/NativeApp.cpp
+index 4a26924..23df688 100644
+--- a/UI/NativeApp.cpp
++++ b/UI/NativeApp.cpp
+@@ -133,6 +133,7 @@
+ #include "UI/OnScreenDisplay.h"
+ #include "UI/RemoteISOScreen.h"
+ #include "UI/Theme.h"
++#include "UI/NuubosControl.h"
+ #include "UI/UIAtlas.h"
+ 
+ #if PPSSPP_PLATFORM(UWP)
+@@ -490,6 +491,11 @@ void NativeInit(int argc, const char *argv[], const char *savegame_dir, const ch
+ 	}
+ #endif
+ 
++	// nuubOS: the memory stick is the user's PSP save folder, shared with
++	// the libretro core (game saves and installed homebrew in PSP/).
++	if (getenv("NUUBOS_PPSSPP_MEMSTICK") && getenv("NUUBOS_PPSSPP_MEMSTICK")[0])
++		g_Config.memStickDirectory = Path(getenv("NUUBOS_PPSSPP_MEMSTICK"));
++
+ 	if (g_Config.currentDirectory.empty()) {
+ 		g_Config.currentDirectory = g_Config.defaultCurrentDirectory;
+ 	}
+@@ -502,13 +508,20 @@ void NativeInit(int argc, const char *argv[], const char *savegame_dir, const ch
+ 	g_logManager.Init(&g_Config.bEnableLogging);
+ 
+ #if !PPSSPP_PLATFORM(WINDOWS)
+-	g_Config.SetSearchPath(GetSysDirectory(DIRECTORY_SYSTEM));
++	// nuubOS: ppsspp.ini and controls.ini stay with the user's settings,
++	// out of the save folder (which may be synced with other devices).
++	if (getenv("NUUBOS_PPSSPP_CONFIG") && getenv("NUUBOS_PPSSPP_CONFIG")[0])
++		g_Config.SetSearchPath(Path(getenv("NUUBOS_PPSSPP_CONFIG")));
++	else
++		g_Config.SetSearchPath(GetSysDirectory(DIRECTORY_SYSTEM));
+ 
+ 	// Note that if we don't have storage permission here, loading the config will
+ 	// fail and it will be set to the default. Later, we load again when we get permission.
+ 	g_Config.Load();
+ #endif
+ 
++	NuubosControl::Init();
++
+ 	const char *fileToLog = nullptr;
+ 	Path stateToLoad;
+ 
+@@ -979,6 +992,8 @@ static void SendMouseDeltaAxis();
+ void NativeFrame(GraphicsContext *graphicsContext) {
+ 	PROFILE_END_FRAME();
+ 
++	NuubosControl::Process();
++
+ 	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_DESKTOP) {
+ 		if (g_windowHidden && g_Config.bPauseWhenMinimized) {
+ 			sleep_ms(16, "window-hidden");
+diff --git a/UI/NuubosControl.cpp b/UI/NuubosControl.cpp
+new file mode 100644
+index 0000000..cf62680
+--- /dev/null
++++ b/UI/NuubosControl.cpp
+@@ -0,0 +1,554 @@
++// nuubOS: the emulation service (nuubos-emud) drives this standalone
++// PPSSPP like it drives RetroArch: one command per line on stdin, replies
++// on stdout, the same words and replies as RetroArch's stdin commands with
++// the nuubOS patches. Active only when NUUBOS_STATE_BASE is set (emud's
++// launcher); a PPSSPP started by hand behaves as upstream.
++//
++// Environment:
++//   NUUBOS_STATE_BASE   <states dir>/<content name>: slot n is .state<n>
++//                       (.state for 0, .state.auto for -1), as RetroArch
++//   NUUBOS_SCREENSHOTS  folder for SCREENSHOT (<content name>-<date>.png)
++//
++// Commands: SAVE_STATE_SLOT n, LOAD_STATE_SLOT n (reply "<cmd> n OK|FAILED"
++// once the file is written / loaded), SET_PAUSED 0|1 (reply "SET_PAUSED
++// n"), QUIT, RESET, SCREENSHOT, FAST_FORWARD (toggle), SET_MUTED 0|1,
++// GET_FPS (reply "GET_FPS <fps> 0 <nominal>"), GET_DISK (reply "GET_DISK 0
++// 0 0": no disc control), MENU_TOGGLE (PPSSPP's own pause menu), OSD_TEXT
++// <line> (the performance overlay). Others RetroArch knows reply "<cmd>
++// FAILED" where RetroArch would reply.
++//
++// DrawFrame() draws over the presented picture, like RetroArch's nuubOS
++// patches: the nuubOS bezel in the bands around the picture
++// (NUUBOS_RA_BEZEL, same format and look as RetroArch patch 0010: rendered
++// on the CPU only when the screen or the picture moves, then copied each
++// frame) and the overlay line at the bottom left (patch 0007). Both inside
++// the frame: a compositor layer over the game cost ~10 %.
++
++#include <cerrno>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
++#include <deque>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++#include <algorithm>
++
++#include <unistd.h>
++
++#include "Common/Data/Format/PNGLoad.h"
++#include "Common/File/Path.h"
++#include "Common/GPU/thin3d.h"
++#include "Common/Render/DrawBuffer.h"
++#include "Common/System/Display.h"
++#include "Common/UI/Context.h"
++#include "GPU/Common/PresentationCommon.h"
++#include "Common/System/Request.h"
++#include "Common/System/System.h"
++#include "Core/Config.h"
++#include "Core/Core.h"
++#include "Core/HW/Display.h"
++#include "Core/SaveState.h"
++#include "Core/Screenshot.h"
++#include "Core/System.h"
++#include "UI/NuubosControl.h"
++
++namespace NuubosControl {
++
++static bool active;
++static std::string stateBase;
++static std::string screenshots;
++static std::mutex queueLock;
++static std::deque<std::string> queue;
++static std::mutex outLock;
++static bool muted;
++static int savedVolume = -1;
++static std::string osdText;
++
++static void Reply(const std::string &line) {
++	std::lock_guard<std::mutex> guard(outLock);
++	fputs(line.c_str(), stdout);
++	fputc('\n', stdout);
++	fflush(stdout);
++}
++
++// Raw read(2), not stdio: a thread blocked in fgets() holds stdin's lock,
++// and exit() then waited on it forever (quit only ended by emud's 10 s kill).
++static void ReaderThread() {
++	std::string pending;
++	char buf[512];
++	for (;;) {
++		ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
++		if (n < 0 && errno == EINTR)
++			continue;
++		if (n <= 0)
++			break;
++		pending.append(buf, n);
++		size_t eol;
++		while ((eol = pending.find('\n')) != std::string::npos) {
++			std::string line = pending.substr(0, eol);
++			pending.erase(0, eol + 1);
++			if (!line.empty() && line.back() == '\r')
++				line.pop_back();
++			std::lock_guard<std::mutex> guard(queueLock);
++			queue.emplace_back(line);
++		}
++	}
++	// emud went away: nobody can quit us any more.
++	std::lock_guard<std::mutex> guard(queueLock);
++	queue.emplace_back("QUIT");
++}
++
++bool Active() {
++	return active;
++}
++
++void Init() {
++	const char *base = getenv("NUUBOS_STATE_BASE");
++	const char *shots = getenv("NUUBOS_SCREENSHOTS");
++
++	if (!base || !base[0])
++		return;
++	active = true;
++	stateBase = base;
++	screenshots = shots ? shots : "";
++	std::thread(ReaderThread).detach();
++}
++
++std::string StatePath(int slot) {
++	if (slot < 0)
++		return stateBase + ".state.auto";
++	if (slot == 0)
++		return stateBase + ".state";
++	return stateBase + ".state" + std::to_string(slot);
++}
++
++static std::string ContentName() {
++	size_t slash = stateBase.rfind('/');
++	return slash == std::string::npos ? stateBase : stateBase.substr(slash + 1);
++}
++
++static void Run(const std::string &line) {
++	std::string cmd = line, arg;
++	size_t space = line.find(' ');
++	if (space != std::string::npos) {
++		cmd = line.substr(0, space);
++		arg = line.substr(space + 1);
++	}
++	bool inGame = PSP_IsInited();
++
++	if (cmd == "SAVE_STATE_SLOT" || cmd == "LOAD_STATE_SLOT") {
++		int slot = atoi(arg.c_str());
++		bool save = cmd == "SAVE_STATE_SLOT";
++		if (!inGame) {
++			Reply(cmd + " " + std::to_string(slot) + " FAILED");
++			return;
++		}
++		auto done = [cmd, slot](SaveState::Status status, std::string_view) {
++			Reply(cmd + " " + std::to_string(slot) + (status == SaveState::Status::FAILURE ? " FAILED" : " OK"));
++		};
++		if (save)
++			SaveState::Save(Path(StatePath(slot)), -1, done);
++		else
++			SaveState::Load(Path(StatePath(slot)), -1, done);
++	} else if (cmd == "SET_PAUSED") {
++		bool pause = atoi(arg.c_str()) != 0;
++		if (inGame) {
++			if (pause && !Core_IsStepping())
++				Core_Break(BreakReason::UIPause);
++			else if (!pause && coreState == CORE_STEPPING_CPU)
++				Core_Resume();
++		}
++		Reply("SET_PAUSED " + std::string(pause ? "1" : "0"));
++	} else if (cmd == "QUIT") {
++		// The configuration is saved at exit: never with the mute.
++		if (muted && savedVolume >= 0) {
++			if (inGame && !Core_IsStepping())
++				Core_Break(BreakReason::UIPause);
++			g_Config.iGameVolume = savedVolume;
++		}
++		System_ExitApp();
++	} else if (cmd == "RESET") {
++		if (inGame)
++			System_PostUIMessage(UIMessage::REQUEST_GAME_RESET);
++	} else if (cmd == "SCREENSHOT") {
++		if (!inGame || screenshots.empty())
++			return;
++		char stamp[32];
++		time_t now = time(nullptr);
++		struct tm tm;
++		localtime_r(&now, &tm);
++		strftime(stamp, sizeof(stamp), "%y%m%d-%H%M%S", &tm);
++		Path file = Path(screenshots) / (ContentName() + "-" + stamp + ".png");
++		ScheduleScreenshot(file, ScreenshotFormat::PNG, ScreenshotType::Display, -1, [](ScreenshotResult) {});
++	} else if (cmd == "FAST_FORWARD") {
++		PSP_CoreParameter().fastForward = !PSP_CoreParameter().fastForward;
++	} else if (cmd == "SET_MUTED") {
++		bool mute = atoi(arg.c_str()) != 0;
++		if (mute && !muted) {
++			savedVolume = g_Config.iGameVolume;
++			g_Config.iGameVolume = 0;
++		} else if (!mute && muted && savedVolume >= 0) {
++			g_Config.iGameVolume = savedVolume;
++		}
++		muted = mute;
++	} else if (cmd == "GET_FPS") {
++		float vps = 0.0f, fps = 0.0f, actual = 0.0f;
++		char out[64];
++		if (inGame)
++			__DisplayGetFPS(&vps, &fps, &actual);
++		// PSP games pace by vblanks: 60 a second at full speed.
++		snprintf(out, sizeof(out), "GET_FPS %.2f 0 %.2f", vps, 59.94);
++		Reply(out);
++	} else if (cmd == "GET_DISK") {
++		Reply("GET_DISK 0 0 0");
++	} else if (cmd == "MENU_TOGGLE") {
++		if (inGame)
++			System_PostUIMessage(UIMessage::REQUEST_GAME_PAUSE);
++	} else if (cmd == "CHEATS_LOAD") {
++		if (!arg.empty())
++			Reply("CHEATS_LOAD FAILED");
++	} else if (cmd == "NETPLAY_STOP" || cmd == "SET_CORE_OPTION") {
++		Reply(cmd + " FAILED");
++	} else if (cmd == "OSD_TEXT") {
++		// The performance overlay line built by the Quick Menu ("" hides
++		// it), drawn into every frame by DrawFrame(). No reply.
++		osdText = arg;
++	}
++	// SET_DISK_*: not supported.
++}
++
++// ---- nuubOS bezel (port of RetroArch patch 0010) ----
++
++struct Image {
++	int w = 0, h = 0;
++	unsigned char *px = nullptr;  // RGBA
++};
++
++static struct {
++	bool parsed, enabled;
++	float sys[3], bg[3], text[3], accent[3];
++	bool handheld;
++	Image icon, logo;
++	Draw::Texture *tex;
++	int w, h;
++	float ox, oy, sw, sh;
++} bezel;
++
++static bool LoadImage(const char *file, Image *im) {
++	return pngLoad(file, &im->w, &im->h, &im->px) == 1 && im->px;
++}
++
++static void BezelParse() {
++	char icon[512], logo[512];
++	const char *env = getenv("NUUBOS_RA_BEZEL");
++	int style = 0;
++
++	bezel.parsed = true;
++	if (!env || sscanf(env, "%f %f %f %d %511s %511s %f %f %f %f %f %f %f %f %f",
++			&bezel.sys[0], &bezel.sys[1], &bezel.sys[2], &style, icon, logo,
++			&bezel.bg[0], &bezel.bg[1], &bezel.bg[2],
++			&bezel.text[0], &bezel.text[1], &bezel.text[2],
++			&bezel.accent[0], &bezel.accent[1], &bezel.accent[2]) != 15)
++		return;
++	bezel.handheld = style == 1;
++	if (strcmp(icon, "-"))
++		LoadImage(icon, &bezel.icon);
++	if (!LoadImage(logo, &bezel.logo))
++		return;
++	bezel.enabled = true;
++}
++
++static float nb_clamp(float v, float lo, float hi) {
++	return v < lo ? lo : v > hi ? hi : v;
++}
++
++static float nb_smooth(float e0, float e1, float x) {
++	float t = nb_clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
++	return t * t * (3.0f - 2.0f * t);
++}
++
++static void nb_mix(float *c, const float *o, float a) {
++	c[0] += (o[0] - c[0]) * a;
++	c[1] += (o[1] - c[1]) * a;
++	c[2] += (o[2] - c[2]) * a;
++}
++
++static float nb_round_box(float px, float py, float bx, float by, float r) {
++	float qx = fabsf(px) - bx + r, qy = fabsf(py) - by + r;
++	float mx = qx > 0.0f ? qx : 0.0f, my = qy > 0.0f ? qy : 0.0f;
++	float in = qx > qy ? qx : qy;
++	return sqrtf(mx * mx + my * my) + (in < 0.0f ? in : 0.0f) - r;
++}
++
++static float nb_stamp(float px, float py, float ox, float oy, float b) {
++	const Image &im = bezel.icon;
++	float u = (px - ox) / b, v = (py - oy) / b;
++	if (!im.px || u < 0.0f || v < 0.0f || u > 1.0f || v > 1.0f)
++		return 0.0f;
++	float fx = (float)im.w / b, fy = (float)im.h / b;
++	int x0 = (int)(u * im.w - fx * 0.5f), x1 = (int)(u * im.w + fx * 0.5f);
++	int y0 = (int)(v * im.h - fy * 0.5f), y1 = (int)(v * im.h + fy * 0.5f);
++	unsigned sum = 0;
++	int n = 0;
++	for (int y = y0; y <= y1; y++)
++		for (int x = x0; x <= x1; x++) {
++			if (x < 0 || y < 0 || x >= im.w || y >= im.h)
++				continue;
++			sum += im.px[((size_t)y * im.w + x) * 4 + 3];
++			n++;
++		}
++	return n ? (float)sum / (255.0f * n) : 0.0f;
++}
++
++static float nb_logo(float qx, float qy, float k, float *rgb) {
++	const Image &im = bezel.logo;
++	float cx = floorf(qx / k), cy = floorf(qy / k);
++	if (cx < 0.0f || cy < 0.0f || cx >= (float)im.w || cy >= (float)im.h)
++		return 0.0f;
++	const unsigned char *t = im.px + ((size_t)cy * im.w + (size_t)cx) * 4;
++	if (t[3] < 128)
++		return 0.0f;
++	float s = k - (floorf(k / 6.0f) > 1.0f ? floorf(k / 6.0f) : 1.0f);
++	float d = nb_round_box(qx - cx * k - s * 0.5f, qy - cy * k - s * 0.5f, s * 0.5f, s * 0.5f, s * 0.25f);
++	memcpy(rgb, bezel.text, sizeof(float) * 3);
++	nb_mix(rgb, bezel.accent, t[1] / 255.0f);
++	return nb_clamp(0.5f - d, 0.0f, 1.0f);
++}
++
++static float nb_dots(float px, float py, float cx, float cy, float r, float aa, float *filled) {
++	float g = r * 2.6f, qx = px - cx, qy = py - cy;
++	float n = fabsf(sqrtf(qx * qx + (qy + g) * (qy + g)) - r * 0.78f);
++	float w = fabsf(sqrtf((qx + g) * (qx + g) + qy * qy) - r * 0.78f);
++	float e = fabsf(sqrtf((qx - g) * (qx - g) + qy * qy) - r * 0.78f);
++	float best = n < w ? n : w;
++	best = best < e ? best : e;
++	*filled = 1.0f - nb_smooth(r - aa, r + aa, sqrtf(qx * qx + (qy - g) * (qy - g)));
++	return 1.0f - nb_smooth(r * 0.22f - aa, r * 0.22f + aa, best);
++}
++
++// The bezel of a W x H screen around the picture at (ox, oy) size sw x sh
++// (top-left origin), RGBA; the picture's pixels stay transparent.
++static void BezelRender(uint8_t *out, int W, int H, float ox, float oy, float sw, float sh) {
++	const float lw = (float)bezel.logo.w, lh = (float)bezel.logo.h;
++	float u = H / 480.0f, aa = 0.75f;
++	float cx = ox + sw * 0.5f, cy = oy + sh * 0.5f;
++	float left = ox > 0.0f ? ox : 0.0f;
++	float right = W - ox - sw > 0.0f ? W - ox - sw : 0.0f;
++	float bottom = H - oy - sh > 0.0f ? H - oy - sh : 0.0f;
++	float panel = left < right ? left : right;
++	bool sides = panel >= 56.0f * u;
++	bool strip = bottom >= 26.0f * u;
++	float lip = (bezel.handheld ? 5.0f : 3.0f) * u;
++	float base[3], ink[3], one[3] = { 1.0f, 1.0f, 1.0f }, dark[3] = { 0.02f, 0.02f, 0.02f };
++
++	if (bezel.handheld) {
++		base[0] = 0.17f; base[1] = 0.18f; base[2] = 0.19f;
++		nb_mix(base, bezel.sys, 0.34f);
++	} else {
++		memcpy(base, bezel.bg, sizeof(base));
++		nb_mix(base, bezel.sys, 0.14f);
++	}
++	memcpy(ink, bezel.sys, sizeof(ink));
++	nb_mix(ink, one, 0.30f);
++
++	for (int y = 0; y < H; y++)
++		for (int x = 0; x < W; x++) {
++			float px = x + 0.5f, py = y + 0.5f;
++			float ux = px / W - 0.5f, uy = py / H - 0.5f;
++			float col[3], shade, d, under;
++			uint8_t *o = out + ((size_t)y * W + x) * 4;
++
++			if (px >= ox && py >= oy && px < ox + sw && py < oy + sh)
++				continue;
++			shade = 1.06f - 0.16f * (py / H) - 0.35f * (ux * ux + uy * uy);
++			col[0] = base[0] * shade; col[1] = base[1] * shade; col[2] = base[2] * shade;
++			d = nb_round_box(px - cx, py - cy, sw * 0.5f, sh * 0.5f, 2.0f * u);
++			{
++				float s = nb_smooth(lip, lip + 6.0f * u, d);
++				float k = 0.45f + 0.55f * s;
++				col[0] *= k; col[1] *= k; col[2] *= k;
++			}
++			nb_mix(col, dark, 1.0f - nb_smooth(0.0f, lip, d));
++			under = py - (oy + sh);
++			if (bottom >= 6.0f * u && under >= 0.0f) {
++				float line = 1.0f - nb_smooth(1.5f * u - aa, 1.5f * u + aa, fabsf(under - 3.0f * u));
++				float span = 1.0f - nb_smooth(sw * 0.5f - 1.0f, sw * 0.5f + 1.0f, fabsf(px - cx));
++				nb_mix(col, bezel.accent, line * span);
++			}
++			if (sides && py < oy + sh) {
++				if (px < left) {
++					float box = panel * 0.86f < sh * 0.62f ? panel * 0.86f : sh * 0.62f;
++					nb_mix(col, ink, 0.92f * nb_stamp(px, py, (left - box) * 0.5f, cy - box * 0.5f, box));
++				} else {
++					float x0 = W - right;
++					float k = floorf(fminf((right - 24.0f * u) / lh, sh * 0.72f / lw));
++					if (k >= 2.0f) {
++						float bw = lh * k, bh = lw * k, rgb[3];
++						float lx = x0 + floorf((right - bw) * 0.5f), ly = floorf(cy - bh * 0.5f);
++						nb_mix(col, rgb, nb_logo(ly + bh - py, px - lx, k, rgb));
++					} else {
++						float filled, ink2[3] = { ink[0] * 0.85f, ink[1] * 0.85f, ink[2] * 0.85f };
++						float r = fminf(right * 0.085f, 10.0f * u);
++						float ring = nb_dots(px, py, x0 + right * 0.5f, cy, r, aa, &filled);
++						nb_mix(col, ink2, ring);
++						nb_mix(col, bezel.accent, filled);
++					}
++				}
++			} else if (strip && py > oy + sh) {
++				float y0 = oy + sh + 6.0f * u, h = bottom - 12.0f * u;
++				float k = fmaxf(floorf(fminf(h * 0.5f, 28.0f * u) / lh), 2.0f);
++				float bw = lw * k, bh = lh * k, rgb[3];
++				float lx = floorf(W - right - 10.0f * u - bw), ly = floorf(y0 + (h - bh) * 0.5f);
++				if (!sides) {
++					float box = fminf(h, 64.0f * u);
++					nb_mix(col, ink, 0.92f * nb_stamp(px, py, left + 10.0f * u, y0 + (h - box) * 0.5f, box));
++				}
++				nb_mix(col, rgb, nb_logo(px - lx, py - ly, k, rgb));
++			}
++			o[0] = (uint8_t)(nb_clamp(col[0], 0.0f, 1.0f) * 255.0f + 0.5f);
++			o[1] = (uint8_t)(nb_clamp(col[1], 0.0f, 1.0f) * 255.0f + 0.5f);
++			o[2] = (uint8_t)(nb_clamp(col[2], 0.0f, 1.0f) * 255.0f + 0.5f);
++			o[3] = 255;
++		}
++}
++
++static void DrawBezel(UIContext *ctx, Draw::DrawContext *draw, const FRect &rc) {
++	const int W = g_display.pixel_xres, H = g_display.pixel_yres;
++	// Picture rectangle snapped to pixels, inside the screen.
++	float ox = std::max(0.0f, floorf(rc.x)), oy = std::max(0.0f, floorf(rc.y));
++	float sw = std::min((float)W, ceilf(rc.x + rc.w)) - ox, sh = std::min((float)H, ceilf(rc.y + rc.h)) - oy;
++
++	if (ox <= 0.0f && oy <= 0.0f && sw >= W && sh >= H)
++		return;
++	if (!bezel.tex || bezel.w != W || bezel.h != H || bezel.ox != ox || bezel.oy != oy ||
++	    bezel.sw != sw || bezel.sh != sh) {
++		std::vector<uint8_t> buf((size_t)W * H * 4, 0);
++		BezelRender(buf.data(), W, H, ox, oy, sw, sh);
++		if (bezel.tex)
++			bezel.tex->Release();
++		Draw::TextureDesc desc{};
++		desc.type = Draw::TextureType::LINEAR2D;
++		desc.format = Draw::DataFormat::R8G8B8A8_UNORM;
++		desc.width = W;
++		desc.height = H;
++		desc.depth = 1;
++		desc.mipLevels = 1;
++		desc.tag = "nuubos-bezel";
++		desc.initData.push_back(buf.data());
++		bezel.tex = draw->CreateTexture(desc);
++		bezel.w = W; bezel.h = H;
++		bezel.ox = ox; bezel.oy = oy; bezel.sw = sw; bezel.sh = sh;
++		if (!bezel.tex)
++			return;
++	}
++	// The four bands around the picture, in UI units (dp), texture in pixels.
++	const float kx = (float)g_display.dp_xres / W, ky = (float)g_display.dp_yres / H;
++	const float bands[4][4] = {
++		{ 0, 0, (float)W, oy },                      // above
++		{ 0, oy + sh, (float)W, (float)H },          // below
++		{ 0, oy, ox, oy + sh },                      // left
++		{ ox + sw, oy, (float)W, oy + sh },          // right
++	};
++	ctx->Flush();
++	draw->BindTexture(0, bezel.tex);
++	for (const auto &b : bands) {
++		if (b[2] <= b[0] || b[3] <= b[1])
++			continue;
++		ctx->Draw()->DrawTexRect(b[0] * kx, b[1] * ky, b[2] * kx, b[3] * ky,
++			b[0] / W, b[1] / H, b[2] / W, b[3] / H, 0xFFFFFFFF);
++	}
++	ctx->Flush();
++	ctx->RebindTexture();
++}
++
++// ---- performance overlay (RetroArch patches 0004 + 0007) ----
++
++// Bottom left, wrapped between items (three spaces apart), extra lines
++// growing upwards; white with a dark outline, ~15 px on 480 lines.
++static void DrawOverlayText(UIContext *ctx) {
++	FontID font("UBUNTU24");
++	const float kx = (float)g_display.dp_xres / g_display.pixel_xres;
++	const float ky = (float)g_display.dp_yres / g_display.pixel_yres;
++	const float px = g_display.pixel_yres / 480.0f;
++	// UBUNTU24 draws bigger than RetroArch's OSD font at the same size:
++	// 0.7 matches the RetroArch line on the CubeXX (2026-12-20).
++	const float scale = 0.7f * 15.0f * px * ky / 24.0f;
++	const float maxW = g_display.dp_xres - 2.0f * 0.012f * g_display.dp_xres;
++	std::vector<std::string> lines;
++	std::string cur;
++	size_t at = 0;
++
++	ctx->Draw()->SetFontScale(scale, scale);
++	while (at < osdText.size()) {
++		size_t sep = osdText.find("   ", at);
++		std::string item = osdText.substr(at, sep == std::string::npos ? std::string::npos : sep - at);
++		at = sep == std::string::npos ? osdText.size() : sep + 3;
++		std::string next = cur.empty() ? item : cur + "   " + item;
++		float w = 0.0f, h = 0.0f;
++		ctx->Draw()->MeasureText(font, next, &w, &h);
++		if (!cur.empty() && w > maxW) {
++			lines.push_back(cur);
++			cur = item;
++		} else {
++			cur = next;
++		}
++	}
++	if (!cur.empty())
++		lines.push_back(cur);
++
++	ctx->Flush();
++	ctx->BindFontTexture();
++	const float x = 0.012f * g_display.dp_xres;
++	const float lineH = 15.0f * px * ky;
++	float y = g_display.dp_yres - 5.0f * px * ky - lineH * lines.size();
++	for (const std::string &l : lines) {
++		for (int dy = -1; dy <= 1; dy++)
++			for (int dx = -1; dx <= 1; dx++)
++				if (dx || dy)
++					ctx->Draw()->DrawText(font, l, x + dx * kx, y + dy * ky, 0xE0000000, ALIGN_TOPLEFT | FLAG_DYNAMIC_ASCII);
++		ctx->Draw()->DrawText(font, l, x, y, 0xFFFFFFFF, ALIGN_TOPLEFT | FLAG_DYNAMIC_ASCII);
++		y += lineH;
++	}
++	ctx->Draw()->SetFontScale(1.0f, 1.0f);
++	ctx->Flush();
++	ctx->RebindTexture();
++}
++
++void DrawFrame(UIContext *ctx, const DisplayLayoutConfig &config) {
++	if (!active)
++		return;
++	if (!bezel.parsed)
++		BezelParse();
++	if (!bezel.enabled && osdText.empty())
++		return;
++	Draw::DrawContext *draw = ctx->GetDrawContext();
++	ctx->BeginFrame();
++	ctx->Begin();
++	if (bezel.enabled) {
++		FRect rc;
++		FRect frame = GetScreenFrame(config.bIgnoreScreenInsets, (float)g_display.pixel_xres, (float)g_display.pixel_yres);
++		CalculateDisplayOutputRect(config, &rc, 480.0f, 272.0f, frame, config.iInternalScreenRotation);
++		DrawBezel(ctx, draw, rc);
++	}
++	if (!osdText.empty())
++		DrawOverlayText(ctx);
++	ctx->Flush();
++}
++
++void Process() {
++	if (!active)
++		return;
++	std::deque<std::string> lines;
++	{
++		std::lock_guard<std::mutex> guard(queueLock);
++		lines.swap(queue);
++	}
++	for (const std::string &line : lines)
++		Run(line);
++}
++
++}  // namespace NuubosControl
+diff --git a/UI/NuubosControl.h b/UI/NuubosControl.h
+new file mode 100644
+index 0000000..2e95813
+--- /dev/null
++++ b/UI/NuubosControl.h
+@@ -0,0 +1,19 @@
++#pragma once
++
++#include <string>
++
++class UIContext;
++struct DisplayLayoutConfig;
++
++// nuubOS: stdin control by the emulation service (NuubosControl.cpp).
++namespace NuubosControl {
++	void Init();
++	bool Active();
++	// Runs the commands received since the last frame (main thread).
++	void Process();
++	// The state file of a slot (-1 = automatic), RetroArch's names.
++	std::string StatePath(int slot);
++	// The nuubOS bezel and performance overlay over the presented
++	// picture (EmuScreen, right after CopyDisplayToOutput).
++	void DrawFrame(UIContext *ctx, const DisplayLayoutConfig &config);
++}

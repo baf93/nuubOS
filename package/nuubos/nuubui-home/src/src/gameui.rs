@@ -2638,6 +2638,11 @@ fn gaming_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
     rows.push(("wrap-rows".into(), toggle(tr(ui, 1467, "Wrap Around Rows"),
         crate::library::WRAP_ROWS.load(std::sync::atomic::Ordering::Relaxed),
         tr(ui, 1468, "On Home, going past the last item returns to the first")), true));
+    /* Famicom, Super Famicom, hack folders...: their own sections, or in
+     * their system (the default; open-items 4.15). */
+    rows.push(("variants".into(), toggle(tr(ui, 1574, "Separate Regional and Hack Folders"),
+        crate::library::SEPARATE_VARIANTS.load(std::sync::atomic::Ordering::Relaxed),
+        tr(ui, 1575, "Folders such as Famicom or SNES Hacks get their own section")), true));
     let list = crate::library::LIST_VIEW.load(std::sync::atomic::Ordering::Relaxed);
     let mut view = nav(tr(ui, 1527, "Game View"), if list { tr(ui, 1529, "List") } else { tr(ui, 1528, "Covers") });
     view.detail = tr(ui, 1530, "How systems and collections show their games").into();
@@ -2925,6 +2930,12 @@ pub fn handle_gaming(ui: &HomeWindow, action: &str) {
                     crate::library::WRAP_ROWS.store(on, std::sync::atomic::Ordering::Relaxed);
                     render_gaming(ui);
                     thread::spawn(move || { let _ = library(&format!("WRAP_ROWS\t{}", if on { 1 } else { 0 }), false); });
+                }
+                "variants" => {
+                    let on = !crate::library::SEPARATE_VARIANTS.load(std::sync::atomic::Ordering::Relaxed);
+                    crate::library::SEPARATE_VARIANTS.store(on, std::sync::atomic::Ordering::Relaxed);
+                    render_gaming(ui);
+                    thread::spawn(move || { let _ = library(&format!("SEPARATE_VARIANTS\t{}", if on { 1 } else { 0 }), false); });
                 }
                 "scan" if !ui.get_library_scanning() => {
                     STATE.with(|st| st.borrow_mut().lib_scan = 1);

@@ -1566,3 +1566,7 @@
 1569=USB-feilsøking (ADB)
 1570=Et root-skall for alle med kabelen. For utviklere.
 1571=Programmet kunne ikke startes
+1572=Ikke tilgjengelig med denne emulatoren
+1573=Emulatormeny
+1574=Skill ut regionale mapper og hack-mapper
+1575=Mapper som Famicom eller SNES Hacks får sin egen del

@@ -170,7 +170,9 @@ pub fn topic(t: &str, q: &dyn Fn(&str) -> String) -> R {
                 .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
                 .filter_map(|l| {
                     let f: Vec<&str> = l.split('|').collect();
-                    (f.len() >= 6).then(|| json!({ "id": f[0], "name": f[1], "folder": f[2], "extensions": f[3], "color": f[5],
+                    /* Regional and hack folders (8th field: the parent) are
+                     * no upload target of their own. */
+                    (f.len() >= 6 && f.get(7).map_or(true, |p| p.trim().is_empty())).then(|| json!({ "id": f[0], "name": f[1], "folder": f[2], "extensions": f[3], "color": f[5],
                         "aliases": f.get(6).copied().unwrap_or("") }))
                 })
                 .collect();

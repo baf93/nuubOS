@@ -10,6 +10,7 @@ config BR2_PACKAGE_NUUBOS_EMULATION
 	select BR2_PACKAGE_RETROARCH
 	select BR2_PACKAGE_RETROARCH_ASSETS
 	select BR2_PACKAGE_LIBRETRO_CORE_INFO
+	select BR2_PACKAGE_PPSSPP_STANDALONE
 	select BR2_PACKAGE_LIBCURL # RetroAchievements login
 	select BR2_PACKAGE_CA_CERTIFICATES # RetroAchievements login (TLS)
 	select BR2_PACKAGE_PYTHON3 # offline achievements (RAOfflineProxy)

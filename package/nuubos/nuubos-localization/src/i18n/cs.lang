@@ -1566,3 +1566,7 @@
 1569=Ladění přes USB (ADB)
 1570=Root shell pro každého, kdo má kabel. Pro vývojáře.
 1571=Aplikaci nelze spustit
+1572=S tímto emulátorem není k dispozici
+1573=Nabídka emulátoru
+1574=Oddělit regionální složky a složky hacků
+1575=Složky jako Famicom nebo SNES Hacks dostanou vlastní sekci

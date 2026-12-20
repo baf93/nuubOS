@@ -1566,3 +1566,7 @@
 1569=USB-hibakeresés (ADB)
 1570=Root shell bárkinek, akinél a kábel van. Fejlesztőknek.
 1571=Az alkalmazást nem sikerült elindítani
+1572=Ezzel az emulátorral nem érhető el
+1573=Emulátor menü
+1574=Regionális és hack mappák külön
+1575=Az olyan mappák, mint a Famicom vagy a SNES Hacks, külön részt kapnak

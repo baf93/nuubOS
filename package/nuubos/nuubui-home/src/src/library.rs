@@ -39,6 +39,8 @@ pub static SHOW_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 /* Home's rows go round from the last item to the first (GitHub #28;
  * libraryd device setting, on by default). */
 pub static WRAP_ROWS: AtomicBool = AtomicBool::new(true);
+/* Regional and hack folders as their own sections (libraryd, device). */
+pub static SEPARATE_VARIANTS: AtomicBool = AtomicBool::new(false);
 /* Game View (GitHub #48): system and collection games as a list. */
 pub static LIST_VIEW: AtomicBool = AtomicBool::new(false);
 /* The first library snapshot reached Home (home_covers_settled). */
@@ -299,6 +301,7 @@ fn parse_snapshot(reply: &str) -> LibSnapshot {
             "scan_new" => s.scan_new = value.parse().unwrap_or(0),
             "show_unavailable" => SHOW_UNAVAILABLE.store(value == "1", Ordering::Relaxed),
             "wrap_rows" => WRAP_ROWS.store(value == "1", Ordering::Relaxed),
+            "separate_variants" => SEPARATE_VARIANTS.store(value == "1", Ordering::Relaxed),
             "game_view" => LIST_VIEW.store(value == "1", Ordering::Relaxed),
             "recent" => s.recent.extend(parse_game(value)),
             "favorites_pending" => s.favorites_pending = value != "0",

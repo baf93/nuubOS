@@ -2956,6 +2956,9 @@ struct GameSnapshot {
      * disc control; read by emud when the menu opens). */
     disc: i32,
     discs: i32,
+    /* A standalone emulator runs the game (emud): no cheats, no netplay;
+     * the RetroArch row opens the emulator's own menu. */
+    standalone: bool,
 }
 
 fn parse_game_snapshot(reply: &str) -> GameSnapshot {
@@ -2987,6 +2990,7 @@ fn parse_game_snapshot(reply: &str) -> GameSnapshot {
             Some(("nds_autoswap", value)) => snapshot.nds_autoswap = value == "1",
             Some(("disc", value)) => snapshot.disc = value.parse().unwrap_or(0),
             Some(("discs", value)) => snapshot.discs = value.parse().unwrap_or(0),
+            Some(("standalone", value)) => snapshot.standalone = value == "1",
             _ => {}
         }
     }
@@ -3360,9 +3364,12 @@ fn apply_game_snapshot(ui: &QuickMenuWindow, snapshot: &GameSnapshot) {
         ui.set_game_slot_dropdown_open(false);
     }
     ui.set_game_overlay_on(snapshot.overlay);
-    ui.set_game_retroarch(snapshot.retroarch_menu);
+    /* A standalone emulator's settings are only in its own menu. */
+    let emulator_menu = snapshot.retroarch_menu || (snapshot.running && snapshot.standalone);
+    ui.set_game_retroarch(emulator_menu);
+    ui.set_game_standalone(snapshot.running && snapshot.standalone);
     QUIET_IN_GAME.store(snapshot.running && snapshot.quiet_notifications, std::sync::atomic::Ordering::Relaxed);
-    if !snapshot.retroarch_menu && ui.get_selected_index() == 13 {
+    if !emulator_menu && ui.get_selected_index() == 13 {
         ui.set_selected_index(18);
     }
     ui.set_game_slot_label(
@@ -3407,7 +3414,9 @@ thread_local! {
 }
 
 fn cheats_value(ui: &QuickMenuWindow, game: &GameSnapshot) -> String {
-    if game.hardcore {
+    if game.standalone {
+        tr(ui, 1572, "Not available with this emulator")
+    } else if game.hardcore {
         tr(ui, 910, "Not available in Hardcore Mode")
     } else if game.netplay != "off" && !game.netplay.is_empty() {
         tr(ui, 1245, "Not available during netplay")
@@ -3420,6 +3429,7 @@ fn cheats_value(ui: &QuickMenuWindow, game: &GameSnapshot) -> String {
 
 fn net_value(ui: &QuickMenuWindow, game: &GameSnapshot) -> String {
     match game.netplay.as_str() {
+        _ if game.standalone => tr(ui, 1572, "Not available with this emulator"),
         _ if game.hardcore => tr(ui, 910, "Not available in Hardcore Mode"),
         "host" if game.net_peers == 0 => tr(ui, 1251, "Waiting for players…"),
         "host" => format_arg(&tr(ui, 1249, "Hosting • {0} connected"), &game.net_peers.to_string()),
@@ -3436,6 +3446,9 @@ fn info_row(title: String) -> SheetRow {
 }
 
 fn netplay_rows(ui: &QuickMenuWindow, game: &GameSnapshot) -> Vec<SheetRow> {
+    if game.standalone {
+        return vec![info_row(tr(ui, 1572, "Not available with this emulator"))];
+    }
     if game.hardcore {
         return vec![info_row(tr(ui, 910, "Not available in Hardcore Mode"))];
     }
@@ -3462,6 +3475,7 @@ fn cheat_rows(ui: &QuickMenuWindow, picking: bool) -> Vec<SheetRow> {
     match get("reason") {
         "hardcore" => return vec![info_row(tr(ui, 910, "Not available in Hardcore Mode"))],
         "netplay" => return vec![info_row(tr(ui, 1245, "Not available during netplay"))],
+        "standalone" => return vec![info_row(tr(ui, 1572, "Not available with this emulator"))],
         _ => {}
     }
     let file = get("file").to_owned();

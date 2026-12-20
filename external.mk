@@ -2,6 +2,7 @@ include $(sort $(wildcard $(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/*/*.mk))
 include $(BR2_EXTERNAL_NUUBOS_PATH)/package/libretro/libretro.mk
 include $(sort $(wildcard $(BR2_EXTERNAL_NUUBOS_PATH)/package/libretro/*/*.mk))
 include $(sort $(wildcard $(BR2_EXTERNAL_NUUBOS_PATH)/package/streaming/*/*.mk))
+include $(sort $(wildcard $(BR2_EXTERNAL_NUUBOS_PATH)/package/emulators/*/*.mk))
 include $(sort $(wildcard $(BR2_EXTERNAL_NUUBOS_PATH)/package/thirdparty/*/*.mk))
 
 # Third-party notices (LICENSING.md): the crates linked into a cargo package

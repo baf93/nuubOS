@@ -27,6 +27,7 @@ static void usage(void)
 		"  scan                           rescan ROM storage\n"
 		"  show-unavailable 0|1           list unavailable games (device setting)\n"
 		"  wrap-rows 0|1                  Home rows go round (device setting)\n"
+		"  separate-variants 0|1          regional and hack folders as sections (device setting)\n"
 		"  game-view 0|1                  game lists as covers (0) or a list (1)\n"
 		"  sort LIST title|year           order of system:ID / collection:ID (active user)\n"
 		"  games SCOPE                    system:<id> | collection:<id> | recent\n"
@@ -140,6 +141,10 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(verb, "game-view") && argc == 3 && (!strcmp(argv[2], "0") || !strcmp(argv[2], "1"))) {
 		snprintf(command, sizeof(command), "GAME_VIEW\t%s", argv[2]);
+		return run(command, false, false);
+	}
+	if (!strcmp(verb, "separate-variants") && argc == 3 && (!strcmp(argv[2], "0") || !strcmp(argv[2], "1"))) {
+		snprintf(command, sizeof(command), "SEPARATE_VARIANTS\t%s", argv[2]);
 		return run(command, false, false);
 	}
 	if (!strcmp(verb, "wrap-rows") && argc == 3 && (!strcmp(argv[2], "0") || !strcmp(argv[2], "1"))) {

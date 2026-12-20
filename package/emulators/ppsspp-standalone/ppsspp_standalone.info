@@ -1,0 +1,6 @@
+# nuubOS standalone emulator (nuubos-emud STANDALONE_INFO): the libretro
+# core-info keys emud reads. corename names the per-emulator save and
+# state folders ("By Core"): the bundled core's, so switching between the
+# two keeps the game's saves and states (same release, same formats).
+display_name = "Sony - PlayStation Portable (PPSSPP Standalone)"
+corename = "PPSSPP-nuubOS"

@@ -138,7 +138,7 @@ try:
     # Home rows going round (GitHub #28): on by default, saved with the rest.
     check('wrap rows on by default', 'wrap_rows=1' in st)
     check('wrap rows off', cmd('WRAP_ROWS\t0').startswith('OK') and 'wrap_rows=0' in cmd('STATUS')
-          and 'SHOW_UNAVAILABLE=1\nWRAP_ROWS=0\nGAME_VIEW=0\n' == open(t + '/state/config/nuubos-library.conf').read())
+          and 'SHOW_UNAVAILABLE=1\nWRAP_ROWS=0\nGAME_VIEW=0\nSEPARATE_VARIANTS=0\n' == open(t + '/state/config/nuubos-library.conf').read())
     check('wrap rows bad value refused', cmd('WRAP_ROWS\tx').startswith('ERR'))
     # Game view (GitHub #48): covers by default, list as a device setting.
     check('game view covers by default', 'game_view=0' in cmd('STATUS'))

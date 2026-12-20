@@ -84,6 +84,11 @@ def items():
     reg = P('package/nuubos/nuubos-library/src/systems.conf')
     for line in open(reg, encoding='utf-8'):
         if line.strip() and not line.startswith('#'):
+            # A variant (8th field = parent: Famicom, SNES Hacks...) is a
+            # folder of its parent, covered by nuubos-library/tests/variants.py.
+            f = line.rstrip('\n').split('|')
+            if len(f) >= 8 and f[7]:
+                continue
             out.add('system:' + re.split(r'[\t|=:,; ]', line.strip())[0])
     skip = set()
     for line in open(os.path.join(QA, 'coverage/not-items.txt'), encoding='utf-8'):

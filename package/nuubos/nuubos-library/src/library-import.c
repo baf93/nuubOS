@@ -171,14 +171,14 @@ static bool load_registry(void)
 	if (!fp)
 		return false;
 	while (system_count < MAX_SYSTEMS && fgets(line, sizeof(line), fp)) {
-		char *f[7] = { 0 };
+		char *f[8] = { 0 };
 		char *p = line;
 		int n = 0;
 
 		line[strcspn(line, "\r\n")] = '\0';
 		if (!line[0] || line[0] == '#')
 			continue;
-		while (n < 7) {
+		while (n < 8) {
 			f[n++] = p;
 			p = strchr(p, '|');
 			if (!p)
@@ -187,6 +187,19 @@ static bool load_registry(void)
 		}
 		if (n < 4 || !f[0][0])
 			continue;
+		if (n == 8 && f[7][0]) {
+			/* A regional or hack folder (systems.conf variants): its
+			 * games are the parent's, so its names join the parent's. */
+			for (int i = 0; i < system_count; i++) {
+				size_t len = strlen(systems[i].aliases);
+
+				if (strcmp(systems[i].id, f[7]))
+					continue;
+				snprintf(systems[i].aliases + len, sizeof(systems[i].aliases) - len,
+					 "%s%s,%s%s%s", len ? "," : "", f[0], f[2], f[6][0] ? "," : "", f[6]);
+			}
+			continue;
+		}
 		struct system *s = &systems[system_count++];
 		copy_field(s->id, sizeof(s->id), f[0]);
 		copy_field(s->name, sizeof(s->name), f[1]);

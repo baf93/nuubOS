@@ -1566,3 +1566,7 @@
 1569=USB-virheenkorjaus (ADB)
 1570=Root-komentotulkki kaikille, joilla on kaapeli. Kehittäjille.
 1571=Sovellusta ei voitu käynnistää
+1572=Ei käytettävissä tällä emulaattorilla
+1573=Emulaattorin valikko
+1574=Erota alue- ja hack-kansiot
+1575=Kansiot kuten Famicom tai SNES Hacks saavat oman osionsa

@@ -40,7 +40,7 @@ import zlib
 nes_header = b'NES\x1a\x02\x01\x01' + b'\0' * 9
 open(ud + '/roms/nes/Pal.nes', 'wb').write(nes_header + b'P' * 4096)
 open(ud + '/roms/nes/Ntsc.nes', 'wb').write(nes_header + b'N' * 4096)
-open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos\nzxspectrum|fuse\nnds|melonds_nuubos\n')
+open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos,ppsspp_standalone\nzxspectrum|fuse\nnds|melonds_nuubos\n')
 for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith', 'ppsspp_nuubos', 'fuse', 'melonds_nuubos'):
     open(cores + '/%s_libretro.so' % c, 'w').write('')
 open(emu_share + '/retroarch.cfg', 'w').write(
@@ -105,6 +105,28 @@ open(ud + '/cheats/libretro/index.txt', 'w').write(''.join(
 open(ud + '/cheats/snes/Mario.cht', 'w').write(cht)
 open(t + '/inc/nuubos/notify.h', 'w').write(open(notify_h).read())
 
+# A standalone emulator (nightly 4): speaks RetroArch's stdin commands,
+# gets the session's folders in NUUBOS_* (emud exec_session).
+sa_dir = t + '/standalone'
+os.makedirs(sa_dir)
+os.makedirs(emu_share + '/standalone')
+open(emu_share + '/standalone/ppsspp_standalone.info', 'w').write('corename = "PPSSPP-nuubOS"\n')
+open(sa_dir + '/ppsspp_standalone', 'w').write(r'''#!/bin/sh
+env | grep '^NUUBOS_' | sort > "%s/sa-env"
+echo "$*" > "%s/sa-args"
+while read -r line; do
+  case "$line" in
+    SAVE_STATE_SLOT*) n=${line#SAVE_STATE_SLOT }; f="$NUUBOS_STATE_BASE.state$n"
+      [ "$n" = 0 ] && f="$NUUBOS_STATE_BASE.state"; [ "$n" = -1 ] && f="$NUUBOS_STATE_BASE.state.auto"
+      printf S > "$f"; echo "SAVE_STATE_SLOT $n OK" ;;
+    SET_PAUSED*) echo "$line" ;;
+    QUIT) break ;;
+  esac
+done
+exit 0
+''' % (t, t))
+os.chmod(sa_dir + '/ppsspp_standalone', 0o755)
+
 fake = t + '/retroarch'
 open(fake, 'w').write(r'''#!/bin/sh
 echo "$*" > "%s/args"
@@ -146,7 +168,7 @@ subprocess.check_call(['gcc'] + common + ['-DUSERDATA_ROOT="%s"' % ud, '-DSHARE_
                        lib + '/libraryd.c', '-o', t + '/libraryd', '-lpthread'])
 subprocess.check_call(['gcc'] + common + ['-DUSERDATA="%s"' % ud, '-DSTATE_USERS="%s"' % state,
                        '-DSHARE_DIR="%s"' % emu_share, '-DBUNDLED_CORES="%s"' % cores,
-                       '-DCORE_INFO_DIR="%s"' % info,
+                       '-DCORE_INFO_DIR="%s"' % info, '-DSTANDALONE_DIR="%s"' % sa_dir,
                        '-DRETROARCH_BIN="%s"' % fake, '-DHDMI_ENABLED="%s/hdmi-enabled"' % t, pkg + '/emud.c', '-o', t + '/emud'])
 
 notes = []
@@ -1037,6 +1059,49 @@ try:
     # Restore defaults for subsequent tests.
     cmd('emud.sock', 'SET\tsave_sort\tsystem')
     cmd('emud.sock', 'SET\tstate_sort\tsystem')
+
+    # Standalone emulator (nightly 4): a choice next to the cores, launched
+    # with the session's folders, driven with RetroArch's commands.
+    gs = cmd('emud.sock', 'GAME_SETTINGS\t%s\tpsp' % psp)
+    check('standalone listed with the cores', 'cores=ppsspp_nuubos,ppsspp_standalone\n' in gs
+          and 'core_default=ppsspp_nuubos\n' in gs)
+    check('standalone chosen', cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\tppsspp_standalone' % psp).startswith('OK'))
+    check('standalone refuses netplay', cmd('emud.sock', 'LAUNCH\t%s\tnew\thost' % psp) == 'ERR net\n')
+    for f in ('sa-env', 'sa-args'):
+        if os.path.exists(t + '/' + f): os.remove(t + '/' + f)
+    check('standalone launch', cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp).startswith('OK')
+          and wait(lambda: os.path.exists(t + '/sa-env')))
+    env = open(t + '/sa-env').read()
+    base = '%s/users/%s' % (ud, user)
+    check('standalone folders', ('NUUBOS_STATE_BASE=%s/states/psp/HomeBrew/EBOOT\n' % base) in env
+          and ('NUUBOS_SAVES=%s/saves/psp\n' % base) in env
+          and ('NUUBOS_CONFIG=%s/appdata/ppsspp_standalone\n' % base) in env
+          and 'NUUBOS_ENTRY_STATE' not in env and 'NUUBOS_SYSTEM=psp\n' in env)
+    check('standalone gets the game', open(t + '/sa-args').read().strip().endswith('EBOOT.PBP'))
+    st = cmd('emud.sock', 'STATUS')
+    check('standalone in the snapshot', 'standalone=1\n' in st and 'core=ppsspp_standalone\n' in st)
+    check('standalone: no cheats', 'reason=standalone' in cmd('emud.sock', 'CHEATS'))
+    check('standalone save state', cmd('emud.sock', 'SAVE_STATE').startswith('OK'))
+    idle_state()
+    check('standalone state file', os.path.exists(base + '/states/psp/HomeBrew/EBOOT.state'))
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    os.remove(t + '/sa-env')
+    check('standalone resume', cmd('emud.sock', 'LAUNCH\t%s' % psp).startswith('OK')
+          and wait(lambda: os.path.exists(t + '/sa-env')))
+    check('standalone resumes from its state', ('NUUBOS_ENTRY_STATE=%s/states/psp/HomeBrew/EBOOT.state' % base)
+          in open(t + '/sa-env').read())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    # No automatic slot in the emulator: without rotation emud asks for it.
+    cmd('emud.sock', 'SET\tslot_rotation\t0')
+    auto = base + '/states/psp/HomeBrew/EBOOT.state.auto'
+    if os.path.exists(auto): os.remove(auto)
+    os.remove(t + '/sa-env')
+    cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp); wait(lambda: os.path.exists(t + '/sa-env'))
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    check('standalone quit writes the automatic state', os.path.exists(auto))
+    cmd('emud.sock', 'SET\tslot_rotation\t1')
+    check('standalone not in the idle snapshot', 'standalone=0\n' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\t' % psp)
 
     # LAN discovery: a fake RetroArch host answering the broadcast.
     import struct

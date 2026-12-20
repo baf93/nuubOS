@@ -181,6 +181,16 @@
 #define CORE_INFO_DIR "/usr/share/libretro/info"
 #endif
 #define RA_ASSETS_DIR "/usr/share/retroarch/assets"
+/* Standalone emulators (nightly 4, GitHub #46): an executable per
+ * emulator id, chosen like a core (cores.conf, Emulator setting). emud
+ * drives it like RetroArch: the same stdin commands and replies (the
+ * emulator's nuubOS patch), the same pipes, log and environment, plus
+ * NUUBOS_* variables with the session's folders (exec_session). Its
+ * description (corename, display_name) is <id>.info in STANDALONE_INFO. */
+#ifndef STANDALONE_DIR
+#define STANDALONE_DIR "/usr/lib/nuubos/standalone"
+#endif
+#define STANDALONE_INFO SHARE_DIR "/standalone"
 #define RA_AUTOCONFIG_DIR "/usr/share/retroarch/autoconfig"
 
 #ifndef USERDATA
@@ -373,6 +383,8 @@ struct session {
 	char game[32];
 	char system[64];
 	char core[64];
+	/* The core is a standalone emulator (STANDALONE_DIR). */
+	bool standalone;
 	/* RetroArch's own menu without a game (MENU, the RetroArch app). */
 	bool menu;
 	char content[PATH_MAX];
@@ -380,6 +392,9 @@ struct session {
 	char rom[PATH_MAX];
 	char states_dir[PATH_MAX];
 	char state_base[PATH_MAX];
+	/* Standalone emulators: the save folder and the state to start from. */
+	char saves_dir[PATH_MAX];
+	char entry_state[PATH_MAX];
 	/* A PSP game in a folder of its own: the folder and where RetroArch
 	 * sees it on the memory stick (psp_folder_game). */
 	char game_dir[PATH_MAX];
@@ -1406,6 +1421,7 @@ static size_t build_status(char *out, size_t size)
 			 "disc=%d\n"
 			 "discs=%d\n"
 			 "quitting=%d\n"
+			 "standalone=%d\n"
 			 "end=1\n",
 			 state_name(),
 			 session.state == SESSION_IDLE ? "" : session.game,
@@ -1442,7 +1458,8 @@ static size_t build_status(char *out, size_t size)
 			 * host. */
 			 !session.relaunch_host &&
 			 (session.state == SESSION_EXITING ||
-			  (session.state == SESSION_RUNNING && session.quit_requested)) ? 1 : 0);
+			  (session.state == SESSION_RUNNING && session.quit_requested)) ? 1 : 0,
+			 session.state != SESSION_IDLE && session.standalone ? 1 : 0);
 
 	return n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 }
@@ -1899,6 +1916,10 @@ static void core_info_value(const char *core, const char *key, char *out, size_t
 	out[0] = '\0';
 	snprintf(path, sizeof(path), CORE_INFO_DIR "/%s_libretro.info", core);
 	fp = fopen(path, "r");
+	if (!fp) {
+		snprintf(path, sizeof(path), STANDALONE_INFO "/%s.info", core);
+		fp = fopen(path, "r");
+	}
 	if (!fp)
 		return;
 	while (fgets(line, sizeof(line), fp)) {
@@ -2027,6 +2048,15 @@ static void downloaded_cores(const char *system, char *out, size_t size)
 static char resolved_machine[64];
 static char resolved_media[256];
 
+/* A standalone emulator of that id is installed (path = its executable). */
+static bool standalone_core(const char *core, char *path, size_t size)
+{
+	if (!core[0] || strchr(core, '/') || core[0] == '.')
+		return false;
+	snprintf(path, size, STANDALONE_DIR "/%s", core);
+	return access(path, X_OK) == 0;
+}
+
 static bool resolve_core_ex(const char *system, char *core, size_t core_size,
 			    char *path, size_t path_size, bool update_machine)
 {
@@ -2074,6 +2104,11 @@ static bool resolve_core_ex(const char *system, char *core, size_t core_size,
 			copy_text(list, sizeof(list), sep + 1);
 			for (name = strtok_r(list, ",", &save); name && !found;
 			     name = strtok_r(NULL, ",", &save)) {
+				if (r == 0 && standalone_core(name, path, path_size)) {
+					copy_text(core, core_size, name);
+					found = true;
+					break;
+				}
 				snprintf(path, path_size, "%s/%s_libretro.so",
 					 roots[r], name);
 				if (file_exists(path) && (r == 0 || core_runs(name, path))) {
@@ -2415,7 +2450,7 @@ static void available_cores(const char *system, char *out, size_t size)
 			*end = '\0';
 		for (char *name = strtok_r(sep, ",", &save); name; name = strtok_r(NULL, ",", &save)) {
 			char path[PATH_MAX];
-			bool ok = false;
+			bool ok = standalone_core(name, path, sizeof(path));
 
 			for (size_t r = 0; r < 2 && !ok; r++) {
 				snprintf(path, sizeof(path), "%s/%s_libretro.so", roots[r], name);
@@ -2452,6 +2487,8 @@ static bool list_has(const char *list, const char *name)
 
 static void core_file(const char *core, char *out, size_t size)
 {
+	if (standalone_core(core, out, size))
+		return;
 	snprintf(out, size, BUNDLED_CORES "/%s_libretro.so", core);
 	if (!file_exists(out))
 		snprintf(out, size, DOWNLOADED_CORES "/%s_libretro.so", core);
@@ -4823,9 +4860,21 @@ static const char *cheats_blocked(void);
  * and environment (the user's directories, Wayland, PipeWire, the
  * per-system tuning of the running game). Never returns.
  */
+static void exec_session(const char *bin, char **argv, const char *base, const char *ra_dir,
+			 const int in_pipe[2], const int out_pipe[2],
+			 int overscan, int render_height) __attribute__((noreturn));
+
 static void exec_retroarch(char **argv, const char *base, const char *ra_dir,
 			   const int in_pipe[2], const int out_pipe[2],
 			   int overscan, int render_height)
+{
+	exec_session(RETROARCH_BIN, argv, base, ra_dir, in_pipe, out_pipe,
+		     overscan, render_height);
+}
+
+static void exec_session(const char *bin, char **argv, const char *base, const char *ra_dir,
+			 const int in_pipe[2], const int out_pipe[2],
+			 int overscan, int render_height)
 {
 	bool diag = access(DIAG_ACTIVE, F_OK) == 0;
 	char dir[PATH_MAX];
@@ -4901,7 +4950,27 @@ static void exec_retroarch(char **argv, const char *base, const char *ra_dir,
 	 * 32X games 2026-12-12, commit_first_system()). */
 	if (commit_first_system(session.system))
 		setenv("NUUBOS_SWAP_WAIT_AFTER", "1", 1);
-	execv(RETROARCH_BIN, argv);
+	if (session.standalone) {
+		/* The session's folders for the standalone emulator; its own
+		 * settings in <user>/appdata/<emulator id>. */
+		char path[PATH_MAX];
+		const char *slash = strrchr(session.state_base, '/');
+
+		setenv("NUUBOS_SYSTEM", session.system, 1);
+		setenv("NUUBOS_STATE_BASE", session.state_base, 1);
+		setenv("NUUBOS_SAVES", session.saves_dir, 1);
+		setenv("NUUBOS_SCREENSHOTS", session.screenshots_dir, 1);
+		setenv("NUUBOS_BIOS", BIOS_DIR, 1);
+		snprintf(path, sizeof(path), "%s/appdata/%s", base, session.core);
+		setenv("NUUBOS_CONFIG", path, 1);
+		if (session.entry_state[0])
+			setenv("NUUBOS_ENTRY_STATE", session.entry_state, 1);
+		if (slash)
+			setenv("NUUBOS_GAME_NAME", slash + 1, 1);
+		setenv("SDL_JOYSTICK_HIDAPI", "0", 1);
+		setenv("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", "0", 1);
+	}
+	execv(bin, argv);
 	_exit(127);
 }
 
@@ -5030,6 +5099,17 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			log_msg("emud: core override %s unavailable", overrides.core);
 		}
 	}
+	{
+		char exe[PATH_MAX];
+
+		session.standalone = standalone_core(session.core, exe, sizeof(exe));
+	}
+	/* A standalone emulator: no netplay, no RetroAchievements (hardcore
+	 * would only take the save states away). */
+	if (session.standalone && net[0])
+		return "net";
+	if (session.standalone)
+		session.hardcore = false;
 	if (!strcmp(session.core, "mame") && resolved_machine[0]) {
 		char cmd[PATH_MAX];
 
@@ -5274,6 +5354,10 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		auto_load = true;
 	else if (start >= 0)
 		snprintf(entry_arg, sizeof(entry_arg), "%d", start);
+	session.entry_state[0] = '\0';
+	if (start >= 0 || start == AUTO_SLOT)
+		state_path(session.state_base, start, session.entry_state, sizeof(session.entry_state));
+	copy_text(session.saves_dir, sizeof(session.saves_dir), saves);
 	if (write_session_cfg(ra_dir, saves, session.states_dir, screenshots,
 			      &overrides, &achievements, auto_load, &shader) != 0)
 		return "storage";
@@ -5333,6 +5417,12 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		argv[argc++] = session.content;
 		argv[argc] = NULL;
 		snprintf(cfg, sizeof(cfg), "%s/retroarch.cfg", ra_dir);
+		if (session.standalone) {
+			char *sa_argv[] = { core_path, session.content, NULL };
+
+			exec_session(core_path, sa_argv, base, ra_dir, in_pipe, out_pipe,
+				     overscan, render_height);
+		}
 		exec_retroarch(argv, base, ra_dir, in_pipe, out_pipe, overscan, render_height);
 	}
 
@@ -5596,15 +5686,17 @@ static void request_quit(void)
 		return;
 	}
 	/* With slot rotation RetroArch's automatic slot is off: the progress
-	 * goes into the next slot first (once; a failed save still quits). */
-	if (session.settings.slot_rotation && !session.hardcore && !session.menu &&
-	    !session.quit_saved) {
+	 * goes into the next slot first (once; a failed save still quits).
+	 * A standalone emulator has no automatic slot of its own: without
+	 * rotation the automatic state is asked for here. */
+	if ((session.settings.slot_rotation || session.standalone) && !session.hardcore &&
+	    !session.menu && !session.quit_saved) {
 		session.quit_requested = true;
 		notify_subscribers();
 		if (session.pending != PENDING_NONE)
 			return;
 		session.quit_saved = true;
-		if (save_next(true))
+		if (session.settings.slot_rotation ? save_next(true) : begin_save(AUTO_SLOT, true))
 			return;
 	}
 	session.state = SESSION_EXITING;
@@ -6288,6 +6380,8 @@ static const char *cheats_blocked(void)
 		return "hardcore";
 	if (session.net_launch[0] || session.netplay != NET_OFF)
 		return "netplay";
+	if (session.standalone)
+		return "standalone";
 	return NULL;
 }
 

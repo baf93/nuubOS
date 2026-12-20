@@ -1566,3 +1566,7 @@
 1569=Depuração USB (ADB)
 1570=Uma shell root para quem tiver o cabo. Para programadores.
 1571=Não foi possível iniciar a aplicação
+1572=Não disponível com este emulador
+1573=Menu do emulador
+1574=Separar pastas regionais e de hacks
+1575=Pastas como Famicom ou SNES Hacks têm uma secção própria

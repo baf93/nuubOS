@@ -1566,3 +1566,7 @@
 1569=Débogage USB (ADB)
 1570=Un shell root pour quiconque a le câble. Pour les développeurs.
 1571=Impossible de lancer l'application
+1572=Non disponible avec cet émulateur
+1573=Menu de l'émulateur
+1574=Séparer les dossiers régionaux et de hacks
+1575=Les dossiers comme Famicom ou SNES Hacks ont leur propre section

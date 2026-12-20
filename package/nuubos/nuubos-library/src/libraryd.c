@@ -122,6 +122,13 @@ struct system_def {
 	/* ",key,key," folder-name keys: id, folder, name and aliases. */
 	char keys[256];
 	char icon[160];
+	/* Regional and hack folders (nightly 4, open-items 4.15): a variant
+	 * names its parent system (8th registry field). It is only a section
+	 * of the lists: identity, covers, metadata, emulation and saves stay
+	 * the parent's (base), so the Separate setting moves nothing. base =
+	 * the system itself for every other system. */
+	int base;
+	bool variant;
 };
 
 struct game {
@@ -237,6 +244,11 @@ struct strbuf {
 static volatile sig_atomic_t running = 1;
 
 static struct system_def systems[MAX_SYSTEMS];
+/* Variants are sections of their own (Settings -> Library, device
+ * setting SEPARATE_VARIANTS); off = their folders are the parent's. */
+static bool separate_variants;
+/* The parent system's id: what a game is to everything but the lists. */
+#define BASE_ID(sys) (systems[systems[(sys)].base].id)
 static int system_count;
 
 static struct game *games;
@@ -410,7 +422,7 @@ static void game_id_for(int sys, const char *rel, long long size, char out[17])
 
 	snprintf(key, sizeof(key), "%s\x1f%lld", rom_name(rel), size);
 	snprintf(out, 17, "%016llx",
-		 (unsigned long long)fnv1a64(systems[sys].id, key));
+		 (unsigned long long)fnv1a64(BASE_ID(sys), key));
 }
 
 static bool valid_game_id(const char *id)
@@ -633,7 +645,7 @@ static void load_registry(void)
 		return;
 	}
 	while (fgets(line, sizeof(line), fp) && system_count < MAX_SYSTEMS) {
-		char *field[7] = { NULL };
+		char *field[8] = { NULL };
 		char *p = line;
 		int n = 0;
 		struct system_def *s;
@@ -642,7 +654,7 @@ static void load_registry(void)
 		trim(line);
 		if (line[0] == '#' || line[0] == '\0')
 			continue;
-		while (n < 7) {
+		while (n < 8) {
 			field[n++] = p;
 			p = strchr(p, '|');
 			if (!p)
@@ -667,15 +679,37 @@ static void load_registry(void)
 		add_key(s, s->id);
 		add_key(s, s->dir);
 		add_key(s, s->name);
-		if (n == 7) {
+		if (n >= 7) {
 			char *save = NULL;
 
 			for (char *a = strtok_r(field[6], ",", &save); a; a = strtok_r(NULL, ",", &save))
 				add_key(s, a);
 		}
+		s->base = system_count;
+		if (n == 8 && field[7][0]) {
+			/* A variant: after its parent, which lends what it leaves
+			 * empty (extensions, cover shape, colour, icon). */
+			int parent = -1;
+
+			for (int i = 0; i < system_count; i++)
+				if (!strcmp(systems[i].id, field[7]) && !systems[i].variant)
+					parent = i;
+			if (parent < 0)
+				continue;
+			s->base = parent;
+			s->variant = true;
+			if (!field[3][0])
+				copy_text(s->exts, sizeof(s->exts), systems[parent].exts);
+			if (!field[4][0])
+				s->aspect = systems[parent].aspect;
+			if (!field[5][0])
+				copy_text(s->color, sizeof(s->color), systems[parent].color);
+		}
 		if (pathf(s->icon, sizeof(s->icon), SYSTEM_ICONS_DIR "/%s.png", s->id) &&
 		    (stat(s->icon, &st) != 0 || !S_ISREG(st.st_mode)))
 			s->icon[0] = '\0';
+		if (!s->icon[0] && s->variant)
+			copy_text(s->icon, sizeof(s->icon), systems[s->base].icon);
 		system_count++;
 	}
 	fclose(fp);
@@ -691,7 +725,7 @@ static void ensure_rom_dirs(void)
 	if (mkdir(ROMS_ROOT, 0755) != 0 && errno != EEXIST)
 		return;
 	for (int i = 0; i < system_count; i++)
-		if (pathf(path, sizeof(path), ROMS_ROOT "/%s", systems[i].dir))
+		if (!systems[i].variant && pathf(path, sizeof(path), ROMS_ROOT "/%s", systems[i].dir))
 			mkdir(path, 0755);
 }
 
@@ -715,7 +749,7 @@ static int system_by_folder(const char *name)
 	snprintf(needle, sizeof(needle), ",%s,", key);
 	for (int i = 0; i < system_count; i++)
 		if (strstr(systems[i].keys, needle))
-			return i;
+			return separate_variants ? i : systems[i].base;
 	return -1;
 }
 
@@ -821,7 +855,9 @@ static int system_by_extension(const char *name)
 	int found = -1;
 
 	for (int i = 0; i < system_count; i++) {
-		if (!system_accepts(i, name))
+		/* A variant shares its parent's extensions: never a second
+		 * claimant (a loose .md stayed a Mega Drive game). */
+		if (systems[i].variant || !system_accepts(i, name))
 			continue;
 		if (found >= 0)
 			return -2;
@@ -1427,7 +1463,7 @@ static char *find_cover(int sys, const char *rel)
 
 	rom_stem(rel, stem, sizeof(stem));
 	for (int i = 0; exts[i]; i++)
-		if (pathf(path, sizeof(path), COVERS_ROOT "/%s/%s.%s", systems[sys].id, stem, exts[i]) &&
+		if (pathf(path, sizeof(path), COVERS_ROOT "/%s/%s.%s", BASE_ID(sys), stem, exts[i]) &&
 		    regular_file(path))
 			return xstrdup(path);
 	for (int i = 0; exts[i]; i++)
@@ -1571,7 +1607,7 @@ static bool arcade_names(int sys)
 					   "cps1", "cps2", "cps3" };
 
 	for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
-		if (!strcmp(systems[sys].id, ids[i]))
+		if (!strcmp(BASE_ID(sys), ids[i]))
 			return true;
 	return false;
 }
@@ -1588,7 +1624,7 @@ static char *read_list_name(int sys, const char *rel)
 	char *out = NULL;
 
 	rom_stem(rel, stem, sizeof(stem));
-	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.name", systems[sys].id, stem))
+	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.name", BASE_ID(sys), stem))
 		return NULL;
 	fp = fopen(path, "r");
 	if (!fp)
@@ -1623,7 +1659,7 @@ static void read_meta_index(struct scan_item *it)
 		it->meta_title = own;
 	}
 	rom_stem(it->rel, stem, sizeof(stem));
-	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", systems[it->sys].id, stem))
+	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", BASE_ID(it->sys), stem))
 		return;
 	fp = fopen(path, "r");
 	if (!fp)
@@ -1801,13 +1837,41 @@ static void save_catalog(void)
 		const struct game *g = &games[i];
 
 		sb_append(&b, "%s\t%s\t%s\t%s\t%s\t%lld\t%lld\t%lld\t%d\n",
-			  g->id, systems[g->sys].id, g->rel, g->title,
+			  g->id, BASE_ID(g->sys), g->rel, g->title,
 			  g->cover ? g->cover : "", g->size, g->mtime, g->added,
 			  g->available ? 1 : 0);
 	}
 	if (write_atomic(CATALOG_PATH, b.data ? b.data : "", b.len) != 0)
 		log_msg("catalog save failed: %s", strerror(errno));
 	free(b.data);
+}
+
+/* The list section of a game of system sys: the variant whose folder it is
+ * in when variants are separate, else sys itself (the nearest matching
+ * folder wins, as in the scan). */
+static int section_of(int sys, const char *rel)
+{
+	char dir[PATH_MAX];
+	const char *name;
+	char *save = NULL;
+	int section = systems[sys].base;
+
+	if (!separate_variants)
+		return section;
+	if (!strncmp(rel, SD2_PREFIX, strlen(SD2_PREFIX)))
+		rel += strlen(SD2_PREFIX);
+	name = strrchr(rel, '/');
+	if (!name || (size_t)(name - rel) >= sizeof(dir))
+		return section;
+	memcpy(dir, rel, (size_t)(name - rel));
+	dir[name - rel] = '\0';
+	for (char *part = strtok_r(dir, "/", &save); part; part = strtok_r(NULL, "/", &save)) {
+		int here = system_by_folder(part);
+
+		if (here >= 0 && systems[here].base == systems[sys].base)
+			section = here;
+	}
+	return section;
 }
 
 static void load_catalog(void)
@@ -1847,8 +1911,8 @@ static void load_catalog(void)
 			continue;
 		g = add_game();
 		copy_text(g->id, sizeof(g->id), f[0]);
-		g->sys = sys;
 		g->rel = xstrdup(f[2]);
+		g->sys = section_of(sys, g->rel);
 		/* Derived from the file name only, so a rule change also
 		 * reaches games catalogued before it. */
 		g->title = title_from_rel(sys, g->rel);
@@ -1937,6 +2001,8 @@ static bool reconcile(struct scan_result *scan)
 			continue;
 		}
 		g->seen = true;
+		/* Its section (a regional or hack folder) follows the scan. */
+		g->sys = it->sys;
 		/* Metadata is not catalog state: refreshed silently. */
 		g->year = it->year;
 		g->players = it->players;
@@ -2345,6 +2411,7 @@ static void load_library_config(void)
 	show_unavailable = false;
 	wrap_rows = true;
 	list_view = false;
+	separate_variants = false;
 	if (!fp)
 		return;
 	while (fgets(line, sizeof(line), fp)) {
@@ -2354,17 +2421,20 @@ static void load_library_config(void)
 			wrap_rows = atoi(line + 10) != 0;
 		else if (!strncmp(line, "GAME_VIEW=", 10))
 			list_view = atoi(line + 10) != 0;
+		else if (!strncmp(line, "SEPARATE_VARIANTS=", 18))
+			separate_variants = atoi(line + 18) != 0;
 	}
 	fclose(fp);
 }
 
 static int save_library_config(void)
 {
-	char text[96];
+	char text[128];
 
 	mkdir_p(STATE_ROOT "/config");
-	snprintf(text, sizeof(text), "SHOW_UNAVAILABLE=%d\nWRAP_ROWS=%d\nGAME_VIEW=%d\n",
-		 show_unavailable ? 1 : 0, wrap_rows ? 1 : 0, list_view ? 1 : 0);
+	snprintf(text, sizeof(text), "SHOW_UNAVAILABLE=%d\nWRAP_ROWS=%d\nGAME_VIEW=%d\nSEPARATE_VARIANTS=%d\n",
+		 show_unavailable ? 1 : 0, wrap_rows ? 1 : 0, list_view ? 1 : 0,
+		 separate_variants ? 1 : 0);
 	return write_atomic(LIBRARY_CONFIG, text, strlen(text));
 }
 
@@ -2713,7 +2783,7 @@ static void refresh_active_user(void)
 static void append_game(struct strbuf *b, const char *key, const struct game *g)
 {
 	const struct history_entry *h = history_for(g->id, false);
-	const struct system_def *s = &systems[g->sys];
+	const struct system_def *s = &systems[systems[g->sys].base];
 	char tags[96];
 
 	tag_list(tags_of(g->id), tags, sizeof(tags));
@@ -2832,9 +2902,9 @@ static void build_status(struct strbuf *b)
 		available++;
 		per_system[games[i].sys]++;
 	}
-	sb_append(b, "user=%s\nscanning=%d\ngames=%zu\nscan_new=%zu\nshow_unavailable=%d\nwrap_rows=%d\ngame_view=%d\n",
+	sb_append(b, "user=%s\nscanning=%d\ngames=%zu\nscan_new=%zu\nshow_unavailable=%d\nwrap_rows=%d\ngame_view=%d\nseparate_variants=%d\n",
 		  active_user, scanning ? 1 : 0, available, scan_new, show_unavailable ? 1 : 0, wrap_rows ? 1 : 0,
-		  list_view ? 1 : 0);
+		  list_view ? 1 : 0, separate_variants ? 1 : 0);
 	/* Where new games go (Web administration uploads): the games card
 	 * while it can be written, else USERDATA. */
 	sb_append(b, "games_root=%s\n", sd2_writable ? sd2_roms : ROMS_ROOT);
@@ -2862,13 +2932,24 @@ static void build_status(struct strbuf *b)
 			append_previews(b, -1, &collections[i]);
 		}
 	}
-	for (int i = 0; i < system_count; i++)
-		if (per_system[i] > 0) {
+	/* Registry order, each system's variant sections right after it
+	 * (Famicom after NES), not at the end where their lines are. */
+	for (int p = 0; p < system_count; p++) {
+		if (systems[p].variant)
+			continue;
+		for (int k = -1; k < system_count; k++) {
+			int i = k < 0 ? p : k;
+
+			if (k >= 0 && (!systems[k].variant || systems[k].base != p))
+				continue;
+			if (per_system[i] <= 0)
+				continue;
 			sb_append(b, "system=%s\t%s\t%d\t%d\t%s\t%s", systems[i].id,
 				  systems[i].name, per_system[i], systems[i].aspect,
 				  systems[i].color, systems[i].icon);
 			append_previews(b, i, NULL);
 		}
+	}
 	for (int i = 0; i < app_count; i++)
 		sb_append(b, "app=%s\t%s\t%s\n", apps[i].id, apps[i].name, apps[i].icon);
 	sb_append(b, "end=1\n");
@@ -3219,7 +3300,7 @@ static void append_metadata(struct strbuf *b, const struct game *g)
 	FILE *fp;
 
 	rom_stem(g->rel, stem, sizeof(stem));
-	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", systems[g->sys].id, stem))
+	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", BASE_ID(g->sys), stem))
 		return;
 	fp = fopen(path, "r");
 	if (!fp && is_ports(g->sys)) {
@@ -3316,7 +3397,7 @@ static void build_details(struct strbuf *b, const struct game *g)
 
 	append_game(b, "game", g);
 	sb_append(b, "system_name=%s\nsessions=%d\npath=%s\nsize=%lld\nadded=%lld\n",
-		  systems[g->sys].name, h ? hist_sessions(h) : 0, g->rel, g->size, g->added);
+		  systems[systems[g->sys].base].name, h ? hist_sessions(h) : 0, g->rel, g->size, g->added);
 	/* The ROM's name for covers and metadata (rom_stem). */
 	rom_stem(g->rel, file, sizeof(file));
 	sb_append(b, "name=%s\n", file);
@@ -3441,12 +3522,12 @@ entry:
 	rom_stem(g->rel, stem, sizeof(stem));
 	if (g->cover && !strncmp(g->cover, COVERS_ROOT "/", strlen(COVERS_ROOT) + 1))
 		unlink(g->cover);
-	if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", systems[g->sys].id, stem))
+	if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", BASE_ID(g->sys), stem))
 		unlink(path);
 	/* The scraper's "tried" mark (Fill Missing Data). */
-	if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.tried", systems[g->sys].id, stem))
+	if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.tried", BASE_ID(g->sys), stem))
 		unlink(path);
-	if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.name", systems[g->sys].id, stem))
+	if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.name", BASE_ID(g->sys), stem))
 		unlink(path);
 	log_msg("deleted game %s (%s)", g->id, g->rel);
 	free(g->rel);
@@ -3530,7 +3611,7 @@ static bool set_list_name(struct game *g, const char *name)
 	copy_text(clean, sizeof(clean), name);
 	trim(clean);
 	rom_stem(g->rel, stem, sizeof(stem));
-	if (!pathf(dir, sizeof(dir), METADATA_ROOT "/%s", systems[g->sys].id) ||
+	if (!pathf(dir, sizeof(dir), METADATA_ROOT "/%s", BASE_ID(g->sys)) ||
 	    !pathf(path, sizeof(path), "%s/%s.name", dir, stem))
 		return false;
 	if (!clean[0]) {
@@ -3592,6 +3673,14 @@ static void handle_command(struct client *c, char *line)
 		list_view = arg[0] == '1';
 		reply(c, save_library_config() ? "ERR persistence\n" : "OK\n");
 		notify_all();
+	} else if (!strcmp(line, "SEPARATE_VARIANTS") && arg && (!strcmp(arg, "0") || !strcmp(arg, "1"))) {
+		/* Regional and hack folders as sections (open-items 4.15): every
+		 * game moves to its section at once, nothing else changes. */
+		separate_variants = arg[0] == '1';
+		for (size_t i = 0; i < game_count; i++)
+			games[i].sys = section_of(games[i].sys, games[i].rel);
+		reply(c, save_library_config() ? "ERR persistence\n" : "OK\n");
+		notify_all();
 	} else if (!strcmp(line, "SCAN")) {
 		if (!scanning)
 			scan_new = 0;
@@ -3645,9 +3734,9 @@ static void handle_command(struct client *c, char *line)
 		/* A disc set launches from one playlist of all its discs; the
 		 * third field is the ROM's own path (its card). */
 		if (disc_set_playlist(games[idx].rel, playlist, sizeof(playlist)))
-			sb_append(&b, "OK %s\t%s\t%s\n", systems[games[idx].sys].id, playlist, path);
+			sb_append(&b, "OK %s\t%s\t%s\n", BASE_ID(games[idx].sys), playlist, path);
 		else
-			sb_append(&b, "OK %s\t%s\n", systems[games[idx].sys].id, path);
+			sb_append(&b, "OK %s\t%s\n", BASE_ID(games[idx].sys), path);
 		send_text(c, b.data, b.len);
 		free(b.data);
 	} else if (!strcmp(line, "MATCH") && arg) {
@@ -3660,7 +3749,7 @@ static void handle_command(struct client *c, char *line)
 			reply(c, "ERR game\n");
 			return;
 		}
-		sb_append(&b, "OK %s\t%s\n", games[idx].id, systems[games[idx].sys].id);
+		sb_append(&b, "OK %s\t%s\n", games[idx].id, BASE_ID(games[idx].sys));
 		send_text(c, b.data, b.len);
 		free(b.data);
 	} else if (!strcmp(line, "SEARCH")) {
@@ -3681,7 +3770,8 @@ static void handle_command(struct client *c, char *line)
 		struct strbuf b = { 0 };
 
 		for (int i = 0; i < system_count; i++)
-			sb_append(&b, "system=%s\t%s\n", systems[i].id, systems[i].name);
+			if (!systems[i].variant)
+				sb_append(&b, "system=%s\t%s\n", systems[i].id, systems[i].name);
 		sb_append(&b, "end=1\n");
 		send_text(c, b.data, b.len);
 		free(b.data);

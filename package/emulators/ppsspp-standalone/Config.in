@@ -1,0 +1,10 @@
+config BR2_PACKAGE_PPSSPP_STANDALONE
+	bool "ppsspp-standalone"
+	depends on BR2_PACKAGE_NUUBOS_EMULATION
+	select BR2_PACKAGE_LIBRETRO_PPSSPP # assets (same release)
+	select BR2_PACKAGE_SDL2
+	select BR2_PACKAGE_SDL2_TTF
+	help
+	  PPSSPP (PlayStation Portable), the standalone SDL build, as a
+	  second PSP emulator next to the libretro core. nuubos-emud
+	  drives it like RetroArch (patch 0010).
