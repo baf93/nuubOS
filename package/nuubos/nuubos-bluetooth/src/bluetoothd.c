@@ -40,6 +40,15 @@
 
 #define MAX_DEVICES 64
 
+/* The user's Bluetooth On/Off (SetEnabled: Home, Quick Menu, web). BlueZ
+ * keeps no power state and AutoEnable powers the adapter whenever it
+ * appears: at boot and after a wake, when the RTL8821CS Bluetooth part is
+ * set up again (Discord K1aus 2026-12-19: "keeps turning on after waking
+ * up or rebooting"). No file = never chosen: BlueZ's default (on) stands. */
+#ifndef BT_ENABLED_FILE
+#define BT_ENABLED_FILE "/state/config/bluetooth-enabled"
+#endif
+
 struct bluetooth_state {
     bool present;
     bool powered;
@@ -1092,6 +1101,59 @@ static void notify_device_changes(const struct bluetooth_device *old_devices,
     }
 }
 
+/* -1 = never chosen, else 0/1. */
+static int read_enabled_preference(void)
+{
+    FILE *fp = fopen(BT_ENABLED_FILE, "r");
+    char value[8];
+
+    if (fp == NULL)
+        return -1;
+    if (fgets(value, sizeof(value), fp) == NULL) {
+        fclose(fp);
+        return -1;
+    }
+    fclose(fp);
+    return value[0] == '0' ? 0 : 1;
+}
+
+static void write_enabled_preference(bool enabled)
+{
+    char tmp[sizeof(BT_ENABLED_FILE) + 32];
+    FILE *fp;
+
+    snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", BT_ENABLED_FILE, (long)getpid());
+    fp = fopen(tmp, "w");
+    if (fp == NULL) {
+        fprintf(stderr, "nuubos-bluetoothd: cannot save the On/Off choice\n");
+        return;
+    }
+    if (fprintf(fp, "%d\n", enabled ? 1 : 0) < 0 || fflush(fp) != 0 || fsync(fileno(fp)) != 0) {
+        fclose(fp);
+        unlink(tmp);
+        return;
+    }
+    if (fclose(fp) != 0 || rename(tmp, BT_ENABLED_FILE) != 0)
+        unlink(tmp);
+}
+
+/* The adapter (re)appeared or was powered by someone else: put the user's
+ * choice back. True when it changed something. */
+static bool enforce_preference(DBusConnection *conn, const struct bluetooth_state *state)
+{
+    int want = read_enabled_preference();
+    char text[192];
+
+    if (want < 0 || !state->present || state->adapter_path[0] == '\0' || state->powered == (want == 1))
+        return false;
+    if (!set_bool_property(conn, state->adapter_path, ADAPTER_IFACE, "Powered", want == 1, text, sizeof(text))) {
+        fprintf(stderr, "nuubos-bluetoothd: Powered=%d not applied: %s\n", want, text);
+        return false;
+    }
+    fprintf(stderr, "nuubos-bluetoothd: adapter powered %s again (user choice)\n", want ? "on" : "off");
+    return true;
+}
+
 static void refresh_and_emit(DBusConnection *conn,
                              struct bluetooth_state *state,
                              struct bluetooth_device *devices,
@@ -1101,6 +1163,9 @@ static void refresh_and_emit(DBusConnection *conn,
     struct bluetooth_device next_devices[MAX_DEVICES];
     size_t next_count = refresh_all(conn, &next, next_devices, MAX_DEVICES);
     bool old_discovering = state->discovering;
+
+    if (enforce_preference(conn, &next))
+        next_count = refresh_all(conn, &next, next_devices, MAX_DEVICES);
 
     /* A failed BlueZ query returns an empty inventory: do not read it as
      * every device disconnecting. */
@@ -1391,6 +1456,7 @@ static void handle_method(DBusConnection *conn, DBusMessage *message,
             reply_error(conn, message, "org.nuubOS.Bluetooth.Error.ToggleFailed", text);
             return;
         }
+        write_enabled_preference(enabled != FALSE);
         refresh_and_emit(conn, state, devices, device_count);
         reply_empty(conn, message);
         return;
@@ -1635,6 +1701,8 @@ int main(void)
         request_result == DBUS_REQUEST_NAME_REPLY_ALREADY_OWNER)
         (void)register_agent(conn);
     device_count = refresh_all(conn, &current, devices, MAX_DEVICES);
+    if (enforce_preference(conn, &current))
+        device_count = refresh_all(conn, &current, devices, MAX_DEVICES);
 
     if (!dbus_connection_get_unix_fd(conn, &dbus_fd))
         dbus_fd = -1;
