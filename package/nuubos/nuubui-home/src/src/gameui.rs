@@ -1481,6 +1481,10 @@ fn load_details_then(ui: &HomeWindow, id: String, open: bool) {
             d.search_systems = kv(&ss, "systems").split(',').filter(|s| !s.is_empty()).map(str::to_owned).collect();
             d.all_systems = library("SYSTEMS", true).lines().filter_map(|l| l.strip_prefix("system="))
                 .filter_map(|l| l.split_once('\t')).map(|(i, n)| (i.to_owned(), n.to_owned())).collect();
+            /* Consoles nuubOS does not emulate, for recompiled games and
+             * ports (nuubos-scraper search_only=id:name,...). */
+            d.all_systems.extend(kv(&ss, "search_only").split(',').filter_map(|e| e.split_once(':'))
+                .map(|(i, n)| (i.to_owned(), n.to_owned())));
         }
         let bios = run_tool("/usr/bin/nuubos-biosctl", &["status", &d.system], None);
         d.bios_missing = parse_bios(&bios).0.iter().any(|s| s.state == "missing" || s.state == "invalid");

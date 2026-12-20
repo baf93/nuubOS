@@ -716,6 +716,27 @@ static const struct system_map {
 	{ "cps2", "fba", { "FBNeo - Arcade Games" } },
 	{ "cps3", "fba", { "FBNeo - Arcade Games" } },
 	{ "mame", "mame", { "MAME" } },
+	/* Search only (search_only below). */
+	{ "ps2", "ps2", { "Sony - PlayStation 2" } },
+	{ "psvita", "psvita", { "Sony - PlayStation Vita" } },
+	{ "gamecube", "gc", { "Nintendo - GameCube" } },
+	{ "wii", "wii", { "Nintendo - Wii" } },
+	{ "3ds", "3ds", { "Nintendo - Nintendo 3DS" } },
+};
+
+/* Systems with no library system, offered only by Search System (Discord
+ * 2026-12-10): recompiled games and ports of consoles nuubOS does not
+ * emulate are searched as the original. Their names, since the library
+ * registry does not have them. */
+static const struct {
+	const char *id;
+	const char *name;
+} search_only[] = {
+	{ "ps2", "PlayStation 2" },
+	{ "psvita", "PlayStation Vita" },
+	{ "gamecube", "GameCube" },
+	{ "wii", "Wii" },
+	{ "3ds", "Nintendo 3DS" },
 };
 
 static const struct system_map *system_of(const char *id)
@@ -2805,6 +2826,12 @@ static void print_status(void)
 	for (size_t i = 0, n = 0; i < sizeof(systems) / sizeof(systems[0]); i++)
 		if (system_supported(provider, systems[i].id))
 			printf("%s%s", n++ ? "," : "", systems[i].id);
+	putchar('\n');
+	/* Their names, for the systems that are not in the library registry. */
+	fputs("search_only=", stdout);
+	for (size_t i = 0, n = 0; i < sizeof(search_only) / sizeof(search_only[0]); i++)
+		if (system_supported(provider, search_only[i].id))
+			printf("%s%s:%s", n++ ? "," : "", search_only[i].id, search_only[i].name);
 	putchar('\n');
 	for (int i = 0; i < PROV_COUNT; i++)
 		printf("%s=%s\n", provider_ids[i], provider_ready(i) ? "available" : "unavailable");

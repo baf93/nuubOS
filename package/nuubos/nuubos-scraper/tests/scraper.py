@@ -282,6 +282,23 @@ try:
           and 'search_system=dreamcast' in meta('Daytona USA', 'psp'))
     check('default clears it', sc('search-system', daytona, 'default').startswith('OK')
           and 'search_system=dreamcast' not in meta('Daytona USA', 'psp'))
+    # Search-only systems (Discord 2026-12-10: recompiled games and ports
+    # of consoles nuubOS does not emulate).
+    st = sc('provider', 'status')
+    check('search-only systems listed with their names',
+          any(l.startswith('systems=') and ',ps2,' in ',' + l[8:] + ',' and ',3ds,' in ',' + l[8:] + ',' for l in st.splitlines())
+          and 'search_only=ps2:PlayStation 2,psvita:PlayStation Vita,gamecube:GameCube,wii:Wii,3ds:Nintendo 3DS\n' in st)
+    check('search-only system stored', sc('search-system', daytona, 'ps2').startswith('OK')
+          and 'search_system=ps2' in meta('Daytona USA', 'psp'))
+    os.remove(run + '/scraper/calls.log')
+    job('game', daytona, 'force')
+    check('looked up on the PS2 platform, kept as the PSP game', "'-p', 'ps2'" in calls()
+          and os.path.exists(ud + '/library/covers/psp/Daytona USA.png'))
+    check('GameCube is gc for Skyscraper', sc('search-system', daytona, 'gamecube').startswith('OK'))
+    os.remove(run + '/scraper/calls.log')
+    job('game', daytona, 'force')
+    check('looked up on gc', "'-p', 'gc'" in calls())
+    sc('search-system', daytona, 'default')
     check('region of a game stored', sc('search-region', ids['Mario'], 'jp').startswith('OK')
           and 'search_region=jp' in meta('Mario'))
     job('game', ids['Mario'], 'force')
