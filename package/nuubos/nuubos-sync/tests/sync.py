@@ -294,8 +294,12 @@ try:
     check('skip-wait ends it', ctl('skip-wait').startswith('OK') and wait(lambda: 'settling=0' in last()))
     open(t + '/operstate', 'w').write('up\n')
     os.unlink(t + '/ipv4')
+    t0 = time.time()
     check('Wi-Fi up without an address yet: settling, no dial yet', ctl('wake').startswith('OK')
-          and wait(lambda: 'settling=1' in last()) and time.sleep(1) is None and not kicks())
+          and wait(lambda: 'settling=1' in last()) and time.sleep(max(0, 0.8 - (time.time() - t0))) is None
+          and not kicks())
+    check('no address after 1.5 s: dialed anyway', wait(lambda: 'resume' in kicks(), 4)
+          and 1.3 <= time.time() - t0 < 3)
     ctl('skip-wait')
     open(t + '/ipv4', 'w').close()
     open(run + '/wifi-user-disconnected', 'w').close()

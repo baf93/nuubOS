@@ -73,11 +73,15 @@
  * its next dial can be up to a minute away, so once wlan0 is running
  * (operstate at WAKE, then rtnetlink link events, a socket kept only while
  * settling) every unpaused device is paused and resumed: that closes the
- * connections and makes Syncthing dial them at once. One kick per wake,
- * once wlan0 is running with an IPv4 address (a dial before DHCP fails and
- * blocks that address for a minute): Syncthing force-dials a device at
- * most 3 times in 2 min, then not for 5 min (connections/service.go
- * redialDevice), and a pause + resume counts 1-2. Settled = every
+ * connections and makes Syncthing dial them at once. One kick per wake:
+ * Syncthing force-dials a device at most 3 times in 2 min, then not for 5
+ * min (connections/service.go redialDevice), and a pause + resume counts
+ * 1-2. After a link-up it waits for DHCP to put the address back (CubeXX
+ * 2026-12-20: running, then the IPv4 address deleted and re-added ~250 ms
+ * later), at most SETTLE_ADDR_WAIT_MS: a kick in between lost the close
+ * of the old connection, the peer kept it as its primary and every new
+ * connection failed its first index update ("folder is not running") for
+ * ~20 s. Settled = every
  * unpaused device sent its ClusterConfig since the WAKE (it then sends the
  * index changes we lack right away), every folder idle with nothing to
  * pull (needTotalItems 0), and no ClusterConfig, index update or folder
@@ -181,6 +185,7 @@
 #define WIFI_USER_DISCONNECT RUN_ROOT "/wifi-user-disconnected"
 #define SETTLE_QUIET_MS 1000
 #define SETTLE_AWAY_MS 6000
+#define SETTLE_ADDR_WAIT_MS 1500
 #define SETTLE_MAX_MS (5 * 60 * 1000)
 
 #define KINDS 7
@@ -275,7 +280,7 @@ static long long sync_activity;
 
 /* Settling after a wake (main thread). */
 static bool settling, kick_pending, kicked, link_running;
-static long long settle_start, settle_quiet, kick_at;
+static long long settle_start, settle_quiet, kick_at, kick_due;
 /* settle_check's next look (monotonic ms), -1 = at the next pass. */
 static long long settle_due = -1;
 static int nl = -1;
@@ -1512,8 +1517,9 @@ static bool wifi_has_ipv4(void)
 	return found;
 }
 
-/* wlan0 running (associated, authorized) with an IPv4 address: the
- * devices are dialed (once per wake). */
+/* wlan0 running (associated, authorized), then its IPv4 address (or
+ * SETTLE_ADDR_WAIT_MS without one): the devices are dialed (once per
+ * wake). */
 static void settle_link_events(void)
 {
 	char buf[8192] __attribute__((aligned(__alignof__(struct nlmsghdr))));
@@ -1542,8 +1548,8 @@ static void settle_link_events(void)
 			{
 				bool up = h->nlmsg_type == RTM_NEWLINK && (ifi->ifi_flags & IFF_RUNNING);
 
-				if (up && !link_running && !kicked && wifi_has_ipv4())
-					kick_pending = true;
+				if (up && !link_running && !kicked)
+					kick_due = now_ms() + SETTLE_ADDR_WAIT_MS;
 				link_running = up;
 			}
 		}
@@ -1570,6 +1576,7 @@ static void settle_kick(void)
 	int n = 0;
 
 	kick_pending = false;
+	kick_due = 0;
 	if (kicked)
 		return;
 	kicked = true;
@@ -1620,6 +1627,8 @@ static int settle_check(void)
 		settle_end("time limit");
 		return -1;
 	}
+	if (kick_due && now >= kick_due)
+		kick_pending = true;
 	if (kick_pending)
 		settle_kick();
 	devices = rest("GET", "/rest/config/devices", NULL, &status);
@@ -1676,6 +1685,8 @@ static int settle_check(void)
 		 * a device becoming away and the time limit. */
 		if (away_due >= 0 && away_due < left)
 			left = away_due;
+		if (kick_due && kick_due - now < left)
+			left = kick_due - now > 0 ? kick_due - now : 0;
 		return (int)(left < INT_MAX ? left : INT_MAX);
 	}
 	/* Quiet: nothing from the devices for SETTLE_QUIET_MS (an index
@@ -1705,10 +1716,14 @@ static void cmd_wake(void)
 	memset(fresh, 0, sizeof(fresh));
 	pthread_mutex_unlock(&ev_lock);
 	settle_netlink();
-	/* Already associated (a short sleep): dial at once (after the reply). */
 	link_running = wifi_running();
 	kicked = false;
+	kick_due = 0;
+	/* Already associated (a short sleep): dial at once if it has its
+	 * address, else on the address or after SETTLE_ADDR_WAIT_MS. */
 	kick_pending = link_running && wifi_has_ipv4();
+	if (link_running && !kick_pending)
+		kick_due = settle_start + SETTLE_ADDR_WAIT_MS;
 	fprintf(stderr, "syncd: wake: waiting for sync (Wi-Fi %s)\n", link_running ? "up" : "down");
 }
 
