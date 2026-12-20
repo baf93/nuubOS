@@ -3185,6 +3185,12 @@ fn service_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
         if address.is_empty() { String::new() } else { format!("\\\\{address}\\nuubOS") }), true));
     rows.push(("svc:web".into(), toggle(tr(ui, 603, "Web Administration"), get("web") == "1",
         if address.is_empty() { String::new() } else { format!("https://{address}") }), true));
+    /* USB device mode (nightly 4, nuubos-remotectl mtp|adb). */
+    rows.push(("svc:mtp".into(), toggle(tr(ui, 1566, "USB File Transfer (MTP)"), get("mtp") == "1",
+        if get("mtp") == "1" && get("usb_connected") == "1" { tr(ui, 1568, "Connected to a computer") }
+        else { tr(ui, 1567, "Copy games and files from a computer over the USB cable") }), true));
+    rows.push(("svc:adb".into(), toggle(tr(ui, 1569, "USB Debugging (ADB)"), get("adb") == "1",
+        tr(ui, 1570, "A root shell for anyone with the cable. For developers.")), true));
     /* Tailscale: its own page (nuubos-tsd). */
     let (ts_value, ts_detail) = crate::tsui::summary(ui);
     rows.push(("tailscale".into(), GenRow { navigates: true, ..row(tr(ui, 1328, "Tailscale"), ts_value, ts_detail) }, true));

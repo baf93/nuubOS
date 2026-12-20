@@ -1560,3 +1560,8 @@
 1563={0} canali
 1564=Ritaglio
 1565=Riempi
+1566=Trasferimento file USB (MTP)
+1567=Copia giochi e file da un computer con il cavo USB
+1568=Collegata a un computer
+1569=Debug USB (ADB)
+1570=Una shell root per chiunque abbia il cavo. Per sviluppatori.

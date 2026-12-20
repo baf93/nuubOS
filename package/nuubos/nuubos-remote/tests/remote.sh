@@ -46,6 +46,13 @@ ck "services disabled by default" 'ctl status | grep -q "^ssh=0" && ctl status |
 ck "restart keeps the credential" 'ctl start; [ "$(ctl credential show)" = "$PW" ]'
 ck "enable web" '[ "$(ctl set web 1)" = OK ] && ctl status | grep -q "^web=1"'
 ck "bad service rejected" '! ctl set telnet 1 >/dev/null'
+ck "USB MTP and ADB off by default" 'ctl status | grep -q "^mtp=0" && ctl status | grep -q "^adb=0"'
+ck "enable MTP" '[ "$(ctl set mtp 1)" = OK ] && ctl status | grep -q "^mtp=1" && ctl status | grep -q "^adb=0"'
+ck "enable ADB" '[ "$(ctl set adb 1)" = OK ] && ctl status | grep -q "^adb=1"'
+ck "bad USB value rejected" '! ctl set adb 2 >/dev/null'
+ck "USB connection reported" 'ctl status | grep -q "^usb_connected=0"'
+ck "MTP shares the user storage over FunctionFS" 'c="$(ctl mtp-conf)"; echo "$c" | grep -qx "storage \"/userdata\" \"nuubOS\" \"rw\"" && echo "$c" | grep -qx "usb_functionfs_mode 0x1" && echo "$c" | grep -qx "sync_when_close 0x1" && [ -s "$R/run/nuubos/umtprd.conf" ]'
+ck "MTP and ADB off again" '[ "$(ctl set mtp 0)" = OK ] && [ "$(ctl set adb 0)" = OK ] && ctl status | grep -q "^mtp=0"'
 ctl credential regenerate >/dev/null
 PW2="$(ctl credential show)"
 ck "regenerate changes it" '[ "$PW2" != "$PW" ]'

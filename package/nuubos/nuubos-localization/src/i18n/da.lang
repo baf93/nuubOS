@@ -1560,3 +1560,8 @@
 1563={0} kanaler
 1564=Beskæring
 1565=Udfyld
+1566=USB-filoverførsel (MTP)
+1567=Kopiér spil og filer fra en computer via USB-kablet
+1568=Forbundet til en computer
+1569=USB-fejlfinding (ADB)
+1570=En root-shell for alle med kablet. Til udviklere.

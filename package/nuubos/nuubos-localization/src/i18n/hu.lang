@@ -1560,3 +1560,8 @@
 1563={0} csatorna
 1564=Vágás
 1565=Kitöltés
+1566=USB-fájlátvitel (MTP)
+1567=Játékok és fájlok másolása számítógépről USB-kábellel
+1568=Számítógéphez csatlakoztatva
+1569=USB-hibakeresés (ADB)
+1570=Root shell bárkinek, akinél a kábel van. Fejlesztőknek.

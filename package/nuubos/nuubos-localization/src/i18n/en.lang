@@ -1560,3 +1560,8 @@
 1563={0} channels
 1564=Crop
 1565=Fill
+1566=USB File Transfer (MTP)
+1567=Copy games and files from a computer over the USB cable
+1568=Connected to a computer
+1569=USB Debugging (ADB)
+1570=A root shell for anyone with the cable. For developers.

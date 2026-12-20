@@ -3,7 +3,7 @@
 #
 #   start | stop                  boot/shutdown: prepare, then run the enabled services
 #   status                        ssh= smb= web= (enabled) running_*= address= user=
-#   set ssh|smb|web 0|1           enable/disable a service (persists device-wide)
+#   set ssh|smb|web|mtp|adb 0|1   enable/disable a service (persists device-wide)
 #   credential show               the device password (local trusted console only)
 #   credential regenerate         new random password; the old one stops working
 #   keys list                     key=<SHA256 fingerprint>\t<type>\t<comment> rows
@@ -27,6 +27,11 @@
 # nuubos-console-login). Every service is disabled by default.
 # Services only listen on the local network the console is on; Internet
 # exposure is not supported.
+# USB device mode (nightly 4): mtp = the user storage as a media device for
+# a computer on the USB-C cable (umtprd), adb = Android Debug Bridge (adbd,
+# a root shell for whoever holds the cable: like the serial console, a
+# developer option). Both are functions of one configfs gadget on the OTG
+# port; the port still turns host on its own (ID pin) for drives and audio.
 # NUUBOS_ROOT prefixes the STATE/etc paths for the host test; daemons are
 # not touched when NUUBOS_REMOTE_NO_DAEMONS=1.
 
@@ -121,7 +126,7 @@ ensure_conf()
 {
     [ -f "$CONF" ] && return 0
     mkdir -p "${CONF%/*}" || return 1
-    printf 'NUUBOS_REMOTE_VERSION=1\nSSH=0\nSMB=0\nWEB=0\n' > "$CONF.tmp" &&
+    printf 'NUUBOS_REMOTE_VERSION=1\nSSH=0\nSMB=0\nWEB=0\nMTP=0\nADB=0\n' > "$CONF.tmp" &&
         chmod 600 "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
 }
 
@@ -266,12 +271,148 @@ stop_web()
     done
 }
 
+# ------------------------------------------------------- USB device mode
+
+GADGET="$R/sys/kernel/config/usb_gadget/nuubos"
+FFS_MTP=/dev/ffs-mtp
+FFS_ADB=/dev/usb-ffs/adb
+MTP_CONF="$R/run/nuubos/umtprd.conf"
+
+# The serial a computer sees (adb lists the console by it): the SoC's.
+usb_serial()
+{
+    sn="$(tr -cd 'A-Za-z0-9' 2>/dev/null < /sys/firmware/devicetree/base/serial-number | cut -c1-32)"
+    [ -n "$sn" ] || sn="$(tr -cd 'A-Za-z0-9' 2>/dev/null < /etc/machine-id | cut -c1-16)"
+    echo "${sn:-nuubos}"
+}
+
+usb_model()
+{
+    m="$(tr -d '\000' 2>/dev/null < /sys/firmware/devicetree/base/model | sed 's/[^A-Za-z0-9 ._-]//g; s/ *$//')"
+    echo "${m:-nuubOS}"
+}
+
+# umtprd storages: the user storage and, when mounted, the second SD card.
+mtp_conf()
+{
+    mkdir -p "${MTP_CONF%/*}" || return 1
+    {
+        echo 'loop_on_disconnect 1'
+        echo 'usb_functionfs_mode 0x1'
+        echo "usb_dev_path \"$FFS_MTP/ep0\""
+        echo "usb_epin_path \"$FFS_MTP/ep1\""
+        echo "usb_epout_path \"$FFS_MTP/ep2\""
+        echo "usb_epint_path \"$FFS_MTP/ep3\""
+        echo 'usb_max_packet_size 0x200'
+        echo 'manufacturer "nuubOS"'
+        echo "product \"$(usb_model)\""
+        echo "serial \"$(usb_serial)\""
+        echo 'firmware_version "nuubOS"'
+        echo 'interface "MTP"'
+        echo 'usb_vendor_id 0x1D6B'
+        echo 'usb_product_id 0x0104'
+        echo 'usb_class 0x6'
+        echo 'usb_subclass 0x1'
+        echo 'usb_protocol 0x1'
+        echo 'usb_dev_version 0x3008'
+        # Written to the card before the computer is told a copy is done
+        # (a cable pulled right after must not lose a game).
+        echo 'sync_when_close 0x1'
+        echo 'storage "/userdata" "nuubOS" "rw"'
+        if grep -q ' /media/sd2 ' /proc/mounts 2>/dev/null; then
+            echo 'storage "/media/sd2" "SD2" "rw,removable"'
+        fi
+    } > "$MTP_CONF.tmp" && mv "$MTP_CONF.tmp" "$MTP_CONF"
+}
+
+# Wait until a FunctionFS daemon has written its descriptors (ep1 appears).
+ffs_ready()
+{
+    i=0
+    while [ ! -e "$1/ep1" ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+    [ -e "$1/ep1" ]
+}
+
+usb_function()
+{
+    name="$1"; dir="$2"
+    mkdir -p "$GADGET/functions/ffs.$name" "$dir" || return 1
+    [ -e "$GADGET/configs/c.1/ffs.$name" ] || ln -s "$GADGET/functions/ffs.$name" "$GADGET/configs/c.1/" || return 1
+    grep -q " $dir functionfs " /proc/mounts || mount -t functionfs "$name" "$dir"
+}
+
+stop_usb()
+{
+    [ -d "$GADGET" ] && echo "" > "$GADGET/UDC" 2>/dev/null
+    pids=""
+    for p in /var/run/umtprd.pid /var/run/adbd.pid; do
+        [ -r "$p" ] && { pid="$(cat "$p")"; kill "$pid" 2>/dev/null && pids="$pids $pid"; }
+        rm -f "$p"
+    done
+    # They hold the FunctionFS files: gone before the unmount (up to 2 s).
+    for pid in $pids; do
+        i=0
+        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+        kill -9 "$pid" 2>/dev/null
+    done
+    for d in "$FFS_MTP" "$FFS_ADB"; do
+        grep -q " $d functionfs " /proc/mounts && umount "$d" 2>/dev/null
+    done
+    if [ -d "$GADGET" ]; then
+        rm -f "$GADGET"/configs/c.1/ffs.* 2>/dev/null
+        rmdir "$GADGET"/functions/ffs.* "$GADGET/configs/c.1/strings/0x409" "$GADGET/configs/c.1" \
+            "$GADGET/strings/0x409" "$GADGET" 2>/dev/null
+    fi
+    return 0
+}
+
+# The gadget with the enabled functions, bound to the OTG controller.
+start_usb()
+{
+    stop_usb
+    enabled mtp || enabled adb || return 0
+    udc="$(ls /sys/class/udc 2>/dev/null | head -n 1)"
+    [ -n "$udc" ] || { log "no USB device controller"; return 1; }
+    modprobe libcomposite 2>/dev/null
+    modprobe usb_f_fs 2>/dev/null
+    grep -q ' /sys/kernel/config configfs ' /proc/mounts || mount -t configfs none /sys/kernel/config
+    mkdir -p "$GADGET/strings/0x409" "$GADGET/configs/c.1/strings/0x409" || { log "no configfs gadget"; return 1; }
+    echo 0x1d6b > "$GADGET/idVendor"
+    echo 0x0104 > "$GADGET/idProduct"
+    echo 0x0100 > "$GADGET/bcdDevice"
+    echo 0x0200 > "$GADGET/bcdUSB"
+    echo nuubOS > "$GADGET/strings/0x409/manufacturer"
+    usb_model > "$GADGET/strings/0x409/product"
+    usb_serial > "$GADGET/strings/0x409/serialnumber"
+    echo "nuubOS" > "$GADGET/configs/c.1/strings/0x409/configuration"
+    echo 500 > "$GADGET/configs/c.1/MaxPower"
+    if enabled mtp; then
+        usb_function mtp "$FFS_MTP" && mtp_conf &&
+            start-stop-daemon -S -q -b -m -p /var/run/umtprd.pid --exec /usr/sbin/umtprd -- -conf "$MTP_CONF" &&
+            ffs_ready "$FFS_MTP" || log "MTP did not start"
+    fi
+    if enabled adb; then
+        usb_function adb "$FFS_ADB" &&
+            start-stop-daemon -S -q -b -m -p /var/run/adbd.pid --exec /usr/bin/adbd &&
+            ffs_ready "$FFS_ADB" || log "ADB did not start"
+    fi
+    echo "$udc" > "$GADGET/UDC" || { log "USB gadget not bound"; return 1; }
+}
+
+# A computer has the console open (the gadget is configured).
+usb_connected()
+{
+    [ "$(cat /sys/class/udc/*/state 2>/dev/null | head -n 1)" = configured ]
+}
+
 running()
 {
     case "$1" in
         ssh) pid_alive /var/run/dropbear.pid ;;
         smb) pidof ksmbd.mountd >/dev/null 2>&1 ;;
         web) pid_alive /var/run/nuubos-web.pid && pid_alive /var/run/nuubos-admind.pid ;;
+        mtp) pid_alive /var/run/umtprd.pid ;;
+        adb) pid_alive /var/run/adbd.pid ;;
     esac
 }
 
@@ -281,6 +422,7 @@ apply()
     for s in ssh smb web; do
         if enabled "$s"; then "start_$s"; else "stop_$s"; fi
     done
+    start_usb
 }
 
 address()
@@ -294,27 +436,41 @@ case "${1:-}" in
         apply
         ;;
     stop)
-        [ "$NO_DAEMONS" = 1 ] || { stop_web; stop_smb; stop_ssh; }
+        [ "$NO_DAEMONS" = 1 ] || { stop_usb; stop_web; stop_smb; stop_ssh; }
         ;;
     status)
         prepare >/dev/null 2>&1
-        for s in ssh smb web; do
+        for s in ssh smb web mtp adb; do
             if enabled "$s"; then e=1; else e=0; fi
             if [ "$NO_DAEMONS" != 1 ] && running "$s"; then r=1; else r=0; fi
             printf '%s=%s\nrunning_%s=%s\n' "$s" "$e" "$s" "$r"
         done
-        printf 'address=%s\nuser=%s\nweb_fingerprint=%s\nend=1\n' "$(address)" "$USER_NAME" "$(cat "$WEB_FP" 2>/dev/null)"
+        if [ "$NO_DAEMONS" != 1 ] && usb_connected; then u=1; else u=0; fi
+        printf 'usb_connected=%s\naddress=%s\nuser=%s\nweb_fingerprint=%s\nend=1\n' "$u" "$(address)" "$USER_NAME" "$(cat "$WEB_FP" 2>/dev/null)"
         ;;
     set)
         case "${2:-}:${3:-}" in
-            ssh:0|ssh:1|smb:0|smb:1|web:0|web:1) ;;
+            ssh:0|ssh:1|smb:0|smb:1|web:0|web:1|mtp:0|mtp:1|adb:0|adb:1) ;;
             *) echo "ERR usage"; exit 2 ;;
         esac
         prepare || { echo "ERR prepare"; exit 1; }
         conf_set "$(echo "$2" | tr a-z A-Z)" "$3" || { echo "ERR storage"; exit 1; }
         if [ "$NO_DAEMONS" != 1 ]; then
-            if [ "$3" = 1 ]; then "start_$2"; else "stop_$2"; fi
+            case "$2" in
+                # One gadget for both: rebuilt with what is enabled now.
+                mtp|adb) start_usb ;;
+                *) if [ "$3" = 1 ]; then "start_$2"; else "stop_$2"; fi ;;
+            esac
         fi
+        echo OK
+        ;;
+    mtp-conf)
+        # The umtprd configuration MTP starts with (also for the host test).
+        mtp_conf && cat "$MTP_CONF"
+        ;;
+    usb-restart)
+        # A second SD card came or went: MTP lists the storages it saw at start.
+        [ "$NO_DAEMONS" = 1 ] || { enabled mtp && start_usb; }
         echo OK
         ;;
     credential)
@@ -345,7 +501,7 @@ case "${1:-}" in
         esac
         ;;
     *)
-        echo "Usage: nuubos-remotectl start|stop|status|set ssh|smb|web 0|1|credential show|regenerate|keys list|add|remove FP" >&2
+        echo "Usage: nuubos-remotectl start|stop|status|set ssh|smb|web|mtp|adb 0|1|usb-restart|credential show|regenerate|keys list|add|remove FP" >&2
         exit 2
         ;;
 esac

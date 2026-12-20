@@ -1560,3 +1560,8 @@
 1563={0} saluran
 1564=Pangkas
 1565=Isi Layar
+1566=Transfer File USB (MTP)
+1567=Salin game dan file dari komputer lewat kabel USB
+1568=Terhubung ke komputer
+1569=Debugging USB (ADB)
+1570=Shell root untuk siapa pun yang memegang kabel. Untuk pengembang.
