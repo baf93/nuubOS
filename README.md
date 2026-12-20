@@ -80,6 +80,10 @@ Details and the exact device names: [Supported Devices](https://github.com/baf93
 3. Open the small `NUUBOS_BOOT` partition on the card, edit `nuubos.cfg` and set your
    device, for example `DEVICE=rg40xx-v` (Windows line endings, spaces and quotes are
    fine).
+   Some models were sold with a newer screen: if the screen stays black while you hear
+   the music (or shows garbled colours), use the variant name instead, for example
+   `DEVICE=rg40xx-v-v2` (see
+   [Supported Devices](https://github.com/baf93/nuubOS/wiki/Supported-Devices)).
 4. Put the card in slot 1 (SD1) and switch the console on. The first boot sets up the
    storage and opens the setup wizard.
 
