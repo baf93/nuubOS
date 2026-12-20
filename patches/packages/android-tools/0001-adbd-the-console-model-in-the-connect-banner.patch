@@ -1,0 +1,46 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] adbd: the console model in the connect banner
+
+The Debian adbd answers every CNXN as a Nexus 4 (occam/mako hardcoded),
+so adb devices -l listed a nuubOS console as a phone. Use the device
+tree model (non-alphanumerics as _) and nuubos/h700.
+
+diff -ruN a/core/adbd/adb.c b/core/adbd/adb.c
+--- a/core/adbd/adb.c
++++ b/core/adbd/adb.c
+@@ -301,14 +301,31 @@
+         "ro.product.device",
+     };
+     static const int num_cnxn_props = ARRAY_SIZE(cnxn_props);
+-    static const char *values[] = {
+-        "occam",
+-        "Nexus 4",
+-        "mako",
++    /* The console's own names, not a phone's (adb devices -l). */
++    static char model[64] = "nuubOS";
++    const char *values[] = {
++        "nuubos",
++        model,
++        "h700",
+     };
+     int i;
+     size_t remaining = bufsize;
+     size_t len;
++    FILE *fp = fopen("/sys/firmware/devicetree/base/model", "r");
++
++    if (fp) {
++        size_t n = fread(model, 1, sizeof(model) - 1, fp);
++
++        fclose(fp);
++        model[n] = '\0';
++        for (i = 0; model[i]; i++)
++            if (!isalnum((unsigned char)model[i]) && model[i] != '-' && model[i] != '.')
++                model[i] = '_';
++        while (i > 0 && model[i - 1] == '_')
++            model[--i] = '\0';
++        if (!model[0])
++            snprintf(model, sizeof(model), "nuubOS");
++    }
+ 
+     len = snprintf(buf, remaining, "%s::", adb_device_banner);
+     remaining -= len;

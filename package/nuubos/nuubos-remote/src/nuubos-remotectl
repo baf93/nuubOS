@@ -341,8 +341,33 @@ usb_function()
     grep -q " $dir functionfs " /proc/mounts || mount -t functionfs "$name" "$dir"
 }
 
+# After every unplug umtprd and adbd close and reopen ep0, and FunctionFS
+# then unregisters the whole gadget from the port (also with no_disconnect):
+# the next computer saw nothing (CubeXX 2026-12-20). While USB device mode
+# is on, bind it again once every function has its descriptors back
+# (1 s poll, no fork while bound: read is a shell builtin).
+usb_watch()
+{
+    udc="$(ls /sys/class/udc 2>/dev/null | head -n 1)"
+    mtp=0; adb=0
+    enabled mtp && mtp=1
+    enabled adb && adb=1
+    while sleep 1; do
+        read -r cur < "$GADGET/UDC" 2>/dev/null || exit 0
+        [ -n "$cur" ] && continue
+        [ "$mtp" = 1 ] && [ ! -e "$FFS_MTP/ep1" ] && continue
+        [ "$adb" = 1 ] && [ ! -e "$FFS_ADB/ep1" ] && continue
+        echo "$udc" > "$GADGET/UDC" 2>/dev/null
+    done
+}
+
 stop_usb()
 {
+    # The watcher first: it would bind the gadget again.
+    if [ -r /var/run/nuubos-usb-watch.pid ]; then
+        kill "$(cat /var/run/nuubos-usb-watch.pid)" 2>/dev/null
+        rm -f /var/run/nuubos-usb-watch.pid
+    fi
     [ -d "$GADGET" ] && echo "" > "$GADGET/UDC" 2>/dev/null
     pids=""
     for p in /var/run/umtprd.pid /var/run/adbd.pid; do
@@ -396,7 +421,8 @@ start_usb()
             start-stop-daemon -S -q -b -m -p /var/run/adbd.pid --exec /usr/bin/adbd &&
             ffs_ready "$FFS_ADB" || log "ADB did not start"
     fi
-    echo "$udc" > "$GADGET/UDC" || { log "USB gadget not bound"; return 1; }
+    echo "$udc" > "$GADGET/UDC" || log "USB gadget not bound yet"
+    start-stop-daemon -S -q -b -m -p /var/run/nuubos-usb-watch.pid --exec /bin/sh -- "$0" usb-watch
 }
 
 # A computer has the console open (the gadget is configured).
@@ -467,6 +493,9 @@ case "${1:-}" in
     mtp-conf)
         # The umtprd configuration MTP starts with (also for the host test).
         mtp_conf && cat "$MTP_CONF"
+        ;;
+    usb-watch)
+        usb_watch
         ;;
     usb-restart)
         # A second SD card came or went: MTP lists the storages it saw at start.

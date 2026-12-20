@@ -1,0 +1,38 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] usb: musb: gadget: do not flush an RX packet that came before the request
+
+musb_ep_restart() flushes the RX FIFO when a request is queued on an
+idle OUT endpoint. A packet the host sent before that is already in the
+FIFO and ACKed, so it is lost. Gadget drivers that keep a request queued
+never notice; FunctionFS queues one per read(), and MTP (umtprd) lost the
+data phase that follows a command at once: SendObjectInfo hung, copies
+from a computer failed or came out truncated (nuubOS USB file transfer,
+2026-12-20). Keeping the flush only for an empty FIFO still lost a
+packet landing between the RXCSR read and the flush (1 copy in 3).
+Hand a waiting packet to the request, never flush.
+
+diff -ruN a/drivers/usb/musb/musb_gadget.c b/drivers/usb/musb/musb_gadget.c
+--- a/drivers/usb/musb/musb_gadget.c
++++ b/drivers/usb/musb/musb_gadget.c
+@@ -1170,10 +1170,18 @@
+ 	if (req->tx) {
+ 		txstate(musb, req);
+ 	} else {
++		/*
++		 * No FIFO flush here: a packet the host sent before this
++		 * request was queued is already in the FIFO and was ACKed,
++		 * and flushing it loses it for good (also one that lands
++		 * between reading RXCSR and the flush). FunctionFS queues one
++		 * request per read(), so an MTP command followed at once by
++		 * its data phase lost the data. A waiting packet goes to the
++		 * request now; a later one raises the RX interrupt.
++		 */
+ 		csr = musb_readw(epio, MUSB_RXCSR);
+-		csr |= MUSB_RXCSR_FLUSHFIFO | MUSB_RXCSR_P_WZC_BITS;
+-		musb_writew(epio, MUSB_RXCSR, csr);
+-		musb_writew(epio, MUSB_RXCSR, csr);
++		if (csr & MUSB_RXCSR_RXPKTRDY)
++			rxstate(musb, req);
+ 	}
+ }
+ 
