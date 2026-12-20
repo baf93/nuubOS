@@ -788,7 +788,7 @@ fn main() {
         ("gaming_extras", Box::new(|ui| { ui.set_gaming_index(12); ui.set_gaming_scroll(8); })),
         ("library_preview", Box::new(|ui| {
             ui.set_settings_selected_index(4); ui.set_settings_view(0); ui.set_gaming_index(0); ui.set_gaming_scroll(0);
-            ui.set_gaming_split(3); ui.set_gaming_split2(9); ui.set_gaming_split3(0);
+            ui.set_gaming_split(3); ui.set_gaming_split2(10); ui.set_gaming_split3(0);
             ui.set_gaming_label0(s(ui, 704).into()); ui.set_gaming_label1(s(ui, 1484).into());
             ui.set_gaming_label2(s(ui, 1485).into()); ui.set_gaming_label3("".into());
             ui.set_gaming_scope(s(ui, 313).into());
@@ -796,11 +796,13 @@ fn main() {
                 (&s(ui, 1467), "", &s(ui, 1468), false, 1), (&s(ui, 792), "ScreenScraper", "", true, -1),
                 (&s(ui, 1419), &s(ui, 1421), "", true, -1), (&s(ui, 565), &s(ui, 566), &s(ui, 803), false, -1),
                 (&s(ui, 568), "", &s(ui, 569), false, -1), (&s(ui, 798), "", &s(ui, 799), false, -1),
-                (&s(ui, 868), "", &s(ui, 869), false, -1), (&s(ui, 576), "", &s(ui, 581), true, -1),
+                (&s(ui, 868), "", &s(ui, 869), false, -1),
+                (&s(ui, 1544), "", &s(ui, 1545), false, -1), (&s(ui, 576), "", &s(ui, 581), true, -1),
                 (&s(ui, 1257), &s(ui, 1258), &s(ui, 1260), false, -1)]));
         })),
         ("library", Box::new(|ui| { ui.set_settings_view(78); ui.set_gaming_index(0); })),
-        ("library_files", Box::new(|ui| { ui.set_gaming_index(9); ui.set_gaming_scroll(7); })),
+        ("library_reset", Box::new(|ui| { ui.set_gaming_index(9); ui.set_gaming_scroll(7); })),
+        ("library_files", Box::new(|ui| { ui.set_gaming_index(10); ui.set_gaming_scroll(8); })),
         ("game_hotkeys", Box::new(|ui| {
             ui.set_settings_view(55); ui.set_gen_index(1); ui.set_gen_scroll(0); ui.set_gen_split(0);
             ui.set_gen_section(s(ui, 772).into()); ui.set_gen_select(true);
