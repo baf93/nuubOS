@@ -38,7 +38,7 @@ pub fn changed(topic: &str) {
 /* Socket services: (topic, socket name, line that ends a snapshot).
  * statusd only says "changed". Audio has few subscriber slots (the Quick
  * Menu OSD needs one): its D-Bus signal is used instead. */
-const SOCKETS: [(&str, &str, &str); 10] = [
+const SOCKETS: [(&str, &str, &str); 11] = [
     ("status", "statusd", "changed"),
     ("system", "systemd", "end=1"),
     ("users", "usersd", "end=1"),
@@ -49,6 +49,7 @@ const SOCKETS: [(&str, &str, &str); 10] = [
     ("emu", "emud", "end=1"),
     ("sync", "syncd", "end=1"),
     ("tailscale", "tsd", "end=1"),
+    ("zerotier", "ztd", "end=1"),
 ];
 const BUSES: [(&str, &str); 6] = [
     ("audio", "Audio"),

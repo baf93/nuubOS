@@ -1,0 +1,10 @@
+config BR2_PACKAGE_ZEROTIER_ONE
+	bool "zerotier-one"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	help
+	  ZeroTier One, the ZeroTier network client (MPL-2.0, without
+	  the source-available controller). Driven by nuubos-ztd, only
+	  while the user keeps ZeroTier on (GitHub #63).
+
+	  https://github.com/zerotier/ZeroTierOne

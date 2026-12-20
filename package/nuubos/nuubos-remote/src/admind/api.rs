@@ -182,6 +182,7 @@ pub fn topic(t: &str, q: &dyn Fn(&str) -> String) -> R {
         "ssh_keys" => kv(&tool_ok("nuubos-remotectl", &["keys", "list"])?),
         "sync" => kv(&sock("syncd", "STATUS")?),
         "tailscale" => kv(&sock("tsd", "STATUS")?),
+        "zerotier" => kv(&sock("ztd", "STATUS")?),
         "scraper" => kv(&tool_ok("nuubos-scraper", &["account", "status"])?),
         "bios" => kv(&tool_ok("nuubos-biosctl", &["status"])?),
         "storage" => kv(&tool_ok("nuubos-storagectl", &["status"]).unwrap_or_default()),
@@ -481,6 +482,22 @@ pub fn action(b: &Value) -> R {
             let cmd = op[3..].to_ascii_uppercase();
             svc::reply_ok(&sock_timeout("tsd", &cmd, Duration::from_secs(30))?)?;
             done("tailscale")
+        }
+
+        /* ZeroTier (nuubos-ztd, GitHub #63): on/off, join/leave a network. */
+        "zt.enable" | "zt.disable" => {
+            let cmd = op[3..].to_ascii_uppercase();
+            svc::reply_ok(&sock_timeout("ztd", &cmd, Duration::from_secs(20))?)?;
+            done("zerotier")
+        }
+        "zt.join" | "zt.leave" => {
+            let id = a("network").trim().to_ascii_lowercase();
+            if id.len() != 16 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err("value".into());
+            }
+            let cmd = if op == "zt.join" { "JOIN" } else { "LEAVE" };
+            svc::reply_ok(&sock_timeout("ztd", &format!("{cmd} {id}"), Duration::from_secs(20))?)?;
+            done("zerotier")
         }
 
         /* Wi-Fi (org.nuubOS.Wifi1). */

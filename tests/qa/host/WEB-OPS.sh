@@ -2,7 +2,7 @@
 # level: nightly
 # layer: H
 # timeout: 300
-# covers: web.op:* web.topic:status web.topic:system web.topic:audio web.topic:users web.topic:localization web.topic:regional web.topic:library web.topic:jobs web.topic:emu web.topic:emu_settings web.topic:timezones web.topic:keyboards web.topic:filters web.topic:systems web.topic:remote web.topic:password web.topic:ssh_keys web.topic:sync web.topic:tailscale web.topic:scraper web.topic:bios web.topic:storage web.topic:media web.topic:shares web.topic:recovery web.topic:roots web.topic:update web.topic:ra web.topic:themes web.topic:display web.topic:avatars web.topic:games web.topic:search web.topic:details web.topic:game_settings web.topic:system_settings web.topic:files
+# covers: web.op:* web.topic:status web.topic:system web.topic:audio web.topic:users web.topic:localization web.topic:regional web.topic:library web.topic:jobs web.topic:emu web.topic:emu_settings web.topic:timezones web.topic:keyboards web.topic:filters web.topic:systems web.topic:remote web.topic:password web.topic:ssh_keys web.topic:sync web.topic:tailscale web.topic:zerotier web.topic:scraper web.topic:bios web.topic:storage web.topic:media web.topic:shares web.topic:recovery web.topic:roots web.topic:update web.topic:ra web.topic:themes web.topic:display web.topic:avatars web.topic:games web.topic:search web.topic:details web.topic:game_settings web.topic:system_settings web.topic:files
 # The admind host build: .cache/nuubos/qa-host-target (built in the container,
 # docs/dev/qa.md "Host builds"); NUUBOS_ADMIND overrides it.
 ad="${NUUBOS_ADMIND:-$REPO/.cache/nuubos/qa-host-target/release/nuubos-admind}"

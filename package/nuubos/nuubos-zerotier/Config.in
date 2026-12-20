@@ -1,0 +1,13 @@
+config BR2_PACKAGE_NUUBOS_ZEROTIER
+	bool "nuubos-zerotier"
+	depends on BR2_USE_MMU
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_CJSON
+	select BR2_PACKAGE_LIBCURL
+	select BR2_PACKAGE_ZEROTIER_ONE
+	help
+	  ZeroTier for the console (GitHub #63): nuubos-ztd runs
+	  zerotier-one while the user keeps it on, joins and leaves
+	  networks and publishes its state (socket /run/nuubos/ztd.sock);
+	  nuubos-ztctl is its command line.

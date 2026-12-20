@@ -3702,10 +3702,10 @@ export component HomeWindow inherits Window {
     property <bool> shell-covered: root.details-page || root.app-page-shown
         || (root.media-open && root.settings-title-view == 65)
         || (root.files-open && root.settings-title-view == 58);
-    /* Generic-row pages: 50-67, 70 Find a Game, 71 Collections, 73 Tailscale, 75 Data on SD2, 76/77 System Settings. */
+    /* Generic-row pages: 50-67, 70 Find a Game, 71 Collections, 73 Tailscale, 75 Data on SD2, 76/77 System Settings, 79 ZeroTier. */
     property <bool> gen-view: (root.settings-view >= 50 && root.settings-view <= 67) || root.settings-view == 28
         || root.settings-view == 70 || root.settings-view == 71 || root.settings-view == 73
-        || (root.settings-view >= 75 && root.settings-view <= 77);
+        || (root.settings-view >= 75 && root.settings-view <= 77) || root.settings-view == 79;
     in-out property <string> details-meta: "";
     in-out property <image> details-backdrop;
     in-out property <bool> details-has-backdrop: false;
@@ -4191,6 +4191,8 @@ export component HomeWindow inherits Window {
         : root.settings-view == 45 ? root.i18n-strings[313]
         /* Tailscale is the console's (one tailnet, whoever plays). */
         : root.settings-view == 73 ? root.i18n-strings[313]
+        /* ZeroTier too (one node, whoever plays). */
+        : root.settings-view == 79 ? root.i18n-strings[313]
         /* PortMaster and the ports are shared by every user. */
         : root.settings-view == 74 ? root.i18n-strings[313]
         /* System Settings are the user's, like Game Settings. */
@@ -5416,6 +5418,7 @@ export component HomeWindow inherits Window {
                         : root.settings-title-view == 70 ? root.i18n-strings[827]
                         : root.settings-title-view == 71 ? root.i18n-strings[537]
                         : root.settings-title-view == 73 ? root.i18n-strings[1328]
+                        : root.settings-title-view == 79 ? root.i18n-strings[1550]
                         : root.settings-title-view == 75 ? root.i18n-strings[1435]
                         : root.settings-title-view == 76 || root.settings-title-view == 77 ? root.i18n-strings[1454]
                         : root.i18n-strings[3];

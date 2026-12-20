@@ -50,12 +50,12 @@ Order (mine, user: "fai tu un ordine che abbia senso"):
    4. Sharing: Discord #themes, a theme gallery (repo + download from the console), previews made by ui-shot at the 4 resolutions.
 4. Features, each themeable from birth (rough order: small and asked-for first):
    1. Quick Menu opening when going to sleep (TraceFractal 1582076901088821318); Wi-Fi and Bluetooth toggles in the Quick Menu (Discord 1570552343576191087: check what exists); keyboard improvements (Discord 1580621582047379516). 2026-12-19: Wi-Fi/BT toggles (nightly 2), keyboard cursor L2/R2 (nightly 2) and list position (nightly 3) already exist; DONE 2026-12-19 (8b941a6 + db0ff4a): Quick Menu on Sleep (toggle, off by default) and Left/Right on State Slot (emulation.md "Quick Menu on Sleep"); QA PWR-5 PASS x3 on the CubeXX.
-   2. ZeroTier in Connectivity (#63).
+   2. ZeroTier in Connectivity (#63). IMPLEMENTED 2026-12-20 (connectivity.md "ZeroTier"): zerotier-one 1.16.2 in the image, nuubos-ztd, Home + web page; host test + ZT-1 PASS on the CubeXX. Left: a real join (needs a network of the user's), page by hand.
    3. Save folders per core or per game, flat or by game (Discord 1568875572346622042, 1580279184494698657; Syncthing with other devices).
    4. Advanced Search for PS2/3DS/GameCube/Vita/Wii (Discord 1580653051063304192).
    5. Music keeps playing with the lid closed; microphone / USB-C audio (Discord 1568748240990634115).
    6. IPTV .m3u playlists in Media with manual crop (K1aus 1581983370034942084).
-   7. More shaders and user bezels per system/game (roadmap.md). Reddit 2026-12-19 (user on RG34XX SP + RG40XX-V since RC2): LCD3x for handhelds in particular.
+   7. MOVED TO THEMING (user 2026-12-19: "shader e bezel vanno con temi", to be designed with the theme target discussion). More shaders and user bezels per system/game (roadmap.md). Reddit 2026-12-19 (user on RG34XX SP + RG40XX-V since RC2): LCD3x for handhelds in particular.
    8. USB device mode: MTP (copy games from a PC over the cable) and ADB (roadmap.md, the main Reddit ask).
    9. External apps in Applications (#36, Grout / RomM save sync).
    10. Standalone emulators (#46, PPSSPP first; EPIC-014 removed 2026-10-07, reopened by the user 2026-12-19): emud drives them like RetroArch (Quick Menu, saves, hotkeys, screenshots).

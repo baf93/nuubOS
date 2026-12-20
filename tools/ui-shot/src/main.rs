@@ -2022,6 +2022,22 @@ fn main() {
         ui.set_sync_guide_index(-1); ui.set_sync_guide_step(-1); ui.set_sync_guide_open(true);
     })));
     scenes.push(("ts_closed", Box::new(|ui| { ui.set_sync_guide_open(false); ui.set_settings_open(false); })));
+    /* ZeroTier (GitHub #63): page 79 with a connected network and one
+     * waiting for approval. */
+    scenes.push(("zt_page", Box::new(|ui| {
+        ui.set_launch_open(false);
+        ui.set_settings_open(true); ui.set_details_active(false);
+        ui.set_settings_selected_index(1); ui.set_settings_view(79); ui.set_gen_index(0); ui.set_gen_scroll(0);
+        ui.set_gen_section(s(ui, 1550).to_uppercase().into()); ui.set_gen_select(true);
+        ui.set_gen_split(0); ui.set_gen_split2(0);
+        ui.set_gen_rows(gen(&[
+            (&s(ui, 1550), "", &s(ui, 198), false, 1),
+            (&s(ui, 1554), "8bb37b5f6e", &s(ui, 1555), false, -1),
+            (&s(ui, 1552), "", "", true, -1),
+            ("home-lan", "10.147.17.5", &s(ui, 198), false, -1),
+            ("d3ecf5726d1a2b3c", "", &s(ui, 1556), false, -1)]));
+    })));
+    scenes.push(("zt_closed", Box::new(|ui| { ui.set_settings_open(false); })));
     /* Media (2026-10-12): shelves, grid, album, Now Playing. */
     fn mtile(title: &str, sub: &str, kind: i32, art: Option<slint::Image>, progress: f32, badge: &str, tint: (u8, u8, u8)) -> MediaTile {
         MediaTile { title: title.into(), subtitle: sub.into(), has_art: art.is_some(), art: art.unwrap_or_default(), kind, progress,

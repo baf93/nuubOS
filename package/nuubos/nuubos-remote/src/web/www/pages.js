@@ -951,8 +951,9 @@ page('connectivity', 'settings', () => C(5, 'Connectivity'), async (path) => {
   if (path[0] === 'devices') return btDevicesPage();
   if (path[0] === 'keys') return sshKeysPage();
   if (path[0] === 'tailscale') return tailscalePage();
-  const [w, b, r, keys, ts] = await Promise.all([get('wifi').catch(() => null), get('bluetooth').catch(() => null), get('remote'), get('ssh_keys').catch(() => ({})),
-    get('tailscale').catch(() => ({}))]);
+  if (path[0] === 'zerotier') return zerotierPage();
+  const [w, b, r, keys, ts, zt] = await Promise.all([get('wifi').catch(() => null), get('bluetooth').catch(() => null), get('remote'), get('ssh_keys').catch(() => ({})),
+    get('tailscale').catch(() => ({})), get('zerotier').catch(() => ({}))]);
   const addr = r.address || '';
   const nodes = [section(C(156, 'WI-FI'), 'device')];
   if (w) {
@@ -983,6 +984,8 @@ page('connectivity', 'settings', () => C(5, 'Connectivity'), async (path) => {
     row({ key: 'tailscale', title: C(1328, 'Tailscale'), chevron: true,
       value: !on01(ts.installed) ? '' : on01(ts.enabled) ? C(222, 'On') : C(54, 'Off'),
       detail: on01(ts.enabled) && ts.state === 'Running' && ts.ip ? ts.ip : tsStatus(ts), on: () => go('connectivity/tailscale') }),
+    row({ key: 'zerotier', title: C(1550, 'ZeroTier'), chevron: true, value: on01(zt.enabled) ? C(222, 'On') : C(54, 'Off'),
+      detail: ztAddress(zt) || ztStatus(zt), on: () => go('connectivity/zerotier') }),
     row({ key: 'pw', title: C(172, 'Password'), value: revealed || '••••-••••-••••',
       detail: revealed ? C(604, 'Only on networks you trust. Never exposed to the Internet.') : C(608, 'Press to show'), on: async () => {
         revealed = revealed ? '' : (await get('password', {}, true)).password;
@@ -990,7 +993,7 @@ page('connectivity', 'settings', () => C(5, 'Connectivity'), async (path) => {
       } }),
     row({ key: 'regen', title: C(606, 'Regenerate Password'), detail: C(607, 'The old password stops working') + ' • ' + T('signs_out'),
       arm: { prompt: C(191, 'Press again to confirm') }, on: async () => { await act('remote.regenerate'); showLogin(T('password_changed')); } })));
-  return { title: C(5, 'Connectivity'), nodes, topics: ['wifi', 'bluetooth', 'remote', 'ssh_keys', 'tailscale'] };
+  return { title: C(5, 'Connectivity'), nodes, topics: ['wifi', 'bluetooth', 'remote', 'ssh_keys', 'tailscale', 'zerotier'] };
 });
 
 /* Tailscale (nuubos-tsd): the same rows as the console page (tsui.rs); the
@@ -1001,6 +1004,50 @@ function tsStatus(ts) {
   if (!on01(ts.ready)) return C(1025, 'Starting…');
   return { Running: C(198, 'Connected'), NeedsLogin: C(1331, 'Sign in to your tailnet'),
     NeedsMachineAuth: C(1334, 'Waiting for approval in your tailnet'), Stopped: C(159, 'Not connected') }[ts.state] || C(1025, 'Starting…');
+}
+
+/* ZeroTier (nuubos-ztd, GitHub #63): the same rows as the console page
+ * (ztui.rs). One network=... line is a field list, several a list of them. */
+function ztNetworks(zt) {
+  const n = zt.network;
+  if (!Array.isArray(n)) return [];
+  return (Array.isArray(n[0]) ? n : [n]).map((f) => ({ id: f[0], name: f[1] || '', status: f[2] || '', ips: (f[3] || '').split(',').filter(Boolean) }));
+}
+function ztAddress(zt) {
+  if (!on01(zt.enabled) || !on01(zt.ready)) return '';
+  const n = ztNetworks(zt).find((x) => x.status === 'OK' && x.ips.length);
+  return n ? n.ips[0] : '';
+}
+function ztStatus(zt) {
+  if (on01(zt.failed)) return C(93, 'Failed');
+  if (!on01(zt.enabled)) return C(1551, 'Reach this console from anywhere through your ZeroTier networks');
+  if (!on01(zt.ready)) return C(1025, 'Starting…');
+  if (!on01(zt.online)) return C(445, 'Offline');
+  return ztNetworks(zt).some((x) => x.status === 'OK') ? C(198, 'Connected') : C(444, 'Online');
+}
+function ztNetworkStatus(n) {
+  return { OK: C(198, 'Connected'), REQUESTING_CONFIGURATION: C(254, 'Connecting to {0}…', n.id),
+    ACCESS_DENIED: C(1556, 'Waiting for approval in the network'), NOT_FOUND: C(1557, 'Network not found') }[n.status] || C(93, 'Failed');
+}
+
+async function zerotierPage() {
+  const zt = await get('zerotier', {}, true);
+  const list = [row({ key: 'on', title: C(1550, 'ZeroTier'), detail: ztStatus(zt), toggle: on01(zt.enabled), set: (v) => act(v ? 'zt.enable' : 'zt.disable') })];
+  if (on01(zt.enabled) && on01(zt.ready)) {
+    list.push(row({ key: 'node', title: C(1554, 'Node ID'), value: zt.node || '', detail: C(1555, "Approve this ID in your network's settings if it asks") }));
+    list.push(row({ key: 'join', title: C(1552, 'Join Network'), icon: 'plus', on: async () => {
+      const v = await form(C(1552, 'Join Network'), [{ name: 'network', label: C(1553, 'Network ID (16 characters)') }]);
+      if (!v) return;
+      const id = v.network.replace(/\s+/g, '').toLowerCase();
+      if (!/^[0-9a-f]{16}$/.test(id)) { toast(C(1559, 'Invalid Network ID'), '', true); return; }
+      await act('zt.join', { network: id });
+    } }));
+    for (const n of ztNetworks(zt)) {
+      list.push(row({ key: 'net:' + n.id, title: n.name || n.id, value: n.ips[0] || '', detail: ztNetworkStatus(n),
+        arm: { prompt: C(1558, 'Press again to leave this network') }, on: () => act('zt.leave', { network: n.id }) }));
+    }
+  }
+  return { title: C(1550, 'ZeroTier'), back: 'connectivity', nodes: [section(C(1550, 'ZeroTier').toUpperCase(), 'device'), group(list)], topics: ['zerotier'] };
 }
 
 async function tailscalePage() {

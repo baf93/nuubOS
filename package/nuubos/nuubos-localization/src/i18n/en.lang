@@ -1538,3 +1538,13 @@
 1537=Night Light Ends
 1538=Quick Menu on Sleep
 1539=Sleeping during a game opens the Quick Menu, so the game waits paused
+1550=ZeroTier
+1551=Reach this console from anywhere through your ZeroTier networks
+1552=Join Network
+1553=Network ID (16 characters)
+1554=Node ID
+1555=Approve this ID in your network's settings if it asks
+1556=Waiting for approval in the network
+1557=Network not found
+1558=Press again to leave this network
+1559=Invalid Network ID

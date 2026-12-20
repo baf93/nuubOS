@@ -184,6 +184,8 @@ BR2_PACKAGE_NUUBOS_CAST=y
 BR2_PACKAGE_SYNCTHING=y
 BR2_PACKAGE_NUUBOS_SYNC=y
 BR2_PACKAGE_NUUBOS_TAILSCALE=y
+# ZeroTier (GitHub #63): the client is in the image, run only while on.
+BR2_PACKAGE_NUUBOS_ZEROTIER=y
 # Ports (EPIC-058): PortMaster is downloaded on the device; the image holds
 # the sandbox and what ports expect (bash, Python 3, SDL2 + extras).
 BR2_PACKAGE_NUUBOS_PORTS=y

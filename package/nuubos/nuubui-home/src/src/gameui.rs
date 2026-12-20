@@ -1315,6 +1315,10 @@ pub(crate) fn render(ui: &HomeWindow) {
         crate::tsui::render(ui);
         return;
     }
+    if view == crate::ztui::VIEW {
+        crate::ztui::render(ui);
+        return;
+    }
     if !(50..=56).contains(&view) && view != 63 && view != SYSTEMS_VIEW && view != SYSTEM_VIEW {
         return;
     }
@@ -3162,6 +3166,9 @@ fn service_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
     /* Tailscale: its own page (nuubos-tsd). */
     let (ts_value, ts_detail) = crate::tsui::summary(ui);
     rows.push(("tailscale".into(), GenRow { navigates: true, ..row(tr(ui, 1328, "Tailscale"), ts_value, ts_detail) }, true));
+    /* ZeroTier: its own page (nuubos-ztd, GitHub #63). */
+    let (zt_value, zt_detail) = crate::ztui::summary(ui);
+    rows.push(("zerotier".into(), GenRow { navigates: true, ..row(tr(ui, 1550, "ZeroTier"), zt_value, zt_detail) }, true));
     rows.push(("password".into(), row(tr(ui, 172, "Password"),
         if st.remote_password.is_empty() { "••••-••••-••••".into() } else { st.remote_password.clone() },
         if st.remote_password.is_empty() { tr(ui, 608, "Press to show") }
@@ -3248,6 +3255,10 @@ pub fn services_confirm(ui: &HomeWindow, index: i32) {
                 None, |ui, _| refresh_services(ui));
         }
         "tailscale" => open_tailscale(ui),
+        "zerotier" => {
+            set_back(ui, 1);
+            show(ui, crate::ztui::VIEW);
+        }
         "password" => {
             /* The local console is the trusted place to read it (EPIC-039). */
             tool_then(ui, "/usr/sbin/nuubos-remotectl", vec!["credential".into(), "show".into()], None, |ui, out| {
@@ -3525,6 +3536,7 @@ fn page_confirm(ui: &HomeWindow, view: i32, key: &str) {
         }
         (66, k) => crate::syncui::page_confirm(ui, k),
         (crate::tsui::VIEW, k) => crate::tsui::page_confirm(ui, k),
+        (crate::ztui::VIEW, k) => crate::ztui::page_confirm(ui, k),
         (63, "update-notes") => {
             let (version, notes) = STATE.with(|st| {
                 let st = st.borrow();

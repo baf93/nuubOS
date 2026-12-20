@@ -106,6 +106,8 @@ def build_args(arm, root):
         'scraper.apikey': {'key': 'qakey'},
         'scraper.game': {'id': '0123456789abcdef', 'mode': ''},
         'display.nightlight.schedule': {'start': '1260', 'end': '420'},
+        'zt.join': {'network': '8056c2e21c000001'},
+        'zt.leave': {'network': '8056c2e21c000001'},
     }
     args.update(special.get(op, {}))
     if op in ('scraper.bulk', 'time.set'):
@@ -124,6 +126,8 @@ def expected(arm, op):
         return ('sock', 'jobd', 'SUBMIT\t' + kind)
     if op.startswith('ts.'):
         return ('sock', 'tsd', op[3:].upper())
+    if op.startswith('zt.'):
+        return ('sock', 'ztd', {'zt.join': 'JOIN 8056c2e21c000001', 'zt.leave': 'LEAVE 8056c2e21c000001'}.get(op, op[3:].upper()))
     m = re.search(r'(?:sock_ok|sock_timeout|sock)\("([a-z]+)",\s*(?:&format!\()?(?:if [^{]+\{ )?"([^"{]*)', t)
     if m:
         pre = m.group(2).replace('\\t', '\t')
