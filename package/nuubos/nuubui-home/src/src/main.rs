@@ -5873,6 +5873,11 @@ fn route_input_action(
     if mediaui::music_skip_input(action) {
         return;
     }
+    /* Music with a clamshell's lid closed (nuubos-systemd): the screen is
+     * off until the lid opens; every other key is ignored (a bag). */
+    if std::path::Path::new("/run/nuubos/lid-screen-off").exists() {
+        return;
+    }
     /* Media Screen Off: only Start (or Power, Quick Menu) wakes it. */
     if mediaui::screen_off_input(weak, action) {
         return;

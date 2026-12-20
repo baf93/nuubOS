@@ -6284,7 +6284,15 @@ fn handle_event(
      * the screen back on and does nothing else; the menu does not open. */
     if fs::metadata(SCREEN_OFF_FILE).is_ok() {
         if event.action == "power" {
-            wake_screen();
+            /* Music with a clamshell's lid closed (nuubos-systemd): Power
+             * sleeps, as the lid would without music. */
+            if fs::metadata("/run/nuubos/lid-screen-off").is_ok() {
+                thread::spawn(|| {
+                    let _ = Command::new("/usr/bin/nuubos-systemctl").arg("sleep").status();
+                });
+            } else {
+                wake_screen();
+            }
         }
         return Ok(());
     }

@@ -109,6 +109,8 @@ struct runtime_state {
     long long last_sleep_elapsed_ms;
     int lid_fd;                 /* clamshells (SP): gpio-keys SW_LID, else -1 */
     bool lid_closed;
+    bool lid_music;             /* lid closed with music playing: screen off, awake */
+    long long lid_music_quiet_ms; /* since when nothing plays (0 = playing) */
 
     bool notifications_ready;
 };
@@ -700,10 +702,13 @@ static void run_restart(struct runtime_state *st)
     mark_activity(st);
 }
 
+static void lid_music_clear(struct runtime_state *st);
+
 static void enter_sleep_mode(struct runtime_state *st, bool by_lid)
 {
     int suspend_rc;
 
+    lid_music_clear(st);
     run_pre_power_hook("sleep");
     lighting_sleep();
     st->idle_stage = IDLE_SLEEPING;
@@ -861,14 +866,106 @@ static bool set_wake_alarm(long long seconds)
     return done;
 }
 
+/*
+ * Music with the lid closed (nightly 4, open-items 4.5): a clamshell closed
+ * while the Media app plays music (nuubos-mediad's media-playing holds
+ * "audio"; never a video) only turns the screen off, like Media's Screen
+ * Off, and keeps playing. LID_SCREEN_OFF tells nuubUI to ignore the keys
+ * (a bag). Opening the lid turns the screen back on; music over (nothing
+ * playing for LID_MUSIC_QUIET_MS: pauses between tracks are short) with
+ * the lid still closed sleeps as a lid close does.
+ */
+#define MEDIA_PLAYING "/run/nuubos/media-playing"
+#define LID_SCREEN_OFF "/run/nuubos/lid-screen-off"
+#define LID_MUSIC_QUIET_MS 3000LL
+#define LID_MUSIC_POLL_MS 1000
+
+static bool music_playing(void)
+{
+    char kind[16];
+
+    return read_text_file(MEDIA_PLAYING, kind, sizeof(kind)) == 0 && !strncmp(kind, "audio", 5);
+}
+
+static void display_screen(const char *state)
+{
+    char *argv[] = { "/usr/bin/nuubos-displayctl", "screen", (char *)state, NULL };
+
+    (void)run_argv(argv);
+}
+
+static void lid_music_clear(struct runtime_state *st)
+{
+    if (!st->lid_music)
+        return;
+    st->lid_music = false;
+    st->lid_music_quiet_ms = 0;
+    unlink(LID_SCREEN_OFF);
+}
+
+static void lid_sleep(struct runtime_state *st);
+
 static void lid_policy(struct runtime_state *st)
 {
     bool was_closed = st->lid_closed;
-    long long deep_at = boottime_ms() + LID_DEEP_AFTER_S * 1000LL;
 
     refresh_lid(st);
+    if (st->lid_music) {
+        if (!st->lid_closed) {
+            lid_music_clear(st);
+            display_screen("on");
+            mark_activity(st);
+        }
+        return;
+    }
     if (!st->lid_closed || was_closed || st->idle_stage != IDLE_ACTIVE)
         return;
+    if (!hdmi_active() && music_playing()) {
+        FILE *f = fopen(LID_SCREEN_OFF, "w");
+
+        if (f)
+            fclose(f);
+        st->lid_music = true;
+        st->lid_music_quiet_ms = 0;
+        display_screen("off");
+        notify_subscribers();
+        return;
+    }
+    lid_sleep(st);
+}
+
+/* Lid music, every LID_MUSIC_POLL_MS: the music ended with the lid closed. */
+static void lid_music_tick(struct runtime_state *st)
+{
+    long long now = boottime_ms();
+
+    if (!st->lid_music)
+        return;
+    refresh_lid(st);
+    if (!st->lid_closed) {
+        lid_music_clear(st);
+        display_screen("on");
+        mark_activity(st);
+        return;
+    }
+    if (music_playing()) {
+        st->lid_music_quiet_ms = 0;
+        return;
+    }
+    if (!st->lid_music_quiet_ms) {
+        st->lid_music_quiet_ms = now;
+        return;
+    }
+    if (now - st->lid_music_quiet_ms < LID_MUSIC_QUIET_MS)
+        return;
+    /* enter_sleep_mode clears lid music and wakes with the screen on. */
+    lid_sleep(st);
+}
+
+static void lid_sleep(struct runtime_state *st)
+{
+    long long deep_at = boottime_ms() + LID_DEEP_AFTER_S * 1000LL;
+
     st->lid_deep = false;
     for (int i = 0; i <= LID_MAX_RESLEEPS && st->lid_closed && !hdmi_active(); i++) {
         bool was_hyper = sleep_is_hyper(st, true);
@@ -1650,6 +1747,8 @@ static int next_policy_timeout_ms(const struct runtime_state *st)
 
     if (st->idle_stage == IDLE_ACTIVE && st->cfg.sleep_after_min > 0)
         target = timeout_ms(st->cfg.sleep_after_min);
+    if (st->lid_music)
+        timeout = LID_MUSIC_POLL_MS;
 
     if (target >= 0) {
         long long remaining = target - elapsed;
@@ -1717,6 +1816,8 @@ int main(void)
         }
         int rc=poll(pf,n,next_policy_timeout_ms(&st));
         if(rc<0){if(errno==EINTR)continue;break;}
+        /* Every wake, not only timeouts: other sockets may keep poll busy. */
+        lid_music_tick(&st);
         if(rc==0){
             idle_policy_tick(&st);
             continue;

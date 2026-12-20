@@ -597,19 +597,24 @@ static void reply(struct client *c, const char *text)
 		close_client(c);
 }
 
+/* media-playing holds the kind (audio|video): nuubos-systemd keeps music
+ * going with a clamshell's lid closed, never a video. */
 static void playing_mark(void)
 {
 	static int marked = -1;
-	int now = s.state == PLAYING;
+	int now = s.state == PLAYING ? (s.video ? 2 : 1) : 0;
 
 	if (now == marked)
 		return;
 	marked = now;
 	if (now) {
-		FILE *fp = fopen(PLAYING_MARK, "w");
+		FILE *fp = fopen(PLAYING_MARK ".tmp", "w");
 
-		if (fp)
-			fclose(fp);
+		if (fp) {
+			fputs(now == 2 ? "video\n" : "audio\n", fp);
+			if (fclose(fp) == 0)
+				rename(PLAYING_MARK ".tmp", PLAYING_MARK);
+		}
 	} else {
 		unlink(PLAYING_MARK);
 	}
