@@ -46,7 +46,8 @@ cc_updatectl() # OUTPUT [EXTRA...]
         -DCHANNEL_FILE="\"$R/state/update/channel\"" -DAUTO_FILE="\"$R/state/update/auto-off\"" -DUPDATE_DEFAULT_CHANNEL='"nightly"' "$@" \
         "$SRC/updatectl.c" -o "$out" -lcurl -lsodium -lz
 }
-cc_updatectl "$T/updatectl" -DUPDATE_PUBKEY_HEX="\"$PUB\"" || exit 1
+cc_updatectl "$T/updatectl" -DUPDATE_PUBKEY_HEX="\"$PUB\"" -DSLEPT_FILE="\"$T/slept\"" -DROUTE_FILE="\"$T/route\"" || exit 1
+printf 'Iface\tDestination\nwlan0\t00000000\n' > "$T/route"
 cc_updatectl "$T/updatectl-nokey" || exit 1
 C="$T/updatectl"
 
@@ -107,6 +108,21 @@ ck "tampered manifest rejected" '$C check | grep -q "ERR signature" && grep -q "
 mv "$T/rc.away" "$W/channel-rc"
 ck "a bad channel does not hide another" '$C check | grep -q "OK available" && grep -q "channel=rc" "$U/manifest"'
 cp "$T/good.manifest" "$W/channel-nightly/nuubos-update.manifest"
+# Asleep mid-download (lid closed): the dead connection is given up at the
+# wake and the same source resumes the part, well before curl's 60 s
+# low-speed limit (the server never sends the rest on the first one).
+rm -f "$U/payload" "$U/payload.part" "$U/payload.part.clean" "$W/.requests"
+: > "$W/.stall"
+( NUUBOS_JOB_ID=1 $C download > "$T/woke.out" ) & DL=$!
+i=0; while [ -f "$W/.stall" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+sleep 1.5
+echo 5000 > "$T/slept"
+i=0; while kill -0 $DL 2>/dev/null && [ $i -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
+kill $DL 2>/dev/null; wait $DL 2>/dev/null
+rm -f "$T/slept"
+ck "asleep mid-download: resumed after the wake" 'grep -q "@result downloaded" "$T/woke.out" && cmp -s "$U/payload" "$P"'
+ck "asleep mid-download: same source, from the part" '[ "$(grep -c "bytes=[1-9]" "$W/.requests")" = 1 ]'
+
 # Corrupt payload part is not kept.
 rm -f "$U/payload"; echo garbage > "$U/payload.part"
 cp "$P" "$T/real.gz"; echo corrupt >> "$P"

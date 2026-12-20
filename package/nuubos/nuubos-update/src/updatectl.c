@@ -68,6 +68,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <curl/curl.h>
@@ -105,6 +106,11 @@
 #define SOURCES_FILE "/state/update/sources"
 #endif
 #define MAX_SOURCES 4
+/* Test hooks: extra milliseconds of sleep added to the clock difference,
+ * and the routing table the wait for the network reads. */
+#ifndef ROUTE_FILE
+#define ROUTE_FILE "/proc/net/route"
+#endif
 #ifndef UPDATE_SOURCES
 #define UPDATE_SOURCES "https://downloads.sourceforge.net/project/nuubos"
 #endif
@@ -316,10 +322,53 @@ static size_t to_file(char *ptr, size_t size, size_t n, void *userdata)
 	return fwrite(ptr, size, n, s->fp);
 }
 
+/*
+ * Time spent asleep since boot: CLOCK_BOOTTIME runs on through a suspend,
+ * CLOCK_MONOTONIC (curl's clock) does not. A download asleep (lid closed,
+ * Discord report 2026-12-19) wakes up on a connection the server or the
+ * Wi-Fi dropped meanwhile; nothing arrives and curl's 60 s low-speed limit
+ * starts counting only from the wake, while the notification stands still.
+ * The progress callback (about once a second, data or not) sees the jump
+ * and gives the connection up; the download waits for the network and
+ * resumes on the same source.
+ */
+static long long slept_ms(void)
+{
+	struct timespec b, m;
+	long long ms;
+
+	if (clock_gettime(CLOCK_BOOTTIME, &b) != 0 || clock_gettime(CLOCK_MONOTONIC, &m) != 0)
+		return 0;
+	ms = (b.tv_sec - m.tv_sec) * 1000LL + (b.tv_nsec - m.tv_nsec) / 1000000;
+#ifdef SLEPT_FILE
+	{
+		FILE *fp = fopen(SLEPT_FILE, "r");
+		long long extra = 0;
+
+		if (fp) {
+			if (fscanf(fp, "%lld", &extra) != 1)
+				extra = 0;
+			fclose(fp);
+		}
+		ms += extra;
+	}
+#endif
+	return ms;
+}
+
+#define WOKE_MS 2000
+
+struct progress {
+	long long base;
+	long long slept;
+	bool woke;
+};
+
 static int progress_cb(void *p, curl_off_t dltotal, curl_off_t dlnow, curl_off_t a, curl_off_t b)
 {
 	static int last = -1;
-	long long base = *(long long *)p;
+	struct progress *pr = p;
+	long long base = pr->base;
 	long long total;
 	int percent;
 
@@ -327,6 +376,10 @@ static int progress_cb(void *p, curl_off_t dltotal, curl_off_t dlnow, curl_off_t
 	(void)b;
 	if (cancelled)
 		return 1;
+	if (slept_ms() - pr->slept > WOKE_MS) {
+		pr->woke = true;
+		return 1;
+	}
 	total = base + dltotal;
 	if (as_job && dltotal > 0 && total > 0) {
 		percent = (int)((base + dlnow) * 100 / total);
@@ -341,7 +394,8 @@ static int progress_cb(void *p, curl_off_t dltotal, curl_off_t dlnow, curl_off_t
 
 /* GET url into path; with resume, append from the current size. The HTTP
  * status, -1 without one (no connection), -2 when the file may not be on
- * the card. */
+ * the card, -3 when the console slept during the transfer. */
+#define FETCH_WOKE -3
 static long fetch(const char *url, const char *path, bool resume, long timeout)
 {
 	CURL *curl = curl_easy_init();
@@ -353,6 +407,7 @@ static long fetch(const char *url, const char *path, bool resume, long timeout)
 	struct sink sink;
 	char range[32];
 	bool synced;
+	struct progress pr = { 0, slept_ms(), false };
 
 	if (!curl)
 		return -1;
@@ -387,7 +442,8 @@ static long fetch(const char *url, const char *path, bool resume, long timeout)
 	}
 	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
 	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress_cb);
-	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &have);
+	pr.base = have;
+	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &pr);
 	res = curl_easy_perform(curl);
 	synced = fflush(fp) == 0 && fsync(fileno(fp)) == 0;
 	if (res == CURLE_OK)
@@ -397,7 +453,40 @@ static long fetch(const char *url, const char *path, bool resume, long timeout)
 	curl_easy_cleanup(curl);
 	if (fclose(fp) != 0 || !synced)
 		return -2;
+	if (pr.woke && !cancelled)
+		return FETCH_WOKE;
 	return status;
+}
+
+static bool default_route(void)
+{
+	char line[256], iface[64];
+	unsigned long dest;
+	bool found = false;
+	FILE *fp = fopen(ROUTE_FILE, "r");
+
+	if (!fp)
+		return true;
+	while (!found && fgets(line, sizeof(line), fp))
+		found = sscanf(line, "%63s %lx", iface, &dest) == 2 && dest == 0;
+	fclose(fp);
+	return found;
+}
+
+/* After a wake: Wi-Fi back (~4 s on the CubeXX) and its DHCP address
+ * settled (it is dropped and added again right after the link comes up,
+ * connectivity.md), at most WAKE_WAIT_S. */
+#define WAKE_WAIT_S 30
+
+static void wait_network(void)
+{
+	int steady = 0;
+
+	for (int s = 0; s < WAKE_WAIT_S && steady < 2 && !cancelled; s++) {
+		steady = default_route() ? steady + 1 : 0;
+		if (steady < 2)
+			sleep(1);
+	}
 }
 
 static bool sha256_matches(const char *path, const char *expected_hex, long long expected_size)
@@ -771,10 +860,20 @@ static int cmd_download(void)
 		char list[MAX_SOURCES + 1][512];
 		int n = sources(list);
 
+		int wakes = 0;
+
 		status = -1;
 		for (int i = 0; i <= n && !cancelled; i++) {
 			snprintf(url, sizeof(url), "%s/%s", list[i], payload);
 			status = fetch(url, UPDATE_DIR "/payload.part", true, 0);
+			/* Slept: the same source again once the network is back
+			 * (each sleep counts, a console put to sleep over and
+			 * over still ends). */
+			if (status == FETCH_WOKE && wakes++ < 20) {
+				wait_network();
+				i--;
+				continue;
+			}
 			if (status == 200 || status == 206 || status == 416 || status == -2)
 				break;
 		}
