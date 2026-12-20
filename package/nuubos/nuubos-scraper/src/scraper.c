@@ -4,7 +4,7 @@
  *
  *   game GAME [force|fill]   scrape one game (force: also a matched game,
  *                            new data first; fill: only what is missing)
- *   bulk all|missing[:SECONDS]|lang|system:<id>
+ *   bulk all|missing[:SECONDS]|lang|reset|system:<id>
  *                            all: games without metadata; missing: also
  *                            matched games that lack any data the source
  *                            can give (cover, description,
@@ -12,7 +12,11 @@
  *                            players), skipping games tried in the last
  *                            SECONDS (<rom name>.tried); lang: matched
  *                            games without text in the active user's
- *                            language (a background job)
+ *                            language; reset: every game again from the
+ *                            current source and language, replacing what
+ *                            it had (not found: kept), after forgetting
+ *                            search names, systems, regions and rejections
+ *                            (a background job)
  *   search GAME              set the name used to look the game up (name on
  *                            stdin; empty = back to the file name)
  *   matches GAME             titles of the game's (search) system that fit
@@ -122,11 +126,13 @@
 #define TGDB_FILE SCRAPER_STATE "/thegamesdb.conf"
 #define LIBRETRO_INDEX_AGE (7 * 24 * 3600)
 #define MAX_BATCH 4096
+/* Games of one bulk run (scraped in batches of at most MAX_BATCH). */
+#define MAX_GAMES 32768
 
 enum provider { PROV_SCREENSCRAPER, PROV_THEGAMESDB, PROV_LIBRETRO, PROV_COUNT };
 static const char *const provider_ids[PROV_COUNT] = { "screenscraper", "thegamesdb", "libretro" };
 
-enum mode { MODE_NEW, MODE_FORCE, MODE_FILL };
+enum mode { MODE_NEW, MODE_FORCE, MODE_FILL, MODE_RESET };
 enum outcome { SCRAPED, REVIEW, NOT_FOUND, SKIPPED, FAILED, STOP };
 
 static volatile sig_atomic_t cancelled;
@@ -2082,26 +2088,27 @@ static enum outcome apply(const struct game_info *g, enum mode mode, struct meta
 			m.cover_url[0] = '\0';
 	} else {
 		/* New data first; what the source lacks keeps the old value (an
-		 * Update never loses data). */
+		 * Update never loses data). A reset keeps nothing of the old. */
 		m = *fresh;
 		if (mode == MODE_FORCE)
 			merge_fields(&m, old);
 		if (!strcmp(m.match, "auto")) {
-			install_media(g, &m, mode == MODE_FORCE || stale);
+			install_media(g, &m, mode == MODE_FORCE || mode == MODE_RESET || stale);
 			copy_text(m.cover_region, sizeof(m.cover_region), region);
 		} else
 			copy_text(m.cover_region, sizeof(m.cover_region), old->cover_region);
 	}
 	/* Languages already fetched stay (a cache: switching back costs no
 	 * request); the previous plain text becomes its own language. */
-	copy_text(m.other_langs, sizeof(m.other_langs), old->other_langs);
-	if (old->lang[0] && strcmp(old->lang, m.lang)) {
+	if (mode != MODE_RESET)
+		copy_text(m.other_langs, sizeof(m.other_langs), old->other_langs);
+	if (mode != MODE_RESET && old->lang[0] && strcmp(old->lang, m.lang)) {
 		if (old->description[0])
 			keep_other_lang(&m, "description", old->lang, old->description, m.lang);
 		if (old->genre[0])
 			keep_other_lang(&m, "genre", old->lang, old->genre, m.lang);
 	}
-	if (!m.lang[0] && old->lang[0] && !strcmp(m.description, old->description))
+	if (mode != MODE_RESET && !m.lang[0] && old->lang[0] && !strcmp(m.description, old->description))
 		copy_text(m.lang, sizeof(m.lang), old->lang);
 	if (cancelled)
 		return STOP;
@@ -2110,6 +2117,53 @@ static enum outcome apply(const struct game_info *g, enum mode mode, struct meta
 	meta_path(g, "rejected", path, sizeof(path));
 	unlink(path);
 	return !strcmp(m.match, "review") ? REVIEW : SCRAPED;
+}
+
+/* A reset empties Skyscraper's cache of the platform: the game list is
+ * generated from everything in it, so the other source's values would fill
+ * what the chosen one lacks, and a game not found or not reached (quota)
+ * would come back "found" with its old text under the new language. */
+static void sky_purge(const struct system_map *s, const char *root)
+{
+	char region[8];
+	char *argv[12];
+	int argc = 0;
+
+	cover_region(region, sizeof(region));
+	if (sky_prepare(region) != 0)
+		return;
+	argv[argc++] = "Skyscraper";
+	argv[argc++] = "-p";
+	argv[argc++] = (char *)s->sky;
+	argv[argc++] = "-i";
+	argv[argc++] = (char *)root;
+	argv[argc++] = "--cache";
+	argv[argc++] = "purge:all";
+	argv[argc++] = "--flags";
+	argv[argc++] = "unattend";
+	argv[argc] = NULL;
+	(void)sky_run(argv, NULL, 0, 0, 0);
+}
+
+/* A reset looks the game up by its file again: its search name, system,
+ * region and "rejected" mark go. Also clears the loaded choices. */
+static void forget_choices(struct game_info *g)
+{
+	static struct metadata m;
+	char path[PATH_MAX];
+
+	meta_path(g, "rejected", path, sizeof(path));
+	unlink(path);
+	if (read_metadata(g, &m) && (m.search[0] || m.search_system[0] || m.search_region[0])) {
+		m.search[0] = m.search_system[0] = m.search_region[0] = '\0';
+		if (m.match[0]) {
+			(void)write_metadata(g, &m);
+		} else {
+			meta_path(g, "txt", path, sizeof(path));
+			unlink(path);
+		}
+	}
+	g->as_system[0] = g->as_region[0] = '\0';
 }
 
 /* Scrape a batch of games of one system (offset/total: job progress). */
@@ -2168,6 +2222,8 @@ static void scrape_batch(int provider, const struct game_info *games, size_t cou
 	if (provider == PROV_LIBRETRO || n == 0)
 		return;
 	s = game_system(items[0].g);
+	if (mode == MODE_RESET)
+		sky_purge(s, items[0].g->root);
 	/* A search name, system or Cover Region applies to its own game, and
 	 * Skyscraper takes one ROM folder per run: such games, and a batch
 	 * spread over both cards, go alone. */
@@ -2267,7 +2323,9 @@ static void scrape_batch(int provider, const struct game_info *games, size_t cou
 			/* TheGamesDB's failures never stop the run. */
 			stop_reason = "";
 		}
-		if (o == NOT_FOUND && !stop_reason[0] && s->libretro[0]) {
+		/* A reset keeps a match rather than trade it for a cover alone. */
+		if (o == NOT_FOUND && !stop_reason[0] && s->libretro[0] &&
+		    !(mode == MODE_RESET && olds[i].match[0])) {
 			memset(&fresh, 0, sizeof(fresh));
 			if (libretro_lookup(items[i].g, clean[0] ? clean : items[i].g->stem, &fresh) == SCRAPED)
 				o = apply(items[i].g, mode, &olds[i], &fresh);
@@ -2348,9 +2406,9 @@ static bool needs_language(const char *id)
 static int cmd_bulk(const char *scope)
 {
 	static char status[262144];
-	static char list[262144];
-	static char ids[MAX_BATCH][17];
-	static char systems_of[MAX_BATCH][32];
+	static char list[4 * 1024 * 1024];
+	static char ids[MAX_GAMES][17];
+	static char systems_of[MAX_GAMES][32];
 	static struct game_info games[MAX_BATCH];
 	int provider = active_provider();
 	enum mode mode = !strncmp(scope, "missing", 7) ? MODE_FILL : !strcmp(scope, "lang") ? MODE_FORCE : MODE_NEW;
@@ -2362,6 +2420,9 @@ static int cmd_bulk(const char *scope)
 
 		if (seconds > 0)
 			skip_tried_after = (long long)time(NULL) - seconds;
+	} else if (!strcmp(scope, "reset")) {
+		mode = MODE_RESET;
+		refresh_cache = true;
 	} else if (strcmp(scope, "all") && strcmp(scope, "missing") && strcmp(scope, "lang") &&
 		   strncmp(scope, "system:", 7)) {
 		job_error("scope");
@@ -2382,7 +2443,7 @@ static int cmd_bulk(const char *scope)
 		job_error("library");
 		return 1;
 	}
-	for (line = strtok_r(status, "\n", &save); line && count < MAX_BATCH;
+	for (line = strtok_r(status, "\n", &save); line && count < MAX_GAMES;
 	     line = strtok_r(NULL, "\n", &save)) {
 		char system[64], cmd[96];
 		char *tab, *l2, *save2 = NULL;
@@ -2399,7 +2460,7 @@ static int cmd_bulk(const char *scope)
 		snprintf(cmd, sizeof(cmd), "GAMES\tsystem:%s\n", system);
 		if (library_request(cmd, list, sizeof(list)) != 0)
 			continue;
-		for (l2 = strtok_r(list, "\n", &save2); l2 && count < MAX_BATCH;
+		for (l2 = strtok_r(list, "\n", &save2); l2 && count < MAX_GAMES;
 		     l2 = strtok_r(NULL, "\n", &save2)) {
 			char *f = l2;
 			int field = 0;
@@ -2426,11 +2487,14 @@ static int cmd_bulk(const char *scope)
 	for (size_t start = 0; start < count && !cancelled && !stop_reason[0];) {
 		size_t end = start, n = 0;
 
-		while (end < count && !strcmp(systems_of[end], systems_of[start]))
+		while (end < count && end - start < MAX_BATCH && !strcmp(systems_of[end], systems_of[start]))
 			end++;
 		for (size_t i = start; i < end; i++)
-			if (game_details(ids[i], &games[n]))
+			if (game_details(ids[i], &games[n])) {
+				if (mode == MODE_RESET)
+					forget_choices(&games[n]);
 				n++;
+			}
 		job_progress((int)(done * 100 / count), NULL);
 		scrape_batch(provider, games, n, mode, done, count, &scraped, NULL);
 		done += end - start;
@@ -2909,7 +2973,7 @@ int main(int argc, char **argv)
 	else if (argc >= 3 && !strcmp(argv[1], "provider"))
 		rc = cmd_provider(argc, argv);
 	else
-		fprintf(stderr, "Usage: nuubos-scraper game GAME [force|fill] | bulk all|missing|system:ID | "
+		fprintf(stderr, "Usage: nuubos-scraper game GAME [force|fill] | bulk all|missing|lang|reset|system:ID | "
 				"search GAME | matches GAME | search-system GAME ID|default | search-region GAME REGION|default | "
 				"accept|reject|clear GAME | provider status|set NAME | region set REGION | "
 				"account status|clear|set NAME | apikey set|clear\n");

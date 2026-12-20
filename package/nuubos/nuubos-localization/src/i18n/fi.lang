@@ -1538,3 +1538,5 @@
 1537=Yövalo päättyy
 1538=Pikavalikko lepotilassa
 1539=Lepotila pelin aikana avaa Pikavalikon, peli odottaa tauolla
+1544=Lataa kaikki metatiedot uudelleen
+1545=Korvaa kaikkien pelien metatiedot nykyisellä lähteellä ja kielellä. Löytymättömät pelit säilyttävät omansa.

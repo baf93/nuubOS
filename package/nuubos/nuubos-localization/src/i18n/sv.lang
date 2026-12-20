@@ -1538,3 +1538,5 @@
 1537=Nattljus till
 1538=Snabbmeny vid viloläge
 1539=Viloläge under ett spel öppnar Snabbmenyn, spelet väntar pausat
+1544=Hämta all metadata på nytt
+1545=Ersätter alla spels metadata med aktuell källa och språk. Spel som inte hittas behåller sin.

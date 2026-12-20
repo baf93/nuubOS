@@ -1482,7 +1482,9 @@ page('library-settings', 'settings', () => C(1480, 'Library'), async () => {
         if (v) await act('scraper.bulk', { scope: v }, { topics: ['jobs'] });
       } }),
     ss.provider !== 'libretro' ? row({ key: 'lang', title: C(868, 'Metadata in Your Language'), detail: C(869, 'Gets descriptions and genres in your language; the languages already downloaded stay saved'),
-      disabled: !avail || busy, on: () => act('scraper.bulk', { scope: 'lang' }, { topics: ['jobs'] }) }) : null),
+      disabled: !avail || busy, on: () => act('scraper.bulk', { scope: 'lang' }, { topics: ['jobs'] }) }) : null,
+    row({ key: 'reset', title: C(1544, 'Re-download All Metadata'), detail: C(1545, "Replaces every game's metadata using the current source and language. Games not found keep theirs."),
+      disabled: !avail || busy, arm: { prompt: C(191, 'Press again to confirm') }, on: () => act('scraper.bulk', { scope: 'reset' }, { topics: ['jobs'] }) })),
   section(C(1485, 'FILES'), 'device'), group(
     row({ key: 'bios', title: C(576, 'BIOS Files'), detail: C(581, 'Copy BIOS files to the bios folder on the SD card. nuubOS never includes them.'), chevron: true, on: () => go('bios') }))];
   return { title: C(1480, 'Library'), nodes, topics: ['scraper', 'library', 'jobs'] };
