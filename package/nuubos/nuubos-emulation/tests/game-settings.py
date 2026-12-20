@@ -17,7 +17,7 @@ t = tempfile.mkdtemp()
 run, ud, share, state = t + '/run', t + '/userdata', t + '/share', t + '/state/users'
 emu_share, cores = t + '/emushare', t + '/cores'
 user = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/roms/dreamcast', ud + '/roms/psp/HomeBrew', ud + '/roms/zxspectrum', ud + '/roms/nds', ud + '/bios', share, emu_share + '/shaders', cores,
+for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/roms/dreamcast', ud + '/roms/psp/HomeBrew', ud + '/roms/zxspectrum', ud + '/roms/nds', ud + '/roms/j2me', ud + '/bios', share, emu_share + '/shaders', emu_share + '/freej2me', cores,
           state + '/' + user + '/secrets', t + '/inc/nuubos'):
     os.makedirs(d, exist_ok=True)
 open(share + '/systems.conf', 'w').write(open(lib + '/systems.conf').read())
@@ -35,13 +35,15 @@ open(ud + '/roms/dreamcast/Taxi.chd', 'w').write('x' * 64)
 open(ud + '/roms/psp/HomeBrew/EBOOT.PBP', 'w').write('x' * 64)
 open(ud + '/roms/zxspectrum/Miner.tzx', 'w').write('x' * 64)
 open(ud + '/roms/nds/Kart.nds', 'w').write('x' * 64)
+open(ud + '/roms/j2me/QA.jar', 'w').write('x' * 64)
+open(emu_share + '/freej2me/freej2me_plus-lr.jar', 'w').write('jar')
 # NES: a PAL-only dump (its headerless CRC32 in nes-pal.conf) and another.
 import zlib
 nes_header = b'NES\x1a\x02\x01\x01' + b'\0' * 9
 open(ud + '/roms/nes/Pal.nes', 'wb').write(nes_header + b'P' * 4096)
 open(ud + '/roms/nes/Ntsc.nes', 'wb').write(nes_header + b'N' * 4096)
-open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos,ppsspp_standalone\nzxspectrum|fuse\nnds|melonds_nuubos\n')
-for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith', 'ppsspp_nuubos', 'fuse', 'melonds_nuubos'):
+open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos,ppsspp_standalone\nzxspectrum|fuse\nnds|melonds_nuubos\nj2me|freej2me_plus\n')
+for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith', 'ppsspp_nuubos', 'fuse', 'melonds_nuubos', 'freej2me_plus'):
     open(cores + '/%s_libretro.so' % c, 'w').write('')
 open(emu_share + '/retroarch.cfg', 'w').write(
     'aspect_ratio_index = "22"\nvideo_smooth = "false"\nvideo_shader_enable = "true"\n'
@@ -51,7 +53,7 @@ open(emu_share + '/nes-pal.conf', 'w').write('# comment\n%08x Pal (Europe)\n' % 
 open(emu_share + '/shaders/global.glslp', 'w').write('')
 open(emu_share + '/shaders/global-1.glslp', 'w').write('shader0 = "old.glsl"\n')
 open(emu_share + '/display.conf', 'w').write('snes|crt\n')
-open(emu_share + '/libretro.conf', 'w').write('snes|Nintendo - Super Nintendo Entertainment System\n')
+open(emu_share + '/libretro.conf', 'w').write('snes|Nintendo - Super Nintendo Entertainment System\nj2me|Mobile - J2ME\n')
 # Core-info: snes9x and a downloaded core for SNES, another for GBA only.
 info = t + '/info'
 os.makedirs(info)
@@ -60,7 +62,8 @@ for c, db, name in (('snes9x', 'Nintendo - Super Nintendo Entertainment System',
                     ('gpsp', 'Nintendo - Game Boy Advance', 'gpSP'),
                     ('needsgl', 'Nintendo - Super Nintendo Entertainment System', 'Needs GL'),
                     ('listed', 'Nintendo - Super Nintendo Entertainment System', 'Listed'),
-                    ('ppsspp_nuubos', 'Sony - PlayStation Portable', 'PPSSPP-nuubOS')):
+                    ('ppsspp_nuubos', 'Sony - PlayStation Portable', 'PPSSPP-nuubOS'),
+                    ('freej2me_plus', 'Mobile - J2ME', 'FreeJ2ME-Plus')):
     open('%s/%s_libretro.info' % (info, c), 'w').write('corename = "%s"\ndatabase = "%s"\n' % (name, db))
 # Downloaded cores are real shared objects (emud reads their libraries,
 # core-check.h, GitHub #22): needsgl needs a library the system lacks,
@@ -151,6 +154,7 @@ while read -r line; do
     CHEATS_LOAD*) echo "$line" >> "%s/cheats-loaded"; echo "CHEATS_LOAD OK" ;;
     NETPLAY_STOP) echo "NETPLAY_STOP OK"; echo "NETPLAY off" ;;
     SAVE_STATE_SLOT*) n=${line#SAVE_STATE_SLOT }; f="$states/$base.state$n"
+      grep -q freej2me_plus "$(dirname "$0")/launched-core" && { echo "SAVE_STATE_SLOT $n FAILED"; continue; }
       [ "$n" = 0 ] && f="$states/$base.state"; [ "$n" = -1 ] && f="$states/$base.state.auto"
       sleep 0.05; printf S > "$f"; echo "SAVE_STATE_SLOT $n OK" ;;
     QUIT) grep -q 'savestate_auto_save = "true"' "$app" && printf A > "$states/$base.state.auto"; break ;;
@@ -1104,6 +1108,53 @@ try:
     cmd('emud.sock', 'SET\tslot_rotation\t1')
     check('standalone not in the idle snapshot', 'standalone=0\n' in cmd('emud.sock', 'STATUS'))
     cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\t' % psp)
+    # J2ME (FreeJ2ME-Plus): the MIDlet runtime jar lives in the image's
+    # own system folder (the session's system_directory); saves go to the
+    # system's save folder; the core has no save states; Phone Resolution
+    # is Auto by default and can be overridden per game/system.
+    j2 = [l for l in cmd('libraryd.sock', 'GAMES\tsystem:j2me').splitlines() if l.startswith('game=')]
+    check('j2me scan finds the jar', len(j2) == 1)
+    j2 = j2[0].split('=')[1].split('\t')[0]
+    j2gs = cmd('emud.sock', 'GAME_SETTINGS\t%s\tj2me' % j2)
+    check('j2me resolution offered (Auto)', 'resolution_supported=1\nresolution=\nresolution_default=auto\n' in j2gs)
+    check('j2me rejects bad resolution', cmd('emud.sock', 'GAME_SET\t%s\tj2me\tresolution\t999x999' % j2).startswith('ERR')
+          and cmd('emud.sock', 'GAME_SET\t%s\tj2me\tresolution\t2x' % j2).startswith('ERR'))
+    check('j2me set resolution', cmd('emud.sock', 'GAME_SET\t%s\tj2me\tresolution\t360x640' % j2).startswith('OK')
+          and 'resolution=360x640\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tj2me' % j2))
+    check('j2me launch', cmd('emud.sock', 'LAUNCH\t%s\tnew' % j2).startswith('OK')
+          and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS')
+                   and 'core=freej2me_plus\n' in cmd('emud.sock', 'STATUS')))
+    check('j2me launched with FreeJ2ME-Plus and the jar',
+          wait(lambda: os.path.exists(t + '/launched-core')
+               and open(t + '/launched-core').read().strip().endswith('/freej2me_plus_libretro.so')
+               and 'QA.jar' in open(t + '/args').read()))
+    check('j2me resolution session core option',
+          'freej2me_resolution = "360x640"\n' in open(copts).read())
+    sess = open(t + '/last-session.cfg').read()
+    check('j2me runtime jar in its own system directory',
+          os.path.exists(emu_share + '/freej2me/freej2me_plus-lr.jar')
+          and ('system_directory = "%s/freej2me"' % emu_share) in sess)
+    check('j2me saves in the system save folder',
+          ('savefile_directory = "%s/users/%s/saves/j2me"' % (ud, user)) in sess)
+    check('j2me no save states: quit writes none and returns idle',
+          cmd('emud.sock', 'QUIT').startswith('OK')
+          and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+          and not os.listdir('%s/users/%s/states/j2me' % (ud, user)))
+    check('j2me core option restored after session',
+          'freej2me_resolution = "Auto"\n' in open(copts).read())
+    check('j2me clear game resolution', cmd('emud.sock', 'GAME_SET\t%s\tj2me\tresolution\t' % j2).startswith('OK'))
+    check('j2me system resolution', cmd('emud.sock', 'SYSTEM_SET\tj2me\tresolution\t480x800').startswith('OK')
+          and 'resolution=480x800\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tj2me' % j2)
+          and 'system_resolution=480x800\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tj2me' % j2))
+    check('j2me launch inherits system resolution', cmd('emud.sock', 'LAUNCH\t%s\tnew' % j2).startswith('OK')
+          and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS')
+                   and 'freej2me_resolution = "480x800"\n' in open(copts).read()))
+    check('j2me system resolution quit restores core option',
+          cmd('emud.sock', 'QUIT').startswith('OK')
+          and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+          and 'freej2me_resolution = "Auto"\n' in open(copts).read())
+    check('j2me reset system resolution', cmd('emud.sock', 'SYSTEM_RESET\tj2me').startswith('OK')
+          and 'system_resolution=\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tj2me' % j2))
 
     # LAN discovery: a fake RetroArch host answering the broadcast.
     import struct

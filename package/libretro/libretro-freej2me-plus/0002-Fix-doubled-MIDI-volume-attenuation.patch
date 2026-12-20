@@ -1,0 +1,36 @@
+diff --git a/src/org/recompile/mobile/PlatformPlayer.java b/src/org/recompile/mobile/PlatformPlayer.java
+index e52ad80..5c4b123 100644
+--- a/src/org/recompile/mobile/PlatformPlayer.java
++++ b/src/org/recompile/mobile/PlatformPlayer.java
+@@ -977,11 +977,13 @@ public class PlatformPlayer implements Player
+ 			{
+ 				if (player instanceof MIDIPlayer)
+ 				{
+-					volumeSysEx[6] = isMuted() ? 0 : (byte) (volume * 127 / 100);
++					// Gervill squares the GM master volume, so send a square-rooted
++					// level for a linear 0-100 amplitude mapping. Do not also scale
++					// NOTE_ON velocities: that attenuated the sound twice.
++					volumeSysEx[6] = isMuted() ? 0 : (byte) Math.round(Math.sqrt(volume / 100.0) * 127.0);
+ 					sysexMessage.setMessage(volumeSysEx, volumeSysEx.length);
+ 					CustomMIDIReceiver receiver = ((MIDIPlayer)player).receiver;
+ 					receiver.send(sysexMessage, -1); // Send the volume change message
+-					receiver.setVolMult(volume); // Setup the override for in-file volume changes.
+ 				}
+ 				else if(player instanceof WAVPlayer)
+ 				{
+@@ -997,11 +999,13 @@ public class PlatformPlayer implements Player
+ 				{
+ 					// Sequenced portion of SMAF is always there, as it is what
+ 					// controls the PCM playback too.
+-					volumeSysEx[6] = isMuted() ? 0 : (byte) (volume * 127 / 100);
++					// Gervill squares the GM master volume, so send a square-rooted
++					// level for a linear 0-100 amplitude mapping. Do not also scale
++					// NOTE_ON velocities: that attenuated the sound twice.
++					volumeSysEx[6] = isMuted() ? 0 : (byte) Math.round(Math.sqrt(volume / 100.0) * 127.0);
+ 					sysexMessage.setMessage(volumeSysEx, volumeSysEx.length);
+ 					CustomMIDIReceiver receiver = ((SMAFPlayer)player).receiver;
+ 					receiver.send(sysexMessage, -1); // Send the volume change message
+-					receiver.setVolMult(volume); // Setup the override for in-file volume changes.
+ 
+ 					FloatControl volumeControl;
+ 					float dB = isMuted() ? -80.0f : -40.0f + ((volume / 100.0f) * (40.0f));

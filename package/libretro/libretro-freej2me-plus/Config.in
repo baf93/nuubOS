@@ -1,0 +1,8 @@
+config BR2_PACKAGE_LIBRETRO_FREEJ2ME_PLUS
+	bool "libretro-freej2me-plus"
+	depends on BR2_PACKAGE_RETROARCH
+	select BR2_PACKAGE_LIBRETRO_CORE_INFO
+	select BR2_PACKAGE_OPENJDK
+	help
+	  libretro core: FreeJ2ME-Plus (J2ME / Java ME). Runs the
+	  freej2me_plus-lr.jar midlet runtime on OpenJDK.

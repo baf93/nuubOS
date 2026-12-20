@@ -9,6 +9,7 @@ fceumm_libretro.so
 flycast_nuubos_libretro.so
 freechaf_libretro.so
 freeintv_libretro.so
+freej2me_plus_libretro.so
 fuse_libretro.so
 gambatte_libretro.so
 gearcoleco_libretro.so

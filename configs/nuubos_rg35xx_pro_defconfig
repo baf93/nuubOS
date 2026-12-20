@@ -206,6 +206,9 @@ BR2_GENERATE_LOCALE="C.UTF-8"
 # 2026-10-07). Re-enable with BR2_PACKAGE_NUUBOS_WEB=y and
 # BR2_PACKAGE_COG_PROGRAMS_HOME_URI="" (CLAUDE.md §37.27).
 BR2_PACKAGE_NUUBOS_EMULATION=y
+# J2ME (FreeJ2ME-Plus): its midlet runtime runs on the headless OpenJDK JRE.
+BR2_PACKAGE_OPENJDK=y
+BR2_PACKAGE_OPENJDK_VERSION_21=y
 
 # PC game streaming (EPIC-025): Moonlight with VPU (Cedrus) decoding.
 # FFmpeg holds only what the V4L2 request hwaccels need, plus https/hls

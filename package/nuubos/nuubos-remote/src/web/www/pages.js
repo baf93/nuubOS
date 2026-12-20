@@ -536,6 +536,14 @@ async function settingsPage(id, system, controls) {
   const accuracies = { fast: C(1315, 'Fast'), accurate: C(1316, 'Accurate') };
   const paks = { rumble: C(1340, 'Rumble Pak'), memory: C(1341, 'Controller Pak') };
   const resolutions = { auto: C(52, 'Auto'), '1x': C(1379, '1x'), '2x': C(1380, '2x'), custom: C(315, 'Custom') };
+  const j2meRes = ['240x320', '360x640', '480x800', '480x854', '320x240', '640x360', '800x480', '854x480',
+    '240x400', '400x240', '240x432', '240x480', '320x320', '360x360', '352x416', '480x320',
+    '360x480', '480x360', '480x640', '640x480', '345x800', '800x345', '208x320', '180x320',
+    '320x180', '240x240', '240x260', '220x220', '208x208', '176x220', '220x176', '176x208',
+    '208x173', '132x176', '128x160', '160x128', '128x128', '130x130', '120x160', '101x80',
+    '101x64', '96x65'];
+  const resLabel = (v) => (v && v.includes('x') ? v.replace('x', '×') : resolutions[v] || '');
+  const j2me = s.core === 'freej2me_plus';
   const frameskips = { off: C(54, 'Off'), auto: C(52, 'Auto'), max: C(1465, 'Auto (up to 3)'), custom: C(315, 'Custom') };
   const cores = (s.cores || '').split(/[ ,]/).filter(Boolean);
   const topic = sys ? 'system_settings' : 'game_settings';
@@ -547,7 +555,7 @@ async function settingsPage(id, system, controls) {
   const scalingInh = inh(s.system_scaling, scalings[s.system_scaling], C(54, 'Off'));
   const filterInh = inh(s.system_filter, filters[s.system_filter], filters[s.filter_default] || '');
   const accInh = inh(s.system_accuracy, accuracies[s.system_accuracy], accuracies[s.accuracy_default] || accuracies.fast);
-  const resInh = inh(s.system_resolution, resolutions[s.system_resolution], resolutions[s.resolution_default] || resolutions['1x']);
+  const resInh = inh(s.system_resolution, resLabel(s.system_resolution), resLabel(s.resolution_default) || resolutions['1x']);
   const skipInh = inh(s.system_frameskip, frameskips[s.system_frameskip], frameskips[s.frameskip_default] || frameskips.off);
   const pakOptions = s.system_pak
     ? [{ value: '', label: C(1448, 'System ({0})', paks[s.system_pak]) }, { value: 'rumble', label: paks.rumble }, { value: 'memory', label: paks.memory }]
@@ -603,9 +611,13 @@ async function settingsPage(id, system, controls) {
       s.pak_supported === '1' ? row({ key: 'pak', title: C(1339, 'Controller Accessory'), detail: C(1342, 'One fits at a time: choose Controller Pak if the game saves on it'),
         value: pakValue, chevron: true, on: () => pick('pak', C(1339, 'Controller Accessory'), pakOptions, s.pak || '') }) : null,
       s.resolution_supported === '1' ? row({ key: 'resolution', title: C(454, 'Resolution'),
-        detail: s.resolution_default === 'auto' ? C(1381, 'Auto: 1x on the console, 2x on a TV') : C(1382, '2x is sharper but can slow the game down'),
-        value: s.resolution ? resolutions[s.resolution] : resInh, chevron: true,
-        on: () => pick('resolution', C(454, 'Resolution'), [{ value: '', label: resInh }, { value: '1x', label: resolutions['1x'] }, { value: '2x', label: resolutions['2x'] }], s.resolution) }) : null,
+        detail: j2me ? C(536, 'Changes apply the next time the game starts')
+          : s.resolution_default === 'auto' ? C(1381, 'Auto: 1x on the console, 2x on a TV') : C(1382, '2x is sharper but can slow the game down'),
+        value: s.resolution ? resLabel(s.resolution) : resInh, chevron: true,
+        on: () => pick('resolution', C(454, 'Resolution'), j2me
+          ? [{ value: '', label: resInh }, { value: 'auto', label: resolutions.auto },
+             ...j2meRes.map((v) => ({ value: v, label: resLabel(v) }))]
+          : [{ value: '', label: resInh }, { value: '1x', label: resolutions['1x'] }, { value: '2x', label: resolutions['2x'] }], s.resolution) }) : null,
       s.frameskip_supported === '1' ? row({ key: 'frameskip', title: C(1464, 'Frameskip'), detail: C(1466, 'Auto skips frames only when the game slows down'),
         value: s.frameskip ? frameskips[s.frameskip] : skipInh, chevron: true,
         on: () => pick('frameskip', C(1464, 'Frameskip'), [{ value: '', label: skipInh }, { value: 'off', label: frameskips.off }, { value: 'auto', label: frameskips.auto }, { value: 'max', label: frameskips.max }], s.frameskip || '') }) : null,

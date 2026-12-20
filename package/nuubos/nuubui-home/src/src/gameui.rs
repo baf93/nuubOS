@@ -118,8 +118,9 @@ struct Details {
     /* Nintendo 64 accessory: "" = Rumble Pak (default), "memory". */
     pak_supported: bool,
     pak: String,
-    /* 3D render resolution: "" = Auto, "1x", "2x"; the default is "auto"
-     * (by the output), "1x", "2x" or "custom" (the user's core option). */
+    /* Resolution: 3D render resolution "" = Auto, "1x", "2x"; J2ME ""
+     * (Auto), "auto" or a phone WxH like "360x640". The default is "auto"
+     * (by the output or the core option), "1x", "2x", a WxH or "custom". */
     resolution_supported: bool,
     resolution: String,
     resolution_default: String,
@@ -707,7 +708,9 @@ fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &
         let value = if !d.resolution.is_empty() { resolution_label(ui, &d.resolution) }
             else { inherited_label(ui, &d.system_resolution, resolution_label(ui, &d.system_resolution), resolution_label(ui, &d.resolution_default)) };
         let mut r = nav(tr(ui, 454, "Resolution"), value);
-        r.detail = if d.resolution_default == "auto" {
+        r.detail = if d.core.starts_with("freej2me_plus") {
+            tr(ui, 536, "Changes apply the next time the game starts")
+        } else if d.resolution_default == "auto" {
             tr(ui, 1381, "Auto: 1x on the console, 2x on a TV")
         } else {
             tr(ui, 1382, "2x is sharper but can slow the game down")
@@ -755,10 +758,17 @@ const GAME_SETTINGS_ORDER: [&str; 13] = ["aspect", "scaling", "filter", "resolut
     "pak", "controls", "sys-open", "sys-games", "sys-reset", "reset"];
 const SPEED_ROWS: [&str; 3] = ["resolution", "frameskip", "accuracy"];
 
-/* PICTURE, SPEED (only where the core has such options), EMULATOR, CONTROLS. */
-fn game_settings_sections(ui: &HomeWindow, rows: Vec<(String, GenRow, bool)>) {
+/* PICTURE (J2ME also keeps its phone Resolution here), SPEED (only
+ * where the core has such options), EMULATOR, CONTROLS. */
+fn game_settings_sections(ui: &HomeWindow, rows: Vec<(String, GenRow, bool)>, j2me: bool) {
     let at = |pred: &dyn Fn(&str) -> bool| rows.iter().position(|r| pred(&r.0)).unwrap_or(0) as i32;
-    let speed = at(&|k| SPEED_ROWS.contains(&k));
+    /* Phone Resolution is a picture choice; the 3D render resolution is a
+     * performance choice (its detail says it can slow the game down). */
+    let speed = if j2me {
+        at(&|k| k == "frameskip" || k == "accuracy")
+    } else {
+        at(&|k| SPEED_ROWS.contains(&k))
+    };
     let core = at(&|k| k == "core");
     let controls = at(&|k| k == "pak" || k == "controls" || k == "reset" || k == "sys-reset");
     let mut sections: Vec<(i32, String)> = Vec::new();
@@ -1325,7 +1335,12 @@ pub(crate) fn render(ui: &HomeWindow) {
     ui.set_settings_search_page(view == 51 && STATE.with(|st| st.borrow().search));
     let rows = STATE.with(|st| build_rows(ui, &st.borrow(), view));
     if (view == 51 || view == SYSTEM_VIEW) && rows.iter().any(|r| r.0 == "aspect") {
-        game_settings_sections(ui, rows);
+        let j2me = STATE.with(|st| {
+            let st = st.borrow();
+            let d = if view == SYSTEM_VIEW || st.sys_scope { &st.sys } else { &st.details };
+            d.core.starts_with("freej2me_plus")
+        });
+        game_settings_sections(ui, rows, j2me);
         return;
     }
     let section = match view {
@@ -1960,11 +1975,30 @@ fn pak_label(ui: &HomeWindow, v: &str) -> String {
     if v == "memory" { tr(ui, 1341, "Controller Pak") } else { tr(ui, 1340, "Rumble Pak") }
 }
 
+/* Phone resolutions FreeJ2ME-Plus accepts (same values as
+ * freej2me_resolution in emud.c); common ones first. */
+const J2ME_RESOLUTIONS: &[&str] = &[
+    "240x320", "360x640", "480x800", "480x854",
+    "320x240", "640x360", "800x480", "854x480",
+    "240x400", "400x240", "240x432", "240x480",
+    "320x320", "360x360", "352x416", "480x320",
+    "360x480", "480x360", "480x640", "640x480",
+    "345x800", "800x345", "208x320", "180x320",
+    "320x180", "240x240", "240x260", "220x220",
+    "208x208", "176x220", "220x176", "176x208",
+    "208x173", "132x176", "128x160", "160x128",
+    "128x128", "130x130", "120x160", "101x80",
+    "101x64", "96x65",
+];
+
 fn resolution_label(ui: &HomeWindow, v: &str) -> String {
     match v {
         "auto" => tr(ui, 52, "Auto"),
         "2x" => tr(ui, 1380, "2x"),
+        "1x" => tr(ui, 1379, "1x"),
         "custom" => tr(ui, 315, "Custom"),
+        "" => String::new(),
+        _ if v.contains('x') => v.replace('x', "×"),
         _ => tr(ui, 1379, "1x"),
     }
 }
@@ -1973,8 +2007,15 @@ fn open_resolution_choice(ui: &HomeWindow) {
     let d = scope_details(ui);
     let mut options = vec![(String::new(), inherited_label(ui, &d.system_resolution,
         resolution_label(ui, &d.system_resolution), resolution_label(ui, &d.resolution_default)))];
-    for v in ["1x", "2x"] {
-        options.push((v.to_owned(), resolution_label(ui, v)));
+    if d.core.starts_with("freej2me_plus") {
+        options.push(("auto".to_owned(), resolution_label(ui, "auto")));
+        for v in J2ME_RESOLUTIONS {
+            options.push(((*v).to_owned(), resolution_label(ui, v)));
+        }
+    } else {
+        for v in ["1x", "2x"] {
+            options.push((v.to_owned(), resolution_label(ui, v)));
+        }
     }
     open_settings_choice(ui, "game-resolution", &tr(ui, 454, "Resolution"), options, &d.resolution);
 }

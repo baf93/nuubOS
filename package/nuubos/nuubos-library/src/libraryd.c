@@ -1599,12 +1599,13 @@ static void walk(struct scan_ctx *ctx, const char *sub, int depth, int folder_sy
 	closedir(dir);
 }
 
-/* Arcade ROMs are short set names ("sf2ce.zip"): these systems show the
- * scraped title instead of the file name. */
+/* Arcade ROMs are short set names ("sf2ce.zip") and J2ME downloads carry
+ * tags ("Nowhere_J2ME_EN_v020000.jar"): these systems show the scraped
+ * title instead of the file name. */
 static bool arcade_names(int sys)
 {
 	static const char *const ids[] = { "arcade", "fbneo", "mame", "neogeo", "atomiswave", "naomi",
-					   "cps1", "cps2", "cps3" };
+					   "cps1", "cps2", "cps3", "j2me" };
 
 	for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
 		if (!strcmp(BASE_ID(sys), ids[i]))

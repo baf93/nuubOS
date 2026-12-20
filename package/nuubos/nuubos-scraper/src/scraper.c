@@ -448,10 +448,27 @@ static void stem_of(const char *rel, char *out, size_t size)
 }
 
 /*
+ * A language or platform tag in a file name ("Nowhere_J2ME_EN_v020000":
+ * EN, J2ME): dropped from the cleaned search name, as ScreenScraper's
+ * name search does not match a title with extra tags.
+ */
+static bool j2me_name_tag(const char *w)
+{
+	static const char *const tags[] = { "j2me", "midp", "midp2", "cldc", "java" };
+
+	if (strlen(w) == 2 && isupper((unsigned char)w[0]) && isupper((unsigned char)w[1]))
+		return true;
+	for (size_t i = 0; i < sizeof(tags) / sizeof(tags[0]); i++)
+		if (!strcasecmp(w, tags[i]))
+			return true;
+	return false;
+}
+
+/*
  * Search name for a second try when a file name finds nothing: no (...)
  * [...] {...} tags (regions, years, [N64], hacks), '_' as spaces,
- * no ", The", no version/revision words (v1.1, Rev 1, Rev A). Empty when
- * nothing is left.
+ * no ", The", no version/revision words (v1.1, Rev 1, Rev A), no J2ME /
+ * language tags (J2ME, MIDP, EN). Empty when nothing is left.
  */
 static void search_title(const char *stem, char *out, size_t size)
 {
@@ -489,6 +506,8 @@ static void search_title(const char *stem, char *out, size_t size)
 			(void)next;
 			continue;
 		}
+		if (j2me_name_tag(w))
+			continue;
 		if (o + len + 2 >= size)
 			break;
 		if (o)
@@ -519,12 +538,14 @@ static const char *const title_brands[] = {
 /*
  * Names for the second chance, most exact first, distinct, at most MAX:
  * NAME itself, NAME without a leading brand word, then its main title
- * without the subtitle after " - " ("102 Dalmatians"). Returns the count.
+ * without the subtitle after " - " ("102 Dalmatians"), then that with
+ * hyphens as spaces (J2ME file names "Darkest-Fear" -> "Darkest Fear").
+ * Returns the count.
  */
-#define SEARCH_NAMES 3
+#define SEARCH_NAMES 4
 static size_t search_names(const char *name, char out[][512])
 {
-	char v[3][512];
+	char v[4][512];
 	size_t n = 0;
 
 	copy_text(v[0], sizeof(v[0]), name);
@@ -549,7 +570,21 @@ static size_t search_names(const char *name, char out[][512])
 		if (dash && dash - v[2] >= 3)
 			*dash = '\0';
 	}
-	for (size_t i = 0; i < 3 && n < SEARCH_NAMES; i++) {
+	copy_text(v[3], sizeof(v[3]), v[2]);
+	for (char *p = v[3]; *p; p++)
+		if (*p == '-')
+			*p = ' ';
+	{
+		char collapsed[512];
+		size_t o = 0;
+
+		for (const char *p = v[3]; *p && o + 1 < sizeof(collapsed); p++)
+			if (*p != ' ' || (o && collapsed[o - 1] != ' '))
+				collapsed[o++] = *p;
+		collapsed[o] = '\0';
+		copy_text(v[3], sizeof(v[3]), collapsed);
+	}
+	for (size_t i = 0; i < SEARCH_NAMES && n < SEARCH_NAMES; i++) {
 		bool seen = !v[i][0];
 
 		for (size_t k = 0; k < n && !seen; k++)
@@ -709,6 +744,7 @@ static const struct system_map {
 	{ "palm", "palm", { NULL } },
 	{ "tic80", "tic80", { "TIC-80" } },
 	{ "pico8", "pico8", { NULL } },
+	{ "j2me", "j2me", { NULL } },
 	{ "lutro", NULL, { "Lutro" } },
 	{ "arcade", "arcade", { "FBNeo - Arcade Games" } },
 	{ "fbneo", "fba", { "FBNeo - Arcade Games" } },
@@ -1385,6 +1421,14 @@ static int sky_prepare(const char *region)
 		o += (size_t)snprintf(text + o, sizeof(text) - o, "[thegamesdb]\nuserCreds=\"%s\"\n", q);
 	}
 	if (o >= sizeof(text) || write_file(SKY_HOME "/.skyscraper/config.ini", text, true) != 0)
+		return -1;
+	/* Skyscraper's bundled platforms_idmap.csv has j2me against -1 for
+	 * ScreenScraper (no platform id); ScreenScraper's J2ME system is 302
+	 * ("Java 2 MicroEdition"). Its local map is read after the bundled
+	 * one and overrides it; the file lives on tmpfs like the config. */
+	if (write_file(SKY_HOME "/.skyscraper/platforms_idmap_local.csv",
+			       "folder,screenscraper_id,mobygames_id,tgdb_id\n"
+			       "j2me,302,-1,5018\n", false) != 0)
 		return -1;
 	return write_file(SKY_HOME "/.skyscraper/artwork.xml",
 			  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
