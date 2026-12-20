@@ -584,7 +584,7 @@ pub fn action(b: &Value) -> R {
         }
         "scraper.bulk" => {
             let scope = a("scope");
-            let good = ["all", "lang", "missing"].contains(&scope.as_str())
+            let good = ["all", "lang", "missing", "reset"].contains(&scope.as_str())
                 || scope.strip_prefix("missing:").map(|n| int(n, 1, 100_000_000).is_ok()).unwrap_or(false)
                 || scope.strip_prefix("system:").map(|s| token(s).is_ok()).unwrap_or(false);
             if !good { return Err("scope".into()); }

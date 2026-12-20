@@ -48,6 +48,12 @@ files = [x for x in a if x.startswith('/') and x.endswith(('.sfc', '.PBP'))]
 if opt('--includefrom'):
     files = [l.strip() for l in open(opt('--includefrom')) if l.strip()]
 known = {'Mario.sfc': 'Super Mario World', 'Zelda.sfc': 'Zelda', 'Quota.sfc': None, 'Mario Paint (Japan).sfc': 'Mario Paint'}
+# Old cache entries ("file=title" lines): generated like fresh ones until purged.
+stale = os.environ['HOME'] + '/stale'
+if opt('--cache') == 'purge:all' and os.path.exists(stale):
+    os.remove(stale)
+if os.path.exists(stale):
+    known.update(l.strip().split('=') for l in open(stale))
 if opt('-s'):
     for i, f in enumerate(files):
         print("#%d/%d (T1) ---- Game '%s' found! :) ----" % (i + 1, len(files), os.path.splitext(os.path.basename(f))[0]), flush=True)
@@ -335,6 +341,45 @@ try:
     check('bulk stops on quota', '@error quota' in out)
     check('bulk applied games found before the stop', 'title=Super Mario World' in meta('Mario'))
     check('bulk skipped rejected game', meta('Zelda') == '')
+    # Reset: everything again from the current source (a wrong one before).
+    open(ud + '/library/metadata/snes/Mario.txt', 'w').write(
+        'title=Old\nprovider=thegamesdb\nmatch=auto\nrating=10\nsearch=Wrong\nsearch_region=jp\n'
+        'description@fr=Vieux\n')
+    open(ud + '/library/metadata/snes/Metroid.txt', 'w').write(
+        'title=Kept\nprovider=thegamesdb\nmatch=auto\nsearch=Nothing\n')
+    # A stop (quota): what was not fetched again keeps its data, not the cache's.
+    open(ud + '/library/metadata/snes/Quota.txt', 'w').write(
+        'title=Quota Kept\nprovider=screenscraper\nmatch=auto\nlang=fr\ndescription=Vieux\n')
+    open(run + '/scraper/stale', 'w').write('Quota.sfc=Stale\nMetroid.sfc=Stale\n')
+    out = job('bulk', 'reset')
+    check('reset stops on quota', '@error quota' in out)
+    check('a stopped reset takes nothing from the old cache', 'title=Quota Kept' in meta('Quota')
+          and 'lang=fr' in meta('Quota') and 'title=Kept' in meta('Metroid'))
+    open(ud + '/library/metadata/snes/Metroid.txt', 'a').write('search=Nothing\n')
+    open(ud + '/library/metadata/snes/Mario.txt', 'w').write(
+        'title=Old\nprovider=thegamesdb\nmatch=auto\nrating=10\nsearch=Wrong\nsearch_region=jp\n'
+        'description@fr=Vieux\n')
+    os.remove(ud + '/roms/snes/Quota.sfc')
+    libcmd('SCAN')
+    for _ in range(50):
+        if 'Quota' not in libcmd('GAMES\tsystem:snes'):
+            break
+        time.sleep(0.1)
+    sc('reject', ids['Zelda'])
+    open(ud + '/library/covers/snes/Mario.png', 'wb').write(PNG)
+    os.remove(run + '/scraper/calls.log')
+    out = job('bulk', 'reset')
+    m, c = meta('Mario'), calls()
+    check('reset runs', '@result' in out)
+    check('reset replaces a match, keeping nothing of the old', 'title=Super Mario World' in m
+          and 'provider=screenscraper' in m and 'Vieux' not in m and 'search' not in m.replace('search=\n', ''))
+    check('reset replaces the cover', open(ud + '/library/covers/snes/Mario.png', 'rb').read() != PNG)
+    check('reset clears the rejection', not os.path.exists(ud + '/library/metadata/snes/Zelda.rejected')
+          and 'title=Zelda' in meta('Zelda'))
+    check('reset keeps the data of a game not found', 'title=Kept' in meta('Metroid')
+          and 'search=Nothing' not in meta('Metroid'))
+    check('reset empties the cache and asks the source again', "'--cache', 'refresh'" in c
+          and "'--cache', 'purge:all'" in c and "'Wrong'" not in c)
     check('no partial files', not any(f.endswith(('.part', '.tmp')) for _, _, fs in os.walk(ud) for f in fs))
 finally:
     lp.terminate(); lp.wait(); srv.shutdown()

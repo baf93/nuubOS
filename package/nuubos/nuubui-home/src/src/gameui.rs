@@ -2671,6 +2671,11 @@ fn gaming_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
         lang.enabled = st.ss_available;
         rows.push(("lang".into(), lang, st.ss_available && !st.ss_busy));
     }
+    let mut reset = row(tr(ui, 1544, "Re-download All Metadata"), String::new(),
+        armed_detail(&st.armed, "reset", tr(ui, 191, "Press again to confirm"),
+            tr(ui, 1545, "Replaces every game's metadata using the current source and language. Games not found keep theirs.")));
+    reset.enabled = st.ss_available;
+    rows.push(("reset".into(), reset, st.ss_available && !st.ss_busy));
     let mut bios = nav(tr(ui, 576, "BIOS Files"), String::new());
     bios.detail = tr(ui, 581, "Copy BIOS files to the bios folder on the SD card. nuubOS never includes them.").into();
     rows.push(("bios".into(), bios, true));
@@ -2699,7 +2704,7 @@ fn gaming_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
     rows
 }
 
-/* A library scrape job (all | missing[:seconds] | lang). */
+/* A library scrape job (all | missing[:seconds] | lang | reset). */
 fn start_bulk(ui: &HomeWindow, scope: String) {
     STATE.with(|st| st.borrow_mut().ss_busy = true);
     render_gaming(ui);
@@ -2823,7 +2828,7 @@ pub fn handle_gaming(ui: &HomeWindow, action: &str) {
         "menu_confirm" => {
             let key = STATE.with(|st| st.borrow().gaming_keys.get(ui.get_gaming_index().max(0) as usize).cloned())
                 .unwrap_or_default();
-            if key != "ss-signout" {
+            if key != "ss-signout" && key != "reset" {
                 STATE.with(|st| st.borrow_mut().armed.clear());
             }
             match key.as_str() {
@@ -2886,6 +2891,11 @@ pub fn handle_gaming(ui: &HomeWindow, action: &str) {
                 }
                 "bulk" | "lang" if !STATE.with(|st| st.borrow().ss_busy) => {
                     start_bulk(ui, if key == "lang" { "lang" } else { "all" }.to_owned());
+                }
+                "reset" if !STATE.with(|st| st.borrow().ss_busy) => {
+                    if arm_or(ui, "reset") {
+                        start_bulk(ui, "reset".to_owned());
+                    }
                 }
                 "unavailable" => {
                     let on = !crate::library::SHOW_UNAVAILABLE.load(std::sync::atomic::Ordering::Relaxed);

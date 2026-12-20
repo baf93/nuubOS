@@ -1538,6 +1538,8 @@
 1537=Nattlys til
 1538=Hurtigmeny ved dvale
 1539=Dvale under et spill åpner hurtigmenyen, spillet venter på pause
+1544=Last ned alle metadata på nytt
+1545=Erstatter alle spills metadata med valgt kilde og språk. Spill som ikke finnes, beholder sine.
 1550=ZeroTier
 1551=Nå denne konsollen hvor som helst via ZeroTier-nettverkene dine
 1552=Bli med i nettverk

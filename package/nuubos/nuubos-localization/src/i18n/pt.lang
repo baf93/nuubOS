@@ -1538,6 +1538,8 @@
 1537=Fim luz noturna
 1538=Menu rápido ao suspender
 1539=Suspender durante um jogo abre o Menu rápido e o jogo espera em pausa
+1544=Transferir novamente os metadados
+1545=Substitui os metadados de todos os jogos com a fonte e o idioma atuais. Os jogos não encontrados mantêm os seus.
 1550=ZeroTier
 1551=Aceda a esta consola de qualquer lado através das suas redes ZeroTier
 1552=Juntar-se a uma rede
