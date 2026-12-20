@@ -104,6 +104,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #include <nuubos/notify.h>
 
@@ -325,6 +326,22 @@ static const char *const hotkey_controls[] = {
  * through (core option melonds_screen_layout; R2 in the game swaps the
  * two screens of each) and their notification names. */
 #define MELONDS_NUUBOS "melonds_nuubos"
+/* Native PICO-8 (EPIC-057): Lexaloffle's own engine, brought by the user
+ * as pico8_64 + pico8.dat in /userdata/bios/pico8. It runs as a session
+ * like a libretro game, driven directly (no RetroArch): pause/resume with
+ * SIGSTOP/SIGCONT, quit with SIGTERM (PICO-8 saves its config and exits),
+ * screenshots with its own F6 key through inputd's stream keyboard. It
+ * has no save states, RetroAchievements, cheats or netplay. */
+#define PICO8_NATIVE "pico8_native"
+#define PICO8_DIR BIOS_DIR "/pico8"
+#define PICO8_BIN PICO8_DIR "/pico8_64"
+#define PICO8_DAT PICO8_DIR "/pico8.dat"
+
+static bool native_core(const char *core)
+{
+	return core && !strcmp(core, PICO8_NATIVE);
+}
+
 static const struct {
 	const char *value;
 	const char *name;
@@ -394,6 +411,10 @@ struct session {
 	bool standalone;
 	/* RetroArch's own menu without a game (MENU, the RetroArch app). */
 	bool menu;
+	/* Native PICO-8 started with -splore (no game, Splore app). */
+	bool splore;
+	/* Native PICO-8 Restart Game: start the same game again after exit. */
+	bool relaunch_native;
 	char content[PATH_MAX];
 	/* The ROM file itself (content may be a generated MAME .cmd). */
 	char rom[PATH_MAX];
@@ -833,6 +854,13 @@ static bool file_exists(const char *path)
 	struct stat st;
 
 	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+/* The user's own PICO-8 files (EPIC-057): both files, dropped into
+ * /userdata/bios/pico8, enable the native engine at once (no restart). */
+static bool pico8_engine_present(void)
+{
+	return file_exists(PICO8_BIN) && file_exists(PICO8_DAT);
 }
 
 /* Copies a nuubOS default into the user's configuration once; the user's
@@ -1405,6 +1433,7 @@ static size_t build_status(char *out, size_t size)
 			 "game=%s\n"
 			 "system=%s\n"
 			 "core=%s\n"
+			 "native=%d\n"
 			 "paused=%d\n"
 			 "slot=%d\n"
 			 "fast_forward=%d\n"
@@ -1434,6 +1463,7 @@ static size_t build_status(char *out, size_t size)
 			 session.state == SESSION_IDLE ? "" : session.game,
 			 session.state == SESSION_IDLE ? "" : session.system,
 			 session.state == SESSION_IDLE ? "" : session.core,
+			 session.state != SESSION_IDLE && native_core(session.core) ? 1 : 0,
 			 session.paused ? 1 : 0,
 			 session.slot,
 			 session.fast_forward ? 1 : 0,
@@ -1441,7 +1471,8 @@ static size_t build_status(char *out, size_t size)
 			 session.state == SESSION_IDLE ? DEFAULT_SLOTS : session.settings.slots,
 			 session.state != SESSION_IDLE && session.settings.overlay ? 1 : 0,
 			 session.state == SESSION_IDLE ? "" : session.settings.overlay_items,
-			 session.state != SESSION_IDLE && session.settings.retroarch_menu ? 1 : 0,
+			 session.state != SESSION_IDLE && session.settings.retroarch_menu &&
+			 !native_core(session.core) ? 1 : 0,
 			 session.state != SESSION_IDLE && session.settings.quiet_notifications ? 1 : 0,
 			 session.menu ? 1 : 0,
 			 session.fps,
@@ -1463,7 +1494,7 @@ static size_t build_status(char *out, size_t size)
 			 * still run) or RetroArch exiting. The Quick Menu covers it
 			 * with the closing screen; not when it restarts as netplay
 			 * host. */
-			 !session.relaunch_host &&
+			 !session.relaunch_host && !session.relaunch_native &&
 			 (session.state == SESSION_EXITING ||
 			  (session.state == SESSION_RUNNING && session.quit_requested)) ? 1 : 0,
 			 session.state != SESSION_IDLE && session.standalone ? 1 : 0);
@@ -1599,7 +1630,7 @@ static void library_session(const char *verb, const char *game)
 	char command[128];
 	char answer[128];
 
-	if (session.menu)
+	if (session.menu || session.splore || !game || !game[0])
 		return;
 	snprintf(command, sizeof(command), "%s\t%s", verb, game);
 	if (library_request(command, answer, sizeof(answer)) != 0 ||
@@ -1608,16 +1639,452 @@ static void library_session(const char *verb, const char *game)
 			answer[0] ? answer : "no reply");
 }
 
+/* Splore keeps its downloaded carts in the user's PICO-8 BBS cache
+ * ($HOME/.lexaloffle/pico-8/bbs/carts). Copy carts the shared library
+ * does not have yet into USERDATA/roms/pico8 and ask libraryd to scan,
+ * so a cart downloaded in Splore is in the PICO-8 library too. Existing
+ * library files are never replaced. A per-user marker remembers carts
+ * already offered, so a game deleted from the library stays deleted.
+ * PICO-8 .p8.png carts carry a 128x128 label at (16, 24): the missing
+ * library cover is cropped from it (same shape as the scraped covers). */
+#define PICO8_SPLORE_SYNC_DIR "appdata/nuubos-emulation/pico8-splore-synced"
+#define PICO8_COVER_DIR USERDATA "/library/covers/pico8"
+#define PICO8_LABEL_X 16
+#define PICO8_LABEL_Y 24
+#define PICO8_LABEL_SIZE 128
+#define PICO8_PNG_MAX (16U * 1024U * 1024U)
+
+static bool pico8_cart_name(const char *name)
+{
+	size_t len = strlen(name);
+
+	if (!len || name[0] == '.')
+		return false;
+	for (const char *p = name; *p; p++)
+		if (*p == '\t' || *p == '\n' || *p == '\r')
+			return false;
+	return (len > 7 && !strcasecmp(name + len - 7, ".p8.png")) ||
+	       (len > 3 && !strcasecmp(name + len - 3, ".p8"));
+}
+
+static bool pico8_cart_has_label(const char *name)
+{
+	size_t len = strlen(name);
+
+	return len > 7 && !strcasecmp(name + len - 7, ".p8.png");
+}
+
+static bool pico8_cover_path(const char *cart_name, char *out, size_t size)
+{
+	return pico8_cart_has_label(cart_name) &&
+	       snprintf(out, size, PICO8_COVER_DIR "/%s", cart_name) < (int)size;
+}
+
+static bool pico8_splore_synced(const char *dir, const char *name)
+{
+	char path[PATH_MAX];
+
+	return snprintf(path, sizeof(path), "%s/%s.synced", dir, name) < (int)sizeof(path) &&
+	       file_exists(path);
+}
+
+static void pico8_mark_splore_synced(const char *dir, const char *name)
+{
+	char path[PATH_MAX];
+	int fd;
+
+	if (snprintf(path, sizeof(path), "%s/%s.synced", dir, name) >= (int)sizeof(path))
+		return;
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd >= 0)
+		close(fd);
+}
+
+static uint32_t png_be32(const unsigned char *p)
+{
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+	       ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static void png_put32(unsigned char *p, uint32_t v)
+{
+	p[0] = (unsigned char)(v >> 24);
+	p[1] = (unsigned char)(v >> 16);
+	p[2] = (unsigned char)(v >> 8);
+	p[3] = (unsigned char)v;
+}
+
+static int png_put_chunk(FILE *fp, const char *type, const unsigned char *data, uLong len)
+{
+	unsigned char hdr[4];
+	unsigned char crc_bytes[4];
+	uLong crc;
+
+	png_put32(hdr, (uint32_t)len);
+	if (fwrite(hdr, 1, 4, fp) != 4 || fwrite(type, 1, 4, fp) != 4)
+		return -1;
+	if (len && fwrite(data, 1, (size_t)len, fp) != (size_t)len)
+		return -1;
+	crc = crc32(0L, Z_NULL, 0);
+	crc = crc32(crc, (const Bytef *)type, 4);
+	if (len)
+		crc = crc32(crc, data, (uInt)len);
+	png_put32(crc_bytes, (uint32_t)crc);
+	return fwrite(crc_bytes, 1, 4, fp) == 4 ? 0 : -1;
+}
+
+static int pico8_read_file(const char *path, unsigned char **out, size_t *out_len)
+{
+	struct stat st;
+	unsigned char *buf;
+	size_t len;
+	size_t got = 0;
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+	if (fd < 0)
+		return -1;
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+	    (unsigned long long)st.st_size > PICO8_PNG_MAX) {
+		close(fd);
+		return -1;
+	}
+	len = (size_t)st.st_size;
+	buf = malloc(len);
+	if (!buf) {
+		close(fd);
+		return -1;
+	}
+	while (got < len) {
+		ssize_t n = read(fd, buf + got, len - got);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0) {
+			free(buf);
+			close(fd);
+			return -1;
+		}
+		got += (size_t)n;
+	}
+	close(fd);
+	*out = buf;
+	*out_len = len;
+	return 0;
+}
+
+static int png_paeth(int a, int b, int c)
+{
+	int p = a + b - c;
+	int pa = abs(p - a);
+	int pb = abs(p - b);
+	int pc = abs(p - c);
+
+	if (pa <= pb && pa <= pc)
+		return a;
+	return pb <= pc ? b : c;
+}
+
+/* Reads the 128x128 RGB label of a PICO-8 160x205 .p8.png into rgb
+ * (128*128*3 bytes). Returns 0 on success, -1 on anything unexpected. */
+static int pico8_png_label(const char *path, unsigned char *rgb)
+{
+	static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+	unsigned char *file = NULL;
+	size_t file_len = 0;
+	unsigned char *idat = NULL;
+	size_t idat_len = 0;
+	size_t idat_cap = 0;
+	uint32_t width = 0, height = 0;
+	int bit_depth = 0, color_type = 0, interlace = 0;
+	bool seen_ihdr = false;
+	unsigned char *raw = NULL;
+	int rc = -1;
+	size_t pos;
+	size_t rowbytes, expected, bpp;
+	int channels;
+	z_stream strm;
+	int zr;
+
+	if (pico8_read_file(path, &file, &file_len) != 0)
+		return -1;
+	if (file_len < 8 || memcmp(file, sig, sizeof(sig)) != 0)
+		goto out;
+	for (pos = 8; pos + 12 <= file_len;) {
+		uint32_t len = png_be32(file + pos);
+		const unsigned char *type = file + pos + 4;
+		const unsigned char *data = file + pos + 8;
+
+		if ((size_t)len > file_len - pos - 12)
+			goto out;
+		if (!memcmp(type, "IHDR", 4)) {
+			if (len != 13)
+				goto out;
+			width = png_be32(data);
+			height = png_be32(data + 4);
+			bit_depth = data[8];
+			color_type = data[9];
+			if (data[10] != 0 || data[11] != 0)
+				goto out;
+			interlace = data[12];
+			seen_ihdr = true;
+		} else if (!memcmp(type, "IDAT", 4)) {
+			size_t need;
+
+			if (!seen_ihdr)
+				goto out;
+			need = idat_len + len;
+			if (need > PICO8_PNG_MAX || need < idat_len)
+				goto out;
+			if (need > idat_cap) {
+				size_t cap = idat_cap ? idat_cap : 4096;
+				unsigned char *grown;
+
+				while (cap < need)
+					cap *= 2;
+				if (cap > PICO8_PNG_MAX)
+					cap = need;
+				grown = realloc(idat, cap);
+				if (!grown)
+					goto out;
+				idat = grown;
+				idat_cap = cap;
+			}
+			memcpy(idat + idat_len, data, len);
+			idat_len += len;
+		} else if (!memcmp(type, "IEND", 4)) {
+			break;
+		}
+		pos += (size_t)len + 12;
+	}
+	if (!seen_ihdr || !idat_len || interlace != 0 || bit_depth != 8 ||
+	    (color_type != 2 && color_type != 6) ||
+	    width < PICO8_LABEL_X + PICO8_LABEL_SIZE ||
+	    height < PICO8_LABEL_Y + PICO8_LABEL_SIZE ||
+	    width > 2048 || height > 2048)
+		goto out;
+	channels = color_type == 6 ? 4 : 3;
+	rowbytes = (size_t)width * (size_t)channels;
+	expected = (size_t)height * (rowbytes + 1);
+	if (expected > PICO8_PNG_MAX - 1)
+		goto out;
+	raw = malloc(expected + 1);
+	if (!raw)
+		goto out;
+	memset(&strm, 0, sizeof(strm));
+	if (inflateInit(&strm) != Z_OK)
+		goto out;
+	strm.next_in = idat;
+	strm.avail_in = (uInt)idat_len;
+	strm.next_out = raw;
+	strm.avail_out = (uInt)(expected + 1);
+	zr = inflate(&strm, Z_FINISH);
+	{
+		size_t produced = (size_t)strm.total_out;
+
+		inflateEnd(&strm);
+		if (zr != Z_STREAM_END || produced != expected)
+			goto out;
+	}
+	bpp = (size_t)channels;
+	for (uint32_t y = 0; y < height; y++) {
+		unsigned char *row = raw + (size_t)y * (rowbytes + 1);
+		unsigned char *cur = row + 1;
+		unsigned char *prev = y ? raw + (size_t)(y - 1) * (rowbytes + 1) + 1 : NULL;
+
+		switch (row[0]) {
+		case 0:
+			break;
+		case 1:
+			for (size_t i = bpp; i < rowbytes; i++)
+				cur[i] = (unsigned char)(cur[i] + cur[i - bpp]);
+			break;
+		case 2:
+			if (prev)
+				for (size_t i = 0; i < rowbytes; i++)
+					cur[i] = (unsigned char)(cur[i] + prev[i]);
+			break;
+		case 3:
+			for (size_t i = 0; i < rowbytes; i++) {
+				unsigned a = i >= bpp ? cur[i - bpp] : 0;
+				unsigned b = prev ? prev[i] : 0;
+
+				cur[i] = (unsigned char)(cur[i] + ((a + b) >> 1));
+			}
+			break;
+		case 4:
+			for (size_t i = 0; i < rowbytes; i++) {
+				int a = i >= bpp ? cur[i - bpp] : 0;
+				int b = prev ? prev[i] : 0;
+				int c = prev && i >= bpp ? prev[i - bpp] : 0;
+
+				cur[i] = (unsigned char)(cur[i] + png_paeth(a, b, c));
+			}
+			break;
+		default:
+			goto out;
+		}
+	}
+	for (int y = 0; y < PICO8_LABEL_SIZE; y++) {
+		const unsigned char *src = raw + (size_t)(PICO8_LABEL_Y + y) * (rowbytes + 1) + 1 +
+					   (size_t)PICO8_LABEL_X * (size_t)channels;
+		unsigned char *dst = rgb + (size_t)y * PICO8_LABEL_SIZE * 3;
+
+		if (channels == 4) {
+			for (int x = 0; x < PICO8_LABEL_SIZE; x++) {
+				dst[x * 3] = src[x * 4];
+				dst[x * 3 + 1] = src[x * 4 + 1];
+				dst[x * 3 + 2] = src[x * 4 + 2];
+			}
+		} else {
+			memcpy(dst, src, PICO8_LABEL_SIZE * 3);
+		}
+	}
+	rc = 0;
+out:
+	free(raw);
+	free(idat);
+	free(file);
+	return rc;
+}
+
+static int pico8_write_cover(const char *cart, const char *out)
+{
+	static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+	unsigned char rgb[PICO8_LABEL_SIZE * PICO8_LABEL_SIZE * 3];
+	unsigned char ihdr[13];
+	unsigned char *raw = NULL;
+	unsigned char *comp = NULL;
+	size_t raw_len = (size_t)PICO8_LABEL_SIZE * (1 + PICO8_LABEL_SIZE * 3);
+	uLongf comp_len;
+	char tmp[PATH_MAX];
+	FILE *fp = NULL;
+	int ok;
+	int rc = -1;
+
+	if (pico8_png_label(cart, rgb) != 0 || mkdir_p(PICO8_COVER_DIR) != 0)
+		return -1;
+	raw = malloc(raw_len);
+	if (!raw)
+		return -1;
+	for (int y = 0; y < PICO8_LABEL_SIZE; y++) {
+		unsigned char *row = raw + (size_t)y * (1 + PICO8_LABEL_SIZE * 3);
+
+		row[0] = 0;
+		memcpy(row + 1, rgb + (size_t)y * PICO8_LABEL_SIZE * 3, PICO8_LABEL_SIZE * 3);
+	}
+	comp_len = compressBound((uLong)raw_len);
+	comp = malloc((size_t)comp_len);
+	if (!comp || compress2(comp, &comp_len, raw, (uLong)raw_len, Z_DEFAULT_COMPRESSION) != Z_OK)
+		goto out;
+	png_put32(ihdr, PICO8_LABEL_SIZE);
+	png_put32(ihdr + 4, PICO8_LABEL_SIZE);
+	ihdr[8] = 8;
+	ihdr[9] = 2;
+	ihdr[10] = 0;
+	ihdr[11] = 0;
+	ihdr[12] = 0;
+	if (snprintf(tmp, sizeof(tmp), "%s.tmp", out) >= (int)sizeof(tmp))
+		goto out;
+	fp = fopen(tmp, "wb");
+	if (!fp)
+		goto out;
+	ok = fwrite(sig, 1, sizeof(sig), fp) == sizeof(sig) &&
+	     png_put_chunk(fp, "IHDR", ihdr, sizeof(ihdr)) == 0 &&
+	     png_put_chunk(fp, "IDAT", comp, comp_len) == 0 &&
+	     png_put_chunk(fp, "IEND", NULL, 0) == 0;
+	if (close_synced(fp) != 0)
+		ok = 0;
+	fp = NULL;
+	if (!ok || rename(tmp, out) != 0) {
+		unlink(tmp);
+		goto out;
+	}
+	rc = 0;
+out:
+	if (fp)
+		fclose(fp);
+	free(comp);
+	free(raw);
+	return rc;
+}
+
+static void sync_splore_carts(const char *user)
+{
+	char src[PATH_MAX];
+	char dst[PATH_MAX];
+	char synced[PATH_MAX];
+	char answer[128] = "";
+	DIR *dir;
+	struct dirent *de;
+	int added_carts = 0;
+	int added_covers = 0;
+
+	if (!user || !user[0])
+		return;
+	snprintf(src, sizeof(src), USERS_DIR "/%s/appdata/pico8/.lexaloffle/pico-8/bbs/carts", user);
+	snprintf(dst, sizeof(dst), USERDATA "/roms/pico8");
+	snprintf(synced, sizeof(synced), USERS_DIR "/%s/" PICO8_SPLORE_SYNC_DIR, user);
+	dir = opendir(src);
+	if (!dir)
+		return;
+	if (mkdir_p(dst) != 0 || mkdir_p(synced) != 0) {
+		closedir(dir);
+		return;
+	}
+	while ((de = readdir(dir)) != NULL) {
+		char from[PATH_MAX];
+		char to[PATH_MAX];
+		char cover[PATH_MAX];
+		struct stat st;
+		bool marked;
+
+		if (!pico8_cart_name(de->d_name))
+			continue;
+		if (snprintf(from, sizeof(from), "%s/%s", src, de->d_name) >= (int)sizeof(from) ||
+		    snprintf(to, sizeof(to), "%s/%s", dst, de->d_name) >= (int)sizeof(to))
+			continue;
+		if (stat(from, &st) != 0 || !S_ISREG(st.st_mode))
+			continue;
+		marked = pico8_splore_synced(synced, de->d_name);
+		if (!file_exists(to)) {
+			if (marked)
+				continue; /* deleted from the library by the user */
+			if (seed_file(from, to) != 0) {
+				log_msg("emud: could not add Splore cart %s to the library", de->d_name);
+				continue;
+			}
+			added_carts++;
+		}
+		if (pico8_cover_path(de->d_name, cover, sizeof(cover)) && !file_exists(cover)) {
+			if (pico8_write_cover(from, cover) == 0)
+				added_covers++;
+			else
+				log_msg("emud: could not make a cover for Splore cart %s", de->d_name);
+		}
+		if (!marked)
+			pico8_mark_splore_synced(synced, de->d_name);
+	}
+	closedir(dir);
+	if (added_carts || added_covers) {
+		log_msg("emud: Splore sync added %d cart(s), %d cover(s) to the library",
+			added_carts, added_covers);
+		if (library_request("SCAN", answer, sizeof(answer)) != 0 ||
+		    strcmp(answer, "OK") != 0)
+			log_msg("emud: libraryd SCAN failed: %s", answer[0] ? answer : "no reply");
+	}
+}
+
 /* Game gamepads stay on for as long as this connection is open: if emud
  * dies, inputd gives the controllers back to the nuubUI by itself. */
-static int input_gamepads_on(void)
+static int input_gamepads_on(bool guide)
 {
 	char answer[64];
+	const char *on = guide ? "GAMEPADS ON guide\n" : "GAMEPADS ON\n";
 	int fd = connect_socket(INPUT_SOCKET, 1000);
 
 	if (fd < 0)
 		return -1;
-	if (write_all(fd, "GAMEPADS ON\n", 12) != 0 ||
+	if (write_all(fd, on, strlen(on)) != 0 ||
 	    read_line_fd(fd, answer, sizeof(answer)) != 0 ||
 	    strcmp(answer, "OK") != 0) {
 		close(fd);
@@ -1846,7 +2313,8 @@ static void game_cpu_remember(void)
 /* A game below the top step is asked for its frame rate once a second. */
 static bool game_cpu_watching(void)
 {
-	return !session.menu && session.cpu_level < GAME_CPU_LEVELS - 1;
+	return !session.menu && !native_core(session.core) &&
+	       session.cpu_level < GAME_CPU_LEVELS - 1;
 }
 
 /* One GET_FPS reply a second: frames presented, frames that ran with the
@@ -2115,6 +2583,14 @@ static bool resolve_core_ex(const char *system, char *core, size_t core_size,
 					copy_text(core, core_size, name);
 					found = true;
 					break;
+				}
+				if (native_core(name)) {
+					if (pico8_engine_present()) {
+						copy_text(core, core_size, name);
+						copy_text(path, path_size, PICO8_BIN);
+						found = true;
+					}
+					continue;
 				}
 				snprintf(path, path_size, "%s/%s_libretro.so",
 					 roots[r], name);
@@ -2459,10 +2935,13 @@ static void available_cores(const char *system, char *out, size_t size)
 			char path[PATH_MAX];
 			bool ok = standalone_core(name, path, sizeof(path));
 
-			for (size_t r = 0; r < 2 && !ok; r++) {
-				snprintf(path, sizeof(path), "%s/%s_libretro.so", roots[r], name);
-				ok = file_exists(path) && (r == 0 || core_runs(name, path));
-			}
+			if (native_core(name))
+				ok = pico8_engine_present();
+			else
+				for (size_t r = 0; r < 2 && !ok; r++) {
+					snprintf(path, sizeof(path), "%s/%s_libretro.so", roots[r], name);
+					ok = file_exists(path) && (r == 0 || core_runs(name, path));
+				}
 			if (ok && strlen(out) + strlen(name) + 2 < size) {
 				if (out[0])
 					strcat(out, ",");
@@ -2496,6 +2975,10 @@ static void core_file(const char *core, char *out, size_t size)
 {
 	if (standalone_core(core, out, size))
 		return;
+	if (native_core(core)) {
+		copy_text(out, size, PICO8_BIN);
+		return;
+	}
 	snprintf(out, size, BUNDLED_CORES "/%s_libretro.so", core);
 	if (!file_exists(out))
 		snprintf(out, size, DOWNLOADED_CORES "/%s_libretro.so", core);
@@ -2526,7 +3009,10 @@ static void sort_subdir(const char *mode, const char *system, const char *core,
 	if (!strcmp(mode, "flat")) {
 		copy_text(out, size, "");
 	} else if (!strcmp(mode, "core") && core && core[0]) {
-		core_dir_name(core, out, size);
+		if (native_core(core))
+			copy_text(out, size, core);
+		else
+			core_dir_name(core, out, size);
 	} else if (!strcmp(mode, "folder") && content) {
 		const char *p = content, *hit = NULL, *end;
 
@@ -4988,6 +5474,183 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 	_exit(127);
 }
 
+/* Native PICO-8 child (EPIC-057): its own program with the user's
+ * directories, Wayland and PipeWire/ALSA, on the nuubOS virtual gamepad.
+ * PICO-8 finds pico8.dat next to its executable and reads its config and
+ * controller mapping under $HOME/.lexaloffle/pico-8; the cart root,
+ * cartridge data and screenshots are the user's nuubOS folders. Never
+ * returns. */
+#define PICO8_CONTROLLER_MAPPING \
+	"0600198e6e7575624f532047616d6500,nuubOS Gamepad,a:b0,b:b1,x:b2,y:b3," \
+	"back:b8,start:b9,leftx:a0,lefty:a1,dpup:h0.1,dpdown:h0.4," \
+	"dpleft:h0.8,dpright:h0.2,platform:Linux,\n"
+
+static void exec_pico8(const char *content, const char *carts, const char *cdata,
+		       const char *desktop, const char *home, bool splore)
+{
+	bool diag = access(DIAG_ACTIVE, F_OK) == 0;
+	char *argv[20];
+	int argc = 0;
+	int log_fd;
+	int null_fd;
+	sigset_t none;
+
+	sigemptyset(&none);
+	sigprocmask(SIG_SETMASK, &none, NULL);
+	signal(SIGCHLD, SIG_DFL);
+	signal(SIGPIPE, SIG_DFL);
+	setsid();
+	null_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+	if (null_fd >= 0) {
+		dup2(null_fd, STDIN_FILENO);
+		if (null_fd > STDIN_FILENO)
+			close(null_fd);
+	}
+	log_fd = diag ? open(DIAG_RETROARCH_LOG, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600)
+		      : open(RETROARCH_LOG, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (log_fd >= 0) {
+		dup2(log_fd, STDOUT_FILENO);
+		dup2(log_fd, STDERR_FILENO);
+		if (log_fd > STDERR_FILENO)
+			close(log_fd);
+	}
+	clearenv();
+	/* PICO-8's downloader shells out to wget; BusyBox wget has no HTTPS.
+	 * /usr/libexec/nuubos-pico8/wget is a libcurl helper (pico8-wget.c). */
+	setenv("PATH", "/usr/libexec/nuubos-pico8:/usr/bin:/bin:/usr/sbin:/sbin", 1);
+	setenv("HOME", home, 1);
+	setenv("XDG_RUNTIME_DIR", WAYLAND_RUNTIME, 1);
+	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+	setenv("PIPEWIRE_RUNTIME_DIR", PIPEWIRE_RUNTIME, 1);
+	setenv("LANG", "C.UTF-8", 1);
+	setenv("SDL_VIDEODRIVER", "wayland", 1);
+	setenv("SDL_AUDIODRIVER", "alsa", 1);
+	if (chdir(PICO8_DIR) != 0)
+		(void)chdir("/");
+
+	argv[argc++] = (char *)PICO8_BIN;
+	if (splore) {
+		argv[argc++] = (char *)"-splore";
+	} else {
+		argv[argc++] = (char *)"-run";
+		argv[argc++] = (char *)content;
+	}
+	argv[argc++] = (char *)"-root_path";
+	argv[argc++] = (char *)carts;
+	argv[argc++] = (char *)"-cdata_path";
+	argv[argc++] = (char *)cdata;
+	argv[argc++] = (char *)"-desktop";
+	argv[argc++] = (char *)desktop;
+	argv[argc] = NULL;
+	execv(PICO8_BIN, argv);
+	_exit(127);
+}
+
+/* Starts a native PICO-8 session (game or Splore) with session.user,
+ * session.system, session.game and session.core already set. */
+static const char *launch_native(bool splore, const char *content)
+{
+	char base[160];
+	char home[PATH_MAX];
+	char state_dir[PATH_MAX];
+	char carts[PATH_MAX];
+	char cdata[PATH_MAX];
+	char screenshots[PATH_MAX];
+	char carts_arg[PATH_MAX + 2];
+	char cdata_arg[PATH_MAX + 2];
+	char desktop_arg[PATH_MAX + 2];
+	char mapping[PATH_MAX];
+	pid_t pid;
+
+	if (!pico8_engine_present())
+		return "no-core";
+	if (access(PICO8_BIN, X_OK) != 0 && chmod(PICO8_BIN, 0755) != 0)
+		return "no-core";
+	snprintf(base, sizeof(base), USERS_DIR "/%s", session.user);
+	snprintf(home, sizeof(home), "%s/appdata/pico8", base);
+	snprintf(state_dir, sizeof(state_dir), "%s/.lexaloffle/pico-8", home);
+	snprintf(carts, sizeof(carts), "%s/saves/pico8/carts", base);
+	snprintf(cdata, sizeof(cdata), "%s/saves/pico8/cdata", base);
+	snprintf(screenshots, sizeof(screenshots), "%s/screenshots", base);
+	snprintf(carts_arg, sizeof(carts_arg), "%s/", carts);
+	snprintf(cdata_arg, sizeof(cdata_arg), "%s/", cdata);
+	snprintf(desktop_arg, sizeof(desktop_arg), "%s/", screenshots);
+	if (mkdir_p(state_dir) != 0 || mkdir_p(carts) != 0 ||
+	    mkdir_p(cdata) != 0 || mkdir_p(screenshots) != 0)
+		return "storage";
+	/* The nuubOS controller mapping for PICO-8's sdl_controllers.txt; a
+	 * user's own copy stays. */
+	snprintf(mapping, sizeof(mapping), "%s/sdl_controllers.txt", state_dir);
+	if (!file_exists(mapping)) {
+		char tmp[PATH_MAX];
+		FILE *fp;
+
+		snprintf(tmp, sizeof(tmp), "%s.tmp", mapping);
+		fp = fopen(tmp, "w");
+		if (fp) {
+			fputs("// add SDL2 game controller mappings to this file\n", fp);
+			fputs(PICO8_CONTROLLER_MAPPING, fp);
+			if (close_synced(fp) == 0)
+				(void)rename(tmp, mapping);
+			else
+				(void)unlink(tmp);
+		}
+	}
+	copy_text(session.screenshots_dir, sizeof(session.screenshots_dir), screenshots);
+	session.splore = splore;
+	session.input_fd = input_gamepads_on(true);
+	if (session.input_fd < 0)
+		log_msg("emud: inputd game gamepads unavailable");
+	send_hotkeys();
+
+	pid = fork();
+	if (pid < 0)
+		return "spawn";
+	if (pid == 0)
+		exec_pico8(content, carts_arg, cdata_arg, desktop_arg, home, splore);
+	session.pid = pid;
+	session.stdin_fd = -1;
+	session.stdout_fd = -1;
+	session.state = SESSION_RUNNING;
+	session.slot = 0;
+	session.paused = false;
+	session.fps = 0;
+	session.overlay_tick_ms = monotonic_ms() + OVERLAY_TICK_MS;
+	session.fast_forward = false;
+	session.cpu_level = full_clock_system(session.system) ? GAME_CPU_LEVELS - 1 : 0;
+	game_cpu_grace(GAME_CPU_START_GRACE_MS);
+	session.started_ms = monotonic_ms();
+	log_msg("emud: launch game=%s system=%s core=%s pid=%d user=%s native=1 splore=%d",
+		session.game, session.system, session.core, (int)pid, session.user,
+		splore ? 1 : 0);
+	library_session("SESSION_BEGIN", session.game);
+	notify_subscribers();
+	return NULL;
+}
+
+/* SPLORE: PICO-8's own BBS browser, no game (EPIC-057). */
+static const char *launch_splore(void)
+{
+	if (session.state != SESSION_IDLE)
+		return "busy";
+	if (!pico8_engine_present())
+		return "no-core";
+	if (!read_active_user(session.user, sizeof(session.user)))
+		return "no-user";
+	if (data_away())
+		return "data";
+	sync_splore_carts(session.user);
+	load_settings(session.user, &session.settings);
+	copy_text(session.system, sizeof(session.system), "pico8");
+	copy_text(session.core, sizeof(session.core), PICO8_NATIVE);
+	session.game[0] = '\0';
+	session.content[0] = '\0';
+	session.rom[0] = '\0';
+	session.remap[0] = '\0';
+	session.hardcore = false;
+	return launch_native(true, "");
+}
+
 static const char *launch(const char *game, const char *mode, const char *net)
 {
 	char answer[2 * PATH_MAX + 128];
@@ -5086,9 +5749,6 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	}
 	load_achievements(session.user, &achievements);
 	session.hardcore = achievements.enabled && achievements.hardcore;
-	if (session.hardcore && !strncmp(mode, "slot:", 5))
-		return "hardcore";
-	achievements.proxy = raproxy_ensure(session.user, &achievements);
 	/* Joining: the host's emulator, whatever the game's choice. */
 	if (net_core[0]) {
 		char cores[512];
@@ -5098,8 +5758,6 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			return "no-core";
 		copy_text(overrides.core, sizeof(overrides.core), net_core);
 	}
-	if (net[0] && session.hardcore)
-		return "hardcore";
 	if (overrides.core[0] && strcmp(overrides.core, session.core)) {
 		char cores[512];
 
@@ -5113,6 +5771,19 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			log_msg("emud: core override %s unavailable", overrides.core);
 		}
 	}
+	/* Native PICO-8 (EPIC-057): no libretro, states, netplay or
+	 * RetroAchievements; it always starts from the beginning (PICO-8's
+	 * own cartdata saves stay). */
+	if (native_core(session.core)) {
+		if (net[0] || net_core[0])
+			return "no-core";
+		if (!strncmp(mode, "slot:", 5))
+			return "state";
+		session.hardcore = false;
+		session.menu = false;
+		memset(&achievements, 0, sizeof(achievements));
+		return launch_native(false, session.content);
+	}
 	{
 		char exe[PATH_MAX];
 
@@ -5124,6 +5795,11 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		return "net";
 	if (session.standalone)
 		session.hardcore = false;
+	if (session.hardcore && !strncmp(mode, "slot:", 5))
+		return "hardcore";
+	if (net[0] && session.hardcore)
+		return "hardcore";
+	achievements.proxy = raproxy_ensure(session.user, &achievements);
 	if (!strcmp(session.core, "mame") && resolved_machine[0]) {
 		char cmd[PATH_MAX];
 
@@ -5376,7 +6052,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			      &overrides, &achievements, auto_load, &shader) != 0)
 		return "storage";
 
-	session.input_fd = input_gamepads_on();
+	session.input_fd = input_gamepads_on(false);
 	if (session.input_fd < 0)
 		log_msg("emud: inputd game gamepads unavailable");
 	send_hotkeys();
@@ -5566,7 +6242,7 @@ static const char *launch_menu(void)
 		return "storage";
 	}
 
-	session.input_fd = input_gamepads_on();
+	session.input_fd = input_gamepads_on(false);
 	if (session.input_fd < 0)
 		log_msg("emud: inputd game gamepads unavailable");
 	send_hotkeys();
@@ -5681,6 +6357,25 @@ static void request_quit(void)
 {
 	if (session.state != SESSION_RUNNING)
 		return;
+	if (native_core(session.core)) {
+		/* No save states: let a screenshot finish, then SIGTERM makes
+		 * PICO-8 save its config and exit cleanly. */
+		if (session.shot_fd > 0) {
+			session.quit_requested = true;
+			notify_subscribers();
+			return;
+		}
+		session.state = SESSION_EXITING;
+		session.quit_deadline_ms = monotonic_ms() + QUIT_TIMEOUT_MS;
+		if (session.paused) {
+			kill(session.pid, SIGCONT);
+			session.paused = false;
+		}
+		if (session.pid > 0)
+			kill(session.pid, SIGTERM);
+		notify_subscribers();
+		return;
+	}
 	/* Never save or close with the tray open. */
 	if (session.disc_insert_ms)
 		close_disc_tray();
@@ -5770,32 +6465,47 @@ static void child_exited(int status)
 	bool failed = (WIFEXITED(status) && WEXITSTATUS(status) != 0) ||
 		      WIFSIGNALED(status);
 	int power_client = session.power_client;
+	bool native = native_core(session.core);
+	bool splore = session.splore;
+	bool relaunch_native = session.relaunch_native && power_client < 0;
 	/* Host Game: the same game again, from the progress its quit just
-	 * saved, as a netplay host. */
-	bool relaunch = session.relaunch_host && !failed && power_client < 0;
+	 * saved, as a netplay host. Native PICO-8 Restart Game starts the
+	 * same game (or Splore) again from the beginning. */
+	bool relaunch = (session.relaunch_host && !failed && power_client < 0) ||
+			relaunch_native;
 	char game[sizeof(session.game)];
 
-	log_msg("emud: retroarch exited pid=%d status=%d after %lld ms",
-		(int)session.pid, status, ran);
+	log_msg("emud: %s exited pid=%d status=%d after %lld ms",
+		native ? "pico8" : "retroarch", (int)session.pid, status, ran);
 	if (session.pending != PENDING_NONE && !session.pending_quiet)
 		notify_state("game.state.failed", session.pending_slot,
 			     session.pending == PENDING_SAVE ? "save" : "load");
 	library_session("SESSION_END", session.game);
+	if (native && splore)
+		sync_splore_carts(session.user);
 	if (failed && session.state == SESSION_RUNNING)
 		notify_failed(ran < START_FAILURE_MS ? "start" : "crash");
 	if (session.shot_fd > 0)
 		notify_screenshot(false);
-	restore_user_keys();
-	/* After RetroArch wrote its options at exit. */
-	restore_session_core_options();
+	if (!native) {
+		restore_user_keys();
+		/* After RetroArch wrote its options at exit. */
+		restore_session_core_options();
+	}
 	copy_text(game, sizeof(game), session.game);
 	reset_session();
 	if (relaunch) {
-		const char *error = launch(game, "resume", "host");
+		const char *error;
 
+		if (relaunch_native && splore)
+			error = launch_splore();
+		else if (relaunch_native)
+			error = launch(game, "new", "");
+		else
+			error = launch(game, "resume", "host");
 		if (!error)
 			return;
-		log_msg("emud: host relaunch of %s refused: %s", game, error);
+		log_msg("emud: relaunch refused: %s", error);
 		reset_session();
 		notify_failed("start");
 	}
@@ -5929,7 +6639,17 @@ static bool begin_screenshot(void)
 		return false;
 	}
 	session.shot_deadline_ms = monotonic_ms() + SCREENSHOT_TIMEOUT_MS;
-	ra_command("SCREENSHOT");
+	if (native_core(session.core)) {
+		/* PICO-8's own screenshot key (F6) on inputd's stream keyboard;
+		 * it writes to desktop_path (the user's screenshots folder). */
+		if (session.input_fd < 0 ||
+		    write_all(session.input_fd, "PADKEY F6\n", 10) != 0) {
+			finish_screenshot(false);
+			return false;
+		}
+	} else {
+		ra_command("SCREENSHOT");
+	}
 	return true;
 }
 
@@ -6027,6 +6747,13 @@ static void handle_hotkey(const char *action)
 	log_msg("emud: hotkey %s", action);
 	if (session.menu && strcmp(action, "quit") != 0)
 		return;
+	if (native_core(session.core)) {
+		if (!strcmp(action, "quit"))
+			request_quit();
+		else if (!strcmp(action, "screenshot"))
+			(void)begin_screenshot();
+		return;
+	}
 	if (session.hardcore &&
 	    (!strcmp(action, "save_state") || !strcmp(action, "load_state") ||
 	     !strcmp(action, "slot_next") || !strcmp(action, "slot_prev") ||
@@ -6095,7 +6822,7 @@ static void process_input_link(void)
 		/* inputd restarted: take the gamepads again. */
 		close(session.input_fd);
 		session.input_used = 0;
-		session.input_fd = input_gamepads_on();
+		session.input_fd = input_gamepads_on(native_core(session.core));
 		send_hotkeys();
 		return;
 	}
@@ -6396,6 +7123,8 @@ static const char *cheats_blocked(void)
 		return "netplay";
 	if (session.standalone)
 		return "standalone";
+	if (native_core(session.core))
+		return "native";
 	return NULL;
 }
 
@@ -6417,6 +7146,13 @@ static void handle_cheats(struct client *c)
 
 	if (!running(c))
 		return;
+	if (native_core(session.core)) {
+		static const char native_cheats[] = "available=0\nreason=native\nend=1\n";
+
+		if (write_all(c->fd, native_cheats, sizeof(native_cheats) - 1) != 0)
+			close_client(c);
+		return;
+	}
 	count = cheat_lists(session.system, session.rom, lists);
 	load_overrides(session.user, session.game, &o);
 	current_cheat_file(&o, lists, count, file, sizeof(file));
@@ -6505,6 +7241,10 @@ static void handle_cheat_change(struct client *c, const char *verb, char *arg)
 
 	if (!running(c))
 		return;
+	if (native_core(session.core)) {
+		reply(c, "ERR native\n");
+		return;
+	}
 	if ((blocked = cheats_blocked())) {
 		char text[32];
 
@@ -6622,8 +7362,9 @@ static void handle_settings(struct client *c, const char *key, const char *value
  * empty), with the slot count and hardcore mode: NULL, or the error to
  * reply. */
 static const char *states_base(const char *game, char *base, size_t size, int *slots,
-			       bool *hardcore)
+			       bool *hardcore, bool *native)
 {
+	*native = false;
 	if (game && game[0]) {
 		char user[64];
 		char command[64];
@@ -6654,8 +7395,13 @@ static const char *states_base(const char *game, char *base, size_t size, int *s
 		load_achievements(user, &a);
 		*hardcore = a.enabled && a.hardcore;
 		content_base_name(tab + 1, name, sizeof(name));
-		if (!strcmp(e.state_sort, "core"))
-			(void)resolve_effective_core(user, game, answer + 3, core, sizeof(core));
+		(void)resolve_effective_core(user, game, answer + 3, core, sizeof(core));
+		if (native_core(core)) {
+			*native = true;
+			*hardcore = false;
+			snprintf(base, size, USERS_DIR "/%s/states/pico8/%s", user, name);
+			return NULL;
+		}
 		sort_subdir(e.state_sort, answer + 3, core, tab + 1, state_sub, sizeof(state_sub));
 		{
 			char user_dir[PATH_MAX], dir[PATH_MAX];
@@ -6670,6 +7416,9 @@ static const char *states_base(const char *game, char *base, size_t size, int *s
 	} else if (session.state == SESSION_RUNNING) {
 		*slots = session.settings.slots;
 		*hardcore = session.hardcore;
+		*native = native_core(session.core);
+		if (*native)
+			*hardcore = false;
 		copy_text(base, size, session.state_base);
 	} else {
 		return "ERR no-session\n";
@@ -6688,12 +7437,18 @@ static void handle_states(struct client *c, const char *game)
 	char base[PATH_MAX];
 	char out[32768];
 	int slots;
-	bool hardcore;
+	bool hardcore, native;
 	size_t len;
-	const char *err = states_base(game, base, sizeof(base), &slots, &hardcore);
+	const char *err = states_base(game, base, sizeof(base), &slots, &hardcore, &native);
 
 	if (err) {
 		reply(c, err);
+		return;
+	}
+	if (native) {
+		snprintf(out, sizeof(out), "slots=%d\nnative=1\nend=1\n", slots);
+		if (write_all(c->fd, out, strlen(out)) != 0)
+			close_client(c);
 		return;
 	}
 	len = (size_t)snprintf(out, sizeof(out), "slots=%d\n%s", slots,
@@ -6743,7 +7498,7 @@ static void handle_delete_state(struct client *c, char *arg)
 	char *end;
 	long slot;
 	int slots;
-	bool hardcore;
+	bool hardcore, native;
 	const char *err;
 
 	if (game)
@@ -6754,9 +7509,13 @@ static void handle_delete_state(struct client *c, char *arg)
 		reply(c, "ERR slot\n");
 		return;
 	}
-	err = states_base(game, base, sizeof(base), &slots, &hardcore);
+	err = states_base(game, base, sizeof(base), &slots, &hardcore, &native);
 	if (err) {
 		reply(c, err);
+		return;
+	}
+	if (native) {
+		reply(c, "ERR native\n");
 		return;
 	}
 	if (hardcore) {
@@ -6999,6 +7758,20 @@ static void handle_command(struct client *c, char *line)
 		} else {
 			reply(c, "OK\n");
 		}
+	} else if (!strcmp(line, "SPLORE")) {
+		const char *error = launch_splore();
+
+		if (error) {
+			char text[64];
+
+			log_msg("emud: splore refused: %s", error);
+			if (session.state == SESSION_IDLE)
+				reset_session();
+			snprintf(text, sizeof(text), "ERR %s\n", error);
+			reply(c, text);
+		} else {
+			reply(c, "OK\n");
+		}
 	} else if (!strcmp(line, "OVERLAY_TEXT")) {
 		/* The performance overlay line built by the Quick Menu, drawn by
 		 * RetroArch into the frame ("" hides it). */
@@ -7009,6 +7782,16 @@ static void handle_command(struct client *c, char *line)
 	} else if (!strcmp(line, "PAUSE") || !strcmp(line, "RESUME")) {
 		if (!session_running(c))
 			return;
+		if (native_core(session.core)) {
+			bool pause = !strcmp(line, "PAUSE");
+
+			if (session.pid > 0)
+				kill(session.pid, pause ? SIGSTOP : SIGCONT);
+			session.paused = pause;
+			reply(c, "OK\n");
+			notify_subscribers();
+			return;
+		}
 		ra_command("SET_PAUSED %d", !strcmp(line, "PAUSE") ? 1 : 0);
 		/* The Quick Menu opens: its Disc row follows the reply. */
 		if (!strcmp(line, "PAUSE") && !session.menu)
@@ -7046,6 +7829,10 @@ static void handle_command(struct client *c, char *line)
 	} else if (!strcmp(line, "SAVE_STATE")) {
 		if (!running(c))
 			return;
+		if (native_core(session.core)) {
+			reply(c, "ERR native\n");
+			return;
+		}
 		if (!save_next(false)) {
 			reply(c, "ERR busy\n");
 			return;
@@ -7055,6 +7842,10 @@ static void handle_command(struct client *c, char *line)
 	} else if (!strcmp(line, "LOAD_STATE")) {
 		if (!running(c))
 			return;
+		if (native_core(session.core)) {
+			reply(c, "ERR native\n");
+			return;
+		}
 		if (session.pending != PENDING_NONE) {
 			reply(c, "ERR busy\n");
 			return;
@@ -7066,6 +7857,10 @@ static void handle_command(struct client *c, char *line)
 
 		if (!running(c))
 			return;
+		if (native_core(session.core)) {
+			reply(c, "ERR native\n");
+			return;
+		}
 		if (!strcmp(arg, "+1"))
 			slot = step_slot(slot, 1);
 		else if (!strcmp(arg, "-1"))
@@ -7082,12 +7877,22 @@ static void handle_command(struct client *c, char *line)
 	} else if (!strcmp(line, "RESET")) {
 		if (!running(c))
 			return;
+		if (native_core(session.core)) {
+			session.relaunch_native = true;
+			request_quit();
+			reply(c, "OK\n");
+			return;
+		}
 		ra_command("RESET");
 		ra_command("SET_PAUSED 0");
 		reply(c, "OK\n");
 	} else if (!strcmp(line, "FAST_FORWARD")) {
 		if (!running(c))
 			return;
+		if (native_core(session.core)) {
+			reply(c, "ERR native\n");
+			return;
+		}
 		handle_hotkey("fast_forward");
 		reply(c, "OK\n");
 	} else if (!strcmp(line, "ADVANCED")) {
@@ -7095,6 +7900,10 @@ static void handle_command(struct client *c, char *line)
 		 * power users; it pauses the content itself. */
 		if (!running(c))
 			return;
+		if (native_core(session.core)) {
+			reply(c, "ERR native\n");
+			return;
+		}
 		ra_command("SET_PAUSED 0");
 		ra_command("MENU_TOGGLE");
 		reply(c, "OK\n");
@@ -7112,6 +7921,10 @@ static void handle_command(struct client *c, char *line)
 		 * like at every quit) and starts again from there as a host. */
 		if (!running(c))
 			return;
+		if (native_core(session.core)) {
+			reply(c, "ERR native\n");
+			return;
+		}
 		if (session.hardcore) {
 			notify_hardcore();
 			reply(c, "ERR hardcore\n");
@@ -7128,6 +7941,10 @@ static void handle_command(struct client *c, char *line)
 		/* Stop hosting or leave the host; the game goes on alone. */
 		if (!running(c))
 			return;
+		if (native_core(session.core)) {
+			reply(c, "ERR native\n");
+			return;
+		}
 		if (!session.net_launch[0] && session.netplay == NET_OFF) {
 			reply(c, "ERR netplay\n");
 			return;
@@ -7209,7 +8026,8 @@ static void handle_command(struct client *c, char *line)
 		 * hardcore), then the session ends like before a power off.
 		 * A core stuck reading the missing card is killed by the quit
 		 * timeout. */
-		if (!session.hardcore && session.pending == PENDING_NONE) {
+		if (!session.hardcore && !native_core(session.core) &&
+		    session.pending == PENDING_NONE) {
 			if (!session.settings.slot_rotation)
 				(void)begin_save(AUTO_SLOT, true);
 			else if (save_next(true))
@@ -7250,7 +8068,7 @@ static void handle_command(struct client *c, char *line)
 		 * a state operation already running completes first. Hardcore
 		 * sessions have no states: SRAM is written by the quit. */
 		if (session.state == SESSION_RUNNING && !session.hardcore &&
-		    !session.menu && session.pending == PENDING_NONE) {
+		    !native_core(session.core) && !session.menu && session.pending == PENDING_NONE) {
 			if (!session.settings.slot_rotation)
 				(void)begin_save(AUTO_SLOT, true);
 			else if (save_next(true) && strcmp(arg, "sleep") != 0)
@@ -7322,6 +8140,15 @@ static void accept_client(int server)
 	close(fd);
 }
 
+/* EPIC-057: /userdata/bios/pico8 is always there with a short readme
+ * naming the two files of the user's own PICO-8 copy. */
+static void ensure_pico8_folder(void)
+{
+	if (mkdir_p(PICO8_DIR) != 0)
+		return;
+	(void)seed_file(SHARE_DIR "/pico8/README.txt", PICO8_DIR "/README.txt");
+}
+
 int main(void)
 {
 	struct sigaction sa;
@@ -7359,8 +8186,10 @@ int main(void)
 	}
 	log_msg("emud: started pid=%ld", (long)getpid());
 	sync_low_latency(); /* a mark left by a crashed emud */
-	if (mkdir_p(BIOS_DIR) == 0)
+	if (mkdir_p(BIOS_DIR) == 0) {
+		ensure_pico8_folder();
 		start_system_seed();
+	}
 
 	while (!stop_requested) {
 		struct pollfd pfd[7 + MAX_CLIENTS];
@@ -7450,9 +8279,15 @@ int main(void)
 		long long deadline = monotonic_ms() + QUIT_TIMEOUT_MS;
 		bool exited = false;
 
-		ra_command("SET_MUTED 1");
-		ra_command("SET_PAUSED 0");
-		ra_command("QUIT");
+		if (native_core(session.core)) {
+			if (session.paused)
+				kill(session.pid, SIGCONT);
+			kill(session.pid, SIGTERM);
+		} else {
+			ra_command("SET_MUTED 1");
+			ra_command("SET_PAUSED 0");
+			ra_command("QUIT");
+		}
 		while (!exited && monotonic_ms() < deadline) {
 			struct pollfd p = { sigchld_pipe[0], POLLIN, 0 };
 			char drain[32];
@@ -7464,6 +8299,8 @@ int main(void)
 		}
 		if (!exited)
 			kill(-session.pid, SIGKILL);
+		if (native_core(session.core) && session.splore)
+			sync_splore_carts(session.user);
 		library_session("SESSION_END", session.game);
 	}
 	unlink(SOCKET_PATH);

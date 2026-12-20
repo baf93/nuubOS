@@ -66,7 +66,7 @@ the game does not start.
 | Palm OS | Mu | **CC BY-NC 3.0** | BIOS `palmos41-en-m515.rom` |
 | MS-DOS | DOSBox Pure | GPL-2.0 | |
 | ScummVM | ScummVM (lite engine set) | GPL-3.0+ | engine data and themes shipped |
-| PICO-8 | FAKE-08-nuubOS (`fake08_nuubos`: FAKE-08 with its Lua interpreter optimized; upstream FAKE-08 downloadable) | MIT | |
+| PICO-8 | FAKE-08-nuubOS (`fake08_nuubos`: FAKE-08 with its Lua interpreter optimized; upstream FAKE-08 downloadable) | MIT | a user's own `pico8_64` + `pico8.dat` in `/userdata/bios/pico8` enables native PICO-8 (`pico8_native`, preferred; no states/cheats/netplay/RetroAchievements) |
 | PICO-8 (alternative, per game) | Retro8 | GPL-3.0 | no savestates; some Lua quirks and fixed-point arithmetic missing |
 | TIC-80 | TIC-80 | MIT | |
 | Lutro | Lutro | MIT | |

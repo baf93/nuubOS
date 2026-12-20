@@ -111,6 +111,9 @@
 #ifndef LIBRETRO_BASE
 #define LIBRETRO_BASE "https://thumbnails.libretro.com"
 #endif
+#ifndef LEXALOFFLE_BASE
+#define LEXALOFFLE_BASE "https://www.lexaloffle.com"
+#endif
 #define USER_AGENT "nuubOS"
 
 #define LIBRARY_SOCKET RUN_ROOT "/libraryd.sock"
@@ -1269,7 +1272,7 @@ static bool missing_data(const struct game_info *g, const struct metadata *m, in
 {
 	if (!cover_exists(g) || region_stale(g, m, provider))
 		return true;
-	if (provider == PROV_LIBRETRO)
+	if (provider == PROV_LIBRETRO || !strcmp(m->provider, "lexaloffle"))
 		return false;
 	/* Any field a text source can give (user request 2026-10-10: a
 	 * cover alone is not complete). */
@@ -2021,6 +2024,350 @@ static enum outcome libretro_lookup(const struct game_info *g, const char *name,
 }
 
 /* ------------------------------------------------------------------ */
+/* Source: Lexaloffle BBS (PICO-8 cartridges)                          */
+/* ------------------------------------------------------------------ */
+
+/*
+ * ScreenScraper and TheGamesDB cover only a few PICO-8 games, while BBS
+ * carts downloaded through Splore carry it in the file name
+ * (<lid>.p8.png, e.g. pico_backrooms-1). Their public BBS page has the
+ * display title, author, date, description and tags. A missing
+ * ScreenScraper match falls back here for PICO-8; no account needed.
+ */
+static void pico8_lid(const char *stem, char *out, size_t size)
+{
+	size_t len;
+
+	copy_text(out, size, stem);
+	len = strlen(out);
+	if (len > 3 && !strcasecmp(out + len - 3, ".p8"))
+		out[len - 3] = '\0';
+}
+
+static void nfo_value(const char *body, const char *key, char *out, size_t size)
+{
+	size_t klen = strlen(key);
+	const char *p = body;
+
+	out[0] = '\0';
+	while (p && *p) {
+		const char *line = strstr(p, key);
+
+		if (!line)
+			break;
+		if ((line == body || line[-1] == '\n') && line[klen] == ':') {
+			const char *v = line + klen + 1;
+			const char *e = strchr(v, '\n');
+			size_t len = e ? (size_t)(e - v) : strlen(v);
+
+			if (len >= size)
+				len = size - 1;
+			memcpy(out, v, len);
+			out[len] = '\0';
+			out[strcspn(out, "\r")] = '\0';
+			return;
+		}
+		p = line + klen;
+	}
+}
+
+static size_t html_put_utf8(char *out, size_t o, size_t size, unsigned long cp)
+{
+	if (cp < 0x80) {
+		if (o + 1 < size)
+			out[o++] = (char)cp;
+	} else if (cp < 0x800) {
+		if (o + 2 < size) {
+			out[o++] = (char)(0xc0 | (cp >> 6));
+			out[o++] = (char)(0x80 | (cp & 0x3f));
+		}
+	} else if (cp < 0x10000) {
+		if (o + 3 < size) {
+			out[o++] = (char)(0xe0 | (cp >> 12));
+			out[o++] = (char)(0x80 | ((cp >> 6) & 0x3f));
+			out[o++] = (char)(0x80 | (cp & 0x3f));
+		}
+	} else if (cp <= 0x10ffff) {
+		if (o + 4 < size) {
+			out[o++] = (char)(0xf0 | (cp >> 18));
+			out[o++] = (char)(0x80 | ((cp >> 12) & 0x3f));
+			out[o++] = (char)(0x80 | ((cp >> 6) & 0x3f));
+			out[o++] = (char)(0x80 | (cp & 0x3f));
+		}
+	}
+	return o;
+}
+
+static bool html_entity(const char **pp, char *out, size_t *o, size_t size)
+{
+	static const struct {
+		const char *name;
+		const char *value;
+	} ents[] = {
+		{ "&amp;", "&" }, { "&lt;", "<" }, { "&gt;", ">" }, { "&quot;", "\"" },
+		{ "&#39;", "'" }, { "&#x27;", "'" }, { "&apos;", "'" }, { "&nbsp;", " " },
+	};
+	const char *p = *pp;
+	size_t oo = *o;
+
+	for (size_t i = 0; i < sizeof(ents) / sizeof(ents[0]); i++) {
+		size_t len = strlen(ents[i].name);
+
+		if (!strncasecmp(p, ents[i].name, len)) {
+			for (const char *v = ents[i].value; *v && oo + 1 < size; v++)
+				out[oo++] = *v;
+			*o = oo;
+			*pp = p + len;
+			return true;
+		}
+	}
+	if (p[1] == '#') {
+		char *end = NULL;
+		unsigned long cp;
+		const char *q = p + 2;
+
+		if (*q == 'x' || *q == 'X')
+			cp = strtoul(q + 1, &end, 16);
+		else
+			cp = strtoul(q, &end, 10);
+		if (end && end > q && *end == ';' && cp > 0 && cp <= 0x10ffff) {
+			*o = html_put_utf8(out, oo, size, cp);
+			*pp = end + 1;
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Visible text of an HTML fragment: scripts/styles dropped, breaks as
+ * newlines, common entities decoded. */
+static void html_text(const char *start, const char *end, char *out, size_t size)
+{
+	const char *p = start;
+	size_t o = 0;
+
+	while (p < end && o + 1 < size) {
+		if (*p == '<') {
+			const char *close;
+
+			if (!strncasecmp(p, "<script", 7) && (close = strcasestr(p, "</script>")) && close < end) {
+				p = close + 9;
+				continue;
+			}
+			if (!strncasecmp(p, "<style", 6) && (close = strcasestr(p, "</style>")) && close < end) {
+				p = close + 8;
+				continue;
+			}
+			if ((!strncasecmp(p, "<br", 3) || !strncasecmp(p, "</p", 3) ||
+			     !strncasecmp(p, "</li", 4) || !strncasecmp(p, "</h", 3) ||
+			     !strncasecmp(p, "</div", 5)) && o && out[o - 1] != '\n' && o + 1 < size)
+				out[o++] = '\n';
+			close = memchr(p, '>', (size_t)(end - p));
+			if (!close)
+				break;
+			p = close + 1;
+			continue;
+		}
+		if (*p == '&') {
+			const char *before = p;
+
+			if (html_entity(&p, out, &o, size))
+				continue;
+			p = before;
+		}
+		if (*p == '\r') {
+			p++;
+			continue;
+		}
+		if (*p == '\n' || *p == '\t') {
+			if (o && out[o - 1] != ' ' && out[o - 1] != '\n' && o + 1 < size)
+				out[o++] = ' ';
+			p++;
+			continue;
+		}
+		if (*p == ' ') {
+			if (o && out[o - 1] != ' ' && out[o - 1] != '\n' && o + 1 < size)
+				out[o++] = ' ';
+			p++;
+			continue;
+		}
+		out[o++] = *p++;
+	}
+	while (o && (out[o - 1] == ' ' || out[o - 1] == '\n'))
+		o--;
+	out[o] = '\0';
+}
+
+static void bbs_page_title(const char *html, char *out, size_t size)
+{
+	const char *s = strcasestr(html, "<title>");
+	const char *e;
+
+	out[0] = '\0';
+	if (!s)
+		return;
+	s += 7;
+	e = strcasestr(s, "</title>");
+	if (!e)
+		return;
+	html_text(s, e, out, size);
+	if (!strcasecmp(out, "Lexaloffle BBS") || !strcasecmp(out, "Lexaloffle"))
+		out[0] = '\0';
+}
+
+static void bbs_description(const char *html, char *out, size_t size)
+{
+	const char *start = strstr(html, "<div style=\"max-width:880px\"><div style=\"min-height:44px;\">");
+	const char *body, *end;
+
+	out[0] = '\0';
+	if (!start)
+		return;
+	body = strstr(start, "<br></p>");
+	if (!body)
+		return;
+	body += strlen("<br></p>");
+	end = strstr(body, "<div style=\"display:table; margin-bottom:8px; margin-top: 8px\">");
+	if (!end)
+		end = strstr(body, "<div class=form_button");
+	if (!end)
+		end = strstr(body, "<div id=\"lex_footer\"");
+	if (!end)
+		end = html + strlen(html);
+	html_text(body, end, out, size);
+}
+
+static void bbs_tags(const char *html, char *out, size_t size)
+{
+	const char *p = strstr(html, "style=\"min-height:44px;\">");
+	size_t o = 0;
+
+	out[0] = '\0';
+	if (!p)
+		return;
+	while ((p = strstr(p, "<span class=\"tag\">")) != NULL) {
+		const char *e = strstr(p, "</span>");
+		char tag[64];
+
+		if (!e)
+			break;
+		html_text(p + strlen("<span class=\"tag\">"), e, tag, sizeof(tag));
+		if (tag[0]) {
+			if (o && o + 2 < size) {
+				out[o++] = ',';
+				out[o++] = ' ';
+			}
+			for (const char *q = tag; *q && o + 1 < size; q++)
+				out[o++] = *q;
+			out[o] = '\0';
+		}
+		p = e + 7;
+	}
+}
+
+static enum outcome lexaloffle_lookup(const struct game_info *g, struct metadata *m)
+{
+	char lid[512], got_lid[512], nfo_title[256], page_title[256];
+	char author[128], ts[64], desc[4096], tags[128];
+	struct buffer b = { .limit = 4 * 1024 * 1024 };
+	char url[1024];
+	CURL *esc;
+	char *el;
+	long status;
+
+	if (strcmp(g->system, "pico8") || g->as_system[0])
+		return NOT_FOUND;
+	pico8_lid(g->stem, lid, sizeof(lid));
+	if (!lid[0])
+		return NOT_FOUND;
+	esc = curl_easy_init();
+	if (!esc)
+		return NOT_FOUND;
+	el = curl_easy_escape(esc, lid, 0);
+	if (!el) {
+		curl_easy_cleanup(esc);
+		return NOT_FOUND;
+	}
+	snprintf(url, sizeof(url), "%s/bbs/cpost_lister3.php?nfo=1&version=000207r&lid=%s",
+		 LEXALOFFLE_BASE, el);
+	status = http_get(url, &b);
+	if (cancelled) {
+		curl_free(el);
+		curl_easy_cleanup(esc);
+		free(b.data);
+		return STOP;
+	}
+	if (status != 200 || !b.data) {
+		curl_free(el);
+		curl_easy_cleanup(esc);
+		free(b.data);
+		return NOT_FOUND;
+	}
+	nfo_value(b.data, "lid", got_lid, sizeof(got_lid));
+	if (!got_lid[0] || !strcmp(got_lid, "0")) {
+		curl_free(el);
+		curl_easy_cleanup(esc);
+		free(b.data);
+		return NOT_FOUND;
+	}
+	nfo_value(b.data, "title", nfo_title, sizeof(nfo_title));
+	nfo_value(b.data, "author", author, sizeof(author));
+	nfo_value(b.data, "ts", ts, sizeof(ts));
+	if (b.data)
+		b.data[0] = '\0';
+	b.len = 0;
+	snprintf(url, sizeof(url), "%s/bbs/?pid=%s", LEXALOFFLE_BASE, el);
+	curl_free(el);
+	status = http_get(url, &b);
+	curl_easy_cleanup(esc);
+	if (cancelled) {
+		free(b.data);
+		return STOP;
+	}
+	page_title[0] = '\0';
+	desc[0] = '\0';
+	tags[0] = '\0';
+	if (status == 200 && b.data) {
+		bbs_page_title(b.data, page_title, sizeof(page_title));
+		bbs_description(b.data, desc, sizeof(desc));
+		bbs_tags(b.data, tags, sizeof(tags));
+	}
+	free(b.data);
+	if (!page_title[0] && nfo_title[0]) {
+		char *p;
+
+		copy_text(page_title, sizeof(page_title), nfo_title);
+		for (p = page_title; *p; p++)
+			if (*p == '_')
+				*p = ' ';
+		trim(page_title);
+	}
+	if (!page_title[0])
+		return NOT_FOUND;
+	memset(m, 0, sizeof(*m));
+	copy_text(m->provider, sizeof(m->provider), "lexaloffle");
+	copy_text(m->provider_id, sizeof(m->provider_id), lid);
+	copy_text(m->match, sizeof(m->match), "auto");
+	copy_text(m->title, sizeof(m->title), page_title);
+	if (desc[0])
+		one_line(desc, m->description, sizeof(m->description));
+	if (strlen(ts) >= 10 && ts[4] == '-' && ts[7] == '-') {
+		char date[11];
+
+		memcpy(date, ts, 10);
+		date[10] = '\0';
+		copy_text(m->release, sizeof(m->release), date);
+	}
+	if (author[0]) {
+		copy_text(m->developer, sizeof(m->developer), author);
+		copy_text(m->publisher, sizeof(m->publisher), author);
+	}
+	if (tags[0])
+		copy_text(m->genre, sizeof(m->genre), tags);
+	return SCRAPED;
+}
+
+/* ------------------------------------------------------------------ */
 /* Scraping                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -2226,6 +2573,32 @@ static void scrape_batch(int provider, const struct game_info *games, size_t cou
 				return;
 			continue;
 		}
+		/* PICO-8: Lexaloffle's BBS is the authoritative source for
+		 * the carts (title, author, date, description, tags). Try it
+		 * first; a cart it does not know falls back to the normal
+		 * ScreenScraper/TheGamesDB/libretro chain. */
+		if (!strcmp(games[i].system, "pico8") && !games[i].as_system[0]) {
+			struct metadata fresh;
+			enum outcome lx;
+
+			job_progress((int)((offset + i) * 100 / (total ? total : 1)), games[i].title);
+			memset(&fresh, 0, sizeof(fresh));
+			lx = lexaloffle_lookup(&games[i], &fresh);
+			if (lx == STOP || cancelled)
+				return;
+			if (lx == SCRAPED) {
+				o = apply(&games[i], mode, &olds[n], &fresh);
+				if (o != STOP)
+					mark_tried(&games[i]);
+				if (o == SCRAPED || o == REVIEW)
+					(*scraped)++;
+				if (single)
+					*single = o;
+				if (o == STOP || cancelled)
+					return;
+				continue;
+			}
+		}
 		memset(&items[n], 0, sizeof(items[n]));
 		items[n].g = &games[i];
 		/* The card went away since the list was made. */
@@ -2415,7 +2788,8 @@ static bool needs_language(const char *id)
 	struct metadata m;
 	char lang[8], probe[24];
 
-	if (!game_details(id, &g) || !read_metadata(&g, &m) || !m.match[0] || !strcmp(m.provider, "libretro"))
+	if (!game_details(id, &g) || !read_metadata(&g, &m) || !m.match[0] ||
+	    !strcmp(m.provider, "libretro") || !strcmp(m.provider, "lexaloffle"))
 		return false;
 	user_language(lang, sizeof(lang));
 	if (!strcmp(m.lang, lang))

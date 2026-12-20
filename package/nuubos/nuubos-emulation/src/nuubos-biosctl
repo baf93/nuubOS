@@ -61,6 +61,10 @@ for f in "$DOWNLOADED"/*_libretro.so; do
     f="${f##*/}"
     avail="$avail D:${f%_libretro.so}"
 done
+# Native PICO-8 (EPIC-057): available once the user's own files are there.
+if [ -f "$BIOS_DIR/pico8/pico8_64" ] && [ -f "$BIOS_DIR/pico8/pico8.dat" ]; then
+    avail="$avail N:pico8_native"
+fi
 
 # Requirements, per system in cores.conf order:
 #   S<US><id><US><name><US><core><US><mode>
@@ -71,13 +75,17 @@ plan="$(grep -v '^[[:space:]]*#' "$CORES_CONF" 2>/dev/null | awk -F'|' \
     function val(s) { sub(/^[^=]*=[ \t]*"?/, "", s); sub(/"[ \t]*$/, "", s); return s }
     function num(s) { sub(/^firmware/, "", s); sub(/_.*/, "", s); return s }
 
-    # First of the comma separated cores that is bundled, else downloaded.
+    # First of the comma separated cores that is bundled, the native
+    # PICO-8 engine when its files are present, else downloaded.
     function effective(list,    k, i, c, r) {
         k = split(list, c, ",")
         for (r = 1; r <= 2; r++)
-            for (i = 1; i <= k; i++)
+            for (i = 1; i <= k; i++) {
+                if (c[i] == "pico8_native" && (("N:" c[i]) in have))
+                    return c[i]
                 if (((r == 1 ? "B:" : "D:") c[i]) in have)
                     return c[i]
+            }
         return ""
     }
 

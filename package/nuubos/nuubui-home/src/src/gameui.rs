@@ -658,6 +658,16 @@ fn search_rows(ui: &HomeWindow, st: &State, d: &Details, rows: &mut Vec<(String,
     }
 }
 
+/* The emulator name shown in Settings; internal ids of nuubOS engines get a
+ * readable name (native PICO-8, EPIC-057). */
+fn core_label(ui: &HomeWindow, core: &str) -> String {
+    if core == "pico8_native" {
+        tr(ui, 1576, "PICO-8 (native)")
+    } else {
+        core.to_owned()
+    }
+}
+
 fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &mut Vec<(String, GenRow, bool)>) {
     if !system && !d.cores.is_empty() {
         /* At the end of the page (GAME_SETTINGS_ORDER). */
@@ -665,11 +675,18 @@ fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &
         all.detail = tr(ui, 1453, "Settings shared by every game of this system").into();
         rows.push(("sys-open".into(), all, true));
     }
-    let core = if !d.core_override.is_empty() { d.core_override.clone() }
-        else { inherited_label(ui, &d.system_core, d.system_core.clone(), d.core_default.clone()) };
+    let effective_core = if !d.core_override.is_empty() { d.core_override.clone() }
+        else if !d.system_core.is_empty() { d.system_core.clone() }
+        else { d.core_default.clone() };
+    let core = if !d.core_override.is_empty() { core_label(ui, &d.core_override) }
+        else { inherited_label(ui, &d.system_core, core_label(ui, &d.system_core), core_label(ui, &d.core_default)) };
     /* Other libretro emulators, from the buildbot: the last entry of its list. */
     if system || st.core_job.is_empty() {
-        rows.push(("core".into(), nav(tr(ui, 525, "Emulator"), core), d.cores.len() > 1 || !system));
+        let mut r = nav(tr(ui, 525, "Emulator"), core);
+        if effective_core == "pico8_native" {
+            r.detail = tr(ui, 1578, "Native PICO-8 has no save states or RetroAchievements").into();
+        }
+        rows.push(("core".into(), r, d.cores.len() > 1 || !system));
     } else {
         rows.push(("core".into(), progress_row(tr(ui, 1254, "Downloading emulator"), st.core_progress), false));
     }
@@ -888,7 +905,7 @@ fn build_rows(ui: &HomeWindow, st: &State, view: i32) -> Vec<(String, GenRow, bo
                 rows.push(("info".into(), r, false));
             }
             for (id, name, core) in &st.systems {
-                rows.push((format!("sys:{id}"), nav(name.clone(), core.clone()), true));
+                rows.push((format!("sys:{id}"), nav(name.clone(), core_label(ui, core)), true));
             }
         }
         52 => {
@@ -1031,11 +1048,14 @@ fn details_actions(ui: &HomeWindow, st: &State) -> Vec<(String, DetailAction, St
          * Game page with every save (user decision 2026-12-17). */
         if !d.cores.is_empty() {
             out.push(("fresh".into(), detail_action(37, tr(ui, 764, "Start from the Beginning"), false), tr(ui, 764, "Start from the Beginning")));
-            out.push(("saves".into(), detail_action(38, tr(ui, 674, "Save States"), false), tr(ui, 674, "Save States")));
+            /* Native PICO-8 has no save states (EPIC-057). */
+            if d.core != "pico8_native" {
+                out.push(("saves".into(), detail_action(38, tr(ui, 674, "Save States"), false), tr(ui, 674, "Save States")));
+            }
         }
     }
     if !d.cores.is_empty() {
-        let core = if d.core.is_empty() { String::new() } else { format!("{}: {}", tr(ui, 525, "Emulator"), d.core) };
+        let core = if d.core.is_empty() { String::new() } else { format!("{}: {}", tr(ui, 525, "Emulator"), core_label(ui, &d.core)) };
         out.push(("settings".into(), detail_action(3, tr(ui, 524, "Game Settings"), false), core));
     }
     let names: Vec<&str> = d.members.iter().filter(|m| m.member).map(|m| m.name.as_str()).collect();
@@ -1922,8 +1942,8 @@ fn open_tags(ui: &HomeWindow) {
 
 fn open_core_choice(ui: &HomeWindow) {
     let d = scope_details(ui);
-    let mut options = vec![(String::new(), inherited_label(ui, &d.system_core, d.system_core.clone(), d.core_default.clone()))];
-    options.extend(d.cores.iter().map(|c| (c.clone(), c.clone())));
+    let mut options = vec![(String::new(), inherited_label(ui, &d.system_core, core_label(ui, &d.system_core), core_label(ui, &d.core_default)))];
+    options.extend(d.cores.iter().map(|c| (c.clone(), core_label(ui, c))));
     /* Game and System Settings alike (Discord 2026-12-05: from System
      * Settings it closed without doing anything). */
     if STATE.with(|st| { let st = st.borrow(); !st.cores_loading && st.core_job.is_empty() }) {

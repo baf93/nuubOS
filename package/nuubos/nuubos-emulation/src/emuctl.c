@@ -31,6 +31,7 @@ static void usage(void)
 		"  disc N                         change the disc (0-based) of a multi-disc game\n"
 		"  advanced                       open RetroArch's own menu\n"
 		"  menu                           RetroArch's own menu without a game\n"
+		"  splore                         PICO-8 Splore (the user's native PICO-8)\n"
 		"  reset-retroarch                the user's RetroArch configuration to the defaults\n"
 		"  screenshot\n"
 		"  hotkey ACTION [ARG]            run a game hotkey (screen_layout, stylus right...)\n"
@@ -124,7 +125,8 @@ int main(int argc, char **argv)
 			{ "reset", "RESET" }, { "fast-forward", "FAST_FORWARD" },
 			{ "advanced", "ADVANCED" }, { "quit", "QUIT" },
 			{ "screenshot", "SCREENSHOT" },
-			{ "menu", "MENU" }, { "reset-retroarch", "RESET_RETROARCH" },
+			{ "menu", "MENU" }, { "splore", "SPLORE" },
+			{ "reset-retroarch", "RESET_RETROARCH" },
 			{ "netplay-host", "NETPLAY_HOST" }, { "netplay-stop", "NETPLAY_STOP" },
 		};
 		size_t i;

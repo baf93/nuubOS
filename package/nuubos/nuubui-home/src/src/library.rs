@@ -45,6 +45,10 @@ pub static SEPARATE_VARIANTS: AtomicBool = AtomicBool::new(false);
 pub static LIST_VIEW: AtomicBool = AtomicBool::new(false);
 /* The first library snapshot reached Home (home_covers_settled). */
 static SNAPSHOT_SEEN: AtomicBool = AtomicBool::new(false);
+/* Native PICO-8's Splore entry (EPIC-057): present in the PICO-8 system
+ * grid while libraryd lists the pico8_splore app (the user's files). */
+static SPLORE_AVAILABLE: AtomicBool = AtomicBool::new(false);
+const SPLORE_GAME_ID: &str = "__pico8_splore";
 /* Decoded covers kept in memory (LRU). */
 const COVER_CACHE_LIMIT: usize = 64;
 /* Grid rows above/below the visible ones whose covers are loaded. */
@@ -348,6 +352,20 @@ fn parse_games(reply: &str) -> Vec<LibGame> {
         .filter_map(|l| l.strip_prefix("game="))
         .filter_map(parse_game)
         .collect()
+}
+
+/* The Splore card in the PICO-8 system grid: an application card, not a
+ * game (no library session, details or save states). */
+fn pico8_splore_game() -> LibGame {
+    LibGame {
+        id: SPLORE_GAME_ID.into(),
+        system: "pico8".into(),
+        title: "PICO-8 Splore".into(),
+        cover: "/usr/share/nuubos/systems/pico8.png".into(),
+        aspect: 1.0,
+        available: true,
+        ..Default::default()
+    }
 }
 
 fn parse_color(hex: &str) -> Color {
@@ -875,6 +893,24 @@ fn system_lookup(snap: &LibSnapshot, id: &str) -> (String, f32, Color) {
 }
 
 fn game_card(ui: &HomeWindow, snap: &LibSnapshot, g: &LibGame, load: bool) -> HomeCard {
+    if g.id == SPLORE_GAME_ID {
+        let cover = if load { request_cover(ui, &g.cover, false) } else { None };
+        let (system_name, _, accent) = system_lookup(snap, &g.system);
+        return HomeCard {
+            key: "pico8_splore".into(),
+            kind: KIND_APP,
+            title: tr(ui, 1577, "PICO-8 Splore").into(),
+            detail: system_name.clone().into(),
+            system_name: system_name.into(),
+            cover_path: g.cover.clone().into(),
+            has_cover: cover.is_some(),
+            cover: cover.map(|(i, _)| i).unwrap_or_default(),
+            aspect: g.aspect,
+            accent,
+            available: true,
+            ..Default::default()
+        };
+    }
     SD2_GAMES.with(|s| {
         let mut s = s.borrow_mut();
         if g.on_sd2 { s.insert(g.id.clone()); } else { s.remove(&g.id); }
@@ -1071,6 +1107,7 @@ fn build_home(ui: &HomeWindow) {
                         "netplay" => tr(ui, 1239, "Netplay").into(),
                         "portmaster" => tr(ui, 1358, "PortMaster").into(),
                         "terminal" => tr(ui, 1384, "Terminal").into(),
+                        "pico8_splore" => tr(ui, 1577, "PICO-8 Splore").into(),
                         _ => a.name.clone().into(),
                     },
                     cover_path: icon_path.clone().into(),
@@ -1183,7 +1220,8 @@ fn build_grid(ui: &HomeWindow, reset: bool) {
     }
     ui.set_library_index(ui.get_library_index().clamp(0, (n - 1).max(0)));
     let all_ports = !games.is_empty() && games.iter().all(|g| g.system == "ports");
-    ui.set_library_detail(system_count_label(ui, if all_ports { "ports" } else { "" }, n as i64).into());
+    let shown = games.iter().filter(|g| g.id != SPLORE_GAME_ID).count() as i64;
+    ui.set_library_detail(system_count_label(ui, if all_ports { "ports" } else { "" }, shown).into());
     ui.set_library_sort_hint(grid_sort_hint(ui).into());
     sync_focus(ui);
     keep_visible_covers(ui);
@@ -1286,6 +1324,7 @@ fn refresh_grid_window(ui: &HomeWindow) {
 
 fn apply_snapshot(ui: &HomeWindow, snap: LibSnapshot) {
     let scan = (snap.scanning, snap.scan_new);
+    SPLORE_AVAILABLE.store(snap.apps.iter().any(|a| a.id == "pico8_splore"), Ordering::Relaxed);
     set_list_view(ui, LIST_VIEW.load(Ordering::Relaxed));
     if snap.favorites_pending {
         /* Favorites are gone as a concept (user request 2026-10-09): an
@@ -1499,6 +1538,34 @@ fn open_retroarch(ui: &HomeWindow) {
             let Some(ui) = weak.upgrade() else { return };
             play_ui_sound("error");
             show_notice(&ui, tr(&ui, 1393, "RetroArch could not be opened"));
+        });
+    });
+}
+
+/* PICO-8 Splore (EPIC-057): the user's own PICO-8 in BBS mode, as the
+ * active user (nuubos-emud SPLORE). Only listed while its files exist. */
+fn open_pico8_splore(ui: &HomeWindow) {
+    if GAME_RUNNING.load(Ordering::SeqCst) || PORT_RUNNING.load(Ordering::SeqCst) {
+        return;
+    }
+    play_ui_sound("launch");
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let reason = match emulation_command("SPLORE") {
+            Ok(reply) if reply.trim() == "OK" => return,
+            Ok(reply) => reply.trim().strip_prefix("ERR ").unwrap_or("").to_owned(),
+            Err(error) => {
+                eprintln!("home: pico8 splore failed={error}");
+                String::new()
+            }
+        };
+        if reason == "busy" {
+            return;
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            play_ui_sound("error");
+            show_notice(&ui, tr(&ui, 1580, "PICO-8 could not be opened"));
         });
     });
 }
@@ -1827,7 +1894,11 @@ fn fetch_grid_then(ui: &HomeWindow, scope: String, reset: bool, sort: Option<Str
             None => format!("GAMES\t{scope}"),
         };
         let Ok(reply) = library_command(&command) else { return };
-        let games = parse_games(&reply);
+        let mut games = parse_games(&reply);
+        if scope == "system:pico8" && SPLORE_AVAILABLE.load(Ordering::Relaxed)
+            && !games.iter().any(|g| g.id == SPLORE_GAME_ID) {
+            games.insert(0, pico8_splore_game());
+        }
         let order = reply.lines().find_map(|l| l.strip_prefix("sort=")).unwrap_or("").to_owned();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -2174,6 +2245,7 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
                 }
                 _ if card.key.as_str() == "terminal" => crate::terminalui::open(ui),
                 _ if card.key.as_str() == "retroarch" => open_retroarch(ui),
+                _ if card.key.as_str() == "pico8_splore" => open_pico8_splore(ui),
                 /* Applications the user installed (an EXEC in their
                  * /userdata/applications manifest): portsd runs them in
                  * its sandbox like a port (GitHub #36). */

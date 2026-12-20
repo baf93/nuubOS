@@ -10,12 +10,12 @@ NUUBOS_EMULATION_SITE_METHOD = local
 NUUBOS_EMULATION_LICENSE = GPL-3.0+, CC-BY-4.0 (Netplay icon), CC-BY-SA-4.0 (nes-pal.conf, from libretro-database)
 NUUBOS_EMULATION_LICENSE_FILES = LICENSE app/ATTRIBUTION.txt app/LICENSE-CC-BY-4.0.txt \
 	LICENSE-CC-BY-SA-4.0.txt
-NUUBOS_EMULATION_DEPENDENCIES = nuubos-notify libcurl
+NUUBOS_EMULATION_DEPENDENCIES = nuubos-notify libcurl sdl2 zlib
 
 define NUUBOS_EMULATION_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-format-truncation \
-		$(@D)/emud.c -o $(@D)/nuubos-emud
+		$(@D)/emud.c -o $(@D)/nuubos-emud -lz
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror \
 		$(@D)/emuctl.c -o $(@D)/nuubos-emuctl
@@ -25,6 +25,9 @@ define NUUBOS_EMULATION_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-format-truncation \
 		$(@D)/libretroctl.c -o $(@D)/nuubos-libretroctl -lcurl
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
+		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror \
+		$(@D)/pico8-wget.c -o $(@D)/pico8-wget -lcurl
 endef
 
 define NUUBOS_EMULATION_INSTALL_TARGET_CMDS
@@ -32,6 +35,7 @@ define NUUBOS_EMULATION_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-emuctl $(TARGET_DIR)/usr/bin/nuubos-emuctl
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-achievementsctl $(TARGET_DIR)/usr/bin/nuubos-achievementsctl
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-libretroctl $(TARGET_DIR)/usr/bin/nuubos-libretroctl
+	$(INSTALL) -D -m 0755 $(@D)/pico8-wget $(TARGET_DIR)/usr/libexec/nuubos-pico8/wget
 	$(INSTALL) -D -m 0644 $(@D)/core-install.job $(TARGET_DIR)/usr/share/nuubos/jobs/core-install.job
 	$(INSTALL) -D -m 0644 $(@D)/cheats-update.job $(TARGET_DIR)/usr/share/nuubos/jobs/cheats-update.job
 	$(INSTALL) -D -m 0644 $(@D)/libretro.conf \
@@ -46,6 +50,10 @@ define NUUBOS_EMULATION_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/nuubos/applications/retroarch.app
 	$(INSTALL) -D -m 0644 $(@D)/app/retroarch.png \
 		$(TARGET_DIR)/usr/share/nuubos/applications/icons/retroarch.png
+	$(INSTALL) -D -m 0644 $(@D)/app/pico8_splore.app \
+		$(TARGET_DIR)/usr/share/nuubos/applications/pico8_splore.app
+	$(INSTALL) -D -m 0644 $(@D)/pico8/README.txt \
+		$(TARGET_DIR)/usr/share/nuubos/emulation/pico8/README.txt
 	$(INSTALL) -D -m 0644 $(@D)/app/ATTRIBUTION.txt \
 		$(TARGET_DIR)/usr/share/nuubos/applications/icons/ATTRIBUTION-netplay.txt
 	$(INSTALL) -D -m 0644 $(@D)/app/ATTRIBUTION.txt \

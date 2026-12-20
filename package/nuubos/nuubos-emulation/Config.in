@@ -9,9 +9,14 @@ config BR2_PACKAGE_NUUBOS_EMULATION
 	select BR2_PACKAGE_NUUBOS_LIBRARY
 	select BR2_PACKAGE_RETROARCH
 	select BR2_PACKAGE_RETROARCH_ASSETS
+	# Native PICO-8 (EPIC-057, user's own pico8_64): SDL2 Wayland/GLES.
+	select BR2_PACKAGE_SDL2
+	select BR2_PACKAGE_SDL2_WAYLAND
+	select BR2_PACKAGE_SDL2_OPENGLES
 	select BR2_PACKAGE_LIBRETRO_CORE_INFO
 	select BR2_PACKAGE_PPSSPP_STANDALONE
 	select BR2_PACKAGE_LIBCURL # RetroAchievements login
+	select BR2_PACKAGE_ZLIB # PICO-8 cart label covers
 	select BR2_PACKAGE_CA_CERTIFICATES # RetroAchievements login (TLS)
 	select BR2_PACKAGE_PYTHON3 # offline achievements (RAOfflineProxy)
 	select BR2_PACKAGE_PYTHON3_SSL
