@@ -1538,6 +1538,10 @@
 1537=Nachtlicht bis
 1538=Schnellmenü beim Ruhezustand
 1539=Ruhezustand im Spiel öffnet das Schnellmenü, das Spiel wartet pausiert
+1540=Nach Ruhemodus auf Sync warten
+1541=Nach dem Aufwachen startet ein Spiel erst, wenn die Spielstände synchron sind
+1542=Spielstände werden synchronisiert…
+1543=Jetzt spielen
 1544=Alle Metadaten neu laden
 1545=Ersetzt die Metadaten aller Spiele mit aktueller Quelle und Sprache. Nicht gefundene Spiele behalten ihre.
 1550=ZeroTier

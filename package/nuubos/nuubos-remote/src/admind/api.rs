@@ -442,6 +442,7 @@ pub fn action(b: &Value) -> R {
         }
         "sync.internet" => { sock_ok("syncd", &format!("INTERNET\t{}", flag(&a("v"))?))?; done("sync") }
         "sync.relays" => { sock_ok("syncd", &format!("RELAYS\t{}", flag(&a("v"))?))?; done("sync") }
+        "sync.wait_wake" => { sock_ok("syncd", &format!("WAIT_WAKE\t{}", flag(&a("v"))?))?; done("sync") }
         /* Adding a device reconfigures Syncthing: a longer wait. */
         "sync.add" => {
             svc::reply_ok(&sock_timeout("syncd", &format!("ADD\t{}", token(&a("device"))?), Duration::from_secs(30))?)?;

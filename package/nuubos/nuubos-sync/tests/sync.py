@@ -4,7 +4,8 @@
 # (device name, local-only network, no reports, the user's folders shared
 # with every accepted device), publishes snapshots to subscribers when
 # Syncthing's events say something changed, and raises/dismisses the
-# "sync.request" notification. nuubos-syncctl is its command line. Fake
+# "sync.request" notification, and waits for the saves to be in sync after
+# a sleep (WAIT_WAKE). nuubos-syncctl is its command line. Fake
 # Syncthing (REST on the unix socket) and fake notifyd.
 # Run: python3 package/nuubos/nuubos-sync/tests/sync.py
 import json, os, socket, subprocess, sys, tarfile, tempfile, threading, time
@@ -79,13 +80,27 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == "/rest/cluster/pending/devices": self.out(200, st["pending"])
         elif p == "/rest/system/discovery":
             self.out(200, {NEAR: {"addresses": ["tcp://[fe80::1]:22000", "tcp://192.168.1.30:22000"]}, MY: {"addresses": []}})
-        elif p == "/rest/db/status": self.out(200, {"state": "idle"})
+        elif p == "/rest/db/status":
+            need = int(open(home + "/need").read()) if os.path.exists(home + "/need") else 0
+            self.out(200, {"state": "idle", "needTotalItems": need})
         elif p == "/rest/events":
             since = int(q.get("since", ["0"])[0])
             with cond:
                 cond.wait_for(lambda: len(events) > since, timeout=1.0)
                 self.out(200, events[since:])
         else: self.out(404)
+    def do_POST(self):
+        if not self.auth(): return
+        u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query); p = u.path
+        dev = q.get("device", [""])[0]
+        if p not in ("/rest/system/pause", "/rest/system/resume") or dev not in st["devices"]: return self.out(404)
+        # Pause closes the device's connections, resume dials it at once.
+        open(home + "/kicks", "a").write(p.rpartition("/")[2] + " " + dev + "\n")
+        st["devices"][dev]["paused"] = p.endswith("pause"); save()
+        if p.endswith("resume"):
+            emit("DeviceConnected", {"id": dev})
+            for f in list(st["folders"]): emit("StateChanged", {"folder": f, "from": "syncing", "to": "idle"})
+        self.out(200)
     def do_PUT(self):
         if not self.auth(): return
         p = urllib.parse.urlparse(self.path).path; kind, _, ident = p.rpartition("/"); b = self.body()
@@ -158,7 +173,7 @@ threading.Thread(target=libraryd, daemon=True).start()
 
 cc = ['gcc', '-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation', '-I' + t + '/inc',
       '-DRUN_ROOT="%s"' % run, '-DUSERDATA_USERS="%s"' % users, '-DSTATE_USERS="%s"' % state_users,
-      '-DMODEL_FILE="%s"' % (t + '/model'), '-DNUUBOS_NOTIFY_SOCKET="%s"' % nsock,
+      '-DMODEL_FILE="%s"' % (t + '/model'), '-DWIFI_OPERSTATE="%s"' % (t + '/operstate'), '-DNUUBOS_NOTIFY_SOCKET="%s"' % nsock,
       '-DUSERDATA_ROOT="%s"' % (t + '/ud'), '-DLIBRARY_SOCKET="%s"' % (run + '/libraryd.sock')]
 subprocess.check_call(cc + ['-DSYNCTHING_BIN="%s"' % fake, src + '/syncd.c', t + '/inc/cJSON.c', '-o', t + '/syncd',
                             '-lcurl', '-lpthread'])
@@ -237,6 +252,36 @@ try:
     check('request notification dismissed', wait(lambda: any(n.startswith('DISMISS id=sync.PEER222') for n in notes)))
     check('event-driven folder state + completion', wait(lambda: 'folder=saves\t1\tsyncing' in last()
                                                           and '\t1\t42\t192.168.1.20' in last()))
+    # Wait for Sync After Sleep (user request 2026-12-19).
+    home1 = users + '/' + U1 + '/appdata/syncthing'
+    def kicks(): return open(home1 + '/kicks').read() if os.path.exists(home1 + '/kicks') else ''
+    check('wait-wake off by default', 'wait_wake=0' in last() and 'settling=0' in last())
+    check('wake with the setting off: no wait', ctl('wake').startswith('OK') and 'settling=0' in ctl('status') and not kicks())
+    check('wait-wake on', ctl('wait-wake', 'on').startswith('OK') and 'WAIT_WAKE=1' in conf()
+          and wait(lambda: 'wait_wake=1' in last()))
+    open(t + '/operstate', 'w').write('up\n')
+    open(home1 + '/need', 'w').write('2')
+    check('wake: settling, devices redialed (pause + resume)', ctl('wake').startswith('OK')
+          and wait(lambda: 'settling=1' in last())
+          and wait(lambda: kicks() == 'pause %s\nresume %s\n' % (PEER, PEER))
+          and fstate()['devices'][PEER].get('paused') is False)
+    time.sleep(4)
+    check('files still to pull: still settling', 'settling=1' in ctl('status'))
+    open(home1 + '/need', 'w').write('0')
+    ctl('internet', 'off')  # any Syncthing event: syncd looks again
+    t0 = time.time()
+    check('in sync: settling over after the quiet window', wait(lambda: 'settling=0' in last(), 8)
+          and time.time() - t0 >= 2.5)
+    open(t + '/operstate', 'w').write('down\n')
+    open(home1 + '/kicks', 'w').close()
+    check('wake with Wi-Fi down: settling, no dial yet', ctl('wake').startswith('OK')
+          and wait(lambda: 'settling=1' in last()) and not kicks())
+    check('skip-wait ends it', ctl('skip-wait').startswith('OK') and wait(lambda: 'settling=0' in last()))
+    open(run + '/wifi-user-disconnected', 'w').close()
+    check('Wi-Fi off by the user: no wait', ctl('wake').startswith('OK') and 'settling=0' in ctl('status'))
+    os.unlink(run + '/wifi-user-disconnected')
+    check('wait-wake off', ctl('wait-wake', 'off').startswith('OK') and 'WAIT_WAKE' not in conf()
+          and wait(lambda: 'wait_wake=0' in last()))
     r = ctl('folder', 'library', 'on')
     check('library on: covers + metadata (console store)', r.startswith('OK')
           and fstate()['folders'].get('nuubos-covers', {}).get('path') == t + '/ud/library/covers'

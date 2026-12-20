@@ -1538,6 +1538,10 @@
 1537=Fin nocturne
 1538=Menu rapide en veille
 1539=La mise en veille en jeu ouvre le Menu rapide, le jeu attend en pause
+1540=Attendre la synchro après la veille
+1541=Au réveil, le jeu démarre une fois vos sauvegardes synchronisées
+1542=Synchronisation de vos sauvegardes…
+1543=Jouer maintenant
 1544=Retélécharger les métadonnées
 1545=Remplace les métadonnées de tous les jeux avec la source et la langue actuelles. Les jeux introuvables les gardent.
 1550=ZeroTier

@@ -1538,6 +1538,10 @@
 1537=Yövalo päättyy
 1538=Pikavalikko lepotilassa
 1539=Lepotila pelin aikana avaa Pikavalikon, peli odottaa tauolla
+1540=Odota synkronointia lepotilan jälkeen
+1541=Herätyksen jälkeen peli käynnistyy, kun tallennukset on synkronoitu
+1542=Synkronoidaan tallennuksia…
+1543=Pelaa nyt
 1544=Lataa kaikki metatiedot uudelleen
 1545=Korvaa kaikkien pelien metatiedot nykyisellä lähteellä ja kielellä. Löytymättömät pelit säilyttävät omansa.
 1550=ZeroTier

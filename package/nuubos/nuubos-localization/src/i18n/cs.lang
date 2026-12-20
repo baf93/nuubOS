@@ -1538,6 +1538,10 @@
 1537=Noční světlo do
 1538=Rychlá nabídka při uspání
 1539=Uspání během hry otevře Rychlou nabídku, hra počká pozastavená
+1540=Po spánku počkat na synchronizaci
+1541=Po probuzení se hra spustí, až budou uložené pozice synchronizované
+1542=Synchronizace uložených pozic…
+1543=Hrát hned
 1544=Stáhnout všechna metadata znovu
 1545=Nahradí metadata všech her podle aktuálního zdroje a jazyka. Nenalezeným hrám zůstanou původní.
 1550=ZeroTier

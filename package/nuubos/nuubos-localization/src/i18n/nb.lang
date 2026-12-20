@@ -1538,6 +1538,10 @@
 1537=Nattlys til
 1538=Hurtigmeny ved dvale
 1539=Dvale under et spill åpner hurtigmenyen, spillet venter på pause
+1540=Vent på synk etter dvale
+1541=Etter oppvåkning starter et spill når de lagrede spillene er synkronisert
+1542=Synkroniserer lagrede spill…
+1543=Spill nå
 1544=Last ned alle metadata på nytt
 1545=Erstatter alle spills metadata med valgt kilde og språk. Spill som ikke finnes, beholder sine.
 1550=ZeroTier

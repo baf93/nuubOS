@@ -1880,7 +1880,18 @@ fn main() {
         ui.set_launch_busy(true);
         ui.set_launch_open(true);
     })));
-    scenes.push(("launch_closed", Box::new(|ui| { ui.set_launch_open(false); ui.set_launch_busy(false); })));
+    /* Wait for Sync After Sleep (2026-12-19): the loading screen waits for
+     * the saves, countdown, Confirm plays now, Back cancels. */
+    scenes.push(("launch_sync_wait", Box::new(|ui| {
+        ui.set_launch_sync_left(7);
+        ui.set_launch_sync_wait(true);
+        ui.set_select_face_position(1); ui.set_back_face_position(2);
+    })));
+    scenes.push(("launch_closed", Box::new(|ui| {
+        ui.set_launch_sync_wait(false);
+        ui.set_select_face_position(1); ui.set_back_face_position(-1);
+        ui.set_launch_open(false); ui.set_launch_busy(false);
+    })));
     /* Syncthing (2026-10-12): page 66 and the setup guide. */
     const SID: &str = "3ULBXAD-LZEBDFS-BDH7UDD-ST45XXC-FCF2M4O-Q62OCH5-LFBD5PZ-5EXXOAP";
     scenes.push(("sync_page", Box::new(|ui| {

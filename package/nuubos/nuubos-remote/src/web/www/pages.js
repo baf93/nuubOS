@@ -1280,7 +1280,9 @@ async function syncPage() {
       row({ key: 'internet', title: C(1035, 'Sync Away from Home'), detail: C(1036, 'Finds your devices over the Internet; your data still goes straight between them'),
         toggle: on01(s.internet), set: (v) => act('sync.internet', { v }) }),
       row({ key: 'relays', title: C(1087, 'Allow Relays'), detail: C(1088, 'If a direct connection is impossible, the encrypted data may pass through public Syncthing servers'),
-        toggle: on01(s.internet) && on01(s.relays), disabled: !on01(s.internet), set: (v) => act('sync.relays', { v }) })));
+        toggle: on01(s.internet) && on01(s.relays), disabled: !on01(s.internet), set: (v) => act('sync.relays', { v }) }),
+      row({ key: 'waitwake', title: C(1540, 'Wait for Sync After Sleep'), detail: C(1541, 'After waking up, a game starts once your saves are in sync'),
+        toggle: on01(s.wait_wake), set: (v) => act('sync.wait_wake', { v }) })));
     /* Folders the other devices share and this console does not sync yet
      * (the same section as the console's page 66). */
     if (offers.length) {

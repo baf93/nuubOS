@@ -5966,6 +5966,27 @@ fn route_input_action(
     if user_picker_active.load(Ordering::SeqCst) {
         return;
     }
+    /* A game waits for the sync after a wake on its loading screen:
+     * Confirm plays now, Back cancels it, nothing else reaches Home under
+     * it. */
+    if library::SYNC_WAIT.load(Ordering::SeqCst) {
+        if action == "menu_confirm" || action == "menu_back" {
+            let confirm = action == "menu_confirm";
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    if confirm {
+                        play_ui_sound("menu_confirm");
+                        library::skip_sync_wait(&ui);
+                    } else {
+                        play_ui_sound("menu_back");
+                        library::cancel_sync_wait(&ui);
+                    }
+                }
+            });
+        }
+        return;
+    }
     /* Over a game Home is hidden underneath. */
     if library::GAME_RUNNING.load(Ordering::SeqCst)
         || moonlight::STREAM_RUNNING.load(Ordering::SeqCst)

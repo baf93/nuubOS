@@ -21,6 +21,11 @@
  * plus a single screen with this console's ID and QR code, and the same
  * full screen for other modules (show_screen: Tailscale's sign-in code).
  *
+ * Wait for Sync After Sleep (user request 2026-12-19): syncd says
+ * "settling" after a wake until the saves are in sync; a game started
+ * meanwhile waits on its loading screen (library.rs), Back starts it at
+ * once (SKIP_WAIT).
+ *
  * Existing shares (user report 2026-10-21: the other devices already share
  * saves and states): section AVAILABLE FOLDERS lists the folders paired
  * devices share that this console does not sync yet (name, folder ID,
@@ -103,6 +108,9 @@ struct Snapshot {
     failed: bool,
     internet: bool,
     relays: bool,
+    wait_wake: bool,
+    /* After a wake, until the saves are in sync (syncd). */
+    settling: bool,
     id: String,
     name: String,
     /* (kind, on, Syncthing state) */
@@ -153,6 +161,8 @@ fn parse(text: &str) -> Snapshot {
             "failed" => s.failed = v == "1",
             "internet" => s.internet = v == "1",
             "relays" => s.relays = v == "1",
+            "wait_wake" => s.wait_wake = v == "1",
+            "settling" => s.settling = v == "1",
             "device_id" => s.id = v.to_owned(),
             "device_name" => s.name = v.to_owned(),
             "folder" => s.folders.push((field(0), field(1) == "1", field(2))),
@@ -273,7 +283,12 @@ fn page_done(ui: &HomeWindow, reply: String) {
 }
 
 fn apply(ui: &HomeWindow, snap: Snapshot) {
+    let settled = !snap.settling;
     STATE.with(|st| st.borrow_mut().snap = snap);
+    /* A game waiting for the sync starts now. */
+    if settled {
+        crate::library::sync_settled(ui);
+    }
     if guide_open() {
         guide_follow(ui);
         render_guide(ui);
@@ -282,6 +297,23 @@ fn apply(ui: &HomeWindow, snap: Snapshot) {
     if ui.get_settings_open() && (view == VIEW || view == crate::gameui::GAMING_VIEW || view == 0) {
         crate::gameui::render(ui);
     }
+}
+
+/* A game started now waits for the sync (Wait for Sync After Sleep). */
+pub fn waiting_for_sync() -> bool {
+    STATE.with(|st| {
+        let s = &st.borrow().snap;
+        s.enabled && s.wait_wake && s.settling
+    })
+}
+
+/* The user does not wait (Back, or the wait ran out): syncd stops
+ * settling, so the next game does not wait either. */
+pub fn skip_wait() {
+    STATE.with(|st| st.borrow_mut().snap.settling = false);
+    thread::spawn(|| {
+        let _ = request("SKIP_WAIT");
+    });
 }
 
 /* ---------------------------------------------------------------- */
@@ -380,6 +412,8 @@ pub fn render_page(ui: &HomeWindow) {
             tr(ui, 1088, "If a direct connection is impossible, the encrypted data may pass through public Syncthing servers"));
         relays.enabled = s.internet;
         rows.push(("sync-relays".into(), relays, s.internet));
+        rows.push(("sync-wait".into(), toggle(tr(ui, 1540, "Wait for Sync After Sleep"), s.wait_wake,
+            tr(ui, 1541, "After waking up, a game starts once your saves are in sync")), true));
         /* Folders the other devices share and this console does not sync
          * yet; none: no section. */
         if !s.offers.is_empty() {
@@ -423,6 +457,7 @@ pub fn page_confirm(ui: &HomeWindow, key: &str) {
         "sync-me" => open_id(ui),
         "sync-internet" => command(ui, format!("INTERNET\t{}", u8::from(!s.internet)), page_done),
         "sync-relays" if s.internet => command(ui, format!("RELAYS\t{}", u8::from(!s.relays)), page_done),
+        "sync-wait" => command(ui, format!("WAIT_WAKE\t{}", u8::from(!s.wait_wake)), page_done),
         k if k.starts_with("sync-folder:") => {
             let kind = &k[12..];
             let on = s.folders.iter().any(|f| f.0 == kind && f.1);

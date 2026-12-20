@@ -1538,6 +1538,10 @@
 1537=Fin luz nocturna
 1538=Menú rápido al suspender
 1539=Suspender durante un juego abre el Menú rápido y el juego espera en pausa
+1540=Esperar la sincronización tras la suspensión
+1541=Al despertar, el juego empieza cuando tus partidas están sincronizadas
+1542=Sincronizando tus partidas…
+1543=Jugar ya
 1544=Volver a descargar los metadatos
 1545=Reemplaza los metadatos de todos los juegos con la fuente y el idioma actuales. Los no encontrados los conservan.
 1550=ZeroTier
