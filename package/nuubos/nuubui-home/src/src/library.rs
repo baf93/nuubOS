@@ -1619,6 +1619,34 @@ fn send_launch(ui: &HomeWindow, id: &str, mode: &str) {
     });
 }
 
+/* An external application through portsd (LAUNCH_APP); portsd's session
+ * then covers Home like a port's. */
+fn launch_external_app(ui: &HomeWindow, id: String) {
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let reason = match ports_command(&format!("LAUNCH_APP\t{id}")) {
+            Ok(reply) if reply.trim() == "OK" => return,
+            Ok(reply) => reply.trim().strip_prefix("ERR ").unwrap_or("").to_owned(),
+            Err(error) => {
+                eprintln!("home: app launch failed={error}");
+                String::new()
+            }
+        };
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let text = match reason.as_str() {
+                /* A double press while it starts. */
+                "busy" => return,
+                /* No EXEC: nothing nuubOS can run. */
+                "app" => tr(&ui, 411, "Launching is not available yet"),
+                _ => tr(&ui, 1571, "The application could not be started"),
+            };
+            play_ui_sound("error");
+            show_notice(&ui, text);
+        });
+    });
+}
+
 pub(crate) fn ports_command(command: &str) -> std::io::Result<String> {
     let mut stream = UnixStream::connect(PORTS_SOCKET)?;
     stream.set_read_timeout(Some(Duration::from_secs(8)))?;
@@ -2143,9 +2171,10 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
                 }
                 _ if card.key.as_str() == "terminal" => crate::terminalui::open(ui),
                 _ if card.key.as_str() == "retroarch" => open_retroarch(ui),
-                /* Other applications need the future application session
-                 * service. */
-                _ => show_notice(ui, tr(ui, 411, "Launching is not available yet")),
+                /* Applications the user installed (an EXEC in their
+                 * /userdata/applications manifest): portsd runs them in
+                 * its sandbox like a port (GitHub #36). */
+                _ => launch_external_app(ui, card.key.to_string()),
             }
             return;
         }

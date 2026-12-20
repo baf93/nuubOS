@@ -27,6 +27,7 @@ static void usage(void)
 		"  open                           PortMaster's interface\n"
 		"  launch SCRIPT                  a port (\"<name>.sh\" of the ports folder)\n"
 		"  launch-game ID                 the port of a library game\n"
+		"  launch-app ID                  an external application (/userdata/applications)\n"
 		"  pause | resume | quit\n"
 		"  portmaster check|install|cancel|remove|rollback\n"
 		"  armhf install|remove|cancel      the 32-bit runtime for armhf ports\n"
@@ -58,6 +59,8 @@ int main(int argc, char **argv)
 		snprintf(command, sizeof(command), "LAUNCH\t%s\n", argv[2]);
 	} else if (!strcmp(verb, "launch-game") && argc == 3) {
 		snprintf(command, sizeof(command), "LAUNCH_GAME\t%s\n", argv[2]);
+	} else if (!strcmp(verb, "launch-app") && argc == 3) {
+		snprintf(command, sizeof(command), "LAUNCH_APP\t%s\n", argv[2]);
 	} else if ((!strcmp(verb, "pause") || !strcmp(verb, "resume") || !strcmp(verb, "quit")) && argc == 2) {
 		snprintf(command, sizeof(command), "%s\n",
 			 verb[0] == 'p' ? "PAUSE" : verb[0] == 'r' ? "RESUME" : "QUIT");

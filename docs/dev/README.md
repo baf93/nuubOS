@@ -15,6 +15,7 @@
 | input | controllers, mapping | 26 |
 | emulation | RetroArch, game UX | 18, 37.13, 37.18 |
 | gl-shim | desktop GL -> GLES shim for ports (MonoGame), bash-env.sh | — |
+| external-apps | user-installed applications in Applications (manifest, sandbox, LAUNCH_APP) | — |
 | ports-armhf | 32-bit ports: the downloadable armhf runtime (build, SourceForge, portsd, UI) | — |
 | streaming-media | Moonlight, Steam Link, media, Web, screen casting | 37.14–15, 37.25, 37.27 |
 | open-items | known defects | 37.8 |

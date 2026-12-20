@@ -16,6 +16,8 @@ daemon:libraryd:NAME         # key of the application files libraryd reads
 daemon:libraryd:ICON         # same
 daemon:libraryd:ORDER        # same
 daemon:portsd:HOTKEY        # line portsd receives from inputd (game hotkey), not a command it serves
+daemon:portsd:ACCESS        # key of the external application files (/userdata/applications/*.app)
+daemon:portsd:EXEC          # same
 daemon:emud:ENABLED          # key of the RetroAchievements config file emud reads
 daemon:emud:HARDCORE         # same
 daemon:emud:OFFLINE          # same

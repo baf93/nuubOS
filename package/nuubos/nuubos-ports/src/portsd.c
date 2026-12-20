@@ -44,6 +44,18 @@
  * /roms/ports or /tmp — squashfs images read-only, binds without setuid or
  * devices.
  *
+ * External applications (nightly 4, GitHub #36): LAUNCH_APP <id> runs an
+ * application the user installed, as a session like a port (gamepads,
+ * Quick Menu pause/quit, the same sandbox), without PortMaster. Its
+ * manifest is a .app file in /userdata/applications with ID=<id> and EXEC=<path
+ * inside /userdata/apps/<id>>; the sandbox has that folder read-write at
+ * /app (its own files, settings, cache) and HOME=/app. ACCESS=<list,...>
+ * declares what else it may see: roms (/userdata/roms read-only at /roms),
+ * roms-rw (the same, writable), saves (the active profile's saves and
+ * states, writable, at /saves and /states), media (Music and Videos
+ * read-only). An unknown word refuses the launch (ERR access). A manifest
+ * without EXEC answers ERR app (a built-in application of nuubUI).
+ *
  * Protocol (/run/nuubos/portsd.sock, one command per line, tab separated
  * arguments): STATUS and SUBSCRIBE return the snapshot (SUBSCRIBE pushes a
  * new one on every change); the other commands reply OK or ERR <reason> at
@@ -206,6 +218,11 @@ static const char *in_ports(const char *sub)
 #define MEDIA_ACCESS_DIR "/state/ports"
 #define MEDIA_ACCESS_FILE MEDIA_ACCESS_DIR "/media-access.conf"
 #define MUSIC_DIR "/userdata/music"
+#define USER_APPS_DIR "/userdata/applications"
+#define USER_APP_ROOT "/userdata/apps"
+#define ROMS_DIR "/userdata/roms"
+#define USERS_DIR "/userdata/users"
+#define ACTIVE_USER_FILE RUN_ROOT "/user/active"
 #define VIDEOS_DIR "/userdata/videos"
 /* RetroArch-based ports (libretro cores run by /usr/bin/retroarch) use
  * this configuration: fullscreen (windowed, RetroArch draws its own title
@@ -253,6 +270,7 @@ struct session {
 	int job;            /* index in jobs[] */
 	int input_fd;       /* inputd connection holding game gamepads on */
 	bool portmaster;    /* PortMaster's interface, not a port */
+	char app[64];       /* an external application's id, "" for ports */
 	char port[256];     /* script name of the port */
 	char game[17];      /* its library game id, "" for LAUNCH by name */
 	bool paused;
@@ -271,6 +289,18 @@ static int sigchld_pipe[2] = { -1, -1 };
 static struct client clients[MAX_CLIENTS];
 static struct job jobs[MAX_JOBS];
 static struct session session = { .power_client = -1 };
+
+/* The external application being launched (sandbox_exec() runs in the
+ * child, before session.app is set). */
+struct ext_app {
+	char id[64];
+	char dir[PATH_MAX];   /* /userdata/apps/<id> */
+	char exec[PATH_MAX];  /* relative to dir */
+	char user[64];        /* active profile, for saves */
+	bool roms, roms_rw, saves, media;
+};
+static struct ext_app app_run;
+static bool app_launch;
 static bool cgroup_ready;
 
 /* PortMaster (shared by all users). */
@@ -772,7 +802,8 @@ static char *build_status(size_t *len_out)
 	out[0] = '\0';
 	APPEND("state=%s\n", session_state_name());
 	APPEND("session=%s\n", session.state == SESSION_IDLE ? "" :
-	       session.portmaster ? "portmaster" : "port");
+	       session.portmaster ? "portmaster" : session.app[0] ? "app" : "port");
+	APPEND("session_app=%s\n", session.state == SESSION_IDLE ? "" : session.app);
 	APPEND("session_port=%s\n", session.state == SESSION_IDLE ? "" : session.port);
 	APPEND("session_game=%s\n", session.state == SESSION_IDLE ? "" : session.game);
 	APPEND("paused=%d\n", session.paused ? 1 : 0);
@@ -1175,24 +1206,51 @@ static void sandbox_exec(const char *script)
 	 * through ALSA, reach PipeWire there). */
 	ARG3("--bind-try", PIPEWIRE_SOCKET, PIPEWIRE_SOCKET);
 	ARG3("--bind-try", PULSE_DIR, SB_PULSE_DIR);
-	ARG2("--dir", SB_MOUNT_DIR);
-	ARG3("--bind", MOUNT_SOCKET, SB_MOUNT_SOCKET);
+	if (!app_launch) {
+		ARG2("--dir", SB_MOUNT_DIR);
+		ARG3("--bind", MOUNT_SOCKET, SB_MOUNT_SOCKET);
+	}
 	ARG2("--tmpfs", "/tmp");
 	ARG3("--ro-bind-try", BATTERY_FILE, "/tmp/battery.percent");
 	if (xwayland_pid > 0)
 		ARG3("--bind-try", X11_DIR, X11_DIR);
-	/* Of USERDATA, the ports folder only. */
-	ARG2("--dir", "/roms");
-	ARG3("--bind", sandbox_src, SB_PORTS);
-	/* Read only, and only for a port the user allowed (never PortMaster's
-	 * own interface). */
-	if (strcmp(port, "PortMaster.sh") && media_access(port)) {
-		ARG3("--ro-bind-try", MUSIC_DIR, "/roms/music");
-		ARG3("--ro-bind-try", VIDEOS_DIR, "/roms/videos");
+	if (app_launch) {
+		static char saves[PATH_MAX], states[PATH_MAX], exec[PATH_MAX];
+
+		/* Of USERDATA, its own folder and what its manifest declares. */
+		ARG3("--bind", app_run.dir, "/app");
+		if (app_run.roms)
+			ARG3(app_run.roms_rw ? "--bind-try" : "--ro-bind-try", ROMS_DIR, "/roms");
+		if (app_run.saves) {
+			snprintf(saves, sizeof(saves), USERS_DIR "/%s/saves", app_run.user);
+			snprintf(states, sizeof(states), USERS_DIR "/%s/states", app_run.user);
+			ARG3("--bind-try", saves, "/saves");
+			ARG3("--bind-try", states, "/states");
+		}
+		if (app_run.media) {
+			ARG3("--ro-bind-try", MUSIC_DIR, "/music");
+			ARG3("--ro-bind-try", VIDEOS_DIR, "/videos");
+		}
+		ARG2("--chdir", "/app");
+		snprintf(exec, sizeof(exec), "/app/%s", app_run.exec);
+		/* A script runs through bash (no exec bit needed on cards). */
+		if (strlen(exec) > 3 && !strcmp(exec + strlen(exec) - 3, ".sh"))
+			ARG(BASH);
+		ARG(exec);
+	} else {
+		/* Of USERDATA, the ports folder only. */
+		ARG2("--dir", "/roms");
+		ARG3("--bind", sandbox_src, SB_PORTS);
+		/* Read only, and only for a port the user allowed (never
+		 * PortMaster's own interface). */
+		if (strcmp(port, "PortMaster.sh") && media_access(port)) {
+			ARG3("--ro-bind-try", MUSIC_DIR, "/roms/music");
+			ARG3("--ro-bind-try", VIDEOS_DIR, "/roms/videos");
+		}
+		ARG2("--chdir", SB_PORTS);
+		ARG(BASH);
+		ARG(script);
 	}
-	ARG2("--chdir", SB_PORTS);
-	ARG(BASH);
-	ARG(script);
 	argv[n] = NULL;
 #undef ARG
 #undef ARG2
@@ -1200,7 +1258,17 @@ static void sandbox_exec(const char *script)
 
 	clearenv();
 	setenv("PATH", SB_BIN ":/usr/bin:/bin:/usr/sbin:/sbin", 1);
-	setenv("HOME", SB_HOME, 1);
+	setenv("HOME", app_launch ? "/app" : SB_HOME, 1);
+	if (app_launch) {
+		setenv("NUUBOS_APP", app_run.id, 1);
+		if (app_run.saves) {
+			setenv("NUUBOS_PROFILE", app_run.user, 1);
+			setenv("NUUBOS_SAVES", "/saves", 1);
+			setenv("NUUBOS_STATES", "/states", 1);
+		}
+		if (app_run.roms)
+			setenv("NUUBOS_ROMS", "/roms", 1);
+	}
 	setenv("XDG_RUNTIME_DIR", SB_RUNTIME, 1);
 	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
 	setenv("PIPEWIRE_RUNTIME_DIR", RUN_ROOT "/pipewire", 1);
@@ -1211,7 +1279,7 @@ static void sandbox_exec(const char *script)
 	 * variable as xdg_toplevel.app_id. labwc matches it to put port
 	 * windows in fullscreen, where wlroots can scan them out directly.
 	 * The PortMaster interface itself is not a game. */
-	if (strcmp(port, "PortMaster.sh"))
+	if (strcmp(port, "PortMaster.sh") || app_launch)
 		setenv("SDL_VIDEO_WAYLAND_WMCLASS", "nuubos-port", 1);
 	/* No window frames (labwc draws none, rc.xml): SDL would draw its own
 	 * with libdecor, a desktop title bar over the port. */
@@ -1225,7 +1293,7 @@ static void sandbox_exec(const char *script)
 	 * SDL_RENDER_DRIVER=opengles2 after mod_nuubOS.txt is sourced. Make
 	 * those two names readonly-without-value in bash so the late exports
 	 * cannot reach the game; children inherit the SDL3 shim's hint. */
-	if (strcmp(port, "PortMaster.sh"))
+	if (strcmp(port, "PortMaster.sh") && !app_launch)
 		setenv("BASH_ENV", BASH_ENV_FILE, 1);
 	execv(BWRAP, argv);
 }
@@ -1945,6 +2013,170 @@ static const char *launch_session(const char *port)
 	return NULL;
 }
 
+/* An external application's manifest by id (see the header). */
+static const char *app_load(const char *id, struct ext_app *a)
+{
+	char path[PATH_MAX], line[1024], exec[PATH_MAX] = "", access_list[256] = "";
+	bool found = false;
+	struct dirent *de;
+	struct stat st;
+	size_t len = strlen(id);
+	DIR *dir;
+	char *word, *save;
+
+	memset(a, 0, sizeof(*a));
+	if (!len || len >= sizeof(a->id) || id[0] == '-' ||
+	    strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") != len)
+		return "app";
+	dir = opendir(USER_APPS_DIR);
+	if (!dir)
+		return "app";
+	while (!found && (de = readdir(dir)) != NULL) {
+		size_t n = strlen(de->d_name);
+		char fid[64] = "", fexec[PATH_MAX] = "", faccess[256] = "";
+		FILE *fp;
+
+		if (de->d_name[0] == '.' || n < 5 || strcmp(de->d_name + n - 4, ".app"))
+			continue;
+		snprintf(path, sizeof(path), USER_APPS_DIR "/%s", de->d_name);
+		fp = fopen(path, "r");
+		if (!fp)
+			continue;
+		while (fgets(line, sizeof(line), fp)) {
+			char *eq;
+
+			trim(line);
+			if (line[0] == '#' || !(eq = strchr(line, '=')))
+				continue;
+			*eq++ = '\0';
+			if (!strcmp(line, "ID"))
+				copy_text(fid, sizeof(fid), eq);
+			else if (!strcmp(line, "EXEC"))
+				copy_text(fexec, sizeof(fexec), eq);
+			else if (!strcmp(line, "ACCESS"))
+				copy_text(faccess, sizeof(faccess), eq);
+		}
+		fclose(fp);
+		if (strcmp(fid, id))
+			continue;
+		found = true;
+		copy_text(exec, sizeof(exec), fexec);
+		copy_text(access_list, sizeof(access_list), faccess);
+	}
+	closedir(dir);
+	/* No EXEC: not an external application. */
+	if (!found || !exec[0])
+		return "app";
+	/* Inside its own folder only. */
+	if (exec[0] == '/' || strstr(exec, "..") ||
+	    strspn(exec, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+/ ") != strlen(exec))
+		return "exec";
+	copy_text(a->id, sizeof(a->id), id);
+	snprintf(a->dir, sizeof(a->dir), USER_APP_ROOT "/%s", id);
+	copy_text(a->exec, sizeof(a->exec), exec);
+	snprintf(path, sizeof(path), "%s/%s", a->dir, exec);
+	if (lstat(a->dir, &st) != 0 || !S_ISDIR(st.st_mode) || stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+		return "exec";
+	for (word = strtok_r(access_list, ", ", &save); word; word = strtok_r(NULL, ", ", &save)) {
+		if (!strcmp(word, "roms"))
+			a->roms = true;
+		else if (!strcmp(word, "roms-rw"))
+			a->roms = a->roms_rw = true;
+		else if (!strcmp(word, "saves"))
+			a->saves = true;
+		else if (!strcmp(word, "media"))
+			a->media = true;
+		else
+			return "access";
+	}
+	if (a->saves) {
+		FILE *fp = fopen(ACTIVE_USER_FILE, "r");
+
+		if (!fp || !fgets(a->user, sizeof(a->user), fp))
+			a->user[0] = '\0';
+		if (fp)
+			fclose(fp);
+		trim(a->user);
+		len = strlen(a->user);
+		if (!len || strspn(a->user, "0123456789abcdef-") != len)
+			return "user";
+	}
+	return NULL;
+}
+
+static const char *launch_app(const char *id)
+{
+	const char *error;
+	int slot;
+	pid_t pid;
+
+	if (session.state != SESSION_IDLE)
+		return "busy";
+	error = app_load(id, &app_run);
+	if (error)
+		return error;
+	if (!cgroup_ready)
+		return "sandbox";
+	slot = free_job();
+	if (slot < 0)
+		return "busy";
+	session.input_fd = input_gamepads_on();
+	if (session.input_fd < 0)
+		log_msg("portsd: inputd game gamepads unavailable");
+	battery_refresh();
+	write_os_release();
+	pulse_start();
+	panel_native(true);
+	app_launch = true;
+	pid = fork();
+	if (pid < 0) {
+		app_launch = false;
+		reset_session();
+		panel_native(false);
+		pulse_stop();
+		return "spawn";
+	}
+	if (pid == 0) {
+		sigset_t none;
+		char text[16];
+		int fd;
+
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGPIPE, SIG_DFL);
+		setsid();
+		snprintf(text, sizeof(text), "%d", (int)getpid());
+		if (write_text(CGROUP_DIR "/cgroup.procs", text) != 0)
+			_exit(126);
+		(void)write_text("/proc/self/oom_score_adj", "1000");
+		fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+		if (fd >= 0)
+			dup2(fd, STDIN_FILENO);
+		fd = open(SESSION_LOG, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+		if (fd >= 0) {
+			dup2(fd, STDOUT_FILENO);
+			dup2(fd, STDERR_FILENO);
+		}
+		sandbox_exec("");
+		_exit(127);
+	}
+	app_launch = false;
+	memset(&jobs[slot], 0, sizeof(jobs[slot]));
+	jobs[slot].kind = JOB_SESSION;
+	jobs[slot].pid = pid;
+	jobs[slot].out_fd = -1;
+	jobs[slot].deadline_ms = -1;
+	session.state = SESSION_RUNNING;
+	session.job = slot;
+	session.battery_ms = monotonic_ms() + BATTERY_MS;
+	session.portmaster = false;
+	session.port[0] = '\0';
+	copy_text(session.app, sizeof(session.app), id);
+	log_msg("portsd: session app %s pid=%d", id, (int)pid);
+	return NULL;
+}
+
 static void request_quit(void)
 {
 	if (session.state != SESSION_RUNNING)
@@ -2602,7 +2834,8 @@ static void finish_job(int slot, int status)
 		bool portmaster = session.portmaster;
 
 		log_msg("portsd: session %s exited status=%d user_quit=%d",
-			session.portmaster ? "PortMaster" : session.port, status, session.user_quit ? 1 : 0);
+			session.portmaster ? "PortMaster" : session.app[0] ? session.app : session.port,
+			status, session.user_quit ? 1 : 0);
 		/* Nothing of the session survives it. */
 		cgroup_freeze(false);
 		cgroup_signal(SIGKILL);
@@ -2714,6 +2947,19 @@ static void handle_command(struct client *c, char *line)
 			char text[64];
 
 			log_msg("portsd: launch refused: %s", error);
+			snprintf(text, sizeof(text), "ERR %s\n", error);
+			reply(c, text);
+			return;
+		}
+		reply(c, "OK\n");
+		notify_subscribers();
+	} else if (!strcmp(line, "LAUNCH_APP") && argc == 1) {
+		const char *error = launch_app(args[0]);
+
+		if (error) {
+			char text[64];
+
+			log_msg("portsd: launch of app %s refused: %s", args[0], error);
 			snprintf(text, sizeof(text), "ERR %s\n", error);
 			reply(c, text);
 			return;

@@ -7,7 +7,7 @@ PortMaster install or check unless the user removed it), per-port media access
 (persisted), session commands refused without a session, launches of
 missing ports or games refused. Real port sessions (sandbox, mounts,
 pause/resume) are the console's (PORT-1)."""
-# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER daemon:portsd:RT_INSTALL daemon:portsd:RT_CANCEL daemon:portsd:RT_REMOVE
+# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER daemon:portsd:RT_INSTALL daemon:portsd:RT_CANCEL daemon:portsd:RT_REMOVE daemon:portsd:LAUNCH_APP
 import os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
 import sandbox  # noqa: E402
@@ -97,6 +97,33 @@ try:
         check('%s without a session refused' % cmd, c(cmd).startswith('ERR no-session'))
     check('LAUNCH a missing port refused', c('LAUNCH', 'nope.sh').startswith('ERR'))
     check('LAUNCH_GAME unknown game refused', c('LAUNCH_GAME', '0123456789abcdef').startswith('ERR game'))
+    # External applications (docs/dev/external-apps.md): every refusal of
+    # LAUNCH_APP; the real launch in the sandbox is the console's.
+    apps, approot = '/userdata/applications', '/userdata/apps'
+    os.makedirs(d.path(apps), exist_ok=True)
+    os.makedirs(d.path(approot + '/qa/bin'), exist_ok=True)
+    open(d.path(approot + '/qa/bin/run.sh'), 'w').write('#!/bin/sh\nsleep 5\n')
+    def manifest(name, body):
+        open(d.path(apps + '/' + name + '.app'), 'w').write(body)
+    manifest('qa', 'ID=qa\nNAME=QA\nEXEC=bin/run.sh\nACCESS=roms saves\n')
+    manifest('builtin', 'ID=builtin\nNAME=Built-in\n')
+    manifest('abs', 'ID=abs\nEXEC=/bin/sh\n')
+    manifest('up', 'ID=up\nEXEC=../qa/bin/run.sh\n')
+    manifest('nofile', 'ID=nofile\nEXEC=run.sh\n')
+    manifest('acc', 'ID=acc\nEXEC=bin/run.sh\nACCESS=roms network\n')
+    os.makedirs(d.path(approot + '/acc/bin'), exist_ok=True)
+    open(d.path(approot + '/acc/bin/run.sh'), 'w').write('#!/bin/sh\n')
+    # (the host has no cgroup: a valid manifest gets as far as ERR sandbox)
+    os.makedirs(d.path(approot + '/ok'), exist_ok=True)
+    open(d.path(approot + '/ok/run.sh'), 'w').write('#!/bin/sh\n')
+    manifest('ok', 'ID=ok\nEXEC=run.sh\nACCESS=roms,media\n')
+    check('LAUNCH_APP valid manifest passes the checks', c('LAUNCH_APP', 'ok') == 'ERR sandbox\n')
+    for aid, err, what in (('nope', 'app', 'unknown id'), ('builtin', 'app', 'manifest without EXEC'),
+                           ('Bad/Id', 'app', 'id with bad characters'), ('abs', 'exec', 'absolute EXEC'),
+                           ('up', 'exec', 'EXEC out of its folder'), ('nofile', 'exec', 'missing EXEC file'),
+                           ('acc', 'access', 'unknown ACCESS word'), ('qa', 'user', 'saves without an active user')):
+        r = c('LAUNCH_APP', aid)
+        check('LAUNCH_APP %s refused (%s): %s' % (what, err, r.strip()), r == 'ERR %s\n' % err)
     check('PRE_POWER sleep', c('PRE_POWER', 'sleep') == 'OK\n')
     d.restart()
     check('after restart: PortMaster installed, media access kept', kv(d.cmd('STATUS'), 'portmaster') == 'installed' and d.cmd('MEDIA_ACCESS\tQA Game.sh') == 'OK 1\n')
