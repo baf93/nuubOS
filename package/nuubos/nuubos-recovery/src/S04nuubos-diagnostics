@@ -41,6 +41,10 @@ UNCLEAN=/state/diagnostics/unclean
 # Diagnostic mode only: heartbeat + kernel log kept on STATE through a
 # freeze (nuubos-diag-persist).
 PERSIST=/state/diagnostics/persist
+# The previous start was in diagnostic mode and ended unclean: S99 makes the
+# support bundle at this start, since the pre-power hook never ran
+# (community report 2026-12-20: no bundle after crashes).
+CRASH_BUNDLE=$DIR/crash-bundle
 
 start_facts()
 {
@@ -59,9 +63,14 @@ record_unclean()
     if [ -f "$MARK" ]; then
         mkdir -p "$UNCLEAN"
         rec="$UNCLEAN/$(date -u +%Y%m%d-%H%M%S)"
+        persisted=0
         for f in "$PERSIST"/*.log; do
-            [ -f "$f" ] && mv "$f" "$rec-${f##*/}"
+            [ -f "$f" ] && mv "$f" "$rec-${f##*/}" && persisted=1
         done
+        if [ "$persisted" = 1 ]; then
+            mkdir -p "$DIR"
+            echo "$rec.txt" > "$CRASH_BUNDLE"
+        fi
         {
             echo "# The previous start ended without Restart or Power Off"
             echo "# (freeze then power key, watchdog, kernel panic, battery cut)."

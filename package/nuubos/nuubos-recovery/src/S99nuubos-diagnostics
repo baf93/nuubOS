@@ -7,8 +7,39 @@
 
 DIR=/run/nuubos/diagnostics
 
+# The previous start was in diagnostic mode and froze or lost power
+# (S04 left crash-bundle): the bundle its Restart / Power Off would have
+# made, now, with the records S04 saved from it. Diagnostic mode may be
+# off by now (its boots ran out), so this runs either way.
+crash_bundle()
+{
+    [ -f "$DIR/crash-bundle" ] || return 0
+    rm -f "$DIR/crash-bundle"
+    (
+        i=0
+        while [ ! -e /run/nuubos/ui-ready ] && [ "$i" -lt 1200 ]; do
+            sleep 0.05
+            i=$((i + 1))
+        done
+        sleep 5
+        out="$(nice -n 10 /usr/bin/nuubos-diag bundle 2>/dev/null | tail -1)"
+        [ -n "$out" ] && [ -f "$out" ] && /usr/bin/nuubos-notifyctl post \
+            diagnostics.bundle diagnostics.bundle.saved "path=$out" >/dev/null 2>&1
+    ) </dev/null >/dev/null 2>&1 &
+}
+
 case "$1" in
 start)
+    # A bundle left by the last Restart / Power Off in diagnostic mode. Its
+    # notice comes whether or not this start is still in diagnostic mode
+    # (the last diagnostic boot's bundle used to go unannounced).
+    if [ -f /state/diagnostics/last-bundle ]; then
+        last="$(cat /state/diagnostics/last-bundle)"
+        rm -f /state/diagnostics/last-bundle
+        [ -f "$last" ] && /usr/bin/nuubos-notifyctl post diagnostics.bundle \
+            diagnostics.bundle.saved "path=$last" >/dev/null 2>&1
+    fi
+    crash_bundle
     if [ ! -f "$DIR/active" ]; then
         # Mode off: a log S04 did not know about goes to /dev/null too
         # (its writer, if it keeps the file open, writes on into RAM until
@@ -41,13 +72,6 @@ start)
                 awk '{ printf "%s reads=%s MB=%.1f read_ms=%s\n", $3, $4, $6 / 2048, $7 }'
         } > "$DIR/boot/95-ui-ready.txt"
     ) </dev/null >/dev/null 2>&1 &
-    # A bundle left by the last Restart / Power Off in diagnostic mode.
-    if [ -f /state/diagnostics/last-bundle ]; then
-        last="$(cat /state/diagnostics/last-bundle)"
-        rm -f /state/diagnostics/last-bundle
-        [ -f "$last" ] && /usr/bin/nuubos-notifyctl post diagnostics.bundle \
-            diagnostics.bundle.saved "path=$last" >/dev/null 2>&1
-    fi
     ;;
 stop|restart|reload) ;;
 *) echo "Usage: $0 {start}"; exit 1 ;;
