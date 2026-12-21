@@ -20,13 +20,36 @@ start_service()
     libraryd_running && return 0
     rm -f "$PIDFILE" "$SOCKET"
     "$DAEMON" >>/run/nuubos/libraryd.log 2>&1 &
+    # Return once it serves: libraryd writes its pidfile only after its
+    # setup, and a stop in that window found nothing to stop, so a quick
+    # restart left two daemons (2026-12-21).
+    i=0
+    while [ ! -S "$SOCKET" ] && [ $i -lt 50 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
     return 0
 }
 
 stop_service()
 {
-    if libraryd_running; then
-        kill -TERM "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null || true
+    # Every libraryd, not just the pidfile's: one started a moment ago has
+    # no pidfile yet. Wait for them: the old libraryd unlinks the socket
+    # when it exits, so a start that races it is left without one.
+    PIDS="$(pidof nuubos-libraryd)"
+    libraryd_running && PIDS="$PIDS $PID"
+    if [ -n "$PIDS" ]; then
+        kill -TERM $PIDS 2>/dev/null || true
+        i=0
+        for p in $PIDS; do
+            while [ -d "/proc/$p" ] && [ $i -lt 50 ]; do
+                sleep 0.1
+                i=$((i + 1))
+            done
+        done
+        for p in $PIDS; do
+            [ -d "/proc/$p" ] && kill -KILL "$p" 2>/dev/null
+        done
     fi
     rm -f "$PIDFILE" "$SOCKET"
     return 0
