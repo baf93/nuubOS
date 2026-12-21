@@ -255,6 +255,17 @@ prepare_layout()
         return 1
 
     #
+    # Native PICO-8 (EPIC-057): the user's own pico8_64 + pico8.dat go
+    # here; a short readme names the two files.
+    #
+    mkdir -p "$MOUNT_DIR/bios/pico-8" || return 1
+    if [ ! -f "$MOUNT_DIR/bios/pico-8/README.txt" ] &&
+       [ -f /usr/share/nuubos/emulation/pico8/README.txt ]; then
+        cp /usr/share/nuubos/emulation/pico8/README.txt \
+            "$MOUNT_DIR/bios/pico-8/README.txt" || return 1
+    fi
+
+    #
     # Persistent per-user content is keyed by the stable UUID owned by STATE.
     #
     nuubos_userdata_prepare_users "$MOUNT_DIR" || return 1

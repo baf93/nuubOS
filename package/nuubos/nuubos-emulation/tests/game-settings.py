@@ -7,7 +7,7 @@
 # the real libraryd and emud with a fake RetroArch that, like the real one,
 # saves its whole configuration on exit.
 # Run: python3 package/nuubos/nuubos-emulation/tests/game-settings.py
-import os, socket, subprocess, sys, tempfile, time, threading
+import json, os, socket, subprocess, sys, tempfile, time, threading
 
 here = os.path.dirname(os.path.abspath(__file__))
 pkg = os.path.join(here, '..', 'src')
@@ -17,9 +17,11 @@ t = tempfile.mkdtemp()
 run, ud, share, state = t + '/run', t + '/userdata', t + '/share', t + '/state/users'
 emu_share, cores = t + '/emushare', t + '/cores'
 user = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/roms/dreamcast', ud + '/roms/psp/HomeBrew', ud + '/roms/zxspectrum', ud + '/roms/nds', ud + '/bios', share, emu_share + '/shaders', cores,
+for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psx', ud + '/roms/nes', ud + '/roms/amiga', ud + '/roms/geolith', ud + '/roms/dreamcast', ud + '/roms/psp/HomeBrew', ud + '/roms/zxspectrum', ud + '/roms/nds', ud + '/bios', share, share + '/applications', emu_share + '/shaders', emu_share + '/pico8', cores,
           state + '/' + user + '/secrets', t + '/inc/nuubos'):
     os.makedirs(d, exist_ok=True)
+open(emu_share + '/pico8/README.txt', 'w').write('PICO-8 readme\n')
+open(share + '/applications/pico8_splore.app', 'w').write(open(os.path.join(here, '..', 'src', 'app', 'pico8_splore.app')).read())
 open(share + '/systems.conf', 'w').write(open(lib + '/systems.conf').read())
 open(run + '/user/active', 'w').write(user + '\n')
 open(run + '/ui-ready', 'w').write('')
@@ -40,8 +42,8 @@ import zlib
 nes_header = b'NES\x1a\x02\x01\x01' + b'\0' * 9
 open(ud + '/roms/nes/Pal.nes', 'wb').write(nes_header + b'P' * 4096)
 open(ud + '/roms/nes/Ntsc.nes', 'wb').write(nes_header + b'N' * 4096)
-open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos,ppsspp_standalone\nzxspectrum|fuse\nnds|melonds_nuubos\n')
-for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith', 'ppsspp_nuubos', 'fuse', 'melonds_nuubos'):
+open(emu_share + '/cores.conf', 'w').write('snes|snes9x,bsnes,missing\npsx|pcsx_rearmed\nnes|fceumm\nn64|parallel_n64\ndreamcast|flycast_nuubos\namiga|puae\ngeolith|geolith\npsp|ppsspp_nuubos,ppsspp_standalone\nzxspectrum|fuse\nnds|melonds_nuubos\npico8|pico8_native,fake08_nuubos\n')
+for c in ('snes9x', 'bsnes', 'pcsx_rearmed', 'fceumm', 'parallel_n64', 'flycast_nuubos', 'puae', 'geolith', 'ppsspp_nuubos', 'fuse', 'melonds_nuubos', 'fake08_nuubos'):
     open(cores + '/%s_libretro.so' % c, 'w').write('')
 open(emu_share + '/retroarch.cfg', 'w').write(
     'aspect_ratio_index = "22"\nvideo_smooth = "false"\nvideo_shader_enable = "true"\n'
@@ -173,7 +175,8 @@ subprocess.check_call(['gcc'] + common + ['-DUSERDATA_ROOT="%s"' % ud, '-DSHARE_
 subprocess.check_call(['gcc'] + common + ['-DUSERDATA="%s"' % ud, '-DSTATE_USERS="%s"' % state,
                        '-DSHARE_DIR="%s"' % emu_share, '-DBUNDLED_CORES="%s"' % cores,
                        '-DCORE_INFO_DIR="%s"' % info, '-DSTANDALONE_DIR="%s"' % sa_dir,
-                       '-DRETROARCH_BIN="%s"' % fake, '-DHDMI_ENABLED="%s/hdmi-enabled"' % t, pkg + '/emud.c', '-o', t + '/emud'])
+                       '-DRETROARCH_BIN="%s"' % fake, '-DHDMI_ENABLED="%s/hdmi-enabled"' % t,
+                       pkg + '/emud.c', '-o', t + '/emud', '-lz'])
 
 notes = []
 ns = socket.socket(socket.AF_UNIX); ns.bind(run + '/notifyd.sock'); ns.listen(16)
@@ -222,6 +225,9 @@ def wait(cond, secs=5):
 
 try:
     wait(lambda: 'games=4' in cmd('libraryd.sock', 'STATUS'))
+    check('pico8 readme seeded by emud', wait(lambda: os.path.exists(ud + '/bios/pico-8/README.txt')
+          and open(ud + '/bios/pico-8/README.txt').read() == 'PICO-8 readme\n'))
+    check('splore app hidden without the user files', 'pico8_splore' not in cmd('libraryd.sock', 'STATUS'))
     game = [l for l in cmd('libraryd.sock', 'GAMES\tsystem:snes').splitlines() if l.startswith('game=')][0].split('=')[1].split('\t')[0]
     gs = cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game)
     check('defaults', 'core=snes9x\n' in gs and 'core_override=\n' in gs and 'cores=snes9x,bsnes,mesen-s\n' in gs)
@@ -1248,6 +1254,209 @@ try:
         else:
             check('host discovered', '\t55435\tbob\tMesen-S\tMario.sfc\t%s\tsnes\tmesen-s\t0\n' % game in hosts)
         host.close()
+
+    # Native PICO-8 (EPIC-057): the user's own pico8_64 + pico8.dat in
+    # /userdata/bios/pico-8, found at once; no states, cheats or netplay.
+    os.makedirs(ud + '/roms/pico8', exist_ok=True)
+    open(ud + '/roms/pico8/Native.p8.png', 'wb').write(b'\0' * 64)
+    check('pico8 scan', cmd('libraryd.sock', 'SCAN').startswith('OK'))
+    check('pico8 game catalogued', wait(lambda: any(l.startswith('game=') for l in cmd('libraryd.sock', 'GAMES\tsystem:pico8').splitlines())))
+    p8 = [l for l in cmd('libraryd.sock', 'GAMES\tsystem:pico8').splitlines() if l.startswith('game=')][0].split('=')[1].split('\t')[0]
+    gs = cmd('emud.sock', 'GAME_SETTINGS\t%s\tpico8' % p8)
+    check('without files: FAKE-08 default, native not offered',
+          'core=fake08_nuubos\n' in gs and 'cores=fake08_nuubos\n' in gs and 'pico8_native' not in gs)
+    p8home = ud + '/users/' + user + '/appdata/pico8'
+    p8saves = ud + '/users/' + user + '/saves/pico8'
+    p8shots = ud + '/users/' + user + '/screenshots'
+    os.makedirs(ud + '/bios/pico-8', exist_ok=True)
+    open(ud + '/bios/pico-8/pico8.dat', 'wb').write(b'pico8 data')
+    open(ud + '/bios/pico-8/pico8_64', 'w').write(r'''#!/usr/bin/env python3
+import json, os, signal, sys, time
+home = os.environ.get("HOME", "")
+stop = False
+def term(sig, frame):
+    global stop
+    stop = True
+signal.signal(signal.SIGTERM, term)
+info = {"pid": os.getpid(), "argv": sys.argv, "env": {k: os.environ.get(k, "") for k in
+    ("PATH", "HOME", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "PIPEWIRE_RUNTIME_DIR", "LANG", "SDL_VIDEODRIVER", "SDL_AUDIODRIVER")}}
+tmp = os.path.join(home, "pico8-run.json.tmp")
+with open(tmp, "w") as f:
+    json.dump(info, f)
+os.replace(tmp, os.path.join(home, "pico8-run.json"))
+while not stop:
+    time.sleep(0.02)
+sys.exit(0)
+''')
+    os.chmod(ud + '/bios/pico-8/pico8_64', 0o755)
+    check('files make native available at once',
+          wait(lambda: 'core=pico8_native\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tpico8' % p8)
+               and 'cores=pico8_native,fake08_nuubos\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tpico8' % p8)))
+    check('files make Splore appear', wait(lambda: 'app=pico8_splore\t' in cmd('libraryd.sock', 'STATUS')))
+    # A fake inputd for the native session: PADKEY F6 writes a screenshot
+    # as PICO-8's own screenshot key would.
+    p8_input = []
+    p8_srv = socket.socket(socket.AF_UNIX)
+    p8_srv.bind(run + '/inputd.sock')
+    p8_srv.listen(8)
+    def p8_input_conn(conn):
+        f = conn.makefile('rw')
+        for line in f:
+            p8_input.append(line.strip())
+            if line.startswith(('GAMEPADS ON', 'SCREENSHOTS OWN', 'HOTKEYS', 'REMAP')):
+                f.write('OK\n'); f.flush()
+            elif line.startswith('PADKEY F6'):
+                os.makedirs(p8shots, exist_ok=True)
+                open(p8shots + '/pico8-000.png', 'wb').write(b'\x89PNG')
+                f.write('OK\n'); f.flush()
+    def p8_inputd():
+        while True:
+            try:
+                conn, _ = p8_srv.accept()
+            except OSError:
+                return
+            threading.Thread(target=p8_input_conn, args=(conn,), daemon=True).start()
+    threading.Thread(target=p8_inputd, daemon=True).start()
+    os.makedirs(ud + '/users/' + user + '/states/pico8', exist_ok=True)
+    open(ud + '/users/' + user + '/states/pico8/Native.p8.state', 'w').write('old')
+    cmd('emud.sock', 'SET\tretroarch_menu\t1')
+    check('native launch', cmd('emud.sock', 'LAUNCH\t%s\tnew' % p8).startswith('OK'))
+    runinfo = p8home + '/pico8-run.json'
+    check('native process started', wait(lambda: os.path.exists(runinfo)))
+    st = cmd('emud.sock', 'STATUS')
+    check('native snapshot', 'native=1\n' in st and 'core=pico8_native\n' in st and 'retroarch_menu=0\n' in st
+          and 'state=running\n' in st)
+    info = json.load(open(runinfo))
+    check('native argv and environment',
+          info['argv'][0].endswith('/pico8_64') and '-run' in info['argv'] and ud + '/roms/pico8/Native.p8.png' in info['argv']
+          and p8saves + '/carts/' in info['argv'] and p8saves + '/cdata/' in info['argv'] and p8shots + '/' in info['argv']
+          and info['env']['HOME'] == p8home and info['env']['SDL_VIDEODRIVER'] == 'wayland'
+          and info['env']['SDL_AUDIODRIVER'] == 'alsa' and info['env']['WAYLAND_DISPLAY'] == 'wayland-0'
+          and info['env']['PATH'].split(':')[0] == '/usr/libexec/nuubos-pico8')
+    check('native dirs and controller mapping',
+          os.path.isdir(p8saves + '/carts') and os.path.isdir(p8saves + '/cdata')
+          and os.path.exists(p8home + '/.lexaloffle/pico-8/sdl_controllers.txt')
+          and 'nuubOS Gamepad' in open(p8home + '/.lexaloffle/pico-8/sdl_controllers.txt').read())
+    check('native got gamepads with stream keyboard', any(l == 'GAMEPADS ON guide' for l in p8_input))
+    oldpid = info['pid']
+    check('native pause', cmd('emud.sock', 'PAUSE') == 'OK\n')
+    check('native suspended', wait(lambda: 'paused=1\n' in cmd('emud.sock', 'STATUS')
+          and open('/proc/%d/stat' % oldpid).read().split()[2] == 'T'))
+    check('native resume', cmd('emud.sock', 'RESUME') == 'OK\n'
+          and wait(lambda: 'paused=0\n' in cmd('emud.sock', 'STATUS')
+                   and open('/proc/%d/stat' % oldpid).read().split()[2] != 'T'))
+    seen = len(notes)
+    check('native screenshot accepted', cmd('emud.sock', 'SCREENSHOT').startswith('OK'))
+    check('native screenshot key sent', wait(lambda: any(l == 'PADKEY F6' for l in p8_input)))
+    check('native screenshot confirmed', wait(lambda: any('game.screenshot.saved' in n for n in notes[seen:])))
+    check('native no save states', cmd('emud.sock', 'SAVE_STATE') == 'ERR native\n'
+          and cmd('emud.sock', 'LOAD_STATE') == 'ERR native\n'
+          and cmd('emud.sock', 'FAST_FORWARD') == 'ERR native\n'
+          and cmd('emud.sock', 'ADVANCED') == 'ERR native\n')
+    sts = cmd('emud.sock', 'STATES')
+    check('native STATES hides old FAKE-08 states', 'native=1\n' in sts and 'state=' not in sts)
+    check('native game STATES hides old states',
+          'native=1\n' in cmd('emud.sock', 'STATES\t' + p8)
+          and cmd('emud.sock', 'DELETE_STATE\t0\t' + p8) == 'ERR native\n')
+    ch = cmd('emud.sock', 'CHEATS')
+    check('native cheats refused', 'reason=native\n' in ch and 'available=0\n' in ch)
+    check('native netplay refused', cmd('emud.sock', 'NETPLAY_HOST') == 'ERR native\n')
+    check('native reset', cmd('emud.sock', 'RESET').startswith('OK'))
+    check('native restarted with a new process', wait(lambda: json.load(open(runinfo))['pid'] != oldpid))
+    newpid = json.load(open(runinfo))['pid']
+    check('native quit', cmd('emud.sock', 'QUIT').startswith('OK'))
+    check('native idle and no stale process', wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+          and wait(lambda: not os.path.exists('/proc/%d' % newpid)))
+    check('native sleep keeps the game', cmd('emud.sock', 'LAUNCH\t%s\tnew' % p8).startswith('OK')
+          and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS'))
+          and cmd('emud.sock', 'PRE_POWER\tsleep').startswith('OK')
+          and 'state=running' in cmd('emud.sock', 'STATUS'))
+    sleep_pid = json.load(open(runinfo))['pid']
+    check('native restart quits it', cmd('emud.sock', 'PRE_POWER\trestart').startswith('OK')
+          and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+          and wait(lambda: not os.path.exists('/proc/%d' % sleep_pid)))
+    p8bbs = p8home + '/.lexaloffle/pico-8/bbs/carts'
+    os.makedirs(p8bbs, exist_ok=True)
+    def make_p8_png(path):
+        import struct, zlib
+        w, h = 160, 205
+        rows = []
+        for y in range(h):
+            row = bytearray([0])
+            for x in range(w):
+                if 16 <= x < 144 and 24 <= y < 152:
+                    row += bytes((x & 255, y & 255, (x + y) & 255, 255))
+                else:
+                    row += bytes((10, 20, 30, 255))
+            rows.append(bytes(row))
+        def chunk(tag, data):
+            return (struct.pack('>I', len(data)) + tag + data
+                    + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff))
+        png = (b'\x89PNG\r\n\x1a\n'
+               + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0))
+               + chunk(b'IDAT', zlib.compress(b''.join(rows)))
+               + chunk(b'IEND', b''))
+        open(path, 'wb').write(png)
+    def png_size(path):
+        import struct
+        b = open(path, 'rb').read(24)
+        return struct.unpack('>II', b[16:24]) if b[:8] == b'\x89PNG\r\n\x1a\n' else None
+    make_p8_png(p8bbs + '/SploreOld-501.p8.png')
+    splore_png = open(p8bbs + '/SploreOld-501.p8.png', 'rb').read()
+    make_p8_png(p8bbs + '/KeepCart-502.p8.png')
+    open(p8bbs + '/notes.txt', 'w').write('not a cart')
+    keep = ud + '/roms/pico8/KeepCart-502.p8.png'
+    open(keep, 'wb').write(b'library-own')
+    os.makedirs(ud + '/library/covers/pico8', exist_ok=True)
+    keep_cover = ud + '/library/covers/pico8/KeepCart-502.p8.png'
+    open(keep_cover, 'wb').write(b'custom-cover')
+    cover_old = ud + '/library/covers/pico8/SploreOld-501.p8.png'
+    check('splore launch', cmd('emud.sock', 'SPLORE').startswith('OK')
+          and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS')))
+    check('splore process started', wait(lambda: '-splore' in json.load(open(runinfo))['argv']))
+    check('splore start syncs cached carts to library',
+          wait(lambda: os.path.exists(ud + '/roms/pico8/SploreOld-501.p8.png')
+               and open(ud + '/roms/pico8/SploreOld-501.p8.png', 'rb').read() == splore_png))
+    check('splore sync makes a label cover',
+          wait(lambda: os.path.exists(cover_old) and png_size(cover_old) == (128, 128)))
+    check('splore sync leaves library copy, cover and non-carts alone',
+          open(keep, 'rb').read() == b'library-own'
+          and open(keep_cover, 'rb').read() == b'custom-cover'
+          and not os.path.exists(ud + '/roms/pico8/notes.txt'))
+    check('splore start scan adds cart and cover to library',
+          wait(lambda: 'SploreOld-501' in cmd('libraryd.sock', 'GAMES\tsystem:pico8')
+               and ud + '/library/covers/pico8/SploreOld-501.p8.png' in cmd('libraryd.sock', 'GAMES\tsystem:pico8')))
+    info = json.load(open(runinfo))
+    st = cmd('emud.sock', 'STATUS')
+    check('splore starts PICO-8 without a cart', '-splore' in info['argv'] and '-run' not in info['argv']
+          and 'native=1\n' in st and 'game=\n' in st and 'system=pico8\n' in st)
+    make_p8_png(p8bbs + '/SploreNew-503.p8.png')
+    new_png = open(p8bbs + '/SploreNew-503.p8.png', 'rb').read()
+    cover_new = ud + '/library/covers/pico8/SploreNew-503.p8.png'
+    check('splore stop', cmd('emud.sock', 'QUIT').startswith('OK')
+          and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+          and wait(lambda: not os.path.exists('/proc/%d' % info['pid'])))
+    check('splore exit syncs new download to library',
+          wait(lambda: os.path.exists(ud + '/roms/pico8/SploreNew-503.p8.png')
+               and open(ud + '/roms/pico8/SploreNew-503.p8.png', 'rb').read() == new_png))
+    check('splore exit makes a label cover for new download',
+          wait(lambda: os.path.exists(cover_new) and png_size(cover_new) == (128, 128)))
+    check('splore exit scan adds new download to library',
+          wait(lambda: 'SploreNew-503' in cmd('libraryd.sock', 'GAMES\tsystem:pico8')
+               and ud + '/library/covers/pico8/SploreNew-503.p8.png' in cmd('libraryd.sock', 'GAMES\tsystem:pico8')))
+    os.unlink(ud + '/roms/pico8/SploreOld-501.p8.png')
+    os.unlink(cover_new)
+    check('splore reopen', cmd('emud.sock', 'SPLORE').startswith('OK')
+          and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS')))
+    check('splore does not re-add a deleted library cart',
+          not os.path.exists(ud + '/roms/pico8/SploreOld-501.p8.png'))
+    check('splore repairs a missing cover for a library cart',
+          wait(lambda: os.path.exists(cover_new) and png_size(cover_new) == (128, 128)))
+    check('splore second stop', cmd('emud.sock', 'QUIT').startswith('OK')
+          and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS')))
+    p8_srv.close()
+    os.unlink(run + '/inputd.sock')
+    cmd('emud.sock', 'SET\tretroarch_menu\t0')
 finally:
     for p in procs: p.terminate(); p.wait()
     ns.close()

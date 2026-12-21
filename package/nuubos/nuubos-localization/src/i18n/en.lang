@@ -1570,3 +1570,8 @@
 1573=Emulator Menu
 1574=Separate Regional and Hack Folders
 1575=Folders such as Famicom or SNES Hacks get their own section
+1576=PICO-8 (native)
+1577=PICO-8 Splore
+1578=Native PICO-8 has no save states or RetroAchievements
+1579=Not available with native PICO-8
+1580=PICO-8 could not be opened

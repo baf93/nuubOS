@@ -2940,6 +2940,8 @@ struct GameSnapshot {
     menu: bool,
     /* RetroAchievements hardcore: no save states (EPIC-017). */
     hardcore: bool,
+    /* Native PICO-8 (EPIC-057): no save states, cheats or netplay. */
+    native: bool,
     /* Cheats turned on; netplay (off|starting|host|client), players
      * connected, the other side's name. */
     cheats_on: i32,
@@ -2978,6 +2980,7 @@ fn parse_game_snapshot(reply: &str) -> GameSnapshot {
             Some(("quiet_notifications", value)) => snapshot.quiet_notifications = value == "1",
             Some(("menu", value)) => snapshot.menu = value == "1",
             Some(("hardcore", value)) => snapshot.hardcore = value == "1",
+            Some(("native", value)) => snapshot.native = value == "1",
             Some(("cheats_on", value)) => snapshot.cheats_on = value.parse().unwrap_or(0),
             Some(("netplay", value)) => snapshot.netplay = value.to_owned(),
             Some(("netplay_peers", value)) => snapshot.net_peers = value.parse().unwrap_or(0),
@@ -3359,13 +3362,14 @@ fn apply_game_snapshot(ui: &QuickMenuWindow, snapshot: &GameSnapshot) {
     }
     ui.set_ra_section_visible(snapshot.menu);
     ui.set_game_hardcore(snapshot.running && snapshot.hardcore);
-    if ui.get_game_hardcore() && (9..=11).contains(&ui.get_selected_index()) {
+    ui.set_game_native(snapshot.running && snapshot.native);
+    if (ui.get_game_hardcore() || ui.get_game_native()) && (9..=11).contains(&ui.get_selected_index()) {
         ui.set_selected_index(8);
         ui.set_game_slot_dropdown_open(false);
     }
     ui.set_game_overlay_on(snapshot.overlay);
     /* A standalone emulator's settings are only in its own menu. */
-    let emulator_menu = snapshot.retroarch_menu || (snapshot.running && snapshot.standalone);
+    let emulator_menu = (snapshot.retroarch_menu || (snapshot.running && snapshot.standalone)) && !snapshot.native;
     ui.set_game_retroarch(emulator_menu);
     ui.set_game_standalone(snapshot.running && snapshot.standalone);
     QUIET_IN_GAME.store(snapshot.running && snapshot.quiet_notifications, std::sync::atomic::Ordering::Relaxed);
@@ -3414,7 +3418,9 @@ thread_local! {
 }
 
 fn cheats_value(ui: &QuickMenuWindow, game: &GameSnapshot) -> String {
-    if game.standalone {
+    if game.native {
+        tr(ui, 1579, "Not available with native PICO-8")
+    } else if game.standalone {
         tr(ui, 1572, "Not available with this emulator")
     } else if game.hardcore {
         tr(ui, 910, "Not available in Hardcore Mode")
@@ -3431,6 +3437,7 @@ fn net_value(ui: &QuickMenuWindow, game: &GameSnapshot) -> String {
     match game.netplay.as_str() {
         _ if game.standalone => tr(ui, 1572, "Not available with this emulator"),
         _ if game.hardcore => tr(ui, 910, "Not available in Hardcore Mode"),
+        _ if game.native => tr(ui, 1579, "Not available with native PICO-8"),
         "host" if game.net_peers == 0 => tr(ui, 1251, "Waiting for players…"),
         "host" => format_arg(&tr(ui, 1249, "Hosting • {0} connected"), &game.net_peers.to_string()),
         "client" => format_arg(&tr(ui, 1250, "Connected to {0}"), &game.net_peer),
@@ -3451,6 +3458,9 @@ fn netplay_rows(ui: &QuickMenuWindow, game: &GameSnapshot) -> Vec<SheetRow> {
     }
     if game.hardcore {
         return vec![info_row(tr(ui, 910, "Not available in Hardcore Mode"))];
+    }
+    if game.native {
+        return vec![info_row(tr(ui, 1579, "Not available with native PICO-8"))];
     }
     match game.netplay.as_str() {
         "host" | "starting" => vec![
@@ -3476,6 +3486,7 @@ fn cheat_rows(ui: &QuickMenuWindow, picking: bool) -> Vec<SheetRow> {
         "hardcore" => return vec![info_row(tr(ui, 910, "Not available in Hardcore Mode"))],
         "netplay" => return vec![info_row(tr(ui, 1245, "Not available during netplay"))],
         "standalone" => return vec![info_row(tr(ui, 1572, "Not available with this emulator"))],
+        "native" => return vec![info_row(tr(ui, 1579, "Not available with native PICO-8"))],
         _ => {}
     }
     let file = get("file").to_owned();
@@ -5082,7 +5093,7 @@ fn selectable_menu_indices(ui: &QuickMenuWindow) -> Vec<i32> {
     let mut indices = Vec::new();
     if ui.get_game_section_visible() {
         indices.push(8);
-        if !ui.get_game_hardcore() {
+        if !ui.get_game_hardcore() && !ui.get_game_native() {
             indices.extend_from_slice(&[9, 10, 11]);
         }
         if ui.get_players_visible() {

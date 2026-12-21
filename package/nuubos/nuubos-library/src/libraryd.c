@@ -92,6 +92,7 @@
 #define METADATA_ROOT CATALOG_DIR "/metadata"
 #define SYSTEM_APPS_DIR SHARE_ROOT "/applications"
 #define USER_APPS_DIR USERDATA_ROOT "/applications"
+#define PICO8_DIR USERDATA_ROOT "/bios/pico-8"
 /* Games card (docs/dev/platform.md "SD2 = games card"): nuubos-storagectl
  * publishes its ROM folder; its games are catalogued as "sd2:<path>".
  * ':' never occurs in a USERDATA path (exFAT forbids it). */
@@ -258,7 +259,7 @@ static size_t game_cap;
 static char active_user[40];
 static struct history_entry *history;
 static char console_id[40];
-static int inotify_fd = -1, consoles_wd = -1;
+static int inotify_fd = -1, consoles_wd = -1, pico8_wd = -1;
 static size_t history_count;
 static size_t history_cap;
 static char (*favorites)[17];
@@ -1599,12 +1600,13 @@ static void walk(struct scan_ctx *ctx, const char *sub, int depth, int folder_sy
 	closedir(dir);
 }
 
-/* Arcade ROMs are short set names ("sf2ce.zip"): these systems show the
- * scraped title instead of the file name. */
+/* Arcade ROMs are short set names ("sf2ce.zip") and PICO-8 BBS carts are
+ * numeric ids or slugs ("10022.p8.png", "up_and_away-1.p8.png"): these
+ * systems show the scraped title instead of the file name. */
 static bool arcade_names(int sys)
 {
 	static const char *const ids[] = { "arcade", "fbneo", "mame", "neogeo", "atomiswave", "naomi",
-					   "cps1", "cps2", "cps3" };
+					   "cps1", "cps2", "cps3", "pico8" };
 
 	for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
 		if (!strcmp(BASE_ID(sys), ids[i]))
@@ -2120,6 +2122,15 @@ static void end_boot_wait(void)
 /* Applications                                                       */
 /* ------------------------------------------------------------------ */
 
+/* Native PICO-8 (EPIC-057): the user's own pico8_64 + pico8.dat. */
+static bool pico8_native_present(void)
+{
+	struct stat st;
+
+	return stat(PICO8_DIR "/pico8_64", &st) == 0 && S_ISREG(st.st_mode) &&
+	       stat(PICO8_DIR "/pico8.dat", &st) == 0 && S_ISREG(st.st_mode);
+}
+
 static void load_app_dir(const char *dir_path)
 {
 	DIR *dir = opendir(dir_path);
@@ -2161,6 +2172,9 @@ static void load_app_dir(const char *dir_path)
 		fclose(fp);
 		if (!app.id[0] || !app.name[0] || !tsv_safe(app.name) ||
 		    !tsv_safe(app.icon))
+			continue;
+		/* PICO-8 Splore only exists with the user's own PICO-8 files. */
+		if (!strcmp(app.id, "pico8_splore") && !pico8_native_present())
 			continue;
 		apps[app_count++] = app;
 	}
@@ -4146,6 +4160,11 @@ int main(void)
 					  IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_CREATE);
 	if (watch < 0)
 		log_msg("active-user watch unavailable: %s", strerror(errno));
+	mkdir_p(PICO8_DIR);
+	if (inotify_fd >= 0)
+		pico8_wd = inotify_add_watch(inotify_fd, PICO8_DIR,
+					     IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE |
+					     IN_MOVED_FROM | IN_CREATE);
 
 	listen_fd = make_listener();
 	if (listen_fd < 0) {
@@ -4223,6 +4242,7 @@ int main(void)
 				char events[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
 				char before[40];
 				bool consoles = false, user = false, ui_ready = false;
+				bool pico8 = false;
 				ssize_t len;
 
 				while ((len = read(inotify_fd, events, sizeof(events))) > 0)
@@ -4236,6 +4256,8 @@ int main(void)
 							/* Our own export is no news. */
 							consoles = consoles || !ev->len ||
 								   strncmp(ev->name, console_id, strlen(console_id));
+						else if (ev->wd == pico8_wd)
+							pico8 = true;
 						else
 							user = true;
 						q += sizeof(*ev) + ev->len;
@@ -4245,6 +4267,8 @@ int main(void)
 				copy_text(before, sizeof(before), active_user);
 				if (user)
 					refresh_active_user();
+				if (pico8)
+					load_apps();
 				if (strcmp(before, active_user)) {
 					notify_all();
 				} else if (consoles) {
@@ -4252,6 +4276,8 @@ int main(void)
 					load_remote_history();
 					notify_all();
 				}
+				if (pico8)
+					notify_all();
 			} else if (fds[j].revents & (POLLHUP | POLLERR)) {
 				close_client(&clients[map[j]]);
 			} else {
