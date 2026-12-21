@@ -6,7 +6,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../../.." && pwd)"
 OUT="${NUUBOS_QA_ROMS:-$REPO/.cache/nuubos/qa-roms}"
-IMG=nuubos-qa-fixtures:1
+IMG=nuubos-qa-fixtures:2
 stale=0
 # Every ROM of the Makefile's "all" target: missing, or older than any source.
 for rom in $(sed -n '/^all:/,/^$/p' "$HERE/Makefile" | grep -o '$(OUT)/[^ \\]*' | sed "s|\$(OUT)|$OUT|"); do

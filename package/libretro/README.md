@@ -68,6 +68,7 @@ the game does not start.
 | ScummVM | ScummVM (lite engine set) | GPL-3.0+ | engine data and themes shipped |
 | PICO-8 | FAKE-08-nuubOS (`fake08_nuubos`: FAKE-08 with its Lua interpreter optimized; upstream FAKE-08 downloadable) | MIT | a user's own `pico8_64` + `pico8.dat` in `/userdata/bios/pico-8` enables native PICO-8 (`pico8_native`, preferred; no states/cheats/netplay/RetroAchievements) |
 | PICO-8 (alternative, per game) | Retro8 | GPL-3.0 | no savestates; some Lua quirks and fixed-point arithmetic missing |
+| J2ME (`jar`, `kjx`) | FreeJ2ME-Plus (`freej2me_plus`: stable 1.53, software MIDP/DoJa rendering; the core runs `freej2me_plus-lr.jar`, built here from source and installed in `/usr/share/nuubos/emulation/freej2me/`, on a minimal OpenJDK jlink runtime, `java.base` + `java.desktop`) | GPL-3.0+, BSD-3-Clause (ObjectWeb ASM) | no savestates, cheats or RetroAchievements; saves in `saves/j2me/freej2me/`; `freej2me_system/` in the user save folder, startup OSD warnings off (patch 0001), MIDI/SMAF volume no longer applied twice (patch 0002), phone resolution auto-detected from the game assets or chosen per game/system in Game Settings (patch 0003, `freej2me_resolution = "Auto"`); LCD backlight mask disabled by default (`freej2me_backlightcolor`); no BIOS |
 | TIC-80 | TIC-80 | MIT | |
 | Lutro | Lutro | MIT | |
 
@@ -102,6 +103,11 @@ Other redistributed material:
   results, Wayland EGL config for GLES2 contexts in GLES3 builds).
 - `retroarch-assets` subset (Ozone, XMB monochrome icons, fallback/OSD fonts):
   CC-BY-4.0, `COPYING` installed in `/usr/share/retroarch/assets`.
+- FreeJ2ME-Plus 1.53 (`libretro-freej2me-plus`): GPL-3.0+ with BSD-3-Clause
+  ObjectWeb ASM code; the core and its `freej2me_plus-lr.jar` midlet runtime are
+  built from source. OpenJDK JRE (`openjdk`, replaced by a minimal jlink
+  runtime with `java.base` and `java.desktop`): GPL-2.0 with Classpath
+  exception.
 - `libretro-core-info`: MIT.
 - `nuubos-emulation` data (defaults, shaders, gamepad autoconfig): written
   for nuubOS, GPL-3.0-or-later like the rest of nuubOS.

@@ -69,6 +69,7 @@ File name mapping (nuubOS id <- original file):
   neogeocd.png <- SNK - Neo Geo CD.png
   odyssey2.png <- Magnavox - Odyssey2.png
   palm.png <- Mobile - Palm OS.png
+  j2me.png <- Mobile - J2ME.png
   pc88.png <- NEC - PC-88.png
   pc98.png <- NEC - PC-98.png
   pcecd.png <- NEC - PC Engine CD - TurboGrafx-CD.png

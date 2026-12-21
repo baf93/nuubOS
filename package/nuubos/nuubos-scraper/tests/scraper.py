@@ -19,7 +19,7 @@ lib = os.path.join(root, 'package/nuubos/nuubos-library/src')
 t = tempfile.mkdtemp()
 run, ud, share, state = t + '/run', t + '/userdata', t + '/share', t + '/state'
 user = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-for d in (run + '/user', ud + '/roms/snes', ud + '/roms/psp/Daytona USA', ud + '/roms/psp/Jet Set Radio', share,
+for d in (run + '/user', ud + '/roms/snes', ud + '/roms/j2me', ud + '/roms/psp/Daytona USA', ud + '/roms/psp/Jet Set Radio', share,
           state + '/users/' + user):
     os.makedirs(d, exist_ok=True)
 open(share + '/systems.conf', 'w').write(open(lib + '/systems.conf').read())
@@ -29,6 +29,7 @@ roms = ['Mario.sfc', 'Zelda.sfc', 'Unknown.sfc', 'Quota.sfc', 'Super Metroid (Eu
         'Kirby (USA) [!] v1.1.sfc', 'Disney G-Force - 2009.sfc', 'Pups.sfc', 'Mario Paint (Japan).sfc']
 for i, n in enumerate(roms):
     open(ud + '/roms/snes/' + n, 'wb').write(bytes([65 + i]) * (1000 + i))
+open(ud + '/roms/j2me/Nowhere.jar', 'wb').write(b'J' * 1500)
 # PSP ports in folders of their own (GitHub #29/#30): both called EBOOT.PBP.
 for n in ('Daytona USA', 'Jet Set Radio'):
     open(ud + '/roms/psp/%s/EBOOT.PBP' % n, 'wb').write(b'P' * 2000)
@@ -44,7 +45,7 @@ log = os.environ['HOME'] + '/calls.log'
 open(log, 'a').write(repr(a) + '\\n')
 def opt(k):
     return a[a.index(k) + 1] if k in a else None
-files = [x for x in a if x.startswith('/') and x.endswith(('.sfc', '.PBP'))]
+files = [x for x in a if x.startswith('/') and x.endswith(('.sfc', '.PBP', '.jar'))]
 if opt('--includefrom'):
     files = [l.strip() for l in open(opt('--includefrom')) if l.strip()]
 known = {'Mario.sfc': 'Super Mario World', 'Zelda.sfc': 'Zelda', 'Quota.sfc': None, 'Mario Paint (Japan).sfc': 'Mario Paint'}
@@ -78,6 +79,10 @@ if opt('-f') == 'pegasus':
             title = 'G-Force'
         if b == 'Pups.sfc' and "'--query', '102+dalmatian'" in q:
             title = '102 Dalmatians'
+        if b == 'Nowhere.jar' and "'--query', 'Nowhere'" in q:
+            title = 'Nowhere'
+        if b == 'Darkest-Fear_J2ME_EN_v155.jar' and "'--query', 'Darkest+Fear'" in q:
+            title = 'Darkest Fear'
         if f.endswith('Daytona USA/EBOOT.PBP') and opt('-p') == 'dreamcast' and "'--query', 'Daytona+USA'" in q:
             title = 'Daytona USA'
         if not title:
@@ -162,7 +167,7 @@ def calls():
     except OSError: return ''
 try:
     for _ in range(50):
-        if 'games=%d' % (len(roms) + 2) in libcmd('STATUS'): break
+        if 'games=%d' % (len(roms) + 3) in libcmd('STATUS'): break
         time.sleep(0.1)
     ids = {l.split('\t')[2]: l[5:21] for l in libcmd('GAMES\tsystem:snes').splitlines() if l.startswith('game=')}
 
@@ -307,6 +312,38 @@ try:
     sc('search-region', ids['Mario'], 'default')
     job('game', ids['Mario'], 'force')
     check('region of the game cleared', 'search_region=' not in meta('Mario') and 'region=' not in open(cfg).read())
+
+    # J2ME: Skyscraper's bundled platform id map has no ScreenScraper id;
+    # the tmpfs local map supplies 302, and the game is looked up as j2me.
+    st = sc('provider', 'status')
+    check('J2ME in the ScreenScraper systems', any(l.startswith('systems=') and ',j2me,' in ',' + l[8:] + ','
+          for l in st.splitlines()))
+    idmap = run + '/scraper/.skyscraper/platforms_idmap_local.csv'
+    check('J2ME ScreenScraper platform id override',
+          os.path.exists(idmap) and 'j2me,302,-1,5018' in open(idmap).read())
+    j2me = {l.split('\t')[2]: l[5:21] for l in libcmd('GAMES\tsystem:j2me').splitlines() if l.startswith('game=')}
+    nowhere = j2me.get('Nowhere')
+    os.remove(run + '/scraper/calls.log')
+    out = job('game', nowhere)
+    check('J2ME scraped as j2me', '@result scraped' in out and "'-p', 'j2me'" in calls()
+          and 'title=Nowhere' in meta('Nowhere', 'j2me')
+          and os.path.exists(ud + '/library/covers/j2me/Nowhere.png'))
+    check('J2ME tags cleaned from the search name', "'--query', 'Nowhere'" in calls())
+    open(ud + '/roms/j2me/Darkest-Fear_J2ME_EN_v155.jar', 'wb').write(b'D' * 1600)
+    libcmd('SCAN')
+    for _ in range(50):
+        if 'Darkest-Fear' in libcmd('GAMES\tsystem:j2me'):
+            break
+        time.sleep(0.1)
+    darkest = next((l[5:].split('\t')[0] for l in libcmd('GAMES\tsystem:j2me').splitlines()
+                    if l.startswith('game=') and 'darkest' in l.lower()), None)
+    os.remove(run + '/scraper/calls.log')
+    out = job('game', darkest)
+    m = ud + '/library/metadata/j2me/Darkest-Fear_J2ME_EN_v155.txt'
+    check('J2ME hyphenated name cleaned after J2ME/language tags',
+          '@result scraped' in out and "'--query', 'Darkest+Fear'" in calls()
+          and "'--query', 'Darkest-Fear+J2ME+EN'" not in calls()
+          and os.path.exists(m) and 'title=Darkest Fear' in open(m).read())
 
     out = job('game', ids['Quota'])
     check('quota stops (job protocol)', '@error quota' in out)

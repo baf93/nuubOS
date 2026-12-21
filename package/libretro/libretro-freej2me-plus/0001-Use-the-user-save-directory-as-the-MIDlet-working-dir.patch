@@ -1,0 +1,78 @@
+diff --git a/src/libretro/freej2me_libretro.c b/src/libretro/freej2me_libretro.c
+index ca2c45d..9ca330c 100755
+--- a/src/libretro/freej2me_libretro.c
++++ b/src/libretro/freej2me_libretro.c
+@@ -163,6 +163,7 @@ float normal_throttle_rate = DEFAULT_FPS;
+ 
+ char *options_update; /* String containing the options updated in check_variables() */
+ char *systemPath; /* Path of FreeJ2ME's app */
++char *workPath; /* Working directory of FreeJ2ME (the user's save dir) */
+ char** params; /* Char matrix containing launch arguments */
+ unsigned int optstrlen; /* length of the string above */
+ unsigned long int screenRes[2]; /* {width, height} */
+@@ -801,6 +802,11 @@ void retro_init(void)
+ 	{
+ 		log_fn(RETRO_LOG_INFO, "Setting up FreeJ2ME-Plus' System Path.\n");
+ 		Environ(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &systemPath);
++		/* freej2me_system/ (settings, log, MIDlet file systems) is written
++		 * relative to the Java process's working directory: keep it in the
++		 * user's save directory, not the shared BIOS/system directory. */
++		Environ(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &workPath);
++		if (!workPath || workPath[0] == '\0') { workPath = systemPath; }
+ 	}
+ 
+ 	/* Allocate memory for launch arguments */
+@@ -831,12 +837,17 @@ void retro_init(void)
+ 			snprintf(full_path, total_len, "%.*s%s", (int)dir_len, bundledJava, freej2meapp);
+ 			params[3] = full_path;
+ 		}
+-		else { params[3] = strdup(freej2meapp); } // Not there for some reason? Fallback to system root.
++		else
++		{
++			params[3] = malloc(PIPE_MAX_LEN);
++			snprintf(params[3], PIPE_MAX_LEN, "%s/%s", systemPath, freej2meapp);
++		}
+ 	}
+ 	else
+ 	{
+-		Environ(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, (void*)&messages[RUNTIME_NOT_FOUND_MSG]);
+-		log_fn(RETRO_LOG_WARN, "Runtime not found at %s. Looking for standalone jar...\n", bundledJava);
++		/* nuubOS runs the jar with the system java (OpenJDK): no bundled
++		 * runtime warning on the RetroArch OSD at every launch. */
++		log_fn(RETRO_LOG_INFO, "Runtime not found at %s; using the system java and %s.\n", bundledJava, freej2meapp);
+ 
+ 		/* Check if freej2me's app actually exists and notify the user if it doesn't */
+ 		char *freej2mePath = malloc(sizeof(char) * PIPE_MAX_LEN);
+@@ -850,14 +861,12 @@ void retro_init(void)
+ 			return;
+ 		}
+ 		
+-		free(freej2mePath);
+-		
+ #if defined(__linux__) || defined(__APPLE__)
+ 		params[0] = strdup("java");
+ #elif _WIN32
+ 		params[0] = strdup("javaw");
+ #endif
+-		params[3] = strdup(freej2meapp);
++		params[3] = freej2mePath;
+ 	}
+ 	
+ 	params[1] = strdup("-jar");
+@@ -893,7 +902,6 @@ void retro_init(void)
+ 	else { log_fn(RETRO_LOG_INFO, "Rumble environment not supported.\n"); }
+ 
+ 	log_fn(RETRO_LOG_INFO, "All preparations done and java app is ready. Keyboard callback set.\n");
+-	Environ(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, (void*)&messages[CORE_HAS_LOADED_MSG]);
+ }
+ 
+ bool retro_load_game(const struct retro_game_info *info)
+@@ -1561,7 +1569,7 @@ bool javaOpen(char *cmd, char **params)
+ 		close(pWrite[1]);
+ 		close(pRead[0]);
+ 
+-		chdir(systemPath);
++		if (chdir(workPath) != 0) { chdir(systemPath); }
+ 
+ 		execvp(cmd, params);
+ 

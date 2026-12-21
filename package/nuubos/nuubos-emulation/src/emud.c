@@ -653,8 +653,9 @@ struct game_overrides {
 	 * default, empty) or memory (Controller Pak saves). One slot, as on the
 	 * console (user request 2026-10-21: "scelta per gioco"). */
 	char n64_pak[8];
-	/* 3D render resolution: "" (Auto), "1x" or "2x". */
-	char resolution[8];
+	/* Resolution: "" (Auto), "1x"/"2x" for 3D cores, "auto" or a phone
+	 * WxH for FreeJ2ME-Plus. */
+	char resolution[16];
 	/* Frameskip: "" (the user's core option), "off", "auto" or "max". */
 	char frameskip[8];
 	/* Frame-rate aware CPU limit: the step the game needed, its next
@@ -3088,6 +3089,31 @@ static bool valid_filter(const char *v)
 	       !strcmp(v, "grid");
 }
 
+/* J2ME phone resolutions FreeJ2ME-Plus offers (freej2me_resolution); the
+ * UI's list follows the same values. "auto" selects asset detection. */
+static const char *const j2me_resolutions[] = {
+	"96x65", "101x64", "101x80", "128x128", "130x130", "120x160",
+	"128x160", "160x128", "132x176", "208x173", "176x208", "176x220",
+	"220x176", "208x208", "220x220", "180x320", "320x180", "240x240",
+	"240x260", "208x320", "240x320", "320x240", "240x400", "400x240",
+	"320x320", "240x432", "240x480", "360x360", "352x416", "480x320",
+	"360x480", "480x360", "360x640", "640x360", "480x640", "640x480",
+	"345x800", "800x345", "480x800", "800x480", "480x854", "854x480",
+};
+
+static bool j2me_core(const char *core)
+{
+	return !strncmp(core, "freej2me_plus", 13);
+}
+
+static bool valid_j2me_resolution(const char *v)
+{
+	for (size_t i = 0; i < sizeof(j2me_resolutions) / sizeof(j2me_resolutions[0]); i++)
+		if (!strcmp(v, j2me_resolutions[i]))
+			return true;
+	return false;
+}
+
 /* Cores of a system that can be loaded (bundled or downloaded), in
  * cores.conf preference order, then the other cores the user downloaded
  * for it, as "a,b,c". */
@@ -5464,6 +5490,7 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 {
 	char tmp[] = SESSION_CFG ".tmp";
 	bool auto_save = !session.settings.slot_rotation && !session.hardcore;
+	const char *sysdir = j2me_core(session.core) ? SHARE_DIR "/freej2me" : BIOS_DIR;
 	FILE *fp;
 	int player;
 	int rc;
@@ -5502,7 +5529,7 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 		"libretro_info_path = \"" CORE_INFO_DIR "\"\n"
 		"assets_directory = \"" RA_ASSETS_DIR "\"\n"
 		"joypad_autoconfig_dir = \"" RA_AUTOCONFIG_DIR "\"\n"
-		"system_directory = \"" BIOS_DIR "\"\n"
+		"system_directory = \"%s\"\n"
 		"cheat_database_path = \"" CHEATS_DIR "\"\n"
 		"cache_directory = \"" CACHE_DIR "\"\n"
 		"video_shader_dir = \"" SHADER_DIR "\"\n"
@@ -5541,7 +5568,7 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 		"menu_swap_ok_cancel_buttons = \"%s\"\n"
 		"config_save_on_exit = \"true\"\n"
 		"user_language = \"%d\"\n",
-		saves, states, screenshots,
+		sysdir, saves, states, screenshots,
 		session.menu && !strcmp(session.settings.save_sort, "core") ? "true" : "false",
 		session.menu && !strcmp(session.settings.state_sort, "core") ? "true" : "false",
 		session.menu && !strcmp(session.settings.save_sort, "folder") ? "true" : "false",
@@ -6463,6 +6490,12 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			if (!read_core_option(path, res->key, value, sizeof(value)))
 				write_core_option(path, res->key, res->x1);
 			session_core_option(res->key, !strcmp(choice, "2x") ? res->x2 : res->x1);
+		}
+		if (j2me_core(session.core) && choice[0]) {
+			core_option_or_default(path, "freej2me_resolution", "Auto",
+					       value, sizeof(value));
+			session_core_option("freej2me_resolution",
+					    !strcmp(choice, "auto") ? "Auto" : choice);
 		}
 	}
 	{
@@ -7411,6 +7444,25 @@ static int system_games(const char *user, const char *system, bool reset)
  * SYSTEM_SETTINGS the games with their own values (games=). Controls:
  * pad= the system's buttons (pad_layouts), remap= / system_remap= the
  * controls set ("control:target,..."), keys remap_<control> and remap. */
+/* Whether the core a game or system would run is FreeJ2ME-Plus: its
+ * Resolution override takes a phone WxH (or "auto"). */
+static bool override_core_j2me(const char *system, const struct game_overrides *o,
+			       const struct game_overrides *sys)
+{
+	char cores[512], core[64], path[PATH_MAX];
+
+	available_cores(system, cores, sizeof(cores));
+	if (o->core[0] && list_has(cores, o->core))
+		copy_text(core, sizeof(core), o->core);
+	else if (sys->core[0] && list_has(cores, sys->core))
+		copy_text(core, sizeof(core), sys->core);
+	else if (resolve_core(system, core, sizeof(core), path, sizeof(path)))
+		;
+	else
+		return false;
+	return j2me_core(core);
+}
+
 static void handle_game_settings(struct client *c, const char *verb, char *arg)
 {
 	char *fields[4] = { arg, NULL, NULL, NULL };
@@ -7522,7 +7574,13 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		 * the user's core option as 1x, 2x or custom; missing = the core's
 		 * native default). */
 		res = resolution_option(effective);
-		if (res && res->auto_hdmi)
+		if (j2me_core(effective)) {
+			if (read_core_option(def_path, "freej2me_resolution", res_value, sizeof(res_value)) &&
+			    strcmp(res_value, "Auto"))
+				res_default = valid_j2me_resolution(res_value) ? res_value : "custom";
+			else
+				res_default = "auto";
+		} else if (res && res->auto_hdmi)
 			res_default = "auto";
 		else if (res && read_core_option(def_path, res->key, res_value, sizeof(res_value)))
 			res_default = !strcmp(res_value, res->x1) ? "1x" :
@@ -7555,7 +7613,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       !strcmp(effective, MELONDS_NUUBOS) || flycast_core(effective),
 			       o.accuracy, accuracy_default,
 			       !strcmp(system, "n64"), o.n64_pak,
-			       res != NULL, o.resolution, res_default,
+			       res != NULL || j2me_core(effective), o.resolution, res_default,
 			       fs != NULL, o.frameskip, fs ? frameskip_default(fs, def_path) : "",
 			       sys.core[0] && list_has(cores, sys.core) ? sys.core : "", sys.aspect, sys.scaling, sys.filter,
 			       sys.accuracy, sys.n64_pak, sys.resolution, sys.frameskip,
@@ -7592,7 +7650,10 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		copy_text(o.n64_pak, sizeof(o.n64_pak),
 			  !strcmp(value, "rumble") && (scope_system || !sys.n64_pak[0]) ? "" : value);
 	else if (!strcmp(key, "resolution") &&
-		 (!value[0] || !strcmp(value, "1x") || !strcmp(value, "2x")))
+		 (!value[0] ||
+		  (override_core_j2me(system, &o, &sys) ?
+		   (!strcmp(value, "auto") || valid_j2me_resolution(value)) :
+		   (!strcmp(value, "1x") || !strcmp(value, "2x")))))
 		copy_text(o.resolution, sizeof(o.resolution), value);
 	else if (!strcmp(key, "frameskip") && (!value[0] || frameskip_mode(value) >= 0))
 		copy_text(o.frameskip, sizeof(o.frameskip), value);

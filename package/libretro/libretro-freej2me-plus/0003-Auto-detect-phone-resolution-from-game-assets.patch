@@ -1,0 +1,333 @@
+--- a/src/libretro/freej2me_libretro.h
++++ b/src/libretro/freej2me_libretro.h
+@@ -251,6 +251,7 @@
+ 		"Not all J2ME games run at the same screen resolution. If the game's window is too small, or has sections of it cut off, try increasing or decreasing the internal screen resolution. Some games also break when the screen size is updated while it's running, so in those cases, a restart is required.",
+ 		"system_settings",
+ 		{
++			{ "Auto",      "Auto (game assets)" },
+ 			{ "96x65",     NULL },
+ 			{ "101x64",    NULL },
+ 			{ "101x80",    NULL },
+@@ -1045,6 +1046,7 @@
+ 		"Phone Resolution (Core Restart may be required)",
+ 		"Not all J2ME games run at the same screen resolution. If the game's window is too small, or has sections of it cut off, try increasing or decreasing the internal screen resolution. Some games also break when the screen size is updated while it's running, so in those cases, a restart is required.",
+ 		{
++			{ "Auto",      "Auto (game assets)" },
+ 			{ "96x65",     NULL },
+ 			{ "101x64",    NULL },
+ 			{ "101x80",    NULL },
+@@ -1691,7 +1693,7 @@
+ {
+ 	{ /* Screen Resolution */
+ 		"freej2me_resolution",
+-		"Phone Resolution (Core Restart may be required); 240x320|96x65|101x64|101x80|128x128|130x130|120x160|128x160|160x128|132x176|208x173|176x208|176x220|220x176|208x208|220x220|180x320|320x180|240x240|240x260|208x320|320x240|240x400|400x240|320x320|240x432|240x480|360x360|352x416|480x320|360x480|480x360|360x640|640x360|480x640|640x480|345x800|800x345|480x800|800x480|480x854|854x480"
++		"Phone Resolution (Core Restart may be required); 240x320|Auto|96x65|101x64|101x80|128x128|130x130|120x160|128x160|160x128|132x176|208x173|176x208|176x220|220x176|208x208|220x220|180x320|320x180|240x240|240x260|208x320|320x240|240x400|400x240|320x320|240x432|240x480|360x360|352x416|480x320|360x480|480x360|360x640|640x360|480x640|640x480|345x800|800x345|480x800|800x480|480x854|854x480"
+ 	},
+ 	{ /* DoJa API Version */
+ 		"freej2me_dojaversion",
+--- a/src/libretro/freej2me_libretro.c
++++ b/src/libretro/freej2me_libretro.c
+@@ -167,6 +167,7 @@
+ char** params; /* Char matrix containing launch arguments */
+ unsigned int optstrlen; /* length of the string above */
+ unsigned long int screenRes[2]; /* {width, height} */
++int autoResolution = 0; /* freej2me_resolution = Auto: the Java app picks from game assets */
+ int rotateScreen = 0; /* Allows rotations between 0, 90, 180 and 270 degrees */
+ int phoneType = 0; /* 0=Standard (Nokia/Sony/Samsung), 1=LG, 2=Motorola/SoftBank, 3=Motorola Triplets... */
+ int backlightColor = 1; /* 0=Disabled, 1=Green, etc. */
+@@ -330,14 +331,24 @@
+ 	var.key = "freej2me_resolution";
+ 	if (Environ(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+ 	{
+-		char *resChar;
+-		char str[100];
+-		snprintf(str, sizeof(str), "%s", var.value);
+-
+-		resChar = strtok(str, "x");
+-		if (resChar) { screenRes[0] = strtoul(resChar, NULL, 0); }
+-		resChar = strtok(NULL, "x");
+-		if (resChar) { screenRes[1] = strtoul(resChar, NULL, 0); }
++		if (!strcmp(var.value, "Auto"))
++		{
++			autoResolution = 1;
++			screenRes[0] = 240;
++			screenRes[1] = 320;
++		}
++		else
++		{
++			char *resChar;
++			char str[100];
++			autoResolution = 0;
++			snprintf(str, sizeof(str), "%s", var.value);
++
++			resChar = strtok(str, "x");
++			if (resChar) { screenRes[0] = strtoul(resChar, NULL, 0); }
++			resChar = strtok(NULL, "x");
++			if (resChar) { screenRes[1] = strtoul(resChar, NULL, 0); }
++		}
+ 	}
+ 
+ 
+@@ -754,11 +765,11 @@
+ 	/* Prepare a string to pass those core options to the Java app */
+ 	options_update = malloc(sizeof(char) * PIPE_MAX_LEN);
+ 
+-	snprintf(options_update, PIPE_MAX_LEN, "FJ2ME_LR_OPTS:|%lux%lu|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d", screenRes[0], screenRes[1],
++	snprintf(options_update, PIPE_MAX_LEN, "FJ2ME_LR_OPTS:|%lux%lu|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d", screenRes[0], screenRes[1],
+ 		rotateScreen, phoneType, gameFPS, soundEnabled, customMidi, dumpAudioStreams, loggingLevel, spdHackNoAlpha, backlightColor, compatFantasyZoneFix,
+ 		compatTransToOriginOnGFXReset, customFont, fontOffset, dumpGraphicsData, deleteTemporaryKJXFiles, m3gUntextured, m3gWireframe, spdFrameRateUnlock, compatImmediateRepaintCalls,
+ 		compatOverridePlatCheck, compatSiemensFriendlyDraw, spdHackM3GHalfRes, dojaVersion, compatIgnoreVolumeChanges, spdHackMCV3HalfRes, spdHackMCV3NoLight, compatMCV3HorFovFix, mcv3Heap, mcv3TimeStats,
+-		M3GAntiAliasMode, M3GBilinearMode, M3GDitheringMode, M3GPerspCorrMode, M3GPerspCorrFact, M3GMipmapMode, M3GDisableFog, compatRepaintOnSetCurrent, compatNoTranslateDrawRGB, numSynths);
++		M3GAntiAliasMode, M3GBilinearMode, M3GDitheringMode, M3GPerspCorrMode, M3GPerspCorrFact, M3GMipmapMode, M3GDisableFog, compatRepaintOnSetCurrent, compatNoTranslateDrawRGB, numSynths, autoResolution);
+ 	optstrlen = strlen(options_update);
+ 
+ 	/* 0xC = 12, which is the special case where the java app will receive the updated configs */
+--- a/src/org/recompile/freej2me/Libretro.java
++++ b/src/org/recompile/freej2me/Libretro.java
+@@ -188,6 +188,7 @@
+ 
+ 								if(Mobile.getPlatform().load(getFormattedLocation(URLDecoder.decode(path, Mobile.textEncoding))))
+ 								{
++									if (MobilePlatform.autoResolution) { settingsChanged(); }
+ 									if(Mobile.libretroRestartRequested == 1)
+ 									{
+ 										frameHeader[14] = Mobile.libretroRestartRequested;
+@@ -315,8 +316,10 @@
+ 								Mobile.config.settings.put("compatnotranslatedrawrgb", Integer.parseInt(cfgtokens[40]) == 1 ? "on" : "off");
+ 
+ 								Mobile.config.sysSettings.put("numsynths", "" + Integer.parseInt(cfgtokens[41]));
++								if (cfgtokens.length > 42) { MobilePlatform.autoResolution = Integer.parseInt(cfgtokens[42]) == 1; }
+ 
+ 								Mobile.config.saveConfig();
++								if (MobilePlatform.autoResolution) { MobilePlatform.applyAutoResolutionNow(); }
+ 								settingsChanged();
+ 							break;
+ 
+--- a/src/org/recompile/mobile/MobilePlatform.java
++++ b/src/org/recompile/mobile/MobilePlatform.java
+@@ -28,8 +28,14 @@
+ import java.io.FileInputStream;
+ import java.io.FileOutputStream;
+ import java.io.FilenameFilter;
++import java.io.BufferedInputStream;
++import java.io.DataInputStream;
+ import java.io.IOException;
+ import java.io.InputStream;
++import java.util.Enumeration;
++import java.util.jar.JarEntry;
++import java.util.jar.JarFile;
++import java.util.jar.Manifest;
+ 
+ import javax.microedition.lcdui.Canvas;
+ import javax.microedition.lcdui.Displayable;
+@@ -69,6 +75,9 @@
+ 	public static long timeToUnfocus = 3000000000L; // Command bar is visible for 3 seconds
+ 
+ 	public static boolean isLibretro = false;
++	public static boolean autoResolution = false;
++	private static File autoResolutionJar = null;
++	private static boolean autoResolutionApplied = false;
+ 	public static boolean appTerminated = false;
+ 
+ 	public MIDletLoader loader;
+@@ -739,6 +748,9 @@
+ 					MobilePlatform.checkFileEncoding();
+ 				}
+ 				Mobile.config.init(loader.suitename);
++				autoResolutionJar = tmpfile;
++				autoResolutionApplied = false;
++				applyAutoResolution(tmpfile);
+ 
+ 				return true;
+ 			}
+@@ -852,6 +864,8 @@
+ 					MobilePlatform.checkFileEncoding();
+ 				}
+ 				Mobile.config.init(loader.suitename);
++				try { autoResolutionJar = new File(jar.toURI()); autoResolutionApplied = false; applyAutoResolution(autoResolutionJar); }
++				catch (Exception e) { Mobile.log(Mobile.LOG_WARNING, MobilePlatform.class.getPackage().getName() + "." + MobilePlatform.class.getSimpleName() + ": " + "Auto resolution path failed: " + e.getMessage()); }
+ 
+ 				return true;
+ 			}
+@@ -864,6 +878,181 @@
+ 		}
+ 	}
+ 
++	/*
++	 * Auto phone resolution (freej2me_resolution = Auto): J2ME has no
++	 * resolution in the manifest, so look at the images packaged in the
++	 * MIDlet. A full-screen image matching a supported resolution (e.g.
++	 * 360x640 backgrounds) is the strongest hint; otherwise if assets are
++	 * larger than 240x320, use the next standard phone resolution that
++	 * holds them. Games whose assets fit 240x320 keep the core default.
++	 */
++	private static final int[][] SUPPORTED_RESOLUTIONS = {
++		{96, 65}, {101, 64}, {101, 80}, {128, 128}, {130, 130},
++		{120, 160}, {128, 160}, {160, 128}, {132, 176}, {208, 173},
++		{176, 208}, {176, 220}, {220, 176}, {208, 208}, {220, 220},
++		{180, 320}, {320, 180}, {240, 240}, {240, 260}, {208, 320},
++		{240, 320}, {320, 240}, {240, 400}, {400, 240}, {320, 320},
++		{240, 432}, {240, 480}, {360, 360}, {352, 416}, {480, 320},
++		{360, 480}, {480, 360}, {360, 640}, {640, 360}, {480, 640},
++		{640, 480}, {345, 800}, {800, 345}, {480, 800}, {800, 480},
++		{480, 854}, {854, 480}
++	};
++
++	private static boolean isSupportedResolution(int w, int h)
++	{
++		for (int[] r : SUPPORTED_RESOLUTIONS) { if (r[0] == w && r[1] == h) { return true; } }
++		return false;
++	}
++
++	private static int[] readImageSize(BufferedInputStream in, String name) throws IOException
++	{
++		in.mark(32);
++		byte[] head = new byte[24];
++		int n = 0;
++		while (n < head.length)
++		{
++			int r = in.read(head, n, head.length - n);
++			if (r < 0) { break; }
++			n += r;
++		}
++		if (n >= 24 && (head[0] & 0xFF) == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G')
++		{
++			int w = ((head[16] & 0xFF) << 24) | ((head[17] & 0xFF) << 16) | ((head[18] & 0xFF) << 8) | (head[19] & 0xFF);
++			int h = ((head[20] & 0xFF) << 24) | ((head[21] & 0xFF) << 16) | ((head[22] & 0xFF) << 8) | (head[23] & 0xFF);
++			return new int[]{w, h};
++		}
++		if (n >= 10 && head[0] == 'G' && head[1] == 'I' && head[2] == 'F')
++		{
++			int w = (head[6] & 0xFF) | ((head[7] & 0xFF) << 8);
++			int h = (head[8] & 0xFF) | ((head[9] & 0xFF) << 8);
++			return new int[]{w, h};
++		}
++		if (n >= 2 && (head[0] & 0xFF) == 0xFF && (head[1] & 0xFF) == 0xD8)
++		{
++			in.reset();
++			DataInputStream d = new DataInputStream(in);
++			if (d.readUnsignedByte() != 0xFF || d.readUnsignedByte() != 0xD8) { return null; }
++			while (true)
++			{
++				int b;
++				do { b = d.read(); if (b < 0) { return null; } } while (b != 0xFF);
++				int m;
++				do { m = d.read(); if (m < 0) { return null; } } while (m == 0xFF);
++				if (m == 0xD8 || m == 0x01 || (m >= 0xD0 && m <= 0xD7)) { continue; }
++				int len = d.readUnsignedShort();
++				if (len < 2) { return null; }
++				boolean sof = (m >= 0xC0 && m <= 0xC3) || (m >= 0xC5 && m <= 0xC7) || (m >= 0xC9 && m <= 0xCB) || (m >= 0xCD && m <= 0xCF);
++				if (sof)
++				{
++					d.readUnsignedByte();
++					int h = d.readUnsignedShort();
++					int w = d.readUnsignedShort();
++					return new int[]{w, h};
++				}
++				int left = len - 2;
++				while (left > 0)
++				{
++					long s = d.skip(left);
++					if (s <= 0) { if (d.read() < 0) { return null; } s = 1; }
++					left -= (int)s;
++				}
++			}
++		}
++		return null;
++	}
++
++	private static int[] detectAutoResolution(File jarFile)
++	{
++		int maxW = 0, maxH = 0;
++		int bestW = 0, bestH = 0, bestArea = 0;
++		int largestW = 0, largestH = 0, largestArea = 0;
++		try (JarFile jar = new JarFile(jarFile))
++		{
++			Enumeration<JarEntry> entries = jar.entries();
++			while (entries.hasMoreElements())
++			{
++				JarEntry e = entries.nextElement();
++				if (e.isDirectory()) { continue; }
++				String n = e.getName().toLowerCase();
++				if (!(n.endsWith(".png") || n.endsWith(".gif") || n.endsWith(".jpg") || n.endsWith(".jpeg"))) { continue; }
++				try (BufferedInputStream in = new BufferedInputStream(jar.getInputStream(e)))
++				{
++					int[] dim = readImageSize(in, n);
++					if (dim == null || dim[0] <= 0 || dim[1] <= 0) { continue; }
++					int w = dim[0], h = dim[1], area = w * h;
++					if (w > maxW) { maxW = w; }
++					if (h > maxH) { maxH = h; }
++					if (area > largestArea) { largestArea = area; largestW = w; largestH = h; }
++					if (area >= 240 * 320 && isSupportedResolution(w, h) && area > bestArea)
++					{
++						bestArea = area; bestW = w; bestH = h;
++					}
++				}
++				catch (IOException ex) { /* skip unreadable entry */ }
++			}
++			if (bestArea > 0)
++			{
++				return new int[]{bestW, bestH};
++			}
++			String orient = null;
++			Manifest mf = jar.getManifest();
++			if (mf != null) { orient = mf.getMainAttributes().getValue("Nokia-MIDlet-App-Orientation"); }
++			if (maxW == 0 || maxH == 0) { return null; }
++			if (maxW <= 240 && maxH <= 320) { return null; }
++			boolean portrait;
++			if (orient != null && orient.toLowerCase().contains("landscape")) { portrait = false; }
++			else if (orient != null && orient.toLowerCase().contains("portrait")) { portrait = true; }
++			else { portrait = !(largestW > largestH); }
++			if (portrait)
++			{
++				if (maxW <= 240)
++				{
++					if (maxH <= 400) { return new int[]{240, 400}; }
++					if (maxH <= 432) { return new int[]{240, 432}; }
++					if (maxH <= 480) { return new int[]{240, 480}; }
++				}
++				if (maxW <= 360 && maxH <= 640) { return new int[]{360, 640}; }
++				if (maxW <= 480 && maxH <= 800) { return new int[]{480, 800}; }
++				if (maxW <= 480 && maxH <= 854) { return new int[]{480, 854}; }
++			}
++			else
++			{
++				if (maxW <= 320 && maxH <= 240) { return new int[]{320, 240}; }
++				if (maxW <= 480 && maxH <= 320) { return new int[]{480, 320}; }
++				if (maxW <= 640 && maxH <= 360) { return new int[]{640, 360}; }
++				if (maxW <= 800 && maxH <= 480) { return new int[]{800, 480}; }
++				if (maxW <= 854 && maxH <= 480) { return new int[]{854, 480}; }
++			}
++		}
++		catch (Exception e)
++		{
++			Mobile.log(Mobile.LOG_WARNING, MobilePlatform.class.getPackage().getName() + "." + MobilePlatform.class.getSimpleName() + ": " + "Auto resolution scan failed: " + e.getMessage());
++		}
++		return null;
++	}
++
++	public static void applyAutoResolutionNow()
++	{
++		if (!autoResolution || autoResolutionApplied || autoResolutionJar == null) { return; }
++		applyAutoResolution(autoResolutionJar);
++	}
++
++	private static void applyAutoResolution(File jarFile)
++	{
++		if (!autoResolution || jarFile == null) { return; }
++		autoResolutionApplied = true;
++		int[] res = detectAutoResolution(jarFile);
++		if (res == null)
++		{
++			Mobile.log(Mobile.LOG_INFO, MobilePlatform.class.getPackage().getName() + "." + MobilePlatform.class.getSimpleName() + ": " + "Auto resolution: game assets fit " + lcdWidth + "x" + lcdHeight + ", keeping default.");
++			return;
++		}
++		Mobile.config.settings.put("scrwidth", "" + res[0]);
++		Mobile.config.settings.put("scrheight", "" + res[1]);
++		Mobile.config.saveConfig();
++		Mobile.log(Mobile.LOG_INFO, MobilePlatform.class.getPackage().getName() + "." + MobilePlatform.class.getSimpleName() + ": " + "Auto resolution: " + res[0] + "x" + res[1] + ".");
++	}
++
+ 	public void runJar()
+ 	{
+ 		try
