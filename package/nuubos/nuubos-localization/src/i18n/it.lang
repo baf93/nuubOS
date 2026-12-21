@@ -1394,9 +1394,9 @@
 1393=Impossibile aprire RetroArch
 1394=RETROARCH
 1395=Esci da RetroArch
-1396=Reimposta RetroArch
-1397=Riporta ai valori predefiniti opzioni, opzioni dei core e remap di RetroArch dell'utente attuale. Giochi, salvataggi e stati restano.
-1398=Impostazioni di RetroArch reimpostate
+1396=Reimposta impostazioni emulatori
+1397=Riporta ai valori predefiniti di nuubOS le impostazioni degli emulatori dell'utente attuale: opzioni di RetroArch e dei core, remap, modifiche fatte nei menu degli emulatori e gli emulatori standalone. Giochi, salvataggi e stati restano.
+1398=Impostazioni degli emulatori reimpostate
 1399=Disco
 1400=Disco {0}
 1401={0} di {1}

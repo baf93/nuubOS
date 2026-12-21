@@ -1394,9 +1394,9 @@
 1393=RetroArch açılamadı
 1394=RETROARCH
 1395=RetroArch'tan çık
-1396=RetroArch'ı sıfırla
-1397=Geçerli kullanıcının RetroArch seçeneklerini, çekirdek seçeneklerini ve yeniden eşlemelerini varsayılana döndürür. Oyunlar, kayıtlar ve durumlar korunur.
-1398=RetroArch ayarları sıfırlandı
+1396=Emülatör ayarlarını sıfırla
+1397=Geçerli kullanıcının emülatör ayarlarını nuubOS varsayılanlarına döndürür: RetroArch ve çekirdek seçenekleri, yeniden eşlemeler, emülatörlerin kendi menülerinde yapılan değişiklikler ve bağımsız emülatörler. Oyunlar, kayıtlar ve durumlar korunur.
+1398=Emülatör ayarları sıfırlandı
 1399=Disk
 1400=Disk {0}
 1401={0}/{1}

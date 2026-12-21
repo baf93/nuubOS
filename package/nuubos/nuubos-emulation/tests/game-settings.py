@@ -158,8 +158,11 @@ while read -r line; do
 done
 # config_save_on_exit: the appended keys end up in the user file.
 awk -F' = ' 'NR==FNR{v[$1]=$0; next} ($1 in v){print v[$1]; delete v[$1]; next} {print} END{for(k in v) print v[k]}' "$app" "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
+# A change the user made in RetroArch's menu during the session.
+u="%s/ra-user-change"
+[ -f "$u" ] && awk -F' = ' 'NR==FNR{v[$1]=$0; next} ($1 in v){print v[$1]; delete v[$1]; next} {print} END{for(k in v) print v[k]}' "$u" "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
 exit 0
-''' % (t, t, t, t, t, t, t, t))
+''' % (t, t, t, t, t, t, t, t, t))
 os.chmod(fake, 0o755)
 
 common = ['-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
@@ -1060,11 +1063,57 @@ try:
     cmd('emud.sock', 'SET\tsave_sort\tsystem')
     cmd('emud.sock', 'SET\tstate_sort\tsystem')
 
+    # User changes in RetroArch win over nuubOS's defaults (user decision
+    # 2026-12-21), nuubOS's explicit Game Settings win over them, Reset
+    # Emulator Settings forgets them.
+    def ra_session(change=None):
+        if change:
+            open(t + '/ra-user-change', 'w').write(change)
+        cmd('emud.sock', 'LAUNCH\t%s\tnew' % game)
+        wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS'))
+        cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+        if os.path.exists(t + '/ra-user-change'): os.remove(t + '/ra-user-change')
+        return open(t + '/last-session.cfg').read()
+    learned = radir + '/nuubos-user-changes.cfg'
+    if os.path.exists(learned): os.remove(learned)
+    ra_session('video_smooth = "true"\nvideo_font_size = "20.000000"\n')
+    lt = open(learned).read() if os.path.exists(learned) else ''
+    check('RetroArch menu changes learned', 'video_smooth = "true"' in lt and 'video_font_size = "20.000000"' in lt
+          and 'aspect_ratio_index' not in lt)
+    sc = ra_session()
+    check('learned changes win over the defaults', 'video_smooth = "true"\n' in sc and 'video_font_size = "20.000000"\n' in sc)
+    check('user retroarch.cfg keeps its own value', 'video_font_size = "20.000000"' not in open(radir + '/retroarch.cfg').read())
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\tsharp' % game)
+    check('an explicit nuubOS choice wins', 'video_smooth = "false"\n' in ra_session())
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\t' % game)
+    import shutil
+    keep = {f: open(radir + '/' + f).read() for f in ('retroarch-core-options.cfg', 'core-option-updates')
+            if os.path.exists(radir + '/' + f)}
+    shutil.copytree(radir + '/config', t + '/config-keep')
+    check('reset forgets the learned changes', cmd('emud.sock', 'RESET_RETROARCH').startswith('OK') and not os.path.exists(learned))
+    # The rest of this test needs the user's options as they were.
+    for f, text in keep.items():
+        open(radir + '/' + f, 'w').write(text)
+    shutil.copytree(t + '/config-keep', radir + '/config')
+    check('defaults again after the reset', 'video_smooth = "false"\n' in ra_session())
+
     # Standalone emulator (nightly 4): a choice next to the cores, launched
     # with the session's folders, driven with RetroArch's commands.
     gs = cmd('emud.sock', 'GAME_SETTINGS\t%s\tpsp' % psp)
     check('standalone listed with the cores', 'cores=ppsspp_nuubos,ppsspp_standalone\n' in gs
           and 'core_default=ppsspp_nuubos\n' in gs)
+    # The real matrix puts the standalone first for PSP (nightly 4): a launch
+    # that needs RetroArch and names no emulator takes the libretro core.
+    conf = open(emu_share + '/cores.conf').read()
+    open(emu_share + '/cores.conf', 'w').write(conf.replace('psp|ppsspp_nuubos,ppsspp_standalone',
+                                                            'psp|ppsspp_standalone,ppsspp_nuubos'))
+    check('standalone as the system default', 'core_default=ppsspp_standalone\n'
+          in cmd('emud.sock', 'GAME_SETTINGS\t%s\tpsp' % psp))
+    r = cmd('emud.sock', 'LAUNCH\t%s\tnew\thost' % psp)
+    check('standalone default: netplay takes the libretro core', r.startswith('OK')
+          and 'core=ppsspp_nuubos\n' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    open(emu_share + '/cores.conf', 'w').write(conf)
     check('standalone chosen', cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\tppsspp_standalone' % psp).startswith('OK'))
     check('standalone refuses netplay', cmd('emud.sock', 'LAUNCH\t%s\tnew\thost' % psp) == 'ERR net\n')
     for f in ('sa-env', 'sa-args'):
@@ -1078,6 +1127,9 @@ try:
           and ('NUUBOS_CONFIG=%s/appdata/ppsspp_standalone\n' % base) in env
           and 'NUUBOS_ENTRY_STATE' not in env and 'NUUBOS_SYSTEM=psp\n' in env
           and 'NUUBOS_PICTURE_POSITION=center\n' in env)
+    check('standalone gets Aspect, Scaling and Filter', 'NUUBOS_PICTURE_ASPECT=core\n' in env
+          and 'NUUBOS_PICTURE_EXPLICIT=\n' in env
+          and 'NUUBOS_PICTURE_INTEGER=0\n' in env and 'NUUBOS_PICTURE_FILTER=sharp\n' in env)
     check('standalone gets the gamepad mapping', ',nuubOS Gamepad,a:b0,b:b1,y:b2,x:b3,' in open(t + '/sa-env').read())
     check('standalone gets the game', open(t + '/sa-args').read().strip().endswith('EBOOT.PBP'))
     st = cmd('emud.sock', 'STATUS')
@@ -1103,6 +1155,45 @@ try:
     check('standalone quit writes the automatic state', os.path.exists(auto))
     cmd('emud.sock', 'SET\tslot_rotation\t1')
     check('standalone not in the idle snapshot', 'standalone=0\n' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\t' % psp)
+
+    # A user emulator (nightly 4): /userdata/emulators/<id>/emulator.conf,
+    # listed for its systems, launched by portsd (a fake one here) with
+    # emud's folders; emud stays idle.
+    os.makedirs(ud + '/emulators/myemu', exist_ok=True)
+    open(ud + '/emulators/myemu/emulator.conf', 'w').write('NAME=My Emu\nSYSTEMS=psp n64\nEXEC=run.sh\n')
+    os.makedirs(ud + '/emulators/noexec', exist_ok=True)
+    open(ud + '/emulators/noexec/emulator.conf', 'w').write('NAME=No Exec\nSYSTEMS=psp\n')
+    gs = cmd('emud.sock', 'GAME_SETTINGS\t%s\tpsp' % psp)
+    check('user emulator listed for its system', 'cores=ppsspp_nuubos,ppsspp_standalone,user_myemu\n' in gs)
+    check('user emulator name for the UI', 'core_name=user_myemu\tMy Emu\n' in gs)
+    check('user emulator not listed for others', 'user_myemu' not in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
+    check('user emulator chosen', cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\tuser_myemu' % psp).startswith('OK'))
+    check('user emulator refuses netplay', cmd('emud.sock', 'LAUNCH\t%s\tnew\thost' % psp) == 'ERR net\n')
+    check('user emulator without portsd', cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp) == 'ERR emulator\n')
+    psrv = socket.socket(socket.AF_UNIX); psrv.bind(run + '/portsd.sock'); psrv.listen(4)
+    got, answer = [], ['OK\n']
+    def fake_portsd():
+        while True:
+            try:
+                conn, _ = psrv.accept()
+            except OSError:
+                return
+            got.append(conn.recv(8192).decode())
+            conn.sendall(answer[0].encode()); conn.close()
+    threading.Thread(target=fake_portsd, daemon=True).start()
+    r = cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp)
+    check('user emulator launch forwarded to portsd: ' + r.strip(), r.startswith('OK') and got)
+    f = got[0].rstrip('\n').split('\t') if got else []
+    check('LAUNCH_EMULATOR fields', len(f) == 7 and f[0] == 'LAUNCH_EMULATOR' and f[1] == 'myemu'
+          and f[3] == 'psp' and f[4].endswith('/roms/psp/HomeBrew/EBOOT.PBP')
+          and f[5] == base + '/saves/psp' and f[6].startswith(base + '/states/psp'))
+    check('user emulator: emud stays idle', 'state=idle' in cmd('emud.sock', 'STATUS'))
+    answer[0] = 'ERR busy\n'
+    check('portsd busy', cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp) == 'ERR busy\n')
+    answer[0] = 'ERR exec\n'
+    check('portsd refusal', cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp) == 'ERR emulator\n')
+    psrv.close()
     cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\t' % psp)
 
     # LAN discovery: a fake RetroArch host answering the broadcast.

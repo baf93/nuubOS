@@ -1394,9 +1394,9 @@
 1393=RetroArch tidak dapat dibuka
 1394=RETROARCH
 1395=Keluar dari RetroArch
-1396=Atur Ulang RetroArch
-1397=Mengembalikan opsi RetroArch, opsi core, dan pemetaan ulang pengguna saat ini ke bawaan. Game, simpanan, dan state tetap ada.
-1398=Pengaturan RetroArch diatur ulang
+1396=Atur Ulang Pengaturan Emulator
+1397=Mengembalikan pengaturan emulator pengguna saat ini ke bawaan nuubOS: opsi RetroArch dan core, pemetaan ulang, perubahan di menu emulator sendiri, dan emulator mandiri. Game, simpanan, dan state tetap ada.
+1398=Pengaturan emulator diatur ulang
 1399=Disk
 1400=Disk {0}
 1401={0} dari {1}

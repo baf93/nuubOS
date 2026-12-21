@@ -107,6 +107,8 @@ struct Details {
     core_default: String,
     core_override: String,
     cores: Vec<String>,
+    /* A user emulator's NAME by its id (emud core_name lines). */
+    core_names: Vec<(String, String)>,
     aspect: String,
     scaling: String,
     filter: String,
@@ -389,7 +391,13 @@ fn parse_game_settings(reply: &str, d: &mut Details) {
             "core" => d.core = value.into(),
             "core_default" => d.core_default = value.into(),
             "core_override" => d.core_override = value.into(),
-            "cores" => d.cores = value.split(',').filter(|c| !c.is_empty()).map(str::to_owned).collect(),
+            "cores" => {
+                d.cores = value.split(',').filter(|c| !c.is_empty()).map(str::to_owned).collect();
+                d.core_names.clear();
+            }
+            "core_name" => if let Some((id, name)) = value.split_once('\t') {
+                d.core_names.push((id.to_owned(), name.to_owned()));
+            },
             "aspect" => d.aspect = value.into(),
             "scaling" => d.scaling = value.into(),
             "filter" => d.filter = value.into(),
@@ -607,6 +615,11 @@ fn default_label(ui: &HomeWindow, inherited: &str) -> String {
 
 /* What an unset key gives: the system's value when it has one, else the
  * default. */
+/* An emulator id as shown: a user emulator by its NAME. */
+fn core_label(d: &Details, id: &str) -> String {
+    d.core_names.iter().find(|(c, _)| c == id).map(|(_, n)| n.clone()).unwrap_or_else(|| id.to_owned())
+}
+
 fn inherited_label(ui: &HomeWindow, system_value: &str, system_label: String, default: String) -> String {
     if system_value.is_empty() { default_label(ui, &default) } else { tr_arg(ui, 1448, "System ({0})", &system_label) }
 }
@@ -665,8 +678,8 @@ fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &
         all.detail = tr(ui, 1453, "Settings shared by every game of this system").into();
         rows.push(("sys-open".into(), all, true));
     }
-    let core = if !d.core_override.is_empty() { d.core_override.clone() }
-        else { inherited_label(ui, &d.system_core, d.system_core.clone(), d.core_default.clone()) };
+    let core = if !d.core_override.is_empty() { core_label(d, &d.core_override) }
+        else { inherited_label(ui, &d.system_core, core_label(d, &d.system_core), core_label(d, &d.core_default)) };
     /* Other libretro emulators, from the buildbot: the last entry of its list. */
     if system || st.core_job.is_empty() {
         rows.push(("core".into(), nav(tr(ui, 525, "Emulator"), core), d.cores.len() > 1 || !system));
@@ -1922,8 +1935,8 @@ fn open_tags(ui: &HomeWindow) {
 
 fn open_core_choice(ui: &HomeWindow) {
     let d = scope_details(ui);
-    let mut options = vec![(String::new(), inherited_label(ui, &d.system_core, d.system_core.clone(), d.core_default.clone()))];
-    options.extend(d.cores.iter().map(|c| (c.clone(), c.clone())));
+    let mut options = vec![(String::new(), inherited_label(ui, &d.system_core, core_label(&d, &d.system_core), core_label(&d, &d.core_default)))];
+    options.extend(d.cores.iter().map(|c| (c.clone(), core_label(&d, c))));
     /* Game and System Settings alike (Discord 2026-12-05: from System
      * Settings it closed without doing anything). */
     if STATE.with(|st| { let st = st.borrow(); !st.cores_loading && st.core_job.is_empty() }) {

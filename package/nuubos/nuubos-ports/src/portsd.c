@@ -56,6 +56,14 @@
  * read-only). An unknown word refuses the launch (ERR access). A manifest
  * without EXEC answers ERR app (a built-in application of nuubUI).
  *
+ * User emulators (nightly 4): LAUNCH_EMULATOR <id> <game id> <system>
+ * <file> <saves> <states>, sent by emud for a library game whose emulator
+ * is user_<id> (/userdata/emulators/<id>/emulator.conf: NAME, SYSTEMS,
+ * EXEC): the same session and sandbox, with the game's folder read-only at
+ * /game, emud's saves and states folders at /saves and /states, BIOS at
+ * /bios and the profile's appdata/user_<id> at /config (HOME); play time
+ * goes to libraryd under the game id (emu_load()).
+ *
  * Protocol (/run/nuubos/portsd.sock, one command per line, tab separated
  * arguments): STATUS and SUBSCRIBE return the snapshot (SUBSCRIBE pushes a
  * new one on every change); the other commands reply OK or ERR <reason> at
@@ -197,7 +205,7 @@ static const char *in_ports(const char *sub)
 #define CGROUP_NAME "/nuubos-ports"
 
 #define MAX_CLIENTS 16
-#define MAX_LINE 1024
+#define MAX_LINE 4096
 #define MAX_JOBS 4
 #define CHECK_TIMEOUT_MS 40000
 #define REMOVE_TIMEOUT_MS 60000
@@ -220,6 +228,16 @@ static const char *in_ports(const char *sub)
 #define MUSIC_DIR "/userdata/music"
 #define USER_APPS_DIR "/userdata/applications"
 #define USER_APP_ROOT "/userdata/apps"
+#define USER_EMULATORS_DIR "/userdata/emulators"
+#define BIOS_DIR "/userdata/bios"
+#define SD2_ROOT "/media/sd2"
+/* SDL mapping of inputd's "nuubOS Gamepad" (emud's and streamd's). */
+#define NUUBOS_GAMEPAD_MAPPING \
+	"060000006e7575624f532047616d6500,nuubOS Gamepad," \
+	"a:b0,b:b1,y:b2,x:b3,leftshoulder:b4,rightshoulder:b5," \
+	"lefttrigger:b6,righttrigger:b7,back:b8,start:b9," \
+	"leftstick:b10,rightstick:b11,leftx:a0,lefty:a1,rightx:a2,righty:a3," \
+	"dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,platform:Linux,"
 #define ROMS_DIR "/userdata/roms"
 #define USERS_DIR "/userdata/users"
 #define ACTIVE_USER_FILE RUN_ROOT "/user/active"
@@ -271,6 +289,7 @@ struct session {
 	int input_fd;       /* inputd connection holding game gamepads on */
 	bool portmaster;    /* PortMaster's interface, not a port */
 	char app[64];       /* an external application's id, "" for ports */
+	bool emulator;      /* app is "user_<id>", a user emulator */
 	char port[256];     /* script name of the port */
 	char game[17];      /* its library game id, "" for LAUNCH by name */
 	bool paused;
@@ -298,6 +317,14 @@ struct ext_app {
 	char exec[PATH_MAX];  /* relative to dir */
 	char user[64];        /* active profile, for saves */
 	bool roms, roms_rw, saves, media;
+	/* A user emulator (LAUNCH_EMULATOR): the game and emud's folders. */
+	bool emulator;
+	char system[64];
+	char game_dir[PATH_MAX];       /* the game file's folder, at /game */
+	char game_file[NAME_MAX + 1];
+	char saves_dir[PATH_MAX];      /* at /saves */
+	char states_dir[PATH_MAX];     /* at /states */
+	char config_dir[PATH_MAX];     /* the profile's appdata/user_<id>, at /config */
 };
 static struct ext_app app_run;
 static bool app_launch;
@@ -802,7 +829,8 @@ static char *build_status(size_t *len_out)
 	out[0] = '\0';
 	APPEND("state=%s\n", session_state_name());
 	APPEND("session=%s\n", session.state == SESSION_IDLE ? "" :
-	       session.portmaster ? "portmaster" : session.app[0] ? "app" : "port");
+	       session.portmaster ? "portmaster" : session.emulator ? "emulator" :
+	       session.app[0] ? "app" : "port");
 	APPEND("session_app=%s\n", session.state == SESSION_IDLE ? "" : session.app);
 	APPEND("session_port=%s\n", session.state == SESSION_IDLE ? "" : session.port);
 	APPEND("session_game=%s\n", session.state == SESSION_IDLE ? "" : session.game);
@@ -1219,6 +1247,23 @@ static void sandbox_exec(const char *script)
 
 		/* Of USERDATA, its own folder and what its manifest declares. */
 		ARG3("--bind", app_run.dir, "/app");
+		if (app_run.emulator) {
+			static char game[PATH_MAX];
+
+			ARG3("--ro-bind", app_run.game_dir, "/game");
+			ARG3("--bind", app_run.saves_dir, "/saves");
+			ARG3("--bind", app_run.states_dir, "/states");
+			ARG3("--bind", app_run.config_dir, "/config");
+			ARG3("--ro-bind-try", BIOS_DIR, "/bios");
+			ARG2("--chdir", "/app");
+			snprintf(exec, sizeof(exec), "/app/%s", app_run.exec);
+			if (strlen(exec) > 3 && !strcmp(exec + strlen(exec) - 3, ".sh"))
+				ARG(BASH);
+			ARG(exec);
+			snprintf(game, sizeof(game), "/game/%s", app_run.game_file);
+			ARG(game);
+			goto args_done;
+		}
 		if (app_run.roms)
 			ARG3(app_run.roms_rw ? "--bind-try" : "--ro-bind-try", ROMS_DIR, "/roms");
 		if (app_run.saves) {
@@ -1251,6 +1296,7 @@ static void sandbox_exec(const char *script)
 		ARG(BASH);
 		ARG(script);
 	}
+args_done:
 	argv[n] = NULL;
 #undef ARG
 #undef ARG2
@@ -1258,8 +1304,18 @@ static void sandbox_exec(const char *script)
 
 	clearenv();
 	setenv("PATH", SB_BIN ":/usr/bin:/bin:/usr/sbin:/sbin", 1);
-	setenv("HOME", app_launch ? "/app" : SB_HOME, 1);
-	if (app_launch) {
+	setenv("HOME", app_launch ? (app_run.emulator ? "/config" : "/app") : SB_HOME, 1);
+	if (app_launch && app_run.emulator) {
+		setenv("NUUBOS_EMULATOR", app_run.id, 1);
+		setenv("NUUBOS_PROFILE", app_run.user, 1);
+		setenv("NUUBOS_SYSTEM", app_run.system, 1);
+		setenv("NUUBOS_SAVES", "/saves", 1);
+		setenv("NUUBOS_STATES", "/states", 1);
+		setenv("NUUBOS_BIOS", "/bios", 1);
+		setenv("NUUBOS_CONFIG", "/config", 1);
+		/* The inputd game gamepads by their names (emud's mapping). */
+		setenv("SDL_GAMECONTROLLERCONFIG", NUUBOS_GAMEPAD_MAPPING, 1);
+	} else if (app_launch) {
 		setenv("NUUBOS_APP", app_run.id, 1);
 		if (app_run.saves) {
 			setenv("NUUBOS_PROFILE", app_run.user, 1);
@@ -2013,6 +2069,8 @@ static const char *launch_session(const char *port)
 	return NULL;
 }
 
+static bool app_user(struct ext_app *a);
+
 /* An external application's manifest by id (see the header). */
 static const char *app_load(const char *id, struct ext_app *a)
 {
@@ -2089,32 +2147,163 @@ static const char *app_load(const char *id, struct ext_app *a)
 		else
 			return "access";
 	}
-	if (a->saves) {
-		FILE *fp = fopen(ACTIVE_USER_FILE, "r");
-
-		if (!fp || !fgets(a->user, sizeof(a->user), fp))
-			a->user[0] = '\0';
-		if (fp)
-			fclose(fp);
-		trim(a->user);
-		len = strlen(a->user);
-		if (!len || strspn(a->user, "0123456789abcdef-") != len)
-			return "user";
-	}
+	if (a->saves && !app_user(a))
+		return "user";
 	return NULL;
 }
+
+/* The active profile (a->user); false without a valid one. */
+static bool app_user(struct ext_app *a)
+{
+	FILE *fp = fopen(ACTIVE_USER_FILE, "r");
+	size_t len;
+
+	if (!fp || !fgets(a->user, sizeof(a->user), fp))
+		a->user[0] = '\0';
+	if (fp)
+		fclose(fp);
+	trim(a->user);
+	len = strlen(a->user);
+	return len && strspn(a->user, "0123456789abcdef-") == len;
+}
+
+/* path resolved (it must exist) into out, inside USERDATA or the SD2 card. */
+static bool data_path(const char *path, char *out, size_t size)
+{
+	char real[PATH_MAX];
+
+	if (!realpath(path, real) || strlen(real) >= size)
+		return false;
+	if (strncmp(real, "/userdata/", 10) && strncmp(real, SD2_ROOT "/", strlen(SD2_ROOT) + 1))
+		return false;
+	copy_text(out, size, real);
+	return true;
+}
+
+/*
+ * A user emulator (see the header, LAUNCH_EMULATOR): its folder
+ * /userdata/emulators/<id> with emulator.conf (NAME, SYSTEMS, EXEC as an
+ * application's), the game emud resolved and emud's saves and states
+ * folders for it, all inside USERDATA or the SD2 card.
+ */
+static const char *emu_load(const char *id, const char *system, const char *content,
+			    const char *saves, const char *states, struct ext_app *a)
+{
+	char path[PATH_MAX], line[1024], exec[PATH_MAX] = "", systems[512] = "", real[PATH_MAX];
+	size_t len = strlen(id);
+	bool listed = false;
+	struct stat st;
+	char *word, *save, *slash;
+	FILE *fp;
+
+	memset(a, 0, sizeof(*a));
+	if (!len || len >= sizeof(a->id) || id[0] == '-' ||
+	    strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") != len)
+		return "emulator";
+	len = strlen(system);
+	if (!len || len >= sizeof(a->system) || strspn(system, "abcdefghijklmnopqrstuvwxyz0123456789_-") != len)
+		return "system";
+	snprintf(path, sizeof(path), USER_EMULATORS_DIR "/%s/emulator.conf", id);
+	fp = fopen(path, "r");
+	if (!fp)
+		return "emulator";
+	while (fgets(line, sizeof(line), fp)) {
+		char *eq;
+
+		trim(line);
+		if (line[0] == '#' || !(eq = strchr(line, '=')))
+			continue;
+		*eq++ = '\0';
+		if (!strcmp(line, "EXEC"))
+			copy_text(exec, sizeof(exec), eq);
+		else if (!strcmp(line, "SYSTEMS"))
+			copy_text(systems, sizeof(systems), eq);
+	}
+	fclose(fp);
+	for (word = strtok_r(systems, ", ", &save); word; word = strtok_r(NULL, ", ", &save))
+		if (!strcmp(word, system))
+			listed = true;
+	if (!listed)
+		return "system";
+	if (!exec[0] || exec[0] == '/' || strstr(exec, "..") ||
+	    strspn(exec, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+/ ") != strlen(exec))
+		return "exec";
+	copy_text(a->id, sizeof(a->id), id);
+	snprintf(a->dir, sizeof(a->dir), USER_EMULATORS_DIR "/%s", id);
+	copy_text(a->exec, sizeof(a->exec), exec);
+	snprintf(path, sizeof(path), "%s/%s", a->dir, exec);
+	if (lstat(a->dir, &st) != 0 || !S_ISDIR(st.st_mode) || stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+		return "exec";
+	if (!data_path(content, real, sizeof(real)) || stat(real, &st) != 0 || !S_ISREG(st.st_mode) ||
+	    !(slash = strrchr(real, '/')) || strlen(slash + 1) >= sizeof(a->game_file))
+		return "game";
+	copy_text(a->game_file, sizeof(a->game_file), slash + 1);
+	*slash = '\0';
+	copy_text(a->game_dir, sizeof(a->game_dir), real);
+	if (!app_user(a))
+		return "user";
+	/* Writable: only the active profile's own folders (or SD2's). */
+	snprintf(path, sizeof(path), USERS_DIR "/%s/", a->user);
+	if (!data_path(saves, a->saves_dir, sizeof(a->saves_dir)) ||
+	    !data_path(states, a->states_dir, sizeof(a->states_dir)) ||
+	    (strncmp(a->saves_dir, path, strlen(path)) && strncmp(a->saves_dir, SD2_ROOT "/", strlen(SD2_ROOT) + 1)) ||
+	    (strncmp(a->states_dir, path, strlen(path)) && strncmp(a->states_dir, SD2_ROOT "/", strlen(SD2_ROOT) + 1)) ||
+	    stat(a->saves_dir, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    stat(a->states_dir, &st) != 0 || !S_ISDIR(st.st_mode))
+		return "storage";
+	snprintf(a->config_dir, sizeof(a->config_dir), USERS_DIR "/%s/appdata", a->user);
+	(void)mkdir(a->config_dir, 0755);
+	len = strlen(a->config_dir);
+	snprintf(a->config_dir + len, sizeof(a->config_dir) - len, "/user_%s", id);
+	if (mkdir(a->config_dir, 0755) != 0 && errno != EEXIST)
+		return "storage";
+	copy_text(a->system, sizeof(a->system), system);
+	a->emulator = true;
+	return NULL;
+}
+
+static const char *start_app_session(void);
 
 static const char *launch_app(const char *id)
 {
 	const char *error;
-	int slot;
-	pid_t pid;
 
 	if (session.state != SESSION_IDLE)
 		return "busy";
 	error = app_load(id, &app_run);
 	if (error)
 		return error;
+	return start_app_session();
+}
+
+/* LAUNCH_EMULATOR: a session like an application's (gamepads, Quick Menu
+ * pause/quit), play time to libraryd under the game id. */
+static const char *launch_emulator(char **args)
+{
+	const char *error;
+
+	if (session.state != SESSION_IDLE)
+		return "busy";
+	if (strlen(args[1]) != 16 || strspn(args[1], "0123456789abcdef") != 16)
+		return "game";
+	error = emu_load(args[0], args[2], args[3], args[4], args[5], &app_run);
+	if (error)
+		return error;
+	error = start_app_session();
+	if (error)
+		return error;
+	copy_text(session.game, sizeof(session.game), args[1]);
+	library_session("SESSION_BEGIN", session.game);
+	return NULL;
+}
+
+/* The session of app_run (app_load() or emu_load()). */
+static const char *start_app_session(void)
+{
+	char label[80];
+	int slot;
+	pid_t pid;
+
 	if (!cgroup_ready)
 		return "sandbox";
 	slot = free_job();
@@ -2172,8 +2361,10 @@ static const char *launch_app(const char *id)
 	session.battery_ms = monotonic_ms() + BATTERY_MS;
 	session.portmaster = false;
 	session.port[0] = '\0';
-	copy_text(session.app, sizeof(session.app), id);
-	log_msg("portsd: session app %s pid=%d", id, (int)pid);
+	snprintf(label, sizeof(label), "%s%s", app_run.emulator ? "user_" : "", app_run.id);
+	copy_text(session.app, sizeof(session.app), label);
+	session.emulator = app_run.emulator;
+	log_msg("portsd: session %s %s pid=%d", app_run.emulator ? "emulator" : "app", app_run.id, (int)pid);
 	return NULL;
 }
 
@@ -2902,7 +3093,7 @@ static void reap_children(void)
 
 static void handle_command(struct client *c, char *line)
 {
-	char *args[2] = { NULL, NULL };
+	char *args[6] = { NULL };
 	char *p;
 	int argc = 0;
 
@@ -2910,7 +3101,7 @@ static void handle_command(struct client *c, char *line)
 	p = strchr(line, '\t');
 	if (p) {
 		*p++ = '\0';
-		while (p && argc < 2) {
+		while (p && argc < 6) {
 			args[argc++] = p;
 			p = strchr(p, '\t');
 			if (p)
@@ -2947,6 +3138,21 @@ static void handle_command(struct client *c, char *line)
 			char text[64];
 
 			log_msg("portsd: launch refused: %s", error);
+			snprintf(text, sizeof(text), "ERR %s\n", error);
+			reply(c, text);
+			return;
+		}
+		reply(c, "OK\n");
+		notify_subscribers();
+	} else if (!strcmp(line, "LAUNCH_EMULATOR") && argc == 6) {
+		/* From emud only in practice: <id> <game id> <system> <game
+		 * file> <saves folder> <states folder>. */
+		const char *error = launch_emulator(args);
+
+		if (error) {
+			char text[64];
+
+			log_msg("portsd: launch of emulator %s refused: %s", args[0], error);
 			snprintf(text, sizeof(text), "ERR %s\n", error);
 			reply(c, text);
 			return;

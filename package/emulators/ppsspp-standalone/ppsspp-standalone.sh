@@ -6,7 +6,18 @@
 set -u
 config=${NUUBOS_CONFIG:?}
 mkdir -p "$config" "${NUUBOS_SAVES:?}"
-[ -f "$config/ppsspp.ini" ] || cp /usr/share/nuubos/emulation/standalone/ppsspp.ini "$config/ppsspp.ini"
+if [ -f "$config/ppsspp.ini" ]; then
+	# Defaults added after the first seed, once (the user may change them
+	# afterwards in PPSSPP's menu): smooth audio playback (beacon nightly 4;
+	# the classic mode sped the sound up after every slowdown).
+	if [ ! -f "$config/.nuubos-defaults-1" ]; then
+		sed -i 's/^AudioSyncMode = .*/AudioSyncMode = 0/; s/^FillAudioGaps = .*/FillAudioGaps = True/' "$config/ppsspp.ini"
+		: > "$config/.nuubos-defaults-1"
+	fi
+else
+	cp /usr/share/nuubos/emulation/standalone/ppsspp.ini "$config/ppsspp.ini"
+	: > "$config/.nuubos-defaults-1"
+fi
 export NUUBOS_PPSSPP_CONFIG="$config"
 export NUUBOS_PPSSPP_MEMSTICK="$NUUBOS_SAVES"
 export SDL_AUDIODRIVER=alsa

@@ -1394,9 +1394,9 @@
 1393=RetroArch nu a putut fi deschis
 1394=RETROARCH
 1395=Ieșire din RetroArch
-1396=Resetează RetroArch
-1397=Readuce la valorile implicite opțiunile RetroArch, opțiunile nucleelor și remapările utilizatorului curent. Jocurile, salvările și stările rămân.
-1398=Setările RetroArch au fost resetate
+1396=Resetează setările emulatoarelor
+1397=Readuce la valorile implicite nuubOS setările emulatoarelor utilizatorului curent: opțiunile RetroArch și ale nucleelor, remapările, modificările din meniurile emulatoarelor și emulatoarele independente. Jocurile, salvările și stările rămân.
+1398=Setările emulatoarelor au fost resetate
 1399=Disc
 1400=Discul {0}
 1401={0} din {1}

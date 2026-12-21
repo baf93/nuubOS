@@ -10,7 +10,11 @@ NUUBOS_PPSSPP_MEMSTICK / NUUBOS_PPSSPP_CONFIG, and the end of a game
 exits instead of showing the game browser. The nuubOS bezel
 (NUUBOS_RA_BEZEL, RetroArch patch 0010's look) and the performance overlay
 (OSD_TEXT, RetroArch patches 0004/0007) are drawn into the frame, and the
-picture follows nuubOS's Picture Position (NUUBOS_PICTURE_POSITION).
+picture follows nuubOS's Picture Position (NUUBOS_PICTURE_POSITION) and,
+for the session only, its Aspect, Scaling and Filter (NUUBOS_PICTURE_*): nuubOS's defaults
+give way to a change made in PPSSPP's menu (remembered in
+nuubos-user-changes), nuubOS's explicit choices win; what nuubOS sets is
+put back to the user's values before the ini is saved.
 
 Upstream-Status: Inappropriate [nuubOS specific]
 ---
@@ -18,10 +22,10 @@ Upstream-Status: Inappropriate [nuubOS specific]
  GPU/Common/PresentationCommon.cpp |  10 +
  UI/EmuScreen.cpp                  |   5 +
  UI/MainScreen.cpp                 |   7 +
- UI/NativeApp.cpp                  |  17 +-
- UI/NuubosControl.cpp              | 554 ++++++++++++++++++++++++++++++
- UI/NuubosControl.h                |  19 +
- 7 files changed, 613 insertions(+), 1 deletion(-)
+ UI/NativeApp.cpp                  |  18 +-
+ UI/NuubosControl.cpp              | 692 ++++++++++++++++++++++++++++++
+ UI/NuubosControl.h                |  22 +
+ 7 files changed, 755 insertions(+), 1 deletion(-)
  create mode 100644 UI/NuubosControl.cpp
  create mode 100644 UI/NuubosControl.h
 
@@ -122,7 +126,7 @@ index 1af913c..09b670f 100644
  
  	if (searchChanged_) {
 diff --git a/UI/NativeApp.cpp b/UI/NativeApp.cpp
-index 4a26924..23df688 100644
+index 4a26924..6dc9104 100644
 --- a/UI/NativeApp.cpp
 +++ b/UI/NativeApp.cpp
 @@ -133,6 +133,7 @@
@@ -176,12 +180,20 @@ index 4a26924..23df688 100644
  	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_DESKTOP) {
  		if (g_windowHidden && g_Config.bPauseWhenMinimized) {
  			sleep_ms(16, "window-hidden");
+@@ -1490,6 +1505,7 @@ void NativeShutdown() {
+ 		g_screenManager = nullptr;
+ 	}
+ 
++	NuubosControl::BeforeSave();
+ 	g_Config.Save("NativeShutdown");
+ 
+ 	g_i18nrepo.LogMissingKeys();
 diff --git a/UI/NuubosControl.cpp b/UI/NuubosControl.cpp
 new file mode 100644
-index 0000000..cf62680
+index 0000000..6765692
 --- /dev/null
 +++ b/UI/NuubosControl.cpp
-@@ -0,0 +1,554 @@
+@@ -0,0 +1,692 @@
 +// nuubOS: the emulation service (nuubos-emud) drives this standalone
 +// PPSSPP like it drives RetroArch: one command per line on stdin, replies
 +// on stdout, the same words and replies as RetroArch's stdin commands with
@@ -290,6 +302,143 @@ index 0000000..cf62680
 +	return active;
 +}
 +
++// nuubOS's Aspect, Scaling and Filter (emud: NUUBOS_PICTURE_*). User
++// decision 2026-12-21: nuubOS's tested defaults, but a change the user makes
++// in PPSSPP's own menu wins (remembered in nuubos-user-changes next to
++// ppsspp.ini); a choice of nuubOS's Game or System Settings
++// (NUUBOS_PICTURE_EXPLICIT) wins over both. Reset Emulator Settings goes
++// back to the defaults. What nuubOS sets is for the session only: the
++// user's own values are back before the ini is saved (BeforeSave).
++struct PictureValues {
++	bool stretch = false, integer = false;
++	float aspect = 1.0f;
++	int filter = SCALE_LINEAR;
++	std::vector<std::string> shaders;
++};
++static PictureValues savedPicture, appliedPicture;
++static bool pictureApplied[3];  // aspect, integer, filter
++static const char *const pictureGroups[3] = { "aspect", "integer", "filter" };
++
++static PictureValues CurrentPicture() {
++	const DisplayLayoutConfig &layout = g_Config.displayLayoutLandscape;
++	PictureValues v;
++	v.stretch = layout.bDisplayStretch;
++	v.integer = layout.bDisplayIntegerScale;
++	v.aspect = layout.fDisplayAspectRatio;
++	v.filter = layout.iDisplayFilter;
++	v.shaders = g_Config.vPostShaderNames;
++	return v;
++}
++
++static std::string UserChangesPath() {
++	const char *dir = getenv("NUUBOS_PPSSPP_CONFIG");
++	return dir && dir[0] ? std::string(dir) + "/nuubos-user-changes" : "";
++}
++
++static bool UserChanged(const char *group) {
++	std::string path = UserChangesPath();
++	char line[64];
++	bool found = false;
++	FILE *fp = path.empty() ? nullptr : fopen(path.c_str(), "r");
++	if (!fp)
++		return false;
++	while (fgets(line, sizeof(line), fp)) {
++		line[strcspn(line, "\r\n")] = 0;
++		if (!strcmp(line, group))
++			found = true;
++	}
++	fclose(fp);
++	return found;
++}
++
++static void MarkUserChanged(const char *group) {
++	std::string path = UserChangesPath();
++	if (path.empty() || UserChanged(group))
++		return;
++	FILE *fp = fopen(path.c_str(), "a");
++	if (fp) {
++		fprintf(fp, "%s\n", group);
++		fclose(fp);
++	}
++}
++
++static bool Listed(const char *list, const char *word) {
++	std::string l = std::string(",") + (list ? list : "") + ",";
++	return l.find(std::string(",") + word + ",") != std::string::npos;
++}
++
++static void ApplyPicture() {
++	const char *aspect = getenv("NUUBOS_PICTURE_ASPECT");
++	const char *integer = getenv("NUUBOS_PICTURE_INTEGER");
++	const char *filter = getenv("NUUBOS_PICTURE_FILTER");
++	const char *explicitList = getenv("NUUBOS_PICTURE_EXPLICIT");
++	DisplayLayoutConfig &layout = g_Config.displayLayoutLandscape;
++	const float native = 480.0f / 272.0f;
++
++	if (!aspect || !integer || !filter)
++		return;
++	savedPicture = CurrentPicture();
++	for (int g = 0; g < 3; g++)
++		pictureApplied[g] = Listed(explicitList, pictureGroups[g]) || !UserChanged(pictureGroups[g]);
++
++	// Shape: the PSP's own (core, square pixels), 4:3, 16:9 or the whole
++	// screen (full).
++	if (pictureApplied[0]) {
++		layout.bDisplayStretch = !strcmp(aspect, "full");
++		layout.fDisplayAspectRatio = !strcmp(aspect, "4:3") ? (4.0f / 3.0f) / native :
++					     !strcmp(aspect, "16:9") ? (16.0f / 9.0f) / native : 1.0f;
++	}
++	if (pictureApplied[1])
++		layout.bDisplayIntegerScale = !strcmp(integer, "1");
++	// Filter: sharp = PPSSPP's sharp bilinear upscaler (RetroArch's sharp
++	// shader), smooth = bilinear, pixel/grid = nearest, crt = its CRT
++	// shader; custom (a RetroArch preset of the user's) keeps PPSSPP's own.
++	if (pictureApplied[2] && strcmp(filter, "custom")) {
++		layout.iDisplayFilter = !strcmp(filter, "pixel") || !strcmp(filter, "grid") ? SCALE_NEAREST : SCALE_LINEAR;
++		g_Config.vPostShaderNames.clear();
++		if (!strcmp(filter, "sharp"))
++			g_Config.vPostShaderNames.push_back("UpscaleSharpBilinear");
++		else if (!strcmp(filter, "crt"))
++			g_Config.vPostShaderNames.push_back("CRT");
++	}
++	appliedPicture = CurrentPicture();
++}
++
++void BeforeSave() {
++	DisplayLayoutConfig &layout = g_Config.displayLayoutLandscape;
++	PictureValues now = CurrentPicture();
++
++	if (muted && savedVolume >= 0)
++		g_Config.iGameVolume = savedVolume;
++	// What nuubOS set goes back to the user's value, unless the user
++	// changed it in PPSSPP's menu meanwhile: that is kept and wins from
++	// now on.
++	if (pictureApplied[0]) {
++		if (now.stretch != appliedPicture.stretch || now.aspect != appliedPicture.aspect) {
++			MarkUserChanged("aspect");
++		} else {
++			layout.bDisplayStretch = savedPicture.stretch;
++			layout.fDisplayAspectRatio = savedPicture.aspect;
++		}
++	}
++	if (pictureApplied[1]) {
++		if (now.integer != appliedPicture.integer)
++			MarkUserChanged("integer");
++		else
++			layout.bDisplayIntegerScale = savedPicture.integer;
++	}
++	if (pictureApplied[2]) {
++		if (now.filter != appliedPicture.filter || now.shaders != appliedPicture.shaders) {
++			MarkUserChanged("filter");
++		} else {
++			layout.iDisplayFilter = savedPicture.filter;
++			g_Config.vPostShaderNames = savedPicture.shaders;
++		}
++	}
++	for (int g = 0; g < 3; g++)
++		pictureApplied[g] = false;
++}
++
 +void Init() {
 +	const char *base = getenv("NUUBOS_STATE_BASE");
 +	const char *shots = getenv("NUUBOS_SCREENSHOTS");
@@ -297,6 +446,7 @@ index 0000000..cf62680
 +	if (!base || !base[0])
 +		return;
 +	active = true;
++	ApplyPicture();
 +	stateBase = base;
 +	screenshots = shots ? shots : "";
 +	std::thread(ReaderThread).detach();
@@ -738,10 +888,10 @@ index 0000000..cf62680
 +}  // namespace NuubosControl
 diff --git a/UI/NuubosControl.h b/UI/NuubosControl.h
 new file mode 100644
-index 0000000..2e95813
+index 0000000..34674e1
 --- /dev/null
 +++ b/UI/NuubosControl.h
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,22 @@
 +#pragma once
 +
 +#include <string>
@@ -752,6 +902,9 @@ index 0000000..2e95813
 +// nuubOS: stdin control by the emulation service (NuubosControl.cpp).
 +namespace NuubosControl {
 +	void Init();
++	// The user's own settings back (volume, display) before the
++	// configuration is saved at exit.
++	void BeforeSave();
 +	bool Active();
 +	// Runs the commands received since the last frame (main thread).
 +	void Process();

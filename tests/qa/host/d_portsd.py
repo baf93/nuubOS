@@ -7,7 +7,7 @@ PortMaster install or check unless the user removed it), per-port media access
 (persisted), session commands refused without a session, launches of
 missing ports or games refused. Real port sessions (sandbox, mounts,
 pause/resume) are the console's (PORT-1)."""
-# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER daemon:portsd:RT_INSTALL daemon:portsd:RT_CANCEL daemon:portsd:RT_REMOVE daemon:portsd:LAUNCH_APP
+# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER daemon:portsd:RT_INSTALL daemon:portsd:RT_CANCEL daemon:portsd:RT_REMOVE daemon:portsd:LAUNCH_APP daemon:portsd:LAUNCH_EMULATOR
 import os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
 import sandbox  # noqa: E402
@@ -124,6 +124,40 @@ try:
                            ('acc', 'access', 'unknown ACCESS word'), ('qa', 'user', 'saves without an active user')):
         r = c('LAUNCH_APP', aid)
         check('LAUNCH_APP %s refused (%s): %s' % (what, err, r.strip()), r == 'ERR %s\n' % err)
+    # User emulators (docs/dev/emulation.md): LAUNCH_EMULATOR from emud,
+    # every refusal; the real launch is the console's.
+    emus, user = '/userdata/emulators', '0123abcd-0000-4000-8000-00000000aaaa'
+    os.makedirs(d.path(emus + '/qemu/bin'), exist_ok=True)
+    open(d.path(emus + '/qemu/bin/run.sh'), 'w').write('#!/bin/sh\nsleep 5\n')
+    open(d.path(emus + '/qemu/emulator.conf'), 'w').write('NAME=QA Emu\nSYSTEMS=psx, n64\nEXEC=bin/run.sh\n')
+    os.makedirs(d.path(emus + '/bad'), exist_ok=True)
+    open(d.path(emus + '/bad/emulator.conf'), 'w').write('NAME=Bad\nSYSTEMS=psx\nEXEC=../qemu/bin/run.sh\n')
+    os.makedirs(d.path('/userdata/roms/psx'), exist_ok=True)
+    open(d.path('/userdata/roms/psx/Game.cue'), 'w').write('qa')
+    base = '/userdata/users/' + user
+    for sub in ('/saves/psx', '/states/psx'):
+        os.makedirs(d.path(base + sub), exist_ok=True)
+    game, gid = '/userdata/roms/psx/Game.cue', '0123456789abcdef'
+    emu = lambda eid='qemu', g=gid, system='psx', content=game, saves=base + '/saves/psx', states=base + '/states/psx': \
+        c('LAUNCH_EMULATOR', eid, g, system, content, saves, states)
+    check('LAUNCH_EMULATOR without an active user refused', emu() == 'ERR user\n')
+    os.makedirs(d.path('/run/nuubos/user'), exist_ok=True)
+    open(d.path('/run/nuubos/user/active'), 'w').write(user + '\n')
+    r = emu()
+    check('LAUNCH_EMULATOR valid request passes the checks: ' + r.strip(), r == 'ERR sandbox\n')
+    check('LAUNCH_EMULATOR made the profile config folder', os.path.isdir(d.path(base + '/appdata/user_qemu')))
+    for args, err, what in (({'eid': 'nope'}, 'emulator', 'unknown emulator'),
+                            ({'eid': 'Bad/Id'}, 'emulator', 'id with bad characters'),
+                            ({'eid': 'bad'}, 'exec', 'EXEC out of its folder'),
+                            ({'system': 'gba'}, 'system', 'system not in SYSTEMS'),
+                            ({'g': 'xyz'}, 'game', 'bad game id'),
+                            ({'content': '/etc/passwd'}, 'game', 'game outside USERDATA'),
+                            ({'content': '/userdata/roms/psx/None.cue'}, 'game', 'missing game file'),
+                            ({'saves': '/userdata'}, 'storage', 'saves outside the profile'),
+                            ({'states': '/userdata/users/' + user + '/../../roms'}, 'storage', 'states escaping the profile')):
+        r = emu(**args)
+        check('LAUNCH_EMULATOR %s refused (%s): %s' % (what, err, r.strip()), r == 'ERR %s\n' % err)
+    check('LAUNCH_EMULATOR with too few fields unknown', not c('LAUNCH_EMULATOR', 'qemu', gid).startswith('OK'))
     check('PRE_POWER sleep', c('PRE_POWER', 'sleep') == 'OK\n')
     d.restart()
     check('after restart: PortMaster installed, media access kept', kv(d.cmd('STATUS'), 'portmaster') == 'installed' and d.cmd('MEDIA_ACCESS\tQA Game.sh') == 'OK 1\n')

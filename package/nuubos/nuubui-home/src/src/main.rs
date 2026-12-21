@@ -4838,8 +4838,8 @@ pub(crate) fn recovery_rows(ui: &HomeWindow) -> Vec<(String, GenRow, bool)> {
             prompt("reset-user", tr(ui, 513, "Resets the current user's preferences, controls and app settings. Saves are kept. The console restarts."))), has_user),
         /* User request 2026-10-27: only RetroArch's own configuration
          * (nuubos-emud RESET_RETROARCH). */
-        ("reset-retroarch".to_owned(), gameui::row(tr(ui, 1396, "Reset RetroArch Settings"), String::new(),
-            prompt("reset-retroarch", tr(ui, 1397, "Puts the current user's RetroArch options, core options and remaps back to the defaults. Games, saves and states are kept."))), has_user),
+        ("reset-retroarch".to_owned(), gameui::row(tr(ui, 1396, "Reset Emulator Settings"), String::new(),
+            prompt("reset-retroarch", tr(ui, 1397, "Puts the current user's emulator settings back to the nuubOS defaults: RetroArch and core options, remaps, changes made in the emulators' own menus and the standalone emulators. Games, saves and states are kept."))), has_user),
         ("reset-factory".to_owned(), gameui::row(tr(ui, 510, "Factory Reset"), String::new(),
             prompt("reset-factory", tr(ui, 514, "Erases users, settings, Wi-Fi networks and Bluetooth pairings, then starts the initial setup. Games and BIOS are kept."))), true),
         ("reset-all".to_owned(), gameui::row(tr(ui, 511, "Full Factory Reset"), String::new(),
@@ -4893,7 +4893,7 @@ pub(crate) fn recovery_confirm(ui: &HomeWindow, key: &str) -> bool {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
                         let text = if ok {
-                            tr(&ui, 1398, "RetroArch settings reset")
+                            tr(&ui, 1398, "Emulator settings reset")
                         } else {
                             tr(&ui, 507, "The recovery operation failed")
                         };

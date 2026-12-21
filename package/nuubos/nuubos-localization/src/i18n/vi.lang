@@ -1394,9 +1394,9 @@
 1393=Không thể mở RetroArch
 1394=RETROARCH
 1395=Thoát RetroArch
-1396=Đặt lại RetroArch
-1397=Đưa tùy chọn RetroArch, tùy chọn lõi và gán lại phím của người dùng hiện tại về mặc định. Trò chơi, bản lưu và trạng thái được giữ nguyên.
-1398=Đã đặt lại cài đặt RetroArch
+1396=Đặt lại cài đặt trình giả lập
+1397=Đưa cài đặt trình giả lập của người dùng hiện tại về mặc định của nuubOS: tùy chọn RetroArch và lõi, gán lại phím, thay đổi trong menu riêng của trình giả lập và các trình giả lập độc lập. Trò chơi, bản lưu và trạng thái được giữ nguyên.
+1398=Đã đặt lại cài đặt trình giả lập
 1399=Đĩa
 1400=Đĩa {0}
 1401={0}/{1}

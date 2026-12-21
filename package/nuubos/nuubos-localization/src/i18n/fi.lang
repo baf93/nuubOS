@@ -1394,9 +1394,9 @@
 1393=RetroArchia ei voitu avata
 1394=RETROARCH
 1395=Sulje RetroArch
-1396=Palauta RetroArch
-1397=Palauttaa nykyisen käyttäjän RetroArch-asetukset, ytimien asetukset ja uudelleenmääritykset oletuksiin. Pelit, tallennukset ja tilat säilyvät.
-1398=RetroArchin asetukset palautettu
+1396=Palauta emulaattorien asetukset
+1397=Palauttaa nykyisen käyttäjän emulaattoriasetukset nuubOSin oletuksiin: RetroArchin ja ytimien asetukset, uudelleenmääritykset, emulaattorien omissa valikoissa tehdyt muutokset ja erilliset emulaattorit. Pelit, tallennukset ja tilat säilyvät.
+1398=Emulaattorien asetukset palautettu
 1399=Levy
 1400=Levy {0}
 1401={0}/{1}

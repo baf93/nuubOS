@@ -1394,9 +1394,9 @@
 1393=A RetroArch nem nyitható meg
 1394=RETROARCH
 1395=Kilépés a RetroArchból
-1396=RetroArch visszaállítása
-1397=Visszaállítja a jelenlegi felhasználó RetroArch-beállításait, magbeállításait és átkiosztásait. A játékok, mentések és állapotok megmaradnak.
-1398=RetroArch-beállítások visszaállítva
+1396=Emulátorbeállítások visszaállítása
+1397=Visszaállítja a jelenlegi felhasználó emulátorbeállításait a nuubOS alapértékeire: RetroArch- és magbeállítások, átkiosztások, az emulátorok saját menüiben tett módosítások és az önálló emulátorok. A játékok, mentések és állapotok megmaradnak.
+1398=Emulátorbeállítások visszaállítva
 1399=Lemez
 1400={0}. lemez
 1401={0}/{1}

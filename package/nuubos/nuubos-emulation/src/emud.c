@@ -215,6 +215,16 @@
 #define SESSION_CHEATS SESSION_DIR "/session.cht"
 #define CACHE_DIR USERDATA "/cache/retroarch"
 #define USERS_DIR USERDATA "/users"
+/* Emulators the user adds (nightly 4, item 4.10): a folder
+ * <USER_EMULATORS>/<id> with emulator.conf (NAME=, SYSTEMS=, EXEC=). Their
+ * emulator id is "user_<id>"; nuubos-portsd runs them in the ports
+ * sandbox (LAUNCH_EMULATOR), never emud: a program the user copied never
+ * runs with emud's rights. */
+#define USER_EMULATORS USERDATA "/emulators"
+#define USER_EMU_PREFIX "user_"
+#ifndef PORTS_SOCKET
+#define PORTS_SOCKET RUN_ROOT "/portsd.sock"
+#endif
 #ifndef STATE_USERS
 #define STATE_USERS "/state/users"
 #endif
@@ -243,6 +253,10 @@
 #define LIBRARY_TIMEOUT_MS 3000
 #define SCREENSHOT_TIMEOUT_MS 5000
 #define MAX_RESTORE_KEYS 48
+#define MAX_PREF_KEYS 16
+/* The RetroArch preferences a user changed in RetroArch's own menu
+ * (learned at the end of a session; pref_key), next to retroarch.cfg. */
+#define LEARNED_CFG "nuubos-user-changes.cfg"
 /* Performance overlay: RetroArch frame rate sampled once a second. */
 #define OVERLAY_TICK_MS 1000
 /* Disc change: how long the game runs with the tray open before the new
@@ -442,6 +456,13 @@ struct session {
 	 * (value NULL = the key was absent). */
 	char ra_cfg[PATH_MAX];
 	int restore_count;
+	/* Preference keys of the session (pref_key): the value given to
+	 * RetroArch, compared with what it saves at exit. */
+	char pref_key[MAX_PREF_KEYS][48];
+	char pref_value[MAX_PREF_KEYS][256];
+	int pref_count;
+	char learned_cfg[PATH_MAX];
+	struct timespec ra_cfg_mtime;  /* retroarch.cfg before the session */
 	char restore_key[MAX_RESTORE_KEYS][48];
 	char *restore_value[MAX_RESTORE_KEYS];
 	/* The user's settings when the game started (hotkeys and overlay
@@ -472,6 +493,13 @@ struct session {
 	char core_options[PATH_MAX];
 	/* NUUBOS_RA_BEZEL for RetroArch (patch 0010), "" = no bezel. */
 	char bezel_env[1024];
+	/* The picture for a standalone emulator (write_presentation): shape
+	 * (aspect value or "core"), integer scaling, filter (sharp, smooth,
+	 * pixel, grid, crt or custom = the user's RetroArch preset). */
+	char picture_aspect[8];
+	bool picture_integer;
+	char picture_filter[8];
+	char picture_explicit[32];  /* the ones nuubOS's settings name: aspect,integer,filter */
 	/* Per-game Square Pixels: NUUBOS_RA_PIXEL_CROP (patch 0014). */
 	bool pixel_crop;
 	int nds_layout;
@@ -1910,6 +1938,7 @@ static int retroarch_language(const char *user)
  */
 static void content_base_name(const char *content, char *out, size_t size);
 static bool list_has(const char *list, const char *name);
+static bool user_emulator(const char *core, const char *system, char *name, size_t name_size);
 
 /* A field ("key = "value"") of a core's libretro core-info file; "" when
  * the file or the field is missing. */
@@ -1921,6 +1950,12 @@ static void core_info_value(const char *core, const char *key, char *out, size_t
 	FILE *fp;
 
 	out[0] = '\0';
+	/* A user emulator: its NAME is its name and its folder name. */
+	if (!strncmp(core, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX))) {
+		if (!strcmp(key, "display_name") || !strcmp(key, "corename"))
+			(void)user_emulator(core, NULL, out, size);
+		return;
+	}
 	snprintf(path, sizeof(path), CORE_INFO_DIR "/%s_libretro.info", core);
 	fp = fopen(path, "r");
 	if (!fp) {
@@ -2054,6 +2089,105 @@ static void downloaded_cores(const char *system, char *out, size_t size)
  * "dsk:-flop1,woz:-flop1"), from the optional cores.conf fields 3-4. */
 static char resolved_machine[64];
 static char resolved_media[256];
+
+/* A user emulator: "user_<id>" with a manifest that has EXEC and, when
+ * system is given, lists it in SYSTEMS. name gets NAME (or the id). */
+static bool user_emulator(const char *core, const char *system, char *name, size_t name_size)
+{
+	char path[PATH_MAX], line[512], systems[256] = "", exec[PATH_MAX] = "", title[128] = "";
+	const char *id = core + strlen(USER_EMU_PREFIX);
+	size_t len;
+	bool listed = !system;
+	FILE *fp;
+
+	if (strncmp(core, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX)))
+		return false;
+	len = strlen(id);
+	if (!len || len > 63 || id[0] == '-' || strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") != len)
+		return false;
+	snprintf(path, sizeof(path), USER_EMULATORS "/%s/emulator.conf", id);
+	if (!(fp = fopen(path, "r")))
+		return false;
+	while (fgets(line, sizeof(line), fp)) {
+		char *eq, *key;
+
+		trim(line);
+		if (line[0] == '#' || !(eq = strchr(line, '=')))
+			continue;
+		*eq++ = '\0';
+		trim(line);
+		trim(eq);
+		key = line;
+		if (!strcmp(key, "NAME"))
+			copy_text(title, sizeof(title), eq);
+		else if (!strcmp(key, "SYSTEMS"))
+			copy_text(systems, sizeof(systems), eq);
+		else if (!strcmp(key, "EXEC"))
+			copy_text(exec, sizeof(exec), eq);
+	}
+	fclose(fp);
+	if (!exec[0])
+		return false;
+	if (system) {
+		char *save = NULL;
+
+		for (char *w = strtok_r(systems, " ,", &save); w && !listed; w = strtok_r(NULL, " ,", &save))
+			listed = !strcmp(w, system);
+	}
+	if (listed && name)
+		copy_text(name, name_size, title[0] ? title : id);
+	return listed;
+}
+
+
+/* The user emulators of a system, appended to a comma list. */
+static void user_emulators(const char *system, char *out, size_t size)
+{
+	struct dirent **names = NULL;
+	int n = scandir(USER_EMULATORS, &names, NULL, alphasort);
+
+	for (int i = 0; i < n; i++) {
+		char core[80];
+
+		snprintf(core, sizeof(core), USER_EMU_PREFIX "%s", names[i]->d_name);
+		if (names[i]->d_name[0] != '.' && user_emulator(core, system, NULL, 0) &&
+		    !list_has(out, core) && strlen(out) + strlen(core) + 2 < size) {
+			if (out[0])
+				strcat(out, ",");
+			strcat(out, core);
+		}
+		free(names[i]);
+	}
+	free(names);
+}
+
+/* "core_name=user_<id>\t<NAME>" lines (GAME_SETTINGS) for the user
+ * emulators of a cores list: the Emulator setting shows their names. */
+static void user_emulator_names(const char *cores, char *out, size_t size)
+{
+	char list[512], name[128];
+	char *word, *save;
+	size_t used = 0;
+
+	out[0] = '\0';
+	copy_text(list, sizeof(list), cores);
+	for (word = strtok_r(list, ",", &save); word; word = strtok_r(NULL, ",", &save)) {
+		int n;
+
+		if (strncmp(word, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX)) ||
+		    !user_emulator(word, NULL, name, sizeof(name)) || !name[0])
+			continue;
+		for (char *p = name; *p; p++)
+			if (*p == '\t' || *p == '\n')
+				*p = ' ';
+		n = snprintf(out + used, size - used, "core_name=%s\t%s\n", word, name);
+		if (n < 0 || (size_t)n >= size - used) {
+			out[used] = '\0';
+			break;
+		}
+		used += (size_t)n;
+	}
+}
 
 /* A standalone emulator of that id is installed (path = its executable). */
 static bool standalone_core(const char *core, char *path, size_t size)
@@ -2473,6 +2607,7 @@ static void available_cores(const char *system, char *out, size_t size)
 	}
 	fclose(fp);
 	downloaded_cores(system, out, size);
+	user_emulators(system, out, size);
 }
 
 static bool list_has(const char *list, const char *name)
@@ -3410,6 +3545,134 @@ static bool raproxy_ensure(const char *user, const struct achievements *a)
 /* User RetroArch keys restored after a session                         */
 /* ------------------------------------------------------------------ */
 
+static void remember_key(const char *key);
+
+/* A "key = "value"" line of a RetroArch config file; false without one. */
+static bool cfg_value(const char *path, const char *key, char *out, size_t size)
+{
+	char line[1024];
+	size_t klen = strlen(key);
+	bool found = false;
+	FILE *fp = fopen(path, "r");
+
+	if (!fp)
+		return false;
+	while (fgets(line, sizeof(line), fp)) {
+		char *p = line, *end;
+
+		if (strncmp(p, key, klen) != 0)
+			continue;
+		p += klen;
+		while (*p == ' ')
+			p++;
+		if (*p++ != '=')
+			continue;
+		while (*p == ' ')
+			p++;
+		if (*p == '"')
+			p++;
+		trim(p);
+		if ((end = strrchr(p, '"')))
+			*end = '\0';
+		copy_text(out, size, p);
+		found = true;
+	}
+	fclose(fp);
+	return found;
+}
+
+/*
+ * A preference of the session (user decision 2026-12-21: nuubOS's tested
+ * defaults, but a change the user makes in the emulator wins; Reset
+ * Emulator Settings is the way back): nuubOS's value, or the one the user
+ * chose in RetroArch's menu (LEARNED_CFG) unless nuubOS's Game or System
+ * Settings name one (explicit). learn_user_changes() keeps what the user
+ * changes during the session.
+ */
+static void pref_key(FILE *fp, const char *key, const char *value, bool explicit)
+{
+	char learned[256];
+	int n = session.pref_count;
+
+	remember_key(key);
+	if (!explicit && session.learned_cfg[0] && cfg_value(session.learned_cfg, key, learned, sizeof(learned)))
+		value = learned;
+	fprintf(fp, "%s = \"%s\"\n", key, value);
+	for (int i = 0; i < n; i++)
+		if (!strcmp(session.pref_key[i], key)) {
+			copy_text(session.pref_value[i], sizeof(session.pref_value[i]), value);
+			return;
+		}
+	if (n >= MAX_PREF_KEYS)
+		return;
+	copy_text(session.pref_key[n], sizeof(session.pref_key[n]), key);
+	copy_text(session.pref_value[n], sizeof(session.pref_value[n]), value);
+	session.pref_count++;
+}
+
+/* A key of LEARNED_CFG set to value (the file rewritten). */
+static void learn_key(const char *key, const char *value)
+{
+	char tmp[PATH_MAX + 8], line[1024];
+	size_t klen = strlen(key);
+	bool done = false;
+	FILE *in = fopen(session.learned_cfg, "r"), *out;
+
+	snprintf(tmp, sizeof(tmp), "%s.tmp", session.learned_cfg);
+	out = fopen(tmp, "w");
+	if (!out) {
+		if (in)
+			fclose(in);
+		return;
+	}
+	while (in && fgets(line, sizeof(line), in)) {
+		const char *p = line + klen;
+
+		if (!strncmp(line, key, klen) && (*p == ' ' || *p == '=')) {
+			if (!done)
+				fprintf(out, "%s = \"%s\"\n", key, value);
+			done = true;
+		} else {
+			fputs(line, out);
+		}
+	}
+	if (in)
+		fclose(in);
+	if (!done)
+		fprintf(out, "%s = \"%s\"\n", key, value);
+	if (close_synced(out) != 0 || rename(tmp, session.learned_cfg) != 0)
+		unlink(tmp);
+}
+
+/* After RetroArch saved its configuration at exit: a preference it saved
+ * with another value than the session gave was changed by the user in
+ * RetroArch's menu, and wins from now on (pref_key). */
+static void learn_user_changes(void)
+{
+	char saved[256];
+	struct stat st;
+
+	/* Only what RetroArch itself saved at its exit: not after a crash or
+	 * a kill (the file still holds the user's values from before), never
+	 * for a standalone emulator. */
+	if (session.standalone || stat(session.ra_cfg, &st) != 0 ||
+	    (st.st_mtim.tv_sec == session.ra_cfg_mtime.tv_sec &&
+	     st.st_mtim.tv_nsec == session.ra_cfg_mtime.tv_nsec)) {
+		session.pref_count = 0;
+		return;
+	}
+	for (int i = 0; i < session.pref_count; i++) {
+		if (!session.learned_cfg[0] || !session.ra_cfg[0] ||
+		    !cfg_value(session.ra_cfg, session.pref_key[i], saved, sizeof(saved)) ||
+		    !strcmp(saved, session.pref_value[i]))
+			continue;
+		learn_key(session.pref_key[i], saved);
+		log_msg("emud: %s changed in RetroArch: %s -> %s", session.pref_key[i],
+			session.pref_value[i], saved);
+	}
+	session.pref_count = 0;
+}
+
 static void free_restore(void)
 {
 	for (int i = 0; i < session.restore_count; i++)
@@ -3641,16 +3904,18 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 {
 	char user_preset[PATH_MAX];
 	static char shader[PATH_MAX];
+	/* Always nuubOS's: the axis and Picture Position. The others are
+	 * preferences (pref_key). */
 	static const char *const keys[] = {
-		"aspect_ratio_index", "video_scale_integer",
-		"video_scale_integer_scaling", "video_scale_integer_axis",
+		"video_scale_integer_axis",
 		"video_viewport_bias_x", "video_viewport_bias_y",
-		"video_viewport_bias_portrait_x", "video_viewport_bias_portrait_y",
-		"video_shader_enable", "video_smooth", "video_crop_overscan", NULL,
+		"video_viewport_bias_portrait_x", "video_viewport_bias_portrait_y", NULL,
 	};
+	char number[16];
 	char screen[16];
 	bool crt;
 	bool bezel = false;
+	bool custom = false;
 	bool integer = true;
 	int index = 22; /* the core's aspect */
 	const char *scaling = "2"; /* VIDEO_SCALE_INTEGER_SCALING_SMART */
@@ -3695,19 +3960,22 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	if (!o->aspect[0] && !o->scaling[0] && session.settings.bezels)
 		bezel = true;
 
+	/* Shape, scaling and filter: nuubOS's choice when the Game or System
+	 * Settings name one, else the user's change in RetroArch, else
+	 * nuubOS's default (pref_key). */
+	snprintf(number, sizeof(number), "%d", index);
+	pref_key(fp, "aspect_ratio_index", number, o->aspect[0]);
+	pref_key(fp, "video_scale_integer", integer ? "true" : "false", o->scaling[0] || session.pixel_crop);
+	pref_key(fp, "video_scale_integer_scaling", scaling, o->scaling[0] || session.pixel_crop);
+	pref_key(fp, "video_crop_overscan", crop_overscan, o->scaling[0]);
+	pref_key(fp, "video_smooth", !strcmp(o->filter, "smooth") ? "true" : "false", o->filter[0]);
 	fprintf(fp,
-		"aspect_ratio_index = \"%d\"\n"
-		"video_scale_integer = \"%s\"\n"
-		"video_scale_integer_scaling = \"%s\"\n"
 		"video_scale_integer_axis = \"0\"\n"
 		"video_viewport_bias_x = \"0.500000\"\n"
 		"video_viewport_bias_y = \"%s\"\n"
 		"video_viewport_bias_portrait_x = \"0.500000\"\n"
-		"video_viewport_bias_portrait_y = \"%s\"\n"
-		"video_smooth = \"%s\"\n"
-		"video_crop_overscan = \"%s\"\n",
-		index, integer ? "true" : "false", scaling, bias_y, bias_y,
-		!strcmp(o->filter, "smooth") ? "true" : "false", crop_overscan);
+		"video_viewport_bias_portrait_y = \"%s\"\n",
+		bias_y, bias_y);
 
 	shader[0] = '\0';
 	session.bezel_env[0] = '\0';
@@ -3737,6 +4005,7 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 						 user_preset, sizeof(user_preset))) {
 		log_msg("emud: the user's RetroArch shader preset %s", user_preset);
 		copy_text(shader, sizeof(shader), user_preset);
+		custom = true;
 	} else if (crt) {
 		if (write_session_shader(SHADER_DIR "/crt.glsl") == 0)
 			copy_text(shader, sizeof(shader), SESSION_SHADER);
@@ -3746,7 +4015,15 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 		/* LCD Grid: the sharp filter with a faint pixel grid (nightly 3). */
 		copy_text(shader, sizeof(shader), SHADER_DIR "/lcd-grid.glslp");
 	}
-	fprintf(fp, "video_shader_enable = \"%s\"\n", shader[0] ? "true" : "false");
+	pref_key(fp, "video_shader_enable", shader[0] ? "true" : "false", o->filter[0] || crt || custom);
+	copy_text(session.picture_aspect, sizeof(session.picture_aspect), o->aspect[0] ? o->aspect : "core");
+	session.picture_integer = integer;
+	snprintf(session.picture_explicit, sizeof(session.picture_explicit), "%s%s%s",
+		 o->aspect[0] ? "aspect," : "", o->scaling[0] || session.pixel_crop ? "integer," : "",
+		 o->filter[0] || crt || custom ? "filter," : "");
+	copy_text(session.picture_filter, sizeof(session.picture_filter),
+		  custom ? "custom" :
+		  crt ? "crt" : o->filter[0] ? o->filter : "sharp");
 	return shader;
 }
 
@@ -4601,6 +4878,15 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 
 	if (mkdir_p(SESSION_DIR) != 0)
 		return -1;
+	snprintf(session.learned_cfg, sizeof(session.learned_cfg), "%s/" LEARNED_CFG, ra_dir);
+	session.pref_count = 0;
+	{
+		struct stat st;
+
+		memset(&session.ra_cfg_mtime, 0, sizeof(session.ra_cfg_mtime));
+		if (session.ra_cfg[0] && stat(session.ra_cfg, &st) == 0)
+			session.ra_cfg_mtime = st.st_mtim;
+	}
 	fp = fopen(tmp, "w");
 	if (!fp)
 		return -1;
@@ -4677,25 +4963,21 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 	 * CubeXX 39 -> 44 fps): the emulation thread no longer waits in
 	 * eglSwapBuffers for the display (3.6 -> 0.8 ms a frame), at the cost
 	 * of one frame of latency. Everything else keeps the user's value. */
-	remember_key("video_threaded");
 	if (!strcmp(session.system, "nds"))
-		fprintf(fp, "video_threaded = \"true\"\n");
+		pref_key(fp, "video_threaded", "true", false);
 	/* Every system runs the core late in the refresh, closer to the
 	 * vblank, so it reads the input later: RetroArch's automatic frame
 	 * delay (0 = target 3/4 of a frame) lowers the delay by itself when
 	 * the core's time no longer fits. Heavy systems too since Beacon
 	 * (2026-12-08, CubeXX): probe 45.3 -> 33.8 ms, frame pacing of real
 	 * games unchanged (docs/dev/input.md "Input latency, heavy systems"). */
-	remember_key("video_frame_delay");
-	remember_key("video_frame_delay_auto");
-	fprintf(fp, "video_frame_delay = \"0\"\nvideo_frame_delay_auto = \"true\"\n");
+	pref_key(fp, "video_frame_delay", "0", false);
+	pref_key(fp, "video_frame_delay_auto", "true", false);
 	/* The performance overlay line is drawn into the frame with the OSD
 	 * font (RetroArch notifications use widgets, not this font). */
-	remember_key("video_font_enable");
-	remember_key("video_font_path");
-	remember_key("video_font_size");
-	fprintf(fp, "video_font_enable = \"true\"\nvideo_font_path = \"%s\"\n"
-		"video_font_size = \"32.000000\"\n", OSD_FONT);
+	pref_key(fp, "video_font_enable", "true", false);
+	pref_key(fp, "video_font_path", OSD_FONT, false);
+	pref_key(fp, "video_font_size", "32.000000", false);
 	/* RetroArch's own notifications are off (nuubOS notifies save/load/
 	 * slot/fast-forward/screenshot itself); RetroAchievements popups are
 	 * separate widgets and stay (user request 2026-10-11). */
@@ -4971,6 +5253,13 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 		/* Picture Position (top, center, bottom): RetroArch gets it as
 		 * its viewport bias (write_presentation). */
 		setenv("NUUBOS_PICTURE_POSITION", session.settings.position, 1);
+		/* Aspect, Scaling and Filter as RetroArch gets them. */
+		setenv("NUUBOS_PICTURE_ASPECT", session.picture_aspect, 1);
+		setenv("NUUBOS_PICTURE_INTEGER", session.picture_integer ? "1" : "0", 1);
+		setenv("NUUBOS_PICTURE_FILTER", session.picture_filter, 1);
+		/* nuubOS's defaults give way to the user's changes in the
+		 * emulator; these are choices of nuubOS's settings (they win). */
+		setenv("NUUBOS_PICTURE_EXPLICIT", session.picture_explicit, 1);
 		snprintf(path, sizeof(path), "%s/appdata/%s", base, session.core);
 		setenv("NUUBOS_CONFIG", path, 1);
 		if (session.entry_state[0])
@@ -4986,6 +5275,37 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 	}
 	execv(bin, argv);
 	_exit(127);
+}
+
+/* LAUNCH_EMULATOR to nuubos-portsd for the resolved game (session.core
+ * is "user_<id>"). Nothing of emud's session is started. */
+static const char *launch_user_emulator(const char *saves, const char *states)
+{
+	char command[4 * PATH_MAX];
+	char answer[128];
+	int fd;
+
+	if (!user_emulator(session.core, session.system, NULL, 0))
+		return "no-core";
+	snprintf(command, sizeof(command), "LAUNCH_EMULATOR\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		 session.core + strlen(USER_EMU_PREFIX), session.game, session.system,
+		 session.content, saves, states);
+	fd = connect_socket(PORTS_SOCKET, 5000);
+	if (fd < 0)
+		return "emulator";
+	if (write_all(fd, command, strlen(command)) != 0 || read_line_fd(fd, answer, sizeof(answer)) != 0) {
+		close(fd);
+		return "emulator";
+	}
+	close(fd);
+	if (strcmp(answer, "OK")) {
+		log_msg("emud: user emulator %s refused by portsd: %s", session.core, answer);
+		return !strcmp(answer, "ERR busy") ? "busy" : "emulator";
+	}
+	log_msg("emud: %s started by portsd for %s", session.core, session.game);
+	/* portsd's session from here: emud stays idle. */
+	reset_session();
+	return NULL;
 }
 
 static const char *launch(const char *game, const char *mode, const char *net)
@@ -5015,6 +5335,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	char net_address[INET_ADDRSTRLEN] = "";
 	char net_port[8] = "";
 	char net_core[64] = "";
+	bool user_emu;
 
 	if (session.state != SESSION_IDLE)
 		return "busy";
@@ -5113,6 +5434,30 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			log_msg("emud: core override %s unavailable", overrides.core);
 		}
 	}
+	/* The system default may be a standalone emulator (PSP, beacon
+	 * nightly 4): a launch that needs RetroArch (netplay,
+	 * RetroAchievements) and names no emulator takes the first libretro
+	 * core of the system instead. An explicit choice stays as it is. */
+	if (!overrides.core[0] && (net[0] || achievements.enabled)) {
+		char exe[PATH_MAX], cores[512], *item, *save = NULL;
+
+		if (standalone_core(session.core, exe, sizeof(exe))) {
+			available_cores(session.system, cores, sizeof(cores));
+			for (item = strtok_r(cores, ",", &save); item;
+			     item = strtok_r(NULL, ",", &save)) {
+				if (standalone_core(item, exe, sizeof(exe)) ||
+				    !strncmp(item, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX)))
+					continue;
+				copy_text(session.core, sizeof(session.core), item);
+				core_file(session.core, core_path, sizeof(core_path));
+				log_msg("emud: %s for %s (netplay/achievements)", item, game);
+				break;
+			}
+		}
+	}
+	user_emu = !strncmp(session.core, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX));
+	if (user_emu && net[0])
+		return "net";
 	{
 		char exe[PATH_MAX];
 
@@ -5173,6 +5518,12 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	    mkdir_p(DOWNLOADED_CORES) != 0 || mkdir_p(CACHE_DIR) != 0 ||
 	    mkdir_p(BIOS_DIR) != 0)
 		return "storage";
+	/* A user emulator: portsd runs it in the ports sandbox with these
+	 * folders; the session is portsd's (Quick Menu pause/quit, play time). */
+	if (user_emu) {
+		place_bios(session.system);
+		return launch_user_emulator(saves, session.states_dir);
+	}
 	move_renamed_core_dirs(ra_dir);
 	if (!strcmp(session.core, MELONDS_NUUBOS))
 		migrate_nds_save(saves, session.content);
@@ -5621,16 +5972,17 @@ static const char *launch_menu(void)
 
 /*
  * RESET_RETROARCH (Settings → System → Recovery, user request 2026-10-27):
- * the active user's own RetroArch configuration back to the nuubOS
- * defaults: retroarch.cfg, the core options and config/ (core and game
- * overrides, remaps, the shader preset) go, and the next session seeds
- * them again. Saves, states, screenshots, playlists and nuubOS's Game
+ * the active user's own emulator configuration back to the nuubOS
+ * defaults: retroarch.cfg, the core options, the changes learned from
+ * RetroArch's menu (LEARNED_CFG), config/ (core and game overrides,
+ * remaps, the shader preset) and the standalone emulators' settings
+ * (appdata/<id>) go, and the next session seeds them again. Saves, states, screenshots, playlists and nuubOS's Game
  * Settings stay.
  */
 static void reset_retroarch(struct client *c)
 {
 	static const char *const files[] = {
-		"retroarch.cfg", "retroarch-core-options.cfg", "core-option-updates", NULL,
+		"retroarch.cfg", "retroarch-core-options.cfg", "core-option-updates", LEARNED_CFG, NULL,
 	};
 	char user[64];
 	char path[PATH_MAX];
@@ -5655,7 +6007,23 @@ static void reset_retroarch(struct client *c)
 	snprintf(path, sizeof(path), USERS_DIR "/%s/appdata/retroarch/config", user);
 	pid = fork();
 	if (pid == 0) {
-		execl("/bin/rm", "rm", "-rf", path, (char *)NULL);
+		/* With the settings of the standalone emulators (appdata/<id>,
+		 * seeded again at their next start). */
+		char *argv[40] = { "rm", "-rf", path };
+		int n = 3;
+		DIR *dir = opendir(STANDALONE_DIR);
+		struct dirent *de;
+
+		while (dir && n < 39 && (de = readdir(dir)) != NULL) {
+			char *dirpath;
+
+			if (de->d_name[0] == '.' ||
+			    asprintf(&dirpath, USERS_DIR "/%s/appdata/%s", user, de->d_name) < 0)
+				continue;
+			argv[n++] = dirpath;
+		}
+		argv[n] = NULL;
+		execv("/bin/rm", argv);
 		_exit(127);
 	}
 	while (pid > 0 && waitpid(pid, &status, 0) < 0 && errno == EINTR)
@@ -5785,6 +6153,7 @@ static void child_exited(int status)
 		notify_failed(ran < START_FAILURE_MS ? "start" : "crash");
 	if (session.shot_fd > 0)
 		notify_screenshot(false);
+	learn_user_changes();
 	restore_user_keys();
 	/* After RetroArch wrote its options at exit. */
 	restore_session_core_options();
@@ -6267,6 +6636,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 
 		char preset[PATH_MAX];
 		char ra_dir[PATH_MAX];
+		char names[1024];
 		const char *filter_default;
 
 		/* filter_default: what an empty filter gives (write_presentation) */
@@ -6314,6 +6684,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 				 settings.crt && !strcmp(screen, "crt") ? "crt" : "sharp";
 		remap_list(&o, remap, sizeof(remap));
 		remap_list(&sys, system_remap, sizeof(system_remap));
+		user_emulator_names(cores, names, sizeof(names));
 		len = snprintf(out, sizeof(out),
 			       "core=%s\ncore_default=%s\ncore_override=%s\ncores=%s\n"
 			       "aspect=%s\nscaling=%s\nfilter=%s\nfilter_default=%s\n"
@@ -6323,7 +6694,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       "frameskip_supported=%d\nframeskip=%s\nframeskip_default=%s\n"
 			       "system_core=%s\nsystem_aspect=%s\nsystem_scaling=%s\nsystem_filter=%s\nsystem_accuracy=%s\n"
 			       "system_pak=%s\nsystem_resolution=%s\nsystem_frameskip=%s\ngames=%d\n"
-			       "pad=%s\nremap=%s\nsystem_remap=%s\nend=1\n",
+			       "pad=%s\nremap=%s\nsystem_remap=%s\n%send=1\n",
 			       effective, def_core, o.core, cores, o.aspect, o.scaling, o.filter,
 			       filter_default,
 			       !strcmp(effective, MELONDS_NUUBOS) || flycast_core(effective),
@@ -6334,7 +6705,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       sys.core[0] && list_has(cores, sys.core) ? sys.core : "", sys.aspect, sys.scaling, sys.filter,
 			       sys.accuracy, sys.n64_pak, sys.resolution, sys.frameskip,
 			       scope_system ? system_games(user, system, false) : 0,
-			       system_pad(system), remap, system_remap);
+			       system_pad(system), remap, system_remap, names);
 		if (len > 0 && write_all(c->fd, out, (size_t)len) != 0)
 			close_client(c);
 		return;

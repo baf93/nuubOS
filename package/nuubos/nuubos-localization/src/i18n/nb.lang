@@ -1394,9 +1394,9 @@
 1393=RetroArch kunne ikke åpnes
 1394=RETROARCH
 1395=Avslutt RetroArch
-1396=Tilbakestill RetroArch
-1397=Setter den aktuelle brukerens RetroArch-innstillinger, kjerneinnstillinger og omtilordninger tilbake til standard. Spill, lagringer og tilstander beholdes.
-1398=RetroArch-innstillinger tilbakestilt
+1396=Tilbakestill emulatorinnstillinger
+1397=Setter den aktuelle brukerens emulatorinnstillinger tilbake til nuubOS-standard: RetroArch- og kjerneinnstillinger, omtilordninger, endringer i emulatorenes egne menyer og de frittstående emulatorene. Spill, lagringer og tilstander beholdes.
+1398=Emulatorinnstillinger tilbakestilt
 1399=Plate
 1400=Plate {0}
 1401={0} av {1}

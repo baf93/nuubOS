@@ -1394,9 +1394,9 @@
 1393=RetroArch se nepodařilo otevřít
 1394=RETROARCH
 1395=Ukončit RetroArch
-1396=Obnovit RetroArch
-1397=Vrátí volby RetroArch, volby jader a přemapování aktuálního uživatele na výchozí. Hry, uložené pozice a stavy zůstanou.
-1398=Nastavení RetroArch obnovena
+1396=Obnovit nastavení emulátorů
+1397=Vrátí nastavení emulátorů aktuálního uživatele na výchozí hodnoty nuubOS: volby RetroArch a jader, přemapování, změny v nabídkách emulátorů a samostatné emulátory. Hry, uložené pozice a stavy zůstanou.
+1398=Nastavení emulátorů obnovena
 1399=Disk
 1400=Disk {0}
 1401={0} z {1}

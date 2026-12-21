@@ -1394,9 +1394,9 @@
 1393=RetroArch could not be opened
 1394=RETROARCH
 1395=Quit RetroArch
-1396=Reset RetroArch Settings
-1397=Puts the current user's RetroArch options, core options and remaps back to the defaults. Games, saves and states are kept.
-1398=RetroArch settings reset
+1396=Reset Emulator Settings
+1397=Puts the current user's emulator settings back to the nuubOS defaults: RetroArch and core options, remaps, changes made in the emulators' own menus and the standalone emulators. Games, saves and states are kept.
+1398=Emulator settings reset
 1399=Disc
 1400=Disc {0}
 1401={0} of {1}
