@@ -22,6 +22,9 @@ Home card (key = app id, not a built-in) -> `LAUNCH_APP\t<id>` to portsd (`nuubo
 ## Checked (CubeXX, 2026-12-20)
 Temporary QA profile: a test app running mpv on a video fullscreen, started from the Home card and with portsctl, quit by `portsctl quit`; inside the sandbox `/app` writable, `/roms` read-only, `/saves` and `/states` writable, no `/userdata`, `/state` or `/etc/shadow`; every refusal above.
 
+## User emulators
+Same sandbox and session, launched by emud for a library game (`LAUNCH_EMULATOR`): docs/dev/emulation.md "Standalone emulators".
+
 ## Not done
 - Syncthing: an app that syncs saves (RomM/Grout) and Syncthing on the same folder are not coordinated; the user picks one per folder.
 - No installer, no store: the user copies the folder and the manifest (wiki "External Applications").

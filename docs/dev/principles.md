@@ -38,6 +38,7 @@ Never auto-format a non-nuubOS TF2 (explicit confirmation only). Reset System Se
 - Efficiency: no redraw, frames, polling or purposeless animation when nothing changes.
 - Marquee: relevant/active overflowing text scrolls horizontally (shared `MarqueeText`); fitting text stays static; no continuous redraw when unneeded.
 - Settings: same grammar everywhere, no fake previews (ui.md §13).
+- Defaults vs user changes (user decision 2026-12-21, every setting): nuubOS ships tested defaults that work out of the box; a change the user makes, in nuubOS or inside an emulator/app (RetroArch's menu, PPSSPP's...), wins over the default and is kept; an explicit choice in nuubOS's own settings for a game/system wins over a default learned elsewhere. Always a parachute back to the defaults (one row, e.g. Reset Emulator Settings). Only plumbing nuubOS needs to work (paths, drivers, control channels, save/resume mechanics) is never the user's to override. Implementation for emulators: emulation.md "User changes win".
 
 ## Shell (§6) — the user's shell is fish
 Commands for the user to paste: fish-compatible and complete (`cd`, paths, options); no heredocs; no `set -e`/`set -u`/`set -o pipefail`; no `exit`/`return` (closes the shell): use `&&`, conditionals, `[FAIL]` output. Downloads dir: `/home/baf/Scaricati`.
