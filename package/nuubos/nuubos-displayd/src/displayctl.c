@@ -19,6 +19,9 @@
 #define CONFIG_KEY  "DISPLAY_BRIGHTNESS"
 
 #define DEFAULT_BRIGHTNESS 60
+/* Restore and "screen on" step through this first when the value is
+ * lower (2 % is enough on the CubeXX, 2026-12-21: no visible flash). */
+#define RESTORE_KICK 2
 
 static void usage(const char *argv0)
 {
@@ -231,6 +234,18 @@ static int backlight_set(unsigned int percent)
 		return -1;
 
 	return write_ulong_file(brightness_path, raw);
+}
+
+/* The value after a power-up of the panel (boot, wake, screen on): below
+ * RESTORE_KICK the LED driver stayed dark (CubeXX at 1 %, 2026-12-21)
+ * until a longer pulse came once, so a brief step through it first. */
+static int backlight_kick(unsigned int percent)
+{
+	if (percent < RESTORE_KICK) {
+		(void)backlight_set(RESTORE_KICK);
+		usleep(30000);
+	}
+	return backlight_set(percent);
 }
 
 /*
@@ -671,7 +686,13 @@ static int command_restore(void)
 		return 1;
 	}
 
-	if (backlight_set(percent) != 0) {
+	/*
+	 * A very low duty right after power-up (boot, and every wake: the
+	 * kernel's pwm-backlight resume) left the CubeXX panel dark at 1 %
+	 * until a brighter value was written once (2026-12-21): its LED
+	 * driver needs a longer pulse to switch on, then holds any duty.
+	 */
+	if (backlight_kick(percent) != 0) {
 		fprintf(stderr,
 			"nuubos-displayctl: cannot restore brightness: %s\n",
 			strerror(errno));
@@ -718,6 +739,13 @@ static int command_screen(const char *arg)
 			rc = 1;
 	}
 	closedir(dir);
+	/* Powered up again at a very low value: the same step as restore. */
+	if (!value) {
+		unsigned int percent;
+
+		if (backlight_get(&percent) == 0 && percent < RESTORE_KICK)
+			(void)backlight_kick(percent);
+	}
 	if (value) {
 		FILE *f = fopen(SCREEN_OFF_MARK, "w");
 

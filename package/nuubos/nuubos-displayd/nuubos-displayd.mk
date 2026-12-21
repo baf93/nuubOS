@@ -44,6 +44,8 @@ define NUUBOS_DISPLAYD_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/etc/init.d/S07nuubos-display-brightness
 	$(INSTALL) -D -m 0755 $(@D)/S08nuubos-displayd \
 		$(TARGET_DIR)/etc/init.d/S08nuubos-displayd
+	$(INSTALL) -D -m 0755 $(@D)/post-wake-backlight \
+		$(TARGET_DIR)/usr/lib/nuubos/lifecycle-hooks/post-wake.d/10-backlight
 endef
 
 $(eval $(generic-package))

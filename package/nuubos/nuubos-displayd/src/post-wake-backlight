@@ -1,0 +1,5 @@
+#!/bin/sh
+# post-wake.d hook: the saved brightness again after a wake. At a very low
+# value the panel's LED driver stayed dark after the resume until a brighter
+# value was written once (CubeXX, 2026-12-21); restore steps through one.
+exec /usr/bin/nuubos-displayctl restore
