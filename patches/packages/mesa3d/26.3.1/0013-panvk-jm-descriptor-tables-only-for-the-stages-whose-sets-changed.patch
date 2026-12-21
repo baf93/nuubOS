@@ -1,0 +1,204 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] panvk: JM descriptor tables only for the stages whose sets changed
+
+Any vkCmdBindDescriptorSets made DESC_STATE dirty, and the next JM draw
+rebuilt the descriptor tables of both the vertex and the fragment shader,
+each with its descriptor copy compute job (the TODO "Invalidate only if
+the shader tables are disturbed"). An application that binds a texture
+set for every polygon, used only by the fragment shader (Flycast), paid
+two tables and two GPU copy jobs a draw.
+
+The descriptor state now keeps the sets that changed since the last draw
+(dirty_sets; 0 = all of them, as every other way DESC_STATE gets dirty:
+push descriptors, meta restore, a new command buffer). Binding the same
+set again with no dynamic buffers changes nothing. A stage's tables and
+copy job are made again only when one of its used sets changed (a vertex
+shader with images still gets its copy job whenever DESC_STATE is dirty:
+those go into the attribute tables made for every draw).
+
+Measured (CubeXX, RetroArch + Flycast on Vulkan, with 0012 and the core's
+patch 0011): Crazy Taxi driving 51.6 -> 54.1 fps, frame time p50 20.4 ->
+18.9 ms (GL 56.0 / 20.3); Shenmue II at Aberdeen 58.3 fps, p90 18.9 ms
+(GL 53.6 / 21.2). PPSSPP (one set for both stages) is unchanged.
+
+Upstream-Status: Pending
+
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1283,6 +1283,20 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+    uint32_t used_set_mask =
+       vs_desc_info->used_set_mask | (fs ? fs_desc_info->used_set_mask : 0);
+ 
++   /* nuubOS: a stage's tables and copy job again only when a set it uses
++    * changed (a new texture set for the FS leaves the VS's as they are) */
++   uint32_t dirty_sets = gfx_state_dirty(cmdbuf, DESC_STATE)
++                            ? panvk_desc_state_dirty_sets(desc_state)
++                            : 0;
++   /* (images of the VS go into the attribute tables made for every draw:
++    * those keep their copy job whenever DESC_STATE is dirty, as before) */
++   bool vs_desc_dirty =
++      gfx_state_dirty(cmdbuf, VS) ||
++      (dirty_sets & vs_desc_info->used_set_mask) ||
++      (dirty_sets && vs_desc_info->others.count[PANVK_BIFROST_DESC_TABLE_IMG]);
++   bool fs_desc_dirty = gfx_state_dirty(cmdbuf, FS) ||
++                        (fs && (dirty_sets & fs_desc_info->used_set_mask));
++
+    if (gfx_state_dirty(cmdbuf, DESC_STATE) || gfx_state_dirty(cmdbuf, VS) ||
+        gfx_state_dirty(cmdbuf, FS)) {
+       result = panvk_per_arch(cmd_prepare_push_descs)(cmdbuf, desc_state,
+@@ -1291,7 +1305,7 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+          return result;
+    }
+ 
+-   if (gfx_state_dirty(cmdbuf, DESC_STATE) || gfx_state_dirty(cmdbuf, VS)) {
++   if (vs_desc_dirty) {
+       result = panvk_per_arch(cmd_prepare_shader_desc_tables)(
+          cmdbuf, desc_state, vs_desc_info, false, vs_desc_state);
+       if (result != VK_SUCCESS)
+@@ -1308,13 +1322,13 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+     */
+    panvk_draw_prepare_attributes(cmdbuf, draw);
+ 
+-   if (gfx_state_dirty(cmdbuf, DESC_STATE) || gfx_state_dirty(cmdbuf, VS)) {
++   if (vs_desc_dirty) {
+       result = panvk_draw_prepare_vs_copy_desc_job(cmdbuf, draw);
+       if (result != VK_SUCCESS)
+          return result;
+    }
+ 
+-   if (gfx_state_dirty(cmdbuf, DESC_STATE) || gfx_state_dirty(cmdbuf, FS)) {
++   if (fs_desc_dirty || (fs == NULL && gfx_state_dirty(cmdbuf, DESC_STATE))) {
+       if (fs == NULL) {
+          /* No need to setup the FS desc tables if the FS is not executed. */
+          memset(fs_desc_state, 0, sizeof(*fs_desc_state));
+diff --git a/src/panfrost/vulkan/panvk_cmd_desc_state.h b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+--- a/src/panfrost/vulkan/panvk_cmd_desc_state.h
++++ b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+@@ -64,8 +64,21 @@ struct panvk_descriptor_state {
+ 
+    uint32_t dyn_buf_offsets[MAX_SETS][MAX_DYNAMIC_BUFFERS];
+    uint32_t dyn_ssbos[MAX_SETS];
++
++   /* nuubOS: the sets changed since the last draw, when DESC_STATE is dirty
++    * from vkCmdBindDescriptorSets only; 0 = all of them (every other way
++    * DESC_STATE gets dirty). JM rebuilds a stage's descriptor tables (and
++    * its copy job) only when a set it uses is in it. */
++   uint32_t dirty_sets;
+ };
+ 
++/* The sets to treat as changed when DESC_STATE is dirty. */
++static inline uint32_t
++panvk_desc_state_dirty_sets(const struct panvk_descriptor_state *desc_state)
++{
++   return desc_state->dirty_sets ? desc_state->dirty_sets : ~0u;
++}
++
+ #if PAN_ARCH < 9
+ VkResult panvk_per_arch(cmd_prepare_dyn_ssbos)(
+    struct panvk_cmd_buffer *cmdbuf,
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -396,6 +396,7 @@ cached_fs_required(ASSERTED const struct panvk_cmd_graphics_state *state,
+       vk_dynamic_graphics_state_clear_dirty(                                   \
+          &(__cmdbuf)->vk.dynamic_graphics_state);                              \
+       gfx_state_clear_all_dirty(__cmdbuf);                                     \
++      (__cmdbuf)->state.gfx.desc_state.dirty_sets = 0;                         \
+       if (__set_fs_dirty)                                                      \
+          gfx_state_set_dirty(__cmdbuf, FS);                                    \
+       if (__set_fs_push_dirty)                                                 \
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+--- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+@@ -25,15 +25,23 @@
+ #include "vk_command_buffer.h"
+ #include "vk_command_pool.h"
+ 
+-static void
++/* Returns the sets that changed: a set bound again, with no dynamic
++ * buffers, is not (its descriptors are read when the copy job runs). */
++static uint32_t
+ cmd_desc_state_bind_sets(struct panvk_descriptor_state *desc_state,
+                          const VkBindDescriptorSetsInfoKHR *info)
+ {
+    unsigned dynoffset_idx = 0;
++   uint32_t changed = 0;
+    for (unsigned i = 0; i < info->descriptorSetCount; ++i) {
+       unsigned set_idx = i + info->firstSet;
+       VK_FROM_HANDLE(panvk_descriptor_set, set, info->pDescriptorSets[i]);
+ 
++      if (desc_state->sets[set_idx] != set ||
++          desc_state->sets[set_idx] == desc_state->push_sets[set_idx] ||
++          (set && set->layout->dyn_buf_count))
++         changed |= BITFIELD_BIT(set_idx);
++
+       /* Invalidate the push set. */
+       if (desc_state->sets[set_idx] &&
+           desc_state->sets[set_idx] == desc_state->push_sets[set_idx])
+@@ -51,6 +59,7 @@ cmd_desc_state_bind_sets(struct panvk_descriptor_state *desc_state,
+    }
+ 
+    assert(dynoffset_idx == info->dynamicOffsetCount);
++   return changed;
+ }
+ 
+ static struct panvk_descriptor_set *
+@@ -349,12 +358,20 @@ panvk_per_arch(CmdBindDescriptorSets2KHR)(
+ {
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+ 
+-   /* TODO: Invalidate only if the shader tables are disturbed */
+    if (pBindDescriptorSetsInfo->stageFlags & VK_SHADER_STAGE_ALL_GRAPHICS) {
+-      cmd_desc_state_bind_sets(&cmdbuf->state.gfx.desc_state,
+-                               pBindDescriptorSetsInfo);
+-
+-      gfx_state_set_dirty(cmdbuf, DESC_STATE);
++      struct panvk_descriptor_state *desc_state = &cmdbuf->state.gfx.desc_state;
++      bool was_dirty = gfx_state_dirty(cmdbuf, DESC_STATE);
++      uint32_t changed =
++         cmd_desc_state_bind_sets(desc_state, pBindDescriptorSetsInfo);
++
++      /* nuubOS: only the sets that changed (see dirty_sets) */
++      if (changed) {
++         if (!was_dirty)
++            desc_state->dirty_sets = changed;
++         else if (desc_state->dirty_sets)
++            desc_state->dirty_sets |= changed;
++         gfx_state_set_dirty(cmdbuf, DESC_STATE);
++      }
+    }
+ 
+    if (pBindDescriptorSetsInfo->stageFlags & VK_SHADER_STAGE_COMPUTE_BIT) {
+@@ -402,6 +419,7 @@ panvk_per_arch(CmdPushDescriptorSet2KHR)(
+       push_desc_set_write(cmdbuf, &cmdbuf->state.gfx.desc_state,
+                           pPushDescriptorSetInfo);
+ 
++      cmdbuf->state.gfx.desc_state.dirty_sets = 0;
+       gfx_state_set_dirty(cmdbuf, DESC_STATE);
+    }
+ 
+@@ -442,8 +460,10 @@ panvk_per_arch(CmdPushDescriptorSetWithTemplate2KHR)(
+    push_set->descs.dev = 0;
+    push_set->layout = NULL;
+ 
+-   if (template->bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS)
++   if (template->bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
++      cmdbuf->state.gfx.desc_state.dirty_sets = 0;
+       gfx_state_set_dirty(cmdbuf, DESC_STATE);
++   }
+    else
+       compute_state_set_dirty(cmdbuf, DESC_STATE);
+ }
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+--- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+@@ -263,6 +263,7 @@ meta_gfx_end(struct panvk_cmd_buffer *cmdbuf,
+    gfx_state_set_dirty(cmdbuf, FS);
+    gfx_state_set_dirty(cmdbuf, VB);
+    gfx_state_set_dirty(cmdbuf, OQ);
++   cmdbuf->state.gfx.desc_state.dirty_sets = 0;
+    gfx_state_set_dirty(cmdbuf, DESC_STATE);
+    gfx_state_set_dirty(cmdbuf, RENDER_STATE);
+ 
