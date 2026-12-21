@@ -1,0 +1,37 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] panvk: flush only the used part of a pool's transient BO
+
+With cached (WB_MMAP) pool memory, panvk_pool_flush_maps() cleans the CPU
+cache of every BO of the pool over its whole size, at every
+vkEndCommandBuffer. The pool's current transient BO is filled only up to
+transient_offset, and a command buffer's last BO is mostly empty: about
+2 % of Flycast's main thread went into cleaning cache lines nothing had
+written. That BO is now flushed up to transient_offset; the other BOs
+are flushed whole, as before.
+
+Upstream-Status: Pending
+---
+diff --git a/src/panfrost/vulkan/panvk_mempool.c b/src/panfrost/vulkan/panvk_mempool.c
+index 75b243a..bd07e43 100644
+--- a/src/panfrost/vulkan/panvk_mempool.c
++++ b/src/panfrost/vulkan/panvk_mempool.c
+@@ -268,8 +268,17 @@ panvk_pool_flush_maps(struct panvk_pool *pool)
+    if (!(pool->props.create_flags & PAN_KMOD_BO_FLAG_WB_MMAP))
+       return;
+ 
+-   list_for_each_entry(struct panvk_priv_bo, bo, &pool->bos, node)
+-      panvk_priv_bo_flush(bo, 0, bo->bo->size);
++   /* The current transient BO is written only up to transient_offset: the
++    * rest has nothing to flush (a command buffer's last BO is mostly
++    * empty, and cleaning a whole BO line by line was ~2 % of a draw-heavy
++    * thread). */
++   list_for_each_entry(struct panvk_priv_bo, bo, &pool->bos, node) {
++      size_t size = bo == pool->transient_bo ? pool->transient_offset
++                                             : bo->bo->size;
++
++      if (size)
++         panvk_priv_bo_flush(bo, 0, size);
++   }
+ 
+    list_for_each_entry(struct panvk_priv_bo, bo, &pool->big_bos, node)
+       panvk_priv_bo_flush(bo, 0, bo->bo->size);

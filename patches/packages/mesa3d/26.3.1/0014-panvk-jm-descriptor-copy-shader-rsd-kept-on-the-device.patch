@@ -1,0 +1,54 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] panvk: JM descriptor copy shader RSD kept on the device
+
+Every JM draw that rebuilds a descriptor table asks for the RSD of the
+descriptor copy compute shader, and panvk_meta_desc_copy_rsd() looked it
+up in the meta object cache each time (key hash, lock, hash table): about
+1 % of Flycast's main thread with a texture set per polygon. The shader
+is built once and lives as long as the device, so its RSD address is
+now kept in panvk_device after the first lookup.
+
+Upstream-Status: Pending
+---
+diff --git a/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c b/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c
+index d58ec3c..7e6ce1f 100644
+--- a/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c
++++ b/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c
+@@ -324,6 +324,10 @@ panvk_meta_desc_copy_rsd(struct panvk_device *dev)
+       to_panvk_physical_device(dev->vk.physical);
+    enum panvk_meta_object_key_type key = PANVK_META_OBJECT_KEY_COPY_DESC_SHADER;
+    struct panvk_internal_shader *shader;
++   uint64_t rsd = p_atomic_read(&dev->desc_copy_rsd);
++
++   if (rsd)
++      return rsd;
+ 
+    VkShaderEXT shader_handle = (VkShaderEXT)vk_meta_lookup_object(
+       &dev->meta, VK_OBJECT_TYPE_SHADER_EXT, &key, sizeof(key));
+@@ -381,7 +385,10 @@ panvk_meta_desc_copy_rsd(struct panvk_device *dev)
+ 
+ out:
+    shader = panvk_internal_shader_from_handle(shader_handle);
+-   return panvk_priv_mem_dev_addr(shader->rsd);
++   rsd = panvk_priv_mem_dev_addr(shader->rsd);
++   /* the cached object lives as long as the device */
++   p_atomic_set(&dev->desc_copy_rsd, rsd);
++   return rsd;
+ }
+ 
+ VkResult
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 2ee2e8b..ee792dd 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -77,6 +77,10 @@ struct panvk_device {
+ 
+    struct vk_meta_device meta;
+ 
++   /* GPU address of the descriptor copy shader's RSD, once built: the
++    * meta cache lookup (hash + lock) cost ~1 % of a draw-heavy thread. */
++   uint64_t desc_copy_rsd;
++
+    struct {
+       struct panvk_pool rw;
+       struct panvk_pool rw_nc;
