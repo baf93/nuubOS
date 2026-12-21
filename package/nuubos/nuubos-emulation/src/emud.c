@@ -145,6 +145,7 @@
 #define SHADER_DIR SHARE_DIR "/shaders"
 /* Performance overlay font (RetroArch patch 0004 draws with the OSD font). */
 #define OSD_FONT "/usr/share/fonts/cantarell/Cantarell-Bold.otf"
+#define OSD_FONT_DIR_NOTO "/usr/share/fonts/noto/"
 #define DISPLAY_CONF SHARE_DIR "/display.conf"
 /* NES releases that exist only as PAL carts (CRC32 without the iNES header). */
 #define NES_PAL_CONF SHARE_DIR "/nes-pal.conf"
@@ -1898,6 +1899,46 @@ static int retroarch_language(const char *user)
 		for (size_t i = 0; i < sizeof(langs) / sizeof(langs[0]); i++)
 			if (strcmp(line + 9, langs[i].code) == 0)
 				result = langs[i].retro;
+	}
+	fclose(fp);
+	return result;
+}
+
+/* OSD font of the user's UI language: Cantarell has no CJK, Thai, Devanagari
+ * or Greek glyphs and RetroArch's OSD has no font fallback (they showed as
+ * squares). A .ttc is read at face 0 = Noto Sans CJK JP (Han characters of
+ * zh-* use the JP forms). A missing file falls back to Cantarell. */
+static const char *osd_font(const char *user)
+{
+	static const struct {
+		const char *code;
+		const char *path;
+	} fonts[] = {
+		{ "ja", OSD_FONT_DIR_NOTO "NotoSansCJK-Bold.ttc" },
+		{ "ko", OSD_FONT_DIR_NOTO "NotoSansCJK-Bold.ttc" },
+		{ "zh-tw", OSD_FONT_DIR_NOTO "NotoSansCJK-Bold.ttc" },
+		{ "zh-cn", OSD_FONT_DIR_NOTO "NotoSansCJK-Bold.ttc" },
+		{ "th", OSD_FONT_DIR_NOTO "NotoSansThai-Bold.ttf" },
+		{ "hi", OSD_FONT_DIR_NOTO "NotoSansDevanagari-Bold.ttf" },
+		{ "el", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf" },
+	};
+	char path[PATH_MAX];
+	char line[128];
+	const char *result = OSD_FONT;
+	FILE *fp;
+
+	snprintf(path, sizeof(path), STATE_USERS "/%s/localization.conf", user);
+	fp = fopen(path, "r");
+	if (!fp)
+		return OSD_FONT;
+	while (fgets(line, sizeof(line), fp)) {
+		trim(line);
+		if (strncmp(line, "LANGUAGE=", 9) != 0)
+			continue;
+		for (size_t i = 0; i < sizeof(fonts) / sizeof(fonts[0]); i++)
+			if (strcmp(line + 9, fonts[i].code) == 0 &&
+			    access(fonts[i].path, R_OK) == 0)
+				result = fonts[i].path;
 	}
 	fclose(fp);
 	return result;
@@ -4690,12 +4731,13 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 	remember_key("video_frame_delay_auto");
 	fprintf(fp, "video_frame_delay = \"0\"\nvideo_frame_delay_auto = \"true\"\n");
 	/* The performance overlay line is drawn into the frame with the OSD
-	 * font (RetroArch notifications use widgets, not this font). */
+	 * font (RetroArch notifications use widgets, not this font); the font
+	 * follows the user's UI language (osd_font). */
 	remember_key("video_font_enable");
 	remember_key("video_font_path");
 	remember_key("video_font_size");
 	fprintf(fp, "video_font_enable = \"true\"\nvideo_font_path = \"%s\"\n"
-		"video_font_size = \"32.000000\"\n", OSD_FONT);
+		"video_font_size = \"32.000000\"\n", osd_font(session.user));
 	/* RetroArch's own notifications are off (nuubOS notifies save/load/
 	 * slot/fast-forward/screenshot itself); RetroAchievements popups are
 	 * separate widgets and stay (user request 2026-10-11). */
