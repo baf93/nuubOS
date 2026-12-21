@@ -101,15 +101,53 @@ static inline int battery_percent_from_ocv(double uv)
         (int)(sizeof(battery_ocv_curve) / sizeof(battery_ocv_curve[0])), uv);
 }
 
+/*
+ * Anbernic RG34XX SP, fitted on a community rundown (Beacon nightly 3,
+ * Discord TraceFractal, 2026-12-19/20: 3364 mAh counted awake from 4.04 V
+ * to the shutdown at ~3.04 V, backlight 20, ~0.4 A; charge level = the
+ * remaining counted mAh, sleeps left out). Same shape as the CubeXX: half
+ * the charge sits below 3.61 V, where the generic curve read ~5 % and the
+ * gauge 14 %. Open-circuit values as above (loaded + 30 mV).
+ */
+static const int battery_curve_rg34xxsp[][2] = {
+    { 3100, 0 }, { 3377, 5 }, { 3416, 10 }, { 3460, 15 }, { 3496, 20 },
+    { 3520, 25 }, { 3537, 30 }, { 3548, 35 }, { 3565, 40 }, { 3589, 45 },
+    { 3608, 50 }, { 3621, 55 }, { 3642, 60 }, { 3670, 65 }, { 3704, 70 },
+    { 3739, 75 }, { 3802, 80 }, { 3848, 85 }, { 3886, 90 }, { 3949, 95 },
+    { 4037, 100 },
+};
+
+/*
+ * Anbernic RG40XX V (a V2 unit), fitted the same way on a community rundown
+ * (Discord K1aus, 2026-12-19/21: 3660 mAh counted awake from 4.12 V to the
+ * shutdown at ~3.07 V, backlight 50, ~0.43 A). Flatter than the CubeXX and
+ * the SP: 3.80 V is half charge (the generic curve read ~38 %, the gauge
+ * reached 0 % with ~10 % left).
+ */
+static const int battery_curve_rg40xxv[][2] = {
+    { 3100, 0 }, { 3366, 5 }, { 3418, 10 }, { 3472, 15 }, { 3527, 20 },
+    { 3571, 25 }, { 3616, 30 }, { 3658, 35 }, { 3705, 40 }, { 3756, 45 },
+    { 3796, 50 }, { 3824, 55 }, { 3851, 60 }, { 3883, 65 }, { 3926, 70 },
+    { 3972, 75 }, { 3994, 80 }, { 4030, 85 }, { 4052, 90 }, { 4069, 95 },
+    { 4101, 100 },
+};
+
+#define BATTERY_CURVE(e, c) do { (e)->curve = (c); \
+    (e)->curve_n = (int)(sizeof(c) / sizeof((c)[0])); } while (0)
+
 /* The curve for a device-tree model string; the generic one for others. */
 static inline void battery_curve_for_model(struct battery_estimate *e, const char *model)
 {
     e->curve = NULL;
     e->curve_n = 0;
-    if (model && strstr(model, "CubeXX")) {
-        e->curve = battery_curve_cubexx;
-        e->curve_n = (int)(sizeof(battery_curve_cubexx) / sizeof(battery_curve_cubexx[0]));
-    }
+    if (!model)
+        return;
+    if (strstr(model, "CubeXX"))
+        BATTERY_CURVE(e, battery_curve_cubexx);
+    else if (strstr(model, "RG34XX-SP"))
+        BATTERY_CURVE(e, battery_curve_rg34xxsp);
+    else if (strstr(model, "RG40XX V"))
+        BATTERY_CURVE(e, battery_curve_rg40xxv);
 }
 
 static inline int battery_estimate_percent(const struct battery_estimate *e, double uv)

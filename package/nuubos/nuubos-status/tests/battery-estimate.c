@@ -9,6 +9,40 @@ static int fails;
 #define CHECK(what, cond) do { if (cond) printf("[PASS] %s\n", what); \
     else { printf("[FAIL] %s\n", what); fails++; } } while (0)
 
+/* A rundown replayed, a sample a minute: run[] = loaded voltage, true %;
+ * `pace` minutes between its points, linear in between. */
+static void replay(const char *name, const char *model, const int (*run)[2], int n, int pace)
+{
+    struct battery_estimate m = { 0 };
+    long long tm = 5000;
+    int k, worst = 0, last = 101;
+    bool monotonic = true;
+    char what[96];
+
+    battery_curve_for_model(&m, model);
+    for (k = 0; k + 1 < n; k++) {
+        int step;
+        for (step = 0; step < pace; step++) {
+            long mv = run[k][0] + (run[k + 1][0] - run[k][0]) * step / pace;
+            int r = battery_estimate_update(&m, BATTERY_DISCHARGING, mv * 1000, 0, 50, tm += 60);
+            double truth = run[k][1] + (run[k + 1][1] - run[k][1]) * step / (double)pace;
+            int err = (int)(r - truth < 0 ? truth - r : r - truth);
+            if (r > last)
+                monotonic = false;
+            last = r;
+            /* the 10 min smoothing lags a falling voltage: skip the
+             * first half hour */
+            if (tm - 5000 > 1800 && err > worst)
+                worst = err;
+        }
+    }
+    snprintf(what, sizeof(what), "%s rundown replay never rises", name);
+    CHECK(what, monotonic);
+    printf("       (largest difference %d points)\n", worst);
+    snprintf(what, sizeof(what), "%s rundown replay within 5 points", name);
+    CHECK(what, worst <= 5);
+}
+
 int main(void)
 {
     struct battery_estimate e = { 0 };
@@ -25,46 +59,41 @@ int main(void)
      * model keeps the generic curve. */
     {
         struct battery_estimate m = { 0 };
-        battery_curve_for_model(&m, "Anbernic RG40XX V");
+        battery_curve_for_model(&m, "Anbernic RG35XX Plus");
         CHECK("other models: generic curve", m.curve == NULL);
+        battery_curve_for_model(&m, "Anbernic RG34XX-SP");
+        CHECK("RG34XX SP: its own curve", m.curve == battery_curve_rg34xxsp);
+        battery_curve_for_model(&m, "Anbernic RG40XX V");
+        CHECK("RG40XX V: its own curve", m.curve == battery_curve_rg40xxv);
+        battery_curve_for_model(&m, "Anbernic RG40XX H");
+        CHECK("RG40XX H: generic curve", m.curve == NULL);
         battery_curve_for_model(&m, "Anbernic RG CubeXX ");
         CHECK("CubeXX: its own curve", m.curve != NULL);
         CHECK("CubeXX 3.584 V loaded = ~50 %",
               battery_estimate_update(&m, BATTERY_DISCHARGING, 3584000, 0, 40, t) == 50);
     }
+    /* The rundowns replayed, a sample a minute: loaded voltage, true %
+     * (CubeXX 2026-12-17; RG34XX SP and RG40XX V community logs,
+     * 2026-12-19/21). */
     {
-        /* the rundown replayed, a sample a minute: loaded voltage, true % */
-        static const int run[][2] = {
+        static const int cubexx[][2] = {
             { 4113, 100 }, { 3986, 90 }, { 3875, 80 }, { 3778, 70 }, { 3651, 60 },
             { 3584, 50 }, { 3540, 40 }, { 3500, 30 }, { 3453, 20 }, { 3369, 10 },
             { 3318, 5 },
         };
-        struct battery_estimate m = { 0 };
-        long long tm = 5000;
-        int k, worst = 0, last = 101;
-        bool monotonic = true;
-        battery_curve_for_model(&m, "Anbernic RG CubeXX");
-        for (k = 0; k + 1 < (int)(sizeof(run) / sizeof(run[0])); k++) {
-            /* 39 minutes between the table's points (the real pace: 6.5 h
-             * for 100 %), linear in between */
-            int step;
-            for (step = 0; step < 39; step++) {
-                long mv = run[k][0] + (run[k + 1][0] - run[k][0]) * step / 39;
-                int r = battery_estimate_update(&m, BATTERY_DISCHARGING, mv * 1000, 0, 50, tm += 60);
-                double truth = run[k][1] + (run[k + 1][1] - run[k][1]) * step / 39.0;
-                int err = (int)(r - truth < 0 ? truth - r : r - truth);
-                if (r > last)
-                    monotonic = false;
-                last = r;
-                /* the 10 min smoothing lags a falling voltage: skip the
-                 * first half hour */
-                if (tm - 5000 > 1800 && err > worst)
-                    worst = err;
-            }
-        }
-        CHECK("CubeXX rundown replay never rises", monotonic);
-        printf("       (largest difference %d points)\n", worst);
-        CHECK("CubeXX rundown replay within 5 points", worst <= 5);
+        static const int rg34xxsp[][2] = {
+            { 4002, 100 }, { 3862, 90 }, { 3772, 80 }, { 3674, 70 }, { 3612, 60 },
+            { 3578, 50 }, { 3536, 40 }, { 3506, 30 }, { 3466, 20 }, { 3386, 10 },
+            { 3285, 0 },
+        };
+        static const int rg40xxv[][2] = {
+            { 4057, 100 }, { 4022, 90 }, { 3965, 80 }, { 3896, 70 }, { 3821, 60 },
+            { 3766, 50 }, { 3675, 40 }, { 3585, 30 }, { 3498, 20 }, { 3388, 10 },
+            { 3230, 0 },
+        };
+        replay("CubeXX", "Anbernic RG CubeXX", cubexx, (int)(sizeof(cubexx) / sizeof(cubexx[0])), 39);
+        replay("RG34XX SP", "Anbernic RG34XX-SP", rg34xxsp, (int)(sizeof(rg34xxsp) / sizeof(rg34xxsp[0])), 48);
+        replay("RG40XX V", "Anbernic RG40XX V", rg40xxv, (int)(sizeof(rg40xxv) / sizeof(rg40xxv[0])), 51);
     }
 
     /* The RG34XX SP report: 4.039 V on battery right after a charge that

@@ -702,6 +702,33 @@ static void run_restart(struct runtime_state *st)
     mark_activity(st);
 }
 
+/* Sleep events in the persistent battery log (statusd's, kept across a
+ * battery cut): "# event,<time>,<boot_s>,<what>". A console that never
+ * slept and ran flat showed no request, wake or failure anywhere: the
+ * /run logs died with it (RG40XX-V v2, Discord 2026-12-21). */
+#define BATTERY_EVENT_LOG "/userdata/.nuubos/logs/battery.csv"
+
+static void power_event(const char *what)
+{
+    struct timespec up;
+    struct tm tm;
+    time_t now = time(NULL);
+    FILE *fp;
+
+    /* Only into a log statusd already started: its header is line one. */
+    if (access(BATTERY_EVENT_LOG, W_OK) != 0)
+        return;
+    fp = fopen(BATTERY_EVENT_LOG, "a");
+    if (!fp)
+        return;
+    clock_gettime(CLOCK_BOOTTIME, &up);
+    localtime_r(&now, &tm);
+    fprintf(fp, "# event,%04d-%02d-%02dT%02d:%02d:%02d,%lld,%s\n",
+            tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
+            (long long)up.tv_sec, what);
+    fclose(fp);
+}
+
 static void lid_music_clear(struct runtime_state *st);
 
 static void enter_sleep_mode(struct runtime_state *st, bool by_lid)
@@ -709,6 +736,7 @@ static void enter_sleep_mode(struct runtime_state *st, bool by_lid)
     int suspend_rc;
 
     lid_music_clear(st);
+    power_event(by_lid ? "sleep-request lid" : "sleep-request");
     run_pre_power_hook("sleep");
     lighting_sleep();
     st->idle_stage = IDLE_SLEEPING;
@@ -718,7 +746,9 @@ static void enter_sleep_mode(struct runtime_state *st, bool by_lid)
     snprintf(st->last_wake_reason,sizeof(st->last_wake_reason),"sleeping");
     notify_subscribers();
 
+    power_event(sleep_is_hyper(st, by_lid) ? "suspend hypersleep" : "suspend quick");
     suspend_rc = run_suspend(st, by_lid);
+    power_event(suspend_rc != 0 ? "wake suspend-failed" : "wake");
     st->last_sleep_elapsed_ms = boottime_ms() - st->stage_enter_ms;
     if (run_lifecycle_helper(LIFECYCLE_POST_WAKE, "wake") != 0)
         fprintf(stderr, "systemd: post-wake hook failed\n");
@@ -1030,8 +1060,10 @@ static void idle_policy_tick(struct runtime_state *st)
         /* The idle time starts over instead. */
         if (operation_running())
             mark_activity(st);
-        else
+        else {
+            power_event("sleep-idle");
             enter_sleep(st);
+        }
     }
 }
 
@@ -1561,6 +1593,7 @@ static void handle_command(struct client *c, struct runtime_state *st, const cha
         mark_activity(st); (void)write_all(c->fd,"OK\n"); notify_subscribers(); return;
     }
     if(!strcmp(line,"ACTION SLEEP")){
+        power_event("sleep-action");
         (void)write_all(c->fd,"OK sleeping\n");
         enter_sleep(st); return;
     }
