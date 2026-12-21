@@ -40,7 +40,7 @@ for sys in gb gba nes; do
         qa_log "$sys: TV system (integer path on square panels, CRT look when on): picture keys not checked"
     else
         check "$sys: fills the screen (video_scale_integer $integer)" test "$integer" = '"false"'
-        check "$sys: sharp-shimmerless preset" grep -q -- '--set-shader /usr/share/nuubos/emulation/shaders/global.glslp\|--set-shader /userdata' <<<"$a"
+        check "$sys: sharp-shimmerless preset" grep -q -- '--set-shader /usr/share/nuubos/emulation/shaders/global.slangp\|--set-shader /userdata' <<<"$a"
     fi
     ui_shot "$sys-default" >/dev/null 2>&1
     check "$sys: full speed with the default picture (fps $fps)" python3 -c "import sys; sys.exit(0 if $fps >= 57 else 1)"
@@ -49,7 +49,7 @@ for sys in gb gba nes; do
     check "$sys: LCD Grid launch" test "$(remote "nuubos-emuctl launch $game new")" = OK
     for _ in $(seq 1 20); do [ "$(remote 'nuubos-emuctl status' | kv state)" = running ] && break; sleep 1; done
     fps="$(run_fps)"
-    check "$sys: LCD Grid preset" grep -q -- '--set-shader /usr/share/nuubos/emulation/shaders/lcd-grid.glslp' <<<"$(args)"
+    check "$sys: LCD Grid preset" grep -q -- '--set-shader /usr/share/nuubos/emulation/shaders/lcd-grid.slangp' <<<"$(args)"
     ui_shot "$sys-grid" >/dev/null 2>&1
     check "$sys: full speed with LCD Grid (fps $fps)" python3 -c "import sys; sys.exit(0 if $fps >= 57 else 1)"
     quit_idle

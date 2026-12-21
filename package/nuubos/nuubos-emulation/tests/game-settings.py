@@ -49,6 +49,7 @@ open(emu_share + '/retroarch.cfg', 'w').write(
 open(emu_share + '/retroarch-core-options.cfg', 'w').write('')
 open(emu_share + '/nes-pal.conf', 'w').write('# comment\n%08x Pal (Europe)\n' % zlib.crc32(b'P' * 4096))
 open(emu_share + '/shaders/global.glslp', 'w').write('')
+open(emu_share + '/shaders/global.slangp', 'w').write('shaders = "1"\n')
 open(emu_share + '/shaders/global-1.glslp', 'w').write('shader0 = "old.glsl"\n')
 open(emu_share + '/display.conf', 'w').write('snes|crt\n')
 open(emu_share + '/libretro.conf', 'w').write('snes|Nintendo - Super Nintendo Entertainment System\n')
@@ -641,7 +642,8 @@ try:
     check('RetroArch notifications off', 'notification_show_save_state = "false"' in sess
           and 'notification_show_screenshot_flash = "2"' in sess and 'menu_show_load_content_animation = "false"' in sess)
     check('no entry slot, sharp shader', '--entryslot' not in args()
-          and '--set-shader %s/shaders/global.glslp -L' % emu_share in args())
+          and '--set-shader %s/shaders/global.slangp -L' % emu_share in args()
+          and 'video_driver = "vulkan"' in sess)
     slots = []
     for _ in range(4):
         check('save', cmd('emud.sock', 'SAVE_STATE').startswith('OK'))
@@ -792,7 +794,7 @@ try:
     # LCD Grid (nightly 3): the sharp filter with a pixel grid, its own preset.
     check('set filter grid', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\tgrid' % game).startswith('OK'))
     launch('new')
-    check('lcd grid preset', '--set-shader %s/shaders/lcd-grid.glslp -L' % emu_share in args())
+    check('lcd grid preset', '--set-shader %s/shaders/lcd-grid.slangp -L' % emu_share in args())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\t' % game)
     cmd('emud.sock', 'GAME_SET\t%s\tsnes\tscaling\t' % game)
@@ -801,8 +803,8 @@ try:
     # CRT look and bezels.
     check('set crt', cmd('emud.sock', 'SET\tcrt\t1').startswith('OK'))
     launch('new')
-    glslp = open(run + '/emulation/session.glslp').read()
-    check('crt shader', 'crt.glsl' in glslp and '--set-shader %s/emulation/session.glslp' % run in args())
+    glslp = open(run + '/emulation/session.slangp').read()
+    check('crt shader', 'crt.slang' in glslp and '--set-shader %s/emulation/session.slangp' % run in args())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     # A shader preset the user saved in RetroArch wins over nuubOS's filter
     # (Discord 2026-12-11, user decision 2026-12-12) unless the game or
@@ -812,36 +814,57 @@ try:
     check('no preset, crt default', 'filter_default=crt\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))
     os.makedirs(rapre + '/Snes9x', exist_ok=True)
     for name in ('Mario', 'snes', 'Snes9x'):
-        open('%s/Snes9x/%s.glslp' % (rapre, name), 'w').write('shaders = "1"\nshader0 = "dot.glsl"\n')
+        open('%s/Snes9x/%s.slangp' % (rapre, name), 'w').write('shaders = "1"\nshader0 = "dot.glsl"\n')
         check('custom filter default (%s preset)' % name, 'filter_default=custom\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))
         launch('new')
-        check('user preset passed (%s)' % name, '--set-shader %s/Snes9x/%s.glslp -L' % (rapre, name) in args())
+        check('user preset passed (%s)' % name, '--set-shader %s/Snes9x/%s.slangp -L' % (rapre, name) in args())
         cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
-        os.remove('%s/Snes9x/%s.glslp' % (rapre, name))
-    open(rapre + '/Snes9x/Snes9x.glslp', 'w').write('shaders = "1"\n')
+        os.remove('%s/Snes9x/%s.slangp' % (rapre, name))
+    # A GLSL preset of the user's (from 1.0, GL) and no slang one: the
+    # session stays on GL with it; a slang preset brings Vulkan back.
+    open(rapre + '/Snes9x/Snes9x.glslp', 'w').write('shaders = "1"\nshader0 = "dot.glsl"\n')
+    check('GLSL preset only: custom', 'filter_default=custom\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))
+    launch('new')
+    check('GLSL preset only: GL session with it', '--set-shader %s/Snes9x/Snes9x.glslp -L' % rapre in args()
+          and 'video_driver = "gl"' in session())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    open(rapre + '/Snes9x/Snes9x.slangp', 'w').write('shaders = "1"\nshader0 = "dot.slang"\n')
+    launch('new')
+    check('slang preset wins: Vulkan', '--set-shader %s/Snes9x/Snes9x.slangp -L' % rapre in args()
+          and 'video_driver = "vulkan"' in session())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    os.remove(rapre + '/Snes9x/Snes9x.glslp')
+    open(rapre + '/Snes9x/Snes9x.slangp', 'w').write('shaders = "1"\n')
     check('system settings custom (core preset)', 'filter_default=custom\n' in cmd('emud.sock', 'SYSTEM_SETTINGS\tsnes'))
     check('game filter beats the preset', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\tsharp' % game).startswith('OK'))
     launch('new')
-    check('nuubOS filter with a game filter', '--set-shader %s/shaders/global.glslp -L' % emu_share in args())
+    check('nuubOS filter with a game filter', '--set-shader %s/shaders/global.slangp -L' % emu_share in args())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\t' % game)
-    os.remove(rapre + '/Snes9x/Snes9x.glslp')
-    seeded = open(rapre + '/global.glslp').read()
+    os.remove(rapre + '/Snes9x/Snes9x.slangp')
+    seeded = open(rapre + '/global.slangp').read()
     check('seeded global preset is not custom', 'filter_default=crt\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
-    open(rapre + '/global.glslp', 'w').write('shaders = "1"\nshader0 = "mine.glsl"\n')
+    open(rapre + '/global.slangp', 'w').write('shaders = "1"\nshader0 = "mine.slang"\n')
     check('saved global preset is custom', 'filter_default=custom\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
-    open(rapre + '/global.glslp', 'w').write(seeded)
+    # The GL preset belongs to the GL cores (N64): no custom for Vulkan ones.
+    open(rapre + '/global.slangp', 'w').write(seeded)
+    seeded_gl = open(rapre + '/global.glslp').read()
+    open(rapre + '/global.glslp', 'w').write('shaders = "1"\nshader0 = "mine.glsl"\n')
+    # A GLSL preset of the user's and no slang one: GL for Vulkan cores too.
+    check('GLSL global preset is custom for Vulkan cores', 'filter_default=custom\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
+    check('GL preset is the N64 core\'s', 'filter_default=custom\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tn64' % game))
+    open(rapre + '/global.glslp', 'w').write(seeded_gl)
     # A copy of the seed before nightly 3 (sharp bilinear) is nuubOS's:
     # replaced by the current seed at the next launch, never custom.
     open(rapre + '/global.glslp', 'w').write(open(emu_share + '/shaders/global-1.glslp').read())
     check('old seeded preset is not custom', 'filter_default=crt\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game)
-          and open(rapre + '/global.glslp').read() == seeded)
+          and open(rapre + '/global.glslp').read() == seeded_gl)
     check('set bezels', cmd('emud.sock', 'SET\tbezels\t1').startswith('OK'))
     launch('new')
-    glslp = open(run + '/emulation/session.glslp').read()
+    glslp = open(run + '/emulation/session.slangp').read()
     # RetroArch draws the bezel (patch 0010); the picture keeps its shader.
     bz = open(t + '/bezel').read().split()
-    check('bezel', 'crt.glsl' in glslp and 'aspect_ratio_index = "22"' in session()
+    check('bezel', 'crt.slang' in glslp and 'aspect_ratio_index = "22"' in session()
           and len(bz) == 15 and bz[3] == '0' and bz[4] == '-' and bz[5].endswith('/bezel-logo.png'))
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     # Cheats.

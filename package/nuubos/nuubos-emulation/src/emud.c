@@ -117,6 +117,7 @@
 #define SESSION_DIR RUN_ROOT "/emulation"
 #define SESSION_CFG SESSION_DIR "/session.cfg"
 #define SESSION_SHADER SESSION_DIR "/session.glslp"
+#define SESSION_SHADER_VK SESSION_DIR "/session.slangp"
 #define RETROARCH_LOG RUN_ROOT "/retroarch.log"
 #define DIAG_ACTIVE RUN_ROOT "/diagnostics/active"
 #define DIAG_RETROARCH_LOG RUN_ROOT "/diagnostics/retroarch.log"
@@ -139,6 +140,7 @@
 #define DEFAULT_CORE_OPTIONS SHARE_DIR "/retroarch-core-options.cfg"
 #define CORE_OPTION_UPDATES SHARE_DIR "/core-option-updates.conf"
 #define DEFAULT_SHADER_PRESET SHARE_DIR "/shaders/global.glslp"
+#define DEFAULT_SHADER_PRESET_VK SHARE_DIR "/shaders/global.slangp"
 /* The seed of global.glslp before nightly 3 (sharp bilinear): a user's
  * copy still equal to it is nuubOS's, replaced by the current seed. */
 #define OLD_SHADER_PRESET SHARE_DIR "/shaders/global-1.glslp"
@@ -502,6 +504,9 @@ struct session {
 	char picture_explicit[32];  /* the ones nuubOS's settings name: aspect,integer,filter */
 	/* Per-game Square Pixels: NUUBOS_RA_PIXEL_CROP (patch 0014). */
 	bool pixel_crop;
+	/* RetroArch draws with Vulkan (PanVK): every core but the ones with a
+	 * GL-only renderer (vulkan_core()). Shader presets are then .slangp. */
+	bool vulkan;
 	int nds_layout;
 	int nds_corner;
 	/* The screen with the 3D stays the main one (melonDS patch 0028). */
@@ -3766,11 +3771,15 @@ static void restore_user_keys(void)
 	free_restore();
 }
 
-/* Shader preset of the session: one pass. */
+/* Shader preset of the session: one pass (.slangp with Vulkan). */
 static int write_session_shader(const char *shader)
 {
-	char tmp[] = SESSION_SHADER ".tmp";
-	FILE *fp = fopen(tmp, "w");
+	const char *preset = session.vulkan ? SESSION_SHADER_VK : SESSION_SHADER;
+	char tmp[PATH_MAX];
+	FILE *fp;
+
+	snprintf(tmp, sizeof(tmp), "%s.tmp", preset);
+	fp = fopen(tmp, "w");
 	int rc;
 
 	if (!fp)
@@ -3779,9 +3788,35 @@ static int write_session_shader(const char *shader)
 	rc = ferror(fp) ? -1 : 0;
 	if (fclose(fp) != 0)
 		rc = -1;
-	if (rc == 0 && rename(tmp, SESSION_SHADER) != 0)
+	if (rc == 0 && rename(tmp, preset) != 0)
 		rc = -1;
 	return rc;
+}
+
+/*
+ * Vulkan for RetroArch (open item 4.12, user 2026-12-21: "Vulkan come
+ * default ovunque", Home excepted): PanVK with nuubOS's Mesa patches
+ * 0012/0013 draws Flycast faster than GL (Shenmue II 58 vs 54 fps) and
+ * software cores the same. The cores whose renderer is GL only keep GL
+ * (RetroArch would switch for them anyway, driver_switch_enable, after
+ * a first Vulkan context).
+ */
+static bool vulkan_core(const char *core)
+{
+	static const char *const gl_only[] = {
+		"mupen64plus_next_nuubos", "parallel_n64", "yabasanshiro_nuubos", NULL,
+	};
+
+	for (int i = 0; gl_only[i]; i++)
+		if (!strcmp(core, gl_only[i]))
+			return false;
+	return true;
+}
+
+/* nuubOS's presets for the core's driver: .glslp (GL), .slangp. */
+static const char *default_shader_preset(bool vulkan)
+{
+	return vulkan ? DEFAULT_SHADER_PRESET_VK : DEFAULT_SHADER_PRESET;
 }
 
 /*
@@ -3850,8 +3885,9 @@ static bool same_content(const char *a, const char *b)
 	return fa && fb && na == nb && !memcmp(ba, bb, na);
 }
 
-/* config/global.glslp: nuubOS's default preset, seeded once, so RetroArch's
- * own Shaders menu starts from it; an unchanged older seed is updated. */
+/* config/global.glslp (.slangp with Vulkan): nuubOS's default preset,
+ * seeded once, so RetroArch's own Shaders menu starts from it; an
+ * unchanged older seed is updated. */
 static void seed_shader_preset(const char *ra_dir)
 {
 	char path[PATH_MAX];
@@ -3860,13 +3896,18 @@ static void seed_shader_preset(const char *ra_dir)
 	if (same_content(path, OLD_SHADER_PRESET))
 		(void)unlink(path);
 	(void)seed_file(DEFAULT_SHADER_PRESET, path);
+	snprintf(path, sizeof(path), "%s/config/global.slangp", ra_dir);
+	(void)seed_file(DEFAULT_SHADER_PRESET_VK, path);
 }
 
-static bool user_shader_preset(const char *ra_dir, const char *core, const char *content,
-			       char *out, size_t size)
+/* A shader preset the user saved in RetroArch for the game, its folder,
+ * the core or everything: .slangp (Vulkan driver) or .glslp (GL). */
+static bool user_shader_preset_ext(const char *ra_dir, const char *core, const char *content,
+				   bool vulkan, char *out, size_t size)
 {
 	char cname[128];
 	char names[3][PATH_MAX];
+	const char *ext = vulkan ? "slangp" : "glslp";
 	int n = 0;
 
 	core_dir_name(core, cname, sizeof(cname));
@@ -3888,15 +3929,37 @@ static bool user_shader_preset(const char *ra_dir, const char *core, const char 
 	for (int i = 0; i < n; i++) {
 		if (!names[i][0])
 			continue;
-		snprintf(out, size, "%s/config/%s/%s.glslp", ra_dir, cname, names[i]);
+		snprintf(out, size, "%s/config/%s/%s.%s", ra_dir, cname, names[i], ext);
 		if (file_exists(out))
 			return true;
 	}
-	snprintf(out, size, "%s/config/global.glslp", ra_dir);
-	if (file_exists(out) && !same_content(out, DEFAULT_SHADER_PRESET))
+	snprintf(out, size, "%s/config/global.%s", ra_dir, ext);
+	if (file_exists(out) && !same_content(out, default_shader_preset(vulkan)))
 		return true;
 	out[0] = '\0';
 	return false;
+}
+
+/* The driver of a session of the core: Vulkan unless the core's renderer
+ * is GL only, or the user has GLSL presets of their own and no slang one
+ * (Vulkan cannot load them; the user's changes win, so their shader keeps
+ * GL). GAME_SETTINGS runs without a session too. */
+static bool session_wants_vulkan(const char *ra_dir, const char *core, const char *content)
+{
+	char path[PATH_MAX];
+
+	if (!vulkan_core(core))
+		return false;
+	if (user_shader_preset_ext(ra_dir, core, content, true, path, sizeof(path)))
+		return true;
+	return !user_shader_preset_ext(ra_dir, core, content, false, path, sizeof(path));
+}
+
+static bool user_shader_preset(const char *ra_dir, const char *core, const char *content,
+			       char *out, size_t size)
+{
+	return user_shader_preset_ext(ra_dir, core, content,
+				      session_wants_vulkan(ra_dir, core, content), out, size);
 }
 
 static const char *write_presentation(FILE *fp, const struct game_overrides *o,
@@ -4007,13 +4070,16 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 		copy_text(shader, sizeof(shader), user_preset);
 		custom = true;
 	} else if (crt) {
-		if (write_session_shader(SHADER_DIR "/crt.glsl") == 0)
-			copy_text(shader, sizeof(shader), SESSION_SHADER);
+		if (write_session_shader(session.vulkan ? SHADER_DIR "/crt.slang"
+							: SHADER_DIR "/crt.glsl") == 0)
+			copy_text(shader, sizeof(shader),
+				  session.vulkan ? SESSION_SHADER_VK : SESSION_SHADER);
 	} else if (!o->filter[0] || !strcmp(o->filter, "sharp")) {
-		copy_text(shader, sizeof(shader), DEFAULT_SHADER_PRESET);
+		copy_text(shader, sizeof(shader), default_shader_preset(session.vulkan));
 	} else if (!strcmp(o->filter, "grid")) {
 		/* LCD Grid: the sharp filter with a faint pixel grid (nightly 3). */
-		copy_text(shader, sizeof(shader), SHADER_DIR "/lcd-grid.glslp");
+		copy_text(shader, sizeof(shader), session.vulkan ? SHADER_DIR "/lcd-grid.slangp"
+								 : SHADER_DIR "/lcd-grid.glslp");
 	}
 	pref_key(fp, "video_shader_enable", shader[0] ? "true" : "false", o->filter[0] || crt || custom);
 	copy_text(session.picture_aspect, sizeof(session.picture_aspect), o->aspect[0] ? o->aspect : "core");
@@ -4878,6 +4944,11 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 
 	if (mkdir_p(SESSION_DIR) != 0)
 		return -1;
+	/* a game Video Filter beats the user's presets (write_presentation) */
+	session.vulkan = o->filter[0] ? vulkan_core(session.core)
+				      : session_wants_vulkan(ra_dir, session.core, session.content);
+	if (!session.vulkan && vulkan_core(session.core))
+		log_msg("emud: GL for the user's GLSL shader preset");
 	snprintf(session.learned_cfg, sizeof(session.learned_cfg), "%s/" LEARNED_CFG, ra_dir);
 	session.pref_count = 0;
 	{
@@ -4926,7 +4997,7 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 		"content_database_path = \"%s/database\"\n"
 		"thumbnails_directory = \"%s/thumbnails\"\n"
 		"log_dir = \"%s/logs\"\n"
-		"video_driver = \"gl\"\n"
+		"video_driver = \"%s\"\n"
 		"video_fullscreen = \"true\"\n"
 		"input_driver = \"wayland\"\n"
 		"input_joypad_driver = \"udev\"\n"
@@ -4949,8 +5020,15 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 		session.menu && !strcmp(session.settings.save_sort, "folder") ? "true" : "false",
 		session.menu && !strcmp(session.settings.state_sort, "folder") ? "true" : "false",
 		ra_dir, ra_dir, ra_dir, ra_dir,
-		ra_dir, ra_dir, ra_dir, ui_confirm_is_east() ? "false" : "true",
+		ra_dir, ra_dir, ra_dir, session.vulkan ? "vulkan" : "gl",
+		ui_confirm_is_east() ? "false" : "true",
 		retroarch_language(session.user));
+	/* Vulkan (PanVK, legacy FIFO on labwc): with three images a game
+	 * whose frame reaches the GPU late locks at 40 fps (Shenmue II,
+	 * 2026-12-21, docs/dev/perf-power.md); four keep it at its speed.
+	 * Light systems keep RetroArch's three. */
+	if (session.vulkan && !commit_first_system(session.system))
+		fprintf(fp, "video_max_swapchain_images = \"4\"\n");
 	/* Port N is reserved for nuubOS game gamepad N (product id N), so
 	 * player order always follows nuubOS player assignment. */
 	for (player = 1; player <= MAX_PLAYERS; player++)
@@ -5206,6 +5284,14 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 	}
 	if (session.bezel_env[0])
 		setenv("NUUBOS_RA_BEZEL", session.bezel_env, 1);
+	/* PanVK on Bifrost (Mali-G31) is not conformant: Mesa asks for this
+	 * to enable it. Mesa patch 0012: indexed draws with their index
+	 * bounds found on the CPU (RetroArch, Flycast and PPSSPP fill their
+	 * indices before recording the draw). */
+	if (session.vulkan) {
+		setenv("PAN_I_WANT_A_BROKEN_VULKAN_DRIVER", "1", 1);
+		setenv("PANVK_CPU_INDEX_BOUNDS", "1", 1);
+	}
 	if (session.pixel_crop)
 		setenv("NUUBOS_RA_PIXEL_CROP", "8", 1);
 	/* Saturn: YabaSanshiro uploads its texture atlas by regions; Mesa

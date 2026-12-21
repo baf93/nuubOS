@@ -78,6 +78,12 @@ define NUUBOS_EMULATION_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/lcd-grid.glslp
 	$(INSTALL) -D -m 0644 $(@D)/shaders/crt.glsl \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/crt.glsl
+	# the same presets for RetroArch's Vulkan driver (slang), 2026-12-21
+	for f in sharp-bilinear.slang sharp-shimmerless.slang global.slangp \
+		lcd-grid.slang lcd-grid.slangp crt.slang; do \
+		$(INSTALL) -D -m 0644 $(@D)/shaders/$$f \
+			$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/$$f || exit 1; \
+	done
 	# the bezel is drawn by RetroArch since 2026-10-18 (patch 0010)
 	rm -f $(TARGET_DIR)/usr/share/nuubos/emulation/shaders/bezel-wordmark.png \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/bezel.glsl \

@@ -23,11 +23,17 @@ w="${mode%x*}"; h="${mode#*x}"
 taps="$(python3 -c "print(max(8, round(22 * 518400 / ($w * $h))))")"
 qa_log "screen $mode: $taps texture reads a pixel"
 dir="/userdata/users/$qa/appdata/retroarch/config/Gambatte"
+# panfrost's per-process engine times (fdinfo) count only with profiling on.
+prof=/sys/bus/platform/drivers/panfrost/1800000.gpu/profiling
+prof_was="$(remote "cat $prof")"
+qa_restore "echo ${prof_was:-0} > $prof"
+remote "echo 1 > $prof"
 qa_restore "rm -f $dir/Gambatte.glslp $dir/EMU-95.glsl; nuubos-emuctl status | grep -q '^state=running' && nuubos-emuctl quit; true"
 sed "s/TAPS/$taps/g" "$QA_ROOT/emu/EMU-95.glsl" | remote "mkdir -p $dir && cat > $dir/EMU-95.glsl && printf 'shaders = \"1\"\nshader0 = \"EMU-95.glsl\"\nfilter_linear0 = \"false\"\nscale_type0 = \"viewport\"\nscale0 = \"1.0\"\n' > $dir/Gambatte.glslp"
 check "Game Boy launch with the core preset" test "$(remote "nuubos-emuctl launch $game new")" = OK
 for _ in $(seq 1 20); do [ "$(remote 'nuubos-emuctl status' | kv state)" = running ] && break; sleep 1; done
 check "RetroArch loads the preset" remote "tr '\\0' ' ' < /proc/\$(pidof retroarch | cut -d' ' -f1)/cmdline | grep -q -- '--set-shader $dir/Gambatte.glslp'"
+check "a GLSL preset of the user's keeps the session on GL (Vulkan cannot load it)" remote "grep -q '^video_driver = \"gl\"' /run/nuubos/emulation/session.cfg"
 sleep 12
 # GPU fragment time of RetroArch (panfrost fdinfo) and fps over 6 s.
 out="$(remote 'R=$(pidof retroarch | cut -d" " -f1); F=$(grep -l drm-engine-fragment /proc/$R/fdinfo/* | head -n1)
