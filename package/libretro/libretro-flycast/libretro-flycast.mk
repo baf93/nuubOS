@@ -18,10 +18,17 @@ LIBRETRO_FLYCAST_LICENSE_FILES = LICENSE
 # libretro-core-info: flycast_nuubos_libretro.info is derived from upstream's
 LIBRETRO_FLYCAST_DEPENDENCIES = libgles libretro-core-info
 
+# EVALUATION 4.12 (Vulkan/PanVK): Flycast's Vulkan renderer too (chosen by
+# RetroArch's video driver). Remove with the defconfig's Vulkan block if the
+# evaluation says no.
+ifeq ($(BR2_PACKAGE_VULKAN_LOADER),y)
+LIBRETRO_FLYCAST_VULKAN = HAVE_VULKAN=1
+endif
+
 define LIBRETRO_FLYCAST_BUILD_CMDS
 	$(TARGET_MAKE_ENV) $(LIBRETRO_CORE_ENV) $(MAKE) -C $(@D) -f Makefile \
 		platform=arm64_cortex_a53_gles2 HAVE_OPENMP=0 LD="$(TARGET_CXX)" \
-		AS="$(TARGET_CC)" CC_AS="$(TARGET_CC)"
+		AS="$(TARGET_CC)" CC_AS="$(TARGET_CC)" $(LIBRETRO_FLYCAST_VULKAN)
 endef
 
 define LIBRETRO_FLYCAST_INSTALL_TARGET_CMDS

@@ -36,6 +36,18 @@ RETROARCH_CONF_OPTS = \
 	--disable-videocore --disable-cdrom --disable-systemd --disable-dbus \
 	--disable-update_assets
 
+# EVALUATION 4.12 (Vulkan/PanVK, beacon nightly 4): the Vulkan video driver
+# (Wayland context, slang shaders through the bundled glslang/SPIRV-Cross:
+# left on auto, an explicit --enable-glslang dies on the missing system
+# headers before the builtin copy is considered).
+# Goes with the defconfig's Vulkan block; remove both if the evaluation
+# says no.
+ifeq ($(BR2_PACKAGE_VULKAN_LOADER),y)
+RETROARCH_DEPENDENCIES += vulkan-loader
+RETROARCH_CONF_OPTS := $(filter-out --disable-vulkan --disable-slang --disable-glslang --disable-spirv_cross,$(RETROARCH_CONF_OPTS)) \
+	--enable-vulkan --disable-vulkan_display --enable-builtinglslang
+endif
+
 ifeq ($(BR2_PACKAGE_PIPEWIRE),y)
 RETROARCH_DEPENDENCIES += pipewire
 RETROARCH_CONF_OPTS += --enable-pipewire

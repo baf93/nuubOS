@@ -1,0 +1,495 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] Vulkan: cheaper on PanVK (cached main buffer, fewer binds, last provoking vertex) (nuubOS)
+
+Three costs of the Vulkan renderer's render thread on a Mali-G31 with
+PanVK (H700), none of them in the GL renderer:
+
+- The main buffer (vertices, indices, uniforms) was HOST_COHERENT, which
+  on Mali is write-combined: every CPU read of it is uncached, and PanVK
+  reads the index range of each indexed draw (Mesa patch 0012). It is now
+  made from a HOST_CACHED type when there is one (vkc_heap_alloc_buffer_
+  cached()) and flushed after the upload (vk_buffer_flush(), atom-aligned,
+  nothing on coherent memory).
+- draw_poly() bound the pipeline for every polygon, the same one most of
+  the time, and a bind copies the whole dynamic state in Mesa. The last
+  one bound is kept (vk_tri_drawer.bound, forgotten at the frame's start
+  and after any other bind) and not bound again.
+- Vulkan's flat triangles take the first vertex's colour, the Dreamcast's
+  the last: every frame the colours were copied onto the first vertex
+  (vk_drawer_provoking_vertices(), and the sorter's and the GPU decoder's
+  first-provoking order). With VK_EXT_provoking_vertex's provokingVertexLast
+  every pipeline is made with the last vertex provoking, as OpenGL draws,
+  and none of that is done. Without it nothing changes.
+
+Measured on the CubeXX (RetroArch Vulkan, 4 swap chain images, Mesa 0012):
+Crazy Taxi driving 43 -> 51 fps, frame time p50 27 -> 20.7 ms (GL ~53-56,
+p50 20.7); Shenmue II at Aberdeen 51 -> 55 fps (GL 54-60). The pictures
+match GL's.
+
+--- a/core/rend/vulkan/oit/vk_oit_drawer.c
++++ b/core/rend/vulkan/oit/vk_oit_drawer.c
+@@ -733,7 +733,7 @@ bool vk_oit_drawer_draw(vk_oit_drawer *d, VkCommandBuffer cmd, VkImageView fogVi
+ 	vk_oit_buffers_on_new_frame(d->buffers, cmd);
+ 
+ 	/* (the GPU's decode has done it to a frame it made) */
+-	if (!pvrrc.gpu)
++	if (!pvrrc.gpu && !vkc.provokingVertexLast)
+ 		vk_drawer_provoking_vertices();
+ 
+ 	/* Upload vertex and index buffers */
+--- a/core/rend/vulkan/oit/vk_oit_renderer.c
++++ b/core/rend/vulkan/oit/vk_oit_renderer.c
+@@ -912,7 +912,7 @@ static bool oit_init_screen(void)
+ static u32 oit_ta_flags(void *self)
+ {
+ 	(void)self;
+-	return TA_GPU_DRAW | TA_GPU_PROVOKE | (oit->r.taDecoder.instance ? TA_GPU_INSTANCE : TA_GPU_NO_SORT);
++	return TA_GPU_DRAW | (vkc.provokingVertexLast ? 0 : TA_GPU_PROVOKE) | (oit->r.taDecoder.instance ? TA_GPU_INSTANCE : TA_GPU_NO_SORT);
+ }
+ 
+ static void oit_set_restored_picture(void *self, VkImageView view, u32 width, u32 height)
+--- a/core/rend/vulkan/vk_buffer.c
++++ b/core/rend/vulkan/vk_buffer.c
+@@ -3,6 +3,8 @@
+ #include "vk_buffer.h"
+ 
+ #define HOST_COHERENT (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
++/* asked for host-coherent, or cached (vkc_heap_alloc_buffer_cached: flushed) */
++#define HOST_WRITABLE(p) (((p) & HOST_COHERENT) == HOST_COHERENT || ((p) & VK_MEMORY_PROPERTY_HOST_CACHED_BIT))
+ 
+ VkResult vk_buffer_init(vk_buffer *b, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props)
+ {
+@@ -22,8 +24,10 @@ VkResult vk_buffer_init(vk_buffer *b, VkDeviceSize size, VkBufferUsageFlags usag
+ 		b->buffer = VK_NULL_HANDLE;
+ 		return res;
+ 	}
+-	if (!vkc_heap_alloc_buffer(b->buffer, !(props & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
+-			(usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0, &b->alloc))
++	if (!((props & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)
++			? vkc_heap_alloc_buffer_cached(b->buffer, &b->alloc)
++			: vkc_heap_alloc_buffer(b->buffer, !(props & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
++				(usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0, &b->alloc)))
+ 	{
+ 		vkDestroyBuffer(vkc.device, b->buffer, NULL);
+ 		b->buffer = VK_NULL_HANDLE;
+@@ -45,7 +49,7 @@ void vk_buffer_free(vk_buffer *b)
+ 
+ void vk_buffer_upload(const vk_buffer *b, u32 size, const void *data, u32 offset)
+ {
+-	verify((b->props & HOST_COHERENT) == HOST_COHERENT);
++	verify(HOST_WRITABLE(b->props));
+ 	verify(offset + size <= b->size);
+ 	memcpy((u8 *)vk_buffer_map(b) + offset, data, size);
+ }
+@@ -55,7 +59,7 @@ void vk_buffer_upload_many(const vk_buffer *b, size_t count, const u32 *sizes, c
+ 	u8 *p;
+ 	u32 total = 0;
+ 	size_t i;
+-	verify((b->props & HOST_COHERENT) == HOST_COHERENT);
++	verify(HOST_WRITABLE(b->props));
+ 	for (i = 0; i < count; i++)
+ 		total += sizes[i];
+ 	verify(offset + total <= b->size);
+@@ -70,7 +74,29 @@ void vk_buffer_upload_many(const vk_buffer *b, size_t count, const u32 *sizes, c
+ 
+ void vk_buffer_download(const vk_buffer *b, u32 size, void *data, u32 offset)
+ {
+-	verify((b->props & HOST_COHERENT) == HOST_COHERENT);
++	verify(HOST_WRITABLE(b->props));
+ 	verify(offset + size <= b->size);
+ 	memcpy(data, (const u8 *)vk_buffer_map(b) + offset, size);
+ }
++
++void vk_buffer_flush(const vk_buffer *b, VkDeviceSize size)
++{
++	VkMappedMemoryRange range;
++	const VkDeviceSize atom = vkc.nonCoherentAtomSize;
++	VkDeviceSize start, end, limit;
++	if (!b->allocated || (vk_buffer_memory_flags(b) & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) || size == 0)
++		return;
++	/* Within the memory of the allocation, on atom boundaries (blocks of the
++	 * heap are atom aligned). */
++	start = b->alloc.offset & ~(atom - 1);
++	end = (b->alloc.offset + (size < b->size ? size : b->size) + atom - 1) & ~(atom - 1);
++	limit = (b->alloc.offset + b->size + atom - 1) & ~(atom - 1);
++	if (end > limit)
++		end = limit;
++	memset(&range, 0, sizeof(range));
++	range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
++	range.memory = b->alloc.memory;
++	range.offset = start;
++	range.size = end - start;
++	vkFlushMappedMemoryRanges(vkc.device, 1, &range);
++}
+--- a/core/rend/vulkan/vk_buffer.h
++++ b/core/rend/vulkan/vk_buffer.h
+@@ -38,6 +38,9 @@ void vk_buffer_upload(const vk_buffer *b, u32 size, const void *data, u32 offset
+ /* @count pieces one after the other; a NULL one's room is left as it is */
+ void vk_buffer_upload_many(const vk_buffer *b, size_t count, const u32 *sizes, const void **data, u32 offset);
+ void vk_buffer_download(const vk_buffer *b, u32 size, void *data, u32 offset);
++/* The first @size bytes written by the CPU made visible to the device, for
++ * memory that is not host-coherent (nothing to do otherwise) */
++void vk_buffer_flush(const vk_buffer *b, VkDeviceSize size);
+ 
+ #ifdef __cplusplus
+ }
+--- a/core/rend/vulkan/vk_context.c
++++ b/core/rend/vulkan/vk_context.c
+@@ -34,6 +34,28 @@ extern int screen_width, screen_height;
+ 
+ vk_context vkc;
+ 
++/* VK_EXT_provoking_vertex, newer than the Vulkan headers here: its
++ * features, and a pipeline's mode (vkc_provoking_chain()) */
++#define VKC_EXT_PROVOKING_VERTEX "VK_EXT_provoking_vertex"
++enum
++{
++	VKC_STRUCTURE_TYPE_PROVOKING_FEATURES = 1000254000,
++	VKC_STRUCTURE_TYPE_PROVOKING_STATE = 1000254001,
++	VKC_PROVOKING_VERTEX_MODE_LAST = 1
++};
++typedef struct vkc_provoking_features
++{
++	int sType;
++	void *pNext;
++	VkBool32 provokingVertexLast, transformFeedbackPreservesProvokingVertex;
++} vkc_provoking_features;
++typedef struct vkc_provoking_state
++{
++	int sType;
++	const void *pNext;
++	int provokingVertexMode;
++} vkc_provoking_state;
++
+ static const char *PipelineCacheFileName = "vulkan_pipeline.cache";
+ 
+ static const VkMemoryPropertyFlags HOST_MEMORY =
+@@ -104,11 +126,12 @@ static bool create_device(struct retro_vulkan_context *context, VkInstance insta
+ 	VkPhysicalDeviceProperties deviceProperties;
+ 	bool fragmentStoresAndAtomics;
+ 	bool getMemReq2Supported = false, hasEds = false, hasEds3 = false, hasCacheControl = false;
+-	bool hasDescriptorIndexing = false;
++	bool hasDescriptorIndexing = false, hasProvoking = false;
+ 	vk_pso_eds_features eds;
+ 	vk_pso_eds3_features eds3;
+ 	vk_pso_cache_control_features cacheControl;
+ 	VkPhysicalDeviceDescriptorIndexingFeaturesEXT descriptorIndexing;
++	vkc_provoking_features provoking;
+ 	void *featuresChain = NULL;
+ 	float queuePriority = 1.0f;
+ 	VkDeviceQueueCreateInfo queues[2];
+@@ -214,8 +237,8 @@ static bool create_device(struct retro_vulkan_context *context, VkInstance insta
+ 		if (properties == NULL || vkEnumerateDeviceExtensionProperties(gpu, NULL, &propertyCount, properties) < 0)
+ 			propertyCount = 0;
+ 	}
+-	/* the swapchain, the frontend's, those found below (8 at most) */
+-	deviceExtensions = (const char **)malloc((1 + num_required_device_extensions + 8) * sizeof(*deviceExtensions));
++	/* the swapchain, the frontend's, those found below (9 at most) */
++	deviceExtensions = (const char **)malloc((1 + num_required_device_extensions + 9) * sizeof(*deviceExtensions));
+ 	if (deviceExtensions == NULL)
+ 	{
+ 		free(properties);
+@@ -257,6 +280,8 @@ static bool create_device(struct retro_vulkan_context *context, VkInstance insta
+ 			hasCacheControl = true;
+ 		else if (!strcmp(name, VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME))
+ 			hasDescriptorIndexing = true;
++		else if (!strcmp(name, VKC_EXT_PROVOKING_VERTEX))
++			hasProvoking = true;
+ 	}
+ 	free(properties);
+ 	vkc.dedicatedAllocationSupported = vkc.dedicatedAllocationSupported && getMemReq2Supported;
+@@ -280,13 +305,16 @@ static bool create_device(struct retro_vulkan_context *context, VkInstance insta
+ 	memset(&descriptorIndexing, 0, sizeof(descriptorIndexing));
+ 	descriptorIndexing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES_EXT;
+ 	vkc.nonUniformTextureIndexing = false;
++	memset(&provoking, 0, sizeof(provoking));
++	provoking.sType = VKC_STRUCTURE_TYPE_PROVOKING_FEATURES;
++	vkc.provokingVertexLast = false;
+ 	vkGetPhysicalDeviceProperties(gpu, &deviceProperties);
+-	if ((hasEds || hasEds3 || hasCacheControl || hasDescriptorIndexing) && vkGetPhysicalDeviceFeatures2 != NULL
++	if ((hasEds || hasEds3 || hasCacheControl || hasDescriptorIndexing || hasProvoking) && vkGetPhysicalDeviceFeatures2 != NULL
+ 			&& VK_VERSION_MINOR(deviceProperties.apiVersion) >= 1)
+ 	{
+ 		VkPhysicalDeviceFeatures2 features2;
+ 		void **link;
+-		bool useNonUniform, useEds, useEds3, useCacheControl;
++		bool useNonUniform, useEds, useEds3, useCacheControl, useProvoking;
+ 		void *chain = NULL;
+ 		eds.pNext = &eds3;
+ 		eds3.pNext = &cacheControl;
+@@ -310,8 +338,14 @@ static bool create_device(struct retro_vulkan_context *context, VkInstance insta
+ 			descriptorIndexing.pNext = features2.pNext;
+ 			features2.pNext = &descriptorIndexing;
+ 		}
++		if (hasProvoking)
++		{
++			provoking.pNext = features2.pNext;
++			features2.pNext = &provoking;
++		}
+ 		vkGetPhysicalDeviceFeatures2(gpu, &features2);
+ 		useNonUniform = hasDescriptorIndexing && descriptorIndexing.shaderSampledImageArrayNonUniformIndexing;
++		useProvoking = hasProvoking && provoking.provokingVertexLast;
+ 		useEds = hasEds && eds.extendedDynamicState;
+ 		useEds3 = hasEds3 && eds3.colorBlendEnable && eds3.colorBlendEquation && eds3.colorWriteMask;
+ 		useCacheControl = hasCacheControl && cacheControl.pipelineCreationCacheControl;
+@@ -327,6 +361,15 @@ static bool create_device(struct retro_vulkan_context *context, VkInstance insta
+ 			chain = &descriptorIndexing;
+ 			deviceExtensions[extensionCount++] = VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME;
+ 		}
++		if (useProvoking)
++		{
++			memset(&provoking, 0, sizeof(provoking));
++			provoking.sType = VKC_STRUCTURE_TYPE_PROVOKING_FEATURES;
++			provoking.provokingVertexLast = VK_TRUE;
++			provoking.pNext = chain;
++			chain = &provoking;
++			deviceExtensions[extensionCount++] = VKC_EXT_PROVOKING_VERTEX;
++		}
+ 		if (useCacheControl)
+ 		{
+ 			cacheControl.pNext = chain;
+@@ -351,6 +394,7 @@ static bool create_device(struct retro_vulkan_context *context, VkInstance insta
+ 		vkc.extendedDynamicState3 = useEds3;
+ 		vkc.pipelineCacheControl = useCacheControl;
+ 		vkc.nonUniformTextureIndexing = useNonUniform;
++		vkc.provokingVertexLast = useProvoking;
+ 	}
+ 	/* ...and where it cannot be, its lanes taking their textures in turns:
+ 	 * Vulkan 1.1's subgroup ballot, in compute shaders */
+@@ -748,6 +792,31 @@ bool vkc_heap_alloc_buffer(VkBuffer buffer, bool hostVisible, bool readBack, vk_
+ 	return true;
+ }
+ 
++const void *vkc_provoking_chain(void)
++{
++	static const vkc_provoking_state last = {
++		VKC_STRUCTURE_TYPE_PROVOKING_STATE, NULL, VKC_PROVOKING_VERTEX_MODE_LAST
++	};
++	return vkc.provokingVertexLast ? &last : NULL;
++}
++
++bool vkc_heap_alloc_buffer_cached(VkBuffer buffer, vk_heap_alloc_t *alloc)
++{
++	VkMemoryRequirements requirements;
++	vkGetBufferMemoryRequirements(vkc.device, buffer, &requirements);
++	/* nuubOS: on Mali (no I/O coherency) host-coherent memory is mapped
++	 * write-combined, and the driver reads the index data of every draw
++	 * from it on the CPU (PanVK JM, Mesa 0012): from the cache it is many
++	 * times cheaper. */
++	if (!vk_heap_alloc(&vkc.heap, &requirements,
++			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
++			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, true, alloc)
++		&& !vk_heap_alloc(&vkc.heap, &requirements, HOST_MEMORY, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, true, alloc))
++		return false;
++	vkBindBufferMemory(vkc.device, buffer, alloc->memory, alloc->offset);
++	return true;
++}
++
+ /* The path of @name in the writable data directory (made at the start and
+  * the end only) */
+ static char *data_path(const char *name, const char *suffix)
+@@ -970,6 +1039,7 @@ bool vkc_init(struct retro_hw_render_interface_vulkan *iface)
+ 		vkc.maxMemoryAllocationSize = 0xFFFFFFFFu;
+ 	}
+ 	vkc.uniformBufferAlignment = properties->limits.minUniformBufferOffsetAlignment;
++	vkc.nonCoherentAtomSize = properties->limits.nonCoherentAtomSize ? properties->limits.nonCoherentAtomSize : 1;
+ 	vkc.storageBufferAlignment = properties->limits.minStorageBufferOffsetAlignment;
+ 	vkc.maxStorageBufferRange = properties->limits.maxStorageBufferRange;
+ 	vkc.maxSamplerAnisotropy = properties->limits.maxSamplerAnisotropy;
+--- a/core/rend/vulkan/vk_context.h
++++ b/core/rend/vulkan/vk_context.h
+@@ -33,6 +33,7 @@ typedef struct vk_context
+ 	u32 height;
+ 
+ 	VkDeviceSize uniformBufferAlignment;
++	VkDeviceSize nonCoherentAtomSize;
+ 	VkDeviceSize storageBufferAlignment;
+ 	u32 maxStorageBufferRange;
+ 	VkDeviceSize maxMemoryAllocationSize;
+@@ -57,6 +58,11 @@ typedef struct vk_context
+ 	bool extendedDynamicState;
+ 	bool extendedDynamicState3;
+ 	bool pipelineCacheControl;
++	/* VK_EXT_provoking_vertex's last vertex, OpenGL's and Dreamcast's: a
++	 * flat triangle takes its colour from its last vertex, so the frame's
++	 * colours are not copied onto the first (vk_drawer_provoking_vertices()
++	 * is not called, and the sorter keeps the strips' order) */
++	bool provokingVertexLast;
+ 
+ 	vk_pso_dyn dynamicState;
+ 	vk_pso_keys psoKeys;
+@@ -128,6 +134,15 @@ bool vkc_hdr_encode(const void *pool, unsigned index, unsigned frames, VkCommand
+  * driver's reason in vkc_heap_error(). */
+ bool vkc_heap_alloc_image(VkImage image, bool linear, bool hostVisible, bool transient, vk_heap_alloc_t *out);
+ bool vkc_heap_alloc_buffer(VkBuffer buffer, bool hostVisible, bool readBack, vk_heap_alloc_t *out);
++/* Host memory the CPU writes every frame and the driver may read too: cached
++ * where the device has it, coherent or not (the writer flushes,
++ * vk_buffer_flush), else the usual host-coherent memory. */
++/* What a pipeline's rasterization state chains (its pNext): the last
++ * vertex provoking with provokingVertexLast, else NULL. Every graphics
++ * pipeline that may share a render pass with the main ones has it: the
++ * device need not take a mode per pipeline. */
++const void *vkc_provoking_chain(void);
++bool vkc_heap_alloc_buffer_cached(VkBuffer buffer, vk_heap_alloc_t *out);
+ VkResult vkc_heap_error(void);
+ 
+ /* After a change of size, memory left empty goes back in a while */
+--- a/core/rend/vulkan/vk_drawer.c
++++ b/core/rend/vulkan/vk_drawer.c
+@@ -33,7 +33,8 @@
+ #define PPW(w, f) TAW_GET(w, f)
+ 
+ #define MAIN_BUFFER_USAGE (VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
+-#define MAIN_BUFFER_PROPS (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
++/* nuubOS: cached host memory where there is (flushed after the upload) */
++#define MAIN_BUFFER_PROPS (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)
+ 
+ static u32 align_pad(VkDeviceSize offset, u32 alignment)
+ {
+@@ -226,7 +227,11 @@ static void draw_poly(vk_tri_drawer *d, VkCommandBuffer cmd, u32 listType, bool
+ 	if (PPW(poly->pcw, PCW_Texture))
+ 		texSet = vk_desc_sets_set_texture(vk_tri_drawer_desc_set(d), poly->texid, poly->tsp);
+ 
+-	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pso.pipeline);
++	if (pso.pipeline != d->bound)
++	{
++		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pso.pipeline);
++		d->bound = pso.pipeline;
++	}
+ 	if (pso.general)
+ 		vk_pipeline_mgr_set_dynamic_state(d->pipelineManager, cmd, pso.key);
+ 	if (PPW(poly->pcw, PCW_Texture))
+@@ -283,6 +288,7 @@ static void draw_sorted(vk_tri_drawer *d, VkCommandBuffer cmd, const SortTrigDra
+ 			if (param->count <= 2 || PPW(param->ppid->isp, ISP_TSP_ZWriteDis))
+ 				continue;
+ 			scissor_of(d, cmd, param->ppid->tileclip);
++			d->bound = VK_NULL_HANDLE;
+ 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_mgr_modvol(d->pipelineManager, VK_MODVOL_DEPTH, cullMode));
+ 			vk_pso_cull_set(&cull, PsoCullIndex(cullMode));
+ 			vkCmdDrawIndexed(cmd, param->count, 1, base + param->first, 0, 0);
+@@ -341,6 +347,7 @@ static void draw_prepass(vk_tri_drawer *d, VkCommandBuffer cmd, const SortTrigDr
+ 
+ 		if (PPW(poly->pcw, PCW_Texture))
+ 			texSet = vk_desc_sets_set_texture(vk_tri_drawer_desc_set(d), poly->texid, poly->tsp);
++		d->bound = VK_NULL_HANDLE;
+ 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_mgr_prepass(d->pipelineManager, poly));
+ 		vk_pso_cull_set(&cull, PsoCullIndex(PPW(poly->isp, ISP_TSP_CullMode)));
+ 		if (PPW(poly->pcw, PCW_Texture))
+@@ -401,6 +408,7 @@ static void draw_modvols(vk_tri_drawer *d, VkCommandBuffer cmd, int first, int c
+ 			mod_base = (int)mvFirst;
+ 
+ 		/* OR'ing (open volume or quad), or XOR'ing (closed volume) */
++		d->bound = VK_NULL_HANDLE;
+ 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_mgr_modvol(d->pipelineManager,
+ 				!PPW(param->isp, ISP_Modvol_VolumeLast) && mv_mode > 0 ? VK_MODVOL_OR : VK_MODVOL_XOR, cullMode));
+ 		vk_pso_cull_set(&cull, PsoCullIndex(cullMode));
+@@ -409,6 +417,7 @@ static void draw_modvols(vk_tri_drawer *d, VkCommandBuffer cmd, int first, int c
+ 		if (mv_mode == 1 || mv_mode == 2)
+ 		{
+ 			/* Sum the area */
++			d->bound = VK_NULL_HANDLE;
+ 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_mgr_modvol(d->pipelineManager,
+ 					mv_mode == 1 ? VK_MODVOL_INCLUSION : VK_MODVOL_EXCLUSION, cullMode));
+ 			vk_pso_cull_set(&cull, PsoCullIndex(cullMode));
+@@ -455,6 +464,7 @@ static void draw_modvols(vk_tri_drawer *d, VkCommandBuffer cmd, int first, int c
+ 	push_floats(d, cmd, pushConstants);
+ 	memcpy(d->pushed, pushConstants, sizeof(d->pushed));
+ 
++	d->bound = VK_NULL_HANDLE;
+ 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline_mgr_modvol(d->pipelineManager, VK_MODVOL_FINAL, 0));
+ 	vkCmdDrawIndexed(cmd, 4, 1, 0, 0, 0);
+ }
+@@ -494,11 +504,11 @@ static vk_buffer *sort_into_main_buffer(vk_tri_drawer *d)
+ 	else if (here)
+ 	{
+ 		d->offsets.indexOffset = d->b->parsed.indices;
+-		d->sortedIndexCount = SortPassesTo(&d->sortedPasses, &d->prepassPasses, (u32 *)pvrrc.idx.l.cur, true, true);
++		d->sortedIndexCount = SortPassesTo(&d->sortedPasses, &d->prepassPasses, (u32 *)pvrrc.idx.l.cur, true, !vkc.provokingVertexLast);
+ 	}
+ 	else
+ 		d->sortedIndexCount = SortPassesTo(&d->sortedPasses, &d->prepassPasses,
+-				(u32 *)((u8 *)vk_buffer_map(buffer) + d->offsets.indexOffset + indexBytes), true, true);
++				(u32 *)((u8 *)vk_buffer_map(buffer) + d->offsets.indexOffset + indexBytes), true, !vkc.provokingVertexLast);
+ 	return buffer;
+ }
+ 
+@@ -518,6 +528,8 @@ static void upload_main_buffer(vk_tri_drawer *d, const vk_buffer *buffer, const
+ 		vk_buffer_upload(buffer, bytes, list, (u32)d->offsets.modVolOffset);
+ 	}
+ 	vk_buffer_upload(buffer, sizeof(*fragmentUniforms), fragmentUniforms, (u32)d->offsets.fragmentUniformOffset);
++	/* Everything written this frame, the sorted indices included */
++	vk_buffer_flush(buffer, d->offsets.fragmentUniformOffset + sizeof(*fragmentUniforms));
+ }
+ 
+ bool vk_tri_drawer_draw(vk_tri_drawer *d, VkCommandBuffer cmd, VkImageView fogView, VkImageView paletteView,
+@@ -547,7 +559,7 @@ bool vk_tri_drawer_draw(vk_tri_drawer *d, VkCommandBuffer cmd, VkImageView fogVi
+ 		return false;
+ 
+ 	/* (the GPU's decode has done it to a frame it made) */
+-	if (!pvrrc.gpu)
++	if (!pvrrc.gpu && !vkc.provokingVertexLast)
+ 		vk_drawer_provoking_vertices();
+ 
+ 	upload_main_buffer(d, mainBuffer, &fragUniforms);
+@@ -562,6 +574,7 @@ bool vk_tri_drawer_draw(vk_tri_drawer *d, VkCommandBuffer cmd, VkImageView fogVi
+ 
+ 	/* (pushed even if not used) */
+ 	memset(d->pushed, 0, sizeof(d->pushed));
++	d->bound = VK_NULL_HANDLE;
+ 	push_floats(d, cmd, d->pushed);
+ 
+ 	memset(&previous_pass, 0, sizeof(previous_pass));
+--- a/core/rend/vulkan/vk_drawer.h
++++ b/core/rend/vulkan/vk_drawer.h
+@@ -58,6 +58,10 @@ typedef struct vk_tri_drawer
+ 	/* The push constants last pushed for the colours: the prepass pushes
+ 	 * its own, and puts these back for the polygons after it that push none */
+ 	float pushed[6];
++	/* The pipeline draw_poly() bound last, VK_NULL_HANDLE after any other
++	 * bind: a polygon with the same one does not bind it again (a bind
++	 * costs the driver a copy of the whole dynamic state) */
++	VkPipeline bound;
+ } vk_tri_drawer;
+ 
+ /* drawing with @b's geometry and scissor */
+--- a/core/rend/vulkan/vk_motion_pass.c
++++ b/core/rend/vulkan/vk_motion_pass.c
+@@ -117,6 +117,7 @@ static VkPipeline make(const vk_motion_pass *m, int cull, VkPipelineCache cache)
+ 	stages[1].pName = "main";
+ 	memset(&rasterization, 0, sizeof(rasterization));
+ 	rasterization.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
++	rasterization.pNext = vkc_provoking_chain();
+ 	rasterization.polygonMode = VK_POLYGON_MODE_FILL;
+ 	rasterization.cullMode = cull == 2 ? VK_CULL_MODE_BACK_BIT : cull == 1 ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE;
+ 	rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+--- a/core/rend/vulkan/vk_pipeline.c
++++ b/core/rend/vulkan/vk_pipeline.c
+@@ -519,6 +519,7 @@ void vk_pipe_states_init(vk_pipe_states *s, VkPrimitiveTopology topology, u32 cu
+ 	s->viewport.viewportCount = 1;
+ 	s->viewport.scissorCount = 1;
+ 	s->rasterization.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
++	s->rasterization.pNext = vkc_provoking_chain();
+ 	s->rasterization.polygonMode = VK_POLYGON_MODE_FILL;
+ 	s->rasterization.cullMode = vk_pipe_cull_mode(cull);
+ 	s->rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+--- a/core/rend/vulkan/vk_quad.c
++++ b/core/rend/vulkan/vk_quad.c
+@@ -65,6 +65,7 @@ static void quad_states_init(quad_states *s, VkPrimitiveTopology topology, u32 s
+ 	s->viewport.viewportCount = 1;
+ 	s->viewport.scissorCount = 1;
+ 	s->rasterization.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
++	s->rasterization.pNext = vkc_provoking_chain();
+ 	s->rasterization.polygonMode = VK_POLYGON_MODE_FILL;
+ 	s->rasterization.cullMode = VK_CULL_MODE_NONE;
+ 	s->rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+--- a/core/rend/vulkan/vk_renderer.c
++++ b/core/rend/vulkan/vk_renderer.c
+@@ -588,7 +588,7 @@ static bool tri_init_screen_drawer(void)
+ static u32 tri_ta_flags(void *self)
+ {
+ 	(void)self;
+-	return TA_GPU_DRAW | TA_GPU_PROVOKE | TA_GPU_SHADOWS
++	return TA_GPU_DRAW | (vkc.provokingVertexLast ? 0 : TA_GPU_PROVOKE) | TA_GPU_SHADOWS
+ 			| (!settings.pvr.Emulation.AlphaSortMode && tri->r.taDecoder.sortable ? TA_GPU_SORT : TA_GPU_NO_SORT);
+ }
+ 

@@ -1,0 +1,317 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] panvk: JM indexed draws with the index bounds found on the CPU
+
+On JM (Bifrost) every vkCmdDrawIndexed goes through the indirect path: a
+write-value job, a compute job searching the min/max index (sized on the
+whole bound index buffer) and the indirect helper job, chained in series on
+the vertex/tiler slot. On a Mali-G31 (H700) PPSSPP spent ~40 ms of
+vertex/tiler time per frame there (~3 ms in panfrost GL) and ran at half
+the GL frame rate.
+
+With PANVK_CPU_INDEX_BOUNDS=1, a direct indexed draw whose index buffer
+memory is mapped finds the bounds on the CPU, as panfrost GL does, and is
+emitted as a direct draw (vertex range, offset_start, indices and
+base_vertex_offset set the way the indexed indirect helper patches them).
+The memory is usually write-combined (the default HOST_COHERENT type is not
+cached), where every CPU load is slow: the range is first copied in aligned
+512-byte chunks with NEON loads into a stack buffer and scanned there, so
+the uncached memory is read once, in full lines. An application that maps
+its index buffer from a HOST_CACHED type pays a plain cached copy.
+
+Opt-in: Vulkan lets an application write the indices after recording the
+draw, and this reads them at record time. Safe for applications that fill
+their index data before recording (PPSSPP: the render thread records a
+frame whose data is complete).
+
+Measured (CubeXX, 1416/600 MHz): PPSSPP God of War battle 19.6 -> 42.8
+fps (GL 41.6), vertex/tiler 40.3 -> 5.5 ms a frame, render thread 34 % of
+a core; RetroArch + Flycast (Vulkan) Crazy Taxi, many small draws: the
+CPU bounds were 73 % of the render thread read scalar from write-combined
+memory, 16 % with the chunk copy, 2.5 % once the core's index buffer is
+cached.
+
+Upstream-Status: Pending
+
+---
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c | 165 ++++++++++++++++++++-
+ src/panfrost/vulkan/panvk_buffer.c         |   2 +
+ src/panfrost/vulkan/panvk_buffer.h         |   7 +
+ src/panfrost/vulkan/panvk_cmd_draw.h       |   3 +
+ src/panfrost/vulkan/panvk_vX_cmd_draw.c    |   2 +
+ 5 files changed, 177 insertions(+), 2 deletions(-)
+
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 7df80b3..6ece012 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -20,6 +20,7 @@
+ #include "panvk_cmd_meta.h"
+ #include "panvk_cmd_precomp.h"
+ #include "panvk_device.h"
++#include "panvk_device_memory.h"
+ #include "panvk_entrypoints.h"
+ #include "panvk_image.h"
+ #include "panvk_image_view.h"
+@@ -37,6 +38,11 @@
+ #include "pan_props.h"
+ #include "pan_shader.h"
+ 
++#include "util/u_debug.h"
++
++#if defined(__aarch64__)
++#include <arm_neon.h>
++#endif
+ #include "vk_format.h"
+ #include "vk_meta.h"
+ #include "vk_pipeline_layout.h"
+@@ -82,11 +88,13 @@ struct panvk_draw_data {
+    } indirect_info;
+ };
+ 
++/* nuubOS: an indexed draw whose index bounds were found on the CPU
++ * (PANVK_CPU_INDEX_BOUNDS) is a direct draw; every other indexed draw goes
++ * through the indirect helpers and has an indirect address. */
+ static bool
+ is_indirect_draw(const struct panvk_draw_data *draw)
+ {
+-   return draw->info.indirect.buffer_dev_addr != 0 ||
+-          draw->info.index.index_size != 0;
++   return draw->info.indirect.buffer_dev_addr != 0;
+ }
+ 
+ static bool
+@@ -920,6 +928,15 @@ panvk_emit_tiler_primitive(struct panvk_cmd_buffer *cmdbuf,
+       /* In case of indirect draw, the descriptor will be patched at runtime */
+       cfg.index_count = is_indirect_draw(draw) ? 1 : draw->info.vertex.count;
+ 
++      /* nuubOS: what the indexed indirect helper patches, for a direct
++       * indexed draw (PANVK_CPU_INDEX_BOUNDS). */
++      if (!is_indirect_draw(draw) && draw->info.index.index_size) {
++         cfg.indices = draw->info.index.buffer_dev_addr +
++                       draw->info.index.offset * draw->info.index.index_size;
++         cfg.base_vertex_offset =
++            (int64_t)draw->info.vertex.base - draw->info.vertex.raw_offset;
++      }
++
+       cfg.low_depth_cull = cfg.high_depth_cull =
+          vk_rasterization_state_depth_clip_enable(rs);
+ 
+@@ -1767,6 +1784,121 @@ panvk_per_arch(CmdDraw)(VkCommandBuffer commandBuffer, uint32_t vertexCount,
+    panvk_cmd_draw(cmdbuf, &draw);
+ }
+ 
++/* nuubOS: the min/max index of a draw read on the CPU, as panfrost GL does,
++ * when the index buffer's memory is mapped. Without it every indexed draw
++ * costs a write-value job, a min/max search job and the indirect helper job,
++ * in series on the vertex/tiler slot: on a Mali-G31 (H700) PPSSPP spent
++ * ~40 ms of vertex/tiler time per frame there, against ~3 ms in GL.
++ * Opt-in (PANVK_CPU_INDEX_BOUNDS=1): Vulkan lets an application write the
++ * indices after recording the draw, and this reads them at record time. */
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_cpu_index_bounds, "PANVK_CPU_INDEX_BOUNDS",
++                           false)
++
++static bool
++cpu_index_bounds(const struct panvk_cmd_buffer *cmdbuf, uint32_t first_index,
++                 uint32_t index_count, bool restart, uint32_t *min,
++                 uint32_t *max)
++{
++   const struct panvk_buffer *buf = cmdbuf->state.gfx.ib.buf;
++   const uint32_t size = cmdbuf->state.gfx.ib.index_size;
++
++   if (!debug_get_option_panvk_cpu_index_bounds() || !buf || !buf->mem ||
++       !buf->mem->addr.host || !size)
++      return false;
++   if (((uint64_t)first_index + index_count) * size > cmdbuf->state.gfx.ib.size)
++      return false;
++
++   const uint8_t *base = (const uint8_t *)buf->mem->addr.host +
++                         buf->mem_offset + cmdbuf->state.gfx.ib.offset +
++                         (uint64_t)first_index * size;
++   uint32_t lo = UINT32_MAX, hi = 0;
++
++#if defined(__aarch64__)
++   /* The memory is usually mapped write-combined (the default HOST_COHERENT
++    * type is not cached): every load is a memory transaction. Read it in
++    * aligned 16-byte NEON loads into a cached buffer and scan that; a draw
++    * of a few indices (Flycast draws strips of 4-6) then costs one or two
++    * loads instead of one per index. An aligned 16-byte block never crosses
++    * a page, so reading the whole first and last block stays in the mapping
++    * of the indices. */
++   if (size == 2 || size == 4 || size == 1) {
++      const uintptr_t start = (uintptr_t)base;
++      const uintptr_t end = start + (uintptr_t)index_count * size;
++      uintptr_t blk = start & ~(uintptr_t)15;
++      uint8_t chunk[512] __attribute__((aligned(16)));
++
++      while (blk < end) {
++         const uintptr_t chunk_end = MIN2(blk + sizeof(chunk), ALIGN_POT(end, 16));
++         const uint32_t len = chunk_end - blk;
++
++         for (uint32_t o = 0; o < len; o += 64) {
++            if (o + 64 <= len) {
++               uint8x16x4_t v = vld1q_u8_x4((const uint8_t *)(blk + o));
++               vst1q_u8_x4(&chunk[o], v);
++            } else {
++               for (uint32_t k = o; k < len; k += 16)
++                  vst1q_u8(&chunk[k], vld1q_u8((const uint8_t *)(blk + k)));
++            }
++         }
++
++         /* The indices of this chunk, in the copy. */
++         const uintptr_t from = MAX2(blk, start), to = MIN2(chunk_end, end);
++         const uint8_t *c = chunk + (from - blk);
++         const uint32_t n = (to - from) / size;
++
++         switch (size) {
++#define CHUNK_BOUNDS_CASE(sz)                                                  \
++   case sz / 8: {                                                              \
++      const uint##sz##_t *idx = (const uint##sz##_t *)c;                       \
++      for (uint32_t k = 0; k < n; k++) {                                       \
++         uint32_t v = idx[k];                                                  \
++         if (restart && v == UINT##sz##_MAX)                                   \
++            continue;                                                          \
++         lo = MIN2(lo, v);                                                     \
++         hi = MAX2(hi, v);                                                     \
++      }                                                                        \
++      break;                                                                   \
++   }
++            CHUNK_BOUNDS_CASE(32)
++            CHUNK_BOUNDS_CASE(16)
++            CHUNK_BOUNDS_CASE(8)
++#undef CHUNK_BOUNDS_CASE
++         }
++         blk = chunk_end;
++      }
++
++      *min = lo;
++      *max = hi;
++      return true;
++   }
++#endif
++
++   switch (size) {
++#define CPU_INDEX_BOUNDS_CASE(sz)                                              \
++   case sz / 8: {                                                              \
++      const uint##sz##_t *idx = (const uint##sz##_t *)base;                    \
++      for (uint32_t i = 0; i < index_count; i++) {                             \
++         uint32_t v = idx[i];                                                  \
++         if (restart && v == UINT##sz##_MAX)                                   \
++            continue;                                                          \
++         lo = MIN2(lo, v);                                                     \
++         hi = MAX2(hi, v);                                                     \
++      }                                                                        \
++      break;                                                                   \
++   }
++      CPU_INDEX_BOUNDS_CASE(32)
++      CPU_INDEX_BOUNDS_CASE(16)
++      CPU_INDEX_BOUNDS_CASE(8)
++#undef CPU_INDEX_BOUNDS_CASE
++   default:
++      return false;
++   }
++
++   *min = lo;
++   *max = hi;
++   return true;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdDrawIndexed)(VkCommandBuffer commandBuffer,
+                                uint32_t indexCount, uint32_t instanceCount,
+@@ -1782,6 +1914,35 @@ panvk_per_arch(CmdDrawIndexed)(VkCommandBuffer commandBuffer,
+     * firstInstnace. */
+    assert(firstInstance < INT32_MAX);
+ 
++   uint32_t min_index, max_index;
++   if (cpu_index_bounds(
++          cmdbuf, firstIndex, indexCount,
++          cmdbuf->vk.dynamic_graphics_state.ia.primitive_restart_enable,
++          &min_index, &max_index)) {
++      /* Only restart indices: nothing to draw. */
++      if (min_index > max_index)
++         return;
++
++      const uint32_t vertex_range = max_index - min_index + 1;
++      struct panvk_draw_data draw = {
++         .info = {
++            .index = panvk_draw_info_index(cmdbuf, firstIndex),
++            .vertex.base = vertexOffset,
++            .vertex.raw_offset = (int32_t)min_index + vertexOffset,
++            .vertex.count = indexCount,
++            .instance.base = firstInstance,
++            .instance.count = instanceCount,
++            .prim = panvk_get_client_prim(cmdbuf),
++         },
++         .vertex_range = vertex_range,
++         .padded_vertex_count =
++            padded_vertex_count(cmdbuf, vertex_range, instanceCount),
++      };
++
++      panvk_cmd_draw(cmdbuf, &draw);
++      return;
++   }
++
+    struct pan_ptr indirect_index_alloc = panvk_cmd_alloc_dev_mem(
+       cmdbuf, desc, sizeof(struct VkDrawIndexedIndirectCommand), 8);
+ 
+diff --git a/src/panfrost/vulkan/panvk_buffer.c b/src/panfrost/vulkan/panvk_buffer.c
+index 9301fc7..69970c1 100644
+--- a/src/panfrost/vulkan/panvk_buffer.c
++++ b/src/panfrost/vulkan/panvk_buffer.c
+@@ -89,6 +89,8 @@ panvk_BindBufferMemory2(VkDevice _device, uint32_t bindInfoCount,
+          *bind_status->pResult = VK_SUCCESS;
+ 
+       buffer->vk.device_address = mem->addr.dev + pBindInfos[i].memoryOffset;
++      buffer->mem = mem;
++      buffer->mem_offset = pBindInfos[i].memoryOffset;
+ 
+       panvk_address_binding_report(device, &buffer->vk.base,
+                                    buffer->vk.device_address, buffer->vk.size,
+diff --git a/src/panfrost/vulkan/panvk_buffer.h b/src/panfrost/vulkan/panvk_buffer.h
+index 5b3b47f..7f81037 100644
+--- a/src/panfrost/vulkan/panvk_buffer.h
++++ b/src/panfrost/vulkan/panvk_buffer.h
+@@ -11,9 +11,16 @@
+ #include "vk_buffer.h"
+ 
+ struct panvk_priv_bo;
++struct panvk_device_memory;
+ 
+ struct panvk_buffer {
+    struct vk_buffer vk;
++
++   /* nuubOS: the memory the buffer is bound to, so a JM indexed draw can read
++    * its indices on the CPU when the memory is mapped
++    * (PANVK_CPU_INDEX_BOUNDS). */
++   const struct panvk_device_memory *mem;
++   uint64_t mem_offset;
+ };
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_buffer, vk.base, VkBuffer,
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 735d1e7..d855aab 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -217,6 +217,9 @@ struct panvk_cmd_graphics_state {
+       uint64_t dev_addr;
+       uint64_t size;
+       uint8_t index_size;
++      /* nuubOS: for the CPU index bounds of JM indexed draws. */
++      const struct panvk_buffer *buf;
++      uint64_t offset;
+    } ib;
+ 
+    struct {
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+index 596ada0..11034fd 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -1062,6 +1062,8 @@ panvk_per_arch(CmdBindIndexBuffer2)(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+    VK_FROM_HANDLE(panvk_buffer, buf, buffer);
+ 
++   cmdbuf->state.gfx.ib.buf = buf;
++   cmdbuf->state.gfx.ib.offset = offset;
+    if (buf) {
+       cmdbuf->state.gfx.ib.size = panvk_buffer_range(buf, offset, size);
+       assert(cmdbuf->state.gfx.ib.size <= UINT32_MAX);

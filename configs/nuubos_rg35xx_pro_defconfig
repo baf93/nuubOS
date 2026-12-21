@@ -106,6 +106,12 @@ BR2_PACKAGE_MESA3D=y
 BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_PANFROST=y
 BR2_PACKAGE_MESA3D_OPENGL_EGL=y
 BR2_PACKAGE_MESA3D_OPENGL_ES=y
+# EVALUATION 4.12 (2026-12-21, not decided): PanVK on Mali-G31 (Bifrost v7,
+# gated by Mesa behind PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1), with the loader
+# and vulkaninfo/vkcube to test it. Remove if the evaluation says no.
+BR2_PACKAGE_MESA3D_VULKAN_DRIVER_PANFROST=y
+BR2_PACKAGE_VULKAN_LOADER=y
+BR2_PACKAGE_VULKAN_TOOLS=y
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_NUUBOS_PATH)/patches/packages"
 BR2_CCACHE_DIR="$(HOME)/.cache/nuubos/buildroot-ccache"
 
