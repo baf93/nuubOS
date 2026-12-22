@@ -1,3 +1,4 @@
+
 --- a/drivers/mfd/axp20x.c
 +++ b/drivers/mfd/axp20x.c
 @@ -338,6 +338,10 @@
@@ -50,9 +51,9 @@
 -	int ret;
 +	int irq, ret;
  
- 	if (!of_device_is_available(pdev->dev.of_node))
- 		return -ENODEV;
-@@ -1128,6 +1138,29 @@
+ 	axp20x_batt = devm_kzalloc_obj(&pdev->dev, *axp20x_batt);
+ 	if (!axp20x_batt)
+@@ -1124,6 +1134,29 @@
  		return PTR_ERR(axp20x_batt->batt);
  	}
  

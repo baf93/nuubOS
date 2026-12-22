@@ -1,0 +1,30 @@
+From: nuubOS
+Subject: [PATCH] usb: musb: sunxi: no warning for the ULPI bus control register
+
+Since Linux 7.4 musb_suspend() saves the controller context
+(musb_save_context()), which reads MUSB_ULPI_BUSCONTROL, and resume
+writes it back. The sunxi glue has no such register and warns on every
+access, so every system sleep left two warnings in the kernel log (and
+in nuubOS's error log). The access is expected and harmless: debug
+level instead.
+
+--- a/drivers/usb/musb/sunxi.c
++++ b/drivers/usb/musb/sunxi.c
+@@ -446,7 +446,7 @@
+ 
+ 			return readb(addr + SUNXI_MUSB_CONFIGDATA);
+ 		case MUSB_ULPI_BUSCONTROL:
+-			dev_warn(sunxi_musb->controller->parent,
++			dev_dbg(sunxi_musb->controller->parent,
+ 				"sunxi-musb does not have ULPI bus control register\n");
+ 			return 0;
+ 		/* Offset for these is fixed by sunxi_musb_busctl_offset() */
+@@ -504,7 +504,7 @@
+ 		case MUSB_RXFIFOSZ:
+ 			return writeb(data, addr + SUNXI_MUSB_RXFIFOSZ);
+ 		case MUSB_ULPI_BUSCONTROL:
+-			dev_warn(sunxi_musb->controller->parent,
++			dev_dbg(sunxi_musb->controller->parent,
+ 				"sunxi-musb does not have ULPI bus control register\n");
+ 			return;
+ 		/* Offset for these is fixed by sunxi_musb_busctl_offset() */

@@ -1,0 +1,326 @@
+From: nuubOS
+Subject: [PATCH] drm/sun4i: double-clocked HDMI modes (480i, 576i, 240p, 288p)
+
+The CEA-861 modes 480i, 576i, 240p and 288p (VIC 6-9, 21-24) send every
+pixel twice: DRM describes them at 13.5 MHz with DRM_MODE_FLAG_DBLCLK,
+the link runs at 27 MHz. dw-hdmi rejects such modes because its pixel
+repetition path never worked, so a CRT behind an HDMI converter could
+not get its native signal.
+
+On H6/H616 the display engine does the repetition instead: the encoder
+fixup doubles the CRTC horizontal timings and clock, the mixer output is
+twice as wide and every plane is scaled 2x across (planes without a
+scaler are refused in those modes). dw-hdmi accepts the modes when the
+platform says so (dblclk_by_crtc), programs the frame composer with the
+doubled timings (the PHY uses its 27 MHz setting, as for 480p) and only
+signals the repetition in the AVI InfoFrame. Userspace keeps seeing a
+720x480i/720x576i mode.
+
+In 480i/576i the scaler also reads every line half a line down (a
+flicker filter, as consoles of that time had): each line is the average
+of two, so one-pixel horizontal edges of the UI jump less between the
+fields. The HDMI planes only have VSU8 scalers (2 vertical taps).
+
+--- a/include/drm/bridge/dw_hdmi.h
++++ b/include/drm/bridge/dw_hdmi.h
+@@ -139,6 +139,15 @@
+ 	bool ycbcr_420_allowed;
+ 
+ 	/*
++	 * The display engine sends every pixel of a double-clocked mode
++	 * (DRM_MODE_FLAG_DBLCLK: 480i, 576i, 240p, 288p) twice by itself, at
++	 * twice the mode clock, with doubled horizontal timings. The bridge
++	 * then accepts those modes, programs the frame composer with the
++	 * doubled timings and only signals the repetition to the sink.
++	 */
++	bool dblclk_by_crtc;
++
++	/*
+ 	 * Private data passed to all the .mode_valid() and .configure_phy()
+ 	 * callback functions.
+ 	 */
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
+@@ -2273,12 +2273,31 @@
+ 			 const struct drm_connector *connector,
+ 			 const struct drm_display_mode *mode)
+ {
++	struct drm_display_mode wire;
++	bool dblclk;
+ 	int ret;
+ 
+ 	hdmi_disable_overflow_interrupts(hdmi);
+ 
+ 	hdmi->vic = drm_match_cea_mode(mode);
+ 
++	/*
++	 * A double-clocked mode reaches us already repeated by the display
++	 * engine: the link carries the doubled timings at twice the clock,
++	 * exactly the CEA-861 signal of the mode, and the AVI InfoFrame
++	 * tells the sink that every pixel is sent twice.
++	 */
++	dblclk = (mode->flags & DRM_MODE_FLAG_DBLCLK) &&
++		 hdmi->plat_data->dblclk_by_crtc;
++	drm_mode_copy(&wire, mode);
++	if (dblclk) {
++		wire.clock *= 2;
++		wire.hdisplay *= 2;
++		wire.hsync_start *= 2;
++		wire.hsync_end *= 2;
++		wire.htotal *= 2;
++	}
++
+ 	if (!hdmi->vic) {
+ 		dev_dbg(hdmi->dev, "Non-CEA mode used in HDMI\n");
+ 	} else {
+@@ -2293,7 +2312,7 @@
+ 	else
+ 		hdmi->hdmi_data.enc_out_encoding = V4L2_YCBCR_ENC_709;
+ 
+-	hdmi->hdmi_data.video_mode.mpixelrepetitionoutput = 0;
++	hdmi->hdmi_data.video_mode.mpixelrepetitionoutput = dblclk ? 1 : 0;
+ 	hdmi->hdmi_data.video_mode.mpixelrepetitioninput = 0;
+ 
+ 	if (hdmi->hdmi_data.enc_in_bus_format == MEDIA_BUS_FMT_FIXED)
+@@ -2318,7 +2337,7 @@
+ 	hdmi->hdmi_data.video_mode.mdataenablepolarity = true;
+ 
+ 	/* HDMI Initialization Step B.1 */
+-	hdmi_av_composer(hdmi, &connector->display_info, mode);
++	hdmi_av_composer(hdmi, &connector->display_info, &wire);
+ 
+ 	/* HDMI Initializateion Step B.2 */
+ 	ret = hdmi->phy.ops->init(hdmi, hdmi->phy.data,
+@@ -3003,8 +3022,12 @@
+ 	const struct dw_hdmi_plat_data *pdata = hdmi->plat_data;
+ 	enum drm_mode_status mode_status = MODE_OK;
+ 
+-	/* We don't support double-clocked modes */
+-	if (mode->flags & DRM_MODE_FLAG_DBLCLK)
++	/*
++	 * Double-clocked modes need pixel repetition, which the controller
++	 * path here does not drive: only a display engine that repeats the
++	 * pixels itself can output them.
++	 */
++	if ((mode->flags & DRM_MODE_FLAG_DBLCLK) && !pdata->dblclk_by_crtc)
+ 		return MODE_BAD;
+ 
+ 	if (pdata->mode_valid)
+--- a/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.c
++++ b/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.c
+@@ -23,12 +23,42 @@
+ 
+ 	clk_set_rate(hdmi->clk_tmds, mode->crtc_clock * 1000);
+ }
++
++/*
++ * Double-clocked CEA modes (480i, 576i, 240p, 288p) send every pixel twice.
++ * The controller's own pixel repeater is not usable with this PHY setup, so
++ * the display engine does the repetition: the CRTC timings are doubled
++ * horizontally at twice the clock, the mixer scales every plane 2x across
++ * (sun8i_layer_dblclk) and the bridge only signals the repetition.
++ */
++static bool sun8i_dw_hdmi_encoder_mode_fixup(struct drm_encoder *encoder,
++					     const struct drm_display_mode *mode,
++					     struct drm_display_mode *adj)
++{
++	struct sun8i_dw_hdmi *hdmi = encoder_to_sun8i_dw_hdmi(encoder);
++
++	if (!(adj->flags & DRM_MODE_FLAG_DBLCLK))
++		return true;
++	if (!hdmi->quirks->dblclk_by_crtc)
++		return false;
++
++	adj->crtc_clock *= 2;
++	adj->crtc_hdisplay *= 2;
++	adj->crtc_hblank_start *= 2;
++	adj->crtc_hblank_end *= 2;
++	adj->crtc_hsync_start *= 2;
++	adj->crtc_hsync_end *= 2;
++	adj->crtc_htotal *= 2;
++
++	return true;
++}
+ static const struct drm_encoder_funcs sun8i_dw_hdmi_encoder_funcs = {
+ 	.destroy = drm_encoder_cleanup,
+ };
+ 
+ static const struct drm_encoder_helper_funcs
+ sun8i_dw_hdmi_encoder_helper_funcs = {
++	.mode_fixup = sun8i_dw_hdmi_encoder_mode_fixup,
+ 	.mode_set = sun8i_dw_hdmi_encoder_mode_set,
+ };
+ 
+@@ -190,6 +220,7 @@
+ 
+ 	plat_data->mode_valid = hdmi->quirks->mode_valid;
+ 	plat_data->use_drm_infoframe = hdmi->quirks->use_drm_infoframe;
++	plat_data->dblclk_by_crtc = hdmi->quirks->dblclk_by_crtc;
+ 	sun8i_hdmi_phy_set_ops(hdmi->phy, plat_data);
+ 
+ 	platform_set_drvdata(pdev, hdmi);
+@@ -253,6 +284,7 @@
+ static const struct sun8i_dw_hdmi_quirks sun50i_h6_quirks = {
+ 	.mode_valid = sun8i_dw_hdmi_mode_valid_h6,
+ 	.use_drm_infoframe = true,
++	.dblclk_by_crtc = true,
+ };
+ 
+ static const struct of_device_id sun8i_dw_hdmi_dt_ids[] = {
+--- a/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.h
++++ b/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.h
+@@ -175,6 +175,7 @@
+ 					   const struct drm_display_info *info,
+ 					   const struct drm_display_mode *mode);
+ 	unsigned int use_drm_infoframe : 1;
++	unsigned int dblclk_by_crtc : 1;
+ };
+ 
+ struct sun8i_dw_hdmi {
+--- a/drivers/gpu/drm/sun4i/sun8i_mixer.c
++++ b/drivers/gpu/drm/sun4i/sun8i_mixer.c
+@@ -389,10 +389,11 @@
+ 
+ 	bld_base = sun8i_blender_base(mixer);
+ 	interlaced = !!(mode->flags & DRM_MODE_FLAG_INTERLACE);
+-	size = SUN8I_MIXER_SIZE(mode->hdisplay, mode->vdisplay);
++	/* crtc_hdisplay: doubled for double-clocked modes (sun8i_layer_dblclk) */
++	size = SUN8I_MIXER_SIZE(mode->crtc_hdisplay, mode->vdisplay);
+ 
+ 	DRM_DEBUG_DRIVER("Updating global size W: %u H: %u\n",
+-			 mode->hdisplay, mode->vdisplay);
++			 mode->crtc_hdisplay, mode->vdisplay);
+ 
+ 	if (mixer->cfg->de_type == SUN8I_MIXER_DE33)
+ 		regmap_write(mixer->top_regs, SUN50I_MIXER_GLOBAL_SIZE, size);
+--- a/drivers/gpu/drm/sun4i/sun8i_mixer.h
++++ b/drivers/gpu/drm/sun4i/sun8i_mixer.h
+@@ -9,6 +9,7 @@
+ #include <linux/clk.h>
+ #include <linux/regmap.h>
+ #include <linux/reset.h>
++#include <drm/drm_crtc.h>
+ #include <drm/drm_plane.h>
+ 
+ #include "sunxi_engine.h"
+@@ -267,4 +268,46 @@
+ }
+ 
+ int sun8i_mixer_drm_format_to_hw(u32 format, u32 *hw_format);
++
++/*
++ * Double-clocked modes (480i, 576i, 240p, 288p): the mixer output is twice
++ * as wide as the mode (sun8i_dw_hdmi_encoder_mode_fixup), so every plane is
++ * placed and scaled 2x across. A plane without a scaler cannot be shown.
++ */
++static inline int sun8i_layer_dblclk(struct drm_plane_state *state,
++				     const struct drm_crtc_state *crtc_state,
++				     bool can_scale)
++{
++	if (!state->visible ||
++	    !(crtc_state->adjusted_mode.flags & DRM_MODE_FLAG_DBLCLK))
++		return 0;
++	if (!can_scale)
++		return -EINVAL;
++
++	state->dst.x1 *= 2;
++	state->dst.x2 *= 2;
++
++	return 0;
++}
++
++/*
++ * Flicker filter of the double-clocked interlaced modes (480i, 576i): the
++ * scaler reads every output line half a line down, so each line is the
++ * average of two source lines and one-pixel horizontal edges (UI text,
++ * frames) jump less between the fields. The HDMI planes have the VSU8
++ * scaler (2 vertical taps: this is its strongest filter; the 4-tap VSU10
++ * and VSU_ED belong to the first display, Allwinner's de330 features give
++ * the second one VSU8 channels only, and VI channel 1 on HDMI showed a dark
++ * band at 1080p and nothing at 576i). Returned as a 16.16 phase.
++ */
++static inline u32 sun8i_layer_flicker_phase(const struct drm_plane_state *state)
++{
++	const u32 both = DRM_MODE_FLAG_DBLCLK | DRM_MODE_FLAG_INTERLACE;
++
++	if (!state->crtc || !state->crtc->state ||
++	    (state->crtc->state->adjusted_mode.flags & both) != both)
++		return 0;
++
++	return 0x8000;
++}
+ #endif /* _SUN8I_MIXER_H_ */
+--- a/drivers/gpu/drm/sun4i/sun8i_ui_layer.c
++++ b/drivers/gpu/drm/sun4i/sun8i_ui_layer.c
+@@ -89,7 +89,7 @@
+ 	dst_h = drm_rect_height(&state->dst);
+ 
+ 	hphase = state->src.x1 & 0xffff;
+-	vphase = state->src.y1 & 0xffff;
++	vphase = (state->src.y1 & 0xffff) + sun8i_layer_flicker_phase(state);
+ 
+ 	insize = SUN8I_MIXER_SIZE(src_w, src_h);
+ 	outsize = SUN8I_MIXER_SIZE(dst_w, dst_h);
+@@ -110,8 +110,9 @@
+ 
+ 		DRM_DEBUG_DRIVER("HW scaling is enabled\n");
+ 
+-		hscale = state->src_w / state->crtc_w;
+-		vscale = state->src_h / state->crtc_h;
++		/* dst, not crtc_w: wider than the plane in double-clocked modes */
++		hscale = state->src_w / dst_w;
++		vscale = state->src_h / dst_h;
+ 
+ 		if (layer->cfg->de_type == SUN8I_MIXER_DE33) {
+ 			sun8i_vi_scaler_setup(layer, src_w, src_h, dst_w, dst_h,
+@@ -192,10 +193,15 @@
+ 		max_scale = SUN8I_UI_SCALER_SCALE_MAX;
+ 	}
+ 
+-	return drm_atomic_helper_check_plane_state(new_plane_state,
+-						   crtc_state,
+-						   min_scale, max_scale,
+-						   true, true);
++	ret = drm_atomic_helper_check_plane_state(new_plane_state,
++						  crtc_state,
++						  min_scale, max_scale,
++						  true, true);
++	if (ret)
++		return ret;
++
++	return sun8i_layer_dblclk(new_plane_state, crtc_state,
++				  layer->cfg->scaler_mask & BIT(layer->channel));
+ }
+ 
+ 
+--- a/drivers/gpu/drm/sun4i/sun8i_vi_layer.c
++++ b/drivers/gpu/drm/sun4i/sun8i_vi_layer.c
+@@ -94,7 +94,7 @@
+ 	dst_h = drm_rect_height(&state->dst);
+ 
+ 	hphase = state->src.x1 & 0xffff;
+-	vphase = state->src.y1 & 0xffff;
++	vphase = (state->src.y1 & 0xffff) + sun8i_layer_flicker_phase(state);
+ 
+ 	/* make coordinates dividable by subsampling factor */
+ 	if (format->hsub > 1) {
+@@ -267,10 +267,15 @@
+ 		max_scale = SUN8I_VI_SCALER_SCALE_MAX;
+ 	}
+ 
+-	return drm_atomic_helper_check_plane_state(new_plane_state,
+-						   crtc_state,
+-						   min_scale, max_scale,
+-						   true, true);
++	ret = drm_atomic_helper_check_plane_state(new_plane_state,
++						  crtc_state,
++						  min_scale, max_scale,
++						  true, true);
++	if (ret)
++		return ret;
++
++	return sun8i_layer_dblclk(new_plane_state, crtc_state,
++				  layer->cfg->scaler_mask & BIT(layer->channel));
+ }
+ 
+ /*

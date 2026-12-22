@@ -1,14 +1,15 @@
+
 --- a/drivers/gpu/drm/panfrost/panfrost_device.c
 +++ b/drivers/gpu/drm/panfrost/panfrost_device.c
-@@ -3,6 +3,7 @@
- /* Copyright 2019 Linaro, Ltd, Rob Herring <robh@kernel.org> */
+@@ -4,6 +4,7 @@
  
+ #include <linux/debugfs.h>
  #include <linux/clk.h>
 +#include <linux/iopoll.h>
  #include <linux/reset.h>
  #include <linux/platform_device.h>
  #include <linux/pm_domain.h>
-@@ -541,8 +542,20 @@
+@@ -607,8 +608,20 @@
  static int panfrost_device_suspend(struct device *dev)
  {
  	struct panfrost_device *pfdev = dev_get_drvdata(dev);

@@ -222,7 +222,7 @@ Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
  		gpu: gpu@1800000 {
  			compatible = "allwinner,sun50i-h616-mali",
  				     "arm,mali-bifrost";
-@@ -323,6 +406,32 @@
+@@ -335,6 +418,32 @@
  				function = "ir_rx";
  			};
  
@@ -255,7 +255,7 @@ Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
  			mmc0_pins: mmc0-pins {
  				pins = "PF0", "PF1", "PF2", "PF3",
  				       "PF4", "PF5";
-@@ -965,6 +1074,232 @@
+@@ -977,6 +1086,232 @@
  			status = "disabled";
  		};
  
@@ -742,7 +742,7 @@ Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
 +obj-$(CONFIG_DRM_SUN50I_PLANES)	+= sun50i_planes.o
 --- a/drivers/gpu/drm/sun4i/sun4i_drv.c
 +++ b/drivers/gpu/drm/sun4i/sun4i_drv.c
-@@ -437,6 +437,7 @@
+@@ -440,6 +440,7 @@
  	{ .compatible = "allwinner,sun20i-d1-display-engine" },
  	{ .compatible = "allwinner,sun50i-a64-display-engine" },
  	{ .compatible = "allwinner,sun50i-h6-display-engine" },
@@ -752,7 +752,7 @@ Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
  MODULE_DEVICE_TABLE(of, sun4i_drv_of_table);
 --- a/drivers/gpu/drm/sun4i/sun4i_tcon.c
 +++ b/drivers/gpu/drm/sun4i/sun4i_tcon.c
-@@ -1284,6 +1284,11 @@
+@@ -1287,6 +1287,11 @@
  				   tcon->id);
  	}
  
@@ -764,7 +764,7 @@ Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
  	list_add_tail(&tcon->list, &drv->tcon_list);
  
  	return 0;
-@@ -1514,6 +1519,14 @@
+@@ -1518,6 +1523,14 @@
  	.has_channel_1		= true,
  };
  
@@ -779,7 +779,7 @@ Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
  static const struct sun4i_tcon_quirks sun8i_r40_tv_quirks = {
  	.has_channel_1		= true,
  	.polarity_in_ch0	= true,
-@@ -1542,6 +1555,13 @@
+@@ -1546,6 +1559,13 @@
  	.set_mux		= sun8i_r40_tcon_tv_set_mux,
  };
  
@@ -793,7 +793,7 @@ Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
  /* sun4i_drv uses this list to check if a device node is a TCON */
  const struct of_device_id sun4i_tcon_of_table[] = {
  	{ .compatible = "allwinner,sun4i-a10-tcon", .data = &sun4i_a10_quirks },
-@@ -1555,12 +1575,14 @@
+@@ -1559,12 +1579,14 @@
  	{ .compatible = "allwinner,sun8i-a33-tcon", .data = &sun8i_a33_quirks },
  	{ .compatible = "allwinner,sun8i-a83t-tcon-lcd", .data = &sun8i_a83t_lcd_quirks },
  	{ .compatible = "allwinner,sun8i-a83t-tcon-tv", .data = &sun8i_a83t_tv_quirks },
@@ -1228,7 +1228,7 @@ Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
 -	unsigned int phy_index;
  	int i;
  
- 	planes = devm_kcalloc(drm->dev, plane_cnt + 1, sizeof(*planes), GFP_KERNEL);
+ 	planes = devm_kzalloc_objs(drm->dev, *planes, plane_cnt + 1);
 @@ -333,12 +333,8 @@
  		else
  			type = DRM_PLANE_TYPE_OVERLAY;
