@@ -13,7 +13,7 @@ export NUUBOS_THEME_BUILD="$1" NUUBOS_RELEASE_PUBKEY="$T/key.pub"
 PHRASE=$(python3 "$ROOT/tools/ota/release-key.py" new | sed -n 's/^    //p' | head -n 1)
 [ -n "$PHRASE" ] || fail "test key"
 export NUUBOS_RELEASE_PASSPHRASE="$PHRASE"
-python3 "$ROOT/tools/themes/make-catalog.py" "$T/www" > "$T/make.log" 2>&1 || { cat "$T/make.log"; fail "make-catalog"; }
+python3 "$ROOT/tools/themes/make-catalog.py" "$T/www" "$ROOT/package/nuubos/nuubos-themes/src/themes/jingle" > "$T/make.log" 2>&1 || { cat "$T/make.log"; fail "make-catalog"; }
 grep -q '^theme=jingle	' "$T/www/catalog" || fail "jingle not in the catalogue"
 cat > "$T/themectl" <<EOS
 #!/bin/sh
