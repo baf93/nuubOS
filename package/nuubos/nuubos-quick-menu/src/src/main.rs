@@ -445,8 +445,20 @@ impl WaylandState {
             }
             SurfaceKind::Toast => {
                 layer_surface.set_size(TOAST_SURFACE_WIDTH, TOAST_SURFACE_HEIGHT);
-                layer_surface.set_anchor(Anchor::Top | Anchor::Right);
-                layer_surface.set_margin(TOAST_SURFACE_MARGIN, TOAST_SURFACE_MARGIN, 0, 0);
+                match TOAST_POSITION.load(std::sync::atomic::Ordering::Relaxed) {
+                    1 => {
+                        layer_surface.set_anchor(Anchor::Top | Anchor::Left);
+                        layer_surface.set_margin(TOAST_SURFACE_MARGIN, 0, 0, TOAST_SURFACE_MARGIN);
+                    }
+                    2 => {
+                        layer_surface.set_anchor(Anchor::Top);
+                        layer_surface.set_margin(TOAST_SURFACE_MARGIN, 0, 0, 0);
+                    }
+                    _ => {
+                        layer_surface.set_anchor(Anchor::Top | Anchor::Right);
+                        layer_surface.set_margin(TOAST_SURFACE_MARGIN, TOAST_SURFACE_MARGIN, 0, 0);
+                    }
+                }
             }
             SurfaceKind::StreamHud => {
                 layer_surface.set_size(0, HUD_SURFACE_HEIGHT);
@@ -2463,6 +2475,66 @@ const THEME_DEFAULTS: &[(&str, &str)] = &[
 
 thread_local! {
     static THEME_TOKENS: RefCell<Vec<(String, slint::Color)>> = const { RefCell::new(Vec::new()) };
+    /* components.conf of the selected theme and its tokens text. */
+    static THEME_LOOK: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
+}
+
+/* toast.position of the theme: 0 top right, 1 top left, 2 top centre
+ * (the notification surface is anchored when it is mapped). */
+static TOAST_POSITION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/* One value of components.conf; a colour may name a token. */
+fn look_get<'a>(comps: &'a str, k: &str) -> Option<&'a str> {
+    comps.lines().find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('='))).map(str::trim)
+}
+
+fn look_color(comps: &str, tokens: &str, k: &str) -> Option<slint::Color> {
+    let v = look_get(comps, k)?;
+    theme_color(v).or_else(|| look_get(tokens, v).and_then(theme_color))
+}
+
+fn look_px(comps: &str, k: &str, lo: f32, hi: f32) -> Option<f32> {
+    look_get(comps, k).and_then(|v| v.parse::<f32>().ok()).filter(|x| (lo..=hi).contains(x))
+}
+
+macro_rules! apply_look {
+    ($window:expr) => {{
+        THEME_LOOK.with(|l| {
+            let (c, t) = &*l.borrow();
+            let look = $window.global::<Look>();
+            macro_rules! colour {
+                ($k:expr, $set:ident, $flag:ident) => {
+                    match look_color(c, t, $k) {
+                        Some(v) => {
+                            look.$set(v);
+                            look.$flag(true);
+                        }
+                        None => look.$flag(false),
+                    }
+                };
+            }
+            colour!("focus.color", set_focus_color, set_focus_color_set);
+            let row = look_get(c, "list_row.variant");
+            look.set_row_flat(row == Some("flat"));
+            look.set_row_pill(row == Some("pill"));
+            look.set_row_radius(look_px(c, "list_row.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+            colour!("list_row.fill", set_row_fill, set_row_fill_set);
+            colour!("list_row.focus_fill", set_row_focus, set_row_focus_set);
+            look.set_section_size(look_px(c, "section_title.size", 11.0, 20.0).unwrap_or(13.0));
+            look.set_section_weight(look_px(c, "section_title.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(600));
+            look.set_section_upper(look_get(c, "section_title.uppercase") == Some("true"));
+            colour!("section_title.color", set_section_color, set_section_color_set);
+            look.set_panel_radius(look_px(c, "quick_menu.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+            colour!("quick_menu.fill", set_panel_fill, set_panel_fill_set);
+            look.set_toast_pill(look_get(c, "toast.variant") == Some("pill"));
+            look.set_toast_radius(look_px(c, "toast.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+            colour!("toast.fill", set_toast_fill, set_toast_fill_set);
+            look.set_toast_icon(match look_get(c, "toast.icon") { Some("square") => 1, Some("none") => 2, _ => 0 });
+            let pos = match look_get(c, "toast.position") { Some("top_left") => 1, Some("top_center") => 2, _ => 0 };
+            look.set_toast_position(pos);
+            TOAST_POSITION.store(pos as u8, std::sync::atomic::Ordering::Relaxed);
+        });
+    }};
 }
 
 fn theme_color(v: &str) -> Option<slint::Color> {
@@ -2481,8 +2553,13 @@ fn read_theme_tokens() -> Vec<(String, slint::Color)> {
         .unwrap_or_default();
     let get = |k: &str| out.lines().find_map(|l| l.strip_prefix(k).map(str::to_owned)).unwrap_or_default();
     let tokens = get("tokens=");
-    let text = fs::read_to_string(if tokens.is_empty() { format!("{}/theme.conf", get("path=")) } else { tokens })
+    let dir = get("path=");
+    let text = fs::read_to_string(if tokens.is_empty() { format!("{dir}/theme.conf") } else { tokens })
         .unwrap_or_default();
+    /* Its components (theming.md "Components"): what the Quick Menu and
+     * the notification card draw of them, as Home's Settings. */
+    let comps = if dir.is_empty() { String::new() } else { fs::read_to_string(format!("{dir}/compiled/components.conf")).unwrap_or_default() };
+    THEME_LOOK.with(|l| *l.borrow_mut() = (comps, text.clone()));
     THEME_DEFAULTS
         .iter()
         .map(|(k, d)| {
@@ -2563,6 +2640,7 @@ fn refresh_theme(ui: &QuickMenuWindow) {
     }
     let tokens = read_theme_tokens();
     apply_theme!(ui, tokens);
+    apply_look!(ui);
     THEME_TOKENS.with(|t| *t.borrow_mut() = tokens);
     THEME_KEY.with(|k| *k.borrow_mut() = Some(key));
 }
@@ -2585,6 +2663,7 @@ impl Notifier {
                 apply_theme!(self.card, t);
             }
         });
+        apply_look!(self.card);
         self.card.global::<Theme>().set_text_scale(ui.global::<Theme>().get_text_scale());
         self.toasts.apply(ui, &self.card);
     }

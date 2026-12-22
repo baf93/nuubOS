@@ -520,6 +520,38 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     for (w, h) in sizes {
         shot(win, w, h, "notif_over_menu");
     }
+    /* A theme's Quick Menu and notification style (components quick_menu,
+     * toast, list_row, section_title, focus), then nuubOS's again. */
+    let look = qm.global::<QmLook>();
+    let c = |r, g, b| slint::Color::from_rgb_u8(r, g, b);
+    look.set_focus_color(c(0xff, 0xb3, 0x47));
+    look.set_focus_color_set(true);
+    look.set_row_pill(true);
+    look.set_row_focus(c(0x3a, 0x2a, 0x12));
+    look.set_row_focus_set(true);
+    look.set_section_upper(true);
+    look.set_section_size(12.0);
+    look.set_section_weight(800);
+    look.set_section_color(c(0xff, 0xb3, 0x47));
+    look.set_section_color_set(true);
+    look.set_panel_radius(0.0);
+    look.set_panel_fill(c(0x1a, 0x14, 0x10));
+    look.set_panel_fill_set(true);
+    look.set_toast_pill(true);
+    look.set_toast_icon(1);
+    look.set_toast_position(2);
+    look.set_toast_fill(c(0x2a, 0x1d, 0x10));
+    look.set_toast_fill_set(true);
+    for (w, h) in sizes {
+        shot(win, w, h, "theme_qm");
+    }
+    look.set_toast_icon(2);
+    look.set_toast_pill(false);
+    look.set_row_flat(true);
+    look.set_row_pill(false);
+    for (w, h) in sizes {
+        shot(win, w, h, "theme_qm_flat");
+    }
     qm.hide().unwrap();
     drop(qm);
     let card = NotificationWindow::new().unwrap();

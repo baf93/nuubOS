@@ -1392,6 +1392,35 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 let (items, gap) = if name == "top_bar" { (TOP_BAR_ITEMS, TOP_BAR_GAP) } else { (BOTTOM_BAR_ITEMS, BOTTOM_BAR_GAP) };
                 bar_zones(name, m, items, gap, &mut comp_lines, r);
             }
+            "quick_menu" | "toast" => {
+                if name == "quick_menu" && !matches!(variant, "" | "panel") {
+                    r.warn(format!("quick_menu.variant {variant} is drawn as panel for now"));
+                }
+                if let Some(v) = m.get("fill") {
+                    let c = v.as_str().and_then(|x| color_value(x, &first_colors)).and_then(|x| parse_hex(&x));
+                    match (c, first_colors.get("text").and_then(|x| parse_hex(x))) {
+                        (None, _) => r.err("value", format!("{name}.fill is a colour or a colour token")),
+                        (Some(c), Some(t)) if contrast(c, t) < 4.5 && src.format == 2 => {
+                            r.err("contrast", format!("{name}.fill: text contrast {:.1} (at least 4.5)", contrast(c, t)))
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(rv) = m.get("radius") {
+                    match corner_px(rv, &base) {
+                        Some(px) => comp_lines.push((format!("{name}.radius.px"), px.to_string())),
+                        None => r.err("value", format!("{name}.radius is a corner (tiny, small, medium, large, huge) or 0..48")),
+                    }
+                }
+                if name == "toast" {
+                    if m.get("icon").is_some_and(|x| !matches!(x.as_str(), Some("round" | "square" | "none"))) {
+                        r.err("value", "toast.icon is round, square or none");
+                    }
+                    if m.get("position").is_some_and(|x| !matches!(x.as_str(), Some("top_right" | "top_left" | "top_center"))) {
+                        r.err("value", "toast.position is top_right, top_left or top_center");
+                    }
+                }
+            }
             other => r.warn(format!("{other} is drawn as nuubOS's for now")),
         }
     }

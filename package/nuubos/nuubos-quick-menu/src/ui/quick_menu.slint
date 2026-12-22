@@ -50,6 +50,39 @@ global Shape {
     out property <length> extra-large: 28px;
 }
 
+/* Theme components (theming.md "Components"), the keys nuubUI's Look
+ * reads for Settings: the Quick Menu shares its rows and section titles,
+ * plus its own panel and the notification card. Defaults = nuubOS. */
+export global Look {
+    in-out property <bool> focus-color-set: false;
+    in-out property <color> focus-color: #73a8ff;
+    in-out property <bool> row-flat: false;
+    in-out property <bool> row-pill: false;
+    in-out property <length> row-radius: -1px;
+    in-out property <bool> row-fill-set: false;
+    in-out property <color> row-fill;
+    in-out property <bool> row-focus-set: false;
+    in-out property <color> row-focus;
+    in-out property <length> section-size: 13px;
+    in-out property <int> section-weight: 600;
+    in-out property <bool> section-upper: false;
+    in-out property <bool> section-color-set: false;
+    in-out property <color> section-color;
+    /* quick_menu: corner of the free edge (< 0 = Shape.large), fill. */
+    in-out property <length> panel-radius: -1px;
+    in-out property <bool> panel-fill-set: false;
+    in-out property <color> panel-fill;
+    /* toast: pill (round ends) or card; corner < 0 = Shape.large; icon
+     * 0 round, 1 square, 2 none; position 0 right, 1 left, 2 centre. */
+    in-out property <bool> toast-pill: false;
+    in-out property <length> toast-radius: -1px;
+    in-out property <bool> toast-fill-set: false;
+    in-out property <color> toast-fill;
+    in-out property <int> toast-icon: 0;
+    in-out property <int> toast-position: 0;
+    public pure function focus-ink(primary: color) -> color { root.focus-color-set ? root.focus-color : primary }
+}
+
 
 component MarqueeText inherits Rectangle {
     in property <string> label: "";
@@ -325,9 +358,11 @@ component NotificationCard inherits Rectangle {
     out property <duration> scroll-time: max(title-text.scroll-time, root.detail != "" ? detail-text.scroll-time : 0ms);
     out property <length> marquee-offset: title-text.offset + detail-text.offset;
 
+    /* Without the icon the text starts where the icon was. */
+    property <length> text-x: Look.toast-icon == 2 ? 20px : 66px;
     height: 72px;
-    background: Theme.surface-container-high;
-    border-radius: Shape.large;
+    background: Look.toast-fill-set ? Look.toast-fill : Theme.surface-container-high;
+    border-radius: Look.toast-pill ? self.height / 2 : Look.toast-radius >= 0 ? Look.toast-radius : Shape.large;
     border-width: root.severity >= 2 ? 1px : 0px;
     border-color: root.accent;
 
@@ -336,7 +371,8 @@ component NotificationCard inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 40px;
         height: 40px;
-        border-radius: 20px;
+        border-radius: Look.toast-icon == 1 ? Shape.small : 20px;
+        visible: Look.toast-icon != 2;
         background: root.severity == 3 ? #3d1c22 : root.severity == 2 ? #3a2f16 : Theme.primary-container;
 
         Image {
@@ -363,7 +399,7 @@ component NotificationCard inherits Rectangle {
     }
 
     title-text := MarqueeText {
-        x: 66px; y: 11px; width: parent.width - 80px - root.trailing; height: 25px;
+        x: root.text-x; y: 11px; width: parent.width - root.text-x - 14px - root.trailing; height: 25px;
         passes: 1;
         label: root.title;
         text-color: Theme.text;
@@ -372,7 +408,7 @@ component NotificationCard inherits Rectangle {
     }
 
     detail-text := MarqueeText {
-        x: 66px; y: 36px; width: parent.width - 80px; height: 22px;
+        x: root.text-x; y: 36px; width: parent.width - root.text-x - 14px; height: 22px;
         passes: 1;
         label: root.detail;
         text-color: Theme.text-secondary;
@@ -400,7 +436,7 @@ component NotificationCard inherits Rectangle {
     }
 
     Rectangle {
-        x: 66px; y: parent.height - 11px; width: parent.width - 80px; height: 3px;
+        x: root.text-x; y: parent.height - 11px; width: parent.width - root.text-x - 14px; height: 3px;
         border-radius: 1.5px;
         background: Theme.surface-container-highest;
         visible: root.progress >= 0;
@@ -427,10 +463,10 @@ component QmSectionHeader inherits Rectangle {
         width: parent.width - 4px;
         height: parent.height;
         vertical-alignment: center;
-        text: root.label;
-        color: Theme.primary;
-        font-size: (13px) * Theme.text-scale;
-        font-weight: 600;
+        text: Look.section-upper ? root.label.to-uppercase() : root.label;
+        color: Look.section-color-set ? Look.section-color : Theme.primary;
+        font-size: Look.section-size * Theme.text-scale;
+        font-weight: Look.section-weight;
         overflow: elide;
     }
 }
@@ -474,11 +510,15 @@ component QmRow inherits Rectangle {
 
     property <string> shown-value: root.armed ? "" : root.value;
 
-    border-radius: Shape.medium;
-    background: root.armed ? Theme.error-container
-        : root.selected ? Theme.secondary-container : Theme.surface-container-low;
+    /* Theme (Look list_row, as Settings): shape and faces; flat = no
+     * face until focused. */
+    property <color> face: Look.row-fill-set ? Look.row-fill : Theme.surface-container-low;
+    property <bool> bare: Look.row-flat && !root.selected && !root.armed;
+    border-radius: Look.row-pill ? self.height / 2 : Look.row-radius >= 0 ? Look.row-radius : Shape.medium;
+    background: root.bare ? root.face.transparentize(1.0) : root.armed ? Theme.error-container
+        : root.selected ? (Look.row-focus-set ? Look.row-focus : Theme.secondary-container) : root.face;
     border-width: root.selected || root.armed ? 2px : 1px;
-    border-color: root.armed ? Theme.error : root.selected ? Theme.primary : Theme.surface-container-low;
+    border-color: root.bare ? root.face.transparentize(1.0) : root.armed ? Theme.error : root.selected ? Look.focus-ink(Theme.primary) : root.face;
 
     QmSwitch {
         x: parent.width - 12px - self.width;
@@ -603,10 +643,13 @@ component QmSliderRow inherits Rectangle {
 
     property <length> line-height: root.show-slider ? root.height - 26px : root.height;
 
-    border-radius: Shape.medium;
-    background: root.selected ? Theme.secondary-container : Theme.surface-container-low;
+    /* Theme: as QmRow. */
+    property <color> face: Look.row-fill-set ? Look.row-fill : Theme.surface-container-low;
+    property <bool> bare: Look.row-flat && !root.selected;
+    border-radius: Look.row-pill ? min(self.height / 2, 24px) : Look.row-radius >= 0 ? Look.row-radius : Shape.medium;
+    background: root.bare ? root.face.transparentize(1.0) : root.selected ? (Look.row-focus-set ? Look.row-focus : Theme.secondary-container) : root.face;
     border-width: root.selected ? 2px : 1px;
-    border-color: root.selected ? Theme.primary : Theme.surface-container-low;
+    border-color: root.bare ? root.face.transparentize(1.0) : root.selected ? Look.focus-ink(Theme.primary) : root.face;
 
     value-text := MarqueeText {
         width: root.value == "" ? 0px : min(self.content-width + 4px, parent.width * 0.58);
@@ -1106,9 +1149,9 @@ export component QuickMenuWindow inherits Window {
         width: root.panel-width;
         height: parent.height;
         /* M3 modal side sheet: large shape on the free edge, no divider. */
-        background: Theme.background;
-        border-top-right-radius: Shape.large;
-        border-bottom-right-radius: Shape.large;
+        background: Look.panel-fill-set ? Look.panel-fill : Theme.background;
+        border-top-right-radius: Look.panel-radius >= 0 ? Look.panel-radius : Shape.large;
+        border-bottom-right-radius: Look.panel-radius >= 0 ? Look.panel-radius : Shape.large;
         visible: root.menu-panel-visible;
         clip: true;
 
@@ -1590,7 +1633,7 @@ export component QuickMenuWindow inherits Window {
             y: 0;
             width: parent.width;
             height: root.header-height;
-            background: Theme.background;
+            background: Look.panel-fill-set ? Look.panel-fill : Theme.background;
             z: 80;
 
             /* Title "Menu", the clock centred, then the battery (Home's top
@@ -1652,7 +1695,7 @@ export component QuickMenuWindow inherits Window {
             y: parent.height - root.footer-height;
             width: parent.width;
             height: root.footer-height;
-            background: Theme.background;
+            background: Look.panel-fill-set ? Look.panel-fill : Theme.background;
             clip: true;
 
             Rectangle {
@@ -2064,7 +2107,7 @@ export component QuickMenuWindow inherits Window {
      * whichever surface ends up on top.
      */
     toast-card := NotificationCard {
-        x: root.width - 14px - self.width;
+        x: Look.toast-position == 1 ? 14px : Look.toast-position == 2 ? (root.width - self.width) / 2 : root.width - 14px - self.width;
         y: 14px;
         width: 400px;
         icon: root.toast-icon;

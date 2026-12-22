@@ -78,7 +78,9 @@ d = theme('neon', base(fonts={'ui': 'fonts/Neon.ttf', 'scale': 1.1}, shape={'cor
                                    'list_row': {'variant': 'flat', 'radius': 'small', 'focus_fill': '#18283c'},
                                    'chevron': {'variant': 'triangle', 'color': 'accent'},
                                    'section_title': {'size': 12, 'weight': 700, 'uppercase': True},
-                                   'button': {'radius': 4, 'focus_fill': 'accent-light'}},
+                                   'button': {'radius': 4, 'focus_fill': 'accent-light'},
+                                   'quick_menu': {'radius': 'huge', 'fill': 'surface'},
+                                   'toast': {'variant': 'pill', 'icon': 'square', 'position': 'top_left'}},
                        screens={'game_list': GRID, 'home': {'preset': 'carousel', 'params': {'item': [140, 190]}}},
                        overrides={'1:1': {'title': {'pos': [0, 40]}}},
                        games={'default': {'shader': {'id': 'crt', 'strength': 0.3}},
@@ -115,6 +117,7 @@ check('components kept readable', 'focus.color=accent' in comp and 'background.t
 check('top bar zones kept in order', 'top_bar.zones=1' in comp and 'top_bar.left.0=clock' in comp and 'top_bar.right.2=battery_percent' in comp, '\n'.join(comp))
 check('bottom bar zones', 'bottom_bar.zones=1' in comp and 'bottom_bar.left.1=back' in comp and 'bottom_bar.variant=minimal' in comp, '\n'.join(comp))
 check('settings style', 'list_row.radius.px=8' in comp and 'chevron.variant=triangle' in comp and 'section_title.uppercase=true' in comp and 'button.radius.px=4' in comp, '\n'.join(comp))
+check('quick menu and notification style', 'quick_menu.radius.px=28' in comp and 'quick_menu.fill=surface' in comp and 'toast.variant=pill' in comp and 'toast.position=top_left' in comp, '\n'.join(comp))
 check('screens and games flattened', 'home.preset=carousel' in open(os.path.join(c, 'screens.conf')).read()
       and 'systems.gb.bezel.frame.slice.0=2' in open(os.path.join(c, 'games.conf')).read())
 
@@ -185,6 +188,9 @@ refused('badrow', base(id='badrow', screens={'home': {'rows': ['systems', 'news'
 refused('palerow', base(id='palerow', components={'list_row': {'fill': '#e0e0e0'}}), 'contrast')
 refused('bigsection', base(id='bigsection', components={'section_title': {'size': 40}}), 'value')
 refused('badchevron', base(id='badchevron', components={'chevron': {'variant': 'star'}}), 'component')
+refused('paletoast', base(id='paletoast', components={'toast': {'fill': '#f0f0f0'}}), 'contrast')
+refused('badtoast', base(id='badtoast', components={'toast': {'position': 'bottom'}}), 'value')
+refused('badpanel', base(id='badpanel', components={'quick_menu': {'radius': 99}}), 'value')
 refused('baditem', base(id='baditem', components={'top_bar': {'left': ['weather']}}), 'component')
 refused('twice', base(id='twice', components={'top_bar': {'left': ['clock'], 'right': ['clock']}}), 'component')
 refused('crowded', base(id='crowded', components={'top_bar': {'center': ['clock'], 'right': ['user', 'controllers', 'audio', 'wifi', 'battery', 'battery_percent']}}), 'offscreen')
@@ -209,9 +215,9 @@ rc, out = build(fake, '--check')
 check('refused: not a font', rc != 0 and 'not a single font' in out, out)
 
 # 4. Warnings, not errors.
-rc, out = build(theme('warn', base(id='warn', futurefield=1, components={'game_card': {'variant': 'tile', 'states': {'focused': {'opacity': 0.7}}}, 'toast': {'variant': 'card'}})), '--check')
+rc, out = build(theme('warn', base(id='warn', futurefield=1, components={'game_card': {'variant': 'tile', 'states': {'focused': {'opacity': 0.7}}}, 'popup': {'variant': 'card'}})), '--check')
 check('unknown field and opacity warn only', rc == 0 and 'WARN unknown field futurefield' in out and 'overlay' in out, out)
-check('what is not drawn yet says so', 'drawn as cover for now' in out and "toast is drawn as nuubOS's for now" in out and 'states are not drawn yet' in out, out)
+check('what is not drawn yet says so', 'drawn as cover for now' in out and "popup is drawn as nuubOS's for now" in out and 'states are not drawn yet' in out, out)
 check('--check writes nothing', not os.path.exists(os.path.join(t, 'warn', 'compiled')))
 
 # 5. A failed build keeps the previous compiled theme.
