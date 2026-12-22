@@ -99,6 +99,10 @@ from cartridges, discs and consoles you own, or free homebrew: see
 [BIOS Files](https://github.com/baf93/nuubOS/wiki/BIOS-Files). Issues, pull requests
 and discussions asking for or sharing such files are closed and removed.
 
+nuubOS is free, open-source software and is **never** sold or distributed with
+copyrighted games or BIOS files. Any commercial device sold pre-loaded with games
+using the nuubOS name is unauthorized.
+
 ## Building from source
 
 The build runs in a Docker container with Buildroot. See

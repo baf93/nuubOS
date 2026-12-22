@@ -91,6 +91,15 @@ on the wiki.
 - LCD-grid overlays for handheld systems.
 - New defaults for the CRT look and scaling.
 
+## 1.2 (planned)
+
+- Better media apps: music, video, photos and books.
+- A kids mode, with a simple and safe interface for children.
+- A kiosk mode for events and museums: a locked interface with chosen games that
+  runs unattended, managed remotely through an authenticated API.
+- Raspberry Pi support.
+- Miyoo Mini Flip support, with the systems its hardware can run well.
+
 ## Later
 
 Ideas collected for after 1.1, not yet planned for a version:
