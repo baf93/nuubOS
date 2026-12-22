@@ -965,6 +965,11 @@ int main(void)
 
     (void)mkdir(RUNTIME_DIR, 0755);
 
+    /* Signals first: the Wi-Fi listener and the time sync send SIGUSR1 as
+     * soon as the pidfile exists, and its default action kills; with the
+     * battery learning below that window grew and statusd died at boot. */
+    signal_fd = make_signal_fd();
+
     /* the battery curve of this model (battery-estimate.h) */
     {
         char model[128] = "";
@@ -982,7 +987,6 @@ int main(void)
     inotify_fd = make_inotify();
     uevent_fd = make_uevent_socket();
     timer_fd = make_timer();
-    signal_fd = make_signal_fd();
 
     if (listen_fd < 0 || signal_fd < 0) {
         fprintf(stderr, "nuubos-statusd: unable to initialize runtime contract\n");

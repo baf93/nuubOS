@@ -55,6 +55,16 @@ start_wpa_listener()
         >/dev/null 2>&1 || true
 }
 
+# One listener at a time: at boot S44 (once wpa_supplicant runs) and this
+# script's own background start can overlap.
+start_wpa_listener_locked()
+{
+    (
+        flock 9
+        start_wpa_listener
+    ) 9>/run/nuubos/status-wpa.lock
+}
+
 request_time_sync()
 {
     [ -x "$TIME_SYNC" ] || return 0
@@ -66,7 +76,7 @@ start_service()
     mkdir -p /run/nuubos
 
     if statusd_running; then
-        start_wpa_listener
+        start_wpa_listener_locked
         request_time_sync
         return 0
     fi
@@ -76,7 +86,21 @@ start_service()
     # and then only on wpa_cli events, so a CONNECTED between that read and
     # the listener attaching was lost and the top bar kept "connecting"
     # (seen 2026-10-22 once boot got faster).
-    start_wpa_listener
+    if [ -e /run/nuubos/booting ]; then
+        # Boot: wpa_cli waits ~0.5 s for a wpa_supplicant that S44 is still
+        # starting; attach it alongside the rest of the boot. statusd reads
+        # the Wi-Fi state once its socket exists, so a listener attached
+        # after that asks it to read again (statusd blocks SIGUSR1 before it
+        # creates the socket).
+        (
+            start_wpa_listener_locked
+            if [ -S "$SOCKET" ] && statusd_running; then
+                kill -USR1 "$PID" 2>/dev/null || true
+            fi
+        ) </dev/null >/dev/null 2>&1 &
+    else
+        start_wpa_listener_locked
+    fi
     start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON"
     RC=$?
     if [ "$RC" -ne 0 ]; then
