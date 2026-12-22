@@ -68,6 +68,18 @@ export global Look {
     in-out property <bool> section-upper: false;
     in-out property <bool> section-color-set: false;
     in-out property <color> section-color;
+    /* toggle: switch (round) or square; colour when on. slider: line
+     * (M3 bar handle) or thin (round thumb); colour of the active part. */
+    in-out property <bool> toggle-square: false;
+    in-out property <bool> toggle-color-set: false;
+    in-out property <color> toggle-color;
+    in-out property <bool> slider-thin: false;
+    in-out property <bool> slider-color-set: false;
+    in-out property <color> slider-color;
+    /* popup: dialogs and dropdowns; corner < 0 = nuubOS's, fill. */
+    in-out property <length> popup-radius: -1px;
+    in-out property <bool> popup-fill-set: false;
+    in-out property <color> popup-fill;
     /* quick_menu: corner of the free edge (< 0 = Shape.large), fill. */
     in-out property <length> panel-radius: -1px;
     in-out property <bool> panel-fill-set: false;
@@ -300,9 +312,10 @@ component MaterialSlider inherits Rectangle {
 
     /* M3 slider: thick rounded track split by a bar handle with a small
      * gap on each side; active part primary, inactive part tonal. */
-    property <length> track-h: 8px;
-    property <length> gap: 3px;
+    property <length> track-h: Look.slider-thin ? 4px : 8px;
+    property <length> gap: Look.slider-thin ? 0px : 3px;
     property <length> handle-x: (root.width - 4px) * root.fraction;
+    property <color> ink: Look.slider-color-set ? Look.slider-color : Theme.primary;
 
     height: 18px;
     background: #00000000;
@@ -313,7 +326,7 @@ component MaterialSlider inherits Rectangle {
         width: max(0px, root.handle-x - root.gap);
         height: root.track-h;
         border-radius: root.track-h / 2;
-        background: Theme.primary;
+        background: root.ink;
         visible: self.width > 0px;
     }
     Rectangle {
@@ -327,12 +340,12 @@ component MaterialSlider inherits Rectangle {
     }
 
     Rectangle {
-        x: root.handle-x;
-        y: 0px;
-        width: 4px;
-        height: parent.height;
-        border-radius: 2px;
-        background: Theme.primary;
+        x: Look.slider-thin ? root.handle-x - 5px : root.handle-x;
+        y: Look.slider-thin ? 2px : 0px;
+        width: Look.slider-thin ? 14px : 4px;
+        height: Look.slider-thin ? 14px : parent.height;
+        border-radius: Look.slider-thin ? 7px : 2px;
+        background: root.ink;
     }
 }
 
@@ -477,8 +490,8 @@ component QmSwitch inherits Rectangle {
 
     width: 44px;
     height: 24px;
-    border-radius: self.height / 2;
-    background: root.checked ? Theme.primary : Theme.surface-container-highest;
+    border-radius: Look.toggle-square ? 5px : self.height / 2;
+    background: root.checked ? (Look.toggle-color-set ? Look.toggle-color : Theme.primary) : Theme.surface-container-highest;
     border-width: root.checked ? 0px : 2px;
     border-color: Theme.outline;
 
@@ -488,7 +501,7 @@ component QmSwitch inherits Rectangle {
         y: (parent.height - self.size) / 2;
         width: self.size;
         height: self.size;
-        border-radius: self.size / 2;
+        border-radius: Look.toggle-square ? 3px : self.size / 2;
         background: root.checked ? Theme.on-primary : Theme.outline;
     }
 }
@@ -1782,8 +1795,8 @@ export component QuickMenuWindow inherits Window {
             : root.audio-dd-below;
         width: root.panel-width - 32px;
         height: root.audio-dd-height;
-        background: Theme.surface-container-high;
-        border-radius: Shape.large;
+        background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
+        border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
         clip: true;
         visible: root.menu-panel-visible && root.audio-output-dropdown-open;
         z: 70;
@@ -1810,8 +1823,8 @@ export component QuickMenuWindow inherits Window {
             : root.cast-dd-below;
         width: root.panel-width - 32px;
         height: root.cast-dd-height;
-        background: Theme.surface-container-high;
-        border-radius: Shape.large;
+        background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
+        border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
         clip: true;
         visible: root.menu-panel-visible && root.cast-dropdown-open;
         z: 70;
@@ -1839,8 +1852,8 @@ export component QuickMenuWindow inherits Window {
             : root.players-dd-below;
         width: root.panel-width - 32px;
         height: root.players-dd-height;
-        background: Theme.surface-container-high;
-        border-radius: Shape.large;
+        background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
+        border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
         clip: true;
         visible: root.menu-panel-visible && root.players-dropdown-open;
         z: 70;
@@ -1877,8 +1890,8 @@ export component QuickMenuWindow inherits Window {
             : root.sheet-below;
         width: root.panel-width - 32px;
         height: root.sheet-height;
-        background: Theme.surface-container-high;
-        border-radius: Shape.large;
+        background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
+        border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
         clip: true;
         visible: root.menu-panel-visible && root.game-sheet-open;
         z: 70;
@@ -1916,8 +1929,8 @@ export component QuickMenuWindow inherits Window {
             : root.slot-row-y + root.row-height + 4px;
         width: root.panel-width - 32px;
         height: root.slot-dd-height;
-        background: Theme.surface-container-high;
-        border-radius: Shape.large;
+        background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
+        border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
         clip: true;
         visible: root.menu-panel-visible && root.game-slot-dropdown-open;
         z: 70;
@@ -1944,8 +1957,8 @@ export component QuickMenuWindow inherits Window {
             : root.layout-dd-row-y + root.row-height + 4px;
         width: root.panel-width - 32px;
         height: root.layout-dd-height;
-        background: Theme.surface-container-high;
-        border-radius: Shape.large;
+        background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
+        border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
         clip: true;
         visible: root.menu-panel-visible && root.game-layout-dropdown-open;
         z: 70;
@@ -1969,8 +1982,8 @@ export component QuickMenuWindow inherits Window {
         y: root.osd-compact ? (parent.height - self.height) / 2 : parent.height - 142px;
         width: 360px;
         height: 82px;
-        background: Theme.surface-container-high;
-        border-radius: Shape.large;
+        background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
+        border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
         visible: root.volume-osd-visible && root.surface-mode != 2;
         z: 80;
 

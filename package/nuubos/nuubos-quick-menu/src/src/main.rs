@@ -2524,6 +2524,12 @@ macro_rules! apply_look {
             look.set_section_weight(look_px(c, "section_title.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(600));
             look.set_section_upper(look_get(c, "section_title.uppercase") == Some("true"));
             colour!("section_title.color", set_section_color, set_section_color_set);
+            look.set_toggle_square(look_get(c, "toggle.variant") == Some("square"));
+            colour!("toggle.color", set_toggle_color, set_toggle_color_set);
+            look.set_slider_thin(look_get(c, "slider.variant") == Some("thin"));
+            colour!("slider.color", set_slider_color, set_slider_color_set);
+            look.set_popup_radius(look_px(c, "popup.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+            colour!("popup.fill", set_popup_fill, set_popup_fill_set);
             look.set_panel_radius(look_px(c, "quick_menu.radius.px", 0.0, 48.0).unwrap_or(-1.0));
             colour!("quick_menu.fill", set_panel_fill, set_panel_fill_set);
             look.set_toast_pill(look_get(c, "toast.variant") == Some("pill"));

@@ -552,6 +552,19 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     for (w, h) in sizes {
         shot(win, w, h, "theme_qm_flat");
     }
+    look.set_toggle_square(true);
+    look.set_toggle_color(c(0xff, 0xb3, 0x47));
+    look.set_toggle_color_set(true);
+    look.set_slider_thin(true);
+    look.set_slider_color(c(0xff, 0xb3, 0x47));
+    look.set_slider_color_set(true);
+    look.set_popup_radius(4.0);
+    qm.set_toast_visible(false);
+    qm.set_audio_output_dropdown_open(true);
+    for (w, h) in sizes {
+        shot(win, w, h, "theme_qm_controls");
+    }
+    qm.set_audio_output_dropdown_open(false);
     qm.hide().unwrap();
     drop(qm);
     let card = NotificationWindow::new().unwrap();
@@ -2360,6 +2373,55 @@ fn main() {
         l.set_section_weight(700);
         l.set_button_radius(4.0);
         ui.set_settings_open(true); ui.set_settings_view(1); ui.set_settings_selected_index(1); ui.set_connectivity_selected_index(4);
+    })));
+    /* Login screen of a theme: list, then grid with round avatars over
+     * a gradient background. */
+    scenes.push(("theme_login_list", Box::new(|ui| {
+        ui.set_settings_open(false);
+        let users: Vec<UserProfileEntry> = [("Player 1", 2), ("Player 2", 6), ("Guest", 11), ("Ana", 3), ("Leo", 8), ("Mia", 14), ("Kai", 5)].iter().enumerate().map(|(i, (n, a))| UserProfileEntry {
+            id: format!("u{i}").into(), name: (*n).into(), avatar_spec: format!("builtin:{a:02}").into(), avatar_path: "".into(),
+            avatar: slint::Image::load_from_path(std::path::Path::new(
+                &format!("/workspace/package/nuubos/nuubos-users/src/avatars/{a:02}.png"))).unwrap_or_default(),
+            active: i == 0, default_user: i == 0 }).collect();
+        ui.set_users(ModelRc::from(Rc::new(VecModel::from(users))));
+        ui.set_user_picker_index(5);
+        ui.set_user_picker_open(true);
+        let l = ui.global::<Look>();
+        l.set_picker_variant(1);
+        l.set_picker_avatar(2);
+        l.set_picker_radius(6.0);
+    })));
+    scenes.push(("theme_login_grid", Box::new(|ui| {
+        let l = ui.global::<Look>();
+        l.set_picker_variant(2);
+        l.set_picker_avatar(1);
+        l.set_picker_radius(20.0);
+        l.set_picker_focus(slint::Color::from_rgb_u8(0x3a, 0x2a, 0x12));
+        l.set_picker_focus_set(true);
+        l.set_background_from(slint::Color::from_rgb_u8(0x1b, 0x10, 0x30));
+        l.set_background_to(slint::Color::from_rgb_u8(0x06, 0x1a, 0x20));
+        l.set_background_angle(160.0);
+        l.set_background_kind(1);
+        ui.set_user_picker_index(4);
+    })));
+    /* Toggles, sliders and a dialog of a theme (square switches, thin
+     * sliders, small popup corners). */
+    scenes.push(("theme_controls", Box::new(|ui| {
+        ui.set_user_picker_open(false);
+        let l = ui.global::<Look>();
+        l.set_background_kind(0);
+        l.set_toggle_square(true);
+        l.set_toggle_color(slint::Color::from_rgb_u8(0xff, 0xb3, 0x47));
+        l.set_toggle_color_set(true);
+        l.set_slider_thin(true);
+        l.set_popup_radius(4.0);
+        ui.set_settings_open(true); ui.set_gen_select(true); ui.set_details_active(false); ui.set_settings_selected_index(3); ui.set_settings_view(54); ui.set_gen_index(2); ui.set_gen_scroll(0); ui.set_gen_split(0);
+        ui.set_gen_section(s(ui, 584).into()); ui.set_gen_notice("".into());
+        ui.set_gen_rows(gen(&[(&s(ui, 588), "alice", "", false, -1), (&s(ui, 112), "", "", false, 1),
+            (&s(ui, 585), "", &s(ui, 586), false, 0), (&s(ui, 1445), "", &s(ui, 1446), false, 1),
+            (&s(ui, 567), "", "", false, -1)]));
+        ui.set_settings_dialog_title(s(ui, 907).into()); ui.set_settings_dialog_body(s(ui, 908).into());
+        ui.set_settings_dialog_confirm(s(ui, 909).into()); ui.set_settings_dialog_index(1); ui.set_settings_dialog_open(true);
     })));
     let only = std::env::var("ONLY").unwrap_or_default();
     for (name, f) in &scenes {

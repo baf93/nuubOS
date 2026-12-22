@@ -421,12 +421,12 @@ component SettingsToggle inherits Rectangle {
      * on; outlined track with a small outline thumb when off. */
     width: 44px;
     height: 24px;
-    border-radius: self.height / 2;
+    border-radius: Look.toggle-square ? 5px : self.height / 2;
     /* Off: the outline is this fill under the inset track (no stroke). */
-    background: root.checked ? Theme.primary : Theme.outline;
+    background: root.checked ? (Look.toggle-color-set ? Look.toggle-color : Theme.primary) : Theme.outline;
     Rectangle {
         x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px;
-        border-radius: self.height / 2;
+        border-radius: Look.toggle-square ? 3px : self.height / 2;
         background: Theme.surface-container-highest;
         visible: !root.checked;
     }
@@ -437,7 +437,7 @@ component SettingsToggle inherits Rectangle {
         y: (parent.height - self.size) / 2;
         width: self.size;
         height: self.size;
-        border-radius: self.size / 2;
+        border-radius: Look.toggle-square ? 3px : self.size / 2;
         background: root.checked ? Theme.on-primary : Theme.outline;
         animate x, width { duration: 120ms * Motion.factor; easing: ease-in-out; }
     }
@@ -449,9 +449,10 @@ component SettingsToggle inherits Rectangle {
 component MaterialSlider inherits Rectangle {
     in property <float> fraction: 0.0;
 
-    property <length> track-h: 8px;
-    property <length> gap: 3px;
+    property <length> track-h: Look.slider-thin ? 4px : 8px;
+    property <length> gap: Look.slider-thin ? 0px : 3px;
     property <length> handle-x: (root.width - 4px) * root.fraction;
+    property <color> ink: Look.slider-color-set ? Look.slider-color : Theme.primary;
 
     height: 18px;
     background: #00000000;
@@ -462,7 +463,7 @@ component MaterialSlider inherits Rectangle {
         width: max(0px, root.handle-x - root.gap);
         height: root.track-h;
         border-radius: root.track-h / 2;
-        background: Theme.primary;
+        background: root.ink;
         visible: self.width > 0px;
     }
     Rectangle {
@@ -476,12 +477,12 @@ component MaterialSlider inherits Rectangle {
     }
 
     Rectangle {
-        x: root.handle-x;
-        y: 0px;
-        width: 4px;
-        height: parent.height;
-        border-radius: 2px;
-        background: Theme.primary;
+        x: Look.slider-thin ? root.handle-x - 5px : root.handle-x;
+        y: Look.slider-thin ? 2px : 0px;
+        width: Look.slider-thin ? 14px : 4px;
+        height: Look.slider-thin ? 14px : parent.height;
+        border-radius: Look.slider-thin ? 7px : 2px;
+        background: root.ink;
     }
 }
 
@@ -3583,6 +3584,10 @@ export component HomeWindow inherits Window {
     in-out property <bool> user-picker-forced: false;
     in-out property <int> user-picker-index: 0;
     in-out property <int> user-picker-scroll: 0;
+    /* Theme grid of the user picker: tile side and columns (Rust moves
+     * up/down by a row). */
+    property <length> user-picker-tile: root.layout-class == 2 ? 180px : 150px;
+    out property <int> user-picker-columns: max(1, floor((root.width - 32px + 16px) / (root.user-picker-tile + 16px)));
     in-out property <int> user-list-index: 0;
     in-out property <int> user-list-scroll: 0;
     in-out property <int> profile-index: 0;
@@ -5407,8 +5412,8 @@ export component HomeWindow inherits Window {
                 height: 58px + self.shown * self.step + 6px;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                background: Theme.surface-container-high;
-                border-radius: Shape.extra-large;
+                background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
+                border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.extra-large;
                 clip: true;
                 MarqueeText {
                     x: 22px; y: 14px; width: parent.width - 44px; height: 30px;
@@ -8252,6 +8257,18 @@ export component HomeWindow inherits Window {
         z: 180;
         clip: true;
 
+        /* The theme's background, as Home's (drawn here by Slint even with
+         * the OpenGL underlay: this screen covers Home). */
+        if Look.background-kind == 1: Rectangle {
+            width: parent.width; height: parent.height;
+            background: @linear-gradient(Look.background-angle * 1deg, Look.background-from 0%, Look.background-to 100%);
+        }
+        if Look.background-kind == 2: Image {
+            width: parent.width; height: parent.height;
+            source: Look.background-image;
+            image-fit: cover;
+        }
+
         /* Same nuubOS chrome as Home/Settings: matte top bar and the
          * controller-agnostic action bar remain visible during user selection. */
         Rectangle {
@@ -8287,20 +8304,21 @@ export component HomeWindow inherits Window {
             y: 58px + (parent.height - 116px) / 2 - user-card.card-height / 2;
             width: user-card.card-width;
             height: user-card.card-height;
-            border-radius: Shape.large;
-            background: user-card.focused ? Theme.secondary-container : Theme.surface-container-low;
+            border-radius: Look.picker-radius >= 0 ? Look.picker-radius : Shape.large;
+            background: user-card.focused ? (Look.picker-focus-set ? Look.picker-focus : Theme.secondary-container)
+                : Look.picker-fill-set ? Look.picker-fill : Theme.surface-container-low;
             border-width: user-card.focused ? 3px : 0px;
-            border-color: Theme.primary;
-            visible: i >= root.user-picker-index - 2 && i <= root.user-picker-index + 2;
+            border-color: Look.focus-ink(Theme.primary);
+            visible: Look.picker-variant == 0 && i >= root.user-picker-index - 2 && i <= root.user-picker-index + 2;
 
             Rectangle {
                 x: (parent.width - user-card.avatar-size) / 2;
                 y: 18px + ((user-card.card-width - 36px) - user-card.avatar-size) / 2;
                 width: user-card.avatar-size;
                 height: user-card.avatar-size;
-                border-radius: self.width * 0.22;
+                border-radius: Look.avatar-radius(self.width);
                 border-width: 1px;
-                border-color: user-card.focused ? Theme.primary : Theme.outline-variant;
+                border-color: user-card.focused ? Look.focus-ink(Theme.primary) : Theme.outline-variant;
                 background: Theme.avatar-fill;
                 clip: true;
 
@@ -8327,6 +8345,72 @@ export component HomeWindow inherits Window {
                 align-center: true;
                 
                 
+            }
+        }
+
+        /* list (1) and grid (2) of the theme: every user at once, the
+         * focused one scrolled into view between the bars. */
+        for user[i] in root.users : picker-tile := Rectangle {
+            property <bool> focused: root.user-picker-index == i;
+            property <bool> grid: Look.picker-variant == 2;
+            property <length> area-h: parent.height - 116px;
+            property <length> list-w: min(parent.width - 32px, 560px);
+            property <length> row-h: 72px;
+            property <length> tile: root.user-picker-tile;
+            property <int> tile-col: picker-tile.grid ? Math.mod(i, root.user-picker-columns) : 0;
+            property <int> tile-row: picker-tile.grid ? floor(i / root.user-picker-columns) : i;
+            property <int> focus-row: picker-tile.grid ? floor(root.user-picker-index / root.user-picker-columns) : root.user-picker-index;
+            property <length> pitch: picker-tile.grid ? picker-tile.tile + 16px : picker-tile.row-h + 10px;
+            property <int> rows: picker-tile.grid ? ceil(root.users.length / root.user-picker-columns) : root.users.length;
+            property <length> content-h: picker-tile.rows * picker-tile.pitch - (picker-tile.grid ? 16px : 10px);
+            property <length> scroll: max(0px, min(picker-tile.content-h - picker-tile.area-h + 24px,
+                picker-tile.focus-row * picker-tile.pitch + picker-tile.pitch / 2 - picker-tile.area-h / 2));
+            property <length> top: 58px + max(12px, (picker-tile.area-h - picker-tile.content-h) / 2);
+            property <length> grid-w: min(root.user-picker-columns, root.users.length) * (picker-tile.tile + 16px) - 16px;
+            property <length> avatar-size: picker-tile.grid ? picker-tile.tile * 0.62 : 52px;
+            visible: Look.picker-variant != 0;
+            x: picker-tile.grid ? (parent.width - picker-tile.grid-w) / 2 + picker-tile.tile-col * (picker-tile.tile + 16px) : (parent.width - picker-tile.list-w) / 2;
+            y: picker-tile.top + picker-tile.tile-row * picker-tile.pitch - picker-tile.scroll;
+            width: picker-tile.grid ? picker-tile.tile : picker-tile.list-w;
+            height: picker-tile.grid ? picker-tile.tile : picker-tile.row-h;
+            border-radius: Look.picker-radius >= 0 ? Look.picker-radius : Shape.large;
+            background: picker-tile.focused ? (Look.picker-focus-set ? Look.picker-focus : Theme.secondary-container)
+                : Look.picker-fill-set ? Look.picker-fill : Theme.surface-container-low;
+            border-width: picker-tile.focused ? 3px : 0px;
+            border-color: Look.focus-ink(Theme.primary);
+
+            Rectangle {
+                x: picker-tile.grid ? (parent.width - self.width) / 2 : 12px;
+                y: picker-tile.grid ? parent.height * 0.1 : (parent.height - self.height) / 2;
+                width: picker-tile.avatar-size;
+                height: picker-tile.avatar-size;
+                border-radius: Look.avatar-radius(self.width);
+                border-width: 1px;
+                border-color: picker-tile.focused ? Look.focus-ink(Theme.primary) : Theme.outline-variant;
+                background: Theme.avatar-fill;
+                clip: true;
+
+                Image {
+                    x: parent.border-width;
+                    y: parent.border-width;
+                    width: parent.width - 2 * parent.border-width;
+                    height: parent.height - 2 * parent.border-width;
+                    source: user.avatar;
+                    image-fit: contain;
+                }
+            }
+
+            MarqueeText {
+                x: picker-tile.grid ? 8px : 12px + picker-tile.avatar-size + 14px;
+                y: picker-tile.grid ? parent.height * 0.78 - 4px : 0px;
+                width: picker-tile.grid ? parent.width - 16px : parent.width - self.x - 12px;
+                height: picker-tile.grid ? parent.height * 0.2 : parent.height;
+                label: user.name;
+                text-color: picker-tile.focused ? Theme.text : Theme.text-secondary;
+                text-size: picker-tile.grid ? 17px : 20px;
+                text-weight: picker-tile.focused ? 600 : 500;
+                active: picker-tile.focused;
+                align-center: picker-tile.grid;
             }
         }
 
@@ -8361,8 +8445,8 @@ export component HomeWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             /* M3 dialog: tonal surface, extra-large shape. */
-            background: Theme.surface-container-high;
-            border-radius: Shape.extra-large;
+            background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
+            border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.extra-large;
             clip: true;
 
             title := Text {
@@ -8411,8 +8495,8 @@ export component HomeWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             /* M3 dialog: tonal surface, extra-large shape. */
-            background: Theme.surface-container-high;
-            border-radius: Shape.extra-large;
+            background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
+            border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.extra-large;
 
             MarqueeText {
                 x: 22px; y: 14px;

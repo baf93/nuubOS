@@ -99,6 +99,9 @@ const COMPONENTS: &[(&str, &[&str])] = &[
     ("quick_menu", &["panel", "sheet"]),
     ("popup", &["card", "sheet"]),
     ("toast", &["pill", "card"]),
+    ("user_picker", &["carousel", "list", "grid"]),
+    ("toggle", &["switch", "square"]),
+    ("slider", &["line", "thin"]),
     ("keyboard", &["default", "compact"]),
     ("splash", &["default", "image"]),
     ("icons", &["default", "outline"]),
@@ -1392,9 +1395,48 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 let (items, gap) = if name == "top_bar" { (TOP_BAR_ITEMS, TOP_BAR_GAP) } else { (BOTTOM_BAR_ITEMS, BOTTOM_BAR_GAP) };
                 bar_zones(name, m, items, gap, &mut comp_lines, r);
             }
-            "quick_menu" | "toast" => {
+            "toggle" | "slider" => {
+                /* An "on" colour is seen against the rows and the background. */
+                if let Some(v) = m.get("color") {
+                    let c = v.as_str().and_then(|x| color_value(x, &first_colors)).and_then(|x| parse_hex(&x));
+                    match (c, first_colors.get("background").and_then(|x| parse_hex(x))) {
+                        (None, _) => r.err("value", format!("{name}.color is a colour or a colour token")),
+                        (Some(c), Some(b)) if contrast(c, b) < 3.0 && src.format == 2 => {
+                            r.err("contrast", format!("{name}.color: contrast {:.1} on the background (at least 3)", contrast(c, b)))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "user_picker" => {
+                /* The names are read on the cards, focused or not. */
+                let text = first_colors.get("text").and_then(|x| parse_hex(x));
+                for k in ["fill", "focus_fill"] {
+                    let Some(v) = m.get(k) else { continue };
+                    match (v.as_str().and_then(|x| color_value(x, &first_colors)).and_then(|x| parse_hex(&x)), text) {
+                        (None, _) => r.err("value", format!("user_picker.{k} is a colour or a colour token")),
+                        (Some(c), Some(t)) if contrast(c, t) < 4.5 && src.format == 2 => {
+                            r.err("contrast", format!("user_picker.{k}: text contrast {:.1} (at least 4.5)", contrast(c, t)))
+                        }
+                        _ => {}
+                    }
+                }
+                if m.get("avatar").is_some_and(|x| !matches!(x.as_str(), Some("rounded" | "circle" | "square"))) {
+                    r.err("value", "user_picker.avatar is rounded, circle or square");
+                }
+                if let Some(rv) = m.get("radius") {
+                    match corner_px(rv, &base) {
+                        Some(px) => comp_lines.push(("user_picker.radius.px".into(), px.to_string())),
+                        None => r.err("value", "user_picker.radius is a corner (tiny, small, medium, large, huge) or 0..48"),
+                    }
+                }
+            }
+            "quick_menu" | "toast" | "popup" => {
                 if name == "quick_menu" && !matches!(variant, "" | "panel") {
                     r.warn(format!("quick_menu.variant {variant} is drawn as panel for now"));
+                }
+                if name == "popup" && !matches!(variant, "" | "card") {
+                    r.warn(format!("popup.variant {variant} is drawn as card for now"));
                 }
                 if let Some(v) = m.get("fill") {
                     let c = v.as_str().and_then(|x| color_value(x, &first_colors)).and_then(|x| parse_hex(&x));

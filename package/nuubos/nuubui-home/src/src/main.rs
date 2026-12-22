@@ -6597,6 +6597,12 @@ fn handle_oob_action(ui:&HomeWindow,action:&str,settings_active:&Arc<AtomicBool>
 fn handle_user_picker(ui:&HomeWindow,a:&str,p:&Arc<AtomicBool>){
     let n=ui.get_users().row_count() as i32;
     match a{
+        /* A theme's grid (Look picker-variant 2): up/down by a row. */
+        "menu_up"|"menu_down" if n>0 && ui.global::<Look>().get_picker_variant()==2=>{
+            let c=ui.get_user_picker_columns().max(1);
+            let i=ui.get_user_picker_index()+if a=="menu_up"{-c}else{c};
+            if (0..n).contains(&i){ui.set_user_picker_index(i);}
+        },
         "menu_left"|"menu_up" if n>0=>{
             ui.set_user_picker_index(move_model_selection(ui.get_user_picker_index(),n,-1));
         },

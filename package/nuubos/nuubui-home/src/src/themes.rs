@@ -317,6 +317,18 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     look.set_button_radius(px("button.radius.px", 0.0, 48.0).unwrap_or(-1.0));
     set_color(color("button.fill"), &|c| look.set_button_fill(c), &|b| look.set_button_fill_set(b));
     set_color(color("button.focus_fill"), &|c| look.set_button_focus(c), &|b| look.set_button_focus_set(b));
+    look.set_toggle_square(get("toggle.variant") == Some("square"));
+    set_color(color("toggle.color"), &|c| look.set_toggle_color(c), &|b| look.set_toggle_color_set(b));
+    look.set_slider_thin(get("slider.variant") == Some("thin"));
+    set_color(color("slider.color"), &|c| look.set_slider_color(c), &|b| look.set_slider_color_set(b));
+    look.set_popup_radius(px("popup.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+    set_color(color("popup.fill"), &|c| look.set_popup_fill(c), &|b| look.set_popup_fill_set(b));
+    /* user_picker: the login screen. */
+    look.set_picker_variant(match get("user_picker.variant") { Some("list") => 1, Some("grid") => 2, _ => 0 });
+    look.set_picker_avatar(match get("user_picker.avatar") { Some("circle") => 1, Some("square") => 2, _ => 0 });
+    look.set_picker_radius(px("user_picker.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+    set_color(color("user_picker.fill"), &|c| look.set_picker_fill(c), &|b| look.set_picker_fill_set(b));
+    set_color(color("user_picker.focus_fill"), &|c| look.set_picker_focus(c), &|b| look.set_picker_focus_set(b));
     if cover_radius_tag() != before {
         crate::library::relocalize(ui);
     }
@@ -375,10 +387,13 @@ fn apply_background(ui: &HomeWindow, dir: &str) {
             let ok = if path.is_empty() {
                 false
             } else if gl {
-                look.set_background_image(slint::Image::default());
                 match image::open(&path).map(|i| i.to_rgb8()) {
                     Ok(img) => {
                         let (w, h) = img.dimensions();
+                        /* Slint's copy too, for the screens that cover Home
+                         * (the user picker draws it itself). */
+                        let px = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(img.as_raw(), w, h);
+                        look.set_background_image(slint::Image::from_rgb8(px));
                         underlay::set(ui, Background::Picture(std::rc::Rc::new((w, h, img.into_raw())), path.clone()));
                         true
                     }
