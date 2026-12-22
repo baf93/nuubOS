@@ -755,6 +755,7 @@ async function render(navigated) {
   document.title = (out.title || page.title()) + ' · nuubOS';
   $$('.rail-item').forEach((r) => r.classList.toggle('active', r.dataset.route.split('/')[0] === id));
   document.body.classList.toggle('has-backdrop', !!out.backdrop);
+  document.body.classList.toggle('studio', !!out.studio);
   let bd = $('.backdrop');
   if (out.backdrop) {
     if (!bd) { bd = h('div', { class: 'backdrop' }); document.body.append(bd); }

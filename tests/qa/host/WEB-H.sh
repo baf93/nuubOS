@@ -1,4 +1,4 @@
-# title: Web panel in a headless browser: every page loads without JS errors, the rail lists every page
+# title: Web panel in a headless browser: every page loads without JS errors, the rail lists every page, the Theme Studio draws
 # level: nightly
 # layer: H
 # timeout: 300
@@ -27,4 +27,15 @@ for id in $pages; do
     elif [ "$rail" -ne "$want" ]; then qa_bad "#/$id: rail has $rail of $want pages"
     else qa_ok "#/$id loads, rail $rail/$want"; fi
 done
+# The Theme Studio (themestudio.js) on a free-layout theme: canvas,
+# elements, layers and the shape selector drawn, no script error.
+out="$QA_RUN/logs/web-h-studio"
+timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=5000 --enable-logging=stderr --v=0 \
+    --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/themes/qa" > "$out.html" 2> "$out.log"
+errs=$(grep -E 'CONSOLE.*"(Uncaught|Unhandled)' "$out.log")
+els=$(grep -o 'class="ts-el ' "$out.html" | grep -c .)
+if [ -n "$errs" ]; then qa_bad "#/themes/qa: $(printf '%s' "$errs" | head -1 | sed 's/.*CONSOLE[^"]*//')"
+elif ! grep -q 'class="ts-stage"' "$out.html"; then qa_bad "#/themes/qa: no studio canvas"
+elif [ "$els" -lt 3 ] || ! grep -q 'class="ts-layer' "$out.html" || ! grep -q 'ts-classes' "$out.html"; then qa_bad "#/themes/qa: canvas without elements ($els), layers or shapes"
+else qa_ok "#/themes/qa: Theme Studio draws $els elements, layers and shapes"; fi
 qa_done

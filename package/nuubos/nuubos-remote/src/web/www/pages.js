@@ -819,6 +819,141 @@ page('bios', 'manage', () => C(576, 'BIOS Files'), async (path) => {
   };
 });
 
+/* ===================================================== THEME EDITOR */
+
+/* docs/dev/theming.md "Web editor": a theme of the user's own, edited as
+ * its theme.json (Quick: colours and component styles; Code: the JSON).
+ * Every change is saved on the console a moment later (nuubos-themectl
+ * edit: compiled, installed, selected), so the console shows it at once;
+ * the compiler's problems come back here and the console keeps the last
+ * good version. Assets go into the theme's working folder. */
+const THEMES_EDIT = '/userdata/themes-edit';
+const TE = { id: '', json: '', tab: 'quick', lines: [], ok: true, busy: false, timer: null };
+const THEME_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+function teObj() {
+  try { return JSON.parse(TE.json); } catch (e) { return null; }
+}
+
+function teMood(o) {
+  o.moods = o.moods && typeof o.moods === 'object' ? o.moods : {};
+  let k = Object.keys(o.moods)[0];
+  if (!k) { k = 'main'; o.moods[k] = { name: o.name || 'Main', colors: {} }; }
+  o.moods[k].colors = o.moods[k].colors || {};
+  return o.moods[k];
+}
+
+/* Saved on the console 0.7 s after the last change. */
+function teSchedule(render) {
+  clearTimeout(TE.timer);
+  TE.timer = setTimeout(async () => {
+    TE.busy = true;
+    if (render) render();
+    try {
+      const r = await act('theme.edit', { id: TE.id, json: TE.json }, { quiet: true });
+      TE.ok = !!r.ok;
+      TE.lines = list(r.lines).filter((l) => /^(ERR|WARN) /.test(l));
+    } catch (e) {
+      TE.ok = false;
+      TE.lines = [reason(e.code) || C(507, 'The operation failed')];
+    }
+    TE.busy = false;
+    if (render) render();
+  }, 700);
+}
+
+function teChange(fn, render) {
+  const o = teObj();
+  if (!o) return;
+  fn(o);
+  TE.json = JSON.stringify(o, null, 2);
+  teSchedule(render);
+}
+
+function teStatus() {
+  const box = h('div', { class: 'te-status' + (TE.ok ? '' : ' bad') });
+  const paint = () => {
+    box.className = 'te-status' + (TE.ok ? '' : ' bad');
+    box.replaceChildren(
+      TE.busy ? icon('circle-notch', 'busy') : icon(TE.ok ? 'check' : 'circle-info'),
+      h('span', { text: TE.busy ? T('te_saving') : TE.ok ? T('te_applied') : T('te_failed') }),
+      ...(TE.lines.length ? [h('pre', { class: 'te-lines', text: TE.lines.join('\n') })] : []));
+  };
+  paint();
+  return { box, paint };
+}
+
+function teEditor() {
+  const o = teObj();
+  const status = teStatus();
+  tsStatusBox = status;
+  const tabs = h('div', { class: 'te-tabs' },
+    button(T('ts_studio'), () => { TE.tab = 'quick'; }, { cls: TE.tab === 'quick' ? 'primary' : '', key: 'te-tab-quick', icon: 'palette' }),
+    button(T('te_code'), () => { TE.tab = 'code'; }, { cls: TE.tab === 'code' ? 'primary' : '', key: 'te-tab-code' }),
+    button(T('te_export'), () => {
+      const a = h('a', { href: URL.createObjectURL(new Blob([TE.json], { type: 'application/json' })), download: 'theme.json' });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }, { icon: 'download', key: 'te-export' }),
+    status.box);
+  const nodes = [tabs];
+  if (TE.tab === 'code' || !o) {
+    const area = h('textarea', { class: 'te-code', spellcheck: 'false', autocapitalize: 'off', 'aria-label': T('te_code') });
+    area.value = TE.json;
+    area.addEventListener('input', () => {
+      TE.json = area.value;
+      if (teObj()) teSchedule(() => status.paint());
+      else { TE.ok = false; TE.lines = ['ERR json']; status.paint(); }
+    });
+    nodes.push(area);
+    return nodes;
+  }
+  nodes.push(themeStudio(TE.id));
+  return nodes;
+}
+
+page('themes', 'manage', () => T('te_title'), async (path) => {
+  const themes = await get('themes', {}, true);
+  const all = rows(themes.list);
+  const builtin = (t) => t[4] === '1';
+  if (path[0]) {
+    if (TE.id !== path[0]) {
+      const src = await get('theme_source', { id: path[0] }, true);
+      Object.assign(TE, { id: path[0], json: src.json, tab: 'quick', lines: [], ok: true });
+    }
+    await tsLoadBase(teObj());
+    const t = all.find((x) => x[0] === TE.id);
+    return { title: t ? t[1] : TE.id, nodes: teEditor(), topics: [], studio: true };
+  }
+  const mine = all.filter((t) => !builtin(t));
+  const nodes = [
+    h('div', { class: 'notice', text: T('te_hint') }),
+    group(row({ key: 'te-new', title: T('te_new'), icon: 'plus', chevron: true, on: async () => {
+      const base = await choose(T('te_from'), all.map((t) => ({ value: t[0], label: t[1], detail: t[2] })), 'nuubos');
+      if (base === null) return;
+      const v = await form(T('te_new'), [{ name: 'name', label: C(1146, 'Name'), value: '' }]);
+      if (!v || !v.name.trim()) return;
+      let id = v.name.trim().toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'my-theme';
+      while (all.some((t) => t[0] === id)) id = (id.slice(0, 29) + '-' + Math.floor(Math.random() * 90 + 10));
+      if (!THEME_ID.test(id)) { toast(T('te_id_bad'), '', true); return; }
+      const src = await get('theme_source', { id: base }, true);
+      let b = {};
+      try { b = JSON.parse(src.json); } catch (e) { /* a format 1 Mood: extends only */ }
+      const json = {
+        format: 2, id, name: v.name.trim(), author: '', version: '1.0', min_nuubos: '1.1', extends: base,
+        moods: b.moods && b.format === 2 ? { [Object.keys(b.moods)[0]]: b.moods[Object.keys(b.moods)[0]] } : { main: { name: v.name.trim(), colors: {} } },
+      };
+      Object.assign(TE, { id, json: JSON.stringify(json, null, 2), tab: 'quick', lines: [], ok: true });
+      teSchedule(null);
+      go('themes/' + id);
+    } })),
+    mine.length ? section(T('te_mine')) : null,
+    mine.length ? group(...mine.map((t) => row({ key: 'te-' + t[0], title: t[1], detail: t[2], chevron: true,
+      value: t[0] === themes.selected ? '✓' : '', on: () => go('themes/' + t[0]) }))) : null,
+  ];
+  return { title: T('te_title'), nodes, topics: ['themes'] };
+});
+
 /* ========================================================== GENERAL */
 
 async function pickAndAct(title, options, cur, op, key = 'v', topics = []) {
@@ -842,8 +977,8 @@ page('general', 'settings', () => C(4, 'General'), async (path) => {
       row({ key: 'profile', title: C(192, 'Profile'), image: me && me[3] ? img(me[3], 96) : null, value: me ? me[1] : '', chevron: true, on: () => go('general/profile') }),
       row({ key: 'lang', title: C(193, 'Language'), value: (LANGUAGES.find((l) => l[0] === loc.language) || ['', loc.language])[1], chevron: true,
         on: () => pickAndAct(C(193, 'Language'), LANGUAGES.map(([value, label]) => ({ value, label })), loc.language, 'lang.set') }),
-      row({ key: 'mood', title: C(194, 'Mood'), value: theme ? theme[1] : C(195, 'Default mood'), chevron: true, on: async () => {
-        const v = await choose(C(194, 'Mood'), rows(themes.list).map((t) => ({ value: t[0], label: t[1], detail: t[2] })), themes.selected);
+      row({ key: 'mood', title: C(194, 'Theme'), value: theme ? theme[1] : C(195, 'Default theme'), chevron: true, on: async () => {
+        const v = await choose(C(194, 'Theme'), rows(themes.list).map((t) => ({ value: t[0], label: t[1], detail: t[2] })), themes.selected);
         if (v) { await act('mood.select', { id: v }, { topics: ['themes'] }); loadMood(); }
       } })),
     section(C(334, 'USERS'), 'device'),

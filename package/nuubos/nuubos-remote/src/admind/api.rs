@@ -207,6 +207,8 @@ pub fn topic(t: &str, q: &dyn Fn(&str) -> String) -> R {
             let sel = if u.is_empty() { json!({}) } else { kv(&tool_ok("nuubos-themectl", &["selected", &u]).unwrap_or_default()) };
             json!({ "list": list["theme"], "selected": sel["id"], "tokens": mood() })
         }
+        /* The theme editor's start: a theme's theme.json (format 2). */
+        "theme_source" => json!({ "json": tool_ok("nuubos-themectl", &["source", &token(&q("id"))?])? }),
         "display" => {
             let d = svc::bin("nuubos-displayctl");
             let b = tool(&d, &["brightness"], None).unwrap_or_default();
@@ -411,6 +413,34 @@ pub fn action(b: &Value) -> R {
         /* Moods (nuubos-themectl announces the choice to nuubUI). */
         "mood.select" => { tool_ok("nuubos-themectl", &["select", &user()?, &token(&a("id"))?])?; done("themes") }
         "mood.remove" => { tool_ok("nuubos-themectl", &["remove", &token(&a("id"))?])?; done("themes") }
+        /* The theme editor (docs/dev/theming.md "Web editor"): the
+         * theme.json is compiled, installed and selected for the active
+         * user, so the console shows every saved change at once. The
+         * compiler's lines come back either way (errors keep the theme as
+         * it was). */
+        "theme.edit" => {
+            let id = token(&a("id"))?;
+            let text = a("json");
+            if text.len() > 200 * 1024 || serde_json::from_str::<Value>(&text).is_err() {
+                return Err("value".into());
+            }
+            let u = svc::active_user();
+            let mut c = std::process::Command::new(svc::bin("nuubos-themectl"));
+            c.args(["edit", &id, &u]).stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+            let mut child = c.spawn().map_err(|_| "tool".to_owned())?;
+            if let Some(mut w) = child.stdin.take() {
+                use std::io::Write;
+                let _ = w.write_all(text.as_bytes());
+            }
+            let out = child.wait_with_output().map_err(|_| "tool".to_owned())?;
+            let lines: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect();
+            let saved = out.status.success();
+            if saved {
+                changed("themes");
+            }
+            Ok(json!({ "ok": saved, "lines": lines }))
+        }
 
         /* Remote services and the device credential. */
         "remote.set" => {

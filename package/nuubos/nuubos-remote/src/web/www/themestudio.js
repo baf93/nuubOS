@@ -1,0 +1,709 @@
+'use strict';
+/* Theme Studio (docs/dev/theming.md "Web editor"): the console's screen
+ * drawn in the theme's look, its elements moved and sized with the mouse
+ * (snapping to the grid, the screen and each other), a property panel for
+ * the selected one, the theme's colours and styles when nothing is
+ * selected, the four screen shapes side by side, undo/redo. Every change
+ * goes through teChange() (pages.js): saved, compiled and shown on the
+ * console a moment later. Coordinates follow the compiler: numbers are u
+ * (screen height / 480) or "N%" of the screen; an edit at any shape but
+ * 4:3 is stored in overrides[shape] for that element only. */
+
+const TS_CLASSES = { '4:3': [640, 480], '1:1': [640, 640], '3:2': [720, 480], '16:9': [1280, 720] };
+const TS_BASE = '4:3';
+const TS_ANCHORS = {
+  'top-left': [0, 0], top: [0.5, 0], 'top-right': [1, 0], left: [0, 0.5], center: [0.5, 0.5], right: [1, 0.5],
+  'bottom-left': [0, 1], bottom: [0.5, 1], 'bottom-right': [1, 1],
+};
+const TS_DEFAULTS = {
+  accent: '#3a86ff', background: '#0d0e10', surface: '#24272d', text: '#f5f6f8', 'text-secondary': '#a8adb5',
+  'focus-fill': '#18283c', 'accent-text': '#cfe2ff',
+};
+const TS_PAGES = [
+  { id: 'home', label: () => T('ts_page_home'), bind: 'rows' },
+  { id: 'game_list', label: () => T('ts_page_games'), bind: 'games' },
+  { id: 'game_details', label: () => C(522, 'Game Details'), bind: 'details' },
+  { id: 'start_game', label: () => T('ts_page_start'), bind: 'saves' },
+];
+/* Where each page's content goes when a free layout starts. */
+const TS_START = {
+  home: { pos: [0, 40], size: ['100%', 388], layout: 'carousel' },
+  game_list: { pos: ['4%', 48], size: ['92%', 376], layout: 'grid' },
+  game_details: { pos: ['4%', 48], size: ['92%', 376] },
+  start_game: { pos: ['12%', 64], size: ['76%', 340] },
+};
+const TS_KINDS = [
+  { kind: 'rect', icon: 'layer-group', label: () => T('ts_rect') },
+  { kind: 'text', icon: 'pen', label: () => T('ts_text') },
+  { kind: 'image', icon: 'image', label: () => T('ts_image') },
+  { kind: 'clock', icon: 'clock', label: () => T('ts_clock') },
+  { kind: 'battery', icon: 'battery-full', label: () => T('ts_battery') },
+];
+const SNAP = 6;
+
+const TS = {
+  id: '', page: 'home', cls: TS_BASE, sel: null, undo: [], redo: [], base: null, baseId: '', root: null,
+};
+
+/* ------------------------------------------------------------ model */
+
+function tsDoc() { return teObj() || {}; }
+
+function tsColors(o) {
+  const first = (x) => (x && x.moods && Object.keys(x.moods).length ? x.moods[Object.keys(x.moods)[0]].colors || {} : {});
+  return { ...TS_DEFAULTS, ...first(TS.base), ...first(o) };
+}
+
+function tsColor(v, colors) {
+  if (typeof v !== 'string') return null;
+  if (/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(v)) return v;
+  return colors[v] || null;
+}
+
+function tsScreen(o, page) {
+  const own = o.screens && o.screens[page] && Array.isArray(o.screens[page].elements) ? o.screens[page].elements : null;
+  if (own) return { els: own, own: true };
+  const b = TS.base && TS.base.screens && TS.base.screens[page] && Array.isArray(TS.base.screens[page].elements) ? TS.base.screens[page].elements : null;
+  return { els: b || [], own: false };
+}
+
+/* An element with its override for the shape on view. */
+function tsMerged(o, e, cls) {
+  const ov = o.overrides && o.overrides[cls] && o.overrides[cls][e.id];
+  return ov ? { ...e, ...ov } : e;
+}
+
+function tsLen(v, parent, u) {
+  if (typeof v === 'number') return v * u;
+  if (typeof v === 'string' && /%$/.test(v)) return parseFloat(v) / 100 * parent;
+  return 0;
+}
+
+function tsRect(e, W, H) {
+  const u = H / 480;
+  const a = TS_ANCHORS[e.anchor] || [0, 0];
+  const p = TS_ANCHORS[e.pivot] || a;
+  const pos = Array.isArray(e.pos) ? e.pos : [0, 0];
+  const size = Array.isArray(e.size) ? e.size : [40, 40];
+  const w = tsLen(size[0], W, u), h = tsLen(size[1], H, u);
+  return { x: a[0] * W + tsLen(pos[0], W, u) - p[0] * w, y: a[1] * H + tsLen(pos[1], H, u) - p[1] * h, w, h };
+}
+
+/* Back from pixels to the element's own units: "N%" stays a percentage. */
+function tsUnits(old, px, parent, u) {
+  if (typeof old === 'string' && /%$/.test(old)) return Math.round(px / parent * 1000) / 10 + '%';
+  return Math.round(px / u * 2) / 2;
+}
+
+function tsGeometry(e, r, W, H) {
+  const u = H / 480;
+  const a = TS_ANCHORS[e.anchor] || [0, 0];
+  const p = TS_ANCHORS[e.pivot] || a;
+  const pos = Array.isArray(e.pos) ? e.pos : [0, 0];
+  const size = Array.isArray(e.size) ? e.size : [40, 40];
+  return {
+    pos: [tsUnits(pos[0], r.x - a[0] * W + p[0] * r.w, W, u), tsUnits(pos[1], r.y - a[1] * H + p[1] * r.h, H, u)],
+    size: [tsUnits(size[0], r.w, W, u), tsUnits(size[1], r.h, H, u)],
+  };
+}
+
+/* One change of the document, undoable. */
+function tsEdit(fn) {
+  const before = TE.json;
+  const o = tsDoc();
+  fn(o);
+  const after = JSON.stringify(o, null, 2);
+  if (after === before) return;
+  TS.undo.push(before);
+  if (TS.undo.length > 100) TS.undo.shift();
+  TS.redo = [];
+  TE.json = after;
+  teSchedule(tsPaintStatus);
+  tsPaint();
+}
+
+function tsUndo(redo) {
+  const from = redo ? TS.redo : TS.undo;
+  const to = redo ? TS.undo : TS.redo;
+  if (!from.length) return;
+  to.push(TE.json);
+  TE.json = from.pop();
+  teSchedule(tsPaintStatus);
+  tsPaint();
+}
+
+/* The page's elements, copied into the theme before the first change. */
+function tsOwnEls(o, page) {
+  o.screens = o.screens || {};
+  o.screens[page] = o.screens[page] || {};
+  if (!Array.isArray(o.screens[page].elements)) {
+    const b = tsScreen(o, page);
+    o.screens[page].elements = JSON.parse(JSON.stringify(b.els));
+    delete o.screens[page].preset;
+  }
+  return o.screens[page].elements;
+}
+
+function tsSetGeometry(o, id, g) {
+  const els = tsOwnEls(o, TS.page);
+  const e = els.find((x) => x.id === id);
+  if (!e) return;
+  if (TS.cls === TS_BASE) Object.assign(e, g);
+  else {
+    o.overrides = o.overrides || {};
+    o.overrides[TS.cls] = o.overrides[TS.cls] || {};
+    o.overrides[TS.cls][id] = { ...(o.overrides[TS.cls][id] || {}), ...g };
+  }
+}
+
+function tsNewId(els, kind) {
+  let n = 1;
+  while (els.some((e) => e.id === kind + '-' + n)) n++;
+  return kind + '-' + n;
+}
+
+function tsStartFree() {
+  const pg = TS_PAGES.find((p) => p.id === TS.page);
+  tsEdit((o) => {
+    const els = tsOwnEls(o, TS.page);
+    if (els.some((e) => e.kind === 'list')) return;
+    const s = TS_START[TS.page];
+    const e = { id: 'content', kind: 'list', bind: pg.bind, pos: s.pos, size: s.size };
+    if (s.layout) e.layout = s.layout;
+    els.push(e);
+    TS.sel = 'content';
+  });
+}
+
+function tsAdd(kind) {
+  tsEdit((o) => {
+    const els = tsOwnEls(o, TS.page);
+    const id = tsNewId(els, kind);
+    const e = { id, kind, pos: [40 + els.length * 8, 60 + els.length * 8], size: kind === 'rect' ? [160, 100] : kind === 'image' ? [120, 120] : [160, 32] };
+    if (kind === 'rect') { e.fill = 'accent'; e.radius = 12; }
+    if (kind === 'text') { e.text = T('ts_text'); e.font_size = 20; e.color = 'text'; }
+    if (kind === 'clock' || kind === 'battery') { e.font_size = 20; e.color = 'text'; }
+    els.push(e);
+    TS.sel = id;
+  });
+  if (kind === 'image') tsPickImage(TS.sel);
+}
+
+function tsPickImage(id) {
+  const input = h('input', { type: 'file', accept: '.png,.jpg,.jpeg' });
+  input.addEventListener('change', async () => {
+    const f = input.files[0];
+    if (!f) return;
+    const name = 'img/' + f.name.toLowerCase().replace(/[^a-z0-9.]+/g, '-');
+    try {
+      await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true });
+    } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
+    tsEdit((o) => {
+      const e = tsOwnEls(o, TS.page).find((x) => x.id === id);
+      if (e) e.image = name;
+    });
+  });
+  input.click();
+}
+
+/* ----------------------------------------------------------- canvas */
+
+function tsBackground(o, colors) {
+  const bg = (o.components && o.components.background) || (TS.base && TS.base.components && TS.base.components.background) || {};
+  const own = !!(o.components && o.components.background && o.components.background.image);
+  const dir = own ? THEMES_EDIT + '/' + TS.id : '/usr/share/nuubos/themes/' + TS.baseId;
+  if (bg.variant === 'image' && bg.image) return `center / cover no-repeat url("${img(dir + '/' + bg.image, 960)}"), ${colors.background}`;
+  if (bg.variant === 'gradient') {
+    const from = tsColor(bg.from, colors) || colors.background, to = tsColor(bg.to, colors) || colors.surface;
+    return `linear-gradient(${Number(bg.angle) || 180}deg, ${from}, ${to})`;
+  }
+  return colors.background;
+}
+
+/* The native content in a rectangle: rows of cards on Home, a grid of
+ * games, the details or the saves. */
+function tsContent(bind, r, colors, k) {
+  const box = h('div', { class: 'ts-content' });
+  const s = colors.surface, a = colors.accent;
+  if (bind === 'rows' || bind === 'recent') {
+    const ch = Math.min(r.h * 0.5, 190 * k), cw = ch * 0.75;
+    box.append(h('div', { class: 'ts-ph-label', style: `background:${colors.text};width:${120 * k}px;height:${8 * k}px` }));
+    const row = h('div', { class: 'ts-ph-row', style: `gap:${12 * k}px` });
+    for (let i = 0; i < 8; i++) row.append(h('div', { class: 'ts-ph-card', style: `width:${cw}px;height:${ch}px;background:${s};${i ? '' : `outline:${3 * k}px solid ${a}`}` }));
+    box.append(row);
+    box.append(h('div', { class: 'ts-ph-label', style: `background:${colors.text};width:${90 * k}px;height:${8 * k}px;margin-top:${14 * k}px` }));
+    const sys = h('div', { class: 'ts-ph-row', style: `gap:${10 * k}px` });
+    for (let i = 0; i < 8; i++) sys.append(h('div', { class: 'ts-ph-card', style: `width:${110 * k}px;height:${Math.max(0, Math.min(70 * k, r.h - ch - 70 * k))}px;background:${s}` }));
+    box.append(sys);
+  } else if (bind === 'games' || bind === 'systems') {
+    const grid = h('div', { class: 'ts-ph-grid', style: `gap:${10 * k}px;grid-template-columns:repeat(${Math.max(2, Math.round(r.w / (110 * k)))}, 1fr)` });
+    for (let i = 0; i < 24; i++) grid.append(h('div', { class: 'ts-ph-card', style: `aspect-ratio:3/4;background:${s};${i ? '' : `outline:${3 * k}px solid ${a}`}` }));
+    box.append(grid);
+  } else if (bind === 'details') {
+    box.append(h('div', { class: 'ts-ph-details', style: `gap:${16 * k}px` },
+      h('div', { class: 'ts-ph-card', style: `width:${r.w * 0.32}px;aspect-ratio:3/4;background:${s}` }),
+      h('div', { style: 'flex:1' },
+        h('div', { class: 'ts-ph-label', style: `background:${colors.text};width:70%;height:${14 * k}px` }),
+        h('div', { class: 'ts-ph-label', style: `background:${colors['text-secondary']};width:40%;height:${8 * k}px;margin-top:${10 * k}px` }),
+        h('div', { class: 'ts-ph-card', style: `width:${120 * k}px;height:${30 * k}px;background:${a};margin-top:${20 * k}px` }))));
+  } else {
+    for (let i = 0; i < 4; i++) box.append(h('div', { class: 'ts-ph-card', style: `height:${Math.max(10, r.h / 5)}px;background:${s};margin-bottom:${8 * k}px;${i ? '' : `outline:${3 * k}px solid ${a}`}` }));
+  }
+  return box;
+}
+
+function tsElementNode(o, e, r, colors, k, sample) {
+  const node = h('div', { class: 'ts-el ts-' + e.kind, style: `left:${r.x * k}px;top:${r.y * k}px;width:${r.w * k}px;height:${r.h * k}px;transform:rotate(${Number(e.rot) || 0}deg)` });
+  const ink = tsColor(e.color, colors) || colors.text;
+  const fs = (Number(e.font_size) || 16) * (TS_CLASSES[TS.cls][1] / 480) * k;
+  if (e.kind === 'rect') {
+    node.style.background = tsColor(e.fill, colors) || colors.surface;
+    node.style.borderRadius = (Number(e.radius) || 0) * k * (TS_CLASSES[TS.cls][1] / 480) + 'px';
+  } else if (e.kind === 'image' || e.kind === 'logo') {
+    if (e.image) node.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.image, 600), draggable: 'false', alt: '' }));
+    else node.append(icon('image'));
+  } else if (e.kind === 'text' || e.kind === 'clock' || e.kind === 'battery') {
+    node.append(h('span', { style: `color:${ink};font-size:${fs}px`, text: e.kind === 'clock' ? '12:34' : e.kind === 'battery' ? '87%' : e.bind === 'user.name' ? 'Player' : e.text || '' }));
+  } else if (e.kind === 'list') {
+    node.append(tsContent(e.bind, { w: r.w * k, h: r.h * k }, colors, k * (TS_CLASSES[TS.cls][1] / 480)));
+    if (!sample) node.append(h('span', { class: 'ts-tag', text: T('ts_content') }));
+  }
+  return node;
+}
+
+/* The native top and bottom bars, as a guide. */
+function tsChrome(colors, W, H, k) {
+  const u = H / 480 * k;
+  return [
+    h('div', { class: 'ts-bar', style: `height:${40 * u}px;color:${colors.text}` },
+      h('i', { style: `width:${22 * u}px;height:${22 * u}px;background:${colors.accent}` }),
+      h('b', { style: `width:${70 * u}px;height:${8 * u}px;background:${colors.text}` }),
+      h('span', { style: 'flex:1' }),
+      h('b', { style: `width:${40 * u}px;height:${8 * u}px;background:${colors.text}` }),
+      h('span', { style: 'flex:1' }),
+      h('b', { style: `width:${54 * u}px;height:${10 * u}px;background:${colors.text}` })),
+    h('div', { class: 'ts-bar bottom', style: `height:${44 * u}px;top:${(H - 44) * k}px;background:${colors.background}cc` },
+      ...[0, 1, 2].map(() => h('b', { style: `width:${60 * u}px;height:${8 * u}px;background:${colors['text-secondary']}` }))),
+  ];
+}
+
+function tsDraw(stage, cls, k, interactive) {
+  const o = tsDoc();
+  const colors = tsColors(o);
+  const [W, H] = TS_CLASSES[cls];
+  stage.style.width = W * k + 'px';
+  stage.style.height = H * k + 'px';
+  stage.style.background = tsBackground(o, colors);
+  stage.replaceChildren();
+  const { els } = tsScreen(o, TS.page);
+  const free = els.some((e) => e.kind === 'list');
+  if (!free) {
+    const r = { x: 0, y: 40 * H / 480, w: W, h: H - 84 * H / 480 };
+    const n = tsElementNode(o, { kind: 'list', bind: TS_PAGES.find((p) => p.id === TS.page).bind }, r, colors, k, true);
+    n.classList.add('ts-native');
+    stage.append(n);
+  }
+  const saved = TS.cls;
+  TS.cls = cls;
+  const rects = [];
+  for (const e0 of els) {
+    const e = tsMerged(o, e0, cls);
+    const r = tsRect(e, W, H);
+    rects.push({ id: e0.id, r });
+    const node = tsElementNode(o, e, r, colors, k, !interactive);
+    if (interactive) {
+      node.dataset.id = e0.id;
+      if (e0.id === TS.sel) node.classList.add('sel');
+      if (o.overrides && o.overrides[cls] && o.overrides[cls][e0.id]) node.classList.add('ov');
+    }
+    stage.append(node);
+  }
+  TS.cls = saved;
+  stage.append(...tsChrome(colors, W, H, k));
+  return { rects, W, H, free };
+}
+
+/* Drag and resize with snapping (grid 4, screen edges/centre, other
+ * elements' edges/centres), guides drawn while moving. */
+function tsInteract(stage, info, k) {
+  let drag = null;
+  const guides = h('div', { class: 'ts-guides' });
+  stage.append(guides);
+  const snaps = (skip) => {
+    const xs = [0, info.W / 2, info.W], ys = [0, info.H / 2, info.H];
+    for (const { id, r } of info.rects) {
+      if (id === skip) continue;
+      xs.push(r.x, r.x + r.w / 2, r.x + r.w);
+      ys.push(r.y, r.y + r.h / 2, r.y + r.h);
+    }
+    return { xs, ys };
+  };
+  const snap1 = (v, list, shown) => {
+    let best = null;
+    for (const s of list) if (Math.abs(s - v) * k <= SNAP && (best === null || Math.abs(s - v) < Math.abs(best - v))) best = s;
+    if (best !== null) { shown.push(best); return best; }
+    return Math.round(v / 4) * 4;
+  };
+  const showGuides = (gx, gy) => {
+    guides.replaceChildren(
+      ...gx.map((x) => h('i', { class: 'v', style: `left:${x * k}px` })),
+      ...gy.map((y) => h('i', { class: 'hz', style: `top:${y * k}px` })));
+  };
+  stage.addEventListener('pointerdown', (ev) => {
+    const handle = ev.target.closest('.ts-h');
+    const el = ev.target.closest('.ts-el[data-id]');
+    if (!el && !handle) { TS.sel = null; tsPaint(); return; }
+    const id = handle ? TS.sel : el.dataset.id;
+    const start = info.rects.find((x) => x.id === id);
+    if (!start) return;
+    /* A new selection is shown in place: repainting now would replace
+     * the stage under the pointer. The panels follow at the end. */
+    const changed = TS.sel !== id;
+    if (changed) {
+      TS.sel = id;
+      stage.querySelectorAll('.ts-el.sel').forEach((n) => n.classList.remove('sel'));
+      if (el) el.classList.add('sel');
+      tsHandles(stage, start.r, k);
+    }
+    drag = { id, mode: handle ? handle.dataset.h : 'move', x0: ev.clientX, y0: ev.clientY, r0: { ...start.r }, r: { ...start.r }, moved: false, changed };
+    stage.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+  });
+  stage.addEventListener('pointermove', (ev) => {
+    if (!drag) return;
+    const dx = (ev.clientX - drag.x0) / k, dy = (ev.clientY - drag.y0) / k;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 2 / k) return;
+    drag.moved = true;
+    const r = { ...drag.r0 };
+    const { xs, ys } = snaps(drag.id);
+    const gx = [], gy = [];
+    if (drag.mode === 'move') {
+      r.x += dx; r.y += dy;
+      const cands = [[r.x, 0], [r.x + r.w / 2, r.w / 2], [r.x + r.w, r.w]];
+      let sx = null;
+      for (const [v, off] of cands) { const t = []; const s = snap1(v, xs, t); if (t.length) { sx = s - off; gx.push(...t); break; } }
+      r.x = sx !== null ? sx : Math.round(r.x / 4) * 4;
+      const candy = [[r.y, 0], [r.y + r.h / 2, r.h / 2], [r.y + r.h, r.h]];
+      let sy = null;
+      for (const [v, off] of candy) { const t = []; const s = snap1(v, ys, t); if (t.length) { sy = s - off; gy.push(...t); break; } }
+      r.y = sy !== null ? sy : Math.round(r.y / 4) * 4;
+    } else {
+      const m = drag.mode;
+      if (m.includes('e')) r.w = Math.max(8, snap1(drag.r0.x + drag.r0.w + dx, xs, gx) - r.x);
+      if (m.includes('s')) r.h = Math.max(8, snap1(drag.r0.y + drag.r0.h + dy, ys, gy) - r.y);
+      if (m.includes('w')) { const nx = Math.min(drag.r0.x + drag.r0.w - 8, snap1(drag.r0.x + dx, xs, gx)); r.w = drag.r0.x + drag.r0.w - nx; r.x = nx; }
+      if (m.includes('n')) { const ny = Math.min(drag.r0.y + drag.r0.h - 8, snap1(drag.r0.y + dy, ys, gy)); r.h = drag.r0.y + drag.r0.h - ny; r.y = ny; }
+    }
+    drag.r = r;
+    showGuides(gx, gy);
+    const node = stage.querySelector(`.ts-el[data-id="${CSS.escape(drag.id)}"]`);
+    if (node) Object.assign(node.style, { left: r.x * k + 'px', top: r.y * k + 'px', width: r.w * k + 'px', height: r.h * k + 'px' });
+    tsHandles(stage, r, k);
+  });
+  const end = () => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    guides.replaceChildren();
+    if (d.moved) tsCommitRect(d.id, d.r);
+    else if (d.changed) tsPaint();
+  };
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', end);
+}
+
+function tsCommitRect(id, r) {
+  const [W, H] = TS_CLASSES[TS.cls];
+  tsEdit((o) => {
+    const e0 = tsOwnEls(o, TS.page).find((x) => x.id === id);
+    if (!e0) return;
+    tsSetGeometry(o, id, tsGeometry(tsMerged(o, e0, TS.cls), r, W, H));
+  });
+}
+
+function tsHandles(stage, r, k) {
+  stage.querySelectorAll('.ts-h').forEach((n) => n.remove());
+  const pts = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
+  for (const [name, [fx, fy]] of Object.entries(pts)) {
+    stage.append(h('i', { class: 'ts-h ' + name, data: { h: name }, style: `left:${(r.x + fx * r.w) * k}px;top:${(r.y + fy * r.h) * k}px` }));
+  }
+}
+
+/* ------------------------------------------------------------ panels */
+
+function tsField(label, value, onSet, o2 = {}) {
+  const input = h('input', { type: o2.type || 'number', value: value === undefined ? '' : value, step: o2.step || '1', min: o2.min, max: o2.max, 'aria-label': label, data: { key: 'ts-f-' + label } });
+  input.addEventListener('change', () => onSet(o2.type === 'text' ? input.value : Number(input.value)));
+  return h('label', { class: 'ts-field' }, h('span', { text: label }), input);
+}
+
+function tsSwatch(label, value, colors, onSet) {
+  const hex = (tsColor(value, colors) || '#000000').slice(0, 7);
+  const input = h('input', { type: 'color', value: hex, 'aria-label': label });
+  input.addEventListener('change', () => onSet(input.value));
+  const tokens = ['accent', 'surface', 'background', 'text'].map((t) => h('button', {
+    class: 'ts-tok' + (value === t ? ' on' : ''), type: 'button', title: t, style: `background:${colors[t]}`,
+    on: { click: () => onSet(t) },
+  }));
+  return h('div', { class: 'ts-swatch' }, h('span', { text: label }), h('div', { class: 'ts-tokens' }, ...tokens, input));
+}
+
+function tsSlider(label, value, min, max, onSet) {
+  const out = h('b', { text: String(value) });
+  const input = h('input', { type: 'range', min, max, value, 'aria-label': label });
+  input.addEventListener('input', () => { out.textContent = input.value; });
+  input.addEventListener('change', () => onSet(Number(input.value)));
+  return h('label', { class: 'ts-slider' }, h('span', { text: label }), input, out);
+}
+
+function tsElementPanel(o, colors) {
+  const els = tsScreen(o, TS.page).els;
+  const e0 = els.find((x) => x.id === TS.sel);
+  if (!e0) return null;
+  const e = tsMerged(o, e0, TS.cls);
+  const [W, H] = TS_CLASSES[TS.cls];
+  const r = tsRect(e, W, H);
+  const set = (fn) => tsEdit((x) => { const t = tsOwnEls(x, TS.page).find((y) => y.id === TS.sel); if (t) fn(t, x); });
+  const geo = (k) => (v) => { const nr = { ...r, [k]: v }; tsCommitRect(TS.sel, nr); };
+  const kindLabel = e.kind === 'list' ? T('ts_content') : (TS_KINDS.find((x) => x.kind === e.kind) || { label: () => e.kind }).label();
+  const nodes = [
+    h('h3', { text: kindLabel }),
+    h('div', { class: 'ts-grid2' },
+      tsField('X', Math.round(r.x), geo('x')), tsField('Y', Math.round(r.y), geo('y')),
+      tsField(T('ts_w'), Math.round(r.w), geo('w')), tsField(T('ts_h'), Math.round(r.h), geo('h'))),
+  ];
+  if (TS.cls !== TS_BASE) {
+    const ov = o.overrides && o.overrides[TS.cls] && o.overrides[TS.cls][TS.sel];
+    nodes.push(h('div', { class: 'notice ts-ov', text: ov ? T('ts_only_here', TS.cls) : T('ts_shared', TS_BASE) },
+      ov ? button(T('ts_reset_here'), () => tsEdit((x) => { delete x.overrides[TS.cls][TS.sel]; }), { key: 'ts-ovreset' }) : null));
+  }
+  if (e.kind === 'rect') {
+    nodes.push(tsSwatch(T('ts_fill'), e0.fill, colors, (v) => set((t) => { t.fill = v; })));
+    nodes.push(tsSlider(T('ts_radius'), Number(e0.radius) || 0, 0, 60, (v) => set((t) => { t.radius = v; })));
+  }
+  if (e.kind === 'text') {
+    nodes.push(tsField(T('ts_text'), e0.text || '', (v) => set((t) => { t.text = v; }), { type: 'text' }));
+  }
+  if (['text', 'clock', 'battery'].includes(e.kind)) {
+    nodes.push(tsSwatch(T('ts_bg_color'), e0.color, colors, (v) => set((t) => { t.color = v; })));
+    nodes.push(tsSlider(T('ts_size'), Number(e0.font_size) || 16, 11, 72, (v) => set((t) => { t.font_size = v; })));
+  }
+  if (e.kind === 'image') nodes.push(button(T('ts_replace_image'), () => tsPickImage(TS.sel), { icon: 'image', key: 'ts-img' }));
+  if (e.kind !== 'list') {
+    nodes.push(tsSlider(T('ts_rotation'), Number(e0.rot) || 0, -180, 180, (v) => set((t) => { if (v) t.rot = v; else delete t.rot; })));
+    nodes.push(h('div', { class: 'ts-row' },
+      button(T('ts_duplicate'), () => tsEdit((x) => {
+        const list = tsOwnEls(x, TS.page);
+        const src = list.find((y) => y.id === TS.sel);
+        if (!src) return;
+        const c = JSON.parse(JSON.stringify(src));
+        c.id = tsNewId(list, src.kind);
+        if (Array.isArray(c.pos) && typeof c.pos[0] === 'number') c.pos = [c.pos[0] + 12, c.pos[1] + 12];
+        list.push(c);
+        TS.sel = c.id;
+      }), { icon: 'copy', key: 'ts-dup' }),
+      button(C(618, 'Delete'), () => tsDelete(), { icon: 'trash-can', key: 'ts-del', cls: 'danger' })));
+  }
+  return nodes;
+}
+
+function tsDelete() {
+  const o = tsDoc();
+  const e = tsScreen(o, TS.page).els.find((x) => x.id === TS.sel);
+  if (!e || e.kind === 'list') return;
+  tsEdit((x) => {
+    const list = tsOwnEls(x, TS.page);
+    const i = list.findIndex((y) => y.id === TS.sel);
+    if (i >= 0) list.splice(i, 1);
+    for (const c of Object.keys(x.overrides || {})) if (x.overrides[c]) delete x.overrides[c][TS.sel];
+    TS.sel = null;
+  });
+}
+
+const TS_STYLES = [
+  ['list_row', 'te_rows', [['card', 'te_card'], ['flat', 'te_flat'], ['pill', 'te_pill']]],
+  ['focus', 'te_focus', [['ring', 'te_ring'], ['border', 'te_border']]],
+  ['top_bar', 'te_topbar', [['default', '#303'], ['minimal', 'te_minimal'], ['hidden', '#264']]],
+  ['toggle', 'te_switches', [['switch', 'te_switch'], ['square', '#1462']]],
+  ['slider', 'te_sliders', [['line', 'te_line'], ['thin', 'te_thin']]],
+  ['user_picker', '#277', [['carousel', 'te_carousel'], ['list', '#1529'], ['grid', 'te_grid']]],
+  ['toast', 'te_notifications', [['pill', 'te_pill'], ['card', 'te_card']]],
+];
+
+function tsLabel(key) { return key.startsWith('#') ? C(Number(key.slice(1))) : T(key); }
+
+function tsThemePanel(o, colors) {
+  const setColor = (token) => (v) => tsEdit((x) => { teMood(x).colors[token] = tsColor(v, colors) || v; });
+  const bg = (o.components && o.components.background) || {};
+  const nodes = [
+    h('h3', { text: T('te_colors') }),
+    h('div', { class: 'ts-palette' }, ...[
+      ['accent', T('te_accent')], ['background', T('te_background')], ['surface', T('te_panels')],
+      ['text', T('te_text')], ['focus-fill', T('te_focus_fill')],
+    ].map(([tok, label]) => {
+      const input = h('input', { type: 'color', value: (colors[tok] || '#000000').slice(0, 7), 'aria-label': label });
+      input.addEventListener('change', () => setColor(tok)(input.value));
+      return h('label', { class: 'ts-chip' }, h('i', { style: `background:${colors[tok]}` }, input), h('span', { text: label }));
+    })),
+    h('h3', { text: T('te_bgimage') }),
+    h('div', { class: 'ts-row' },
+      button(T('ts_bg_color'), () => tsEdit((x) => { x.components = x.components || {}; x.components.background = { variant: 'solid' }; }), { cls: bg.variant === 'solid' ? 'primary' : '', key: 'ts-bg-solid' }),
+      button(T('ts_bg_gradient'), () => tsEdit((x) => { x.components = x.components || {}; x.components.background = { variant: 'gradient', from: 'background', to: 'surface', angle: 180 }; }), { cls: bg.variant === 'gradient' ? 'primary' : '', key: 'ts-bg-grad' }),
+      button(T('ts_image'), async () => {
+        const input = h('input', { type: 'file', accept: '.png,.jpg,.jpeg' });
+        input.addEventListener('change', async () => {
+          const f = input.files[0];
+          if (!f) return;
+          const name = 'img/background.' + (/\.png$/i.test(f.name) ? 'png' : 'jpg');
+          try { await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true }); } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
+          tsEdit((x) => { x.components = x.components || {}; x.components.background = { variant: 'image', image: name }; });
+        });
+        input.click();
+      }, { cls: bg.variant === 'image' ? 'primary' : '', icon: 'image', key: 'ts-bg-img' })),
+  ];
+  if (bg.variant === 'gradient') {
+    nodes.push(tsSwatch(T('ts_from'), bg.from, colors, (v) => tsEdit((x) => { x.components.background.from = v; })));
+    nodes.push(tsSwatch(T('ts_to'), bg.to, colors, (v) => tsEdit((x) => { x.components.background.to = v; })));
+    nodes.push(tsSlider(T('ts_rotation'), Number(bg.angle) || 180, 0, 360, (v) => tsEdit((x) => { x.components.background.angle = v; })));
+  }
+  if (bg.variant === 'image') {
+    nodes.push(tsSlider(T('ts_dim'), Math.round((Number(bg.dim) || 0) * 100), 0, 80, (v) => tsEdit((x) => { x.components.background.dim = v / 100; })));
+  }
+  nodes.push(h('h3', { text: T('te_style') }));
+  for (const [comp, key, opts] of TS_STYLES) {
+    const cur = (o.components && o.components[comp] && o.components[comp].variant) || '';
+    nodes.push(h('div', { class: 'ts-style' }, h('span', { text: tsLabel(key) }),
+      h('div', { class: 'ts-seg' }, ...opts.map(([v, lk]) => h('button', {
+        type: 'button', class: cur === v ? 'on' : '', text: tsLabel(lk), data: { key: 'ts-s-' + comp + v },
+        on: { click: () => tsEdit((x) => {
+          x.components = x.components || {};
+          const c = { ...(x.components[comp] || {}) };
+          if (c.variant === v) delete c.variant; else c.variant = v;
+          if (Object.keys(c).length) x.components[comp] = c; else delete x.components[comp];
+        }) },
+      })))));
+  }
+  return nodes;
+}
+
+function tsLayers(o) {
+  const { els } = tsScreen(o, TS.page);
+  const items = els.map((e, i) => h('div', {
+    class: 'ts-layer' + (e.id === TS.sel ? ' on' : ''), data: { key: 'ts-l-' + e.id },
+    on: { click: () => { TS.sel = e.id; tsPaint(); } },
+  },
+  icon(e.kind === 'list' ? 'gamepad' : (TS_KINDS.find((x) => x.kind === e.kind) || { icon: 'layer-group' }).icon),
+  h('span', { text: e.kind === 'list' ? T('ts_content') : e.text || e.id }),
+  h('button', { type: 'button', class: 'ts-mini', title: T('ts_forward'), disabled: i === els.length - 1, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, 1); } } }, '▲'),
+  h('button', { type: 'button', class: 'ts-mini', title: T('ts_backward'), disabled: i === 0, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, -1); } } }, '▼')));
+  return [h('h3', { text: T('ts_layers') }), h('div', { class: 'ts-layers' }, ...items.reverse()),
+    h('div', { class: 'ts-hint', text: T('ts_layers_hint') })];
+}
+
+function tsMove(id, d) {
+  tsEdit((x) => {
+    const list = tsOwnEls(x, TS.page);
+    const i = list.findIndex((y) => y.id === id);
+    const j = i + d;
+    if (i < 0 || j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+  });
+}
+
+/* ------------------------------------------------------------- shell */
+
+let tsStatusBox = null;
+function tsPaintStatus() { if (tsStatusBox) tsStatusBox.paint(); }
+
+function tsPaint() {
+  const root = TS.root;
+  if (!root || !root.isConnected) return;
+  const o = tsDoc();
+  const colors = tsColors(o);
+  const view = root.querySelector('.ts-view');
+  const [W, H] = TS_CLASSES[TS.cls];
+  const avail = Math.max(240, view.clientWidth - 24);
+  const k = Math.min(avail / W, (window.innerHeight * 0.62) / H, 1.4);
+  const stage = h('div', { class: 'ts-stage', tabindex: '0', 'aria-label': T('ts_canvas') });
+  const info = tsDraw(stage, TS.cls, k, true);
+  const sel = info.rects.find((x) => x.id === TS.sel);
+  if (sel) tsHandles(stage, sel.r, k);
+  tsInteract(stage, info, k);
+  stage.addEventListener('keydown', (ev) => {
+    const mod = ev.ctrlKey || ev.metaKey;
+    if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); ev.stopPropagation(); tsUndo(ev.shiftKey); return; }
+    if (mod && ev.key.toLowerCase() === 'y') { ev.preventDefault(); ev.stopPropagation(); tsUndo(true); return; }
+    if (!sel) return;
+    const step = ev.shiftKey ? 10 : 1;
+    const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
+    if (d) { ev.preventDefault(); ev.stopPropagation(); tsCommitRect(TS.sel, { ...sel.r, x: sel.r.x + d[0], y: sel.r.y + d[1] }); return; }
+    if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); ev.stopPropagation(); tsDelete(); return; }
+    if (ev.key === 'Escape') { ev.stopPropagation(); TS.sel = null; tsPaint(); }
+  });
+  const hadFocus = document.activeElement && document.activeElement.classList.contains('ts-stage');
+  const wrap = h('div', { class: 'ts-stagewrap' }, stage);
+  if (!info.free) {
+    wrap.append(h('div', { class: 'ts-start' },
+      h('p', { text: T('ts_native') }),
+      button(T('ts_free'), tsStartFree, { cls: 'primary', icon: 'pen', key: 'ts-free' })));
+  }
+  view.replaceChildren(wrap);
+  if (hadFocus) stage.focus({ preventScroll: true });
+  /* the other screen shapes, small */
+  const minis = root.querySelector('.ts-minis');
+  minis.replaceChildren(...Object.keys(TS_CLASSES).map((c) => {
+    const [w, hh] = TS_CLASSES[c];
+    const kk = 150 / Math.max(w, hh * 1.2);
+    const st = h('div', { class: 'ts-stage mini' });
+    tsDraw(st, c, kk, false);
+    return h('button', { type: 'button', class: 'ts-mini-shot' + (c === TS.cls ? ' on' : ''), data: { key: 'ts-c-' + c },
+      on: { click: () => { TS.cls = c; tsPaint(); } } }, st, h('span', { text: c + ' · ' + w + '×' + hh }));
+  }));
+  /* tabs */
+  root.querySelectorAll('.ts-page').forEach((b) => b.classList.toggle('on', b.dataset.page === TS.page));
+  root.querySelectorAll('.ts-classes button').forEach((b) => b.classList.toggle('on', b.dataset.cls === TS.cls));
+  root.querySelector('.ts-undo').disabled = !TS.undo.length;
+  root.querySelector('.ts-redo').disabled = !TS.redo.length;
+  /* side panels */
+  root.querySelector('.ts-left').replaceChildren(
+    h('h3', { text: T('ts_add') }),
+    h('div', { class: 'ts-add' }, ...TS_KINDS.map((x) => h('button', {
+      type: 'button', class: 'ts-addbtn', disabled: !info.free, data: { key: 'ts-add-' + x.kind },
+      on: { click: () => tsAdd(x.kind) } }, icon(x.icon), h('span', { text: x.label() })))),
+    ...tsLayers(o));
+  root.querySelector('.ts-right').replaceChildren(...(tsElementPanel(o, colors) || tsThemePanel(o, colors)));
+}
+
+function themeStudio(id) {
+  if (TS.id !== id || !TS.root) {
+    Object.assign(TS, { id, page: 'home', sel: null, undo: [], redo: [] });
+    TS.root = h('div', { class: 'ts' },
+      h('div', { class: 'ts-top' },
+        h('div', { class: 'ts-pages' }, ...TS_PAGES.map((p) => h('button', {
+          type: 'button', class: 'ts-page', data: { page: p.id, key: 'ts-p-' + p.id }, text: p.label(),
+          on: { click: () => { TS.page = p.id; TS.sel = null; tsPaint(); } } }))),
+        h('span', { style: 'flex:1' }),
+        h('div', { class: 'ts-seg ts-classes', role: 'group', 'aria-label': T('ts_shape') }, ...Object.keys(TS_CLASSES).map((c) => h('button', {
+          type: 'button', text: c, data: { cls: c, key: 'ts-cls-' + c }, title: TS_CLASSES[c].join('×'),
+          on: { click: () => { TS.cls = c; tsPaint(); } } }))),
+        h('button', { type: 'button', class: 'ts-icon ts-undo', title: T('ts_undo'), on: { click: () => tsUndo(false) } }, icon('rotate-left')),
+        h('button', { type: 'button', class: 'ts-icon ts-redo', title: T('ts_redo'), on: { click: () => tsUndo(true) } }, icon('rotate'))),
+      h('div', { class: 'ts-body' },
+        h('aside', { class: 'ts-left' }),
+        h('div', { class: 'ts-center' }, h('div', { class: 'ts-view' }), h('div', { class: 'ts-minis' })),
+        h('aside', { class: 'ts-right' })));
+    window.addEventListener('resize', () => tsPaint());
+  }
+  setTimeout(tsPaint, 0);
+  return TS.root;
+}
+
+async function tsLoadBase(o) {
+  const baseId = o && o.extends ? o.extends : 'nuubos';
+  if (TS.baseId === baseId && TS.base) return;
+  TS.baseId = baseId;
+  try {
+    const src = await get('theme_source', { id: baseId }, true);
+    TS.base = JSON.parse(src.json);
+  } catch (e) { TS.base = {}; }
+}
