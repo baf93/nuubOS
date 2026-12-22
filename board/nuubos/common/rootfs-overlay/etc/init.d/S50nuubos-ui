@@ -78,12 +78,31 @@ start_ui()
     echo "$!" > "$BOOTSTRAP_PID"
 }
 
+# The boot ran on BFQ (rcS): mq-deadline again once the UI is ready (at the
+# latest after 30 s), so games and the rest run as before.
+restore_scheduler()
+{
+    [ -e /run/boot-bfq ] || return 0
+    (
+        i=0
+        while [ ! -e /run/nuubos/ui-ready ] && [ "$i" -lt 150 ]; do
+            sleep 0.2
+            i=$((i + 1))
+        done
+        while read -r DEV; do
+            echo mq-deadline > "$DEV/queue/scheduler" 2>/dev/null
+        done < /run/boot-bfq
+        rm -f /run/boot-bfq
+    ) </dev/null >/dev/null 2>&1 &
+}
+
 case "${1:-}" in
     start|restart)
         # Boot: labwc already runs (S13nuubos-ui-early); every service has
         # been started now.
         rm -f /run/nuubos/booting
         start_ui
+        restore_scheduler
         ;;
     early)
         start_ui

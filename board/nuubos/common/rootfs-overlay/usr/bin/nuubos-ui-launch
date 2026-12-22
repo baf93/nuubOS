@@ -33,4 +33,8 @@ echo $$ > "$PIDFILE"
 if [ -f /run/nuubos/diagnostics/active ]; then
     exec /usr/bin/labwc -d >/run/nuubos/diagnostics/labwc.log 2>&1
 fi
-exec /usr/bin/labwc >"$LOGFILE" 2>&1
+# Boot on BFQ (rcS): the UI's reads come first (realtime I/O class,
+# inherited by nuubUI and the Quick Menu; no effect once mq-deadline is back).
+IOPRIO=""
+[ -e /run/boot-bfq ] && [ -x /usr/libexec/nuubos-ioprio ] && IOPRIO="/usr/libexec/nuubos-ioprio 1 4"
+exec $IOPRIO /usr/bin/labwc >"$LOGFILE" 2>&1

@@ -28,8 +28,10 @@ is_quick_menu_pid()
 # next to the new one (two resident menus, ~85 MB each).
 running_pids()
 {
-    for DIR in /proc/[0-9]*; do
-        PID="${DIR#/proc/}"
+    # pidof first: checking every process's command line cost ~3 forks per
+    # process, ~450 at boot while Home starts (2026-12-22). BusyBox pidof
+    # does not take this script (comm "nuubos-quick-me") for the daemon.
+    for PID in $(pidof nuubos-quick-menu); do
         is_quick_menu_pid "$PID" && echo "$PID"
     done
 }

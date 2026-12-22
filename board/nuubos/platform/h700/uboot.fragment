@@ -10,3 +10,14 @@ CONFIG_BOOTCOMMAND="setenv nuubos_slot a; setenv nuubos_try none; setenv nuubos_
 # printf and serial driver are the room U-Boot patch 0007 needs (the SPL
 # was 48,472 of 49,056 bytes).
 # CONFIG_SPL_SERIAL is not set
+
+# Faster start (2026-12-22, ideas and patches 0010-0015 from PaperPlaneOS,
+# docs/dev/platform.md "PaperPlaneOS comparison"): no console output in SPL
+# and U-Boot proper (nobody reads the UART; 87 us a byte), no SPL banner, no
+# device-model scan before relocation (nothing in board_f uses it; the
+# console UART is bound on demand).
+CONFIG_SILENT_CONSOLE=y
+CONFIG_SILENT_U_BOOT_ONLY=y
+CONFIG_SPL_SILENT_CONSOLE=y
+# CONFIG_SPL_BANNER_PRINT is not set
+CONFIG_SKIP_EARLY_DM=y

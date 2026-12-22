@@ -106,7 +106,8 @@ Ideas collected for after 1.1, not yet planned for a version:
 
 - PlayStation 2: evaluated in 2026, the H700 is too weak for it; it makes sense on
   more powerful handhelds.
-- 120 Hz on the RG34XX line, for even lower input latency.
+- Experimental refresh rates up to 120 Hz on the consoles whose panels take them, for
+  even lower input latency.
 - AirPlay audio and screen.
 - Rumble on controllers that do not support it in the kernel yet, and rumble sent to
   the PC while streaming.

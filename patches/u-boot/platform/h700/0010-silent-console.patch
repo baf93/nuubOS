@@ -1,0 +1,72 @@
+From: nuubOS <noreply@nuubos.invalid>
+Subject: [PATCH] sunxi: silent console in SPL and U-Boot proper
+
+PaperPlane, RG SP, trim "silent" (with chips/h700/loader/u-boot.fragment's lines
+SILENT_CONSOLE, SILENT_U_BOOT_ONLY, SPL_SILENT_CONSOLE, no SPL banner).
+
+The UART runs at 115200 baud and U-Boot waits for each byte (86.8 us). The
+RG SP has no serial cable in use and U-Boot draws nothing on its screen.
+- U-Boot proper: "silent=1" in the default environment, read by
+  console_init_f() before the first line is printed. SILENT_U_BOOT_ONLY keeps
+  the kernel's command line unchanged (boot/bootm.c, bootm_process_cmdline).
+- SPL: GD_FLG_SILENT set before the console starts, so common/console.c drops
+  all of SPL's output, including the "DRAM:" line. The UART is still set up
+  (BL31 prints with its own driver).
+Errors are handled exactly as before; only their text is not printed.
+
+Taken from PaperPlaneOS (github.com/PaperPlaneOS/paperplane,
+chips/h700/loader/patches/2003-*.patch), GPL-2.0 like U-Boot.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+---
+--- a/arch/arm/mach-sunxi/board.c
++++ b/arch/arm/mach-sunxi/board.c
+@@ -30,6 +30,12 @@
+ #include <asm/arch/mmc.h>
+ 
+ #include <linux/compiler.h>
++
++#if CONFIG_IS_ENABLED(SILENT_CONSOLE)
++#include <asm/global_data.h>
++
++DECLARE_GLOBAL_DATA_PTR;
++#endif
+ 
+ struct fel_stash {
+ 	uint32_t sp;
+@@ -543,6 +549,13 @@
+ 	gpio_init();
+ 
+ 	spl_init();
++#if CONFIG_IS_ENABLED(SILENT_CONSOLE)
++	/*
++	 * PaperPlane: SPL prints nothing at all (console.c drops output while
++	 * GD_FLG_SILENT is set). The UART is still set up for BL31.
++	 */
++	gd->flags |= GD_FLG_SILENT;
++#endif
+ 	preloader_console_init();
+ 
+ #if CONFIG_IS_ENABLED(I2C) && CONFIG_IS_ENABLED(SYS_I2C_LEGACY)
+--- a/include/configs/sunxi-common.h
++++ b/include/configs/sunxi-common.h
+@@ -286,7 +286,19 @@
+ #define FDTFILE CONFIG_DEFAULT_DEVICE_TREE ".dtb"
+ #endif
+ 
++/*
++ * PaperPlane: with CONFIG_SILENT_CONSOLE, U-Boot proper starts silent (console_init_f()
++ * reads "silent" from this default environment). CONFIG_SILENT_U_BOOT_ONLY keeps the
++ * kernel's command line as it is.
++ */
++#ifdef CONFIG_SILENT_CONSOLE
++#define PP_SILENT_ENV_SETTINGS "silent=1\0"
++#else
++#define PP_SILENT_ENV_SETTINGS
++#endif
++
+ #define CFG_EXTRA_ENV_SETTINGS \
++	PP_SILENT_ENV_SETTINGS \
+ 	CONSOLE_ENV_SETTINGS \
+ 	MEM_LAYOUT_ENV_SETTINGS \
+ 	MEM_LAYOUT_ENV_EXTRA_SETTINGS \

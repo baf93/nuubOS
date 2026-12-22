@@ -44,6 +44,21 @@ start_audio()
 
 case "${1:-}" in
     start)
+        if [ -e /run/nuubos/booting ] && [ -z "${NUUBOS_AUDIO_CHAIN:-}" ]; then
+            # Boot (docs/dev/platform.md "Boot time"): the mixer, PipeWire
+            # and audiod (~1 s, in this order: audiod turns the speaker on
+            # after PipeWire has the codec up) start alongside the rest of
+            # the boot; S41nuubos-pipewire and S43nuubos-audiod leave their
+            # start to this chain. Nothing later in rcS talks to them, nuubUI
+            # connects to audiod when it serves.
+            (
+                export NUUBOS_AUDIO_CHAIN=1
+                start_audio
+                [ -x /etc/init.d/S41nuubos-pipewire ] && /etc/init.d/S41nuubos-pipewire start
+                [ -x /etc/init.d/S43nuubos-audiod ] && /etc/init.d/S43nuubos-audiod start
+            ) </dev/null >>/run/nuubos/audio-boot.log 2>&1 &
+            exit 0
+        fi
         start_audio
         ;;
     stop)

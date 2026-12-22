@@ -19,10 +19,18 @@ start_service()
     mkdir -p /run/nuubos
     libraryd_running && return 0
     rm -f "$PIDFILE" "$SOCKET"
-    "$DAEMON" >>/run/nuubos/libraryd.log 2>&1 &
+    # Boot on BFQ (rcS): Home's first picture needs the library snapshot,
+    # so libraryd reads in the UI's class (else Home showed its empty rows
+    # for a moment, 2026-12-22).
+    IOPRIO=""
+    [ -e /run/boot-bfq ] && [ -x /usr/libexec/nuubos-ioprio ] && IOPRIO="/usr/libexec/nuubos-ioprio 1 4"
+    $IOPRIO "$DAEMON" >>/run/nuubos/libraryd.log 2>&1 &
     # Return once it serves: libraryd writes its pidfile only after its
     # setup, and a stop in that window found nothing to stop, so a quick
-    # restart left two daemons (2026-12-21).
+    # restart left two daemons (2026-12-21). Not at boot: nothing restarts
+    # it then, and nuubUI connects once it serves (the wait held the whole
+    # boot ~1.5 s, 2026-12-22).
+    [ -e /run/nuubos/booting ] && return 0
     i=0
     while [ ! -S "$SOCKET" ] && [ $i -lt 50 ]; do
         sleep 0.1

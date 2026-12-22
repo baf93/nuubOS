@@ -1,0 +1,98 @@
+From: nuubOS <noreply@nuubos.invalid>
+Subject: [PATCH] lib: LZ4 with word copies in U-Boot proper
+
+PaperPlane, RG SP, trim "lz4".
+
+arm64 U-Boot is built with -mstrict-align (arch/arm/cpu/armv8/config.mk) and
+-fno-builtin. So lz4.c's get_unaligned()/put_unaligned() (LZ4_copy8,
+LZ4_wildCopy, LZ4_write32, LZ4_readLE16) compiled to single-byte loads and
+stores, and its fixed-size memcpy() calls of the hot path (16-byte literals,
+8+8+2-byte matches, 4 bytes for short offsets) were calls to the generic
+lib/string.c memcpy, which copies byte by byte unless both pointers are
+8-byte aligned.
+
+U-Boot proper unpacks a kernel with the MMU and data cache on (initr_caches)
+and SCTLR_ELx.A clear (TF-A v2.12 enters BL33 with SCTLR_EL2 = its RES1 value;
+U-Boot only ever clears CR_A), where unaligned loads and stores to normal
+memory are allowed. So, in U-Boot proper only:
+- lz4_wrapper.o (which includes lz4.c) is built with -mno-strict-align;
+- those five fixed-size copies use __builtin_memcpy, expanded inline.
+SPL, which runs with the MMU off (Device memory: unaligned accesses fault),
+keeps -mstrict-align and memcpy(); it does not build LZ4 here anyway.
+The output is the same byte for byte (host test: notes, item 3d).
+
+Taken from PaperPlaneOS (github.com/PaperPlaneOS/paperplane,
+chips/h700/loader/patches/2005-*.patch), GPL-2.0 like U-Boot.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+---
+--- a/lib/Makefile
++++ b/lib/Makefile
+@@ -91,6 +91,13 @@
+ obj-$(CONFIG_$(PHASE_)LZO) += lzo/
+ obj-$(CONFIG_$(PHASE_)LZMA) += lzma/
+ obj-$(CONFIG_$(PHASE_)LZ4) += lz4_wrapper.o
++# PaperPlane: U-Boot proper unpacks with the MMU and data cache on and SCTLR.A clear,
++# where unaligned loads and stores are allowed. Under -mstrict-align (arch/arm/cpu/
++# armv8/config.mk) every get_unaligned()/put_unaligned()/memcpy() copy in lz4.c is
++# compiled byte by byte. SPL keeps -mstrict-align (MMU off: Device memory).
++ifndef CONFIG_XPL_BUILD
++CFLAGS_lz4_wrapper.o += -mno-strict-align
++endif
+ 
+ obj-$(CONFIG_$(PHASE_)LIB_RATIONAL) += rational.o
+ 
+--- a/lib/lz4.c
++++ b/lib/lz4.c
+@@ -37,6 +37,20 @@
+ 
+ #define FORCE_INLINE inline __attribute__((always_inline))
+ 
++/*
++ * PaperPlane: U-Boot builds with -fno-builtin, so each memcpy() below was a call to
++ * the generic lib/string.c memcpy, which copies byte by byte unless both pointers are
++ * 8-byte aligned. In U-Boot proper (this file built with -mno-strict-align, see
++ * lib/Makefile) the fixed-size copies of the hot path are expanded inline instead: word
++ * loads and stores. Their source and destination never overlap (literals come from the
++ * input; matches are at least 8 bytes back, or 4 bytes copied from at least 4 back).
++ */
++#if !defined(CONFIG_XPL_BUILD)
++#define LZ4_memcpy(dst, src, size) __builtin_memcpy(dst, src, size)
++#else
++#define LZ4_memcpy(dst, src, size) memcpy(dst, src, size)
++#endif
++
+ __rcode static FORCE_INLINE u16 LZ4_readLE16(const void *src)
+ {
+ 	return get_unaligned_le16(src);
+@@ -226,7 +240,7 @@
+ 		   && likely((endOnInput ? ip < shortiend : 1) &
+ 			     (op <= shortoend))) {
+ 			/* Copy the literals */
+-			memcpy(op, ip, endOnInput ? 16 : 8);
++			LZ4_memcpy(op, ip, endOnInput ? 16 : 8);
+ 			op += length; ip += length;
+ 
+ 			/*
+@@ -245,9 +259,9 @@
+ 			    (offset >= 8) &&
+ 			    (dict == withPrefix64k || match >= lowPrefix)) {
+ 				/* Copy the match. */
+-				memcpy(op + 0, match + 0, 8);
+-				memcpy(op + 8, match + 8, 8);
+-				memcpy(op + 16, match + 16, 2);
++				LZ4_memcpy(op + 0, match + 0, 8);
++				LZ4_memcpy(op + 8, match + 8, 8);
++				LZ4_memcpy(op + 16, match + 16, 2);
+ 				op += length + MINMATCH;
+ 				/* Both stages worked, load the next token. */
+ 				continue;
+@@ -477,7 +491,7 @@
+ 			op[2] = match[2];
+ 			op[3] = match[3];
+ 			match += inc32table[offset];
+-			memcpy(op + 4, match, 4);
++			LZ4_memcpy(op + 4, match, 4);
+ 			match -= dec64table[offset];
+ 		} else {
+ 			LZ4_copy8(op, match);

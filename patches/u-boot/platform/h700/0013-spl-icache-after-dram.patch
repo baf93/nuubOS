@@ -1,0 +1,48 @@
+From: nuubOS <noreply@nuubos.invalid>
+Subject: [PATCH] sunxi: SPL runs with the instruction cache on after the DRAM set-up
+
+PaperPlane, RG SP, trim "spl-icache".
+
+SPL runs from SRAM with every cache off. After sunxi_board_init() (PMIC,
+DRAM training, CPU clock-up) the instruction cache is turned on
+(icache_enable() invalidates it first; ARMv8 allows SCTLR.I with the MMU
+off), so the card set-up and the FIT load run from the cache. Data
+accesses stay uncached. spl_board_prepare_for_boot() turns it off and
+invalidates it again just before the jump to BL31, so BL31 is entered
+exactly as before (TF-A also resets SCTLR_EL3 itself: RESET_TO_BL31).
+
+Taken from PaperPlaneOS (github.com/PaperPlaneOS/paperplane,
+chips/h700/loader/patches/2007-*.patch), GPL-2.0 like U-Boot.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+---
+--- a/arch/arm/mach-sunxi/board.c
++++ b/arch/arm/mach-sunxi/board.c
+@@ -564,7 +564,27 @@
+ 	i2c_init(CONFIG_SYS_I2C_SPEED, CONFIG_SYS_I2C_SLAVE);
+ #endif
+ 	sunxi_board_init();
++#ifdef CONFIG_ARM64
++	/*
++	 * PaperPlane: the instruction cache on for the rest of SPL (card set-up
++	 * and the FIT load), after the PMIC, DRAM and CPU clock set-up above.
++	 * ARMv8 allows SCTLR.I with the MMU off; icache_enable() invalidates
++	 * the cache first. Data accesses stay uncached (no MMU). It is turned
++	 * off and invalidated again before the jump to BL31
++	 * (spl_board_prepare_for_boot() below), so BL31 starts as before.
++	 */
++	icache_enable();
++#endif
+ }
++
++#ifdef CONFIG_ARM64
++/* PaperPlane: called by board_init_r() just before the jump to BL31. */
++void spl_board_prepare_for_boot(void)
++{
++	icache_disable();
++	invalidate_icache_all();
++}
++#endif
+ #endif /* CONFIG_XPL_BUILD */
+ 
+ #if !CONFIG_IS_ENABLED(SYSRESET)

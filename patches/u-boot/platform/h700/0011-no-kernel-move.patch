@@ -1,0 +1,51 @@
+From: nuubOS <noreply@nuubos.invalid>
+Subject: [PATCH] sunxi: no in-memory move of the kernel
+
+kernel_addr_r 0x40080000 -> 0x40200000 (arm64 sunxi): booti runs an Image
+whose header has flags bit 3 at ALIGN(load address, 2 MiB) + text_offset
+(booti_setup). At 0x40080000 that is 0x40200000, and the generic memmove
+copied the whole Image upwards one byte at a time. At 0x40200000 the raw
+Image runs where it was loaded. A compressed Image runs where booti unpacked
+it (kernel_comp_addr_r 0x44000000, 2 MiB aligned) instead of being copied
+back.
+
+Adapted from PaperPlaneOS (github.com/PaperPlaneOS/paperplane,
+chips/h700/loader/patches/2004-no-kernel-move.patch), GPL-2.0 like U-Boot.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+---
+diff --color -ru a/cmd/booti.c b/cmd/booti.c
+--- a/cmd/booti.c
++++ b/cmd/booti.c
+@@ -69,8 +69,12 @@
+ 				 decomp_len, &dest_end);
+ 		if (ret)
+ 			return ret;
+-		/* dest_end contains the uncompressed Image size */
+-		memmove((void *) ld, (void *)dest, dest_end);
++		/*
++		 * nuubOS: run the Image where it was unpacked instead of
++		 * copying it back to the load address (kernel_comp_addr_r is
++		 * on a 2 MiB boundary, so booti_setup() does not move it).
++		 */
++		ld = dest;
+ 	}
+ 	unmap_sysmem((void *)ld);
+ 
+diff --color -ru a/include/configs/sunxi-common.h b/include/configs/sunxi-common.h
+--- a/include/configs/sunxi-common.h
++++ b/include/configs/sunxi-common.h
+@@ -78,7 +78,12 @@
+  * Scripts, PXE and DTBs should go afterwards, leaving the rest for the initrd.
+  */
+ #define BOOTM_SIZE        __stringify(0xa000000)
+-#define KERNEL_ADDR_R     __stringify(SDRAM_OFFSET(0080000))
++/*
++ * nuubOS: on a 2 MiB boundary, where booti runs an Image whose header allows
++ * any 2 MiB-aligned base (flags bit 3): a raw Image is not moved after loading
++ * (at 0x40080000 the generic memmove copied ~22 MB up one byte at a time).
++ */
++#define KERNEL_ADDR_R     __stringify(SDRAM_OFFSET(0200000))
+ #define KERNEL_COMP_ADDR_R __stringify(SDRAM_OFFSET(4000000))
+ #define KERNEL_COMP_SIZE  __stringify(0xb000000)
+ #define FDT_ADDR_R        __stringify(SDRAM_OFFSET(FA00000))

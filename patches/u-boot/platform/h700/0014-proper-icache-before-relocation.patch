@@ -1,0 +1,60 @@
+From: nuubOS <noreply@nuubos.invalid>
+Subject: [PATCH] arm64: U-Boot proper runs board_f with the instruction cache on
+
+PaperPlane, RG SP, trim "proper-icache".
+
+TF-A enters U-Boot proper with SCTLR_EL2.I/C/M clear, and every
+instruction before relocation is an uncached DRAM fetch until
+initr_caches(). board_init_f() now turns the instruction cache on first
+(as arch_cpu_init() does on R-Car Gen3). relocate_code() only invalidated
+the instruction cache when the data cache was on; it now also does so
+when only the instruction cache is on (dsb; ic iallu; dsb; isb), since
+the relocated copy was written with data accesses.
+
+Taken from PaperPlaneOS (github.com/PaperPlaneOS/paperplane,
+chips/h700/loader/patches/2008-*.patch), GPL-2.0 like U-Boot.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+---
+--- a/common/board_f.c
++++ b/common/board_f.c
+@@ -1048,6 +1048,18 @@
+ 	gd->flags = boot_flags;
+ 	gd->flags &= ~GD_FLG_HAVE_CONSOLE;
+ 	gd->boardf = &boardf;
++
++#if defined(CONFIG_ARM64) && !CONFIG_IS_ENABLED(SYS_ICACHE_OFF)
++	/*
++	 * PaperPlane: the instruction cache on before relocation (board_f runs
++	 * from DRAM with every cache off until initr_caches()). ARMv8 allows
++	 * SCTLR.I with the MMU off; icache_enable() invalidates it first, as
++	 * arch_cpu_init() does on R-Car Gen3 (arch/arm/mach-renesas/cpu_info.c).
++	 * relocate_code() invalidates it after copying (relocate_64.S), and
++	 * initr_caches() enables it again together with the data cache.
++	 */
++	icache_enable();
++#endif
+ 
+ 	initcall_run_f();
+ 
+--- a/arch/arm/lib/relocate_64.S
++++ b/arch/arm/lib/relocate_64.S
+@@ -84,7 +84,17 @@
+ 2:	mrs	x0, sctlr_el2
+ 	b	0f
+ 1:	mrs	x0, sctlr_el1
+-0:	tbz	w0, #2, 5f	/* skip flushing cache if disabled */
++0:	/*
++	 * PaperPlane: the i-cache may be on while the d-cache is off (it is
++	 * turned on at board_init_f()); the copy above was written with data
++	 * accesses, so invalidate the i-cache in that case too.
++	 */
++	tbz	w0, #12, 6f	/* i-cache off: nothing to invalidate */
++	dsb	sy
++	ic	iallu
++	dsb	sy
++	isb	sy
++6:	tbz	w0, #2, 5f	/* skip flushing cache if disabled */
+ 	tbz	w0, #12, 4f	/* skip invalidating i-cache if disabled */
+ 	ic	iallu		/* i-cache invalidate all */
+ 	isb	sy

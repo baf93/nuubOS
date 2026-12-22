@@ -32,6 +32,10 @@ wait_ready()
 
 case "${1:-}" in
 	start)
+		# At boot S41audio's background chain starts it after PipeWire.
+		if [ -e /run/nuubos/booting ] && [ -z "${NUUBOS_AUDIO_CHAIN:-}" ] && [ -x /etc/init.d/S41audio ]; then
+			exit 0
+		fi
 		"$DAEMON" --supported || exit 0
 		mkdir -p /run/nuubos
 

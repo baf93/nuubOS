@@ -6,6 +6,15 @@
 # /proc/uptime is read with the shell builtin, no extra process
 # (docs/dev/system.md).
 times=""
+# The boot reads ~100 MB from the card, which bounds it: on BFQ the UI
+# (labwc and nuubUI, realtime I/O class via nuubos-ui-launch) is served
+# before the services starting alongside it, ui-ready ~9.1 -> ~7.8 s on the
+# CubeXX (2026-12-22). S50nuubos-ui puts mq-deadline back once the UI is
+# ready (docs/dev/platform.md "Boot time").
+for q in /sys/block/mmcblk*/queue/scheduler; do
+	[ -w "$q" ] && echo bfq > "$q" 2>/dev/null &&
+		echo "${q%/queue/scheduler}" >> /run/boot-bfq
+done
 for i in /etc/init.d/S??*; do
 
 	# Ignore dangling symlinks (if any).

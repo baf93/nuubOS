@@ -2,6 +2,15 @@
 set -eu
 
 TARGET_DIR="$1"
+
+# The kernel as LZ4 (frame format with the content size, what U-Boot's
+# booti unpacks): half the bytes to read from the card, unpacked with word
+# copies (U-Boot 0012) where booti leaves it (0011). CubeXX 2026-12-22: the
+# part after the DRAM init 1.56 -> 1.20 s (docs/dev/platform.md).
+if [ -f "$TARGET_DIR/boot/Image" ]; then
+    "${HOST_DIR:?}/bin/lz4" -9 -f -q --content-size "$TARGET_DIR/boot/Image" "$TARGET_DIR/boot/Image.lz4"
+    rm -f "$TARGET_DIR/boot/Image"
+fi
 INITTAB="$TARGET_DIR/etc/inittab"
 
 #
@@ -117,13 +126,24 @@ fi
 # nothing in nuubOS reads). udevd reads hwdb.bin in full while the boot
 # waits for it (9.7 MB -> 0.2 MB; docs/dev/platform.md "Boot time"); the
 # input, sensor and autosuspend entries stay.
-HWDB_D="$TARGET_DIR/etc/udev/hwdb.d"
-if [ -d "$HWDB_D" ] && [ -x "$HOST_DIR/bin/udevadm" ]; then
-    rm -f "$HWDB_D/20-OUI.hwdb" \
-        "$HWDB_D/20-pci-vendor-model.hwdb" \
-        "$HWDB_D/20-usb-vendor-model.hwdb" \
-        "$HWDB_D/20-acpi-vendor.hwdb" \
-        "$HWDB_D/20-bluetooth-vendor-product.hwdb" \
-        "$HWDB_D/80-ieee1394-unit-function.hwdb"
+# eudev 3.3 also installs them in /lib/udev/hwdb.d, and the database is
+# built from both: they went back to 11.7 MB, 8.8 MB of it read at every
+# boot (2026-12-22).
+if [ -x "$HOST_DIR/bin/udevadm" ]; then
+    for HWDB_D in "$TARGET_DIR/etc/udev/hwdb.d" "$TARGET_DIR/lib/udev/hwdb.d" \
+        "$TARGET_DIR/usr/lib/udev/hwdb.d"; do
+        [ -d "$HWDB_D" ] || continue
+        rm -f "$HWDB_D/20-OUI.hwdb" \
+            "$HWDB_D/20-pci-vendor-model.hwdb" \
+            "$HWDB_D/20-usb-vendor-model.hwdb" \
+            "$HWDB_D/20-acpi-vendor.hwdb" \
+            "$HWDB_D/20-bluetooth-vendor-product.hwdb" \
+            "$HWDB_D/80-ieee1394-unit-function.hwdb"
+    done
     "$HOST_DIR/bin/udevadm" hwdb --update --usr --root "$TARGET_DIR"
+fi
+# Buildroot's S10udevd polls udevd's control socket in 0.1 s steps (~0.3 s
+# at boot): poll in 0.02 s steps.
+if [ -f "$TARGET_DIR/etc/init.d/S10udevd" ]; then
+    sed -i 's/^\t\tsleep 0\.1$/\t\tsleep 0.02/' "$TARGET_DIR/etc/init.d/S10udevd"
 fi
