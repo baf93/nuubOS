@@ -8,7 +8,11 @@ Supersedes the 2026-10-05 sequence (Settings polish → OOB → Home → emulati
 EPIC-014 (standalone emulators) removed 2026-10-07: RetroArch/libretro is the only backend. Reopened by the user 2026-12-19 for nightly 4 (GitHub #46, open-items.md "Fourth Beacon nightly").
 
 ## Version 1.2 (after 1.1 "Beacon")
-- Better media apps (user 2026-12-19): music, video, photos and the EPUB reader of 1.1 (open-items.md 4.14) improved as apps of their own; scope to decide when 1.2 starts.
+- Better media apps (user 2026-12-19): music, video, photos and the EPUB reader of 1.1 (open-items.md 4.14) improved as apps of their own; scope to decide when 1.2 starts. 2026-12-22: the EPUB reader became KOReader (third-party, downloaded); for music and video the user keeps our Media (mpv) and improves it in 1.2 (Kodi judged too heavy for 1 GB and with no official arm64 build to download).
+
+- Kids mode and kiosk mode (user 2026-12-22): a kids mode (limited, safe interface for children) and a kiosk mode for events and museums (locked interface, chosen games, unattended operation), with remote management through authenticated APIs (configure, start/stop, monitor many consoles). The concept gets expanded when 1.2 starts. Links to the preservation/exhibition idea (memory: EFGAMP outreach, guest/kids/exhibition mode after 1.1).
+- Miyoo Mini Flip support (user 2026-12-22, a unit is on its way): nuubOS on a second handheld family, with only the systems that run well on its hardware (list to measure on the device). Product kept separate from platform in the H700-aware packages first.
+- Raspberry Pi support (user 2026-12-22): nuubOS on Raspberry Pi boards, the first platform beyond the H700. Scope (models, display/input setups) to decide when 1.2 starts.
 
 ## Diagnostic mode
 Pulled forward into rc.2 and implemented 2026-10-22 (user request): docs/dev/system.md "Diagnostic mode". Still open: pstore/ramoops so that crashes and freezes keep their kernel log (needs a reserved-memory region in the DT).

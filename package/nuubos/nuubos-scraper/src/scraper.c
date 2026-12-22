@@ -752,12 +752,13 @@ static const struct system_map {
 	{ "cps2", "fba", { "FBNeo - Arcade Games" } },
 	{ "cps3", "fba", { "FBNeo - Arcade Games" } },
 	{ "mame", "mame", { "MAME" } },
+	/* Pocket Native's recompiled games (2026-12-22). */
+	{ "3ds", "3ds", { "Nintendo - Nintendo 3DS" } },
 	/* Search only (search_only below). */
 	{ "ps2", "ps2", { "Sony - PlayStation 2" } },
 	{ "psvita", "psvita", { "Sony - PlayStation Vita" } },
 	{ "gamecube", "gc", { "Nintendo - GameCube" } },
 	{ "wii", "wii", { "Nintendo - Wii" } },
-	{ "3ds", "3ds", { "Nintendo - Nintendo 3DS" } },
 };
 
 /* Systems with no library system, offered only by Search System (Discord
@@ -772,7 +773,6 @@ static const struct {
 	{ "psvita", "PlayStation Vita" },
 	{ "gamecube", "GameCube" },
 	{ "wii", "Wii" },
-	{ "3ds", "Nintendo 3DS" },
 };
 
 static const struct system_map *system_of(const char *id)

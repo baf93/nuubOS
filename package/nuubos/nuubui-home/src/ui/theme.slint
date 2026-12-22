@@ -21,6 +21,13 @@ export global Theme {
     in-out property <color> border: #30343b;
     in-out property <color> border-soft: #2c3036;
     in-out property <color> warning: #f2b84b;
+    /* Format 2 tokens (theming.md): defaults = the colours these places
+     * had as literals, so every Mood of format 1 looks as before. */
+    in-out property <color> success: #43d17a;   /* battery good */
+    in-out property <color> danger: #ff5c5c;    /* battery low */
+    in-out property <color> notice: #ffc94a;    /* notices, captions in gold */
+    in-out property <color> dimmed: #6f757e;    /* ink of dimmed items */
+    in-out property <color> avatar-fill: #11151a; /* behind avatars and app icons */
     /* Text Size (Display & Audio, GitHub #64): every font size of nuubUI
      * is multiplied by it (1.0 / 1.12 / 1.25); layouts keep their size. */
     in-out property <float> text-scale: 1.0;
@@ -46,11 +53,45 @@ export global Theme {
     out property <color> on-error-container: #ffdad6;
 }
 
-/* Material 3 shape scale, used instead of ad-hoc radii. */
+/* Material 3 shape scale, used instead of ad-hoc radii; a theme sets it
+ * (shape.radius-xs .. radius-xl). */
 export global Shape {
-    out property <length> extra-small: 4px;
-    out property <length> small: 8px;
-    out property <length> medium: 12px;
-    out property <length> large: 16px;
-    out property <length> extra-large: 28px;
+    in-out property <length> extra-small: 4px;
+    in-out property <length> small: 8px;
+    in-out property <length> medium: 12px;
+    in-out property <length> large: 16px;
+    in-out property <length> extra-large: 28px;
+}
+
+/* Animation speed of the theme (motion.speed): every animation duration
+ * is multiplied by factor = 1 / speed. */
+export global Motion {
+    in-out property <float> factor: 1.0;
+}
+
+/* Components of the theme (theming.md "Components"); defaults = nuubOS. */
+export global Look {
+    /* game_card.radius: cover corners in logical px; < 0 = nuubOS's
+     * (Shape.medium, at least `frac` of the cover height). The Rust cover
+     * loader pre-rounds covers with the same value (themes.rs). */
+    in-out property <length> card-radius: -1px;
+    public pure function cover-radius(h: length, frac: float) -> length {
+        root.card-radius >= 0 ? root.card-radius : max(Shape.medium, h * frac)
+    }
+    /* focus: "ring" (glow, ring, dark gap) or "border" (one band on the
+     * edge); its colour (default Theme.primary) and band width. */
+    in-out property <bool> focus-border: false;
+    in-out property <bool> focus-color-set: false;
+    in-out property <color> focus-color: #73a8ff;
+    in-out property <length> focus-width: 3px;
+    /* background: 0 solid (the window clear), 1 gradient, 2 image. */
+    in-out property <int> background-kind: 0;
+    in-out property <color> background-from: #000000;
+    in-out property <color> background-to: #000000;
+    in-out property <float> background-angle: 180;
+    in-out property <image> background-image;
+    /* Drawn by nuubUI's OpenGL underlay instead (themes.rs, underlay.rs). */
+    in-out property <bool> background-underlay: false;
+    /* top_bar: minimal = no fill and no rule (the background shows). */
+    in-out property <bool> top-bar-minimal: false;
 }

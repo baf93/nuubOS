@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+# Host test: nuubos-theme-build (format 2 compiler/validator, docs/dev/theming.md).
+# Run: python3 package/nuubos/nuubos-themes/tests/compiler.py BUILD_BINARY
+import json, os, shutil, struct, subprocess, sys, tempfile, zlib
+
+here = os.path.dirname(os.path.abspath(__file__))
+builtins = os.path.join(here, '..', 'src', 'themes')
+exe = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, '..', '..', '..', '..', '.cache', 'nuubos', 'themec-target', 'release', 'nuubos-theme-build')
+t = tempfile.mkdtemp()
+fails = 0
+
+def check(name, cond, out=''):
+    global fails
+    if not cond:
+        print('[FAIL]', name); fails += 1
+        if out: print('   ', out.strip().replace('\n', '\n    '))
+
+def png(path, w, h, rgba=b'\0\0\0\xff'):
+    raw = b''.join(b'\0' + rgba * w for _ in range(h))
+    def chunk(k, d): return struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0))
+                           + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+
+def wav(path, bits=16):
+    data = b'\0\0' * 800
+    fmt = struct.pack('<HHIIHH', 1, 1, 16000, 16000 * bits // 8, bits // 8, bits)
+    open(path, 'wb').write(b'RIFF' + struct.pack('<I', 4 + 8 + len(fmt) + 8 + len(data)) + b'WAVE'
+                           + b'fmt ' + struct.pack('<I', len(fmt)) + fmt + b'data' + struct.pack('<I', len(data)) + data)
+
+# A real font for the width check: the image's DejaVu Sans Bold (28 % wider
+# than Cantarell), else the host's.
+FONT = next((f for f in [os.path.join(here, '..', '..', '..', '..', 'output', 'h700', 'target', 'usr', 'share', 'fonts', 'dejavu', 'DejaVuSans-Bold.ttf'),
+                         '/usr/share/fonts/TTF/DejaVuSans-Bold.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'] if os.path.exists(f)), None)
+if not FONT:
+    print('[SKIP] theme compiler: no DejaVu Sans Bold to test fonts with'); sys.exit(0)
+
+def theme(name, doc, files=()):
+    d = os.path.join(t, name)
+    os.makedirs(d, exist_ok=True)
+    for f in files:
+        os.makedirs(os.path.dirname(os.path.join(d, f)) or d, exist_ok=True)
+        if f.endswith('.png'): png(os.path.join(d, f), 8, 8)
+        elif f.endswith('.wav'): wav(os.path.join(d, f))
+        elif f.endswith('.ttf'): shutil.copy(FONT, os.path.join(d, f))
+        else: open(os.path.join(d, f), 'wb').write(b'x')
+    json.dump(doc, open(os.path.join(d, 'theme.json'), 'w'))
+    return d
+
+def build(d, *extra):
+    p = subprocess.run([exe, '--themes', builtins, '--themes', t, *extra, d], capture_output=True, text=True)
+    return p.returncode, p.stdout
+
+def base(**kw):
+    d = {'format': 2, 'id': 'neon', 'name': 'Neon', 'author': 'Someone', 'version': '1.2',
+         'min_nuubos': '1.1', 'extends': 'nuubos',
+         'moods': {'pink': {'name': 'Pink', 'colors': {'accent': '#ff2fa0', 'accent-light': 'accent'}},
+                   'cyan': {'name': 'Cyan', 'colors': {'accent': '#22d3ee'}}}}
+    d.update(kw)
+    return d
+
+GRID = {'elements': [
+    {'id': 'bg', 'kind': 'rect', 'size': ['100%', '100%'], 'fill': 'background'},
+    {'id': 'title', 'kind': 'text', 'bind': 'game.name', 'anchor': 'top', 'pos': [0, 12], 'size': ['90%', 30], 'font_size': 22, 'color': 'text'},
+    {'id': 'games', 'kind': 'list', 'layout': 'grid', 'bind': 'games', 'anchor': 'bottom', 'pos': [0, -10], 'size': ['96%', 380],
+     'params': {'item': [120, 160], 'gap': 12},
+     'template': [{'id': 'art', 'kind': 'cover', 'size': ['100%', '100%']},
+                  {'id': 'name', 'kind': 'text', 'bind': 'game.name', 'anchor': 'bottom', 'size': ['100%', 20], 'font_size': 13}]},
+    {'id': 'sticker', 'kind': 'image', 'image': 'img/star.png', 'anchor': 'top-right', 'pos': [-8, 8], 'size': [40, 40], 'rot': 12}]}
+
+# 1. A complete format 2 theme.
+d = theme('neon', base(fonts={'ui': 'fonts/Neon.ttf', 'scale': 1.1}, shape={'corners': {'medium': 6}},
+                       motion={'speed': 1.5}, sounds={'navigation': 'sfx/move.wav'}, music={'home': 'music/home.mp3', 'volume': 0.5},
+                       components={'game_card': {'variant': 'cover', 'radius': 'medium'},
+                                   'focus': {'variant': 'border', 'color': 'accent', 'width': 4},
+                                   'background': {'variant': 'gradient', 'from': '#101830', 'to': 'background', 'angle': 180},
+                                   'top_bar': {'variant': 'minimal'}},
+                       screens={'game_list': GRID, 'home': {'preset': 'carousel', 'params': {'item': [140, 190]}}},
+                       overrides={'1:1': {'title': {'pos': [0, 40]}}},
+                       games={'default': {'shader': {'id': 'crt', 'strength': 0.3}},
+                              'systems': {'gb': {'bezel': {'matte': {'color': '#202020'},
+                                                           'frame': {'image': 'img/frame.png', 'slice': [2, 2, 2, 2]},
+                                                           'decor': [{'at': 'left', 'logo': True, 'min_gap': 60}]}}}}),
+          ['fonts/Neon.ttf', 'sfx/move.wav', 'music/home.mp3', 'img/star.png', 'img/frame.png'])
+rc, out = build(d)
+check('format 2 theme compiles', rc == 0 and 'OK neon 1.2' in out, out)
+c = os.path.join(d, 'compiled')
+tok = dict(l.split('=', 1) for l in open(os.path.join(c, 'tokens-pink.conf')).read().splitlines())
+check('mood colour set', tok.get('accent') == '#ff2fa0')
+check('token naming a token resolves', tok.get('accent-light') == '#ff2fa0')
+check('unset colours come from the base', tok.get('background') == '#0d0e10')
+check('second mood keeps the base for the rest', 'accent=#22d3ee' in open(os.path.join(c, 'tokens-cyan.conf')).read())
+check('shape overridden, the rest inherited', tok.get('shape.radius-m') == '6' and tok.get('shape.radius-l') == '16')
+check('assets relative to the theme', tok.get('font.ui') == 'fonts/Neon.ttf' and tok.get('sound.navigation') == 'sfx/move.wav' and tok.get('music.home') == 'music/home.mp3')
+check('motion', tok.get('motion.speed') == '1.5' and tok.get('motion.page') == 'slide')
+check('a wider font is scaled to Cantarell\'s width', tok.get('font.scale') == '0.783' and 'wider than nuubOS' in out, tok.get('font.scale', '') + out)
+man = open(os.path.join(c, 'manifest.conf')).read()
+check('manifest', 'moods=pink,cyan' in man and 'version=1.2' in man and 'extends=nuubos' in man, man)
+l43 = open(os.path.join(c, 'layout-4x3.tsv')).read().splitlines()
+l11 = open(os.path.join(c, 'layout-1x1.tsv')).read().splitlines()
+row = lambda lines, i: next(x.split('\t') for x in lines if x.startswith('E\tgame_list\t' + i + '\t'))
+title43, title11 = row(l43, 'title'), row(l11, 'title')
+check('anchor t + 90% at 640x480', title43[5:9] == ['32.00', '12.00', '576.00', '30.00'], str(title43))
+check('1:1 override and u = h/480', title11[6] == '53.33', str(title11))
+check('template laid out in the item', row(l43, 'art')[3] == 'games' and row(l43, 'art')[7:9] == ['120.00', '160.00'])
+check('colour token written as its value', 'P\tgame_list\tbg\tfill\t#0d0e10' in l43)
+check('every class compiled', all(os.path.exists(os.path.join(c, f'layout-{k}.tsv')) for k in ('4x3', '3x2', '1x1', '16x9')))
+comp = open(os.path.join(c, 'components.conf')).read().splitlines()
+check('card radius resolved from the corner', 'game_card.radius.px=6' in comp, '\n'.join(comp))
+check('components kept readable', 'focus.color=accent' in comp and 'background.to=background' in comp and 'top_bar.variant=minimal' in comp, '\n'.join(comp))
+check('screens and games flattened', 'home.preset=carousel' in open(os.path.join(c, 'screens.conf')).read()
+      and 'systems.gb.bezel.frame.slice.0=2' in open(os.path.join(c, 'games.conf')).read())
+
+# 1b. A background picture: cropped, darkened and stored per class.
+bg = theme('photo', base(id='photo', components={'background': {'variant': 'image', 'image': 'img/bg.png', 'focus': [50, 30], 'dim': 0.5}}))
+os.makedirs(os.path.join(bg, 'img'), exist_ok=True)
+png(os.path.join(bg, 'img', 'bg.png'), 300, 100, b'\x60\x80\xa0\xff')
+rc, out = build(bg)
+cb = os.path.join(bg, 'compiled')
+check('background picture compiles', rc == 0, out)
+check('one picture per class', all(f'background.file.{k}=compiled/background-{k}.jpg' in open(os.path.join(cb, 'components.conf')).read()
+                                   and open(os.path.join(cb, f'background-{k}.jpg'), 'rb').read(2) == b'\xff\xd8' for k in ('4x3', '3x2', '1x1', '16x9')))
+def jpeg_size(path):
+    b = open(path, 'rb').read(); i = 2
+    while i < len(b):
+        m, n = b[i + 1], struct.unpack('>H', b[i + 2:i + 4])[0]
+        if m in (0xc0, 0xc2): return struct.unpack('>HH', b[i + 5:i + 9])[::-1]
+        i += 2 + n
+check('picture at the class size', jpeg_size(os.path.join(cb, 'background-16x9.jpg')) == (1920, 1080) and jpeg_size(os.path.join(cb, 'background-1x1.jpg')) == (720, 720))
+light = theme('light', base(id='light', components={'background': {'variant': 'image', 'image': 'img/bg.png'}}))
+os.makedirs(os.path.join(light, 'img'), exist_ok=True)
+png(os.path.join(light, 'img', 'bg.png'), 40, 40, b'\xf0\xf0\xf0\xff')
+rc, out = build(light, '--check')
+check('refused: light picture under light text', rc != 0 and 'ERR contrast' in out and 'raise dim' in out, out)
+
+# 2. A theme extending another user theme: the base's assets stay in its folder.
+d2 = theme('neon-night', {'format': 2, 'id': 'neon-night', 'name': 'Neon Night', 'author': 'B', 'version': '1.0',
+                          'min_nuubos': '1.1', 'extends': 'neon', 'moods': {'night': {'colors': {'background': '#000000'}}}})
+rc, out = build(d2)
+check('theme on a user theme', rc == 0, out)
+tok2 = open(os.path.join(d2, 'compiled', 'tokens-night.conf')).read()
+check('base assets from the base folder', 'font.ui=' + os.path.realpath(d) + '/fonts/Neon.ttf' in tok2 or 'font.ui=' + d + '/fonts/Neon.ttf' in tok2, tok2)
+check('mood colours on the base first mood', 'accent=#ff2fa0' in tok2 and 'background=#000000' in tok2)
+
+# 3. What must be refused.
+def refused(name, doc, code, files=()):
+    rc, out = build(theme(name, doc, files), '--check')
+    check(f'refused: {name}', rc != 0 and f'ERR {code}' in out, out)
+
+refused('lowcontrast', base(id='lowcontrast', moods={'x': {'colors': {'text': '#30343b'}}}), 'contrast')
+refused('escape', base(id='escape', fonts={'ui': '../../etc/passwd.ttf'}), 'asset')
+refused('abs', base(id='abs', sounds={'back': '/usr/share/x.wav'}), 'asset')
+np = theme('notpcm', base(id='notpcm', sounds={'back': 'b.wav'}))
+wav(os.path.join(np, 'b.wav'), bits=8)
+rc, out = build(np, '--check')
+check('refused: 8 bit WAV', rc != 0 and 'not a 16 bit PCM WAV' in out, out)
+refused('ogg', base(id='ogg', sounds={'back': 'b.ogg'}), 'asset', ['b.ogg'])
+refused('missing', base(id='missing', fonts={'ui': 'fonts/none.ttf'}), 'asset')
+refused('oldnuubos', base(id='oldnuubos', min_nuubos='9.0'), 'incompatible')
+refused('badversion', base(id='badversion', version='one'), 'version')
+refused('cycle', base(id='cycle', extends='cycle'), 'extends')
+refused('nobase', base(id='nobase', extends='nothere'), 'extends')
+refused('badvariant', base(id='badvariant', components={'game_card': {'variant': 'hologram'}}), 'component')
+refused('badradius', base(id='badradius', components={'game_card': {'radius': 'giant'}}), 'value')
+refused('badfocus', base(id='badfocus', components={'focus': {'variant': 'sparkle'}}), 'component')
+refused('widefocus', base(id='widefocus', components={'focus': {'width': 20}}), 'value')
+refused('hiddenfocus', base(id='hiddenfocus', components={'focus': {'color': '#16181c'}}), 'contrast')
+refused('halfgradient', base(id='halfgradient', components={'background': {'variant': 'gradient', 'from': '#000000'}}), 'component')
+refused('palegradient', base(id='palegradient', components={'background': {'variant': 'gradient', 'from': '#000000', 'to': '#e0e0e0'}}), 'contrast')
+refused('badshader', base(id='badshader', games={'default': {'shader': {'id': 'custom.glsl'}}}), 'games')
+off = json.loads(json.dumps(GRID)); off['elements'][3]['pos'] = [200, 8]
+refused('offscreen', base(id='offscreen', screens={'game_list': off}), 'offscreen', ['img/star.png'])
+tiny = json.loads(json.dumps(GRID)); tiny['elements'][1]['font_size'] = 8
+refused('tinytext', base(id='tinytext', screens={'game_list': tiny}), 'readability', ['img/star.png'])
+nolist = json.loads(json.dumps(GRID)); nolist['elements'] = nolist['elements'][:2]
+refused('nolist', base(id='nolist', screens={'game_list': nolist}), 'essential')
+refused('qmfree', base(id='qmfree', screens={'quick_menu': GRID}), 'screen', ['img/star.png'])
+big = theme('bigimg', base(id='bigimg', preview='p.png'))
+png(os.path.join(big, 'p.png'), 5000, 2)
+rc, out = build(big, '--check')
+check('refused: image over 4096', rc != 0 and 'ERR budget' in out, out)
+os.makedirs(os.path.join(t, 'link'), exist_ok=True)
+os.symlink('/etc/hostname', os.path.join(t, 'link', 'x.ttf'))
+refused('link', base(id='link', fonts={'ui': 'x.ttf'}), 'asset')
+fake = theme('fakefont', base(id='fakefont', fonts={'ui': 'f.otf'}))
+open(os.path.join(fake, 'f.otf'), 'wb').write(b'not a font')
+rc, out = build(fake, '--check')
+check('refused: not a font', rc != 0 and 'not a single font' in out, out)
+
+# 4. Warnings, not errors.
+rc, out = build(theme('warn', base(id='warn', futurefield=1, components={'game_card': {'variant': 'tile', 'states': {'focused': {'opacity': 0.7}}}, 'toast': {'variant': 'card'}})), '--check')
+check('unknown field and opacity warn only', rc == 0 and 'WARN unknown field futurefield' in out and 'overlay' in out, out)
+check('what is not drawn yet says so', 'drawn as cover for now' in out and "toast is drawn as nuubOS's for now" in out and 'states are not drawn yet' in out, out)
+check('--check writes nothing', not os.path.exists(os.path.join(t, 'warn', 'compiled')))
+
+# 5. A failed build keeps the previous compiled theme.
+bad = base(fonts={'ui': 'fonts/gone.ttf'})
+json.dump(bad, open(os.path.join(d, 'theme.json'), 'w'))
+rc, out = build(d)
+check('failed rebuild keeps the old compiled theme', rc != 0 and os.path.exists(os.path.join(c, 'tokens-pink.conf')))
+
+# 5b. A format 1 Mood takes the format 2 colours from the default theme.
+p = subprocess.run([exe, '--themes', builtins, os.path.join(builtins, 'ember'), os.path.join(t, 'ember-out')], capture_output=True, text=True)
+rc, out = p.returncode, p.stdout
+check('format 1 Mood inherits the new colours', rc == 0 and 'notice=#ffc94a' in open(os.path.join(t, 'ember-out', 'tokens.conf')).read(), out)
+
+# 6. Every built-in compiles.
+for b in sorted(os.listdir(builtins)):
+    rc, out = build(os.path.join(builtins, b), '--check')
+    check(f'built-in {b}', rc == 0 and 'WARN' not in out, out)
+
+shutil.rmtree(t)
+print('theme compiler: %s' % ('FAIL' if fails else 'PASS'))
+sys.exit(1 if fails else 0)

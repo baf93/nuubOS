@@ -557,6 +557,8 @@ async function settingsPage(id, system, controls) {
   const accInh = inh(s.system_accuracy, accuracies[s.system_accuracy], accuracies[s.accuracy_default] || accuracies.fast);
   const resInh = inh(s.system_resolution, resLabel(s.system_resolution), resLabel(s.resolution_default) || resolutions['1x']);
   const skipInh = inh(s.system_frameskip, frameskips[s.system_frameskip], frameskips[s.frameskip_default] || frameskips.off);
+  const videos = { vulkan: C(1583, 'Vulkan'), gl: C(1584, 'OpenGL') };
+  const videoInh = inh(s.system_video, videos[s.system_video], videos[s.video_default] || videos.vulkan);
   const pakOptions = s.system_pak
     ? [{ value: '', label: C(1448, 'System ({0})', paks[s.system_pak]) }, { value: 'rumble', label: paks.rumble }, { value: 'memory', label: paks.memory }]
     : [{ value: '', label: paks.rumble }, { value: 'memory', label: paks.memory }];
@@ -621,6 +623,9 @@ async function settingsPage(id, system, controls) {
       s.frameskip_supported === '1' ? row({ key: 'frameskip', title: C(1464, 'Frameskip'), detail: C(1466, 'Auto skips frames only when the game slows down'),
         value: s.frameskip ? frameskips[s.frameskip] : skipInh, chevron: true,
         on: () => pick('frameskip', C(1464, 'Frameskip'), [{ value: '', label: skipInh }, { value: 'off', label: frameskips.off }, { value: 'auto', label: frameskips.auto }, { value: 'max', label: frameskips.max }], s.frameskip || '') }) : null,
+      s.video_supported === '1' ? row({ key: 'video', title: C(1581, 'Video Driver'), detail: C(1582, 'Choose OpenGL if the game looks wrong'),
+        value: s.video ? videos[s.video] : videoInh, chevron: true,
+        on: () => pick('video', C(1581, 'Video Driver'), [{ value: '', label: videoInh }, { value: 'vulkan', label: videos.vulkan }, { value: 'gl', label: videos.gl }], s.video || '') }) : null,
       cores.length ? row({ key: 'controls', title: C(1456, 'Controls'), detail: C(1457, 'Choose what each button does in the game'),
         value: controlsValue, chevron: true, on: () => go(here + '/controls') }) : null,
       sys && +s.games > 0 ? row({ key: 'games', title: C(1450, 'Apply to All Games'), detail: C(1449, '{0} games use their own settings', s.games),

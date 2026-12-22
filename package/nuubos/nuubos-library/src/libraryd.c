@@ -227,6 +227,11 @@ struct scan_result {
 	size_t count;
 	size_t cap;
 	bool dir_present[MAX_SYSTEMS];
+	/* The folders walk() read, for the roms watches (watch_rom_dirs()),
+	 * and when it started. */
+	char **dirs;
+	size_t dir_count;
+	time_t started;
 };
 
 struct client {
@@ -285,6 +290,14 @@ static int scan_pipe[2] = { -1, -1 };
 static pthread_t scan_thread;
 static bool scanning;
 static bool rescan_pending;
+/* Games copied in show up without a SCAN (user request 2026-12-22, Pocket
+ * Native): every folder the scan read is watched, and a change rescans
+ * once the folder has been quiet ROM_QUIET_MS (a copy is many events). */
+#define ROM_QUIET_MS 3000
+#define MAX_ROM_WATCHES 4096
+static int *rom_wds;
+static size_t rom_wd_count;
+static long long rom_rescan_ms; /* 0: none due */
 /* The boot scan waits for UI_READY (watch ui_wd on RUN_ROOT, at the latest
  * at boot_scan_deadline_ms): main(). */
 static bool boot_scan_pending;
@@ -949,6 +962,7 @@ struct scan_ctx {
 	struct scan_result *out;
 	struct ref_list refs;
 	struct ref_list unclassified;
+	struct ref_list dirs;
 };
 
 static void ref_add(struct ref_list *refs, const char *rel)
@@ -1484,6 +1498,44 @@ static char *find_cover(int sys, const char *rel)
  * another format (GitHub #31: the .col stages of a PSP port were listed as
  * ColecoVision games).
  */
+/* A Nintendo 3DS game is a launcher script Pocket Native's kit wrote
+ * ("exec .../engine/run <title id>", 2026-12-22) whose game was built:
+ * <its folder>/games/<title id>/title.so. Its Download Play launcher
+ * ("engine/run download-play") and launchers of a build cut short are no
+ * games. */
+static bool pocket_native_built(const char *script)
+{
+	char text[1024], id[17], path[PATH_MAX];
+	const char *run, *slash = strrchr(script, '/');
+	size_t len;
+	ssize_t n;
+	int fd = open(script, O_RDONLY | O_CLOEXEC);
+	struct stat st;
+
+	if (fd < 0)
+		return false;
+	n = read(fd, text, sizeof(text) - 1);
+	close(fd);
+	if (n <= 0 || !slash)
+		return false;
+	text[n] = '\0';
+	/* The exec line, not the kit's "[ -f .../engine/run ]" test before it. */
+	for (run = strstr(text, "engine/run"); run; run = strstr(run, "engine/run")) {
+		run += strlen("engine/run");
+		run += strspn(run, "\" \t");
+		len = strspn(run, "0123456789abcdefABCDEF");
+		if (len == 16 && !isalnum((unsigned char)run[16]))
+			break;
+	}
+	if (!run)
+		return false;
+	memcpy(id, run, 16);
+	id[16] = '\0';
+	if (snprintf(path, sizeof(path), "%.*s/games/%s/title.so", (int)(slash - script), script, id) >= (int)sizeof(path))
+		return false;
+	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
 /*
  * ".md" is the Mega Drive ROM extension and Markdown's: README.md, the notes
  * of a port (a copied ports folder on SD2, "ports.rocknix/apotris/apotris.md",
@@ -1539,6 +1591,7 @@ static void walk(struct scan_ctx *ctx, const char *sub, int depth, int folder_sy
 	dir = opendir(path);
 	if (!dir)
 		return;
+	ref_add(&ctx->dirs, path);
 	while ((de = readdir(dir)) != NULL) {
 		char rel[PATH_MAX];
 		char full[PATH_MAX];
@@ -1582,6 +1635,8 @@ static void walk(struct scan_ctx *ctx, const char *sub, int depth, int folder_sy
 		}
 		if (is_ports(sys) && strcasecmp(sub, ports_rel))
 			continue; /* a script anywhere else is not a port */
+		if (!strcmp(BASE_ID(sys), "3ds") && !pocket_native_built(full))
+			continue; /* Download Play with nothing to lend, a broken build */
 		if (ctx->out->count == ctx->out->cap) {
 			ctx->out->cap = ctx->out->cap ? ctx->out->cap * 2 : 256;
 			ctx->out->items = xrealloc(ctx->out->items, ctx->out->cap * sizeof(*ctx->out->items));
@@ -1720,6 +1775,7 @@ static void *scan_main(void *arg)
 	ctx.out = calloc(1, sizeof(*ctx.out));
 	if (!ctx.out)
 		abort();
+	ctx.out->started = time(NULL);
 	size_t port_count = 0;
 	struct port_info *ports = NULL;
 
@@ -1775,6 +1831,8 @@ static void *scan_main(void *arg)
 	if (skipped)
 		log_msg("scan: %zu files no system takes there were skipped (shared format outside a system folder, or another system's file in one)",
 			skipped);
+	ctx.out->dirs = ctx.dirs.items;
+	ctx.out->dir_count = ctx.dirs.count;
 	scan_output = ctx.out;
 	while (write(scan_pipe[1], &byte, 1) < 0 && errno == EINTR)
 		;
@@ -2081,6 +2139,9 @@ static void free_scan(struct scan_result *scan)
 		free(scan->items[i].meta_title);
 	}
 	free(scan->items);
+	for (size_t i = 0; i < scan->dir_count; i++)
+		free(scan->dirs[i]);
+	free(scan->dirs);
 	free(scan);
 }
 
@@ -4104,6 +4165,55 @@ static void accept_clients(int listen_fd)
 /* Main loop                                                          */
 /* ------------------------------------------------------------------ */
 
+static bool is_rom_wd(int wd)
+{
+	for (size_t i = 0; i < rom_wd_count; i++)
+		if (rom_wds[i] == wd)
+			return true;
+	return false;
+}
+
+static void rom_change(void)
+{
+	rom_rescan_ms = monotonic_ms() + ROM_QUIET_MS;
+}
+
+/* Watch what this scan read, here on the main thread (inotify_fd is
+ * only touched here). A folder that changed while the scan ran (a copy
+ * into a new folder before its watch existed) rescans once more: FAT
+ * keeps folder times to 2 s. */
+static void watch_rom_dirs(const struct scan_result *scan)
+{
+	const uint32_t mask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE |
+			      IN_CREATE | IN_DELETE_SELF | IN_MOVE_SELF;
+	bool late = false;
+
+	if (inotify_fd < 0)
+		return;
+	for (size_t i = 0; i < rom_wd_count; i++)
+		inotify_rm_watch(inotify_fd, rom_wds[i]);
+	rom_wd_count = 0;
+	free(rom_wds);
+	rom_wds = NULL;
+	if (!scan->dir_count)
+		return;
+	rom_wds = xrealloc(NULL, scan->dir_count * sizeof(*rom_wds));
+	for (size_t i = 0; i < scan->dir_count && rom_wd_count < MAX_ROM_WATCHES; i++) {
+		struct stat st;
+		int wd = inotify_add_watch(inotify_fd, scan->dirs[i], mask);
+
+		if (wd < 0)
+			continue;
+		/* The same inode reached twice (a bind, sd2 on the same card). */
+		if (!is_rom_wd(wd))
+			rom_wds[rom_wd_count++] = wd;
+		if (stat(scan->dirs[i], &st) == 0 && st.st_mtime >= scan->started - 2)
+			late = true;
+	}
+	if (late)
+		rom_change();
+}
+
 static void finish_scan(void)
 {
 	char drain[16];
@@ -4118,6 +4228,7 @@ static void finish_scan(void)
 	if (scan) {
 		if (reconcile(scan))
 			save_catalog();
+		watch_rom_dirs(scan);
 		free_scan(scan);
 	}
 	if (rescan_pending) {
@@ -4222,10 +4333,24 @@ int main(void)
 
 			timeout = left > 0 ? (int)left : 0;
 		}
+		if (rom_rescan_ms && !scanning && ui_wd < 0) {
+			long long left = rom_rescan_ms - monotonic_ms();
+
+			if (left < 0)
+				left = 0;
+			if (timeout < 0 || left < timeout)
+				timeout = (int)left;
+		}
 		int ready = poll(fds, (nfds_t)n, timeout);
 
-		if (ready == 0 && ui_wd >= 0)
+		if (ready == 0 && ui_wd >= 0 && monotonic_ms() >= boot_scan_deadline_ms)
 			end_boot_wait();
+		/* Not while the boot scan waits for the UI: it rescans anyway. */
+		if (rom_rescan_ms && !scanning && ui_wd < 0 && monotonic_ms() >= rom_rescan_ms) {
+			rom_rescan_ms = 0;
+			log_msg("roms changed: rescan");
+			start_scan();
+		}
 		if (ready < 0) {
 			if (errno == EINTR)
 				continue;
@@ -4259,7 +4384,13 @@ int main(void)
 								   strncmp(ev->name, console_id, strlen(console_id));
 						else if (ev->wd == pico8_wd)
 							pico8 = true;
-						else
+						else if (is_rom_wd(ev->wd)) {
+							/* Hidden names are runtime files (a port's
+							 * .nuubos home), never games. */
+							if (!(ev->mask & IN_IGNORED) &&
+							    (!ev->len || ev->name[0] != '.'))
+								rom_change();
+						} else
 							user = true;
 						q += sizeof(*ev) + ev->len;
 					}

@@ -6,10 +6,12 @@ build = "build.rs"
 license = "GPL-3.0-only"
 
 [dependencies]
-slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "compat-1-18"] }
+slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "compat-1-18", "unstable-fontique-011"] }
 zbus = "=5.19.0"
 # Same version and decoders Slint already builds: the Home cover cache.
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+# The theme background underlay (underlay.rs): the same glow Slint's FemtoVG renderer uses.
+glow = "=0.18.0"
 
 [build-dependencies]
 slint-build = "=1.18.1"

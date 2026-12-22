@@ -1,0 +1,23 @@
+[package]
+name = "nuubos-theme-build"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "nuubos-theme-build"
+path = "src/main.rs"
+
+[dependencies]
+# Same versions nuubos-remote vendors.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+serde_json = { version = "=1.0.151", features = ["preserve_order"] }
+# Font metrics (the width check of fonts.ui); the version Slint uses.
+skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"

@@ -2,5 +2,10 @@
 # core-info keys emud reads. corename names the per-emulator save and
 # state folders ("By Core"): the bundled core's, so switching between the
 # two keeps the game's saves and states (same release, same formats).
+# nuubos_video_driver: the default driver of Game Settings' Video Driver
+# (the choice arrives as NUUBOS_VIDEO, patch 0011); nuubos_video_setting:
+# where Auto reads the emulator's own choice (file in its config folder, key).
 display_name = "Sony - PlayStation Portable (PPSSPP Standalone)"
 corename = "PPSSPP-nuubOS"
+nuubos_video_driver = "vulkan"
+nuubos_video_setting = "ppsspp.ini GraphicsBackend"

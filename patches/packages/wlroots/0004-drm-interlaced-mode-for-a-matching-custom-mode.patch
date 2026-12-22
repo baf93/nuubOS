@@ -1,0 +1,102 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] backend/drm: interlaced mode for a matching custom mode
+
+wlroots leaves interlaced modes out of an output's mode list, and the
+output-management protocol only carries size and refresh, so 480i and
+576i (CEA modes for CRT TVs behind an HDMI adapter) cannot be chosen:
+their size and field rate equal 480p/576p. Keep them out of the list
+(nothing picks them by itself) and use the connector's interlaced mode
+when a client asks for a custom mode of the same size and refresh
+(within 0.5 Hz) instead of generating a CVT timing. The lookup is cached
+per connector, since the commits that keep a custom mode regenerate it
+every frame; a mode commit looks again.
+
+--- a/include/backend/drm/drm.h
++++ b/include/backend/drm/drm.h
+@@ -215,6 +215,13 @@
+ 
+ 	struct wl_list link; // wlr_drm_backend.connectors
+ 
++	// nuubOS: interlaced mode chosen for a custom mode request (480i/576i
++	// for CRT TVs), cached for the commits that keep that custom mode
++	bool interlaced_cached;
++	bool interlaced_found;
++	int32_t interlaced_key[3]; // width, height, refresh (mHz)
++	drmModeModeInfo interlaced_mode;
++
+ 	// Last committed page-flip
+ 	struct wlr_drm_page_flip *pending_page_flip;
+ 
+--- a/backend/drm/drm.c
++++ b/backend/drm/drm.c
+@@ -660,6 +660,60 @@
+ 	return ok;
+ }
+ 
++/*
++ * nuubOS: interlaced modes (480i, 576i for CRT TVs behind an HDMI adapter)
++ * stay out of the output's mode list, so nothing picks them by itself. A
++ * client asks for one with a custom mode of the same size and refresh
++ * (wlr-randr --custom-mode 720x480@59.94Hz): the connector's interlaced mode
++ * is used then instead of a generated CVT timing, which such a sink would
++ * not accept anyway. The lookup is cached: the commits that keep a custom
++ * mode come back here every frame.
++ */
++static bool find_interlaced_mode(struct wlr_drm_connector *conn,
++		int32_t width, int32_t height, int32_t refresh, bool mode_commit,
++		drmModeModeInfo *out) {
++	if (mode_commit || !conn->interlaced_cached ||
++			conn->interlaced_key[0] != width ||
++			conn->interlaced_key[1] != height ||
++			conn->interlaced_key[2] != refresh) {
++		conn->interlaced_cached = true;
++		conn->interlaced_found = false;
++		conn->interlaced_key[0] = width;
++		conn->interlaced_key[1] = height;
++		conn->interlaced_key[2] = refresh;
++
++		drmModeConnector *drm_conn =
++			drmModeGetConnectorCurrent(conn->backend->fd, conn->id);
++		if (drm_conn == NULL) {
++			return false;
++		}
++		int32_t best = 0;
++		for (int i = 0; i < drm_conn->count_modes; i++) {
++			const drmModeModeInfo *m = &drm_conn->modes[i];
++			if (!(m->flags & DRM_MODE_FLAG_INTERLACE) ||
++					m->hdisplay != width || m->vdisplay != height) {
++				continue;
++			}
++			int32_t diff = abs(calculate_refresh_rate(m) - refresh);
++			if (diff <= 500 && (!conn->interlaced_found || diff < best)) {
++				conn->interlaced_mode = *m;
++				conn->interlaced_found = true;
++				best = diff;
++			}
++		}
++		drmModeFreeConnector(drm_conn);
++		if (conn->interlaced_found) {
++			wlr_drm_conn_log(conn, WLR_INFO, "Custom mode %"PRId32"x%"PRId32
++				"@%"PRId32" mHz: interlaced mode %s",
++				width, height, refresh, conn->interlaced_mode.name);
++		}
++	}
++	if (conn->interlaced_found) {
++		*out = conn->interlaced_mode;
++	}
++	return conn->interlaced_found;
++}
++
+ static void drm_connector_state_init(struct wlr_drm_connector_state *state,
+ 		struct wlr_drm_connector *conn,
+ 		const struct wlr_output_state *base) {
+@@ -692,7 +746,8 @@
+ 	if (mode) {
+ 		struct wlr_drm_mode *drm_mode = wl_container_of(mode, drm_mode, wlr_mode);
+ 		state->mode = drm_mode->drm_mode;
+-	} else {
++	} else if (!find_interlaced_mode(conn, width, height, refresh,
++			base->committed & WLR_OUTPUT_STATE_MODE, &state->mode)) {
+ 		generate_cvt_mode(&state->mode, width, height, (float)refresh / 1000);
+ 		state->mode.type = DRM_MODE_TYPE_USERDEF;
+ 	}

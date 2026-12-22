@@ -1,0 +1,69 @@
+{
+  "format": 2,
+  "id": "nuubos",
+  "name": "nuubOS",
+  "author": "nuubOS",
+  "version": "1.1",
+  "license": "GPL-3.0-or-later",
+  "min_nuubos": "1.1",
+  "description": "The built-in nuubOS theme",
+  "moods": {
+    "nuubos": {
+      "name": "nuubOS",
+      "colors": {
+        "accent": "#3a86ff",
+        "accent-light": "#73a8ff",
+        "accent-muted": "#5b86d6",
+        "accent-text": "#cfe2ff",
+        "focus-fill": "#18283c",
+        "text": "#f5f6f8",
+        "text-secondary": "#a8adb5",
+        "text-dim": "#8e949d",
+        "text-faint": "#7f858e",
+        "text-disabled": "#555b64",
+        "background": "#0d0e10",
+        "surface": "#24272d",
+        "border": "#30343b",
+        "border-soft": "#2c3036",
+        "warning": "#f2b84b",
+        "success": "#43d17a",
+        "danger": "#ff5c5c",
+        "notice": "#ffc94a",
+        "dimmed": "#6f757e",
+        "avatar-fill": "#11151a"
+      }
+    }
+  },
+  "fonts": {
+    "scale": 1.0
+  },
+  "shape": {
+    "corners": {
+      "tiny": 4,
+      "small": 8,
+      "medium": 12,
+      "large": 16,
+      "huge": 28
+    },
+    "border": 1
+  },
+  "motion": {
+    "speed": 1.0,
+    "page": "slide",
+    "easing": "ease-out"
+  },
+  "components": {
+    "game_card": {
+      "variant": "cover"
+    },
+    "focus": {
+      "variant": "ring"
+    },
+    "background": {
+      "variant": "solid"
+    },
+    "top_bar": {
+      "variant": "default"
+    }
+  }
+}

@@ -2472,15 +2472,17 @@ fn theme_color(v: &str) -> Option<slint::Color> {
 
 fn read_theme_tokens() -> Vec<(String, slint::Color)> {
     let user = fs::read_to_string("/run/nuubos/user/active").unwrap_or_default().trim().to_owned();
-    let path = std::process::Command::new("/usr/bin/nuubos-themectl")
+    /* The compiled tokens of the user's theme and mood (themectl
+     * `tokens=`); same key=value lines as a format 1 theme.conf. */
+    let out = std::process::Command::new("/usr/bin/nuubos-themectl")
         .args(["selected", &user])
         .output()
-        .ok()
-        .and_then(|o| {
-            String::from_utf8_lossy(&o.stdout).lines().find_map(|l| l.strip_prefix("path=").map(str::to_owned))
-        })
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    let text = fs::read_to_string(format!("{path}/theme.conf")).unwrap_or_default();
+    let get = |k: &str| out.lines().find_map(|l| l.strip_prefix(k).map(str::to_owned)).unwrap_or_default();
+    let tokens = get("tokens=");
+    let text = fs::read_to_string(if tokens.is_empty() { format!("{}/theme.conf", get("path=")) } else { tokens })
+        .unwrap_or_default();
     THEME_DEFAULTS
         .iter()
         .map(|(k, d)| {

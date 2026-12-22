@@ -7,21 +7,39 @@
  * the selected one when it is closed without a choice.
  */
 
-use crate::{open_settings_choice, tr, HomeWindow, Theme};
+use crate::{open_settings_choice, tr, HomeWindow, Look, Motion, Shape, Theme, ThemeEl};
+use slint::VecModel;
 use slint::{Color, ComponentHandle};
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 
 const THEMECTL: &str = "/usr/bin/nuubos-themectl";
 
-/* Built-in nuubOS values, in token order. */
+/* Built-in nuubOS values (the default theme's compiled tokens hold the
+ * same): every token is reset to these first, so a theme that sets fewer
+ * keys (a format 1 Mood file read directly) never keeps the previous
+ * theme's values. */
 const DEFAULTS: &[(&str, &str)] = &[
     ("accent", "#3a86ff"), ("accent-light", "#73a8ff"), ("accent-muted", "#5b86d6"),
     ("accent-text", "#cfe2ff"), ("focus-fill", "#18283c"), ("text", "#f5f6f8"),
     ("text-secondary", "#a8adb5"), ("text-dim", "#8e949d"), ("text-faint", "#7f858e"),
     ("text-disabled", "#555b64"), ("background", "#0d0e10"), ("surface", "#24272d"),
     ("border", "#30343b"), ("border-soft", "#2c3036"), ("warning", "#f2b84b"),
+    ("success", "#43d17a"), ("danger", "#ff5c5c"), ("notice", "#ffc94a"),
+    ("dimmed", "#6f757e"), ("avatar-fill", "#11151a"),
+    ("shape.radius-xs", "4"), ("shape.radius-s", "8"), ("shape.radius-m", "12"),
+    ("shape.radius-l", "16"), ("shape.radius-xl", "28"),
+    ("motion.speed", "1"), ("font.scale", "1"),
 ];
+
+/* The theme's font scale, multiplied into the device Text Size
+ * (apply_text_size). f32 bits. */
+static FONT_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+pub fn font_scale() -> f32 {
+    f32::from_bits(FONT_SCALE.load(Ordering::Relaxed))
+}
 
 fn parse_color(v: &str) -> Option<Color> {
     let hex = v.strip_prefix('#')?;
@@ -32,41 +50,368 @@ fn parse_color(v: &str) -> Option<Color> {
     Some(Color::from_rgb_u8((n >> 16) as u8, (n >> 8) as u8, n as u8))
 }
 
-/* Token values of a theme folder: defaults overridden by valid entries. */
-pub fn load(path: &str) -> Vec<(String, Color)> {
-    let text = std::fs::read_to_string(format!("{path}/theme.conf")).unwrap_or_default();
-    DEFAULTS
+/* The tokens file of a theme folder: compiled (themectl build; its
+ * default mood), else a format 1 theme.conf. */
+pub fn tokens_file(dir: &str) -> String {
+    let compiled = format!("{dir}/compiled/tokens.conf");
+    if std::path::Path::new(&compiled).is_file() { compiled } else { format!("{dir}/theme.conf") }
+}
+
+/* Every token of a tokens file, the built-in value where it is missing
+ * or invalid (checked again in apply). */
+pub fn load(file: &str) -> Vec<(String, String)> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    /* Asset paths are relative to the theme folder (the one holding
+     * compiled/), or absolute for a base theme's. */
+    let dir = std::path::Path::new(file)
+        .parent()
+        .map(|p| if p.ends_with("compiled") { p.parent().unwrap_or(p) } else { p })
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let font = text
+        .lines()
+        .find_map(|l| l.strip_prefix("font.ui="))
+        .map(|f| if f.starts_with('/') { f.to_owned() } else { format!("{dir}/{f}") })
+        .unwrap_or_default();
+    std::iter::once(("font.ui".to_owned(), font))
+        .chain(std::iter::once(("dir".to_owned(), dir.clone())))
+        .chain(DEFAULTS
         .iter()
         .map(|(k, d)| {
             let v = text
                 .lines()
                 .find_map(|l| l.strip_prefix(*k).and_then(|r| r.strip_prefix('=')))
-                .and_then(|v| parse_color(v.trim()))
-                .unwrap_or_else(|| parse_color(d).unwrap());
+                .map(|v| v.trim().to_owned())
+                .unwrap_or_else(|| (*d).to_owned());
             ((*k).to_owned(), v)
-        })
+        }))
         .collect()
 }
 
-pub fn apply(ui: &HomeWindow, tokens: &[(String, Color)]) {
+thread_local! {
+    /* Font files registered with Slint (path -> family), once each. */
+    static FONTS: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/* The family name of a theme font, registered on first use; None for no
+ * font or one that does not load (the built-in Cantarell stays). */
+fn font_family(path: &str) -> Option<String> {
+    if path.is_empty() {
+        return None;
+    }
+    if let Some(f) = FONTS.with(|c| c.borrow().iter().find(|(p, _)| p == path).map(|(_, f)| f.clone())) {
+        return Some(f);
+    }
+    let data = std::fs::read(path).ok()?;
+    use slint::fontique_011::fontique;
+    let mut collection = slint::fontique_011::shared_collection();
+    let fonts = collection.register_fonts(fontique::Blob::new(std::sync::Arc::new(data)), None);
+    let family = fonts.first().and_then(|(id, _)| collection.family_name(*id)).map(str::to_owned)?;
+    FONTS.with(|c| c.borrow_mut().push((path.to_owned(), family.clone())));
+    Some(family)
+}
+
+/* The theme's free layout of Home (compiled layout-<class>.tsv, the class
+ * of this window): decorations behind / in front of the native rows (array
+ * order = z order), and the rows' own rectangle when the theme places a
+ * list bound to rows. No layout file = the built-in Home, untouched. */
+/* The screen class of this window (the theme compiler's 4:3, 3:2, 1:1,
+ * 16:9), its logical size and the window's. */
+fn class(ui: &HomeWindow) -> (&'static str, f32, f32, f32, f32) {
+    let size = ui.window().size().to_logical(ui.window().scale_factor());
+    let (w, h) = (size.width.max(1.0), size.height.max(1.0));
+    let aspect = w / h;
+    let (class, cw, ch) = if aspect > 1.65 {
+        ("16x9", 1280.0, 720.0)
+    } else if aspect > 1.42 {
+        ("3x2", 720.0, 480.0)
+    } else if aspect > 1.15 {
+        ("4x3", 640.0, 480.0)
+    } else {
+        ("1x1", 640.0, 640.0)
+    };
+    (class, cw, ch, w, h)
+}
+
+fn apply_home_layout(ui: &HomeWindow, dir: &str) {
+    let (class, cw, ch, w, h) = class(ui);
+    let (sx, sy) = (w / cw, h / ch);
+    let u = ch / 480.0;
+    let text = if dir.is_empty() { String::new() } else { std::fs::read_to_string(format!("{dir}/compiled/layout-{class}.tsv")).unwrap_or_default() };
+    let mut els: Vec<(String, ThemeEl)> = vec![];
+    let mut rows: Option<(f32, f32, f32, f32)> = None;
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() >= 11 && f[0] == "E" && f[1] == "home" && f[3].is_empty() {
+            let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+            let (x, y, ew, eh) = (n(5) * sx, n(6) * sy, n(7) * sx, n(8) * sy);
+            if f[4] == "list" {
+                if rows.is_none() {
+                    rows = Some((x, y, ew, eh));
+                }
+                continue;
+            }
+            els.push((f[2].to_owned(), ThemeEl {
+                kind: f[4].into(),
+                x, y, w: ew, h: eh,
+                rot: n(9),
+                front: rows.is_some(),
+                ink: parse_color(DEFAULTS[5].1).unwrap_or_default(),
+                size: 16.0 * u * sy,
+                ..Default::default()
+            }));
+        } else if f.len() >= 5 && f[0] == "P" && f[1] == "home" {
+            let Some((_, el)) = els.iter_mut().find(|(id, _)| id == f[2]) else { continue };
+            let v = f[4];
+            match f[3] {
+                "fill" => el.fill = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
+                "color" => el.ink = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or(el.ink),
+                "text" => el.text = v.into(),
+                "bind" => el.bind = v.into(),
+                "font_size" => el.size = v.parse::<f32>().unwrap_or(16.0) * u * sy,
+                "radius" => el.radius = v.parse::<f32>().unwrap_or(0.0) * u * sy,
+                "image" => {
+                    let p = if v.starts_with('/') { v.to_owned() } else { format!("{dir}/{v}") };
+                    el.img = slint::Image::load_from_path(std::path::Path::new(&p)).unwrap_or_default();
+                }
+                _ => {}
+            }
+        }
+    }
+    ui.set_theme_home(slint::ModelRc::new(VecModel::from(els.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
+    match rows {
+        Some((x, y, rw, rh)) => {
+            ui.set_theme_rows_x(x);
+            ui.set_theme_rows_y(y);
+            ui.set_theme_rows_w(rw);
+            ui.set_theme_rows_h(rh);
+            ui.set_theme_rows_set(true);
+        }
+        None => ui.set_theme_rows_set(false),
+    }
+}
+
+fn parse_rgba(v: &str) -> Option<Color> {
+    let hex = v.strip_prefix('#')?;
+    if hex.len() != 8 {
+        return None;
+    }
+    let n = u32::from_str_radix(hex, 16).ok()?;
+    Some(Color::from_argb_u8(n as u8, (n >> 24) as u8, (n >> 16) as u8, (n >> 8) as u8))
+}
+
+thread_local! {
+    /* The folder of the theme on screen, for a re-layout on resize. */
+    static LAYOUT_DIR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/* The window changed size (HDMI, first show): the layout of its class. */
+pub fn relayout(ui: &HomeWindow) {
+    let dir = LAYOUT_DIR.with(|d| d.borrow().clone());
+    apply_home_layout(ui, &dir);
+    apply_background(ui, &dir);
+}
+
+/* game_card.radius in logical px (f32 bits, negative = nuubOS's) and
+ * Shape.medium: the cover loaders round covers with them. */
+static CARD_RADIUS: AtomicU32 = AtomicU32::new(0xbf80_0000);
+static SHAPE_MEDIUM: AtomicU32 = AtomicU32::new(0x4140_0000);
+
+/* Corner radius of a cover `target_px` high, in physical px: the theme's,
+ * else Shape.medium but at least `frac` of the height (Look.cover-radius). */
+pub fn cover_radius(scale: f32, target_px: u32, frac: f32) -> f32 {
+    let r = f32::from_bits(CARD_RADIUS.load(Ordering::Relaxed));
+    if r >= 0.0 {
+        r * scale
+    } else {
+        (f32::from_bits(SHAPE_MEDIUM.load(Ordering::Relaxed)) * scale).max(target_px as f32 * frac)
+    }
+}
+
+/* Cover cache key part: covers shaped for another radius are not reused. */
+pub fn cover_radius_tag() -> u32 {
+    CARD_RADIUS.load(Ordering::Relaxed) ^ SHAPE_MEDIUM.load(Ordering::Relaxed)
+}
+
+/* The theme's components (compiled/components.conf): card corners, the
+ * focus look, the background and the top bar. Colours may name a token of
+ * the mood on screen. Missing file or key = nuubOS's. */
+fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
+    let text = if dir.is_empty() { String::new() } else { std::fs::read_to_string(format!("{dir}/compiled/components.conf")).unwrap_or_default() };
+    let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('='))).map(str::trim);
+    let color = |k: &str| {
+        let v = get(k)?;
+        parse_color(v).or_else(|| tokens.iter().find(|(t, _)| t == v).and_then(|(_, c)| parse_color(c)))
+    };
+    let look = ui.global::<Look>();
+    let before = cover_radius_tag();
+    let radius = get("game_card.radius.px").and_then(|v| v.parse::<f32>().ok()).filter(|r| (0.0..=48.0).contains(r));
+    CARD_RADIUS.store(radius.unwrap_or(-1.0).to_bits(), Ordering::Relaxed);
+    let medium = tokens.iter().find(|(k, _)| k == "shape.radius-m").and_then(|(_, v)| v.parse::<f32>().ok()).unwrap_or(12.0);
+    SHAPE_MEDIUM.store(medium.to_bits(), Ordering::Relaxed);
+    look.set_card_radius(radius.unwrap_or(-1.0));
+    look.set_focus_border(get("focus.variant") == Some("border"));
+    match color("focus.color") {
+        Some(c) => {
+            look.set_focus_color(c);
+            look.set_focus_color_set(true);
+        }
+        None => look.set_focus_color_set(false),
+    }
+    look.set_focus_width(get("focus.width").and_then(|v| v.parse::<f32>().ok()).filter(|w| (1.0..=8.0).contains(w)).unwrap_or(3.0));
+    let kind = match get("background.variant") {
+        Some("gradient") => match (color("background.from"), color("background.to")) {
+            (Some(from), Some(to)) => {
+                look.set_background_from(from);
+                look.set_background_to(to);
+                look.set_background_angle(get("background.angle").and_then(|v| v.parse().ok()).unwrap_or(180.0));
+                1
+            }
+            _ => 0,
+        },
+        Some("image") => 2,
+        _ => 0,
+    };
+    look.set_background_kind(kind);
+    BACKGROUND.with(|b| *b.borrow_mut() = (if kind == 2 { text.clone() } else { String::new() }, String::new()));
+    apply_background(ui, dir);
+    look.set_top_bar_minimal(get("top_bar.variant") == Some("minimal"));
+    if cover_radius_tag() != before {
+        crate::library::relocalize(ui);
+    }
+}
+
+thread_local! {
+    /* components.conf of an image background, and what is on screen
+     * (picture path + how it is drawn), so a re-apply or a resize within
+     * the class reloads nothing. */
+    static BACKGROUND: std::cell::RefCell<(String, String)> = const { std::cell::RefCell::new((String::new(), String::new())) };
+}
+
+/* The renderer has (or no longer has) its OpenGL underlay. */
+pub fn underlay_ready(ui: &HomeWindow) {
+    BACKGROUND.with(|b| b.borrow_mut().1.clear());
+    let dir = LAYOUT_DIR.with(|d| d.borrow().clone());
+    apply_background(ui, &dir);
+}
+
+/* The background of this window's class: drawn by the OpenGL underlay
+ * when there is one (underlay.rs: a FemtoVG fill of the window costs the
+ * Mali-G31 ~5 ms a frame), else by Home's own elements (Look). */
+fn apply_background(ui: &HomeWindow, dir: &str) {
+    use crate::underlay::{self, Background};
+    let look = ui.global::<Look>();
+    let gl = underlay::available();
+    look.set_background_underlay(gl);
+    match look.get_background_kind() {
+        1 => {
+            let rgb = |c: Color| [c.red() as f32 / 255.0, c.green() as f32 / 255.0, c.blue() as f32 / 255.0];
+            if gl {
+                underlay::set(ui, Background::Gradient(rgb(look.get_background_from()), rgb(look.get_background_to()), look.get_background_angle()));
+            }
+        }
+        2 => {
+            let (class, ..) = class(ui);
+            let (conf, shown) = BACKGROUND.with(|b| b.borrow().clone());
+            let rel = conf.lines().find_map(|l| l.strip_prefix(&format!("background.file.{class}=")).map(str::to_owned));
+            let path = rel.map(|r| format!("{dir}/{r}")).unwrap_or_default();
+            let key = format!("{path}|{gl}");
+            if key == shown {
+                return;
+            }
+            let ok = if path.is_empty() {
+                false
+            } else if gl {
+                look.set_background_image(slint::Image::default());
+                match image::open(&path).map(|i| i.to_rgb8()) {
+                    Ok(img) => {
+                        let (w, h) = img.dimensions();
+                        underlay::set(ui, Background::Picture(std::rc::Rc::new((w, h, img.into_raw())), path.clone()));
+                        true
+                    }
+                    Err(_) => false,
+                }
+            } else {
+                match slint::Image::load_from_path(std::path::Path::new(&path)) {
+                    Ok(img) => {
+                        look.set_background_image(img);
+                        true
+                    }
+                    Err(_) => false,
+                }
+            };
+            if !ok {
+                look.set_background_kind(0);
+                underlay::set(ui, Background::None);
+            }
+            BACKGROUND.with(|b| b.borrow_mut().1 = key);
+        }
+        _ => underlay::set(ui, Background::None),
+    }
+}
+
+pub fn apply(ui: &HomeWindow, tokens: &[(String, String)]) {
+    let dir = tokens.iter().find(|(k, _)| k == "dir").map(|(_, d)| d.clone()).unwrap_or_default();
+    LAYOUT_DIR.with(|d| *d.borrow_mut() = dir.clone());
+    apply_home_layout(ui, &dir);
+    apply_components(ui, &dir, tokens);
     let t = ui.global::<Theme>();
-    for (k, c) in tokens {
+    let shape = ui.global::<Shape>();
+    for (k, v) in tokens {
+        let default = DEFAULTS.iter().find(|d| d.0 == k).map(|d| d.1).unwrap_or("");
+        if let Some(name) = k.strip_prefix("shape.") {
+            let px = v.parse::<f32>().ok().filter(|x| (0.0..=64.0).contains(x)).unwrap_or_else(|| default.parse().unwrap_or(0.0));
+            match name {
+                "radius-xs" => shape.set_extra_small(px),
+                "radius-s" => shape.set_small(px),
+                "radius-m" => shape.set_medium(px),
+                "radius-l" => shape.set_large(px),
+                "radius-xl" => shape.set_extra_large(px),
+                _ => {}
+            }
+            continue;
+        }
         match k.as_str() {
-            "accent" => t.set_accent(*c),
-            "accent-light" => t.set_accent_light(*c),
-            "accent-muted" => t.set_accent_muted(*c),
-            "accent-text" => t.set_accent_text(*c),
-            "focus-fill" => t.set_focus_fill(*c),
-            "text" => t.set_text(*c),
-            "text-secondary" => t.set_text_secondary(*c),
-            "text-dim" => t.set_text_dim(*c),
-            "text-faint" => t.set_text_faint(*c),
-            "text-disabled" => t.set_text_disabled(*c),
-            "background" => t.set_background(*c),
-            "surface" => t.set_surface(*c),
-            "border" => t.set_border(*c),
-            "border-soft" => t.set_border_soft(*c),
-            "warning" => t.set_warning(*c),
+            "font.ui" => {
+                let family = font_family(v).unwrap_or_else(|| "Cantarell".to_owned());
+                ui.set_theme_font_family(family.into());
+                continue;
+            }
+            "motion.speed" => {
+                let speed = v.parse::<f32>().ok().filter(|x| (0.5..=2.0).contains(x)).unwrap_or(1.0);
+                ui.global::<Motion>().set_factor(1.0 / speed);
+                continue;
+            }
+            "font.scale" => {
+                let scale = v.parse::<f32>().ok().filter(|x| (0.8..=1.3).contains(x)).unwrap_or(1.0);
+                FONT_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+                crate::apply_text_size(ui, ui.get_text_size());
+                continue;
+            }
+            _ => {}
+        }
+        let Some(c) = parse_color(v).or_else(|| parse_color(default)) else { continue };
+        match k.as_str() {
+            "accent" => t.set_accent(c),
+            "accent-light" => t.set_accent_light(c),
+            "accent-muted" => t.set_accent_muted(c),
+            "accent-text" => t.set_accent_text(c),
+            "focus-fill" => t.set_focus_fill(c),
+            "text" => t.set_text(c),
+            "text-secondary" => t.set_text_secondary(c),
+            "text-dim" => t.set_text_dim(c),
+            "text-faint" => t.set_text_faint(c),
+            "text-disabled" => t.set_text_disabled(c),
+            "background" => t.set_background(c),
+            "surface" => t.set_surface(c),
+            "border" => t.set_border(c),
+            "border-soft" => t.set_border_soft(c),
+            "warning" => t.set_warning(c),
+            "success" => t.set_success(c),
+            "danger" => t.set_danger(c),
+            "notice" => t.set_notice(c),
+            "dimmed" => t.set_dimmed(c),
+            "avatar-fill" => t.set_avatar_fill(c),
             _ => {}
         }
     }
@@ -107,19 +452,19 @@ pub fn apply_active(ui: &HomeWindow) {
     let weak = ui.as_weak();
     thread::spawn(move || {
         let who = if user.is_empty() { last_user() } else { user.clone() };
-        let path = if who.is_empty() || safe_mode() {
-            String::new()
-        } else {
-            let out = tool(&["selected", &who]);
-            out.lines().find_map(|l| l.strip_prefix("path=")).unwrap_or("").to_owned()
-        };
-        let tokens = load(&path);
-        let name = current_name(&path);
+        let out = if who.is_empty() || safe_mode() { String::new() } else { tool(&["selected", &who]) };
+        let get = |k: &str| out.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
+        let tokens = load(&get("tokens="));
+        let name = get("name=");
+        let name = if name.is_empty() { "nuubOS".to_owned() } else { name };
         /* The lifecycle splash (kernel, labwc, nuubUI) wears this Mood
          * from the next restart or power off on. */
         if !safe_mode() && !user.is_empty() {
             let _ = tool(&["splash-palette"]);
         }
+        /* Its sounds and Home music (audiod reads the links); in safe mode
+         * or with no user at all, nuubOS's own. */
+        let _ = tool(&["assets", if safe_mode() || who.is_empty() { "none" } else { &who }]);
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
                 apply(&ui, &tokens);
@@ -160,7 +505,7 @@ pub fn open_choice(ui: &HomeWindow) {
 /* Dropdown focus moved: show that theme on the real UI. */
 pub fn preview(ui: &HomeWindow, path: &str) {
     if !safe_mode() {
-        apply(ui, &load(path));
+        apply(ui, &load(&tokens_file(path)));
     }
 }
 
@@ -177,12 +522,4 @@ pub fn select(ui: &HomeWindow, path: String) {
             }
         });
     });
-}
-
-/* The selected theme's name for the General row. */
-pub fn current_name(path: &str) -> String {
-    std::fs::read_to_string(format!("{path}/theme.conf"))
-        .ok()
-        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("NAME=").map(str::to_owned)))
-        .unwrap_or_else(|| "nuubOS".into())
 }

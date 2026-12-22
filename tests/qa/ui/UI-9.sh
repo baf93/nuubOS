@@ -36,3 +36,4 @@ check "Scheduled, now outside the window: back to the Color Temperature" bash -c
 check "bad values refused" bash -c "! dctl temperature 9000 && ! dctl night-light-strength 5 && ! dctl night-light-schedule 25:00 07:00 && ! dctl night-light dim"
 restore; trap - EXIT
 check "user values restored" test "$(dctl temperature) $(dctl night-light | grep -v '^active=' | tr '\n' ' ')" = "$t0 $(echo "$n0" | grep -v '^active=' | tr '\n' ' ')"
+qa_done

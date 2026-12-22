@@ -131,6 +131,11 @@ struct Details {
     frameskip_supported: bool,
     frameskip: String,
     frameskip_default: String,
+    /* Video Driver (RetroArch cores that can use Vulkan): "" = Auto,
+     * "vulkan" or "gl"; the default is the one Auto gives. */
+    video_supported: bool,
+    video: String,
+    video_default: String,
     /* System Settings (GitHub #12): the system's own values a game
      * inherits ("" = none), and for a system the games with their own. */
     system_core: String,
@@ -141,6 +146,7 @@ struct Details {
     system_pak: String,
     system_resolution: String,
     system_frameskip: String,
+    system_video: String,
     games: i32,
     /* Controls (user request 2026-10-29): the system's pad buttons
      * (control, label: "" = the control's name, "#n" = string n) and the
@@ -414,6 +420,9 @@ fn parse_game_settings(reply: &str, d: &mut Details) {
             "frameskip_supported" => d.frameskip_supported = value == "1",
             "frameskip" => d.frameskip = value.into(),
             "frameskip_default" => d.frameskip_default = value.into(),
+            "video_supported" => d.video_supported = value == "1",
+            "video" => d.video = value.into(),
+            "video_default" => d.video_default = value.into(),
             "system_core" => d.system_core = value.into(),
             "system_aspect" => d.system_aspect = value.into(),
             "system_scaling" => d.system_scaling = value.into(),
@@ -422,6 +431,7 @@ fn parse_game_settings(reply: &str, d: &mut Details) {
             "system_pak" => d.system_pak = value.into(),
             "system_resolution" => d.system_resolution = value.into(),
             "system_frameskip" => d.system_frameskip = value.into(),
+            "system_video" => d.system_video = value.into(),
             "games" => d.games = value.parse().unwrap_or(0),
             "pad" => d.pad = pairs_list(value),
             "remap" => d.remap = pairs_list(value),
@@ -750,6 +760,13 @@ fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &
         r.detail = tr(ui, 1466, "Auto skips frames only when the game slows down").into();
         rows.push(("frameskip".into(), r, true));
     }
+    if d.video_supported {
+        let value = if !d.video.is_empty() { video_label(ui, &d.video) }
+            else { inherited_label(ui, &d.system_video, video_label(ui, &d.system_video), video_label(ui, &d.video_default)) };
+        let mut r = nav(tr(ui, 1581, "Video Driver"), value);
+        r.detail = tr(ui, 1582, "Choose OpenGL if the game looks wrong").into();
+        rows.push(("video".into(), r, true));
+    }
     /* Emulated games only (ports and applications have no game pad). */
     if !d.cores.is_empty() {
         let custom = tr(ui, 1463, "Custom");
@@ -779,8 +796,8 @@ fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &
 
 /* The page's order; the sections start at "aspect", SPEED_ROWS, "core" and
  * "pak" or "controls". */
-const GAME_SETTINGS_ORDER: [&str; 13] = ["aspect", "scaling", "filter", "resolution", "frameskip", "accuracy", "core",
-    "pak", "controls", "sys-open", "sys-games", "sys-reset", "reset"];
+const GAME_SETTINGS_ORDER: [&str; 14] = ["aspect", "scaling", "filter", "resolution", "frameskip", "accuracy", "core",
+    "video", "pak", "controls", "sys-open", "sys-games", "sys-reset", "reset"];
 const SPEED_ROWS: [&str; 3] = ["resolution", "frameskip", "accuracy"];
 
 /* PICTURE (J2ME also keeps its phone Resolution here), SPEED (only
@@ -1503,7 +1520,7 @@ fn load_details_then(ui: &HomeWindow, id: String, open: bool) {
     /* The hero cover is decoded at its on-screen height (physical px). */
     let scale = ui.window().scale_factor();
     let target = ((ui.window().size().height as f32 * 0.62) as u32).max(64).div_ceil(32) * 32;
-    let radius = (12.0 * scale).max(target as f32 * 0.04);
+    let radius = crate::themes::cover_radius(scale, target, 0.04);
     thread::spawn(move || {
         let mut d = Details::default();
         parse_details(&library(&format!("DETAILS\t{id}"), true), &mut d);
@@ -2067,6 +2084,22 @@ fn open_frameskip_choice(ui: &HomeWindow) {
     open_settings_choice(ui, "game-frameskip", &tr(ui, 1464, "Frameskip"), options, &d.frameskip);
 }
 
+fn video_label(ui: &HomeWindow, v: &str) -> String {
+    if v == "gl" { tr(ui, 1584, "OpenGL") } else { tr(ui, 1583, "Vulkan") }
+}
+
+/* Auto (inherited), Vulkan or OpenGL: offered only where the core can use
+ * Vulkan (emud video_supported). */
+fn open_video_choice(ui: &HomeWindow) {
+    let d = scope_details(ui);
+    let mut options = vec![(String::new(), inherited_label(ui, &d.system_video,
+        video_label(ui, &d.system_video), video_label(ui, &d.video_default)))];
+    for v in ["vulkan", "gl"] {
+        options.push((v.to_owned(), video_label(ui, v)));
+    }
+    open_settings_choice(ui, "game-video", &tr(ui, 1581, "Video Driver"), options, &d.video);
+}
+
 /* Nintendo 64: Rumble Pak (the default, stored empty) or Controller Pak. */
 fn open_pak_choice(ui: &HomeWindow) {
     let d = scope_details(ui);
@@ -2191,6 +2224,7 @@ fn settings_confirm(ui: &HomeWindow, key: &str) -> bool {
         "pak" => open_pak_choice(ui),
         "resolution" => open_resolution_choice(ui),
         "frameskip" => open_frameskip_choice(ui),
+        "video" => open_video_choice(ui),
         "controls" => show_controls(ui, true),
         k if k.starts_with("ctl:") => open_remap_choice(ui, &k[4..]),
         "ctl-reset" => {
@@ -2232,6 +2266,7 @@ pub fn apply_choice(ui: &HomeWindow, context: &str, value: String) {
         "game-pak" => game_set(ui, "pak", value),
         "game-resolution" => game_set(ui, "resolution", value),
         "game-frameskip" => game_set(ui, "frameskip", value),
+        "game-video" => game_set(ui, "video", value),
         c if c.starts_with("game-remap:") => game_set(ui, &format!("remap_{}", &c[11..]), value),
         "emu-slots" => {
             let current: i32 = STATE.with(|st| emu_get(&st.borrow(), "slots")).parse().unwrap_or(0);

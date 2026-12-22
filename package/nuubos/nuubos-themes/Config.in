@@ -1,6 +1,9 @@
 config BR2_PACKAGE_NUUBOS_THEMES
 	bool "nuubos-themes"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_RUSTC
 	help
 	  EPIC-008 Themes: nuubos-themectl (validation, install, update,
 	  removal and the per-user selection of theme packages) and the
-	  built-in themes. Packages hold presentation tokens only.
+	  built-in themes, and nuubos-theme-build, the theme compiler
+	  (theme.json format 2, docs/dev/theming.md). Themes are data.

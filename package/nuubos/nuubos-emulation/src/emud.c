@@ -226,6 +226,11 @@
  * runs with emud's rights. */
 #define USER_EMULATORS USERDATA "/emulators"
 #define USER_EMU_PREFIX "user_"
+/* The same kind of emulator defined by nuubOS for an engine the user
+ * copies (Pocket Native for 3DS, 2026-12-22): its manifest and launcher
+ * ship in the image, the program it runs is the user's, so it runs in the
+ * same sandbox. A user folder of the same id wins. */
+#define SYS_EMULATORS "/usr/share/nuubos/emulators"
 #ifndef PORTS_SOCKET
 #define PORTS_SOCKET RUN_ROOT "/portsd.sock"
 #endif
@@ -524,6 +529,7 @@ struct session {
 	bool picture_integer;
 	char picture_filter[8];
 	char picture_explicit[32];  /* the ones nuubOS's settings name: aspect,integer,filter */
+	char video[8];  /* the game's Video Driver, "" = Auto (NUUBOS_VIDEO) */
 	/* Per-game Square Pixels: NUUBOS_RA_PIXEL_CROP (patch 0014). */
 	bool pixel_crop;
 	/* RetroArch draws with Vulkan (PanVK): every core but the ones with a
@@ -658,6 +664,9 @@ struct game_overrides {
 	char resolution[16];
 	/* Frameskip: "" (the user's core option), "off", "auto" or "max". */
 	char frameskip[8];
+	/* Video driver of a RetroArch core with a Vulkan renderer: "" (Auto,
+	 * session_vulkan()), "vulkan" or "gl" (user decision 2026-12-22). */
+	char video[8];
 	/* Frame-rate aware CPU limit: the step the game needed, its next
 	 * launch starts there (no stutter at every launch while it climbs). */
 	char cpu_level[4];
@@ -2461,6 +2470,7 @@ static const char *osd_font(const char *user)
 static void content_base_name(const char *content, char *out, size_t size);
 static bool list_has(const char *list, const char *name);
 static bool user_emulator(const char *core, const char *system, char *name, size_t name_size);
+static void user_emulator_value(const char *core, const char *key, char *out, size_t size);
 
 /* A field ("key = "value"") of a core's libretro core-info file; "" when
  * the file or the field is missing. */
@@ -2476,6 +2486,13 @@ static void core_info_value(const char *core, const char *key, char *out, size_t
 	if (!strncmp(core, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX))) {
 		if (!strcmp(key, "display_name") || !strcmp(key, "corename"))
 			(void)user_emulator(core, NULL, out, size);
+		/* VIDEO= (its default driver, "gl" or "vulkan") and
+		 * VIDEO_SETTING= ("<file in its config folder> <key>") stand
+		 * for a standalone emulator's info fields. */
+		else if (!strcmp(key, "nuubos_video_driver"))
+			user_emulator_value(core, "VIDEO", out, size);
+		else if (!strcmp(key, "nuubos_video_setting"))
+			user_emulator_value(core, "VIDEO_SETTING", out, size);
 		return;
 	}
 	snprintf(path, sizeof(path), CORE_INFO_DIR "/%s_libretro.info", core);
@@ -2612,6 +2629,35 @@ static void downloaded_cores(const char *system, char *out, size_t size)
 static char resolved_machine[64];
 static char resolved_media[256];
 
+/* One KEY= of a user (or nuubOS-defined) emulator's manifest; "" when
+ * missing. */
+static void user_emulator_value(const char *core, const char *key, char *out, size_t size)
+{
+	char path[PATH_MAX], line[512];
+	const char *id = core + strlen(USER_EMU_PREFIX);
+	size_t klen = strlen(key);
+	FILE *fp;
+
+	out[0] = '\0';
+	if (strncmp(core, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX)) || !id[0] || strchr(id, '/') || strstr(id, ".."))
+		return;
+	snprintf(path, sizeof(path), USER_EMULATORS "/%s/emulator.conf", id);
+	if (!(fp = fopen(path, "r"))) {
+		snprintf(path, sizeof(path), SYS_EMULATORS "/%s/emulator.conf", id);
+		if (!(fp = fopen(path, "r")))
+			return;
+	}
+	while (fgets(line, sizeof(line), fp)) {
+		trim(line);
+		if (!strncmp(line, key, klen) && line[klen] == '=') {
+			copy_text(out, size, line + klen + 1);
+			trim(out);
+			break;
+		}
+	}
+	fclose(fp);
+}
+
 /* A user emulator: "user_<id>" with a manifest that has EXEC and, when
  * system is given, lists it in SYSTEMS. name gets NAME (or the id). */
 static bool user_emulator(const char *core, const char *system, char *name, size_t name_size)
@@ -2628,8 +2674,11 @@ static bool user_emulator(const char *core, const char *system, char *name, size
 	if (!len || len > 63 || id[0] == '-' || strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") != len)
 		return false;
 	snprintf(path, sizeof(path), USER_EMULATORS "/%s/emulator.conf", id);
-	if (!(fp = fopen(path, "r")))
-		return false;
+	if (!(fp = fopen(path, "r"))) {
+		snprintf(path, sizeof(path), SYS_EMULATORS "/%s/emulator.conf", id);
+		if (!(fp = fopen(path, "r")))
+			return false;
+	}
 	while (fgets(line, sizeof(line), fp)) {
 		char *eq, *key;
 
@@ -2665,22 +2714,26 @@ static bool user_emulator(const char *core, const char *system, char *name, size
 /* The user emulators of a system, appended to a comma list. */
 static void user_emulators(const char *system, char *out, size_t size)
 {
-	struct dirent **names = NULL;
-	int n = scandir(USER_EMULATORS, &names, NULL, alphasort);
+	static const char *const dirs[] = { SYS_EMULATORS, USER_EMULATORS };
 
-	for (int i = 0; i < n; i++) {
-		char core[80];
+	for (size_t d = 0; d < sizeof(dirs) / sizeof(dirs[0]); d++) {
+		struct dirent **names = NULL;
+		int n = scandir(dirs[d], &names, NULL, alphasort);
 
-		snprintf(core, sizeof(core), USER_EMU_PREFIX "%s", names[i]->d_name);
-		if (names[i]->d_name[0] != '.' && user_emulator(core, system, NULL, 0) &&
-		    !list_has(out, core) && strlen(out) + strlen(core) + 2 < size) {
-			if (out[0])
-				strcat(out, ",");
-			strcat(out, core);
+		for (int i = 0; i < n; i++) {
+			char core[80];
+
+			snprintf(core, sizeof(core), USER_EMU_PREFIX "%s", names[i]->d_name);
+			if (names[i]->d_name[0] != '.' && user_emulator(core, system, NULL, 0) &&
+			    !list_has(out, core) && strlen(out) + strlen(core) + 2 < size) {
+				if (out[0])
+					strcat(out, ",");
+				strcat(out, core);
+			}
+			free(names[i]);
 		}
-		free(names[i]);
+		free(names);
 	}
-	free(names);
 }
 
 /* "core_name=user_<id>\t<NAME>" lines (GAME_SETTINGS) for the user
@@ -2808,6 +2861,26 @@ static bool resolve_core_ex(const char *system, char *core, size_t core_size,
 			found = true;
 		}
 	}
+	/* Still none: the system's first user (or nuubOS-defined) emulator,
+	 * the only kind a system like 3DS (Pocket Native) has. */
+	if (!found) {
+		char extra[512] = "";
+		char *comma;
+
+		user_emulators(system, extra, sizeof(extra));
+		if ((comma = strchr(extra, ',')))
+			*comma = '\0';
+		if (extra[0]) {
+			copy_text(core, core_size, extra);
+			if (path_size)
+				path[0] = '\0';
+			if (update_machine) {
+				resolved_machine[0] = '\0';
+				resolved_media[0] = '\0';
+			}
+			found = true;
+		}
+	}
 	return found;
 }
 
@@ -2919,6 +2992,8 @@ static void load_overrides_at(const char *path, struct game_overrides *o)
 			copy_text(o->resolution, sizeof(o->resolution), eq);
 		else if (!strcmp(line, "frameskip"))
 			copy_text(o->frameskip, sizeof(o->frameskip), eq);
+		else if (!strcmp(line, "video"))
+			copy_text(o->video, sizeof(o->video), eq);
 		else if (!strcmp(line, "cpu_level"))
 			copy_text(o->cpu_level, sizeof(o->cpu_level), eq);
 		else if (!strncmp(line, "remap_", 6) && remap_index(line + 6) >= 0)
@@ -2959,14 +3034,14 @@ static void load_system_overrides(const char *user, const char *system, struct g
 static bool system_keys_set(const struct game_overrides *o)
 {
 	return o->core[0] || o->aspect[0] || o->scaling[0] || o->filter[0] || o->accuracy[0] || o->n64_pak[0] ||
-	       o->resolution[0] || o->frameskip[0] || remap_set(o);
+	       o->resolution[0] || o->frameskip[0] || o->video[0] || remap_set(o);
 }
 
 static void clear_system_keys(struct game_overrides *o)
 {
 	o->core[0] = o->aspect[0] = o->scaling[0] = o->filter[0] = o->accuracy[0] = o->n64_pak[0] =
 		o->resolution[0] = '\0';
-	o->frameskip[0] = '\0';
+	o->frameskip[0] = o->video[0] = '\0';
 	memset(o->remap, 0, sizeof(o->remap));
 }
 
@@ -2989,6 +3064,8 @@ static void inherit_system(struct game_overrides *o, const struct game_overrides
 		copy_text(o->resolution, sizeof(o->resolution), sys->resolution);
 	if (!o->frameskip[0])
 		copy_text(o->frameskip, sizeof(o->frameskip), sys->frameskip);
+	if (!o->video[0])
+		copy_text(o->video, sizeof(o->video), sys->video);
 	for (int i = 0; i < REMAP_COUNT; i++)
 		if (!o->remap[i][0])
 			copy_text(o->remap[i], sizeof(o->remap[i]), sys->remap[i]);
@@ -3004,7 +3081,8 @@ static int save_overrides_at(const char *dir, const char *path, const struct gam
 	if (!o->core[0] && !o->aspect[0] && !o->scaling[0] && !o->filter[0] && !o->accuracy[0] &&
 	    !o->cheat_file[0] && !o->cheats[0] && !o->nds_layout[0] && !o->stylus[0] && !o->nds_corner[0] &&
 	    !o->nds_autoswap[0] &&
-	    !o->n64_pak[0] && !o->resolution[0] && !o->frameskip[0] && !o->cpu_level[0] && !remap_set(o))
+	    !o->n64_pak[0] && !o->resolution[0] && !o->frameskip[0] && !o->video[0] && !o->cpu_level[0] &&
+	    !remap_set(o))
 		return unlink(path) == 0 || errno == ENOENT ? 0 : -1;
 	if (mkdir_p(dir) != 0)
 		return -1;
@@ -3040,6 +3118,8 @@ static int save_overrides_at(const char *dir, const char *path, const struct gam
 		fprintf(fp, "resolution=%s\n", o->resolution);
 	if (o->frameskip[0])
 		fprintf(fp, "frameskip=%s\n", o->frameskip);
+	if (o->video[0])
+		fprintf(fp, "video=%s\n", o->video);
 	if (o->cpu_level[0])
 		fprintf(fp, "cpu_level=%s\n", o->cpu_level);
 	for (int i = 0; i < REMAP_COUNT; i++)
@@ -4515,11 +4595,98 @@ static bool session_wants_vulkan(const char *ra_dir, const char *core, const cha
 	return !user_shader_preset_ext(ra_dir, core, content, false, path, sizeof(path));
 }
 
+/* The driver of a session: the game's Video Driver (Game Settings) if the
+ * core can use Vulkan, else Auto: Vulkan for a game Video Filter (it beats
+ * the user's presets, write_presentation), else session_wants_vulkan(). */
+static bool session_vulkan(const char *ra_dir, const char *core, const char *content,
+			   const char *video, const char *filter)
+{
+	if (!vulkan_core(core) || !strcmp(video, "gl"))
+		return false;
+	if (!strcmp(video, "vulkan") || filter[0])
+		return true;
+	return session_wants_vulkan(ra_dir, core, content);
+}
+
+/* Game Settings offers a Video Driver: a RetroArch core that can use
+ * Vulkan, or a bundled standalone emulator whose info file names its
+ * default driver (nuubos_video_driver, "vulkan" or "gl"; its wrapper takes
+ * the game's choice as NUUBOS_VIDEO). Not native PICO-8 or a user
+ * emulator: their drivers are their own. */
+static bool video_supported(const char *core)
+{
+	char path[PATH_MAX];
+
+	if (native_core(core))
+		return false;
+	if (!strncmp(core, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX)) || standalone_core(core, path, sizeof(path))) {
+		core_info_value(core, "nuubos_video_driver", path, sizeof(path));
+		return !strcmp(path, "vulkan") || !strcmp(path, "gl");
+	}
+	return vulkan_core(core);
+}
+
+/* What Auto gives: a standalone emulator's own setting (its default as the
+ * info file names it), else session_vulkan(). */
+static const char *video_default(const char *ra_dir, const char *core, const char *content)
+{
+	char path[PATH_MAX];
+
+	if (!video_supported(core))
+		return "";
+	/* A user emulator's config folder is appdata/user_<id>, next to
+	 * RetroArch's like a standalone emulator's appdata/<core>. */
+	if (!strncmp(core, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX)) || standalone_core(core, path, sizeof(path))) {
+		char setting[128];
+		char *key;
+
+		/* The emulator's own setting where the info file says
+		 * (nuubos_video_setting = "<file in its config folder> <key>"),
+		 * so Auto shows what the user chose in the emulator. */
+		core_info_value(core, "nuubos_video_setting", setting, sizeof(setting));
+		if ((key = strchr(setting, ' ')) && !strchr(setting, '/')) {
+			char line[256];
+			const char *slash = strrchr(ra_dir, '/');
+			FILE *fp;
+
+			*key++ = '\0';
+			snprintf(path, sizeof(path), "%.*s/%s/%s",
+				 slash ? (int)(slash - ra_dir) : 0, ra_dir, core, setting);
+			if ((fp = fopen(path, "r"))) {
+				const char *found = NULL;
+				size_t klen = strlen(key);
+
+				while (!found && fgets(line, sizeof(line), fp)) {
+					char *v = line;
+
+					if (strncmp(v, key, klen) || (v[klen] != ' ' && v[klen] != '='))
+						continue;
+					if (!(v = strchr(v, '=')))
+						continue;
+					for (char *c = v; *c; c++)
+						*c = (char)toupper((unsigned char)*c);
+					if (strstr(v, "VULKAN"))
+						found = "vulkan";
+					else if (strstr(v, "OPENGL") || strstr(v, "GLES"))
+						found = "gl";
+				}
+				fclose(fp);
+				if (found)
+					return found;
+			}
+		}
+		core_info_value(core, "nuubos_video_driver", path, sizeof(path));
+		return !strcmp(path, "gl") ? "gl" : "vulkan";
+	}
+	return session_vulkan(ra_dir, core, content, "", "") ? "vulkan" : "gl";
+}
+
+/* A shader preset of the user's for the driver the session will use. */
 static bool user_shader_preset(const char *ra_dir, const char *core, const char *content,
-			       char *out, size_t size)
+			       const char *video, char *out, size_t size)
 {
 	return user_shader_preset_ext(ra_dir, core, content,
-				      session_wants_vulkan(ra_dir, core, content), out, size);
+				      session_vulkan(ra_dir, core, content, video, ""), out, size);
 }
 
 static const char *write_presentation(FILE *fp, const struct game_overrides *o,
@@ -4624,7 +4791,7 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	 * 0.55 used there since 2026-10-17 answered scanlines that were missing
 	 * because crt.glsl dropped them at exactly 2x (user, 2026-10-24: 0.25 at
 	 * 540 lines "ora meglio decisamente"). */
-	if (!o->filter[0] && user_shader_preset(ra_dir, session.core, session.content,
+	if (!o->filter[0] && user_shader_preset(ra_dir, session.core, session.content, o->video,
 						 user_preset, sizeof(user_preset))) {
 		log_msg("emud: the user's RetroArch shader preset %s", user_preset);
 		copy_text(shader, sizeof(shader), user_preset);
@@ -4647,6 +4814,7 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	snprintf(session.picture_explicit, sizeof(session.picture_explicit), "%s%s%s",
 		 o->aspect[0] ? "aspect," : "", o->scaling[0] || session.pixel_crop ? "integer," : "",
 		 o->filter[0] || crt || custom ? "filter," : "");
+	copy_text(session.video, sizeof(session.video), o->video);
 	copy_text(session.picture_filter, sizeof(session.picture_filter),
 		  custom ? "custom" :
 		  crt ? "crt" : o->filter[0] ? o->filter : "sharp");
@@ -5506,10 +5674,10 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 	if (mkdir_p(SESSION_DIR) != 0)
 		return -1;
 	/* a game Video Filter beats the user's presets (write_presentation) */
-	session.vulkan = o->filter[0] ? vulkan_core(session.core)
-				      : session_wants_vulkan(ra_dir, session.core, session.content);
+	session.vulkan = session_vulkan(ra_dir, session.core, session.content, o->video, o->filter);
 	if (!session.vulkan && vulkan_core(session.core))
-		log_msg("emud: GL for the user's GLSL shader preset");
+		log_msg(!strcmp(o->video, "gl") ? "emud: GL, the game's Video Driver" :
+			"emud: GL for the user's GLSL shader preset");
 	snprintf(session.learned_cfg, sizeof(session.learned_cfg), "%s/" LEARNED_CFG, ra_dir);
 	session.pref_count = 0;
 	{
@@ -5917,6 +6085,10 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 		setenv("NUUBOS_CONFIG", path, 1);
 		if (session.entry_state[0])
 			setenv("NUUBOS_ENTRY_STATE", session.entry_state, 1);
+		/* The game's Video Driver, for a wrapper that offers one
+		 * (video_supported); empty = the emulator's own setting. */
+		if (session.video[0] && video_supported(session.core))
+			setenv("NUUBOS_VIDEO", session.video, 1);
 		if (slash)
 			setenv("NUUBOS_GAME_NAME", slash + 1, 1);
 		setenv("SDL_JOYSTICK_HIDAPI", "0", 1);
@@ -5940,9 +6112,11 @@ static const char *launch_user_emulator(const char *saves, const char *states)
 
 	if (!user_emulator(session.core, session.system, NULL, 0))
 		return "no-core";
-	snprintf(command, sizeof(command), "LAUNCH_EMULATOR\t%s\t%s\t%s\t%s\t%s\t%s\n",
+	/* The game's Video Driver (empty = the emulator's own setting), for
+	 * an emulator whose manifest names VIDEO=. */
+	snprintf(command, sizeof(command), "LAUNCH_EMULATOR\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 		 session.core + strlen(USER_EMU_PREFIX), session.game, session.system,
-		 session.content, saves, states);
+		 session.content, saves, states, video_supported(session.core) ? session.video : "");
 	fd = connect_socket(PORTS_SOCKET, 5000);
 	if (fd < 0)
 		return "emulator";
@@ -6365,6 +6539,8 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	 * folders; the session is portsd's (Quick Menu pause/quit, play time). */
 	if (user_emu) {
 		place_bios(session.system);
+		/* RetroArch sessions take it in their config writer. */
+		copy_text(session.video, sizeof(session.video), overrides.video);
 		return launch_user_emulator(saves, session.states_dir);
 	}
 	move_renamed_core_dirs(ra_dir);
@@ -7541,7 +7717,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 	}
 	available_cores(system, cores, sizeof(cores));
 	if (!strcmp(verb, "GAME_SETTINGS") || !strcmp(verb, "SYSTEM_SETTINGS")) {
-		char out[3072];
+		char out[4096];
 		char remap[512], system_remap[512];
 		char accuracy_default[16];
 		char res_value[64];
@@ -7604,7 +7780,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		 * GAME_SETTINGS may give the game's content path as a third
 		 * field, for its game and folder presets. */
 		snprintf(ra_dir, sizeof(ra_dir), USERS_DIR "/%s/appdata/retroarch", user);
-		filter_default = user_shader_preset(ra_dir, effective, scope_system ? NULL : key,
+		filter_default = user_shader_preset(ra_dir, effective, scope_system ? NULL : key, o.video,
 						    preset, sizeof(preset)) ? "custom" :
 				 settings.crt && !strcmp(screen, "crt") ? "crt" : "sharp";
 		remap_list(&o, remap, sizeof(remap));
@@ -7617,8 +7793,10 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       "pak_supported=%d\npak=%s\n"
 			       "resolution_supported=%d\nresolution=%s\nresolution_default=%s\n"
 			       "frameskip_supported=%d\nframeskip=%s\nframeskip_default=%s\n"
+			       "video_supported=%d\nvideo=%s\nvideo_default=%s\n"
 			       "system_core=%s\nsystem_aspect=%s\nsystem_scaling=%s\nsystem_filter=%s\nsystem_accuracy=%s\n"
-			       "system_pak=%s\nsystem_resolution=%s\nsystem_frameskip=%s\ngames=%d\n"
+			       "system_pak=%s\nsystem_resolution=%s\nsystem_frameskip=%s\nsystem_video=%s\n"
+			       "games=%d\n"
 			       "pad=%s\nremap=%s\nsystem_remap=%s\n%send=1\n",
 			       effective, def_core, o.core, cores, o.aspect, o.scaling, o.filter,
 			       filter_default,
@@ -7627,8 +7805,10 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       !strcmp(system, "n64"), o.n64_pak,
 			       res != NULL || j2me_core(effective), o.resolution, res_default,
 			       fs != NULL, o.frameskip, fs ? frameskip_default(fs, def_path) : "",
+			       video_supported(effective), o.video,
+			       video_default(ra_dir, effective, scope_system ? NULL : key),
 			       sys.core[0] && list_has(cores, sys.core) ? sys.core : "", sys.aspect, sys.scaling, sys.filter,
-			       sys.accuracy, sys.n64_pak, sys.resolution, sys.frameskip,
+			       sys.accuracy, sys.n64_pak, sys.resolution, sys.frameskip, sys.video,
 			       scope_system ? system_games(user, system, false) : 0,
 			       system_pad(system), remap, system_remap, names);
 		if (len > 0 && write_all(c->fd, out, (size_t)len) != 0)
@@ -7669,6 +7849,9 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		copy_text(o.resolution, sizeof(o.resolution), value);
 	else if (!strcmp(key, "frameskip") && (!value[0] || frameskip_mode(value) >= 0))
 		copy_text(o.frameskip, sizeof(o.frameskip), value);
+	else if (!strcmp(key, "video") &&
+		 (!value[0] || !strcmp(value, "vulkan") || !strcmp(value, "gl")))
+		copy_text(o.video, sizeof(o.video), value);
 	/* Controls: "remap" clears them all (Reset Controls); remap_<control>
 	 * takes another control, "none" or "" (inherited). */
 	else if (!strcmp(key, "remap") && !value[0])

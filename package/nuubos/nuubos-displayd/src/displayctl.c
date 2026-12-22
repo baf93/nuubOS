@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define BACKLIGHT_CLASS_DIR "/sys/class/backlight"
@@ -38,9 +39,10 @@ static void usage(const char *argv0)
 		"  %s temperature-supported\n"
 		"  %s night-light [off|on|auto]\n"
 		"  %s night-light-strength 10..100\n"
-		"  %s night-light-schedule HH:MM HH:MM\n",
+		"  %s night-light-schedule HH:MM HH:MM\n"
+		"  %s tv-signal [auto|480i|576i]\n",
 		argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0,
-		argv0, argv0, argv0);
+		argv0, argv0, argv0, argv0);
 }
 
 static int parse_percent(const char *text, unsigned int *value)
@@ -797,6 +799,94 @@ static int command_reset(void)
 	return 0;
 }
 
+/*
+ * TV Signal (Settings > System > EXPERIMENTAL): HDMI_TV_SIGNAL=auto|480i|576i
+ * in nuubos.conf, 480i/576i for CRT TVs behind an HDMI adapter (kernel
+ * 0120, wlroots 0004). nuubos-wl-output-apply reads it; a change applies it
+ * at once while HDMI is connected. Status: mode=, connected=, 480i=, 576i=
+ * (the connected sink offers that mode).
+ */
+#define OUTPUT_APPLY "/usr/bin/nuubos-wl-output-apply"
+
+static void tv_signal_scan(bool *connected, bool *has480, bool *has576)
+{
+	DIR *dir = opendir(DRM_CLASS_DIR);
+	struct dirent *entry;
+
+	*connected = *has480 = *has576 = false;
+	if (!dir)
+		return;
+	while ((entry = readdir(dir))) {
+		char path[512], line[64];
+		FILE *f;
+
+		if (!strstr(entry->d_name, "-HDMI-A-"))
+			continue;
+		snprintf(path, sizeof(path), DRM_CLASS_DIR "/%s/status", entry->d_name);
+		f = fopen(path, "r");
+		if (!f)
+			continue;
+		if (!fgets(line, sizeof(line), f) || strncmp(line, "connected", 9)) {
+			fclose(f);
+			continue;
+		}
+		fclose(f);
+		*connected = true;
+		snprintf(path, sizeof(path), DRM_CLASS_DIR "/%s/modes", entry->d_name);
+		f = fopen(path, "r");
+		if (!f)
+			continue;
+		while (fgets(line, sizeof(line), f)) {
+			line[strcspn(line, "\r\n")] = '\0';
+			if (!strcmp(line, "720x480i"))
+				*has480 = true;
+			else if (!strcmp(line, "720x576i"))
+				*has576 = true;
+		}
+		fclose(f);
+	}
+	closedir(dir);
+}
+
+static int command_tv_signal(int argc, char **argv)
+{
+	bool connected, has480, has576;
+	char mode[16] = "auto";
+	pid_t pid;
+	int status;
+
+	if (argc == 2) {
+		config_value("HDMI_TV_SIGNAL", mode, sizeof(mode));
+		if (strcmp(mode, "480i") && strcmp(mode, "576i"))
+			strcpy(mode, "auto");
+		tv_signal_scan(&connected, &has480, &has576);
+		printf("mode=%s\nconnected=%d\n480i=%d\n576i=%d\n",
+		       mode, connected, has480, has576);
+		return 0;
+	}
+	if (strcmp(argv[2], "auto") && strcmp(argv[2], "480i") && strcmp(argv[2], "576i"))
+		return 2;
+	if (update_config_key("HDMI_TV_SIGNAL", argv[2]) != 0)
+		return 1;
+	tv_signal_scan(&connected, &has480, &has576);
+	if (!connected)
+		return 0;
+
+	/* The labwc session's Wayland socket (nuubUI passes its own). */
+	setenv("XDG_RUNTIME_DIR", "/run/nuubos/wayland-runtime", 0);
+	setenv("WAYLAND_DISPLAY", "wayland-0", 0);
+	pid = fork();
+	if (pid < 0)
+		return 1;
+	if (pid == 0) {
+		execl(OUTPUT_APPLY, OUTPUT_APPLY, (char *)NULL);
+		_exit(127);
+	}
+	if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status))
+		return 1;
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && strcmp(argv[1], "brightness") == 0)
@@ -835,6 +925,9 @@ int main(int argc, char **argv)
 
 	if (argc == 4 && strcmp(argv[1], "night-light-schedule") == 0)
 		return command_night_light_schedule(argv[2], argv[3]);
+
+	if ((argc == 2 || argc == 3) && strcmp(argv[1], "tv-signal") == 0)
+		return command_tv_signal(argc, argv);
 
 	usage(argv[0]);
 	return 2;

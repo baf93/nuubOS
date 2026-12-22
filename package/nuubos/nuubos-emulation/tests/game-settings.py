@@ -116,7 +116,7 @@ open(t + '/inc/nuubos/notify.h', 'w').write(open(notify_h).read())
 sa_dir = t + '/standalone'
 os.makedirs(sa_dir)
 os.makedirs(emu_share + '/standalone')
-open(emu_share + '/standalone/ppsspp_standalone.info', 'w').write('corename = "PPSSPP-nuubOS"\n')
+open(emu_share + '/standalone/ppsspp_standalone.info', 'w').write('corename = "PPSSPP-nuubOS"\nnuubos_video_driver = "vulkan"\nnuubos_video_setting = "ppsspp.ini GraphicsBackend"\n')
 open(sa_dir + '/ppsspp_standalone', 'w').write(r'''#!/bin/sh
 env | grep -E '^(NUUBOS_|SDL_GAMECONTROLLERCONFIG=)' | sort > "%s/sa-env"
 echo "$*" > "%s/sa-args"
@@ -841,6 +841,27 @@ try:
     check('GLSL preset only: GL session with it', '--set-shader %s/Snes9x/Snes9x.glslp -L' % rapre in args()
           and 'video_driver = "gl"' in session())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    # Video Driver (2026-12-22): Auto (empty) follows the rules above,
+    # Vulkan or OpenGL is the user's; only for cores that can use Vulkan.
+    check('video driver offered, auto gives GL', 'video_supported=1\nvideo=\nvideo_default=gl\n'
+          in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))
+    check('reject bad video driver', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tvideo\tdx' % game).startswith('ERR'))
+    check('video driver vulkan', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tvideo\tvulkan' % game).startswith('OK'))
+    check('forced vulkan: setting', 'video=vulkan\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))
+    launch('new')
+    check('forced vulkan beats the GLSL preset', 'video_driver = "vulkan"' in session()
+          and 'Snes9x.glslp' not in args() and '.slangp -L' in args())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tvideo\t' % game)
+    check('system video driver gl', cmd('emud.sock', 'SYSTEM_SET\tsnes\tvideo\tgl').startswith('OK')
+          and 'system_video=gl\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))
+    os.remove(rapre + '/Snes9x/Snes9x.glslp')
+    launch('new')
+    check('system gl: GL session', 'video_driver = "gl"' in session()
+          and '.glslp -L' in args())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'SYSTEM_SET\tsnes\tvideo\t')
+    open(rapre + '/Snes9x/Snes9x.glslp', 'w').write('shaders = "1"\nshader0 = "dot.glsl"\n')
     open(rapre + '/Snes9x/Snes9x.slangp', 'w').write('shaders = "1"\nshader0 = "dot.slang"\n')
     launch('new')
     check('slang preset wins: Vulkan', '--set-shader %s/Snes9x/Snes9x.slangp -L' % rapre in args()
@@ -1190,6 +1211,24 @@ try:
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     check('standalone quit writes the automatic state', os.path.exists(auto))
     cmd('emud.sock', 'SET\tslot_rotation\t1')
+    # Video Driver for a bundled standalone whose info names its default:
+    # Auto leaves the emulator's own setting, a choice arrives as NUUBOS_VIDEO.
+    check('standalone video driver offered', 'video_supported=1\nvideo=\nvideo_default=vulkan\n'
+          in cmd('emud.sock', 'GAME_SETTINGS\t%s\tpsp' % psp))
+    # Auto shows the emulator's own setting (nuubos_video_setting).
+    sacfg = base + '/appdata/ppsspp_standalone'
+    os.makedirs(sacfg, exist_ok=True)
+    open(sacfg + '/ppsspp.ini', 'w').write('[Graphics]\nGraphicsBackend = 0 (OPENGL)\n')
+    check('standalone auto follows its own setting', 'video_default=gl\n'
+          in cmd('emud.sock', 'GAME_SETTINGS\t%s\tpsp' % psp))
+    os.remove(sacfg + '/ppsspp.ini')
+    check('standalone auto: no NUUBOS_VIDEO', 'NUUBOS_VIDEO' not in open(t + '/sa-env').read())
+    cmd('emud.sock', 'GAME_SET\t%s\tpsp\tvideo\tgl' % psp)
+    os.remove(t + '/sa-env')
+    cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp); wait(lambda: os.path.exists(t + '/sa-env'))
+    check('standalone gets the video driver', 'NUUBOS_VIDEO=gl\n' in open(t + '/sa-env').read())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_SET\t%s\tpsp\tvideo\t' % psp)
     check('standalone not in the idle snapshot', 'standalone=0\n' in cmd('emud.sock', 'STATUS'))
     cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\t' % psp)
     # J2ME (FreeJ2ME-Plus): the MIDlet runtime jar lives in the image's
@@ -1279,9 +1318,11 @@ try:
     r = cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp)
     check('user emulator launch forwarded to portsd: ' + r.strip(), r.startswith('OK') and got)
     f = got[0].rstrip('\n').split('\t') if got else []
-    check('LAUNCH_EMULATOR fields', len(f) == 7 and f[0] == 'LAUNCH_EMULATOR' and f[1] == 'myemu'
+    # 8 fields: the last is the game's Video Driver, empty for an emulator
+    # whose manifest has no VIDEO= (2026-12-22).
+    check('LAUNCH_EMULATOR fields', len(f) == 8 and f[0] == 'LAUNCH_EMULATOR' and f[1] == 'myemu'
           and f[3] == 'psp' and f[4].endswith('/roms/psp/HomeBrew/EBOOT.PBP')
-          and f[5] == base + '/saves/psp' and f[6].startswith(base + '/states/psp'))
+          and f[5] == base + '/saves/psp' and f[6].startswith(base + '/states/psp') and f[7] == '')
     check('user emulator: emud stays idle', 'state=idle' in cmd('emud.sock', 'STATUS'))
     answer[0] = 'ERR busy\n'
     check('portsd busy', cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp) == 'ERR busy\n')

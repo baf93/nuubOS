@@ -31,6 +31,7 @@ static void usage(void)
 		"  pause | resume | quit\n"
 		"  portmaster check|install|cancel|remove|rollback\n"
 		"  armhf install|remove|cancel      the 32-bit runtime for armhf ports\n"
+		"  app check|install|cancel|remove ID  a third-party application of the image\n"
 		"  auto-update 0|1\n"
 		"  pre-power sleep|restart|poweroff\n");
 }
@@ -79,6 +80,13 @@ int main(int argc, char **argv)
 		/* The downloadable 32-bit runtime (docs/dev/ports-armhf.md). */
 		snprintf(command, sizeof(command), "%s\n",
 			 argv[2][0] == 'i' ? "RT_INSTALL" : argv[2][0] == 'r' ? "RT_REMOVE" : "RT_CANCEL");
+	} else if (!strcmp(verb, "app") && argc == 4 &&
+		   (!strcmp(argv[2], "check") || !strcmp(argv[2], "install") || !strcmp(argv[2], "cancel") ||
+		    !strcmp(argv[2], "remove"))) {
+		/* A downloaded third-party application (KOReader, GET=). */
+		snprintf(command, sizeof(command), "APP_%s\t%s\n",
+			 argv[2][0] == 'i' ? "INSTALL" : argv[2][0] == 'r' ? "REMOVE" : argv[2][1] == 'h' ? "CHECK" : "CANCEL",
+			 argv[3]);
 	} else if (!strcmp(verb, "auto-update") && argc == 3) {
 		snprintf(command, sizeof(command), "PM_AUTO_UPDATE\t%s\n", argv[2]);
 	} else if (!strcmp(verb, "pre-power") && argc == 3) {

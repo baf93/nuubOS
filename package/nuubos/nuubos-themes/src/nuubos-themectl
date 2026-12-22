@@ -1,34 +1,46 @@
 #!/bin/sh
-# nuubOS Themes (EPIC-008).
+# nuubOS Themes (EPIC-008, docs/dev/theming.md).
 #
-#   list                      theme=<id>\t<name>\t<author>\t<version>\t<builtin>\t<path> ... end=1
+#   list                      theme=<id>\t<name>\t<author>\t<version>\t<builtin>\t<path>\t<moods> ... end=1
 #   validate DIR              OK | ERR <reason>
-#   install SRC               a theme folder or .tar (USB, USERDATA); validated first
-#   remove ID                 user-installed only; users of it go back to the default
-#   select USER ID | selected USER
-#   tokens [USER]             <token>=#RRGGBB of the user's theme (default: the
-#                             active user), built-in values for unset tokens
+#   install [--force] SRC     a theme folder, .tar or .nuubtheme (zip); compiled
+#                             first; an older version of an installed theme is
+#                             refused unless --force
+#   inbox                     inbox=<file>\t<id>\t<name>\t<version>\t<OK|ERR ...>
+#                             for every .nuubtheme in /userdata/themes/inbox
+#   remove ID                 user-installed only; users of it go back to the
+#                             default; refused while another theme extends it
+#   select USER ID [MOOD] | selected USER
+#   moods ID                  mood=<id>\t<name> ... end=1
+#   tokens [USER]             every token of the user's theme and mood (default:
+#                             the active user)
+#   assets [USER]             links the theme's sounds and music for audiod
 #
-# A theme is a presentation package without code: theme.conf (FORMAT=1,
-# ID, NAME, AUTHOR, VERSION, MIN_NUUBUI, DESCRIPTION, LICENSE, optional
-# PREVIEW) and the color tokens nuubUI documents (accent ... warning, each
-# #RRGGBB; missing tokens keep the built-in value). Installed packages are
-# shared: built-in /usr/share/nuubos/themes, user-installed
-# /userdata/themes. The selection is per user (THEME= in the profile's
-# settings.conf). The built-in "nuubos" theme cannot be removed and is the
-# fallback for anything invalid. NUUBOS_ROOT prefixes paths for the host test.
+# A theme is a presentation package without code. Format 2: theme.json,
+# compiled by nuubos-theme-build into <theme>/compiled/ at install (built-ins
+# at image build). Format 1 (Moods): theme.conf with colour tokens, read as a
+# colour variant of the default theme and compiled the same way. Installed
+# packages are shared: built-in /usr/share/nuubos/themes, user-installed
+# /userdata/themes. The selection is per user (THEME= and MOOD= in the
+# profile's settings.conf). The built-in "nuubos" theme cannot be removed and
+# is the fallback for anything invalid. NUUBOS_ROOT prefixes paths for the
+# host test; NUUBOS_THEME_BUILD names the compiler.
 
 R="${NUUBOS_ROOT:-}"
 BUILTIN="$R/usr/share/nuubos/themes"
 INSTALLED="$R/userdata/themes"
+INBOX="$INSTALLED/inbox"
 STATE_USERS="$R/state/users"
 DEFAULT=nuubos
-NUUBUI_VERSION=0.5
-TOKENS="accent accent-light accent-muted accent-text focus-fill text text-secondary text-dim text-faint text-disabled background surface border border-soft warning"
+BUILD="${NUUBOS_THEME_BUILD:-$R/usr/bin/nuubos-theme-build}"
 
-value() { sed -n "s/^$2=//p" "$1/theme.conf" 2>/dev/null | head -n 1; }
 valid_id() { printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9-]{0,31}$'; }
 valid_uuid() { printf '%s' "$1" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; }
+has_theme() { [ -f "$1/theme.json" ] || [ -f "$1/theme.conf" ]; }
+# A compiled theme: its manifest and default tokens exist.
+compiled() { [ -f "$1/compiled/manifest.conf" ] && [ -f "$1/compiled/tokens.conf" ]; }
+meta() { sed -n "s/^$2=//p" "$1/compiled/manifest.conf" 2>/dev/null | head -n 1; }
+build() { "$BUILD" --themes "$BUILTIN" --themes "$INSTALLED" "$@"; }
 
 # "1.10" >= "1.9" style comparison of dotted numbers.
 version_ge()
@@ -42,107 +54,139 @@ version_ge()
         exit 0 }'
 }
 
+# The compiler's verdict in one line: OK, or its first error.
+verdict()
+{
+    out="$(build "$@" 2>/dev/null)"
+    if printf '%s\n' "$out" | grep -q '^OK '; then echo OK; return 0; fi
+    e="$(printf '%s\n' "$out" | grep '^ERR ' | head -n 1)"
+    echo "${e:-ERR build}"
+    return 1
+}
+
 validate()
 {
-    d="$1"
-    [ -f "$d/theme.conf" ] || { echo "ERR manifest"; return 1; }
-    [ "$(value "$d" FORMAT)" = 1 ] || { echo "ERR format"; return 1; }
-    id="$(value "$d" ID)"
-    valid_id "$id" || { echo "ERR id"; return 1; }
-    for k in NAME AUTHOR VERSION MIN_NUUBUI; do
-        v="$(value "$d" "$k")"
-        [ -n "$v" ] || { echo "ERR $k"; return 1; }
-        printf '%s' "$v" | grep -q '[[:cntrl:]]' && { echo "ERR $k"; return 1; }
-    done
-    version_ge "$NUUBUI_VERSION" "$(value "$d" MIN_NUUBUI)" || { echo "ERR incompatible"; return 1; }
-    # Every key is a known field or token; tokens are colors. No code.
-    bad="$(grep -v '^[[:space:]]*#' "$d/theme.conf" | grep -v '^[[:space:]]*$' | while IFS='=' read -r k v; do
-        case "$k" in
-            FORMAT|ID|NAME|AUTHOR|VERSION|MIN_NUUBUI|DESCRIPTION|LICENSE|PREVIEW) ;;
-            *)
-                case " $TOKENS " in *" $k "*) ;; *) echo "$k"; continue ;; esac
-                printf '%s' "$v" | grep -Eq '^#[0-9A-Fa-f]{6}$' || echo "$k"
-                ;;
-        esac
-    done)"
-    [ -z "$bad" ] || { echo "ERR token $(echo "$bad" | head -n 1)"; return 1; }
-    p="$(value "$d" PREVIEW)"
-    if [ -n "$p" ]; then
-        case "$p" in */*|.*) echo "ERR preview"; return 1 ;; esac
-        [ -f "$d/$p" ] || { echo "ERR preview"; return 1; }
-    fi
-    echo OK
+    has_theme "$1" || { echo "ERR manifest"; return 1; }
+    verdict --check "$1"
+}
+
+# A Mood installed before themes were compiled (format 1, nuubOS 1.0):
+# compiled the first time it is looked at; one that fails stays unlisted.
+ensure_compiled()
+{
+    compiled "$1" && return 0
+    [ -f "$1/theme.conf" ] && [ ! -f "$1/theme.json" ] || return 1
+    build "$1" "$1/compiled" >/dev/null 2>&1 && compiled "$1"
 }
 
 theme_dir()
 {
     valid_id "$1" || return 1
-    if [ -f "$BUILTIN/$1/theme.conf" ]; then echo "$BUILTIN/$1"
-    elif [ -f "$INSTALLED/$1/theme.conf" ]; then echo "$INSTALLED/$1"
+    [ -d "$INSTALLED/$1" ] && [ ! -d "$BUILTIN/$1" ] && ensure_compiled "$INSTALLED/$1"
+    if compiled "$BUILTIN/$1"; then echo "$BUILTIN/$1"
+    elif compiled "$INSTALLED/$1" && [ "$(meta "$INSTALLED/$1" id)" = "$1" ]; then echo "$INSTALLED/$1"
     else return 1; fi
 }
 
-# One line per theme from its manifest (one awk, no per-field sed).
 manifest_line()
 {
     awk -F= -v d="$1" -v b="$2" '
-        $1 == "ID" && id == "" { id = substr($0, 4) }
-        $1 == "NAME" && name == "" { name = substr($0, 6) }
-        $1 == "AUTHOR" && author == "" { author = substr($0, 8) }
-        $1 == "VERSION" && version == "" { version = substr($0, 9) }
-        END { n = split(d, p, "/"); if (id != "" && p[n] == id) printf "theme=%s\t%s\t%s\t%s\t%s\t%s\n", id, name, author, version, b, d }
-    ' "$1/theme.conf" 2>/dev/null
+        { k = $1; v = substr($0, length(k) + 2) }
+        k == "id" { id = v } k == "name" { name = v } k == "author" { author = v }
+        k == "version" { version = v } k == "moods" { moods = v }
+        END { n = split(d, p, "/"); if (id != "" && p[n] == id) printf "theme=%s\t%s\t%s\t%s\t%s\t%s\t%s\n", id, name, author, version, b, d, moods }
+    ' "$1/compiled/manifest.conf" 2>/dev/null
 }
 
 list()
 {
-    # Built-ins are part of the image: listed without re-validation (it
-    # took ~1.7 s for 12 themes on the H700 and delayed the Mood menu).
+    # Compiled at install (built-ins at image build): listing reads the
+    # manifests only, no validation (the Mood menu opens at once).
     for d in "$BUILTIN"/*; do
-        [ -f "$d/theme.conf" ] && manifest_line "$d" 1
+        compiled "$d" && manifest_line "$d" 1
     done
     for d in "$INSTALLED"/*; do
-        [ -d "$d" ] || continue
-        [ "$(validate "$d")" = OK ] || continue
-        id="$(value "$d" ID)"
-        # Built-in ids win; a folder must carry its own id.
-        [ "${d##*/}" = "$id" ] || continue
+        [ -d "$d" ] && ensure_compiled "$d" || continue
+        id="$(meta "$d" id)"
         [ -d "$BUILTIN/$id" ] && continue
         manifest_line "$d" 0
     done
     echo "end=1"
 }
 
+# Unpack SRC (folder, .tar, .nuubtheme zip) into the empty folder $2: no
+# absolute, "..", or link entries; a single top folder is accepted too.
+unpack()
+{
+    src="$1"; dst="$2"
+    if [ -d "$src" ]; then
+        cp -r "$src/." "$dst/" || { echo "ERR copy"; return 1; }
+    elif [ -f "$src" ]; then
+        case "$src" in
+            *.nuubtheme|*.zip)
+                unzip -l "$src" > "$dst/.list" 2>/dev/null || { echo "ERR archive"; return 1; }
+                # Names follow length, date and time (spaces kept); the
+                # header, the rules and the total are dropped.
+                awk 'NR > 2 && $1 ~ /^[0-9]+$/ && NF >= 4 { $1 = $2 = $3 = ""; sub(/^ +/, ""); print }' "$dst/.list" > "$dst/.names"
+                if grep -Eq '^/|(^|/)\.\.(/|$)' "$dst/.names"; then echo "ERR archive"; return 1; fi
+                rm -f "$dst/.list" "$dst/.names"
+                unzip -q -o "$src" -d "$dst" 2>/dev/null || { echo "ERR archive"; return 1; }
+                ;;
+            *)
+                tar -tf "$src" > "$dst/.list" 2>/dev/null || { echo "ERR archive"; return 1; }
+                if grep -Eq '^/|(^|/)\.\.(/|$)' "$dst/.list" || tar -tvf "$src" 2>/dev/null | grep -q '^[lh]'; then
+                    echo "ERR archive"; return 1
+                fi
+                rm -f "$dst/.list"
+                tar -C "$dst" -xf "$src" 2>/dev/null || { echo "ERR archive"; return 1; }
+                ;;
+        esac
+        # No links at all inside a package.
+        [ -z "$(find "$dst" -type l | head -n 1)" ] || { echo "ERR archive"; return 1; }
+    else
+        echo "ERR source"; return 1
+    fi
+    if ! has_theme "$dst" && [ "$(ls "$dst" | wc -l)" = 1 ] && has_theme "$dst/$(ls "$dst")"; then
+        inner="$dst/$(ls "$dst")"
+        mv "$inner" "$dst.inner" && rm -rf "$dst" && mv "$dst.inner" "$dst"
+    fi
+    has_theme "$dst" || { echo "ERR manifest"; return 1; }
+}
+
+# The id a package declares, before it is compiled.
+peek_id()
+{
+    if [ -f "$1/theme.json" ]; then
+        tr -d '\n' < "$1/theme.json" | sed -n 's/^[^"]*{.*"id"[[:space:]]*:[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' | head -n 1
+    else
+        sed -n 's/^ID=//p' "$1/theme.conf" | head -n 1
+    fi
+}
+
 install_theme()
 {
+    force=0
+    [ "$1" = --force ] && { force=1; shift; }
     src="$1"
     mkdir -p "$INSTALLED" || { echo "ERR storage"; return 1; }
     stage="$(mktemp -d "$INSTALLED/.stage.XXXXXX")" || { echo "ERR storage"; return 1; }
     trap 'rm -rf "$stage"' EXIT
-    if [ -d "$src" ]; then
-        cp -r "$src/." "$stage/" || { echo "ERR copy"; return 1; }
-    elif [ -f "$src" ]; then
-        # No absolute, "..", or link entries.
-        tar -tf "$src" > "$stage/.list" 2>/dev/null || { echo "ERR archive"; return 1; }
-        if grep -Eq '^/|(^|/)\.\.(/|$)' "$stage/.list" || tar -tvf "$src" 2>/dev/null | grep -q '^[lh]'; then
-            echo "ERR archive"; return 1
-        fi
-        rm -f "$stage/.list"
-        tar -C "$stage" -xf "$src" 2>/dev/null || { echo "ERR archive"; return 1; }
-        # A single top folder holding the theme is accepted too.
-        if [ ! -f "$stage/theme.conf" ] && [ "$(ls "$stage" | wc -l)" = 1 ] && [ -f "$stage/$(ls "$stage")/theme.conf" ]; then
-            inner="$stage/$(ls "$stage")"
-            mv "$inner" "$stage.inner" && rm -rf "$stage" && mv "$stage.inner" "$stage"
-        fi
-    else
-        echo "ERR source"; return 1
-    fi
-    r="$(validate "$stage")"
-    [ "$r" = OK ] || { echo "$r"; return 1; }
-    id="$(value "$stage" ID)"
+    unpack "$src" "$stage" || return 1
+    rm -rf "${stage:?}/compiled"
+    # A built-in's id is never replaced (checked before the compiler: a
+    # copy of the default theme would fail as its own base).
+    [ -d "$BUILTIN/$(peek_id "$stage")" ] && { echo "ERR builtin"; return 1; }
+    r="$(verdict "$stage" "$stage/compiled")" || { echo "$r"; return 1; }
+    id="$(meta "$stage" id)"
     [ -d "$BUILTIN/$id" ] && { echo "ERR builtin"; return 1; }
+    # Versioned: the same theme only moves forward unless forced.
+    if [ "$force" = 0 ] && compiled "$INSTALLED/$id"; then
+        old="$(meta "$INSTALLED/$id" version)"
+        version_ge "$(meta "$stage" version)" "$old" || { echo "ERR older $old"; return 1; }
+    fi
     # The previous version stays until the new one is complete.
     if [ -d "$INSTALLED/$id" ]; then
+        rm -rf "${INSTALLED:?}/.old-$id"
         mv "$INSTALLED/$id" "$INSTALLED/.old-$id" || { echo "ERR storage"; return 1; }
     fi
     if mv "$stage" "$INSTALLED/$id"; then
@@ -152,15 +196,61 @@ install_theme()
         echo "ERR storage"; return 1
     fi
     trap - EXIT
+    # Themes built on this one take its new version (their compiled
+    # tokens resolve its values).
+    for d in "$INSTALLED"/*; do
+        [ "$d" != "$INSTALLED/$id" ] && compiled "$d" && [ "$(meta "$d" extends)" = "$id" ] || continue
+        build "$d" "$d/compiled" >/dev/null 2>&1
+    done
     sync
     echo "OK $id"
 }
+
+inbox()
+{
+    for f in "$INBOX"/*.nuubtheme; do
+        [ -f "$f" ] || continue
+        s="$(mktemp -d "${TMPDIR:-/tmp}/nuubtheme.XXXXXX")" || continue
+        mkdir -p "$s/t"
+        if r="$(unpack "$f" "$s/t")"; then
+            out="$(build "$s/t" "$s/t/compiled" 2>/dev/null)"
+            if printf '%s\n' "$out" | grep -q '^OK '; then
+                printf 'inbox=%s\t%s\t%s\t%s\tOK\n' "${f##*/}" "$(meta "$s/t" id)" "$(meta "$s/t" name)" "$(meta "$s/t" version)"
+            else
+                printf 'inbox=%s\t%s\t\t\t%s\n' "${f##*/}" "$(peek_id "$s/t")" "$(printf '%s\n' "$out" | grep '^ERR ' | head -n 1)"
+            fi
+        else
+            printf 'inbox=%s\t\t\t\t%s\n' "${f##*/}" "$r"
+        fi
+        rm -rf "${s:?}"
+    done
+    echo "end=1"
+}
+
+setting() { sed -n "s/^$2=//p" "$STATE_USERS/$1/settings.conf" 2>/dev/null | tail -n 1; }
 
 set_user_theme()
 {
     f="$STATE_USERS/$1/settings.conf"
     [ -f "$f" ] || return 1
-    { grep -v '^THEME=' "$f"; echo "THEME=$2"; } > "$f.tmp" && chmod 600 "$f.tmp" && mv "$f.tmp" "$f"
+    {
+        grep -v '^THEME=' "$f" | grep -v '^MOOD='
+        echo "THEME=$2"
+        if [ -n "$3" ]; then echo "MOOD=$3"; fi
+    } > "$f.tmp" && chmod 600 "$f.tmp" && mv "$f.tmp" "$f"
+}
+
+has_mood() { case ",$(meta "$1" moods)," in *",$2,"*) return 0 ;; esac; return 1; }
+
+# User -> theme folder, mood, tokens file (default theme for anything invalid).
+resolve_user()
+{
+    id=""; mood=""
+    valid_uuid "$1" && { id="$(setting "$1" THEME)"; mood="$(setting "$1" MOOD)"; }
+    d="$(theme_dir "$id")" || { id="$DEFAULT"; d="$BUILTIN/$DEFAULT"; mood=""; }
+    { [ -n "$mood" ] && has_mood "$d" "$mood"; } || mood="$(meta "$d" moods | cut -d, -f1)"
+    tokens="$d/compiled/tokens-$mood.conf"
+    [ -f "$tokens" ] || tokens="$d/compiled/tokens.conf"
 }
 
 # nuubUI applies a Mood chosen elsewhere (Web administration) at once: one
@@ -177,12 +267,17 @@ notify_ui()
 case "${1:-}" in
     list) list ;;
     validate) validate "${2:-}" ;;
-    install) install_theme "${2:-}" ;;
+    install) shift; install_theme "$@" ;;
+    inbox) inbox ;;
     remove)
         id="${2:-}"
         valid_id "$id" || { echo "ERR id"; exit 1; }
         [ -d "$BUILTIN/$id" ] && { echo "ERR builtin"; exit 1; }
         [ -d "$INSTALLED/$id" ] || { echo "ERR missing"; exit 1; }
+        for d in "$INSTALLED"/*; do
+            [ "$d" != "$INSTALLED/$id" ] && compiled "$d" && [ "$(meta "$d" extends)" = "$id" ] &&
+                { echo "ERR base $(meta "$d" id)"; exit 1; }
+        done
         for u in "$STATE_USERS"/*/settings.conf; do
             [ -f "$u" ] || continue
             grep -qx "THEME=$id" "$u" && set_user_theme "$(basename "$(dirname "$u")")" "$DEFAULT"
@@ -192,29 +287,52 @@ case "${1:-}" in
         ;;
     select)
         valid_uuid "${2:-}" || { echo "ERR user"; exit 1; }
-        theme_dir "${3:-}" >/dev/null || { echo "ERR theme"; exit 1; }
-        set_user_theme "$2" "$3" || { echo "ERR user"; exit 1; }
+        d="$(theme_dir "${3:-}")" || { echo "ERR theme"; exit 1; }
+        [ -z "${4:-}" ] || has_mood "$d" "$4" || { echo "ERR mood"; exit 1; }
+        set_user_theme "$2" "$3" "${4:-}" || { echo "ERR user"; exit 1; }
         notify_ui
         echo OK
         ;;
     selected)
         valid_uuid "${2:-}" || { echo "ERR user"; exit 1; }
-        id="$(sed -n 's/^THEME=//p' "$STATE_USERS/$2/settings.conf" 2>/dev/null | tail -n 1)"
-        d="$(theme_dir "$id")" && [ "$(validate "$d")" = OK ] || { id="$DEFAULT"; d="$BUILTIN/$DEFAULT"; }
-        printf 'id=%s\npath=%s\nend=1\n' "$id" "$d"
+        resolve_user "$2"
+        printf 'id=%s\npath=%s\nmood=%s\ntokens=%s\nname=%s\nend=1\n' "$id" "$d" "$mood" "$tokens" "$(meta "$d" name)"
         ;;
-    tokens)
-        u="${2:-$(cat "$R/run/nuubos/user/active" 2>/dev/null)}"
-        id=""
-        valid_uuid "$u" && id="$(sed -n 's/^THEME=//p' "$STATE_USERS/$u/settings.conf" 2>/dev/null | tail -n 1)"
-        d="$(theme_dir "$id")" && [ "$(validate "$d")" = OK ] || { id="$DEFAULT"; d="$BUILTIN/$DEFAULT"; }
-        echo "id=$id"
-        for k in $TOKENS; do
-            v="$(value "$d" "$k")"
-            [ -n "$v" ] || v="$(value "$BUILTIN/$DEFAULT" "$k")"
-            [ -n "$v" ] && echo "$k=$v"
+    moods)
+        d="$(theme_dir "${2:-}")" || { echo "ERR theme"; exit 1; }
+        for m in $(meta "$d" moods | tr , ' '); do
+            printf 'mood=%s\t%s\n' "$m" "$(meta "$d" "mood.$m.name")"
         done
         echo "end=1"
+        ;;
+    tokens)
+        resolve_user "${2:-$(cat "$R/run/nuubos/user/active" 2>/dev/null)}"
+        echo "id=$id"
+        echo "mood=$mood"
+        cat "$tokens"
+        echo "end=1"
+        ;;
+    assets)
+        # The active user's theme sounds and music for audiod: links in
+        # /run/nuubos/theme/{sounds/<cue>.wav,music/home.mp3}, replaced as
+        # a whole (nuubUI calls it whenever it applies a user's theme).
+        u="${2:-$(cat "$R/run/nuubos/user/active" 2>/dev/null)}"
+        resolve_user "$u"
+        out="$R/run/nuubos/theme"
+        new="$out.new.$$"
+        rm -rf "${new:?}"
+        mkdir -p "$new/sounds" "$new/music" || { echo "ERR storage"; exit 1; }
+        while IFS='=' read -r k v; do
+            case "$v" in /*) f="$v" ;; *) f="$d/$v" ;; esac
+            case "$k" in
+                sound.*) [ -f "$f" ] && ln -s "$f" "$new/sounds/${k#sound.}.wav" ;;
+                music.home) [ -f "$f" ] && ln -s "$f" "$new/music/home.mp3" ;;
+            esac
+        done < "$tokens"
+        rm -rf "${out:?}.old"
+        [ -d "$out" ] && mv "$out" "$out.old"
+        mv "$new" "$out" && rm -rf "${out:?}.old"
+        echo OK
         ;;
     splash-palette)
         # The lifecycle splash colours (nuubos-splash-render.h): the active
@@ -230,5 +348,5 @@ case "${1:-}" in
         mkdir -p "${out%/*}" && printf '%s\n' "$new" > "$out.tmp" && mv "$out.tmp" "$out" && sync || { echo "ERR storage"; exit 1; }
         echo OK
         ;;
-    *) echo "Usage: nuubos-themectl list | validate DIR | install SRC | remove ID | select USER ID | selected USER | tokens [USER] | splash-palette [USER]" >&2; exit 2 ;;
+    *) echo "Usage: nuubos-themectl list | validate DIR | install [--force] SRC | inbox | remove ID | select USER ID [MOOD] | selected USER | moods ID | tokens [USER] | assets [USER] | splash-palette [USER]" >&2; exit 2 ;;
 esac

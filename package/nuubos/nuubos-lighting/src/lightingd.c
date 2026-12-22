@@ -20,7 +20,12 @@
  *            track's position in the accent colour, the LED at the edge
  *            partly lit; dimmed while paused (user request 2026-10-14).
  *            Off = the effect as usual. The gauge moves slowly: frames
- *            every MEDIA_FRAME_MS, not at 30 fps.
+ *            every MEDIA_FRAME_MS, not at 30 fps. The same gauge, still,
+ *            for the progress an application of the ports sandbox reports
+ *            (KOReader: the open book, user request 2026-12-22): portsd's
+ *            /run/nuubos/app-status/progress, 0..1000, a short crossfade
+ *            at every change; gone with the file (book closed, session
+ *            over). Media playback wins over it.
  *   Screen   while the screen is off (/run/nuubos/screen-off, Media's
  *            Screen Off) the ring is dark except the lifecycle shapes,
  *            unless the user keeps it on (per user, Media app option).
@@ -92,6 +97,10 @@
 #define EMU_SOCKET RUNTIME_DIR "/emud.sock"
 #define MEDIA_SOCKET RUNTIME_DIR "/mediad.sock"
 #define SCREEN_OFF_NAME "screen-off"
+/* nuubos-portsd's status folder of the running application (/status in
+ * its sandbox): "progress" = 0..1000. */
+#define APP_STATUS_NAME "app-status"
+#define APP_STATUS_DIR RUNTIME_DIR "/" APP_STATUS_NAME
 /* Present while the effective power profile is Battery Saver (power.sh). */
 #define BATTERY_SAVER_NAME "battery-saver"
 #define BOOT_MARKER RUNTIME_DIR "/lighting-welcomed"
@@ -238,6 +247,8 @@ static struct rgb game_color;
 static bool game_color_known;
 /* nuubos-mediad: playing or paused, position at media_at_ms. */
 static bool media_active;
+/* An application's progress (APP_STATUS_DIR), -1 = none. */
+static int app_progress = -1;
 static bool media_playing;
 static double media_position;
 static double media_duration;
@@ -648,7 +659,8 @@ static void load_theme_accent(void)
 	char path[512];
 	char line[256];
 	char theme[64] = "";
-	FILE *fp;
+	char mood[64] = "";
+	FILE *fp = NULL;
 
 	theme_accent = (struct rgb){ 58 / 255.0f, 134 / 255.0f, 1.0f };
 	/* No user yet (boot, user picker): the last user's Mood, as cached for
@@ -674,16 +686,31 @@ static void load_theme_accent(void)
 			if (strncmp(line, "THEME=", 6) == 0) {
 				trim(line);
 				snprintf(theme, sizeof(theme), "%.63s", line + 6);
+			} else if (strncmp(line, "MOOD=", 5) == 0) {
+				trim(line);
+				snprintf(mood, sizeof(mood), "%.63s", line + 5);
 			}
 		fclose(fp);
+		fp = NULL;
 	}
 	if (!theme[0] || strspn(theme, "abcdefghijklmnopqrstuvwxyz0123456789-") != strlen(theme))
 		return;
 
-	snprintf(path, sizeof(path), USER_THEMES "/%s/theme.conf", theme);
-	fp = fopen(path, "r");
-	if (!fp) {
-		snprintf(path, sizeof(path), BUILTIN_THEMES "/%s/theme.conf", theme);
+	if (strspn(mood, "abcdefghijklmnopqrstuvwxyz0123456789-") != strlen(mood))
+		mood[0] = '\0';
+	/* The compiled tokens of the theme and mood (nuubos-themectl, theming.md),
+	 * else a format 1 theme.conf: the same accent= line in each. */
+	for (int i = 0; i < 6 && !fp; i++) {
+		const char *root = i % 2 ? USER_THEMES : BUILTIN_THEMES;
+
+		if (i < 2 && !mood[0])
+			continue;
+		if (i < 2)
+			snprintf(path, sizeof(path), "%s/%s/compiled/tokens-%s.conf", root, theme, mood);
+		else if (i < 4)
+			snprintf(path, sizeof(path), "%s/%s/compiled/tokens.conf", root, theme);
+		else
+			snprintf(path, sizeof(path), "%s/%s/theme.conf", root, theme);
 		fp = fopen(path, "r");
 	}
 	if (!fp)
@@ -1160,7 +1187,7 @@ static struct rgb task_pixel(float u, int i, int n, float t)
 
 static bool media_shown(void)
 {
-	return media_active && prefs.media && phase == PHASE_AWAKE && !tasks_shown();
+	return (media_active || app_progress >= 0) && prefs.media && phase == PHASE_AWAKE && !tasks_shown();
 }
 
 /* Track position as a gauge from position 0 round the ring; the LED at
@@ -1170,6 +1197,13 @@ static struct rgb media_pixel(int i, int n, long long now)
 	double pos = media_position;
 	float fill;
 
+	if (!media_active) {
+		/* An application's progress: still, full brightness. */
+		struct rgb c = accent();
+		float level = clamp01(app_progress / 1000.0f * n - i);
+
+		return mix(scale(c, 0.06f), c, level);
+	}
 	if (media_playing)
 		pos += (now - media_at_ms) / 1000.0;
 	fill = media_duration > 0 ? clamp01((float)(pos / media_duration)) * n : 0.0f;
@@ -1264,7 +1298,7 @@ static bool needs_frames(void)
 	if (screen_dark() && !(signal_active() && lifecycle_shape()))
 		return false;
 	if (media_frames_only())
-		return media_shown() && media_playing;
+		return media_shown() && media_active && media_playing;
 	return signal_active() || crossfading(now_ms()) || tasks_shown() ||
 	       (phase == PHASE_AWAKE && effect_animated());
 }
@@ -2160,6 +2194,32 @@ static void switch_user(void)
 	emit_state();
 }
 
+/* The running application's progress, -1 without one. */
+static int read_app_progress(void)
+{
+	FILE *fp = fopen(APP_STATUS_DIR "/progress", "r");
+	int v = -1;
+
+	if (!fp)
+		return -1;
+	if (fscanf(fp, "%d", &v) != 1 || v < 0)
+		v = -1;
+	fclose(fp);
+	return v > 1000 ? 1000 : v;
+}
+
+static void update_app_progress(void)
+{
+	int v = read_app_progress();
+
+	if (v == app_progress)
+		return;
+	app_progress = v;
+	/* Shown or not, a crossfade to the new gauge (static otherwise). */
+	if (prefs.media && !media_active)
+		schedule_crossfade();
+}
+
 int main(void)
 {
 	struct sigaction sa;
@@ -2169,6 +2229,7 @@ int main(void)
 	int runtime_watch = -1;
 	int user_watch = -1;
 	int state_watch = -1;
+	int app_watch = -1;
 	int timer_fd;
 	int timer_armed = 0;
 
@@ -2202,7 +2263,10 @@ int main(void)
 		user_watch = inotify_add_watch(inotify_fd, USER_DIR,
 			IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM | IN_CLOSE_WRITE);
 		state_watch = watch_user_state(inotify_fd, -1);
+		app_watch = inotify_add_watch(inotify_fd, APP_STATUS_DIR,
+			IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_MOVED_FROM);
 	}
+	app_progress = read_app_progress();
 	timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
 
 	screen_off = access(RUNTIME_DIR "/" SCREEN_OFF_NAME, F_OK) == 0;
@@ -2269,6 +2333,7 @@ int main(void)
 				bool sockets = false;
 				bool screen_changed = false;
 				bool saver_changed = false;
+				bool app_changed = false;
 				ssize_t n;
 
 				while ((n = read(inotify_fd, buf, sizeof(buf))) > 0) {
@@ -2277,6 +2342,15 @@ int main(void)
 
 						if (ev->wd == user_watch)
 							user_changed = true;
+						else if (app_watch >= 0 && ev->wd == app_watch)
+							app_changed = true;
+						else if (ev->wd == runtime_watch && ev->len &&
+							 strcmp(ev->name, APP_STATUS_NAME) == 0) {
+							/* portsd (re)made its folder. */
+							app_watch = inotify_add_watch(inotify_fd, APP_STATUS_DIR,
+								IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_MOVED_FROM);
+							app_changed = true;
+						}
 						else if (ev->wd == runtime_watch && ev->len &&
 							 strcmp(ev->name, SCREEN_OFF_NAME) == 0)
 							screen_changed = true;
@@ -2299,6 +2373,8 @@ int main(void)
 					load_theme_accent();
 					schedule_crossfade();
 				}
+				if (app_changed)
+					update_app_progress();
 				if (screen_changed) {
 					screen_off = access(RUNTIME_DIR "/" SCREEN_OFF_NAME, F_OK) == 0;
 					if (!screen_off)

@@ -1,4 +1,4 @@
-import { Theme, Shape } from "../theme.slint";
+import { Theme, Shape, Motion } from "../theme.slint";
 import { MarqueeText } from "marquee.slint";
 
 /* Media application (EPIC-027/028), redesigned 2026-10-12 on user request:
@@ -178,7 +178,7 @@ component MediaShelfView inherits Rectangle {
         Rectangle {
             x: -root.scroll; y: 6px * root.s;
             width: root.shelf.tiles.length * root.step; height: root.art-h;
-            animate x { duration: 220ms; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
+            animate x { duration: 220ms * Motion.factor; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
             for tile[j] in root.shelf.tiles: Rectangle {
                 x: root.pad + j * root.step; y: 0;
                 width: root.tile-w; height: root.art-h;
@@ -208,7 +208,7 @@ component MediaControl inherits Rectangle {
     border-radius: self.width / 2;
     background: root.big ? (root.focused ? Theme.accent-light : Theme.text)
         : root.focused ? Theme.surface-container-highest : #00000000;
-    animate background { duration: 120ms; }
+    animate background { duration: 120ms * Motion.factor; }
     MediaGlyph {
         x: (parent.width - self.width) / 2 + (root.glyph == 10 ? 2px * root.s : 0px);
         y: (parent.height - self.height) / 2;
@@ -521,7 +521,7 @@ export component MediaApp inherits Rectangle {
                 x: 0;
                 y: (i - root.shelf-index) * home.shelf-step;
                 width: parent.width; height: home.shelf-step;
-                animate y { duration: 260ms; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
+                animate y { duration: 260ms * Motion.factor; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
                 visible: i >= root.shelf-index - 1 && i <= root.shelf-index + 3;
                 shelf: shelf;
                 index: root.shelf-indices[i];
@@ -591,7 +591,7 @@ export component MediaApp inherits Rectangle {
             Rectangle {
                 y: 6px * root.s - grid.scroll;
                 width: parent.width; height: ceil(root.grid-tiles.length / grid.cols) * grid.row-step;
-                animate y { duration: 240ms; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
+                animate y { duration: 240ms * Motion.factor; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
                 for tile[i] in root.grid-tiles: Rectangle {
                     x: grid.left + mod(i, grid.cols) * (grid.tile-w + grid.gap);
                     y: floor(i / grid.cols) * grid.row-step;

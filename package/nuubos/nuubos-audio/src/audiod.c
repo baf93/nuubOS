@@ -44,6 +44,10 @@
 #define SYSTEM_SOUND_DIR "/usr/share/nuubos/audio/system"
 #define HOME_MUSIC_DIR "/run/nuubos/userdata/music"
 #define DEFAULT_HOME_MUSIC_DIR "/usr/share/nuubos/home-music"
+/* The active user's theme (nuubos-themectl assets, docs/dev/theming.md):
+ * links to its cues and Home music, validated by the theme compiler. */
+#define THEME_SOUND_DIR "/run/nuubos/theme/sounds"
+#define THEME_MUSIC_DIR "/run/nuubos/theme/music"
 #define WAV_PLAYER "/usr/bin/nuubos-audio-wav-player"
 #define MP3_PLAYER "/usr/bin/nuubos-audio-mp3-player"
 #ifndef PW_ROUTE_HELPER
@@ -1951,11 +1955,12 @@ static bool choose_music_track_in(const char *music_dir, char *path,
 	return selected;
 }
 
-/* The active user's own music wins; the bundled nuubOS selection is the
- * default only when the user has no MP3 files of their own. */
+/* The active user's own music wins, then their theme's, then the bundled
+ * nuubOS selection. */
 static bool choose_music_track(char *path, size_t size)
 {
 	return choose_music_track_in(HOME_MUSIC_DIR, path, size) ||
+	       choose_music_track_in(THEME_MUSIC_DIR, path, size) ||
 	       choose_music_track_in(DEFAULT_HOME_MUSIC_DIR, path, size);
 }
 
@@ -2137,8 +2142,10 @@ static void start_system_sound(struct audio_state *state,
 	/* system_sound_allowed() already refuses any other name: the path
 	 * below is built only from the fixed cue list. */
 
-	snprintf(path, sizeof(path), "%s/%s.wav",
-		 SYSTEM_SOUND_DIR, name);
+	snprintf(path, sizeof(path), "%s/%s.wav", THEME_SOUND_DIR, name);
+	if (access(path, R_OK) != 0)
+		snprintf(path, sizeof(path), "%s/%s.wav",
+			 SYSTEM_SOUND_DIR, name);
 
 	if (!copy_string(state->system_file,
 			 sizeof(state->system_file), path))

@@ -1,4 +1,4 @@
-import { Theme, Shape } from "../theme.slint";
+import { Theme, Shape, Motion } from "../theme.slint";
 import { MarqueeText } from "marquee.slint";
 
 /* Files application (EPIC-031/036), redesigned 2026-10-12 on user request
@@ -159,7 +159,7 @@ component FilePaneView inherits Rectangle {
         clip: true;
         Rectangle {
             y: -root.scroll; width: parent.width; height: root.pane.rows.length * root.row-h;
-            animate y { duration: 120ms; easing: ease-out; }
+            animate y { duration: 120ms * Motion.factor; easing: ease-out; }
             for row[i] in root.pane.rows: Rectangle {
                 x: 3px * root.s; y: i * root.row-h; width: parent.width - 6px * root.s; height: root.row-h - 1px;
                 /* Only rows near the cursor exist: folders can be huge. */
@@ -261,7 +261,7 @@ export component FilesApp inherits Rectangle {
             x: 0; height: parent.height;
             width: parent.width * max(0.01, min(1, root.progress));
             background: Theme.accent.mix(Theme.background, 0.45);
-            animate width { duration: 300ms; easing: ease-out; }
+            animate width { duration: 300ms * Motion.factor; easing: ease-out; }
         }
         MarqueeText {
             x: 10px * root.s; width: parent.width - self.x - right-text.preferred-width - 20px * root.s;

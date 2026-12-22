@@ -42,6 +42,32 @@ hdmi_mode()
         }'
 }
 
+# TV Signal (Settings > System > EXPERIMENTAL, HDMI_TV_SIGNAL in nuubos.conf,
+# nuubos-displayctl tv-signal): 480i or 576i for CRT TVs behind an HDMI
+# adapter. Kernel 0120 drives those double-clocked CEA modes; wlroots keeps
+# interlaced modes out of its list and uses one for a custom mode of the
+# same size and field rate (wlroots 0004). Prints the custom mode for $1
+# when the setting asks for one and the sink offers it, else nothing (the
+# normal policy then applies).
+tv_signal_mode()
+{
+    SIGNAL="$(sed -n 's/^HDMI_TV_SIGNAL=//p' /state/config/nuubos.conf 2>/dev/null | tail -n 1)"
+    case "$SIGNAL" in
+        480i) WANT=720x480i; CUSTOM=720x480@59.94Hz ;;
+        576i) WANT=720x576i; CUSTOM=720x576@50Hz ;;
+        *) return 0 ;;
+    esac
+    for MODES in /sys/class/drm/card*-"$1"/modes; do
+        [ -r "$MODES" ] && grep -qx "$WANT" "$MODES" && { echo "$CUSTOM"; return 0; }
+    done
+    return 0
+}
+
+if [ "$1" = "--tv-signal" ]; then
+    tv_signal_mode "$2"
+    exit 0
+fi
+
 if [ "$1" = "--hdmi-mode" ]; then
     hdmi_mode "$2"
     exit $?
@@ -111,15 +137,24 @@ OUTPUTS="$(/usr/bin/wlr-randr 2>/dev/null | awk '/^[A-Za-z0-9-]+ / {print $1}')"
 
 HDMI="$(printf '%s\n' "$OUTPUTS" | grep '^HDMI-A-' | head -n 1)"
 if [ -n "$HDMI" ]; then
+    TV="$(tv_signal_mode "$HDMI")"
     MODE="$(hdmi_mode "$HDMI")"
-    if [ -n "$MODE" ]; then
+    if [ -n "$TV" ]; then
+        /usr/bin/wlr-randr --output "$HDMI" --on --custom-mode "$TV" >/dev/null 2>&1 || TV=""
+    fi
+    if [ -n "$TV" ]; then
+        :
+    elif [ -n "$MODE" ]; then
         /usr/bin/wlr-randr --output "$HDMI" --on --mode "$MODE" >/dev/null 2>&1 || true
     else
         /usr/bin/wlr-randr --output "$HDMI" --on --preferred >/dev/null 2>&1 || true
     fi
     # TV/monitor density: scale so the UI sees ~720 logical lines and lays out
-    # its native 16:9 variant crisply instead of drawing a tiny 1:1 UI.
+    # its native 16:9 variant crisply instead of drawing a tiny 1:1 UI. A TV
+    # signal of 480/576 lines: 1 (the custom mode is not "current" in the
+    # list, hdmi_scale also gives 1).
     SCALE="$(hdmi_scale "$HDMI")"
+    [ -n "$TV" ] && SCALE=1
     /usr/bin/wlr-randr --output "$HDMI" --scale "$SCALE" >/dev/null 2>&1 || true
     printf '%s\n' "$OUTPUTS" | while read -r OUTPUT; do
         [ -n "$OUTPUT" ] || continue

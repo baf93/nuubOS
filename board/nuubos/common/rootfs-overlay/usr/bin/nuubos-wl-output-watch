@@ -11,6 +11,9 @@ hdmi_policy_unmet()
 {
     HDMI="$(/usr/bin/wlr-randr 2>/dev/null | awk '/^HDMI-A-/ { print $1; exit }')"
     WANT=""
+    # A TV signal (480i/576i) is a custom mode the list never shows as
+    # current: apply the policy.
+    [ -n "$HDMI" ] && [ -n "$(/usr/bin/nuubos-wl-output-apply --tv-signal "$HDMI")" ] && return 0
     [ -n "$HDMI" ] && WANT="$(/usr/bin/nuubos-wl-output-apply --hdmi-mode "$HDMI")"
     /usr/bin/wlr-randr 2>/dev/null | awk -v want="$WANT" '
         /^[A-Za-z0-9-]+ / { name = $1; if (name ~ /^HDMI-A-/) hdmi = name }

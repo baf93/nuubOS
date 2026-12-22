@@ -5,9 +5,12 @@ location (console / SD2 refused without a card), the 32-bit runtime
 (download with progress, cancel, remove; downloaded by itself after a
 PortMaster install or check unless the user removed it), per-port media access
 (persisted), session commands refused without a session, launches of
-missing ports or games refused. Real port sessions (sandbox, mounts,
+missing ports or games refused; the third-party applications of the image
+(KOReader's manifest, a fake nuubos-app-get): check, install with cancel and
+failure, launch checks (absent, profile, its config folder), remove. Real
+port sessions (sandbox, mounts,
 pause/resume) are the console's (PORT-1)."""
-# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER daemon:portsd:RT_INSTALL daemon:portsd:RT_CANCEL daemon:portsd:RT_REMOVE daemon:portsd:LAUNCH_APP daemon:portsd:LAUNCH_EMULATOR
+# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER daemon:portsd:RT_INSTALL daemon:portsd:RT_CANCEL daemon:portsd:RT_REMOVE daemon:portsd:LAUNCH_APP daemon:portsd:LAUNCH_EMULATOR daemon:portsd:APP_CHECK daemon:portsd:APP_INSTALL daemon:portsd:APP_CANCEL daemon:portsd:APP_REMOVE
 import os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
 import sandbox  # noqa: E402
@@ -34,7 +37,17 @@ runtime-install) echo "@progress 40"; [ -e /run/qa-slow ] && sleep 30
 runtime-remove) rm -f "$2/.nuubos/nuubos-armhf-runtime-"* ;;
 esac
 exit 0'''.replace('RUNTIME', RUNTIME)
-d = sandbox.Daemon('portsd', fakes={'/usr/lib/nuubos/nuubos-portmaster-get': GET})
+# nuubos-app-get install <repo> <pattern> <folder> <root>
+APP_GET = '''case "$1" in
+check) echo "@latest v2026.07.1" ;;
+install) [ -e /run/qa-slow ] && sleep 30; [ -e /run/qa-fail ] && { echo "@error network"; exit 1; }
+    mkdir -p "$5" && echo v2026.07.1 > "$5/.nuubos-version" && echo "@done v2026.07.1" ;;
+remove) rm -rf "$2" && echo "@done" ;;
+esac
+exit 0'''
+d = sandbox.Daemon('portsd', fakes={'/usr/lib/nuubos/nuubos-portmaster-get': GET,
+                                    '/usr/lib/nuubos/nuubos-app-get': APP_GET,
+                                    '/usr/lib/nuubos/apps/koreader.sh': 'sleep 5'})
 ports = '/userdata/roms/ports'
 os.makedirs(d.path(ports), exist_ok=True)
 open(d.path(ports + '/QA Game.sh'), 'w').write('#!/bin/bash\nsleep 5\n')
@@ -158,6 +171,45 @@ try:
         r = emu(**args)
         check('LAUNCH_EMULATOR %s refused (%s): %s' % (what, err, r.strip()), r == 'ERR %s\n' % err)
     check('LAUNCH_EMULATOR with too few fields unknown', not c('LAUNCH_EMULATOR', 'qemu', gid).startswith('OK'))
+    # Third-party applications of the image (GET=, KOReader's manifest of
+    # the built image): the active user above is set.
+    def app_get(aid='koreader'):
+        v = [l.split('=', 1)[1].split('\t') for l in c('STATUS').splitlines() if l.startswith('app_get=' + aid + '\t')]
+        return v[0] if v else None
+    def app_wait(field, val, secs=5):
+        for _ in range(secs * 10):
+            g = app_get()
+            if g and g[field] == val:
+                return True
+            time.sleep(0.1)
+        return False
+    g = app_get()
+    check('image manifest koreader.app (build nuubos-ports): snapshot line %s' % g,
+          g is not None and g[1:4] == ['', '', 'idle'])
+    if g:
+        check('APP_CHECK unknown id refused', c('APP_CHECK', 'nope') == 'ERR app\n')
+        check('LAUNCH_APP before the download: ERR absent', c('LAUNCH_APP', 'koreader') == 'ERR absent\n')
+        check('APP_CHECK: latest release', c('APP_CHECK', 'koreader') == 'OK\n' and app_wait(2, 'v2026.07.1'))
+        open(d.path('/run/qa-slow'), 'w').close()
+        check('APP_INSTALL (slow) starts', c('APP_INSTALL', 'koreader') == 'OK\n' and app_wait(3, 'installing'))
+        check('second app job refused while busy', c('APP_CHECK', 'koreader') == 'ERR busy\n')
+        check('APP_CANCEL: nothing installed, no error', c('APP_CANCEL', 'koreader') == 'OK\n' and app_wait(3, 'idle')
+              and app_get()[1] == '' and app_get()[5] == '')
+        os.unlink(d.path('/run/qa-slow'))
+        open(d.path('/run/qa-fail'), 'w').close()
+        check('APP_INSTALL failure: error network', c('APP_INSTALL', 'koreader') == 'OK\n' and app_wait(5, 'network'))
+        os.unlink(d.path('/run/qa-fail'))
+        check('APP_INSTALL: installed version, error cleared', c('APP_INSTALL', 'koreader') == 'OK\n'
+              and app_wait(1, 'v2026.07.1') and app_get()[5] == '')
+        check('helper called with the archive folder and the app folder',
+              any('install koreader/koreader koreader-linux-arm64-*.tar.xz lib/koreader /userdata/apps/koreader' in l
+                  for l in d.fake_calls()))
+        check('books folder made at the install', os.path.isdir(d.path('/userdata/books')))
+        r = c('LAUNCH_APP', 'koreader')
+        check('LAUNCH_APP of the image launcher passes the checks: ' + r.strip(), r == 'ERR sandbox\n')
+        check('LAUNCH_APP made the profile config folder', os.path.isdir(d.path(base + '/appdata/koreader')))
+        check('APP_REMOVE', c('APP_REMOVE', 'koreader') == 'OK\n' and app_wait(1, '')
+              and not os.path.exists(d.path('/userdata/apps/koreader')))
     check('PRE_POWER sleep', c('PRE_POWER', 'sleep') == 'OK\n')
     d.restart()
     check('after restart: PortMaster installed, media access kept', kv(d.cmd('STATUS'), 'portmaster') == 'installed' and d.cmd('MEDIA_ACCESS\tQA Game.sh') == 'OK 1\n')

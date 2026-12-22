@@ -755,6 +755,11 @@ fn main() {
         ("system_hdmi_5v", Box::new(|ui| { ui.set_system_lid_present(false); ui.set_system_hdmi_5v_supported(true); ui.set_system_hdmi_5v(true); ui.set_system_index(7); ui.set_system_scroll_offset(4); })),
         ("system_hdmi_5v_off", Box::new(|ui| { ui.set_system_hdmi_5v(false); })),
         ("system_hdmi_5v_lid", Box::new(|ui| { ui.set_system_lid_present(true); ui.set_system_index(8); ui.set_system_scroll_offset(5); })),
+        ("system_tv_signal", Box::new(|ui| { ui.set_system_lid_present(false); ui.set_system_hdmi_5v_supported(true); ui.set_tv_signal_value(s(ui, 52).into()); ui.set_tv_signal_detail(s(ui, 1595).into()); ui.set_system_index(8); ui.set_system_scroll_offset(5); })),
+        ("system_tv_signal_480i", Box::new(|ui| { ui.set_tv_signal_value(s(ui, 1598).into()); ui.set_tv_signal_detail(s(ui, 1596).replace("{0}", "480i").into()); })),
+        ("system_tv_signal_missing", Box::new(|ui| { ui.set_tv_signal_value(s(ui, 1599).into()); ui.set_tv_signal_detail(s(ui, 1597).replace("{0}", "576i").into()); })),
+        /* Short screens (720x480): the fixed offset above leaves the last row below the fold. */
+        ("system_tv_signal_scrolled", Box::new(|ui| { ui.set_system_scroll_offset(7); })),
         ("system_lid_end", Box::new(|ui| { ui.set_system_lid_present(false); ui.set_system_lid_wake(true); ui.set_system_hdmi_5v_supported(false); ui.set_system_hdmi_5v(false); ui.set_system_index(0); ui.set_system_scroll_offset(0); })),
         ("power_quick", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_system_hypersleep(false); ui.set_power_index(3); ui.set_power_scroll_offset(0); })),
         ("rumble", Box::new(|ui| { ui.set_settings_open(true); ui.set_cast_available(false); ui.set_settings_selected_index(2); ui.set_rumble_supported(true); ui.set_rumble_mode("light".into()); ui.set_settings_view(10); ui.set_controllers_menu_index(4); ui.set_controllers_menu_scroll_offset(1); })),
@@ -1010,6 +1015,17 @@ fn main() {
                 (&s(ui, 1314), &s(ui, 528).replace("{0}", &s(ui, 1316)), &s(ui, 1383), true, -1),
                 (&s(ui, 454), &s(ui, 528).replace("{0}", &s(ui, 1379)), &s(ui, 1382), true, -1),
                 (&s(ui, 1464), &s(ui, 528).replace("{0}", &s(ui, 1465)), &s(ui, 1466), true, -1),
+                (&s(ui, 535), "", &s(ui, 536), false, -1)]));
+        })),
+        /* Video Driver (2026-12-22): Auto, Vulkan or OpenGL, under the
+         * Emulator, its long detail selected. */
+        ("game_settings_video", Box::new(|ui| {
+            ui.set_gen_index(1);
+            ui.set_details_title("Crazy Taxi".into());
+            ui.set_details_subtitle("Dreamcast".into());
+            ui.set_gen_rows(gen(&[(&s(ui, 525), &s(ui, 528).replace("{0}", "flycast_nuubos"), "", true, -1),
+                (&s(ui, 1581), &s(ui, 528).replace("{0}", &s(ui, 1583)), &s(ui, 1582), true, -1),
+                (&s(ui, 1456), "", &s(ui, 1457), true, -1),
                 (&s(ui, 535), "", &s(ui, 536), false, -1)]));
         })),
         ("game_settings_core_download", Box::new(|ui| {
@@ -1851,6 +1867,44 @@ fn main() {
     })));
     scenes.push(("portmaster_leave", Box::new(|ui| {
         ui.set_portmaster_active(false);
+    })));
+    /* A third-party application the image downloads (KOReader, getappui.rs,
+     * settings-view 74): absent, downloading, installed (Remove armed). */
+    let ap = app_page.clone();
+    scenes.push(("koreader_absent", Box::new(move |ui| {
+        ap(ui, "KOREADER", "KOReader", "");
+        ui.set_getapp_active(true); ui.set_settings_view(74); ui.set_gen_index(0); ui.set_gen_notice("".into());
+        ui.set_app_page_chips(chips(&[]));
+        ui.set_app_page_entries(entries(&[]));
+        ui.set_app_page_description(format!("{}\n{}", s(ui, 1591), s(ui, 1590)).into());
+        ui.set_app_page_actions(actions(&[(4, s(ui, 1585).replace("{0}", "KOReader"), true, false, false)]));
+        ui.set_app_page_captions(captions(&[""]));
+    })));
+    scenes.push(("koreader_downloading", Box::new(|ui| {
+        ui.set_app_page_progress(0.42);
+        ui.set_app_page_progress_label(format!("{} • 42%", s(ui, 1586).replace("{0}", "KOReader")).into());
+        ui.set_app_page_actions(actions(&[(7, s(ui, 482), true, false, false)]));
+        ui.set_app_page_captions(captions(&[""]));
+    })));
+    let ap = app_page.clone();
+    scenes.push(("koreader_installed", Box::new(move |ui| {
+        ap(ui, "KOREADER", "KOReader", &format!("{} 2026.07.1", s(ui, 485)));
+        ui.set_app_page_progress(-1.0); ui.set_app_page_progress_label("".into());
+        ui.set_app_page_chips(chips(&[(6, &s(ui, 489), false)]));
+        ui.set_app_page_description(format!("{}\n{}", s(ui, 1591), s(ui, 1590)).into());
+        ui.set_app_page_actions(actions(&[(0, s(ui, 1588).replace("{0}", "KOReader"), true, false, false),
+            (5, s(ui, 487), false, false, false), (10, s(ui, 1589).replace("{0}", "KOReader"), false, false, false)]));
+        ui.set_app_page_captions(captions(&[&s(ui, 1592), &format!("{} 2026.07.1", s(ui, 485)), &s(ui, 1593)]));
+        ui.set_gen_index(0);
+    })));
+    scenes.push(("koreader_remove", Box::new(|ui| {
+        ui.set_app_page_actions(actions(&[(0, s(ui, 1588).replace("{0}", "KOReader"), true, false, false),
+            (5, s(ui, 487), false, false, false), (10, s(ui, 1589).replace("{0}", "KOReader"), false, false, true)]));
+        ui.set_app_page_captions(captions(&[&s(ui, 1592), &format!("{} 2026.07.1", s(ui, 485)), &s(ui, 191)]));
+        ui.set_gen_index(2);
+    })));
+    scenes.push(("koreader_leave", Box::new(|ui| {
+        ui.set_getapp_active(false);
     })));
     let ap = app_page.clone();
     scenes.push(("netplay", Box::new(move |ui| {

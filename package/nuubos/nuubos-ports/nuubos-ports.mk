@@ -58,6 +58,17 @@ define NUUBOS_PORTS_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/lib/nuubos/lifecycle-hooks/pre-power.d/57-ports
 	$(INSTALL) -D -m 0644 $(@D)/app/portmaster.app \
 		$(TARGET_DIR)/usr/share/nuubos/applications/portmaster.app
+	# Third-party applications downloaded on request (KOReader, 4.14):
+	# the helper, the manifest, the icon and the launcher; no copy.
+	$(INSTALL) -D -m 0755 $(@D)/app-get.py $(TARGET_DIR)/usr/lib/nuubos/nuubos-app-get
+	$(INSTALL) -D -m 0644 $(@D)/app/koreader.app \
+		$(TARGET_DIR)/usr/share/nuubos/applications/koreader.app
+	$(INSTALL) -D -m 0644 $(@D)/app/koreader.png \
+		$(TARGET_DIR)/usr/share/nuubos/applications/icons/koreader.png
+	$(INSTALL) -D -m 0755 $(@D)/app/koreader.sh $(TARGET_DIR)/usr/lib/nuubos/apps/koreader.sh
+	$(INSTALL) -D -m 0644 -t $(TARGET_DIR)/usr/lib/nuubos/apps/koreader-plugins/nuubos.koplugin \
+		$(@D)/app/koreader-plugins/nuubos.koplugin/_meta.lua \
+		$(@D)/app/koreader-plugins/nuubos.koplugin/main.lua
 	ln -sfn /userdata/roms $(TARGET_DIR)/roms
 	# PortMaster's LOVE 11.5 runtime links libtheoradec.so.1 (libtheora
 	# 1.1); 1.2 renamed it .so.2 and keeps every th_* symbol it uses

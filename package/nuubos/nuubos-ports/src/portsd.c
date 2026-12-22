@@ -56,13 +56,32 @@
  * read-only). An unknown word refuses the launch (ERR access). A manifest
  * without EXEC answers ERR app (a built-in application of nuubUI).
  *
+ * Third-party applications of the image (KOReader, nightly 4): a system
+ * manifest in /usr/share/nuubos/applications may name the official release
+ * of an application instead of shipping it (GET=github:<owner/repo>:<asset
+ * pattern>:<folder in the archive>) and an EXEC of the image
+ * (/usr/lib/nuubos/...). APP_CHECK/APP_INSTALL/APP_CANCEL/APP_REMOVE <id>
+ * run nuubos-app-get for it (one such job at a time): the release goes to
+ * /userdata/apps/<id>, the snapshot has one app_get= line per such
+ * application. LAUNCH_APP of one that is not downloaded answers ERR absent.
+ * Two more ACCESS words: books (/userdata/books, writable, at /books) and
+ * config (the active profile's appdata/<id>, writable, at /config, which is
+ * then HOME; NUUBOS_LANGUAGE is the profile's language). Every application
+ * has /status (NUUBOS_STATUS, /run/nuubos/app-status): a "progress" file
+ * there (0..1000) is the LED ring's gauge (lightingd), e.g. the open book.
+ *
  * User emulators (nightly 4): LAUNCH_EMULATOR <id> <game id> <system>
  * <file> <saves> <states>, sent by emud for a library game whose emulator
  * is user_<id> (/userdata/emulators/<id>/emulator.conf: NAME, SYSTEMS,
  * EXEC): the same session and sandbox, with the game's folder read-only at
  * /game, emud's saves and states folders at /saves and /states, BIOS at
- * /bios and the profile's appdata/user_<id> at /config (HOME); play time
- * goes to libraryd under the game id (emu_load()).
+ * /bios, the profile's appdata/user_<id> at /config (HOME) and
+ * /userdata/cache/emulators/<id> at /cache (rebuildable data such as shader
+ * caches, every profile's); play time goes to libraryd under the game id
+ * (emu_load()). A 7th field is the game's Video Driver (gl|vulkan, empty =
+ * the emulator's own), NUUBOS_VIDEO. nuubOS-defined emulators
+ * (/usr/share/nuubos/emulators/<id>, e.g. Pocket Native for 3DS) work the
+ * same with their folder read-only at /app.
  *
  * Protocol (/run/nuubos/portsd.sock, one command per line, tab separated
  * arguments): STATUS and SUBSCRIBE return the snapshot (SUBSCRIBE pushes a
@@ -228,7 +247,24 @@ static const char *in_ports(const char *sub)
 #define MUSIC_DIR "/userdata/music"
 #define USER_APPS_DIR "/userdata/applications"
 #define USER_APP_ROOT "/userdata/apps"
+#ifndef SYSTEM_APPS_DIR
+#define SYSTEM_APPS_DIR "/usr/share/nuubos/applications"
+#endif
+#define SYSTEM_EXEC_PREFIX "/usr/lib/nuubos/"
+#define APP_GET "/usr/lib/nuubos/nuubos-app-get"
+#define APP_VERSION_FILE ".nuubos-version"
+#define BOOKS_DIR "/userdata/books"
+/* The running application's status for the system, writable at /status
+ * in its sandbox: "progress" (0..1000, lightingd's gauge). Emptied at
+ * every session start and end. */
+#define APP_STATUS_DIR RUN_ROOT "/app-status"
+#define MAX_GET_APPS 8
 #define USER_EMULATORS_DIR "/userdata/emulators"
+/* Emulators nuubOS defines for an engine the user copies (emud's
+ * SYS_EMULATORS): read-only at /app; a user folder of the same id wins. */
+#define SYS_EMULATORS_DIR "/usr/share/nuubos/emulators"
+/* Rebuildable data of the emulators, shared by the profiles (/cache). */
+#define EMULATOR_CACHE_DIR "/userdata/cache/emulators"
 #define BIOS_DIR "/userdata/bios"
 #define SD2_ROOT "/media/sd2"
 /* SDL mapping of inputd's "nuubOS Gamepad" (emud's and streamd's). */
@@ -258,6 +294,9 @@ enum job_kind {
 	JOB_RT_INSTALL, /* nuubos-portmaster-get runtime-install (32-bit runtime) */
 	JOB_RT_REMOVE,  /* nuubos-portmaster-get runtime-remove */
 	JOB_SESSION,  /* bwrap: PortMaster or a port */
+	JOB_APP_CHECK,   /* nuubos-app-get check (a third-party application) */
+	JOB_APP_INSTALL, /* nuubos-app-get install */
+	JOB_APP_REMOVE,  /* nuubos-app-get remove */
 };
 
 struct job {
@@ -272,6 +311,7 @@ struct job {
 	char error[32];
 	char result[32];    /* @latest / @done version */
 	bool ok;
+	int app;            /* JOB_APP_*: index in get_apps */
 };
 
 struct client {
@@ -314,20 +354,38 @@ static struct session session = { .power_client = -1 };
 struct ext_app {
 	char id[64];
 	char dir[PATH_MAX];   /* /userdata/apps/<id> */
-	char exec[PATH_MAX];  /* relative to dir */
+	char exec[PATH_MAX];  /* relative to dir (absolute: the image's, exec_abs) */
 	char user[64];        /* active profile, for saves */
-	bool roms, roms_rw, saves, media;
+	bool roms, roms_rw, saves, media, books, config;
+	bool exec_abs;        /* a system manifest's EXEC in SYSTEM_EXEC_PREFIX */
 	/* A user emulator (LAUNCH_EMULATOR): the game and emud's folders. */
 	bool emulator;
+	bool builtin;         /* its manifest is nuubOS's (SYS_EMULATORS_DIR) */
+	char video[8];        /* "gl", "vulkan" or "" (the emulator's own), NUUBOS_VIDEO */
 	char system[64];
 	char game_dir[PATH_MAX];       /* the game file's folder, at /game */
 	char game_file[NAME_MAX + 1];
 	char saves_dir[PATH_MAX];      /* at /saves */
 	char states_dir[PATH_MAX];     /* at /states */
 	char config_dir[PATH_MAX];     /* the profile's appdata/user_<id>, at /config */
+	char cache_dir[PATH_MAX];      /* USERDATA/cache/emulators/<id>, every profile's, at /cache */
 };
 static struct ext_app app_run;
 static bool app_launch;
+
+/* Third-party applications the image downloads on request (GET=). */
+struct get_app {
+	char id[64];
+	char repo[128];
+	char pattern[128];
+	char folder[128];
+	char latest[32];   /* the latest release, once checked */
+	int progress;      /* download percent while installing */
+	char error[16];    /* last install failure */
+	bool books;        /* ACCESS books: the folder exists once installed */
+};
+static struct get_app get_apps[MAX_GET_APPS];
+static int get_app_count;
 static bool cgroup_ready;
 
 /* PortMaster (shared by all users). */
@@ -799,6 +857,41 @@ static const char *pm_job_name(void)
 	}
 }
 
+static int app_job(void)
+{
+	for (int i = 0; i < MAX_JOBS; i++)
+		if (jobs[i].kind == JOB_APP_CHECK || jobs[i].kind == JOB_APP_INSTALL ||
+		    jobs[i].kind == JOB_APP_REMOVE)
+			return i;
+	return -1;
+}
+
+/* The installed release of a downloaded application ("" when absent). */
+static void get_app_version(const struct get_app *g, char *out, size_t size)
+{
+	char path[PATH_MAX];
+	FILE *fp;
+
+	out[0] = '\0';
+	snprintf(path, sizeof(path), USER_APP_ROOT "/%s/" APP_VERSION_FILE, g->id);
+	fp = fopen(path, "r");
+	if (!fp)
+		return;
+	if (!fgets(out, (int)size, fp))
+		out[0] = '\0';
+	fclose(fp);
+	trim(out);
+	sanitize(out);
+}
+
+static int get_app_index(const char *id)
+{
+	for (int i = 0; i < get_app_count; i++)
+		if (!strcmp(get_apps[i].id, id))
+			return i;
+	return -1;
+}
+
 static const char *session_state_name(void)
 {
 	switch (session.state) {
@@ -855,6 +948,17 @@ static char *build_status(size_t *len_out)
 	 * folder is there (its card in). */
 	APPEND("ports_location=%s\nports_ready=%d\nports_sd2_slot=%d\nports_conflicts=%d\n",
 	       ports_sd2 ? "sd2" : "console", ports_root[0] ? 1 : 0, sd2_slot() ? 1 : 0, move_conflicts);
+	/* app_get=<id>\t<installed>\t<latest>\t<job>\t<progress>\t<error> */
+	for (int i = 0; i < get_app_count; i++) {
+		int a = app_job();
+		char version[32];
+
+		get_app_version(&get_apps[i], version, sizeof(version));
+		APPEND("app_get=%s\t%s\t%s\t%s\t%d\t%s\n", get_apps[i].id, version, get_apps[i].latest,
+		       a < 0 || jobs[a].app != i ? "idle" : jobs[a].kind == JOB_APP_CHECK ? "checking" :
+		       jobs[a].kind == JOB_APP_INSTALL ? "installing" : "removing",
+		       get_apps[i].progress, get_apps[i].error);
+	}
 	APPEND("end=1\n");
 #undef APPEND
 	*len_out = used;
@@ -1246,7 +1350,8 @@ static void sandbox_exec(const char *script)
 		static char saves[PATH_MAX], states[PATH_MAX], exec[PATH_MAX];
 
 		/* Of USERDATA, its own folder and what its manifest declares. */
-		ARG3("--bind", app_run.dir, "/app");
+		/* A downloaded application is nuubOS's to update: read-only. */
+		ARG3(get_app_index(app_run.id) >= 0 || app_run.builtin ? "--ro-bind" : "--bind", app_run.dir, "/app");
 		if (app_run.emulator) {
 			static char game[PATH_MAX];
 
@@ -1254,6 +1359,7 @@ static void sandbox_exec(const char *script)
 			ARG3("--bind", app_run.saves_dir, "/saves");
 			ARG3("--bind", app_run.states_dir, "/states");
 			ARG3("--bind", app_run.config_dir, "/config");
+			ARG3("--bind", app_run.cache_dir, "/cache");
 			ARG3("--ro-bind-try", BIOS_DIR, "/bios");
 			ARG2("--chdir", "/app");
 			snprintf(exec, sizeof(exec), "/app/%s", app_run.exec);
@@ -1276,8 +1382,17 @@ static void sandbox_exec(const char *script)
 			ARG3("--ro-bind-try", MUSIC_DIR, "/music");
 			ARG3("--ro-bind-try", VIDEOS_DIR, "/videos");
 		}
+		if (app_run.books)
+			ARG3("--bind", BOOKS_DIR, "/books");
+		if (app_run.config)
+			ARG3("--bind", app_run.config_dir, "/config");
+		if (!app_run.emulator)
+			ARG3("--bind-try", APP_STATUS_DIR, "/status");
 		ARG2("--chdir", "/app");
-		snprintf(exec, sizeof(exec), "/app/%s", app_run.exec);
+		if (app_run.exec_abs)
+			copy_text(exec, sizeof(exec), app_run.exec);
+		else
+			snprintf(exec, sizeof(exec), "/app/%s", app_run.exec);
 		/* A script runs through bash (no exec bit needed on cards). */
 		if (strlen(exec) > 3 && !strcmp(exec + strlen(exec) - 3, ".sh"))
 			ARG(BASH);
@@ -1304,7 +1419,7 @@ args_done:
 
 	clearenv();
 	setenv("PATH", SB_BIN ":/usr/bin:/bin:/usr/sbin:/sbin", 1);
-	setenv("HOME", app_launch ? (app_run.emulator ? "/config" : "/app") : SB_HOME, 1);
+	setenv("HOME", app_launch ? (app_run.emulator || app_run.config ? "/config" : "/app") : SB_HOME, 1);
 	if (app_launch && app_run.emulator) {
 		setenv("NUUBOS_EMULATOR", app_run.id, 1);
 		setenv("NUUBOS_PROFILE", app_run.user, 1);
@@ -1313,10 +1428,36 @@ args_done:
 		setenv("NUUBOS_STATES", "/states", 1);
 		setenv("NUUBOS_BIOS", "/bios", 1);
 		setenv("NUUBOS_CONFIG", "/config", 1);
+		setenv("NUUBOS_CACHE", "/cache", 1);
+		if (app_run.video[0])
+			setenv("NUUBOS_VIDEO", app_run.video, 1);
 		/* The inputd game gamepads by their names (emud's mapping). */
 		setenv("SDL_GAMECONTROLLERCONFIG", NUUBOS_GAMEPAD_MAPPING, 1);
 	} else if (app_launch) {
 		setenv("NUUBOS_APP", app_run.id, 1);
+		setenv("NUUBOS_STATUS", "/status", 1);
+		/* The inputd game gamepads by their names, as for emulators. */
+		setenv("SDL_GAMECONTROLLERCONFIG", NUUBOS_GAMEPAD_MAPPING, 1);
+		if (app_run.books)
+			setenv("NUUBOS_BOOKS", "/books", 1);
+		if (app_run.config) {
+			char path[PATH_MAX], line[128];
+			FILE *fp;
+
+			setenv("NUUBOS_PROFILE", app_run.user, 1);
+			setenv("NUUBOS_CONFIG", "/config", 1);
+			/* The profile's nuubOS language, for the application's own. */
+			snprintf(path, sizeof(path), "/state/users/%s/localization.conf", app_run.user);
+			if ((fp = fopen(path, "r")) != NULL) {
+				while (fgets(line, sizeof(line), fp)) {
+					trim(line);
+					if (!strncmp(line, "LANGUAGE=", 9) && line[9] &&
+					    strspn(line + 9, "abcdefghijklmnopqrstuvwxyz0123456789-") == strlen(line + 9))
+						setenv("NUUBOS_LANGUAGE", line + 9, 1);
+				}
+				fclose(fp);
+			}
+		}
 		if (app_run.saves) {
 			setenv("NUUBOS_PROFILE", app_run.user, 1);
 			setenv("NUUBOS_SAVES", "/saves", 1);
@@ -1590,6 +1731,19 @@ static bool session_relaunch(int status)
 	return st.st_mtime != session.script_mtime || st.st_size != session.script_size;
 }
 
+static void clear_app_status(void)
+{
+	DIR *dir = opendir(APP_STATUS_DIR);
+	struct dirent *de;
+
+	if (!dir)
+		return;
+	while ((de = readdir(dir)) != NULL)
+		if (strcmp(de->d_name, ".") && strcmp(de->d_name, ".."))
+			(void)unlinkat(dirfd(dir), de->d_name, 0);
+	closedir(dir);
+}
+
 static void reset_session(void)
 {
 	/* A Restart/Power Off waiting for this session's end is answered
@@ -1600,6 +1754,7 @@ static void reset_session(void)
 	if (session.input_fd >= 0)
 		close(session.input_fd);
 	memset(&session, 0, sizeof(session));
+	clear_app_status();
 	session.state = SESSION_IDLE;
 	session.job = -1;
 	session.input_fd = -1;
@@ -2082,13 +2237,19 @@ static const char *app_load(const char *id, struct ext_app *a)
 	DIR *dir;
 	char *word, *save;
 
+	bool system_app = false;
+	static const char *const app_dirs[] = { SYSTEM_APPS_DIR, USER_APPS_DIR };
+
 	memset(a, 0, sizeof(*a));
 	if (!len || len >= sizeof(a->id) || id[0] == '-' ||
 	    strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") != len)
 		return "app";
-	dir = opendir(USER_APPS_DIR);
+	/* The image's manifests first: a user manifest never takes the id of
+	 * a built-in application. */
+	for (size_t d = 0; d < 2 && !found; d++) {
+	dir = opendir(app_dirs[d]);
 	if (!dir)
-		return "app";
+		continue;
 	while (!found && (de = readdir(dir)) != NULL) {
 		size_t n = strlen(de->d_name);
 		char fid[64] = "", fexec[PATH_MAX] = "", faccess[256] = "";
@@ -2096,7 +2257,7 @@ static const char *app_load(const char *id, struct ext_app *a)
 
 		if (de->d_name[0] == '.' || n < 5 || strcmp(de->d_name + n - 4, ".app"))
 			continue;
-		snprintf(path, sizeof(path), USER_APPS_DIR "/%s", de->d_name);
+		snprintf(path, sizeof(path), "%s/%s", app_dirs[d], de->d_name);
 		fp = fopen(path, "r");
 		if (!fp)
 			continue;
@@ -2118,21 +2279,31 @@ static const char *app_load(const char *id, struct ext_app *a)
 		if (strcmp(fid, id))
 			continue;
 		found = true;
+		system_app = d == 0;
 		copy_text(exec, sizeof(exec), fexec);
 		copy_text(access_list, sizeof(access_list), faccess);
 	}
 	closedir(dir);
+	}
 	/* No EXEC: not an external application. */
 	if (!found || !exec[0])
 		return "app";
-	/* Inside its own folder only. */
-	if (exec[0] == '/' || strstr(exec, "..") ||
+	/* Inside its own folder only; the image's own launcher for a system
+	 * manifest. */
+	a->exec_abs = system_app && !strncmp(exec, SYSTEM_EXEC_PREFIX, strlen(SYSTEM_EXEC_PREFIX));
+	if ((exec[0] == '/' && !a->exec_abs) || strstr(exec, "..") ||
 	    strspn(exec, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+/ ") != strlen(exec))
 		return "exec";
 	copy_text(a->id, sizeof(a->id), id);
 	snprintf(a->dir, sizeof(a->dir), USER_APP_ROOT "/%s", id);
 	copy_text(a->exec, sizeof(a->exec), exec);
-	snprintf(path, sizeof(path), "%s/%s", a->dir, exec);
+	if (a->exec_abs)
+		copy_text(path, sizeof(path), exec);
+	else
+		snprintf(path, sizeof(path), "%s/%s", a->dir, exec);
+	/* A downloaded application that is not (or no longer) there. */
+	if (get_app_index(id) >= 0 && lstat(a->dir, &st) != 0)
+		return "absent";
 	if (lstat(a->dir, &st) != 0 || !S_ISDIR(st.st_mode) || stat(path, &st) != 0 || !S_ISREG(st.st_mode))
 		return "exec";
 	for (word = strtok_r(access_list, ", ", &save); word; word = strtok_r(NULL, ", ", &save)) {
@@ -2144,11 +2315,22 @@ static const char *app_load(const char *id, struct ext_app *a)
 			a->saves = true;
 		else if (!strcmp(word, "media"))
 			a->media = true;
+		else if (!strcmp(word, "books"))
+			a->books = true;
+		else if (!strcmp(word, "config"))
+			a->config = true;
 		else
 			return "access";
 	}
-	if (a->saves && !app_user(a))
+	if ((a->saves || a->config) && !app_user(a))
 		return "user";
+	if (a->books && mkdir_p(BOOKS_DIR) != 0)
+		return "access";
+	if (a->config) {
+		snprintf(a->config_dir, sizeof(a->config_dir), USERS_DIR "/%s/appdata/%s", a->user, a->id);
+		if (mkdir_p(a->config_dir) != 0)
+			return "access";
+	}
 	return NULL;
 }
 
@@ -2205,6 +2387,11 @@ static const char *emu_load(const char *id, const char *system, const char *cont
 		return "system";
 	snprintf(path, sizeof(path), USER_EMULATORS_DIR "/%s/emulator.conf", id);
 	fp = fopen(path, "r");
+	if (!fp) {
+		snprintf(path, sizeof(path), SYS_EMULATORS_DIR "/%s/emulator.conf", id);
+		fp = fopen(path, "r");
+		a->builtin = true;
+	}
 	if (!fp)
 		return "emulator";
 	while (fgets(line, sizeof(line), fp)) {
@@ -2229,7 +2416,7 @@ static const char *emu_load(const char *id, const char *system, const char *cont
 	    strspn(exec, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+/ ") != strlen(exec))
 		return "exec";
 	copy_text(a->id, sizeof(a->id), id);
-	snprintf(a->dir, sizeof(a->dir), USER_EMULATORS_DIR "/%s", id);
+	snprintf(a->dir, sizeof(a->dir), "%s/%s", a->builtin ? SYS_EMULATORS_DIR : USER_EMULATORS_DIR, id);
 	copy_text(a->exec, sizeof(a->exec), exec);
 	snprintf(path, sizeof(path), "%s/%s", a->dir, exec);
 	if (lstat(a->dir, &st) != 0 || !S_ISDIR(st.st_mode) || stat(path, &st) != 0 || !S_ISREG(st.st_mode))
@@ -2256,6 +2443,11 @@ static const char *emu_load(const char *id, const char *system, const char *cont
 	len = strlen(a->config_dir);
 	snprintf(a->config_dir + len, sizeof(a->config_dir) - len, "/user_%s", id);
 	if (mkdir(a->config_dir, 0755) != 0 && errno != EEXIST)
+		return "storage";
+	/* What an emulator can rebuild (shader caches): one copy for every
+	 * profile, so a game compiles its shaders once per console. */
+	snprintf(a->cache_dir, sizeof(a->cache_dir), EMULATOR_CACHE_DIR "/%s", id);
+	if (mkdir_p(a->cache_dir) != 0)
 		return "storage";
 	copy_text(a->system, sizeof(a->system), system);
 	a->emulator = true;
@@ -2289,6 +2481,10 @@ static const char *launch_emulator(char **args)
 	error = emu_load(args[0], args[2], args[3], args[4], args[5], &app_run);
 	if (error)
 		return error;
+	/* The game's Video Driver for an emulator that takes one: only the
+	 * two names emud sends, as NUUBOS_VIDEO. */
+	if (args[6] && (!strcmp(args[6], "gl") || !strcmp(args[6], "vulkan")))
+		copy_text(app_run.video, sizeof(app_run.video), args[6]);
 	error = start_app_session();
 	if (error)
 		return error;
@@ -2316,6 +2512,9 @@ static const char *start_app_session(void)
 	write_os_release();
 	pulse_start();
 	panel_native(true);
+	if (mkdir(APP_STATUS_DIR, 0755) != 0 && errno != EEXIST)
+		log_msg("portsd: %s: %s", APP_STATUS_DIR, strerror(errno));
+	clear_app_status();
 	app_launch = true;
 	pid = fork();
 	if (pid < 0) {
@@ -2851,6 +3050,85 @@ static bool start_pm_job(enum job_kind kind)
 	return true;
 }
 
+/* nuubos-app-get for get_apps[app]. */
+static bool start_app_job(enum job_kind kind, int app)
+{
+	struct get_app *g = &get_apps[app];
+	char root[PATH_MAX];
+	char *argv[7] = { (char *)APP_GET, NULL, NULL, NULL, NULL, NULL, NULL };
+	long long timeout = -1;
+	int out_pipe[2];
+	int slot = free_job();
+	pid_t pid;
+
+	snprintf(root, sizeof(root), USER_APP_ROOT "/%s", g->id);
+	switch (kind) {
+	case JOB_APP_CHECK:
+		argv[1] = (char *)"check";
+		argv[2] = g->repo;
+		argv[3] = g->pattern;
+		timeout = CHECK_TIMEOUT_MS;
+		break;
+	case JOB_APP_INSTALL:
+		/* No overall limit: the helper aborts a stalled download. */
+		if (mkdir_p(USER_APP_ROOT) != 0)
+			return false;
+		argv[1] = (char *)"install";
+		argv[2] = g->repo;
+		argv[3] = g->pattern;
+		argv[4] = g->folder;
+		argv[5] = root;
+		break;
+	case JOB_APP_REMOVE:
+		argv[1] = (char *)"remove";
+		argv[2] = root;
+		timeout = REMOVE_TIMEOUT_MS;
+		break;
+	default:
+		return false;
+	}
+	if (slot < 0 || pipe2(out_pipe, O_CLOEXEC) != 0)
+		return false;
+	pid = fork();
+	if (pid < 0) {
+		close(out_pipe[0]);
+		close(out_pipe[1]);
+		return false;
+	}
+	if (pid == 0) {
+		sigset_t none;
+		int fd;
+
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGPIPE, SIG_DFL);
+		setsid();
+		fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+		if (fd >= 0)
+			dup2(fd, STDIN_FILENO);
+		dup2(out_pipe[1], STDOUT_FILENO);
+		clearenv();
+		setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
+		execv(argv[0], argv);
+		_exit(127);
+	}
+	close(out_pipe[1]);
+	memset(&jobs[slot], 0, sizeof(jobs[slot]));
+	jobs[slot].kind = kind;
+	jobs[slot].pid = pid;
+	jobs[slot].out_fd = out_pipe[0];
+	jobs[slot].app = app;
+	jobs[slot].deadline_ms = timeout > 0 ? monotonic_ms() + timeout : -1;
+	(void)fcntl(jobs[slot].out_fd, F_SETFL, O_NONBLOCK);
+	if (kind == JOB_APP_INSTALL) {
+		g->progress = 0;
+		g->error[0] = '\0';
+	}
+	log_msg("portsd: app %s %s pid=%d", g->id, argv[1], (int)pid);
+	return true;
+}
+
 static void handle_job_line(int slot, char *line)
 {
 	struct job *j = &jobs[slot];
@@ -2866,7 +3144,8 @@ static void handle_job_line(int slot, char *line)
 		j->error[len] = '\0';
 	} else if (!strncmp(line, "@progress ", 10)) {
 		int percent = atoi(line + 10);
-		int *progress = j->kind == JOB_RT_INSTALL ? &rt_progress : &pm_progress;
+		int *progress = j->kind == JOB_RT_INSTALL ? &rt_progress :
+				j->kind == JOB_APP_INSTALL ? &get_apps[j->app].progress : &pm_progress;
 
 		if (percent != *progress) {
 			*progress = percent;
@@ -3012,6 +3291,31 @@ static void finish_job(int slot, int status)
 			j->kind == JOB_RT_INSTALL ? "install" : "remove", status,
 			j->error[0] ? j->error : "-", rt_present() ? 1 : 0);
 		break;
+	case JOB_APP_CHECK:
+	case JOB_APP_INSTALL:
+	case JOB_APP_REMOVE: {
+		struct get_app *g = &get_apps[j->app];
+
+		if (j->kind == JOB_APP_INSTALL)
+			g->progress = -1;
+		if (j->ok && exited_ok && j->kind != JOB_APP_REMOVE) {
+			copy_text(g->latest, sizeof(g->latest), j->result);
+			/* The books folder at once: books can come from the web
+			 * interface before the first start. */
+			if (j->kind == JOB_APP_INSTALL) {
+				g->error[0] = '\0';
+				if (g->books)
+					(void)mkdir_p(BOOKS_DIR);
+			}
+		} else if (!(j->ok && exited_ok) && j->kind != JOB_APP_CHECK && !j->term_sent &&
+			   strcmp(j->error, "cancelled") != 0) {
+			copy_text(g->error, sizeof(g->error), j->error[0] ? j->error : "write");
+		}
+		log_msg("portsd: app %s %s status=%d error=%s result=%s", g->id,
+			j->kind == JOB_APP_CHECK ? "check" : j->kind == JOB_APP_INSTALL ? "install" : "remove",
+			status, j->error[0] ? j->error : "-", j->result[0] ? j->result : "-");
+		break;
+	}
 	case JOB_ROLLBACK:
 	case JOB_REMOVE:
 		read_portmaster();
@@ -3093,7 +3397,7 @@ static void reap_children(void)
 
 static void handle_command(struct client *c, char *line)
 {
-	char *args[6] = { NULL };
+	char *args[7] = { NULL };
 	char *p;
 	int argc = 0;
 
@@ -3101,7 +3405,7 @@ static void handle_command(struct client *c, char *line)
 	p = strchr(line, '\t');
 	if (p) {
 		*p++ = '\0';
-		while (p && argc < 6) {
+		while (p && argc < 7) {
 			args[argc++] = p;
 			p = strchr(p, '\t');
 			if (p)
@@ -3144,9 +3448,9 @@ static void handle_command(struct client *c, char *line)
 		}
 		reply(c, "OK\n");
 		notify_subscribers();
-	} else if (!strcmp(line, "LAUNCH_EMULATOR") && argc == 6) {
+	} else if (!strcmp(line, "LAUNCH_EMULATOR") && (argc == 6 || argc == 7)) {
 		/* From emud only in practice: <id> <game id> <system> <game
-		 * file> <saves folder> <states folder>. */
+		 * file> <saves folder> <states folder> [<video driver>]. */
 		const char *error = launch_emulator(args);
 
 		if (error) {
@@ -3318,6 +3622,37 @@ static void handle_command(struct client *c, char *line)
 			jobs[i].deadline_ms = monotonic_ms() + KILL_TIMEOUT_MS;
 		}
 		reply(c, "OK\n");
+	} else if ((!strcmp(line, "APP_CHECK") || !strcmp(line, "APP_INSTALL") || !strcmp(line, "APP_REMOVE") ||
+		    !strcmp(line, "APP_CANCEL")) && argc == 1) {
+		/* A third-party application of the image (GET=, see the
+		 * header): one job at a time; never while it runs. */
+		int app = get_app_index(args[0]);
+		int i = app_job();
+
+		if (app < 0) {
+			reply(c, "ERR app\n");
+			return;
+		}
+		if (!strcmp(line, "APP_CANCEL")) {
+			if (i >= 0 && jobs[i].app == app && jobs[i].kind == JOB_APP_INSTALL && !jobs[i].term_sent) {
+				kill(-jobs[i].pid, SIGTERM);
+				jobs[i].term_sent = true;
+				jobs[i].deadline_ms = monotonic_ms() + KILL_TIMEOUT_MS;
+			}
+			reply(c, "OK\n");
+			return;
+		}
+		if (i >= 0 || (line[4] != 'C' && session.state != SESSION_IDLE && !strcmp(session.app, args[0]))) {
+			reply(c, "ERR busy\n");
+			return;
+		}
+		if (!start_app_job(line[4] == 'C' ? JOB_APP_CHECK : line[4] == 'I' ? JOB_APP_INSTALL : JOB_APP_REMOVE,
+				   app)) {
+			reply(c, "ERR busy\n");
+			return;
+		}
+		reply(c, "OK\n");
+		notify_subscribers();
 	} else if (!strcmp(line, "PM_CANCEL")) {
 		int i = pm_job();
 
@@ -3473,6 +3808,70 @@ static void run_timers(void)
 	}
 }
 
+/* The image's manifests that name a release to download (GET=, see the
+ * header): GET=github:<owner/repo>:<asset pattern>:<folder>. */
+static void load_get_apps(void)
+{
+	DIR *dir = opendir(SYSTEM_APPS_DIR);
+	struct dirent *de;
+
+	get_app_count = 0;
+	if (!dir)
+		return;
+	while (get_app_count < MAX_GET_APPS && (de = readdir(dir)) != NULL) {
+		char path[PATH_MAX], line[512], id[64] = "", get[384] = "", access[256] = "";
+		size_t n = strlen(de->d_name);
+		struct get_app *g = &get_apps[get_app_count];
+		char *repo, *pattern, *folder;
+		FILE *fp;
+
+		if (de->d_name[0] == '.' || n < 5 || strcmp(de->d_name + n - 4, ".app"))
+			continue;
+		snprintf(path, sizeof(path), SYSTEM_APPS_DIR "/%s", de->d_name);
+		if (!(fp = fopen(path, "r")))
+			continue;
+		while (fgets(line, sizeof(line), fp)) {
+			char *eq;
+
+			trim(line);
+			if (line[0] == '#' || !(eq = strchr(line, '=')))
+				continue;
+			*eq++ = '\0';
+			if (!strcmp(line, "ID"))
+				copy_text(id, sizeof(id), eq);
+			else if (!strcmp(line, "GET"))
+				copy_text(get, sizeof(get), eq);
+			else if (!strcmp(line, "ACCESS"))
+				copy_text(access, sizeof(access), eq);
+		}
+		fclose(fp);
+		if (!id[0] || strncmp(get, "github:", 7) ||
+		    strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") != strlen(id) ||
+		    strspn(get + 7, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+/*:") !=
+			    strlen(get + 7))
+			continue;
+		repo = get + 7;
+		if (!(pattern = strchr(repo, ':')) || !(folder = strchr(pattern + 1, ':')))
+			continue;
+		*pattern++ = '\0';
+		*folder++ = '\0';
+		if (!repo[0] || !pattern[0] || strstr(folder, "..") || !strchr(repo, '/'))
+			continue;
+		memset(g, 0, sizeof(*g));
+		copy_text(g->id, sizeof(g->id), id);
+		copy_text(g->repo, sizeof(g->repo), repo);
+		copy_text(g->pattern, sizeof(g->pattern), pattern);
+		copy_text(g->folder, sizeof(g->folder), folder);
+		g->progress = -1;
+		/* "books" as a word of the comma list. */
+		for (char *w = strtok(access, ", "); w; w = strtok(NULL, ", "))
+			if (!strcmp(w, "books"))
+				g->books = true;
+		get_app_count++;
+	}
+	closedir(dir);
+}
+
 int main(void)
 {
 	struct sigaction sa;
@@ -3484,6 +3883,7 @@ int main(void)
 	for (int i = 0; i < MAX_JOBS; i++)
 		jobs[i].out_fd = -1;
 	reset_session();
+	load_get_apps();
 
 	if (mkdir_p(RUN_ROOT) != 0 || pipe2(sigchld_pipe, O_CLOEXEC | O_NONBLOCK) != 0) {
 		perror("nuubos-portsd: init");

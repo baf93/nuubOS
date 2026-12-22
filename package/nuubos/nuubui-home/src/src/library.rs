@@ -464,7 +464,7 @@ fn game_detail(ui: &HomeWindow, g: &LibGame, system_name: &str) -> String {
 /* ---------------------------------------------------------------- */
 
 fn cover_key(path: &str, height: u32) -> String {
-    format!("{}@{}", path, height)
+    format!("{}@{}r{:x}", path, height, crate::themes::cover_radius_tag())
 }
 
 /* Decode height in physical pixels, bucketed so a resize does not
@@ -836,7 +836,7 @@ fn request_cover(ui: &HomeWindow, path: &str, small: bool) -> Option<(Image, f32
             None => {
                 cover_wanted(&key, true);
                 st.covers.insert(key, CoverState::Loading);
-                let radius = (12.0 * scale).max(target as f32 * 0.06);
+                let radius = crate::themes::cover_radius(scale, target, 0.06);
                 if let Some(q) = COVER_QUEUE.get() {
                     let _ = q.lock().unwrap().send((path.to_owned(), target, radius));
                 }
@@ -1748,12 +1748,14 @@ pub fn start_ports_listener(ui: &HomeWindow) {
                         continue;
                     }
                     let snapshot = crate::portmasterui::parse(&block);
+                    let get_apps = crate::getappui::parse(&block);
                     block.clear();
                     let changed = PORT_RUNNING.swap(running, Ordering::SeqCst) != running;
                     let weak = weak.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak.upgrade() {
                             crate::portmasterui::apply(&ui, snapshot);
+                            crate::getappui::apply(&ui, get_apps);
                             if changed {
                                 launch_session(&ui, running);
                                 on_game_session(&ui, running);
@@ -2246,6 +2248,12 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
                 _ if card.key.as_str() == "terminal" => crate::terminalui::open(ui),
                 _ if card.key.as_str() == "retroarch" => open_retroarch(ui),
                 _ if card.key.as_str() == "pico8_splore" => open_pico8_splore(ui),
+                /* Third-party applications the image downloads on request
+                 * (KOReader): their page (Download, Open, ...). */
+                _ if crate::getappui::is_get_app(card.key.as_str()) => {
+                    app_page_icon(ui, &card);
+                    crate::getappui::open(ui, card.key.as_str())
+                }
                 /* Applications the user installed (an EXEC in their
                  * /userdata/applications manifest): portsd runs them in
                  * its sandbox like a port (GitHub #36). */

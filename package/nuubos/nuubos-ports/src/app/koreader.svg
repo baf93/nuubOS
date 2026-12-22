@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- nuubOS application icon for the KOReader e-book reader.
+     Original artwork of the nuubOS project, GPL-3.0+ like this package;
+     it does not use KOReader's own logo. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
+  <path d="M96 52 C78 40 50 36 24 40 V150 C50 146 78 150 96 162 C114 150 142 146 168 150 V40 C142 36 114 40 96 52 Z"
+        fill="none" stroke="#e6e8ec" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M96 52 V158" stroke="#e6e8ec" stroke-width="8" stroke-linecap="round"/>
+  <path d="M46 70 C58 68 70 70 78 74 M46 94 C58 92 70 94 78 98 M46 118 C58 116 70 118 78 122"
+        fill="none" stroke="#3a86ff" stroke-width="8" stroke-linecap="round"/>
+  <path d="M136 38 V84 L126 76 L116 84 V40" fill="#3a86ff" stroke="#3a86ff" stroke-width="4" stroke-linejoin="round"/>
+</svg>

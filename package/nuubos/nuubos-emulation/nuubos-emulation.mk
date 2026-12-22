@@ -59,6 +59,10 @@ define NUUBOS_EMULATION_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/app/ATTRIBUTION.txt \
 		$(TARGET_DIR)/usr/share/nuubos/applications/icons/ATTRIBUTION-retroarch.txt
 	$(INSTALL) -D -m 0755 $(@D)/S49nuubos-emud $(TARGET_DIR)/etc/init.d/S49nuubos-emud
+	$(INSTALL) -D -m 0644 $(@D)/emulators/pocketnative/emulator.conf \
+		$(TARGET_DIR)/usr/share/nuubos/emulators/pocketnative/emulator.conf
+	$(INSTALL) -D -m 0755 $(@D)/emulators/pocketnative/launch.sh \
+		$(TARGET_DIR)/usr/share/nuubos/emulators/pocketnative/launch.sh
 	$(INSTALL) -D -m 0755 $(@D)/50-emulation \
 		$(TARGET_DIR)/usr/lib/nuubos/lifecycle-hooks/pre-power.d/50-emulation
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-biosctl $(TARGET_DIR)/usr/bin/nuubos-biosctl

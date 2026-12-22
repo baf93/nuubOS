@@ -20,6 +20,7 @@ File name mapping (nuubOS id <- original file):
   gbc.png <- Nintendo - Game Boy Color.png
   gba.png <- Nintendo - Game Boy Advance.png
   nds.png <- Nintendo - Nintendo DS.png
+  3ds.png <- Nintendo - Nintendo 3DS.png
   virtualboy.png <- Nintendo - Virtual Boy.png
   mastersystem.png <- Sega - Master System - Mark III.png
   megadrive.png <- Sega - Mega Drive - Genesis.png

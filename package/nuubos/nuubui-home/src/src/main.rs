@@ -12,6 +12,7 @@ mod mediaui;
 mod moonlight;
 mod netplayui;
 mod portmasterui;
+mod getappui;
 mod qr;
 mod splash;
 mod splash_core;
@@ -20,6 +21,7 @@ mod storageui;
 mod syncui;
 mod themes;
 mod tsui;
+mod underlay;
 mod ztui;
 mod webui;
 mod terminalui;
@@ -553,6 +555,7 @@ fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
     if open&&steamlink::ACTIVE.load(Ordering::SeqCst){steamlink::leave(ui);}
     if open&&netplayui::ACTIVE.load(Ordering::SeqCst){netplayui::leave(ui);}
     if open&&portmasterui::ACTIVE.load(Ordering::SeqCst){portmasterui::leave(ui);}
+    if open&&getappui::ACTIVE.load(Ordering::SeqCst){getappui::leave(ui);}
     /* Web bookmarks and history are the active user's too. */
     if open&&webui::ACTIVE.load(Ordering::SeqCst){webui::leave(ui);}
     if open&&findui::ACTIVE.load(Ordering::SeqCst){findui::leave(ui);}
@@ -775,7 +778,81 @@ fn apply_system_snapshot(ui: &HomeWindow, s: &SystemSnapshot) {
     storageui::update(ui, st);
 }
 
+/* TV Signal (System › EXPERIMENTAL): `nuubos-displayctl tv-signal` prints
+ * mode=auto|480i|576i, connected=, 480i=, 576i= (the HDMI sink offers it);
+ * setting it applies the output policy at once (nuubos-wl-output-apply). */
+fn tv_signal_label(ui: &HomeWindow, mode: &str) -> String {
+    match mode {
+        "480i" => tr(ui, 1598, "480i (60 Hz)"),
+        "576i" => tr(ui, 1599, "576i (50 Hz)"),
+        _ => tr(ui, 52, "Auto"),
+    }
+}
+
+fn apply_tv_signal(ui: &HomeWindow, status: &str) {
+    let value = |key: &str| {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(key).and_then(|v| v.strip_prefix('=')))
+            .unwrap_or("")
+            .to_owned()
+    };
+    let mode = match value("mode").as_str() {
+        "480i" => "480i",
+        "576i" => "576i",
+        _ => "auto",
+    };
+    ui.set_tv_signal_mode(mode.into());
+    let label = tv_signal_label(ui, mode);
+    let detail = if mode == "auto" {
+        tr(ui, 1595, "Interlaced 480i or 576i for CRT TVs connected through an HDMI adapter")
+    } else if value("connected") == "1" && value(mode) != "1" {
+        tr(ui, 1597, "The connected TV does not offer {0}: its best mode is used").replace("{0}", mode)
+    } else {
+        tr(ui, 1596, "The HDMI output sends {0} for a CRT TV").replace("{0}", mode)
+    };
+    ui.set_tv_signal_value(label.into());
+    ui.set_tv_signal_detail(detail.into());
+}
+
+fn refresh_tv_signal(ui: &HomeWindow, set: Option<String>) {
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        if let Some(mode) = &set {
+            let ok = Command::new(DISPLAYCTL)
+                .args(["tv-signal", mode])
+                .stdin(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !ok {
+                eprintln!("home: displayctl tv-signal {mode} failed");
+            }
+        }
+        let status = Command::new(DISPLAYCTL)
+            .arg("tv-signal")
+            .stdin(Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                apply_tv_signal(&ui, &status);
+            }
+        });
+    });
+}
+
+fn open_tv_signal_choice(ui: &HomeWindow) {
+    let options = ["auto", "480i", "576i"]
+        .iter()
+        .map(|m| ((*m).to_owned(), tv_signal_label(ui, m)))
+        .collect();
+    open_settings_choice(ui, "tv-signal", &tr(ui, 1594, "TV Signal"), options, &ui.get_tv_signal_mode().to_string());
+}
+
 fn refresh_system(ui: &HomeWindow) {
+    refresh_tv_signal(ui, None);
     let weak = ui.as_weak();
     thread::spawn(move || {
         let snapshot = match system_command("STATUS") {
@@ -2694,10 +2771,11 @@ pub fn text_scale(size: i32) -> f32 {
     match size { 1 => 1.12, 2 => 1.25, _ => 1.0 }
 }
 
-fn apply_text_size(ui: &HomeWindow, size: i32) {
+pub(crate) fn apply_text_size(ui: &HomeWindow, size: i32) {
     let size = size.clamp(0, 2);
     ui.set_text_size(size);
-    ui.global::<Theme>().set_text_scale(text_scale(size));
+    /* The device Text Size times the theme's font scale (themes.rs). */
+    ui.global::<Theme>().set_text_scale(text_scale(size) * themes::font_scale());
 }
 
 fn set_text_size(ui: &HomeWindow, size: i32) {
@@ -2823,6 +2901,7 @@ fn apply_settings_choice(ui: &HomeWindow) {
         "theme" => themes::select(ui, value),
         "text-size" => set_text_size(ui, value.parse().unwrap_or(0)),
         "night-light" => set_night_light_mode(ui, &value),
+        "tv-signal" => refresh_tv_signal(ui, Some(value.to_string())),
         c if c.starts_with("game-") || c.starts_with("emu-") || c == "update-channel" => gameui::apply_choice(ui, c, value),
         c if c.starts_with("files-") || c.starts_with("share-") || c.starts_with("backup-") => filesui::apply_choice(ui, c, value),
         c if c.starts_with("find-") => findui::apply_choice(ui, c, value),
@@ -5721,6 +5800,7 @@ fn handle_settings_action_inner(
                             ui.set_fast_startup_armed(true);
                         }
                     }
+                    row if row == ui.get_system_tv_row() => open_tv_signal_choice(ui),
                     row if row == ui.get_system_hdmi_row() && ui.get_system_hdmi_5v_supported() => {
                         let next = if ui.get_system_hdmi_5v() { 0 } else { 1 };
                         system_set(ui, format!("SET HDMI_5V {next}"));
@@ -6134,6 +6214,19 @@ fn route_input_action(
             });
         }
         /* Moonlight is left with Back, not with Start. */
+        return;
+    }
+
+    if getappui::ACTIVE.load(Ordering::SeqCst) {
+        if matches!(action, "menu_up" | "menu_down" | "menu_left" | "menu_right" | "menu_confirm" | "menu_back") {
+            let action = action.to_owned();
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    routed(&ui, &action, || getappui::handle_action(&ui, &action));
+                }
+            });
+        }
         return;
     }
 
@@ -6764,6 +6857,13 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    let relayout_weak = ui.as_weak();
+    ui.on_theme_relayout(move || {
+        if let Some(ui) = relayout_weak.upgrade() {
+            themes::relayout(&ui);
+        }
+    });
+
     let keyboard_weak = ui.as_weak();
     ui.on_system_keyboard_accepted(move || {
         if let Some(ui) = keyboard_weak.upgrade() {
@@ -6842,10 +6942,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         };
         let on_frame = begin.clone();
-        let hooked = ui.window().set_rendering_notifier(move |state, _| {
-            if !matches!(state, slint::RenderingState::AfterRendering) {
-                return;
-            }
+        let hooked = underlay::install(&ui, move || {
             let now = std::time::Instant::now();
             let quick = last.get().map(|t| now.duration_since(t) < Duration::from_millis(50)).unwrap_or(false);
             last.set(Some(now));
@@ -6854,7 +6951,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 on_frame();
             }
         });
-        if hooked.is_ok() {
+        if hooked {
             let weak = weak.clone();
             probe.start(slint::TimerMode::Repeated, Duration::from_millis(16), move || {
                 if let Some(ui) = weak.upgrade() {

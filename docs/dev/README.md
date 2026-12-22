@@ -6,6 +6,7 @@
 | roadmap | release plan | 32 |
 | build-deploy | build, deploy, target, SSH | 5, 29, 37.1–2 |
 | platform | kernel, devices, storage, display, RGB, battery, power | 9, 22, 27, 28, 31, 37.4 |
+| theming | theme engine target design (EPIC-008): layers, compile on install, web editor, sharing, nightly 4/5 split | — |
 | ui | visuals, Settings, Slint, i18n, splash, GPU, themes, keyboard | 11–13, 37.3–4, 37.12, 37.21, 37.24 |
 | home-users-oob | users, OOB, Home, library | 14–16, 37.10–11 |
 | quick-menu-notify | Quick Menu, notifications | 17, 19, 37.7 |
