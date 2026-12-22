@@ -6,6 +6,16 @@
 set -u
 config=${NUUBOS_CONFIG:?}
 mkdir -p "$config" "${NUUBOS_SAVES:?}"
+# set_default KEY OLD NEW: KEY becomes NEW in [Graphics] if it is OLD or
+# missing (PPSSPP writes only what it read or changed).
+set_default()
+{
+	if grep -q "^$1 = " "$config/ppsspp.ini"; then
+		sed -i "s/^$1 = $2\$/$1 = $3/" "$config/ppsspp.ini"
+	else
+		sed -i "/^\[Graphics\]\$/a $1 = $3" "$config/ppsspp.ini"
+	fi
+}
 if [ -f "$config/ppsspp.ini" ]; then
 	# Defaults added after the first seed, once (the user may change them
 	# afterwards in PPSSPP's menu): smooth audio playback (beacon nightly 4;
@@ -20,10 +30,20 @@ if [ -f "$config/ppsspp.ini" ]; then
 		sed -i 's/^GraphicsBackend = 0\( (OPENGL)\)\{0,1\}$/GraphicsBackend = 3 (VULKAN)/' "$config/ppsspp.ini"
 		: > "$config/.nuubos-defaults-2"
 	fi
+	# Lower input latency (beacon nightly 4, docs/dev/input.md "PPSSPP
+	# standalone"): mailbox presentation and two frames in flight, press to
+	# picture 106 -> 50 ms, God of War unchanged. Only values still at
+	# PPSSPP's defaults move (a missing line is PPSSPP's default too).
+	if [ ! -f "$config/.nuubos-defaults-3" ]; then
+		set_default "LowLatencyPresent" "False" "True"
+		set_default "InflightFrames" "3" "2"
+		: > "$config/.nuubos-defaults-3"
+	fi
 else
 	cp /usr/share/nuubos/emulation/standalone/ppsspp.ini "$config/ppsspp.ini"
 	: > "$config/.nuubos-defaults-1"
 	: > "$config/.nuubos-defaults-2"
+	: > "$config/.nuubos-defaults-3"
 fi
 export NUUBOS_PPSSPP_CONFIG="$config"
 export NUUBOS_PPSSPP_MEMSTICK="$NUUBOS_SAVES"
