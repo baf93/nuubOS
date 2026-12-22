@@ -45,6 +45,26 @@ PERSIST=/state/diagnostics/persist
 # support bundle at this start, since the pre-power hook never ran
 # (community report 2026-12-20: no bundle after crashes).
 CRASH_BUNDLE=$DIR/crash-bundle
+# Always on, diagnostic mode or not (user request 2026-12-22): the kernel's
+# errors, user space crashes included, kept on STATE through freezes and
+# resets (nuubos-errlog; writes only when there is an error).
+ERRORS=/state/diagnostics/errors.log
+ERRLOG_PID=/run/nuubos/errlog.pid
+
+errlog_start()
+{
+    pid="$(cat "$ERRLOG_PID" 2>/dev/null)"
+    [ -n "$pid" ] && [ -d "/proc/$pid" ] && return 0
+    /usr/libexec/nuubos-errlog "$ERRORS" </dev/null >/dev/null 2>&1 &
+    echo $! > "$ERRLOG_PID"
+}
+
+errlog_stop()
+{
+    pid="$(cat "$ERRLOG_PID" 2>/dev/null)"
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null
+    rm -f "$ERRLOG_PID"
+}
 
 start_facts()
 {
@@ -78,6 +98,10 @@ record_unclean()
             cat "$MARK"
             echo "=== this start ==="
             start_facts
+            if [ -s "$ERRORS" ]; then
+                echo "=== last kernel errors (nuubos-errlog, all starts) ==="
+                tail -n 60 "$ERRORS"
+            fi
         } > "$rec.txt" 2>&1
         ls -1 "$UNCLEAN"/*.txt 2>/dev/null | sort -r | tail -n +6 | while read -r f; do
             rm -f "$f" "${f%.txt}"-*.log
@@ -91,6 +115,7 @@ case "$1" in
 start)
     mkdir -p /run/nuubos
     record_unclean
+    errlog_start
     [ -f "$BOOTS" ] || { logs_off; exit 0; }
     n="$(cat "$BOOTS" 2>/dev/null)"
     case "$n" in
@@ -143,6 +168,7 @@ start)
     /usr/libexec/nuubos-diag-persist start
     ;;
 stop)
+    errlog_stop
     /usr/libexec/nuubos-diag-persist stop
     rm -rf "$PERSIST"
     rm -f "$MARK"

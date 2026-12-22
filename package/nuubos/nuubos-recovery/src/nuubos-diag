@@ -259,6 +259,11 @@ logs_dir()
         mkdir -p "$1/unclean"
         redact < "$f" > "$1/unclean/${f##*/}"
     done
+    # Kernel errors of every start, kept through freezes (nuubos-errlog).
+    if [ -f "$R/state/diagnostics/errors.log" ]; then
+        mkdir -p "$1/logs"
+        tail -n 2000 "$R/state/diagnostics/errors.log" | redact > "$1/logs/errors.log"
+    fi
     # Battery log (statusd, one line a minute; community rundowns for the
     # voltage curve per model, user decision 2026-12-17).
     for f in "$R"/userdata/.nuubos/logs/battery.csv "$R"/userdata/.nuubos/logs/battery.csv.1; do
