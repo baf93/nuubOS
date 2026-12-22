@@ -2,6 +2,8 @@ config BR2_PACKAGE_NUUBOS_THEMES
 	bool "nuubos-themes"
 	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
 	select BR2_PACKAGE_HOST_RUSTC
+	select BR2_PACKAGE_LIBCURL
+	select BR2_PACKAGE_LIBSODIUM
 	help
 	  EPIC-008 Themes: nuubos-themectl (validation, install, update,
 	  removal and the per-user selection of theme packages) and the

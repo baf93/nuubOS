@@ -14,12 +14,25 @@ NUUBOS_THEMES_LICENSE_FILES = LICENSE
 # the compiler needs host-nuubos-themes-rebuild too).
 NUUBOS_THEMES_SUBDIR = compiler
 HOST_NUUBOS_THEMES_SUBDIR = compiler
-NUUBOS_THEMES_DEPENDENCIES = host-nuubos-themes
+NUUBOS_THEMES_DEPENDENCIES = host-nuubos-themes libcurl libsodium
+
+# Public half of the nuubOS release key: the theme catalogue is signed
+# with it, like the update manifests (nuubos-update).
+NUUBOS_THEMES_PUBKEY = $(shell tr -d ' \n' < $(BR2_EXTERNAL_NUUBOS_PATH)/board/nuubos/common/ota/update-key.pub 2>/dev/null)
+
+define NUUBOS_THEMES_BUILD_STORE
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
+		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-format-truncation \
+		-DSTORE_PUBKEY_HEX='"$(NUUBOS_THEMES_PUBKEY)"' \
+		$(@D)/themestore.c -o $(@D)/nuubos-themestore -lcurl -lsodium
+endef
+NUUBOS_THEMES_POST_BUILD_HOOKS += NUUBOS_THEMES_BUILD_STORE
 
 NUUBOS_THEMES_SHARE = $(TARGET_DIR)/usr/share/nuubos/themes
 
 define NUUBOS_THEMES_INSTALL_FILES
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-themectl $(TARGET_DIR)/usr/bin/nuubos-themectl
+	$(INSTALL) -D -m 0755 $(@D)/nuubos-themestore $(TARGET_DIR)/usr/bin/nuubos-themestore
 	for t in $$(ls $(@D)/themes); do \
 		(cd $(@D)/themes/$$t && find . -type f ! -path './compiled/*' \
 			-exec $(INSTALL) -D -m 0644 {} $(NUUBOS_THEMES_SHARE)/$$t/{} \;) || exit 1; \

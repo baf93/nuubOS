@@ -8,7 +8,7 @@
  */
 
 use crate::{open_settings_choice, tr, HomeWindow, Look, Motion, Shape, Theme, ThemeEl};
-use slint::VecModel;
+use slint::{Model, VecModel};
 use slint::{Color, ComponentHandle};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -572,12 +572,115 @@ pub fn open_choice(ui: &HomeWindow) {
                 .find(|p| p.ends_with(&format!("/{current}")))
                 .unwrap_or_default();
             open_settings_choice(&ui, "theme", &tr(&ui, 194, "Theme"), options, &current_path);
+            store_entries(&ui);
+        });
+    });
+}
+
+const THEMESTORE: &str = "/usr/bin/nuubos-themestore";
+/* A theme of the catalogue is downloading (one at a time). */
+static STORE_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/* The catalogue's themes not installed yet, appended to the open Theme
+ * dropdown once nuubos-themestore has fetched and verified it (offline:
+ * its last verified copy, else nothing): value store:<id>. */
+fn store_entries(ui: &HomeWindow) {
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let installed = tool(&["list"]);
+        let ids: Vec<String> = installed
+            .lines()
+            .filter_map(|l| l.strip_prefix("theme="))
+            .filter_map(|v| v.split('\t').next().map(str::to_owned))
+            .collect();
+        let out = Command::new(THEMESTORE)
+            .arg("list")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let entries: Vec<(String, String, String)> = out
+            .lines()
+            .filter_map(|l| l.strip_prefix("theme="))
+            .filter_map(|v| {
+                let f: Vec<&str> = v.split('\t').collect();
+                (f.len() >= 8 && !ids.iter().any(|i| i == f[0])).then(|| (f[0].to_owned(), f[2].to_owned(), f[3].to_owned()))
+            })
+            .collect();
+        if entries.is_empty() {
+            return;
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if !ui.get_settings_choice_open() || ui.get_settings_choice_context() != "theme" {
+                return;
+            }
+            let model = ui.get_settings_choice_options();
+            let mut rows: Vec<crate::SettingsChoiceEntry> = (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
+            let download = tr(&ui, 653, "Download");
+            for (id, name, author) in entries {
+                rows.push(crate::SettingsChoiceEntry {
+                    value: format!("store:{id}").into(),
+                    label: format!("{name}  •  {author}  •  {download}").into(),
+                });
+            }
+            ui.set_settings_choice_options(slint::ModelRc::new(VecModel::from(rows)));
+        });
+    });
+}
+
+/* A catalogue theme confirmed in the dropdown: download, install and
+ * select it; the dropdown stays open meanwhile and its row says so. */
+pub fn get(ui: &HomeWindow, value: &str) {
+    let Some(id) = value.strip_prefix("store:").map(str::to_owned) else { return };
+    if STORE_BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let index = ui.get_settings_choice_index().max(0) as usize;
+    let model = ui.get_settings_choice_options();
+    let label = |ui: &HomeWindow, i: usize, text: String| {
+        let model = ui.get_settings_choice_options();
+        if let Some(mut e) = model.row_data(i) {
+            let name = e.label.split("  •  ").next().unwrap_or("").to_owned();
+            e.label = format!("{name}  •  {text}").into();
+            model.set_row_data(i, e);
+        }
+    };
+    if model.row_data(index).is_some() {
+        label(ui, index, tr(ui, 1600, "Downloading…"));
+    }
+    let user = ui.get_active_user_id().to_string();
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let out = Command::new(THEMESTORE)
+            .args(["get", &id])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let ok = out.lines().any(|l| l == "ok=1");
+        if ok {
+            let _ = tool(&["select", &user, &id]);
+        }
+        STORE_BUSY.store(false, Ordering::SeqCst);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ok {
+                if ui.get_settings_choice_context() == "theme" {
+                    ui.set_settings_choice_open(false);
+                }
+                apply_active(&ui);
+            } else if ui.get_settings_choice_open() && ui.get_settings_choice_context() == "theme" {
+                label(&ui, index, tr(&ui, 1601, "Not available right now"));
+            }
         });
     });
 }
 
 /* Dropdown focus moved: show that theme on the real UI. */
 pub fn preview(ui: &HomeWindow, path: &str) {
+    /* Not installed yet: nothing to show. */
+    if path.starts_with("store:") {
+        return;
+    }
     if !safe_mode() {
         apply(ui, &load(&tokens_file(path)));
     }

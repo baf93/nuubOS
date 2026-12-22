@@ -2892,6 +2892,11 @@ fn apply_settings_choice(ui: &HomeWindow) {
     };
     let context = ui.get_settings_choice_context().to_string();
     let value = entry.value.to_string();
+    /* A theme of the catalogue downloads first: the dropdown stays. */
+    if context == "theme" && value.starts_with("store:") {
+        themes::get(ui, &value);
+        return;
+    }
     if context.as_str() != "timezone-region" {
         ui.set_settings_choice_open(false);
     }
