@@ -2440,6 +2440,65 @@ fn main() {
         ui.set_details_meta("Platform  •  Tangram Games".into());
         ui.set_details_cover(slint::Image::load_from_path(std::path::Path::new("/shot/covers/tobu-tobu-girl-deluxe.png")).unwrap_or_default()); ui.set_details_has_cover(true);
     })));
+    /* Free layouts of the inner pages: the games in a framed box with a
+     * banner and a label, Game Details and Start Game in a smaller box
+     * (window coordinates, so the rest of the screen shows the ground). */
+    fn el(page: &str, kind: &str, x: f32, y: f32, w: f32, h: f32, fill: (u8, u8, u8), front: bool) -> ThemeEl {
+        ThemeEl { kind: kind.into(), page: page.into(), x, y, w, h, fill: slint::Color::from_rgb_u8(fill.0, fill.1, fill.2),
+                  ink: slint::Color::from_rgb_u8(0xff, 0xff, 0xff), size: 16.0, radius: 10.0, front, ..Default::default() }
+    }
+    scenes.push(("theme_pages_free_list", Box::new(|ui| {
+        ui.set_settings_open(false); ui.set_details_active(false);
+        let l = ui.global::<Look>();
+        l.set_list_columns(0); l.set_list_info(true); l.set_details_cover_right(false);
+        let mut label = el("game_list", "text", 40.0, 56.0, 300.0, 24.0, (0, 0, 0), true);
+        label.text = "Free layout".into();
+        ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(vec![
+            el("game_list", "rect", 24.0, 84.0, 592.0, 330.0, (0x2a, 0x1b, 0x55), false), label]))));
+        ui.set_theme_list(ThemeRect { x: 32.0, y: 92.0, w: 576.0, h: 314.0 });
+        ui.set_library_list(false); ui.set_library_index(1); ui.set_library_open(true);
+    })));
+    scenes.push(("theme_pages_free_details", Box::new(|ui| {
+        ui.set_library_open(false);
+        ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(vec![
+            el("game_details", "rect", 0.0, 50.0, 140.0, 378.0, (0x2a, 0x1b, 0x55), false),
+            el("game_details", "rect", 150.0, 60.0, 8.0, 360.0, (0xff, 0xd2, 0x3f), true)]))));
+        ui.set_theme_details(ThemeRect { x: 160.0, y: 50.0, w: 480.0, h: 378.0 });
+        ui.set_settings_open(true); ui.set_details_active(true); ui.set_settings_view(50); ui.set_gen_index(0);
+    })));
+    scenes.push(("theme_pages_free_start", Box::new(|ui| {
+        ui.set_settings_open(false); ui.set_details_active(false);
+        ui.set_theme_details(ThemeRect::default());
+        ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(vec![
+            el("start_game", "rect", 0.0, 330.0, 640.0, 98.0, (0x0e, 0x3b, 0x2c), false)]))));
+        ui.set_theme_start(ThemeRect { x: 40.0, y: 70.0, w: 560.0, h: 300.0 });
+        ui.set_start_sheet_title("Tobu Tobu Girl Deluxe".into()); ui.set_start_sheet_system("Game Boy Color".into());
+        ui.set_start_sheet_open(true);
+    })));
+    /* Settings → General → Theme: the gallery (themes.rs builds it). */
+    scenes.push(("theme_gallery", Box::new(|ui| {
+        ui.set_start_sheet_open(false);
+        ui.set_theme_start(ThemeRect::default());
+        ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(Vec::<ThemeEl>::new()))));
+        let c = |v: u32| slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8);
+        let pic = slint::Image::load_from_path(std::path::Path::new(
+            "/workspace/package/nuubos/nuubos-themes/src/themes/jingle/compiled/background-4x3.jpg")).unwrap_or_default();
+        let card = |name: &str, author: &str, desc: &str, badge: &str, cur: bool, store: bool, pic: Option<slint::Image>, bg: u32, sf: u32, ac: u32, r: f32| ThemeCardData {
+            value: name.into(), name: name.into(), author: author.into(), description: desc.into(), badge: badge.into(),
+            current: cur, store, preview: slint::Image::default(), has_preview: false,
+            has_picture: pic.is_some(), picture: pic.unwrap_or_default(), dim: 0.15,
+            bg: c(bg), surface: c(sf), accent: c(ac), text: c(0xf5f6f8), text_dim: c(0x8e949d), radius: r,
+        };
+        ui.set_theme_gallery(ModelRc::from(Rc::new(VecModel::from(vec![
+            card("nuubOS", "nuubOS", "The classic nuubOS look.", "In Use", true, false, None, 0x0d0e10, 0x24272d, 0x3a86ff, 12.0),
+            card("Jingle", "nuubOS", "A snowy winter night with warm lights. Happy holidays!", "", false, false, Some(pic), 0x0b1424, 0x1a2a3e, 0xe63946, 16.0),
+            card("Ember", "nuubOS", "Warm orange on charcoal.", "", false, false, None, 0x100d0c, 0x2b2522, 0xff7a2f, 12.0),
+            card("Kapow!", "nuubOS", "", "Download", false, true, None, 0x1b1e24, 0x2c3038, 0x8a92a0, 12.0),
+        ]))));
+        ui.set_theme_gallery_index(1);
+        ui.set_settings_open(true);
+        ui.set_theme_gallery_open(true);
+    })));
     let only = std::env::var("ONLY").unwrap_or_default();
     for (name, f) in &scenes {
         if !only.is_empty() && !only.split(',').any(|o| name.starts_with(o)) {
@@ -2454,6 +2513,7 @@ fn main() {
             shot(&win, w, h, name);
         }
         ui.set_settings_choice_open(false);
+        ui.set_theme_gallery_open(false);
     }
 }
 

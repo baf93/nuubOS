@@ -207,6 +207,17 @@ refused('baditem', base(id='baditem', components={'top_bar': {'left': ['weather'
 refused('twice', base(id='twice', components={'top_bar': {'left': ['clock'], 'right': ['clock']}}), 'component')
 refused('crowded', base(id='crowded', components={'top_bar': {'center': ['clock'], 'right': ['user', 'controllers', 'audio', 'wifi', 'battery', 'battery_percent']}}), 'offscreen')
 refused('badshader', base(id='badshader', games={'default': {'shader': {'id': 'custom.glsl'}}}), 'games')
+DETAILS = {'elements': [
+    {'id': 'band', 'kind': 'rect', 'size': [120, '100%'], 'fill': 'surface'},
+    {'id': 'page', 'kind': 'list', 'bind': 'details', 'anchor': 'right', 'size': ['80%', '80%']},
+    {'id': 'edge', 'kind': 'rect', 'anchor': 'left', 'pos': [124, 0], 'size': [6, '70%'], 'fill': 'accent'}]}
+START = {'elements': [{'id': 'saves', 'kind': 'list', 'bind': 'saves', 'anchor': 'center', 'size': ['90%', '70%']}]}
+rc, out = build(theme('innerfree', base(id='innerfree', screens={'game_details': DETAILS, 'start_game': START})))
+lay = open(os.path.join(t, 'innerfree', 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else out
+check('inner pages laid out freely', rc == 0 and '\tgame_details\tband\t' in lay and '\tstart_game\tsaves\t\tlist\t' in lay, lay)
+refused('nodetails', base(id='nodetails', screens={'game_details': {'elements': [DETAILS['elements'][0]]}}), 'essential')
+refused('textdecor', base(id='textdecor', games={'default': {'bezel': {'decor': [{'at': 'left', 'text': 'Hi'}]}}}), 'games')
+refused('badgap', base(id='badgap', games={'default': {'bezel': {'decor': [{'at': 'left', 'logo': True, 'min_gap': -4}]}}}), 'games')
 off = json.loads(json.dumps(GRID)); off['elements'][3]['pos'] = [200, 8]
 refused('offscreen', base(id='offscreen', screens={'game_list': off}), 'offscreen', ['img/star.png'])
 tiny = json.loads(json.dumps(GRID)); tiny['elements'][1]['font_size'] = 8

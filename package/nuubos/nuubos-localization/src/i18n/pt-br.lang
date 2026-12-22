@@ -192,8 +192,8 @@
 191=Pressione de novo para confirmar
 192=Perfil
 193=Idioma
-194=Clima
-195=Clima padrão
+194=Tema
+195=Tema padrão
 196=Usuário atual
 197=Idioma da interface
 198=Conectado
@@ -1596,3 +1596,4 @@
 1599=576i (50 Hz)
 1600=Baixando…
 1601=Indisponível no momento
+1602=Em uso

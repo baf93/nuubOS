@@ -192,8 +192,8 @@
 191=Press again to confirm
 192=Profile
 193=Language
-194=Mood
-195=Default mood
+194=Theme
+195=Default theme
 196=Current user
 197=Interface language
 198=Connected
@@ -1596,3 +1596,4 @@
 1599=576i (50 Hz)
 1600=Downloading…
 1601=Not available right now
+1602=In Use

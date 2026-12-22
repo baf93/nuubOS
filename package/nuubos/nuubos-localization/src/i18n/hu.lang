@@ -192,8 +192,8 @@
 191=Nyomd meg újra a megerősítéshez
 192=Profil
 193=Nyelv
-194=Hangulat
-195=Alapértelmezett hangulat
+194=Téma
+195=Alapértelmezett téma
 196=Jelenlegi felhasználó
 197=Felület nyelve
 198=Csatlakozva
@@ -1596,3 +1596,4 @@
 1599=576i (50 Hz)
 1600=Letöltés…
 1601=Jelenleg nem érhető el
+1602=Használatban

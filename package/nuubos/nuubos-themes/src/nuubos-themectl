@@ -11,6 +11,8 @@
 #   remove ID                 user-installed only; users of it go back to the
 #                             default; refused while another theme extends it
 #   select USER ID [MOOD] | selected USER
+#   edit ID [USER]            theme.json on stdin: compile, install, select
+#   source ID                 a theme's theme.json
 #   moods ID                  mood=<id>\t<name> ... end=1
 #   tokens [USER]             every token of the user's theme and mood (default:
 #                             the active user)
@@ -30,6 +32,8 @@ R="${NUUBOS_ROOT:-}"
 BUILTIN="$R/usr/share/nuubos/themes"
 INSTALLED="$R/userdata/themes"
 INBOX="$INSTALLED/inbox"
+# The Web editor's working copies (theme.json + uploaded assets).
+EDITS="$R/userdata/themes-edit"
 STATE_USERS="$R/state/users"
 DEFAULT=nuubos
 BUILD="${NUUBOS_THEME_BUILD:-$R/usr/bin/nuubos-theme-build}"
@@ -229,6 +233,42 @@ inbox()
 
 setting() { sed -n "s/^$2=//p" "$STATE_USERS/$1/settings.conf" 2>/dev/null | tail -n 1; }
 
+# The theme editor of the Web administration: theme.json on stdin into the
+# working copy $EDITS/ID (the editor uploads its assets there),
+# compiled, installed (forced: the same version is saved again) and, for
+# USER, selected: nuubUI applies it at once. Prints the compiler's WARN and
+# ERR lines, then OK or the error.
+edit_theme()
+{
+    id="$1"; u="${2:-}"
+    valid_id "$id" || { echo "ERR id"; return 1; }
+    [ -d "$BUILTIN/$id" ] && { echo "ERR builtin"; return 1; }
+    w="$EDITS/$id"
+    mkdir -p "$w" || { echo "ERR storage"; return 1; }
+    head -c 1048576 > "$w/.theme.json.new" && mv "$w/.theme.json.new" "$w/theme.json" || { echo "ERR storage"; return 1; }
+    out="$(build "$w" "$w/compiled" 2>/dev/null)"
+    printf '%s\n' "$out" | grep -E '^(WARN|ERR) '
+    printf '%s\n' "$out" | grep -q '^OK ' || { echo "ERR build"; return 1; }
+    [ "$(meta "$w" id)" = "$id" ] || { echo "ERR id"; return 1; }
+    r="$(install_theme --force "$w")" || { echo "$r"; return 1; }
+    if valid_uuid "$u"; then
+        m="$(setting "$u" MOOD)"
+        has_mood "$INSTALLED/$id" "$m" || m=""
+        set_user_theme "$u" "$id" "$m" && notify_ui
+    fi
+    echo OK
+}
+
+# The theme.json of an installed or built-in theme (the editor's start).
+source_theme()
+{
+    valid_id "$1" || { echo "ERR id"; return 1; }
+    if [ -f "$EDITS/$1/theme.json" ]; then cat "$EDITS/$1/theme.json"
+    elif [ -f "$INSTALLED/$1/theme.json" ]; then cat "$INSTALLED/$1/theme.json"
+    elif [ -f "$BUILTIN/$1/theme.json" ]; then cat "$BUILTIN/$1/theme.json"
+    else echo "ERR missing"; return 1; fi
+}
+
 set_user_theme()
 {
     f="$STATE_USERS/$1/settings.conf"
@@ -268,6 +308,8 @@ case "${1:-}" in
     list) list ;;
     validate) validate "${2:-}" ;;
     install) shift; install_theme "$@" ;;
+    edit) edit_theme "${2:-}" "${3:-}" ;;
+    source) source_theme "${2:-}" ;;
     inbox) inbox ;;
     remove)
         id="${2:-}"
@@ -348,5 +390,5 @@ case "${1:-}" in
         mkdir -p "${out%/*}" && printf '%s\n' "$new" > "$out.tmp" && mv "$out.tmp" "$out" && sync || { echo "ERR storage"; exit 1; }
         echo OK
         ;;
-    *) echo "Usage: nuubos-themectl list | validate DIR | install [--force] SRC | inbox | remove ID | select USER ID [MOOD] | selected USER | moods ID | tokens [USER] | assets [USER] | splash-palette [USER]" >&2; exit 2 ;;
+    *) echo "Usage: nuubos-themectl list | validate DIR | install [--force] SRC | inbox | remove ID | select USER ID [MOOD] | selected USER | edit ID [USER] | source ID | moods ID | tokens [USER] | assets [USER] | splash-palette [USER]" >&2; exit 2 ;;
 esac

@@ -192,8 +192,8 @@
 191=Premi di nuovo per confermare
 192=Profilo
 193=Lingua
-194=Mood
-195=Mood predefinito
+194=Tema
+195=Tema predefinito
 196=Utente corrente
 197=Lingua interfaccia
 198=Connesso
@@ -1596,3 +1596,4 @@
 1599=576i (50 Hz)
 1600=Download in corso…
 1601=Non disponibile al momento
+1602=In uso

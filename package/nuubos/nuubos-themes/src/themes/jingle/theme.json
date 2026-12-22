@@ -57,5 +57,17 @@
     "toast": { "variant": "pill", "fill": "#1a2a3e" },
     "popup": { "radius": "huge", "fill": "#13233a" },
     "user_picker": { "variant": "carousel", "avatar": "circle" }
+  },
+  "games": {
+    "default": {
+      "bezel": {
+        "matte": { "from": "#081226", "to": "#16324a", "angle": 180 },
+        "frame": { "image": "img/bezel-frame.png", "slice": [14, 14, 14, 14] },
+        "decor": [
+          { "at": "left", "image": "img/bezel-tree.png", "min_gap": 50 },
+          { "at": "right", "logo": true }
+        ]
+      }
+    }
   }
 }

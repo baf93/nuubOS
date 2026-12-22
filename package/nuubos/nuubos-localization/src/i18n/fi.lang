@@ -192,8 +192,8 @@
 191=Paina uudelleen vahvistaaksesi
 192=Profiili
 193=Kieli
-194=Tunnelma
-195=Oletustunnelma
+194=Teema
+195=Oletusteema
 196=Nykyinen käyttäjä
 197=Käyttöliittymän kieli
 198=Yhdistetty
@@ -1596,3 +1596,4 @@
 1599=576i (50 Hz)
 1600=Ladataan…
 1601=Ei saatavilla juuri nyt
+1602=Käytössä

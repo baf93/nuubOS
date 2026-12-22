@@ -1881,6 +1881,7 @@ pub fn start_library_listener(ui: &HomeWindow) {
                             if let Some(ui) = weak.upgrade() {
                                 apply_snapshot(&ui, snap);
                                 SNAPSHOT_SEEN.store(true, Ordering::SeqCst);
+                                ui.set_library_known(true);
                             }
                         });
                     }

@@ -62,5 +62,17 @@
     "toast": { "variant": "card", "radius": "small", "icon": "square" },
     "popup": { "radius": "small" },
     "user_picker": { "variant": "grid", "avatar": "square", "radius": "small" }
+  },
+  "games": {
+    "default": {
+      "bezel": {
+        "matte": { "texture": "img/bezel-dots.png" },
+        "frame": { "image": "img/bezel-frame.png", "slice": [14, 14, 14, 14] },
+        "decor": [
+          { "at": "left", "image": "img/bezel-burst.png", "min_gap": 50 },
+          { "at": "right", "logo": true, "min_gap": 60, "alt": "img/bezel-burst.png" }
+        ]
+      }
+    }
   }
 }

@@ -20,7 +20,7 @@ done
 printf 'NUUBOS_USER_SETTINGS_VERSION=1\n' > "$R/state/users/$U/settings.conf"
 c() { NUUBOS_ROOT="$R" NUUBOS_THEME_BUILD="$BUILD" sh "$CTL" "$@"; }
 
-ck "built-ins valid and listed" '[ "$(c list | grep -c "^theme=")" = 12 ]'
+ck "built-ins valid and listed" '[ "$(c list | grep -c "^theme=")" = 14 ]'
 ck "default selected when none" 'c selected $U | grep -qx "id=nuubos"'
 mk() { mkdir -p "$T/$1"; printf "%s" "$2" > "$T/$1/theme.conf"; }
 GOOD='FORMAT=1
@@ -91,6 +91,13 @@ printf '{"format":2,"id":"snd","name":"Snd","author":"A","version":"1","min_nuub
 ck "theme with sounds" 'c install "$T/snd" | grep -qx "OK snd" && c select $U snd >/dev/null'
 ck "assets linked" '[ "$(c assets $U)" = OK ] && [ "$(readlink "$R/run/nuubos/theme/sounds/navigation.wav")" = "$R/userdata/themes/snd/sfx/nav.wav" ] && [ -L "$R/run/nuubos/theme/music/home.mp3" ]'
 ck "assets cleared for a theme without" 'c select $U nuubos >/dev/null && [ "$(c assets $U)" = OK ] && [ -z "$(ls "$R/run/nuubos/theme/sounds")" ]'
+# The Web administration's editor: theme.json on stdin, live for the user.
+E='{"format":2,"id":"mine","name":"Mine","author":"A","version":"1","min_nuubos":"1.1","extends":"nuubos","moods":{"m":{"name":"M","colors":{"accent":"#ff8800"}}}}'
+ck "editor saves, installs and selects" 'printf "%s" "$E" | c edit mine $U | tail -n 1 | grep -qx OK && c selected $U | grep -qx "id=mine" && [ -f "$R/userdata/themes-edit/mine/theme.json" ]'
+ck "editor saves again (same version)" 'printf "%s" "$E" | sed "s/#ff8800/#ff9900/" | c edit mine $U | tail -n 1 | grep -qx OK && grep -q "accent=#ff9900" "$R/userdata/themes/mine/compiled/tokens.conf"'
+ck "editor shows the compiler error, keeps the theme" 'printf "%s" "$E" | sed "s/#ff9900/#zz/;s/#ff8800/#zz/" | c edit mine $U | grep -q "^ERR" && grep -q "accent=#ff9900" "$R/userdata/themes/mine/compiled/tokens.conf"'
+ck "editor refuses a built-in id" 'printf "%s" "$E" | c edit nuubos $U | grep -qx "ERR builtin"'
+ck "source of a theme" 'c source mine | grep -q "\"id\":\"mine\"" && c source jingle | grep -q "\"id\": \"jingle\""'
 ck "no staging left" '! ls -a "$R/userdata/themes" | grep -q "^\.stage"'
 [ "$FAIL" = 0 ] && echo "[PASS] themes"
 exit "$FAIL"

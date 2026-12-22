@@ -130,7 +130,7 @@ const KINDS: &[&str] = &[
     "rect", "image", "text", "list", "clock", "battery", "wifi", "logo", "cover", "video", "hints",
 ];
 const LIST_LAYOUTS: &[&str] = &["carousel", "grid", "list", "wheel", "shelf"];
-const LIST_BINDS: &[&str] = &["systems", "games", "rows", "collections", "recent", "apps"];
+const LIST_BINDS: &[&str] = &["systems", "games", "rows", "collections", "recent", "apps", "details", "saves"];
 const TEXT_BINDS: &[&str] = &[
     "game.name", "game.system", "game.year", "game.players", "game.genre", "game.playtime",
     "system.name", "system.count", "section.title", "clock", "battery", "wifi", "user.name",
@@ -863,7 +863,10 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
             },
             "list" => {
                 let lay = e.get("layout").and_then(Value::as_str).unwrap_or("");
-                if !LIST_LAYOUTS.contains(&lay) {
+                /* Game Details and Start Game draw their own content in
+                 * the list's rectangle: no layout to pick there. */
+                let page = matches!(e.get("bind").and_then(Value::as_str), Some("details" | "saves"));
+                if !page && !LIST_LAYOUTS.contains(&lay) {
                     r.err("layout", format!("{what}: list layout is one of {}", LIST_LAYOUTS.join(", ")));
                 }
                 match e.get("bind").and_then(Value::as_str) {
@@ -1585,6 +1588,10 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                         "home" => &["rows", "systems", "games", "recent", "collections"],
                         "system_list" => &["systems"],
                         "game_list" => &["games"],
+                        /* the page's own content (cover, text, actions /
+                         * the saves) in the list's rectangle */
+                        "game_details" => &["details"],
+                        "start_game" => &["saves"],
                         _ => &[],
                     };
                     if !need.is_empty() && !ctx.lists.iter().any(|l| need.contains(&l.as_str())) {
@@ -1642,10 +1649,21 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                     if !d.get("at").and_then(Value::as_str).is_some_and(|a| DECOR_SIDES.contains(&a)) {
                         r.err("games", format!("{w}.at is one of {}", DECOR_SIDES.join(", ")));
                     }
+                    /* What RetroArch draws (patch 0019): an image or the
+                     * dot-matrix logo; alt when the gap is below min_gap. */
                     if let Some(img) = d.get("image").and_then(Value::as_str) {
                         assets.check(&w, img, &["png", "jpg", "jpeg"], MAX_PACKAGE, r);
-                    } else if d.get("text").and_then(Value::as_str).is_none() && d.get("logo").is_none() {
-                        r.err("games", format!("{w} needs image, text or logo"));
+                    } else if d.get("logo").and_then(Value::as_bool) != Some(true) {
+                        r.err("games", format!("{w} needs an image or \"logo\": true"));
+                    }
+                    match d.get("alt").and_then(Value::as_str) {
+                        Some("logo") | None => {}
+                        Some(img) => drop(assets.check(&format!("{w}.alt"), img, &["png", "jpg", "jpeg"], MAX_PACKAGE, r)),
+                    }
+                    if let Some(g) = d.get("min_gap") {
+                        if !num(g).is_some_and(|x| (0.0..=480.0).contains(&x)) {
+                            r.err("games", format!("{w}.min_gap is 0..480 (px at 480 lines)"));
+                        }
                     }
                 }
             }

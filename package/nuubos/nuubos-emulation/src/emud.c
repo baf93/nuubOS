@@ -522,6 +522,8 @@ struct session {
 	char core_options[PATH_MAX];
 	/* NUUBOS_RA_BEZEL for RetroArch (patch 0010), "" = no bezel. */
 	char bezel_env[1024];
+	/* SESSION_BEZEL holds the theme's bezel parts (NUUBOS_RA_THEME_BEZEL). */
+	bool bezel_theme;
 	/* The picture for a standalone emulator (write_presentation): shape
 	 * (aspect value or "core"), integer scaling, filter (sharp, smooth,
 	 * pixel, grid, crt or custom = the user's RetroArch preset). */
@@ -3855,6 +3857,266 @@ static void mood_colours(struct mood_colours *m)
 	fclose(fp);
 }
 
+/*
+ * The game look of the user's theme (format 2, docs/dev/theming.md
+ * "Bezels and shaders made simple"): compiled/games.conf of the theme
+ * folder, flattened by nuubos-theme-build ("default.<part>..." for every
+ * system, "systems.<id>.<part>..." for one). A system's bezel replaces the
+ * default bezel and its shader the default shader, each as a whole.
+ */
+#ifndef THEMES_BUILTIN
+#define THEMES_BUILTIN "/usr/share/nuubos/themes"
+#endif
+#ifndef THEMES_INSTALLED
+#define THEMES_INSTALLED USERDATA "/themes"
+#endif
+#define SESSION_BEZEL SESSION_DIR "/bezel-theme.conf"
+#define THEME_KV_MAX 96
+
+struct theme_game {
+	char dir[PATH_MAX];
+	char mood[40];
+	int n;
+	struct {
+		char key[80];
+		char value[200];
+	} kv[THEME_KV_MAX];
+};
+
+static bool valid_theme_id(const char *s)
+{
+	size_t n = strlen(s);
+
+	if (!n || n > 32 || !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9')))
+		return false;
+	for (size_t i = 0; i < n; i++)
+		if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '-'))
+			return false;
+	return true;
+}
+
+/* The user's theme folder and Mood, as nuubos-themectl resolves them
+ * (THEME=/MOOD= of the profile; a built-in theme wins over an installed
+ * one of the same id; nuubOS's own theme without a valid one). */
+static void user_theme(const char *user, char *dir, size_t size, char *mood, size_t msize)
+{
+	char path[PATH_MAX], line[160], id[40] = "";
+	FILE *fp;
+
+	mood[0] = '\0';
+	snprintf(path, sizeof(path), STATE_USERS "/%s/settings.conf", user);
+	if ((fp = fopen(path, "r"))) {
+		while (fgets(line, sizeof(line), fp)) {
+			line[strcspn(line, "\r\n")] = '\0';
+			if (!strncmp(line, "THEME=", 6))
+				copy_text(id, sizeof(id), line + 6);
+			else if (!strncmp(line, "MOOD=", 5))
+				copy_text(mood, msize, line + 5);
+		}
+		fclose(fp);
+	}
+	if (!valid_theme_id(id))
+		copy_text(id, sizeof(id), "nuubos");
+	snprintf(dir, size, THEMES_BUILTIN "/%s", id);
+	snprintf(path, sizeof(path), "%s/compiled/manifest.conf", dir);
+	if (file_exists(path))
+		return;
+	snprintf(dir, size, THEMES_INSTALLED "/%s", id);
+	snprintf(path, sizeof(path), "%s/compiled/manifest.conf", dir);
+	if (!file_exists(path))
+		snprintf(dir, size, THEMES_BUILTIN "/nuubos");
+}
+
+/* The parts of SYSTEM's game look (keys "bezel...", "shader..."). */
+static void load_theme_game(const char *user, const char *system, struct theme_game *g)
+{
+	char path[PATH_MAX + 32], line[320], sys[64];
+	bool has_sys[2] = { false, false };
+	size_t ls;
+	FILE *fp;
+
+	g->n = 0;
+	user_theme(user, g->dir, sizeof(g->dir), g->mood, sizeof(g->mood));
+	snprintf(path, sizeof(path), "%s/compiled/games.conf", g->dir);
+	snprintf(sys, sizeof(sys), "systems.%s.", system ? system : "");
+	ls = strlen(sys);
+	if (!(fp = fopen(path, "r")))
+		return;
+	/* first pass: which parts the system has of its own */
+	while (fgets(line, sizeof(line), fp)) {
+		if (strncmp(line, sys, ls))
+			continue;
+		if (!strncmp(line + ls, "bezel.", 6))
+			has_sys[0] = true;
+		else if (!strncmp(line + ls, "shader.", 7))
+			has_sys[1] = true;
+	}
+	rewind(fp);
+	while (fgets(line, sizeof(line), fp) && g->n < THEME_KV_MAX) {
+		char *key, *eq;
+		bool own = !strncmp(line, sys, ls);
+
+		line[strcspn(line, "\r\n")] = '\0';
+		if (own)
+			key = line + ls;
+		else if (!strncmp(line, "default.", 8))
+			key = line + 8;
+		else
+			continue;
+		if (!(eq = strchr(key, '=')))
+			continue;
+		*eq = '\0';
+		if (!strncmp(key, "bezel.", 6) ? has_sys[0] != own :
+		    !strncmp(key, "shader.", 7) ? has_sys[1] != own : true)
+			continue;
+		copy_text(g->kv[g->n].key, sizeof(g->kv[0].key), key);
+		copy_text(g->kv[g->n].value, sizeof(g->kv[0].value), eq + 1);
+		g->n++;
+	}
+	fclose(fp);
+}
+
+static const char *theme_get(const struct theme_game *g, const char *key)
+{
+	for (int i = 0; i < g->n; i++)
+		if (!strcmp(g->kv[i].key, key))
+			return g->kv[i].value;
+	return NULL;
+}
+
+/* A colour of the theme: #rrggbb or a token of the user's Mood. */
+static bool theme_colour(const struct theme_game *g, const char *v, float rgb[3])
+{
+	char path[PATH_MAX + 64], line[160];
+	size_t n;
+	FILE *fp;
+
+	if (!v)
+		return false;
+	if (v[0] == '#') {
+		rgb[0] = -1.0f;
+		set_hex_rgb(rgb, v);
+		return rgb[0] >= 0.0f;
+	}
+	snprintf(path, sizeof(path), "%s/compiled/tokens-%s.conf", g->dir, g->mood);
+	if (!g->mood[0] || !(fp = fopen(path, "r"))) {
+		snprintf(path, sizeof(path), "%s/compiled/tokens.conf", g->dir);
+		if (!(fp = fopen(path, "r")))
+			return false;
+	}
+	n = strlen(v);
+	rgb[0] = -1.0f;
+	while (fgets(line, sizeof(line), fp))
+		if (!strncmp(line, v, n) && line[n] == '=' && line[n + 1] == '#')
+			set_hex_rgb(rgb, line + n + 1);
+	fclose(fp);
+	return rgb[0] >= 0.0f;
+}
+
+/* An asset of the theme as an absolute path RetroArch can read in one
+ * word: inside the theme folder, no spaces. */
+static bool theme_asset(const struct theme_game *g, const char *rel, char *out, size_t size)
+{
+	if (!rel || !rel[0] || rel[0] == '/' || strstr(rel, "..") || strpbrk(rel, " \t") ||
+	    strpbrk(g->dir, " \t"))
+		return false;
+	snprintf(out, size, "%s/%s", g->dir, rel);
+	return file_exists(out);
+}
+
+/* The theme's bezel for RetroArch (patch 0019), SESSION_BEZEL:
+ *   matte solid R G B | matte gradient R G B R G B ANGLE | matte texture PATH
+ *   frame PATH T R B L
+ *   decor SIDE MIN_GAP WHAT ALT   (WHAT/ALT: a path, "logo" or "-")
+ *   full ASPECT PATH
+ * Returns true when the theme has any bezel part. */
+static bool write_theme_bezel(const struct theme_game *g, const char *out)
+{
+	static const struct {
+		const char *name;
+		float aspect;
+	} classes[] = { { "4:3", 4.0f / 3.0f }, { "3:2", 1.5f }, { "1:1", 1.0f }, { "16:9", 16.0f / 9.0f } };
+	char tmp[PATH_MAX], a[PATH_MAX], b[PATH_MAX], key[96];
+	float c0[3], c1[3];
+	const char *v;
+	bool any = false;
+	FILE *fp;
+
+	snprintf(tmp, sizeof(tmp), "%s.tmp", out);
+	if (!(fp = fopen(tmp, "w")))
+		return false;
+	if (theme_asset(g, theme_get(g, "bezel.matte.texture"), a, sizeof(a))) {
+		fprintf(fp, "matte texture %s\n", a);
+		any = true;
+	} else if (theme_colour(g, theme_get(g, "bezel.matte.from"), c0) &&
+		   theme_colour(g, theme_get(g, "bezel.matte.to"), c1)) {
+		v = theme_get(g, "bezel.matte.angle");
+		fprintf(fp, "matte gradient %.3f %.3f %.3f %.3f %.3f %.3f %.1f\n", c0[0], c0[1], c0[2],
+			c1[0], c1[1], c1[2], v ? atof(v) : 180.0);
+		any = true;
+	} else if (theme_colour(g, theme_get(g, "bezel.matte.color"), c0)) {
+		fprintf(fp, "matte solid %.3f %.3f %.3f\n", c0[0], c0[1], c0[2]);
+		any = true;
+	}
+	if (theme_asset(g, theme_get(g, "bezel.frame.image"), a, sizeof(a)) &&
+	    theme_get(g, "bezel.frame.slice.3")) {
+		fprintf(fp, "frame %s %d %d %d %d\n", a, atoi(theme_get(g, "bezel.frame.slice.0")),
+			atoi(theme_get(g, "bezel.frame.slice.1") ? theme_get(g, "bezel.frame.slice.1") : "0"),
+			atoi(theme_get(g, "bezel.frame.slice.2") ? theme_get(g, "bezel.frame.slice.2") : "0"),
+			atoi(theme_get(g, "bezel.frame.slice.3")));
+		any = true;
+	}
+	for (int i = 0; i < 8; i++) {
+		const char *at, *gap;
+		bool logo;
+
+		snprintf(key, sizeof(key), "bezel.decor.%d.at", i);
+		if (!(at = theme_get(g, key)))
+			break;
+		snprintf(key, sizeof(key), "bezel.decor.%d.min_gap", i);
+		gap = theme_get(g, key);
+		snprintf(key, sizeof(key), "bezel.decor.%d.logo", i);
+		logo = (v = theme_get(g, key)) && !strcmp(v, "true");
+		snprintf(key, sizeof(key), "bezel.decor.%d.image", i);
+		if (!logo && !theme_asset(g, theme_get(g, key), a, sizeof(a)))
+			continue;
+		snprintf(key, sizeof(key), "bezel.decor.%d.alt", i);
+		v = theme_get(g, key);
+		if (v && !strcmp(v, "logo"))
+			copy_text(b, sizeof(b), "logo");
+		else if (!theme_asset(g, v, b, sizeof(b)))
+			copy_text(b, sizeof(b), "-");
+		fprintf(fp, "decor %s %d %s %s\n", at, gap ? atoi(gap) : 0, logo ? "logo" : a, b);
+		any = true;
+	}
+	for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); i++) {
+		snprintf(key, sizeof(key), "bezel.full.%s", classes[i].name);
+		if (theme_asset(g, theme_get(g, key), a, sizeof(a))) {
+			fprintf(fp, "full %.4f %s\n", classes[i].aspect, a);
+			any = true;
+		}
+	}
+	if (fclose(fp) != 0 || !any || rename(tmp, out) != 0) {
+		(void)unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
+/* The theme's shader for the game: an id of valid_filter() or "crt",
+ * STRENGTH its scanline strength (crt only, < 0 = the shader's own). */
+static bool theme_shader(const struct theme_game *g, char *out, size_t size, float *strength)
+{
+	const char *id = theme_get(g, "shader.id");
+	const char *s = theme_get(g, "shader.strength");
+
+	*strength = s ? (float)atof(s) : -1.0f;
+	if (!id || !(valid_filter(id) || !strcmp(id, "crt")))
+		return false;
+	copy_text(out, size, id);
+	return true;
+}
+
 /* Boot sequence: the core options that skip or show the console's own
  * start-up (BIOS logo), set at every launch from the user's setting. */
 static const struct {
@@ -4412,7 +4674,7 @@ static void restore_user_keys(void)
 }
 
 /* Shader preset of the session: one pass (.slangp with Vulkan). */
-static int write_session_shader(const char *shader)
+static int write_session_shader(const char *shader, float strength)
 {
 	const char *preset = session.vulkan ? SESSION_SHADER_VK : SESSION_SHADER;
 	char tmp[PATH_MAX];
@@ -4425,6 +4687,9 @@ static int write_session_shader(const char *shader)
 	if (!fp)
 		return -1;
 	fprintf(fp, "shaders = \"1\"\nshader0 = \"%s\"\nfilter_linear0 = \"false\"\n", shader);
+	/* a theme's CRT strength (crt.glsl/.slang's scanline parameter) */
+	if (strength >= 0.0f && strength <= 1.0f)
+		fprintf(fp, "parameters = \"CRT_SCANLINES\"\nCRT_SCANLINES = \"%.2f\"\n", strength);
 	rc = ferror(fp) ? -1 : 0;
 	if (fclose(fp) != 0)
 		rc = -1;
@@ -4694,6 +4959,10 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 {
 	char user_preset[PATH_MAX];
 	static char shader[PATH_MAX];
+	static struct theme_game theme;
+	char theme_filter[16] = "";
+	float theme_strength = -1.0f;
+	const char *filter = o->filter;
 	/* Always nuubOS's: the axis and Picture Position. The others are
 	 * preferences (pref_key). */
 	static const char *const keys[] = {
@@ -4717,6 +4986,19 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 		remember_key(keys[i]);
 	system_screen(session.system, screen, sizeof(screen));
 	crt = session.settings.crt && !strcmp(screen, "crt") && !o->filter[0];
+	/* The theme's shader stands in for nuubOS's default one only: never
+	 * over the game's or system's Video Filter, the user's RetroArch
+	 * preset or the CRT look of the TV systems. */
+	load_theme_game(session.user, session.system, &theme);
+	if (!o->filter[0] && !crt &&
+	    theme_shader(&theme, theme_filter, sizeof(theme_filter), &theme_strength) &&
+	    !user_shader_preset(ra_dir, session.core, session.content, o->video,
+				user_preset, sizeof(user_preset))) {
+		if (!strcmp(theme_filter, "crt"))
+			crt = true;
+		else
+			filter = theme_filter;
+	}
 
 	/* Shape. */
 	session.pixel_crop = !strcmp(o->aspect, "square");
@@ -4758,7 +5040,7 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	pref_key(fp, "video_scale_integer", integer ? "true" : "false", o->scaling[0] || session.pixel_crop);
 	pref_key(fp, "video_scale_integer_scaling", scaling, o->scaling[0] || session.pixel_crop);
 	pref_key(fp, "video_crop_overscan", crop_overscan, o->scaling[0]);
-	pref_key(fp, "video_smooth", !strcmp(o->filter, "smooth") ? "true" : "false", o->filter[0]);
+	pref_key(fp, "video_smooth", !strcmp(filter, "smooth") ? "true" : "false", o->filter[0]);
 	fprintf(fp,
 		"video_scale_integer_axis = \"0\"\n"
 		"video_viewport_bias_x = \"0.500000\"\n"
@@ -4769,6 +5051,8 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 
 	shader[0] = '\0';
 	session.bezel_env[0] = '\0';
+	session.bezel_theme = false;
+	(void)unlink(SESSION_BEZEL);
 	if (bezel) {
 		char icon[PATH_MAX];
 		struct mood_colours mood;
@@ -4786,6 +5070,8 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 			 mood.background[0], mood.background[1], mood.background[2],
 			 mood.text[0], mood.text[1], mood.text[2],
 			 mood.accent[0], mood.accent[1], mood.accent[2]);
+		/* the theme's bezel parts over (or instead of) nuubOS's (0019) */
+		session.bezel_theme = write_theme_bezel(&theme, SESSION_BEZEL);
 	}
 	/* One CRT strength everywhere, HDMI below 720 lines too: the stronger
 	 * 0.55 used there since 2026-10-17 answered scanlines that were missing
@@ -4798,12 +5084,13 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 		custom = true;
 	} else if (crt) {
 		if (write_session_shader(session.vulkan ? SHADER_DIR "/crt.slang"
-							: SHADER_DIR "/crt.glsl") == 0)
+							: SHADER_DIR "/crt.glsl",
+					 theme_filter[0] ? theme_strength : -1.0f) == 0)
 			copy_text(shader, sizeof(shader),
 				  session.vulkan ? SESSION_SHADER_VK : SESSION_SHADER);
-	} else if (!o->filter[0] || !strcmp(o->filter, "sharp")) {
+	} else if (!filter[0] || !strcmp(filter, "sharp")) {
 		copy_text(shader, sizeof(shader), default_shader_preset(session.vulkan));
-	} else if (!strcmp(o->filter, "grid")) {
+	} else if (!strcmp(filter, "grid")) {
 		/* LCD Grid: the sharp filter with a faint pixel grid (nightly 3). */
 		copy_text(shader, sizeof(shader), session.vulkan ? SHADER_DIR "/lcd-grid.slangp"
 								 : SHADER_DIR "/lcd-grid.glslp");
@@ -4817,7 +5104,7 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	copy_text(session.video, sizeof(session.video), o->video);
 	copy_text(session.picture_filter, sizeof(session.picture_filter),
 		  custom ? "custom" :
-		  crt ? "crt" : o->filter[0] ? o->filter : "sharp");
+		  crt ? "crt" : filter[0] ? filter : "sharp");
 	return shader;
 }
 
@@ -6019,6 +6306,8 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 	}
 	if (session.bezel_env[0])
 		setenv("NUUBOS_RA_BEZEL", session.bezel_env, 1);
+	if (session.bezel_theme)
+		setenv("NUUBOS_RA_THEME_BEZEL", SESSION_BEZEL, 1);
 	/* PanVK on Bifrost (Mali-G31) is not conformant: Mesa asks for this
 	 * to enable it. Mesa patch 0012: indexed draws with their index
 	 * bounds found on the CPU (RetroArch, Flycast and PPSSPP fill their
@@ -7733,6 +8022,9 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		char ra_dir[PATH_MAX];
 		char names[1024];
 		const char *filter_default;
+		static struct theme_game theme;
+		char theme_filter[16];
+		float theme_strength;
 
 		/* filter_default: what an empty filter gives (write_presentation) */
 		load_settings(user, &settings);
@@ -7780,9 +8072,12 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		 * GAME_SETTINGS may give the game's content path as a third
 		 * field, for its game and folder presets. */
 		snprintf(ra_dir, sizeof(ra_dir), USERS_DIR "/%s/appdata/retroarch", user);
+		load_theme_game(user, system, &theme);
 		filter_default = user_shader_preset(ra_dir, effective, scope_system ? NULL : key, o.video,
 						    preset, sizeof(preset)) ? "custom" :
-				 settings.crt && !strcmp(screen, "crt") ? "crt" : "sharp";
+				 settings.crt && !strcmp(screen, "crt") ? "crt" :
+				 theme_shader(&theme, theme_filter, sizeof(theme_filter), &theme_strength) ?
+				 theme_filter : "sharp";
 		remap_list(&o, remap, sizeof(remap));
 		remap_list(&sys, system_remap, sizeof(system_remap));
 		user_emulator_names(cores, names, sizeof(names));

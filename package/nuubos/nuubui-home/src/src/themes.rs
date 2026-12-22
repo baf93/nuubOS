@@ -7,7 +7,7 @@
  * the selected one when it is closed without a choice.
  */
 
-use crate::{open_settings_choice, tr, HomeWindow, Look, Motion, Shape, Theme, ThemeEl};
+use crate::{open_settings_choice, tr, HomeWindow, Look, Motion, Shape, Theme, ThemeCardData, ThemeEl, ThemeRect};
 use slint::{Model, VecModel};
 use slint::{Color, ComponentHandle};
 use std::process::Command;
@@ -133,35 +133,44 @@ fn class(ui: &HomeWindow) -> (&'static str, f32, f32, f32, f32) {
     (class, cw, ch, w, h)
 }
 
+/* The pages a theme lays out freely: Home and its inner pages (a system's
+ * games, Game Details, Start Game). Each page's list element is where its
+ * native content goes; the other elements decorate it, behind or (after
+ * the list in the array) in front. */
+const PAGES: &[&str] = &["home", "game_list", "game_details", "start_game"];
+
 fn apply_home_layout(ui: &HomeWindow, dir: &str) {
     let (class, cw, ch, w, h) = class(ui);
     let (sx, sy) = (w / cw, h / ch);
     let u = ch / 480.0;
     let text = if dir.is_empty() { String::new() } else { std::fs::read_to_string(format!("{dir}/compiled/layout-{class}.tsv")).unwrap_or_default() };
-    let mut els: Vec<(String, ThemeEl)> = vec![];
-    let mut rows: Option<(f32, f32, f32, f32)> = None;
+    let mut els: Vec<(String, String, ThemeEl)> = vec![];
+    let mut rects: [Option<(f32, f32, f32, f32)>; 4] = [None; 4];
     for line in text.lines() {
         let f: Vec<&str> = line.split('\t').collect();
-        if f.len() >= 11 && f[0] == "E" && f[1] == "home" && f[3].is_empty() {
+        let page = f.get(1).and_then(|p| PAGES.iter().position(|x| x == p));
+        if f.len() >= 11 && f[0] == "E" && f[3].is_empty() && page.is_some() {
+            let pi = page.unwrap_or(0);
             let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
             let (x, y, ew, eh) = (n(5) * sx, n(6) * sy, n(7) * sx, n(8) * sy);
             if f[4] == "list" {
-                if rows.is_none() {
-                    rows = Some((x, y, ew, eh));
+                if rects[pi].is_none() {
+                    rects[pi] = Some((x, y, ew, eh));
                 }
                 continue;
             }
-            els.push((f[2].to_owned(), ThemeEl {
+            els.push((f[1].to_owned(), f[2].to_owned(), ThemeEl {
                 kind: f[4].into(),
+                page: f[1].into(),
                 x, y, w: ew, h: eh,
                 rot: n(9),
-                front: rows.is_some(),
+                front: rects[pi].is_some(),
                 ink: parse_color(DEFAULTS[5].1).unwrap_or_default(),
                 size: 16.0 * u * sy,
                 ..Default::default()
             }));
-        } else if f.len() >= 5 && f[0] == "P" && f[1] == "home" {
-            let Some((_, el)) = els.iter_mut().find(|(id, _)| id == f[2]) else { continue };
+        } else if f.len() >= 5 && f[0] == "P" && page.is_some() {
+            let Some((_, _, el)) = els.iter_mut().find(|(p, id, _)| p == f[1] && id == f[2]) else { continue };
             let v = f[4];
             match f[3] {
                 "fill" => el.fill = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
@@ -178,8 +187,10 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
             }
         }
     }
-    ui.set_theme_home(slint::ModelRc::new(VecModel::from(els.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
-    match rows {
+    let (home, pages): (Vec<_>, Vec<_>) = els.into_iter().map(|(p, _, e)| (p, e)).partition(|(p, _)| p == "home");
+    ui.set_theme_home(slint::ModelRc::new(VecModel::from(home.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
+    ui.set_theme_pages(slint::ModelRc::new(VecModel::from(pages.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
+    match rects[0] {
         Some((x, y, rw, rh)) => {
             ui.set_theme_rows_x(x);
             ui.set_theme_rows_y(y);
@@ -189,6 +200,11 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
         }
         None => ui.set_theme_rows_set(false),
     }
+    /* The inner pages' content rectangles (x, y, w, h; w = 0: nuubOS's). */
+    let r = |i: usize| rects[i].map(|(x, y, rw, rh)| ThemeRect { x, y, w: rw, h: rh }).unwrap_or_default();
+    ui.set_theme_list(r(1));
+    ui.set_theme_details(r(2));
+    ui.set_theme_start(r(3));
 }
 
 fn parse_rgba(v: &str) -> Option<Color> {
@@ -696,6 +712,253 @@ pub fn select(ui: &HomeWindow, path: String) {
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
                 apply_active(&ui);
+            }
+        });
+    });
+}
+
+/* ------------------------------------------------------------ gallery */
+
+/* What a gallery card needs, read off the UI thread (pictures decoded and
+ * scaled to the card's size there too). */
+struct CardSource {
+    value: String,
+    name: String,
+    author: String,
+    description: String,
+    current: bool,
+    store: bool,
+    preview: Option<(u32, u32, Vec<u8>)>,
+    picture: Option<(u32, u32, Vec<u8>)>,
+    dim: f32,
+    colors: [Color; 5],
+    radius: f32,
+}
+
+fn kv(text: &str, key: &str) -> Option<String> {
+    text.lines().find_map(|l| l.strip_prefix(key).and_then(|v| v.strip_prefix('=')).map(str::to_owned))
+}
+
+/* A picture scaled to at most `max` pixels wide, RGBA. */
+fn card_picture(path: &str, max: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let img = image::open(path).ok()?;
+    let img = if img.width() > max { img.resize(max, max * 4, image::imageops::FilterType::Triangle) } else { img };
+    let rgba = img.into_rgba8();
+    let (w, h) = rgba.dimensions();
+    Some((w, h, rgba.into_raw()))
+}
+
+fn card_image(p: &Option<(u32, u32, Vec<u8>)>) -> (slint::Image, bool) {
+    match p {
+        Some((w, h, px)) => {
+            let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(px, *w, *h);
+            (slint::Image::from_rgba8(buf), true)
+        }
+        None => (slint::Image::default(), false),
+    }
+}
+
+fn card_source(path: &str, class: &str, current: bool) -> Option<CardSource> {
+    let manifest = std::fs::read_to_string(format!("{path}/compiled/manifest.conf")).ok()?;
+    let tokens = load(&tokens_file(path));
+    let tok = |k: &str| {
+        tokens.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
+            .or_else(|| DEFAULTS.iter().find(|(n, _)| *n == k).map(|(_, v)| (*v).to_owned()))
+            .unwrap_or_default()
+    };
+    let col = |k: &str| parse_color(&tok(k)).unwrap_or(Color::from_rgb_u8(0x24, 0x27, 0x2d));
+    let components = std::fs::read_to_string(format!("{path}/compiled/components.conf")).unwrap_or_default();
+    let picture = kv(&components, &format!("background.file.{class}"))
+        .or_else(|| kv(&components, "background.file.4x3"))
+        .and_then(|rel| card_picture(&format!("{path}/{rel}"), 480));
+    let preview = kv(&manifest, "preview")
+        .filter(|p| !p.is_empty())
+        .and_then(|rel| card_picture(&format!("{path}/{rel}"), 480));
+    Some(CardSource {
+        value: path.to_owned(),
+        name: kv(&manifest, "name").unwrap_or_default(),
+        author: kv(&manifest, "author").unwrap_or_default(),
+        description: kv(&manifest, "description").unwrap_or_default(),
+        current,
+        store: false,
+        preview,
+        picture,
+        dim: kv(&components, "background.dim").and_then(|v| v.parse().ok()).unwrap_or(0.0),
+        colors: [col("background"), col("surface"), col("accent"), col("text"), col("text-dim")],
+        radius: tok("shape.radius-m").parse().unwrap_or(12.0),
+    })
+}
+
+fn card_data(ui: &HomeWindow, c: &CardSource) -> ThemeCardData {
+    let (preview, has_preview) = card_image(&c.preview);
+    let (picture, has_picture) = card_image(&c.picture);
+    let badge = if c.current {
+        tr(ui, 1602, "In Use")
+    } else if c.store {
+        tr(ui, 653, "Download")
+    } else {
+        String::new()
+    };
+    ThemeCardData {
+        value: c.value.clone().into(),
+        name: c.name.clone().into(),
+        author: c.author.clone().into(),
+        description: c.description.clone().into(),
+        badge: badge.into(),
+        current: c.current,
+        store: c.store,
+        preview,
+        has_preview,
+        picture,
+        has_picture,
+        dim: c.dim,
+        bg: c.colors[0],
+        surface: c.colors[1],
+        accent: c.colors[2],
+        text: c.colors[3],
+        text_dim: c.colors[4],
+        radius: c.radius,
+    }
+}
+
+/* General → Theme: the gallery, opened on the user's theme; the
+ * catalogue's themes not installed join at the end when it arrives. */
+pub fn open_gallery(ui: &HomeWindow) {
+    let user = ui.get_active_user_id().to_string();
+    let (class, ..) = class(ui);
+    ui.set_theme_gallery_status("".into());
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let list = tool(&["list"]);
+        let current = tool(&["selected", &user]);
+        let current = current.lines().find_map(|l| l.strip_prefix("id=")).unwrap_or("nuubos").to_owned();
+        let mut ids = Vec::new();
+        let cards: Vec<CardSource> = list
+            .lines()
+            .filter_map(|l| l.strip_prefix("theme="))
+            .filter_map(|v| {
+                let f: Vec<&str> = v.split('\t').collect();
+                if f.len() < 6 {
+                    return None;
+                }
+                ids.push(f[0].to_owned());
+                card_source(f[5], class, f[0] == current)
+            })
+            .collect();
+        let shown = weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = shown.upgrade() else { return };
+            let index = cards.iter().position(|c| c.current).unwrap_or(0);
+            let rows: Vec<ThemeCardData> = cards.iter().map(|c| card_data(&ui, c)).collect();
+            ui.set_theme_gallery(slint::ModelRc::new(VecModel::from(rows)));
+            ui.set_theme_gallery_index(index as i32);
+            ui.set_theme_gallery_open(true);
+        });
+        gallery_store_entries(weak, ids);
+    });
+}
+
+fn gallery_store_entries(weak: slint::Weak<HomeWindow>, ids: Vec<String>) {
+    let out = Command::new(THEMESTORE)
+        .arg("list")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let cards: Vec<CardSource> = out
+        .lines()
+        .filter_map(|l| l.strip_prefix("theme="))
+        .filter_map(|v| {
+            let f: Vec<&str> = v.split('\t').collect();
+            (f.len() >= 8 && !ids.iter().any(|i| i == f[0])).then(|| CardSource {
+                value: format!("store:{}", f[0]),
+                name: f[2].to_owned(),
+                author: f[3].to_owned(),
+                description: String::new(),
+                current: false,
+                store: true,
+                preview: None,
+                picture: None,
+                dim: 0.0,
+                colors: [
+                    Color::from_rgb_u8(0x1b, 0x1e, 0x24), Color::from_rgb_u8(0x2c, 0x30, 0x38),
+                    Color::from_rgb_u8(0x8a, 0x92, 0xa0), Color::from_rgb_u8(0xd8, 0xdc, 0xe2),
+                    Color::from_rgb_u8(0x8e, 0x94, 0x9d),
+                ],
+                radius: 12.0,
+            })
+        })
+        .collect();
+    if cards.is_empty() {
+        return;
+    }
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if !ui.get_theme_gallery_open() {
+            return;
+        }
+        let model = ui.get_theme_gallery();
+        let mut rows: Vec<ThemeCardData> = (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
+        rows.extend(cards.iter().map(|c| card_data(&ui, c)));
+        ui.set_theme_gallery(slint::ModelRc::new(VecModel::from(rows)));
+    });
+}
+
+/* Input while the gallery is open. */
+pub fn gallery_action(ui: &HomeWindow, action: &str) {
+    let count = ui.get_theme_gallery().row_count() as i32;
+    let index = ui.get_theme_gallery_index();
+    match action {
+        "menu_back" if !STORE_BUSY.load(Ordering::SeqCst) => ui.set_theme_gallery_open(false),
+        "menu_left" | "menu_up" | "page_prev" if index > 0 => {
+            ui.set_theme_gallery_index(index - 1);
+            ui.set_theme_gallery_status("".into());
+        }
+        "menu_right" | "menu_down" | "page_next" if index + 1 < count => {
+            ui.set_theme_gallery_index(index + 1);
+            ui.set_theme_gallery_status("".into());
+        }
+        "menu_confirm" => {
+            let Some(card) = ui.get_theme_gallery().row_data(index.max(0) as usize) else { return };
+            if card.current {
+                ui.set_theme_gallery_open(false);
+            } else if card.store {
+                gallery_get(ui, card.value.to_string());
+            } else {
+                ui.set_theme_gallery_open(false);
+                select(ui, card.value.to_string());
+            }
+        }
+        _ => {}
+    }
+}
+
+/* A catalogue theme: download, install, wear it; the gallery says so. */
+fn gallery_get(ui: &HomeWindow, value: String) {
+    let Some(id) = value.strip_prefix("store:").map(str::to_owned) else { return };
+    if STORE_BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    ui.set_theme_gallery_status(tr(ui, 1600, "Downloading…").into());
+    let user = ui.get_active_user_id().to_string();
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let out = Command::new(THEMESTORE)
+            .args(["get", &id])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let ok = out.lines().any(|l| l == "ok=1");
+        if ok {
+            let _ = tool(&["select", &user, &id]);
+        }
+        STORE_BUSY.store(false, Ordering::SeqCst);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ok {
+                ui.set_theme_gallery_open(false);
+                apply_active(&ui);
+            } else {
+                ui.set_theme_gallery_status(tr(&ui, 1601, "Not available right now").into());
             }
         });
     });

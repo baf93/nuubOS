@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Backgrounds of the built-in seasonal and comic themes.
+"""Backgrounds and bezel parts of the built-in seasonal and comic themes.
 
 Drawn from code (no outside artwork) as SVG and rasterised by ImageMagick:
     python3 tools/theme-art/make.py OUT_DIR
-writes jingle.jpg and kapow.jpg (1920x1080). The theme compiler crops and
-scales them per screen class around the theme's focus point.
+writes jingle.jpg and kapow.jpg (1920x1080; the theme compiler crops and
+scales them per screen class around the theme's focus point) and the
+in-game bezel parts (RetroArch patch 0019): jingle-frame.png and
+kapow-frame.png (9-slice frames, borders of 14 px), jingle-tree.png and
+kapow-burst.png (decorations of the side panels), kapow-dots.png (the
+tiled matte).
 """
 import math
 import os
@@ -15,9 +19,67 @@ import sys
 W, H = 1920, 1080
 
 
-def svg(body, defs=""):
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">'
+def svg(body, defs="", w=W, h=H):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">'
             f'<defs>{defs}</defs>{body}</svg>')
+
+
+def jingle_frame():
+    """Evergreen rim with a gold line, rounded corners, a hole in the middle."""
+    return svg('<rect x="1" y="1" width="62" height="62" rx="12" fill="none" stroke="#0e3b2c" stroke-width="12"/>'
+               '<rect x="6" y="6" width="52" height="52" rx="8" fill="none" stroke="#e8c15a" stroke-width="2"/>'
+               '<rect x="12.5" y="12.5" width="39" height="39" rx="3" fill="none" stroke="#06140f" stroke-width="1.5" opacity="0.8"/>',
+               w=64, h=64)
+
+
+def jingle_tree():
+    """A pine with a gold star and warm lights."""
+    r = random.Random(1224)
+    b = ['<rect x="108" y="270" width="24" height="40" fill="#5a3a22"/>']
+    for i, (y, w) in enumerate(((60, 70), (120, 110), (180, 150), (240, 190))):
+        b.append(f'<polygon points="120,{y - 50} {120 - w / 2:.0f},{y + 30} {120 + w / 2:.0f},{y + 30}" fill="#1f6b48"/>')
+        b.append(f'<polygon points="120,{y - 50} {120 - w / 2:.0f},{y + 30} {120 - w / 6:.0f},{y + 30}" fill="#2c8a5e" opacity="0.6"/>')
+        b.append(f'<path d="M{120 - w / 2 + 6:.0f},{y + 26} q{w / 2 - 6:.0f},14 {w - 12:.0f},0" fill="none" stroke="#eef3f8" stroke-width="5" stroke-linecap="round"/>')
+    for _ in range(18):
+        y = r.uniform(40, 260)
+        half = (y - 10) / 260 * 95
+        x = 120 + r.uniform(-half, half) * 0.8
+        col = r.choice(["#ffd166", "#ff6b6b", "#7fd1ff", "#fff1c1"])
+        b.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="9" fill="{col}" opacity="0.25"/><circle cx="{x:.0f}" cy="{y:.0f}" r="4" fill="{col}"/>')
+    pts = " ".join(f"{120 + (22 if i % 2 == 0 else 9) * math.cos(-math.pi / 2 + math.pi * i / 5):.1f},"
+                   f"{16 + (22 if i % 2 == 0 else 9) * math.sin(-math.pi / 2 + math.pi * i / 5):.1f}" for i in range(10))
+    b.append(f'<polygon points="{pts}" fill="#ffd23f" stroke="#fff3c4" stroke-width="2"/>')
+    return svg("".join(b), w=240, h=320)
+
+
+def kapow_frame():
+    """Thick ink outline with a yellow inner band, square corners."""
+    return svg('<rect x="0" y="0" width="64" height="64" fill="#0b0918"/>'
+               '<rect x="4" y="4" width="56" height="56" fill="#ffd23f"/>'
+               '<rect x="10" y="10" width="44" height="44" fill="#0b0918"/>',
+               w=64, h=64)
+
+
+def kapow_burst():
+    """A starburst with a lightning bolt."""
+    pts = []
+    for i in range(24):
+        rr = 150 if i % 2 == 0 else 92
+        a = math.pi * i / 12 + (0.05 if i % 3 == 0 else -0.04)
+        pts.append(f"{160 + rr * math.cos(a):.0f},{160 + rr * math.sin(a):.0f}")
+    p = " ".join(pts)
+    return svg(f'<polygon points="{p}" fill="#0b0918" transform="translate(8,8)"/>'
+               f'<polygon points="{p}" fill="#ff4d6d" stroke="#0b0918" stroke-width="7"/>'
+               '<polygon points="178,70 112,176 152,176 134,252 212,132 168,132 196,70" fill="#ffd23f" stroke="#0b0918" stroke-width="7" stroke-linejoin="round"/>',
+               w=330, h=330)
+
+
+def kapow_dots():
+    """A halftone tile: two offset dots on the page colour."""
+    return svg('<rect width="24" height="24" fill="#191338"/>'
+               '<circle cx="6" cy="6" r="3.2" fill="#e0367a" opacity="0.55"/>'
+               '<circle cx="18" cy="18" r="3.2" fill="#e0367a" opacity="0.55"/>',
+               w=24, h=24)
 
 
 def jingle():
@@ -124,6 +186,14 @@ def main():
         with open(src, "w") as fh:
             fh.write(f())
         subprocess.run(["magick", "-density", "96", src, "-quality", "90", os.path.join(out, f"{name}.jpg")], check=True)
+        os.remove(src)
+    for name, f in (("jingle-frame", jingle_frame), ("jingle-tree", jingle_tree), ("kapow-frame", kapow_frame),
+                    ("kapow-burst", kapow_burst), ("kapow-dots", kapow_dots)):
+        src = os.path.join(out, f"{name}.svg")
+        with open(src, "w") as fh:
+            fh.write(f())
+        subprocess.run(["magick", "-background", "none", "-density", "96", src, "-strip",
+                        os.path.join(out, f"{name}.png")], check=True)
         os.remove(src)
 
 

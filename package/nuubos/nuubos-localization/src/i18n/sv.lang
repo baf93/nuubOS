@@ -192,8 +192,8 @@
 191=Tryck igen för att bekräfta
 192=Profil
 193=Språk
-194=Stämning
-195=Standardstämning
+194=Tema
+195=Standardtema
 196=Aktuell användare
 197=Gränssnittsspråk
 198=Ansluten
@@ -1596,3 +1596,4 @@
 1599=576i (50 Hz)
 1600=Hämtar…
 1601=Inte tillgänglig just nu
+1602=Används

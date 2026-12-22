@@ -146,6 +146,7 @@ done
 echo "$core" > "%s/launched-core"
 echo "${NUUBOS_RA_RENDER_HEIGHT:-}" > "%s/render-height"
 echo "${NUUBOS_RA_BEZEL:-}" > "%s/bezel"
+if [ -n "${NUUBOS_RA_THEME_BEZEL:-}" ]; then cp "$NUUBOS_RA_THEME_BEZEL" "%s/theme-bezel"; else rm -f "%s/theme-bezel"; fi
 echo "${NUUBOS_RA_PIXEL_CROP:-}" > "%s/pixel-crop"
 cp "$app" "%s/last-session.cfg"
 grep -q -- '--host' "%s/args" && { echo "NETPLAY hosting"; echo "NETPLAY joined bob"; }
@@ -169,7 +170,7 @@ awk -F' = ' 'NR==FNR{v[$1]=$0; next} ($1 in v){print v[$1]; delete v[$1]; next} 
 u="%s/ra-user-change"
 [ -f "$u" ] && awk -F' = ' 'NR==FNR{v[$1]=$0; next} ($1 in v){print v[$1]; delete v[$1]; next} {print} END{for(k in v) print v[k]}' "$u" "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
 exit 0
-''' % (t, t, t, t, t, t, t, t, t))
+''' % (t, t, t, t, t, t, t, t, t, t, t))
 os.chmod(fake, 0o755)
 
 common = ['-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
@@ -180,6 +181,7 @@ subprocess.check_call(['gcc'] + common + ['-DUSERDATA="%s"' % ud, '-DSTATE_USERS
                        '-DSHARE_DIR="%s"' % emu_share, '-DBUNDLED_CORES="%s"' % cores,
                        '-DCORE_INFO_DIR="%s"' % info, '-DSTANDALONE_DIR="%s"' % sa_dir,
                        '-DRETROARCH_BIN="%s"' % fake, '-DHDMI_ENABLED="%s/hdmi-enabled"' % t,
+                       '-DTHEMES_BUILTIN="%s/builtin-themes"' % t,
                        pkg + '/emud.c', '-o', t + '/emud', '-lz'])
 
 notes = []
@@ -900,7 +902,48 @@ try:
     bz = open(t + '/bezel').read().split()
     check('bezel', 'crt.slang' in glslp and 'aspect_ratio_index = "22"' in session()
           and len(bz) == 15 and bz[3] == '0' and bz[4] == '-' and bz[5].endswith('/bezel-logo.png'))
+    check('no theme bezel by default', not os.path.exists(t + '/theme-bezel'))
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    # The theme's game look (games.conf): bezel parts for RetroArch (patch
+    # 0019) and its shader where nuubOS's default would be.
+    th = ud + '/themes/toy'
+    os.makedirs(th + '/compiled', exist_ok=True); os.makedirs(th + '/img', exist_ok=True)
+    open(th + '/compiled/manifest.conf', 'w').write('id=toy\nmoods=night\n')
+    open(th + '/compiled/tokens-night.conf', 'w').write('background=#102030\naccent=#ff0080\n')
+    open(th + '/img/frame.png', 'w').write('png'); open(th + '/img/star.png', 'w').write('png')
+    open(th + '/img/full.png', 'w').write('png')
+    open(th + '/compiled/games.conf', 'w').write(
+        'default.shader.id=grid\n'
+        'default.bezel.matte.color=#000000\n'
+        'systems.snes.bezel.matte.from=background\nsystems.snes.bezel.matte.to=#ffffff\n'
+        'systems.snes.bezel.frame.image=img/frame.png\n'
+        'systems.snes.bezel.frame.slice.0=4\nsystems.snes.bezel.frame.slice.1=5\n'
+        'systems.snes.bezel.frame.slice.2=6\nsystems.snes.bezel.frame.slice.3=7\n'
+        'systems.snes.bezel.decor.0.at=left\nsystems.snes.bezel.decor.0.image=img/star.png\n'
+        'systems.snes.bezel.decor.0.min_gap=60\nsystems.snes.bezel.decor.0.alt=logo\n'
+        'systems.snes.bezel.decor.1.at=right\nsystems.snes.bezel.decor.1.logo=true\n'
+        'systems.snes.bezel.decor.2.at=top\nsystems.snes.bezel.decor.2.image=../escape.png\n'
+        'systems.snes.bezel.full.4:3=img/full.png\n'
+        'systems.snes.shader.id=crt\nsystems.snes.shader.strength=0.4\n')
+    sconf = state + '/' + user + '/settings.conf'
+    old_settings = open(sconf).read() if os.path.exists(sconf) else None
+    open(sconf, 'a').write('THEME=toy\nMOOD=night\n')
+    launch('new')
+    tb = open(t + '/theme-bezel').read().splitlines() if wait(lambda: os.path.exists(t + '/theme-bezel')) else []
+    check('theme bezel parts', tb == ['matte gradient 0.063 0.125 0.188 1.000 1.000 1.000 180.0',
+                                      'frame %s/img/frame.png 4 5 6 7' % th,
+                                      'decor left 60 %s/img/star.png logo' % th,
+                                      'decor right 0 logo -',
+                                      'full 1.3333 %s/img/full.png' % th] or print(tb))
+    check('nuubOS bezel kept with the theme one', len(open(t + '/bezel').read().split()) == 15)
+    # SNES is a TV system with the CRT look on: the theme's shader stays out.
+    check('theme shader not over the CRT look', 'CRT_SCANLINES' not in open(run + '/emulation/session.slangp').read())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    gs = cmd('emud.sock', 'GAME_SETTINGS\t%s\tnes' % game); check('theme shader is the default filter', 'filter_default=grid\n' in gs or print(gs))
+    if old_settings is None:
+        os.remove(sconf)
+    else:
+        open(sconf, 'w').write(old_settings)
     # Cheats.
     cmd('emud.sock', 'SET\tbezels\t0')
     check('cheats need a game', cmd('emud.sock', 'CHEATS').startswith('ERR no-session'))

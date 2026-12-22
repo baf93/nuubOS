@@ -192,8 +192,8 @@
 191=Tryk igen for at bekræfte
 192=Profil
 193=Sprog
-194=Stemning
-195=Standardstemning
+194=Tema
+195=Standardtema
 196=Nuværende bruger
 197=Grænsefladesprog
 198=Forbundet
@@ -1596,3 +1596,4 @@
 1599=576i (50 Hz)
 1600=Henter…
 1601=Ikke tilgængelig lige nu
+1602=I brug

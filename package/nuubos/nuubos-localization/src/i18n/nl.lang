@@ -192,8 +192,8 @@
 191=Druk opnieuw om te bevestigen
 192=Profiel
 193=Taal
-194=Mood
-195=Standaardmood
+194=Thema
+195=Standaardthema
 196=Huidige gebruiker
 197=Interfacetaal
 198=Verbonden
@@ -1596,3 +1596,4 @@
 1599=576i (50 Hz)
 1600=Downloaden…
 1601=Nu niet beschikbaar
+1602=In gebruik
