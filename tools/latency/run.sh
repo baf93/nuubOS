@@ -5,7 +5,8 @@
 #   tools/latency/run.sh root@IP SECONDS SYSTEM pacing [GAME_ID]
 #     (frame pacing of the system's first game, or GAME_ID, with its own core)
 # Builds the probe core and latency-probe (Buildroot cross compiler in
-# nuubos-dev:0.5), creates and activates a temporary QA profile, bind-mounts
+# nuubos-dev:0.5), activates the console's QA profile (LAT_PROFILE=ID; without
+# it a temporary profile is created and removed), bind-mounts
 # the probe core over CORE (default fceumm) and launches the first game of
 # SYSTEM (default nes) in it, runs latency-probe, then quits, unmounts and
 # removes the profile (the user's profile is active again). Results in
@@ -13,6 +14,7 @@
 # A/B of emud's per-system choices without a rebuild: LAT_RA_ENV="VAR=1 ..."
 # (exported to RetroArch) and LAT_RA_SED='s/^key = .*/key = "v"/' (applied to
 # session.cfg) put a wrapper over /usr/bin/retroarch for the run.
+# LAT_SLOT=N: launch from the QA profile's state N instead of a new boot (heavy scenes).
 # LAT_AUDIO=1: press -> sound in the PipeWire graph instead of the picture
 # (the probe core's tone; latency-probe audio).
 set -u
@@ -34,8 +36,12 @@ $G -O2 -Wall -Wextra -I/workspace/output/h700/staging/usr/include/libdrm \
 [ "$(r 'nuubos-emuctl status' | kv state)" = idle ] || { echo "console busy: not idle"; exit 1; }
 st="$(r 'nuubos-usersctl status')"
 orig="$(kv active <<<"$st")"; def="$(kv default_user <<<"$st")"; mode="$(kv login_mode <<<"$st")"
-qa="$(r 'nuubos-usersctl create QA' | sed -n 's/^OK //p')"
-[ -n "$qa" ] || { echo "QA profile not created"; exit 1; }
+if [ -n "${LAT_PROFILE:-}" ]; then
+    qa="$LAT_PROFILE"
+else
+    qa="$(r 'nuubos-usersctl create QA' | sed -n 's/^OK //p')"
+    [ -n "$qa" ] || { echo "QA profile not created"; exit 1; }
+fi
 cleanup() {
     r 'nuubos-emuctl quit' >/dev/null 2>&1
     for _ in $(seq 1 20); do [ "$(r 'nuubos-emuctl status' | kv state)" = idle ] && break; sleep 1; done
@@ -45,8 +51,8 @@ cleanup() {
     r "nuubos-usersctl activate $orig" >/dev/null
     [ -n "$def" ] && r "nuubos-usersctl set-default $def" >/dev/null
     [ -n "$mode" ] && r "nuubos-usersctl set-login-mode $mode" >/dev/null
-    r "nuubos-usersctl delete $qa" >/dev/null
-    echo "QA profile removed, $orig active: $(r 'nuubos-usersctl status' | kv active)"
+    [ -n "${LAT_PROFILE:-}" ] || r "nuubos-usersctl delete $qa" >/dev/null
+    echo "QA profile done, $orig active: $(r 'nuubos-usersctl status' | kv active)"
 }
 trap cleanup EXIT
 [ "$(r "nuubos-usersctl activate $qa")" = OK ] || { echo "QA profile not activated"; exit 1; }
@@ -60,7 +66,7 @@ fi
 [ "$CORE" = pacing ] || r "mount --bind /tmp/latency_probe_libretro.so /usr/lib/libretro/${CORE}_libretro.so" || exit 1
 game="${GAME:-$(r "nuubos-libraryctl games system:$SYS" | sed -n 's/^game=//p' | head -n 1 | cut -f1)}"
 [ -n "$game" ] || { echo "no $SYS game"; exit 1; }
-[ "$(r "nuubos-emuctl launch $game new")" = OK ] || { echo "launch failed"; exit 1; }
+[ "$(r "nuubos-emuctl launch $game ${LAT_SLOT:+slot:}${LAT_SLOT:-new}")" = OK ] || { echo "launch failed"; exit 1; }
 for _ in $(seq 1 30); do [ "$(r 'nuubos-emuctl status' | kv state)" = running ] && break; sleep 1; done
 sleep "${LAT_WAIT:-10}"  # LAT_WAIT: seconds before measuring (attract demos)
 {

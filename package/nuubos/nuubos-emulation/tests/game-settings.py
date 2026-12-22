@@ -654,6 +654,9 @@ try:
     check('no entry slot, sharp shader', '--entryslot' not in args()
           and '--set-shader %s/shaders/global.slangp -L' % emu_share in args()
           and 'video_driver = "vulkan"' in sess)
+    # Input latency, Vulkan (2026-12-22): two swap chain images except on
+    # GPU-heavy cores (Flycast, PPSSPP: four).
+    check('vulkan swap chain of two images', 'video_max_swapchain_images = "2"' in sess)
     slots = []
     for _ in range(4):
         check('save', cmd('emud.sock', 'SAVE_STATE').startswith('OK'))

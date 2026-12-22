@@ -2190,6 +2190,13 @@ static bool data_away(void)
  * frame N+1 cannot overlap the GPU drawing N, so a core that needs more
  * than a few ms a frame repeats frames; a system missing here only keeps
  * the default swap order (about one frame more of input latency). */
+/* Cores whose frames keep PanVK busy for about a refresh or more (3D
+ * hardware renderers): they need a deeper Vulkan swap chain. */
+static bool gpu_heavy_core(const char *core)
+{
+	return !strncmp(core, "flycast", 7) || !strncmp(core, "ppsspp", 6);
+}
+
 static bool commit_first_system(const char *system)
 {
 	static const char *const light[] = {
@@ -5577,12 +5584,17 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 		ra_dir, ra_dir, ra_dir, session.vulkan ? "vulkan" : "gl",
 		ui_confirm_is_east() ? "false" : "true",
 		retroarch_language(session.user));
-	/* Vulkan (PanVK, legacy FIFO on labwc): with three images a game
-	 * whose frame reaches the GPU late locks at 40 fps (Shenmue II,
-	 * 2026-12-21, docs/dev/perf-power.md); four keep it at its speed.
-	 * Light systems keep RetroArch's three. */
-	if (session.vulkan && !commit_first_system(session.system))
-		fprintf(fp, "video_max_swapchain_images = \"4\"\n");
+	/* Vulkan swap chain depth (PanVK, FIFO on labwc; docs/dev/input.md
+	 * "Input latency, Vulkan", 2026-12-22). Two images: press to picture
+	 * NES 31 -> 12.5 ms, SNES 46 -> 12 ms, PS1 39 -> 16 ms against
+	 * RetroArch's three / our former four, with the same frame pacing
+	 * (NDS even fewer repeats). Cores whose frame takes the GPU about a
+	 * refresh or more keep four: with fewer the swap chain blocks and
+	 * the game locks at 40 or 30 fps (Crazy Taxi 52/40/24 fps,
+	 * Shenmue II 55/40/30 with 4/3/2 images). */
+	if (session.vulkan)
+		fprintf(fp, "video_max_swapchain_images = \"%s\"\n",
+			gpu_heavy_core(session.core) ? "4" : "2");
 	/* Port N is reserved for nuubOS game gamepad N (product id N), so
 	 * player order always follows nuubOS player assignment. */
 	for (player = 1; player <= MAX_PLAYERS; player++)
