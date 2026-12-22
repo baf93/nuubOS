@@ -2279,6 +2279,29 @@ fn main() {
         ui.set_files_progress(0.37); ui.set_files_progress_label(s(ui, 1277).replace("{0}", "Homebrew Disc Set").into());
     })));
     scenes.push(("files_closed", Box::new(|ui| { ui.set_files_open(false); ui.set_settings_open(false); ui.set_app_hints(ModelRc::default()); })));
+    /* A theme's components (themes.rs sets them from components.conf):
+     * last, so every other scene keeps nuubOS's look. The software
+     * renderer draws the background itself (no GL underlay). */
+    scenes.push(("theme_look", Box::new(|ui| {
+        let l = ui.global::<Look>();
+        let v = |x: &[&str]| ModelRc::from(Rc::new(VecModel::from(x.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>())));
+        l.set_top_bar_slots(true);
+        l.set_top_left(v(&["clock"]));
+        l.set_top_center(v(&["user"]));
+        l.set_top_right(v(&["wifi", "battery", "battery_percent"]));
+        l.set_top_bar_minimal(true);
+        l.set_background_kind(1);
+        l.set_background_from(slint::Color::from_rgb_u8(0x2a, 0x14, 0x50));
+        l.set_background_to(slint::Color::from_rgb_u8(0x0d, 0x0e, 0x10));
+        l.set_background_angle(180.0);
+        l.set_card_radius(0.0);
+        l.set_focus_border(true);
+        l.set_focus_width(4.0);
+        l.set_bottom_bar_minimal(true);
+        l.set_bottom_bar_slots(true);
+        l.set_bottom_left(v(&["confirm", "details"]));
+        l.set_bottom_right(v(&["menu"]));
+    })));
     let only = std::env::var("ONLY").unwrap_or_default();
     for (name, f) in &scenes {
         if !only.is_empty() && !only.split(',').any(|o| name.starts_with(o)) {

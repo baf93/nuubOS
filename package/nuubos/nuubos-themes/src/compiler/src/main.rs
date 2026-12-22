@@ -92,6 +92,7 @@ const COMPONENTS: &[(&str, &[&str])] = &[
     ("list_row", &["pill", "flat", "card"]),
     ("background", &["solid", "gradient", "image", "per_system"]),
     ("top_bar", &["default", "minimal", "hidden"]),
+    ("bottom_bar", &["default", "minimal"]),
     ("quick_menu", &["panel", "sheet"]),
     ("popup", &["card", "sheet"]),
     ("toast", &["pill", "card"]),
@@ -99,6 +100,20 @@ const COMPONENTS: &[(&str, &[&str])] = &[
     ("splash", &["default", "image"]),
     ("icons", &["default", "outline"]),
 ];
+/* Top bar items and their smallest width (logical px; the user's name
+ * elides, controllers turn compact). */
+const TOP_BAR_ITEMS: &[(&str, f64)] = &[
+    ("user", 88.0), ("clock", 76.0), ("controllers", 60.0), ("audio", 52.0),
+    ("wifi", 25.0), ("battery", 32.0), ("battery_percent", 48.0),
+];
+const TOP_BAR_GAP: f64 = 8.0;
+/* Bottom bar (Home and a system's games; elsewhere its hints are the
+ * page's own): the hints, at their English width. */
+const BOTTOM_BAR_ITEMS: &[(&str, f64)] = &[
+    ("confirm", 70.0), ("details", 90.0), ("back", 70.0), ("find", 100.0), ("settings", 130.0), ("menu", 80.0),
+];
+const BOTTOM_BAR_GAP: f64 = 20.0;
+const BAR_W: f64 = 640.0;
 const STATES: &[&str] = &["normal", "focused", "disabled", "selected"];
 
 const SCREENS: &[&str] =
@@ -534,6 +549,42 @@ impl Assets {
                 _ => f,
             }
         })
+    }
+}
+
+/* A bar's zones (top_bar, bottom_bar): ordered lists of its native items.
+ * An item left out is not shown, none is essential (user 2026-12-22);
+ * each at most once; they must fit the narrowest class (640 logical px)
+ * at their smallest (bottom bar: English labels). */
+fn bar_zones(bar: &str, m: &Map<String, Value>, items: &[(&str, f64)], gap: f64, out: &mut Vec<(String, String)>, r: &mut Report) {
+    if !(m.contains_key("left") || m.contains_key("center") || m.contains_key("right")) {
+        return;
+    }
+    let mut seen = HashSet::new();
+    let mut width = |zone: &str, r: &mut Report| -> f64 {
+        let Some(v) = m.get(zone) else { return 0.0 };
+        let Some(list) = v.as_array() else {
+            r.err("component", format!("{bar}.{zone} is a list of items"));
+            return 0.0;
+        };
+        let mut w = 0.0;
+        for it in list {
+            let name = it.as_str().unwrap_or("");
+            match items.iter().find(|i| i.0 == name) {
+                Some(i) if seen.insert(name.to_owned()) => w += i.1 + if w > 0.0 { gap } else { 0.0 },
+                Some(_) => r.err("component", format!("{bar}: {name} is used twice")),
+                None => r.err("component", format!("{bar}.{zone}: {name} is not one of {}",
+                    items.iter().map(|i| i.0).collect::<Vec<_>>().join(", "))),
+            }
+        }
+        w
+    };
+    let (l, c, rt) = (width("left", r), width("center", r), width("right", r));
+    /* Also with every zone empty (an empty list writes no line). */
+    out.push((format!("{bar}.zones"), "1".into()));
+    let side = if c > 0.0 { (BAR_W - c) / 2.0 - 12.0 } else { (BAR_W - 12.0) / 2.0 };
+    if c > 0.0 && (l + 18.0 > side || rt + 18.0 > side) || c == 0.0 && l + rt + 36.0 + gap > BAR_W {
+        r.err("offscreen", format!("{bar}: the items do not fit a 640 px wide screen"));
     }
 }
 
@@ -1134,7 +1185,7 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 r.err("component", format!("{name}.variant is one of {}", variants.join(", ")));
             }
         }
-        check_params(name, m, &["variant", "states"], &first_colors, &mut assets, r);
+        check_params(name, m, &["variant", "states", "left", "center", "right"], &first_colors, &mut assets, r);
         if let Some(Value::Object(st)) = m.get("states") {
             for (k, sv) in st {
                 if !STATES.contains(&k.as_str()) {
@@ -1281,10 +1332,12 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 }
                 other => r.warn(format!("background.variant {other} is drawn as solid for now")),
             },
-            "top_bar" => {
+            "top_bar" | "bottom_bar" => {
                 if !matches!(variant, "" | "default" | "minimal") {
-                    r.warn(format!("top_bar.variant {variant} is drawn as default for now"));
+                    r.warn(format!("{name}.variant {variant} is drawn as default for now"));
                 }
+                let (items, gap) = if name == "top_bar" { (TOP_BAR_ITEMS, TOP_BAR_GAP) } else { (BOTTOM_BAR_ITEMS, BOTTOM_BAR_GAP) };
+                bar_zones(name, m, items, gap, &mut comp_lines, r);
             }
             other => r.warn(format!("{other} is drawn as nuubOS's for now")),
         }

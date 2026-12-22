@@ -276,6 +276,23 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     BACKGROUND.with(|b| *b.borrow_mut() = (if kind == 2 { text.clone() } else { String::new() }, String::new()));
     apply_background(ui, dir);
     look.set_top_bar_minimal(get("top_bar.variant") == Some("minimal"));
+    /* Zones: top_bar.<zone>.<n>=item, in order. */
+    let zone = |z: &str| -> Vec<slint::SharedString> {
+        (0..16).map_while(|i| get(&format!("top_bar.{z}.{i}"))).map(Into::into).collect()
+    };
+    let slots = get("top_bar.zones") == Some("1");
+    look.set_top_left(slint::ModelRc::new(VecModel::from(zone("left"))));
+    look.set_top_center(slint::ModelRc::new(VecModel::from(zone("center"))));
+    look.set_top_right(slint::ModelRc::new(VecModel::from(zone("right"))));
+    look.set_top_bar_slots(slots);
+    look.set_bottom_bar_minimal(get("bottom_bar.variant") == Some("minimal"));
+    let zone = |z: &str| -> Vec<slint::SharedString> {
+        (0..16).map_while(|i| get(&format!("bottom_bar.{z}.{i}"))).map(Into::into).collect()
+    };
+    look.set_bottom_left(slint::ModelRc::new(VecModel::from(zone("left"))));
+    look.set_bottom_center(slint::ModelRc::new(VecModel::from(zone("center"))));
+    look.set_bottom_right(slint::ModelRc::new(VecModel::from(zone("right"))));
+    look.set_bottom_bar_slots(get("bottom_bar.zones") == Some("1"));
     if cover_radius_tag() != before {
         crate::library::relocalize(ui);
     }

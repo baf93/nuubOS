@@ -94,4 +94,15 @@ export global Look {
     in-out property <bool> background-underlay: false;
     /* top_bar: minimal = no fill and no rule (the background shows). */
     in-out property <bool> top-bar-minimal: false;
+    /* top_bar.left/center/right: the items of each zone, in order. */
+    in-out property <bool> top-bar-slots: false;
+    in-out property <[string]> top-left;
+    in-out property <[string]> top-center;
+    in-out property <[string]> top-right;
+    /* bottom_bar: minimal (no fill, no rule) and its zones. */
+    in-out property <bool> bottom-bar-minimal: false;
+    in-out property <bool> bottom-bar-slots: false;
+    in-out property <[string]> bottom-left;
+    in-out property <[string]> bottom-center;
+    in-out property <[string]> bottom-right;
 }

@@ -3172,6 +3172,98 @@ export struct ThemeEl {
     front: bool,
 }
 
+/* One item of a theme's top bar zone (Look.top-left/center/right): the
+ * same pieces as nuubOS's hand-placed bar, sized to their content. */
+component TopBarItem inherits Rectangle {
+    in property <string> kind;
+    in property <string> user;
+    in property <image> avatar;
+    in property <bool> avatar-ok;
+    in property <string> clock;
+    in property <[TopbarController]> controllers;
+    in property <string> wifi;
+    in property <int> battery;
+    in property <string> battery-state;
+    in property <string> battery-label;
+    in property <bool> saver;
+    in property <bool> bt-audio;
+    in property <bool> muted;
+    property <bool> has-battery: root.battery-state != "absent";
+    property <length> audio-w: (root.bt-audio ? 30px : 0px) + (root.muted ? 30px : 0px);
+    width: root.kind == "user" ? 38px + min(200px, name-measure.preferred-width)
+        : root.kind == "clock" ? 76px
+        : root.kind == "controllers" ? root.controllers.length * 34px
+        : root.kind == "audio" ? max(0px, root.audio-w - 8px)
+        : root.kind == "wifi" ? 25px
+        : root.kind == "battery" ? (root.has-battery ? 32px : 0px)
+        : root.kind == "battery_percent" ? (root.has-battery ? 48px : 0px)
+        : 0px;
+    height: 50px;
+    name-measure := Text {
+        visible: false;
+        text: root.user;
+        font-size: (19px) * Theme.text-scale;
+        font-weight: 500;
+    }
+    if root.kind == "user": Rectangle {
+        x: 0; y: 11px; width: 28px; height: 28px;
+        border-radius: self.width * 0.22;
+        background: root.avatar-ok ? Theme.accent : Theme.border-soft;
+        Rectangle {
+            x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+            border-radius: self.width * 0.22;
+            background: Theme.avatar-fill;
+        }
+        Image {
+            x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+            source: root.avatar; image-fit: contain; visible: root.avatar-ok;
+        }
+        Image {
+            x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
+            source: @image-url("assets/icons/user.svg"); image-fit: contain; visible: !root.avatar-ok;
+        }
+    }
+    if root.kind == "user": Text {
+        x: 38px; y: 15px; width: parent.width - 38px;
+        text: root.user; color: Theme.text;
+        font-size: (19px) * Theme.text-scale; font-weight: 500; overflow: elide;
+    }
+    if root.kind == "clock": Text {
+        x: 0; y: 15px; width: 76px;
+        horizontal-alignment: center;
+        text: root.clock; color: Theme.text;
+        font-size: (19px) * Theme.text-scale; font-weight: 500;
+    }
+    if root.kind == "controllers": Rectangle {
+        for c[i] in root.controllers: ControllerStatus {
+            x: i * 34px; y: 0px;
+            player: c.player; battery-percent: c.battery;
+        }
+    }
+    if root.kind == "audio" && root.bt-audio: Image {
+        x: 0; y: 14px; width: 22px; height: 22px;
+        source: @image-url("assets/icons/headphones.svg"); image-fit: contain;
+    }
+    if root.kind == "audio" && root.muted: Image {
+        x: root.bt-audio ? 30px : 0px; y: 14px; width: 22px; height: 22px;
+        source: @image-url("assets/icons/volume-xmark.svg"); image-fit: contain;
+        colorize: #d9dce1;
+    }
+    if root.kind == "wifi": WifiStatus { x: 0; y: 0px; state: root.wifi; }
+    if root.kind == "battery" && root.has-battery: BatteryGlyph {
+        x: 0; y: 13px;
+        percent: root.battery;
+        charging: root.battery-state == "charging";
+        battery-saver: root.saver;
+    }
+    if root.kind == "battery_percent" && root.has-battery: Text {
+        x: 0; y: 14px; width: 48px; height: 24px;
+        horizontal-alignment: right; vertical-alignment: center;
+        text: root.battery-label; color: #e5e7eb;
+        font-size: 18px; font-weight: 700;
+    }
+}
+
 component ThemeElView inherits Rectangle {
     in property <ThemeEl> el;
     in property <string> clock;
@@ -4427,6 +4519,8 @@ export component HomeWindow inherits Window {
     /* The theme's font (fonts.ui, registered at run time by themes.rs). */
     in-out property <string> theme-font-family: "Cantarell";
     /* The theme background underlay is drawn (not behind the splash). */
+    /* The bottom bar shows the theme's zones here (Home, a system's games). */
+    property <bool> bar-home-ctx: !root.settings-open && !root.home-modal && !root.find-open && !root.custom-hints;
     out property <bool> underlay-wanted: Look.background-kind != 0 && Look.background-underlay && !root.lifecycle-on;
     default-font-family: root.theme-font-family;
 
@@ -4502,138 +4596,181 @@ export component HomeWindow inherits Window {
                 visible: !Look.top-bar-minimal;
             }
 
-            /* Left: the current user's avatar and name (user request
-             * 2026-10-28: the name replaces the nuubOS wordmark). */
-            Rectangle {
-                x: 18px;
-                y: 11px;
-                width: 28px;
-                height: 28px;
-                border-radius: self.width * 0.22;
-                /* Frame = this fill under an inset one (no stroke, no
-                 * rounded clip: both go through the stencil buffer). */
-                background: root.current-user-avatar-available ? Theme.accent : Theme.border-soft;
+            /* nuubOS's bar (no zones in the theme): hand-placed. */
+            if !Look.top-bar-slots: Rectangle {
+                width: parent.width; height: parent.height;
+                /* Left: the current user's avatar and name (user request
+                 * 2026-10-28: the name replaces the nuubOS wordmark). */
                 Rectangle {
-                    x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+                    x: 18px;
+                    y: 11px;
+                    width: 28px;
+                    height: 28px;
                     border-radius: self.width * 0.22;
-                    background: Theme.avatar-fill;
+                    /* Frame = this fill under an inset one (no stroke, no
+                     * rounded clip: both go through the stencil buffer). */
+                    background: root.current-user-avatar-available ? Theme.accent : Theme.border-soft;
+                    Rectangle {
+                        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+                        border-radius: self.width * 0.22;
+                        background: Theme.avatar-fill;
+                    }
+
+                    /* Avatar arrives pre-masked (Rust round_avatar); inset it
+                     * inside the frame so the frame stays visible. */
+                    Image {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        source: root.current-user-avatar;
+                        image-fit: contain;
+                        visible: root.current-user-avatar-available;
+                    }
+
+                    Image {
+                        x: 4px;
+                        y: 4px;
+                        width: parent.width - 8px;
+                        height: parent.height - 8px;
+                        source: @image-url("assets/icons/user.svg");
+                        image-fit: contain;
+                        visible: !root.current-user-avatar-available;
+                    }
                 }
 
-                /* Avatar arrives pre-masked (Rust round_avatar); inset it
-                 * inside the frame so the frame stays visible. */
+                /* Up to the clock, elided when longer. */
+                Text {
+                    x: 18px + 28px + 10px;
+                    y: 15px;
+                    width: (parent.width - 76px) / 2 - self.x - 12px;
+                    text: root.current-user-name;
+                    color: Theme.text;
+                    font-size: (19px) * Theme.text-scale;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+
+                /* Center: wall clock supplied by nuubos-statusd. */
+                Text {
+                    x: (parent.width - 76px) / 2;
+                    y: 15px;
+                    width: 76px;
+                    horizontal-alignment: center;
+                    text: root.topbar-time;
+                    color: Theme.text;
+                    font-size: (19px) * Theme.text-scale;
+                    font-weight: 500;
+                }
+
+                /* Right: connected external controllers (up to eight players). */
                 Image {
-                    x: 1px;
-                    y: 1px;
-                    width: parent.width - 2px;
-                    height: parent.height - 2px;
-                    source: root.current-user-avatar;
+                    x: root.controllers-start-x;
+                    y: 14px;
+                    width: 22px;
+                    height: 22px;
+                    source: @image-url("assets/icons/gamepad.svg");
                     image-fit: contain;
-                    visible: root.current-user-avatar-available;
+                    visible: root.controllers-compact && root.controller-count > 0;
+                }
+                for controller[i] in root.topbar-controllers: ControllerStatus {
+                    x: root.controllers-start-x
+                        + (root.controllers-compact ? 26px : 0px) + i * root.controllers-step;
+                    y: 0px;
+                    player: controller.player;
+                    battery-percent: controller.battery;
+                    compact: root.controllers-compact;
                 }
 
                 Image {
-                    x: 4px;
-                    y: 4px;
-                    width: parent.width - 8px;
-                    height: parent.height - 8px;
-                    source: @image-url("assets/icons/user.svg");
+                    x: parent.width - 143px;
+                    y: 14px;
+                    width: 22px;
+                    height: 22px;
+                    source: @image-url("assets/icons/headphones.svg");
                     image-fit: contain;
-                    visible: !root.current-user-avatar-available;
+                    visible: root.audio-bluetooth-available;
+                }
+
+                Image {
+                    x: parent.width - 143px - root.bluetooth-audio-topbar-reserve;
+                    y: 14px;
+                    width: 22px;
+                    height: 22px;
+                    source: @image-url("assets/icons/volume-xmark.svg");
+                    image-fit: contain;
+                    colorize: #d9dce1;
+                    visible: root.audio-muted;
+                }
+
+                WifiStatus {
+                    x: parent.width - 113px;
+                    y: 0px;
+                    state: root.wifi-state;
+                }
+
+                BatteryGlyph {
+                    x: parent.width - 84px;
+                    y: 13px;
+                    visible: root.battery-state != "absent";
+                    percent: root.battery-percent;
+                    charging: root.battery-state == "charging";
+                    battery-saver: root.system-effective-profile == "battery-saver";
+                }
+
+                Text {
+                    x: parent.width - 56px;
+                    y: 14px;
+                    width: 48px;
+                    height: 24px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    text: root.battery-label;
+                    visible: root.battery-state != "absent";
+                    color: #e5e7eb;
+                    /* Fixed: the status icons sit at fixed places (Text Size). */
+                    font-size: 18px;
+                    font-weight: 700;
                 }
             }
 
-            /* Up to the clock, elided when longer. */
-            Text {
-                x: 18px + 28px + 10px;
-                y: 15px;
-                width: (parent.width - 76px) / 2 - self.x - 12px;
-                text: root.current-user-name;
-                color: Theme.text;
-                font-size: (19px) * Theme.text-scale;
-                font-weight: 500;
-                overflow: elide;
-            }
-
-            /* Center: wall clock supplied by nuubos-statusd. */
-            Text {
-                x: (parent.width - 76px) / 2;
-                y: 15px;
-                width: 76px;
-                horizontal-alignment: center;
-                text: root.topbar-time;
-                color: Theme.text;
-                font-size: (19px) * Theme.text-scale;
-                font-weight: 500;
-            }
-
-            /* Right: connected external controllers (up to eight players). */
-            Image {
-                x: root.controllers-start-x;
-                y: 14px;
-                width: 22px;
-                height: 22px;
-                source: @image-url("assets/icons/gamepad.svg");
-                image-fit: contain;
-                visible: root.controllers-compact && root.controller-count > 0;
-            }
-            for controller[i] in root.topbar-controllers: ControllerStatus {
-                x: root.controllers-start-x
-                    + (root.controllers-compact ? 26px : 0px) + i * root.controllers-step;
-                y: 0px;
-                player: controller.player;
-                battery-percent: controller.battery;
-                compact: root.controllers-compact;
-            }
-
-            Image {
-                x: parent.width - 143px;
-                y: 14px;
-                width: 22px;
-                height: 22px;
-                source: @image-url("assets/icons/headphones.svg");
-                image-fit: contain;
-                visible: root.audio-bluetooth-available;
-            }
-
-            Image {
-                x: parent.width - 143px - root.bluetooth-audio-topbar-reserve;
-                y: 14px;
-                width: 22px;
-                height: 22px;
-                source: @image-url("assets/icons/volume-xmark.svg");
-                image-fit: contain;
-                colorize: #d9dce1;
-                visible: root.audio-muted;
-            }
-
-            WifiStatus {
-                x: parent.width - 113px;
-                y: 0px;
-                state: root.wifi-state;
-            }
-
-            BatteryGlyph {
-                x: parent.width - 84px;
-                y: 13px;
-                visible: root.battery-state != "absent";
-                percent: root.battery-percent;
-                charging: root.battery-state == "charging";
-                battery-saver: root.system-effective-profile == "battery-saver";
-            }
-
-            Text {
-                x: parent.width - 56px;
-                y: 14px;
-                width: 48px;
-                height: 24px;
-                horizontal-alignment: right;
-                vertical-alignment: center;
-                text: root.battery-label;
-                visible: root.battery-state != "absent";
-                color: #e5e7eb;
-                /* Fixed: the status icons sit at fixed places (Text Size). */
-                font-size: 18px;
-                font-weight: 700;
+            /* The theme's zones (top_bar.left/center/right): its items in
+             * its order; none is essential. */
+            if Look.top-bar-slots: Rectangle {
+                width: parent.width; height: parent.height;
+                HorizontalLayout {
+                    x: 18px; y: 0; width: self.preferred-width; height: parent.height; spacing: 8px;
+                    for k in Look.top-left: TopBarItem {
+                        kind: k; user: root.current-user-name; avatar: root.current-user-avatar;
+                        avatar-ok: root.current-user-avatar-available; clock: root.topbar-time;
+                        controllers: root.topbar-controllers; wifi: root.wifi-state;
+                        battery: root.battery-percent; battery-state: root.battery-state;
+                        battery-label: root.battery-label; saver: root.system-effective-profile == "battery-saver";
+                        bt-audio: root.audio-bluetooth-available; muted: root.audio-muted;
+                    }
+                }
+                HorizontalLayout {
+                    x: (parent.width - self.preferred-width) / 2; y: 0; width: self.preferred-width; height: parent.height; spacing: 8px;
+                    for k in Look.top-center: TopBarItem {
+                        kind: k; user: root.current-user-name; avatar: root.current-user-avatar;
+                        avatar-ok: root.current-user-avatar-available; clock: root.topbar-time;
+                        controllers: root.topbar-controllers; wifi: root.wifi-state;
+                        battery: root.battery-percent; battery-state: root.battery-state;
+                        battery-label: root.battery-label; saver: root.system-effective-profile == "battery-saver";
+                        bt-audio: root.audio-bluetooth-available; muted: root.audio-muted;
+                    }
+                }
+                HorizontalLayout {
+                    x: parent.width - 8px - self.preferred-width; y: 0; width: self.preferred-width; height: parent.height; spacing: 8px;
+                    for k in Look.top-right: TopBarItem {
+                        kind: k; user: root.current-user-name; avatar: root.current-user-avatar;
+                        avatar-ok: root.current-user-avatar-available; clock: root.topbar-time;
+                        controllers: root.topbar-controllers; wifi: root.wifi-state;
+                        battery: root.battery-percent; battery-state: root.battery-state;
+                        battery-label: root.battery-label; saver: root.system-effective-profile == "battery-saver";
+                        bt-audio: root.audio-bluetooth-available; muted: root.audio-muted;
+                    }
+                }
             }
         }
 
@@ -7108,7 +7245,7 @@ export component HomeWindow inherits Window {
             y: parent.height - 52px;
             width: parent.width;
             height: 52px;
-            background: Theme.background;
+            background: Look.bottom-bar-minimal ? Theme.background.transparentize(1.0) : Theme.background;
 
             Rectangle {
                 x: 0;
@@ -7116,9 +7253,67 @@ export component HomeWindow inherits Window {
                 width: parent.width;
                 height: 1px;
                 background: Theme.surface;
+                visible: !Look.bottom-bar-minimal;
             }
 
-            HorizontalLayout {
+            /* The theme's zones (bottom_bar.left/center/right) on Home and
+             * a system's games; elsewhere the page's own hints. */
+            if Look.bottom-bar-slots && root.bar-home-ctx: Rectangle {
+                width: parent.width; height: parent.height;
+                HorizontalLayout {
+                    x: 18px; y: 0; width: self.preferred-width; height: parent.height; spacing: 20px;
+                    for k in Look.bottom-left: HorizontalLayout {
+                        if k == "confirm" && root.home-focus-valid: ActionHint {
+                            kind: "face"; face-position: root.select-face-position;
+                            label: root.home-focused.kind == 0 ? root.i18n-strings[413] : root.i18n-strings[414];
+                        }
+                        if k == "details" && root.home-focus-valid && (root.home-focused.kind == 0 || root.home-focused.kind == 2 || root.home-focused.kind == 3): ActionHint {
+                            kind: "face"; face-position: root.context-face-position;
+                            label: root.home-focused.kind == 0 ? root.i18n-strings[523] : root.home-focused.kind == 2 ? root.i18n-strings[849] : root.i18n-strings[3];
+                        }
+                        if k == "back" && root.library-open: ActionHint { kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186]; }
+                        if k == "find": ActionHint { kind: "select"; label: root.i18n-strings[828]; }
+                        if k == "settings" && !root.library-open: ActionHint { kind: "start"; label: root.i18n-strings[3]; }
+                        if k == "menu": ActionHint { kind: "menu"; label: root.i18n-strings[187]; }
+                    }
+                }
+                HorizontalLayout {
+                    x: (parent.width - self.preferred-width) / 2; y: 0; width: self.preferred-width; height: parent.height; spacing: 20px;
+                    for k in Look.bottom-center: HorizontalLayout {
+                        if k == "confirm" && root.home-focus-valid: ActionHint {
+                            kind: "face"; face-position: root.select-face-position;
+                            label: root.home-focused.kind == 0 ? root.i18n-strings[413] : root.i18n-strings[414];
+                        }
+                        if k == "details" && root.home-focus-valid && (root.home-focused.kind == 0 || root.home-focused.kind == 2 || root.home-focused.kind == 3): ActionHint {
+                            kind: "face"; face-position: root.context-face-position;
+                            label: root.home-focused.kind == 0 ? root.i18n-strings[523] : root.home-focused.kind == 2 ? root.i18n-strings[849] : root.i18n-strings[3];
+                        }
+                        if k == "back" && root.library-open: ActionHint { kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186]; }
+                        if k == "find": ActionHint { kind: "select"; label: root.i18n-strings[828]; }
+                        if k == "settings" && !root.library-open: ActionHint { kind: "start"; label: root.i18n-strings[3]; }
+                        if k == "menu": ActionHint { kind: "menu"; label: root.i18n-strings[187]; }
+                    }
+                }
+                HorizontalLayout {
+                    x: parent.width - 18px - self.preferred-width; y: 0; width: self.preferred-width; height: parent.height; spacing: 20px;
+                    for k in Look.bottom-right: HorizontalLayout {
+                        if k == "confirm" && root.home-focus-valid: ActionHint {
+                            kind: "face"; face-position: root.select-face-position;
+                            label: root.home-focused.kind == 0 ? root.i18n-strings[413] : root.i18n-strings[414];
+                        }
+                        if k == "details" && root.home-focus-valid && (root.home-focused.kind == 0 || root.home-focused.kind == 2 || root.home-focused.kind == 3): ActionHint {
+                            kind: "face"; face-position: root.context-face-position;
+                            label: root.home-focused.kind == 0 ? root.i18n-strings[523] : root.home-focused.kind == 2 ? root.i18n-strings[849] : root.i18n-strings[3];
+                        }
+                        if k == "back" && root.library-open: ActionHint { kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186]; }
+                        if k == "find": ActionHint { kind: "select"; label: root.i18n-strings[828]; }
+                        if k == "settings" && !root.library-open: ActionHint { kind: "start"; label: root.i18n-strings[3]; }
+                        if k == "menu": ActionHint { kind: "menu"; label: root.i18n-strings[187]; }
+                    }
+                }
+            }
+
+            if !(Look.bottom-bar-slots && root.bar-home-ctx): HorizontalLayout {
                 x: 18px;
                 y: 0;
                 width: parent.width - 36px;

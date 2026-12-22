@@ -73,7 +73,8 @@ d = theme('neon', base(fonts={'ui': 'fonts/Neon.ttf', 'scale': 1.1}, shape={'cor
                        components={'game_card': {'variant': 'cover', 'radius': 'medium'},
                                    'focus': {'variant': 'border', 'color': 'accent', 'width': 4},
                                    'background': {'variant': 'gradient', 'from': '#101830', 'to': 'background', 'angle': 180},
-                                   'top_bar': {'variant': 'minimal'}},
+                                   'top_bar': {'variant': 'minimal', 'left': ['clock'], 'center': ['user'], 'right': ['wifi', 'battery', 'battery_percent']},
+                                   'bottom_bar': {'variant': 'minimal', 'left': ['confirm', 'back'], 'right': ['menu']}},
                        screens={'game_list': GRID, 'home': {'preset': 'carousel', 'params': {'item': [140, 190]}}},
                        overrides={'1:1': {'title': {'pos': [0, 40]}}},
                        games={'default': {'shader': {'id': 'crt', 'strength': 0.3}},
@@ -107,6 +108,8 @@ check('every class compiled', all(os.path.exists(os.path.join(c, f'layout-{k}.ts
 comp = open(os.path.join(c, 'components.conf')).read().splitlines()
 check('card radius resolved from the corner', 'game_card.radius.px=6' in comp, '\n'.join(comp))
 check('components kept readable', 'focus.color=accent' in comp and 'background.to=background' in comp and 'top_bar.variant=minimal' in comp, '\n'.join(comp))
+check('top bar zones kept in order', 'top_bar.zones=1' in comp and 'top_bar.left.0=clock' in comp and 'top_bar.right.2=battery_percent' in comp, '\n'.join(comp))
+check('bottom bar zones', 'bottom_bar.zones=1' in comp and 'bottom_bar.left.1=back' in comp and 'bottom_bar.variant=minimal' in comp, '\n'.join(comp))
 check('screens and games flattened', 'home.preset=carousel' in open(os.path.join(c, 'screens.conf')).read()
       and 'systems.gb.bezel.frame.slice.0=2' in open(os.path.join(c, 'games.conf')).read())
 
@@ -166,6 +169,13 @@ refused('widefocus', base(id='widefocus', components={'focus': {'width': 20}}), 
 refused('hiddenfocus', base(id='hiddenfocus', components={'focus': {'color': '#16181c'}}), 'contrast')
 refused('halfgradient', base(id='halfgradient', components={'background': {'variant': 'gradient', 'from': '#000000'}}), 'component')
 refused('palegradient', base(id='palegradient', components={'background': {'variant': 'gradient', 'from': '#000000', 'to': '#e0e0e0'}}), 'contrast')
+rc, out = build(theme('emptybar', base(id='emptybar', components={'top_bar': {'left': [], 'center': [], 'right': []}})))
+check('a top bar with no items', rc == 0 and 'top_bar.zones=1' in open(os.path.join(t, 'emptybar', 'compiled', 'components.conf')).read(), out)
+refused('badhint', base(id='badhint', components={'bottom_bar': {'right': ['jump']}}), 'component')
+refused('crowdedhints', base(id='crowdedhints', components={'bottom_bar': {'center': ['find'], 'right': ['confirm', 'details', 'back', 'settings', 'menu']}}), 'offscreen')
+refused('baditem', base(id='baditem', components={'top_bar': {'left': ['weather']}}), 'component')
+refused('twice', base(id='twice', components={'top_bar': {'left': ['clock'], 'right': ['clock']}}), 'component')
+refused('crowded', base(id='crowded', components={'top_bar': {'center': ['clock'], 'right': ['user', 'controllers', 'audio', 'wifi', 'battery', 'battery_percent']}}), 'offscreen')
 refused('badshader', base(id='badshader', games={'default': {'shader': {'id': 'custom.glsl'}}}), 'games')
 off = json.loads(json.dumps(GRID)); off['elements'][3]['pos'] = [200, 8]
 refused('offscreen', base(id='offscreen', screens={'game_list': off}), 'offscreen', ['img/star.png'])
