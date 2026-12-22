@@ -1,0 +1,61 @@
+{
+  "format": 2,
+  "id": "jingle",
+  "name": "Jingle",
+  "author": "nuubOS",
+  "version": "1.0",
+  "license": "GPL-3.0-or-later",
+  "min_nuubos": "1.1",
+  "extends": "nuubos",
+  "description": "A snowy winter night with warm lights. Happy holidays!",
+  "moods": {
+    "snow": {
+      "name": "Snow",
+      "colors": {
+        "accent": "#e63946",
+        "accent-light": "#ff8a8a",
+        "accent-muted": "#c2545e",
+        "accent-text": "#ffe3e3",
+        "focus-fill": "#3a1620",
+        "background": "#0b1424",
+        "surface": "#1a2a3e",
+        "border": "#2a3b52",
+        "border-soft": "#22324a",
+        "avatar-fill": "#0f1c2e"
+      }
+    },
+    "evergreen": {
+      "name": "Evergreen",
+      "colors": {
+        "accent": "#2bb673",
+        "accent-light": "#7be0a8",
+        "accent-muted": "#3f9a6c",
+        "accent-text": "#dcffe9",
+        "focus-fill": "#12301f",
+        "background": "#0b1424",
+        "surface": "#1a2a3e",
+        "border": "#2a3b52",
+        "border-soft": "#22324a",
+        "avatar-fill": "#0f1c2e"
+      }
+    }
+  },
+  "shape": {
+    "corners": { "tiny": 6, "small": 10, "medium": 16, "large": 20, "huge": 32 },
+    "border": 1
+  },
+  "components": {
+    "game_card": { "variant": "cover", "radius": "large" },
+    "focus": { "variant": "ring", "color": "#ffd166", "width": 3 },
+    "background": { "variant": "image", "image": "img/background.jpg", "focus": [50, 40], "dim": 0.35 },
+    "top_bar": { "variant": "minimal" },
+    "list_row": { "variant": "pill" },
+    "section_title": { "uppercase": true, "weight": 800, "color": "#ffd166" },
+    "button": { "radius": "huge" },
+    "slider": { "variant": "thin" },
+    "quick_menu": { "radius": "huge", "fill": "#0f1c2e" },
+    "toast": { "variant": "pill", "fill": "#1a2a3e" },
+    "popup": { "radius": "huge", "fill": "#13233a" },
+    "user_picker": { "variant": "carousel", "avatar": "circle" }
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "format": 2,
+  "id": "kapow",
+  "name": "Kapow!",
+  "author": "nuubOS",
+  "version": "1.0",
+  "license": "GPL-3.0-or-later (font: Comic Neue, SIL OFL 1.1)",
+  "min_nuubos": "1.1",
+  "extends": "nuubos",
+  "description": "Comic-book panels, halftone dots and bold ink.",
+  "moods": {
+    "kapow": {
+      "name": "Kapow",
+      "colors": {
+        "accent": "#ffd23f",
+        "accent-light": "#ffe27a",
+        "accent-muted": "#d9b23a",
+        "accent-text": "#fff3c4",
+        "focus-fill": "#3d2f05",
+        "text": "#ffffff",
+        "text-secondary": "#cfc8f0",
+        "background": "#120f2a",
+        "surface": "#241d4a",
+        "border": "#0b0918",
+        "border-soft": "#1c1740",
+        "avatar-fill": "#1a1538"
+      }
+    },
+    "pop": {
+      "name": "Pop",
+      "colors": {
+        "accent": "#ff4d6d",
+        "accent-light": "#ff8fa3",
+        "accent-muted": "#d9566e",
+        "accent-text": "#ffe0e6",
+        "focus-fill": "#3d1020",
+        "text": "#ffffff",
+        "text-secondary": "#cfc8f0",
+        "background": "#120f2a",
+        "surface": "#241d4a",
+        "border": "#0b0918",
+        "border-soft": "#1c1740",
+        "avatar-fill": "#1a1538"
+      }
+    }
+  },
+  "fonts": { "ui": "fonts/ComicNeue-Bold.ttf", "scale": 1.0 },
+  "shape": {
+    "corners": { "tiny": 2, "small": 4, "medium": 6, "large": 8, "huge": 12 },
+    "border": 2
+  },
+  "components": {
+    "game_card": { "variant": "cover", "radius": "small" },
+    "focus": { "variant": "border", "color": "accent-light", "width": 4 },
+    "background": { "variant": "image", "image": "img/background.jpg", "focus": [50, 46], "dim": 0.15 },
+    "list_row": { "variant": "card", "radius": "small" },
+    "chevron": { "variant": "triangle" },
+    "section_title": { "uppercase": true, "weight": 900, "size": 14, "color": "accent" },
+    "button": { "radius": "small" },
+    "toggle": { "variant": "square" },
+    "quick_menu": { "radius": 0 },
+    "toast": { "variant": "card", "radius": "small", "icon": "square" },
+    "popup": { "radius": "small" },
+    "user_picker": { "variant": "grid", "avatar": "square", "radius": "small" }
+  }
+}

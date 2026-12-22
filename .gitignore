@@ -49,3 +49,6 @@ __pycache__/
 .docker-home/
 .cache/
 images-out/
+
+# Theme compiler output in the source tree (host checks)
+package/nuubos/nuubos-themes/src/themes/*/compiled/
