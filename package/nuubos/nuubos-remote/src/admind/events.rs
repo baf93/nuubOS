@@ -59,7 +59,11 @@ const BUSES: [(&str, &str); 6] = [
     ("lighting", "Lighting"),
     ("rumble", "Rumble"),
 ];
-static RUNNING: [AtomicBool; 16] = [const { AtomicBool::new(false) }; 16];
+/* One flag per watcher, sized from both lists: a fixed 16 overflowed when
+ * ZeroTier made it 17 and every page's event stream panicked admind
+ * (2026-12-22). */
+const WATCHERS: usize = SOCKETS.len() + BUSES.len();
+static RUNNING: [AtomicBool; WATCHERS] = [const { AtomicBool::new(false) }; WATCHERS];
 
 
 fn start_watchers() {
