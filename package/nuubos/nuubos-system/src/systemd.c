@@ -1579,6 +1579,9 @@ static int reset_system_settings(struct runtime_state *st)
     if(run_argv(controllers_argv)!=0){fprintf(stderr,"systemd: reset: controller mappings\n");rc=-1;}
     if(run_argv(backup_argv)!=0){fprintf(stderr,"systemd: reset: SD2 backup settings\n");rc=-1;}
     if(set_diagnostics(0)!=0){fprintf(stderr,"systemd: reset: diagnostic mode\n");rc=-1;}
+    /* The learned battery curve (statusd, battery-learn.h): the model's
+     * again from the next start (at most one step from the last run). */
+    if(unlink("/state/battery-curve.conf")!=0&&errno!=ENOENT){fprintf(stderr,"systemd: reset: battery curve\n");rc=-1;}
     return rc;
 }
 

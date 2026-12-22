@@ -26,6 +26,7 @@
 #include <nuubos/notify.h>
 
 #include "battery-estimate.h"
+#include "battery-learn.h"
 
 #define RUNTIME_DIR "/run/nuubos"
 #define STATE_FILE RUNTIME_DIR "/statusd.state"
@@ -855,6 +856,96 @@ static void refresh_all(struct topbar_state *next)
     refresh_battery(next);
 }
 
+/* Self-learning battery curve (battery-learn.h): the model's curve, then
+ * what complete rundowns of this console taught it, learned once per run
+ * at start from the battery log (rotated part first). */
+#define BATTERY_CURVE_FILE "/state/battery-curve.conf"
+static int battery_learned[LEARN_POINTS][2];
+
+static char *read_whole(const char *path, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    char *buf = NULL;
+    long n;
+
+    *len = 0;
+    if (!f)
+        return NULL;
+    if (fseek(f, 0, SEEK_END) == 0 && (n = ftell(f)) > 0 && n < 4 * BATTERY_LOG_MAX && fseek(f, 0, SEEK_SET) == 0) {
+        buf = malloc((size_t)n + 1);
+        if (buf) {
+            *len = fread(buf, 1, (size_t)n, f);
+            buf[*len] = '\0';
+        }
+    }
+    fclose(f);
+    return buf;
+}
+
+static void battery_learn_at_start(const char *model)
+{
+    const int (*c)[2] = battery_est.curve ? battery_est.curve : battery_ocv_curve;
+    int n = battery_est.curve ? battery_est.curve_n : (int)(sizeof(battery_ocv_curve) / sizeof(battery_ocv_curve[0]));
+    int base[LEARN_POINTS], k;
+    struct learn_state st;
+    size_t a = 0, b = 0;
+    char *old, *rot, *cur, *log;
+
+    if (n != LEARN_POINTS)
+        return;
+    for (k = 0; k < LEARN_POINTS; k++)
+        base[k] = c[k][0];
+    memset(&st, 0, sizeof(st));
+    memcpy(st.curve, base, sizeof(base));
+    old = read_whole(BATTERY_CURVE_FILE, &a);
+    if (!old || !battery_learn_parse(old, model, &st)) {
+        memset(&st, 0, sizeof(st));
+        memcpy(st.curve, base, sizeof(base));
+    }
+    free(old);
+    /* A newer model curve (an update) bounds what was learned before. */
+    for (k = 0; k < LEARN_POINTS; k++) {
+        if (st.curve[k] > base[k] + LEARN_BOUND_MV)
+            st.curve[k] = base[k] + LEARN_BOUND_MV;
+        if (st.curve[k] < base[k] - LEARN_BOUND_MV)
+            st.curve[k] = base[k] - LEARN_BOUND_MV;
+        if (k > 0 && st.curve[k] <= st.curve[k - 1])
+            st.curve[k] = st.curve[k - 1] + 1;
+    }
+    rot = read_whole(BATTERY_LOG ".1", &a);
+    cur = read_whole(BATTERY_LOG, &b);
+    log = malloc(a + b + 1);
+    if (log) {
+        memcpy(log, rot ? rot : "", a);
+        memcpy(log + a, cur ? cur : "", b);
+        log[a + b] = '\0';
+        if (battery_learn(log, base, &st)) {
+            char text[512], tmp[64];
+            FILE *f;
+
+            battery_learn_format(&st, model, text, sizeof(text));
+            snprintf(tmp, sizeof(tmp), "%s.tmp", BATTERY_CURVE_FILE);
+            f = fopen(tmp, "w");
+            if (f && fputs(text, f) >= 0 && fclose(f) == 0)
+                (void)rename(tmp, BATTERY_CURVE_FILE);
+            else if (f)
+                fclose(f);
+            fprintf(stderr, "nuubos-statusd: battery curve learned from the run of %s (%d runs)\n", st.last_run, st.runs);
+        }
+    }
+    free(rot);
+    free(cur);
+    free(log);
+    if (st.runs > 0) {
+        for (k = 0; k < LEARN_POINTS; k++) {
+            battery_learned[k][0] = st.curve[k];
+            battery_learned[k][1] = k * 5;
+        }
+        battery_est.curve = battery_learned;
+        battery_est.curve_n = LEARN_POINTS;
+    }
+}
+
 int main(void)
 {
     struct topbar_state current;
@@ -884,6 +975,7 @@ int main(void)
             fclose(f);
         }
         battery_curve_for_model(&battery_est, model);
+        battery_learn_at_start(model);
     }
 
     listen_fd = make_listen_socket();
