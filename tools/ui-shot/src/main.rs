@@ -2302,6 +2302,19 @@ fn main() {
         l.set_bottom_left(v(&["confirm", "details"]));
         l.set_bottom_right(v(&["menu"]));
     })));
+    /* screens.home.rows = [systems, apps]: no Recently Played; then the
+     * applications page of a theme that keeps them in a submenu. */
+    scenes.push(("theme_rows", Box::new(|ui| {
+        let ints = |x: &[i32]| ModelRc::from(Rc::new(VecModel::from(x.to_vec())));
+        ui.set_home_row_at(ints(&[1, 3, 0, 2]));
+        ui.set_home_row_pos(ints(&[2, 0, 3, 1]));
+        ui.set_home_row_on(ModelRc::from(Rc::new(VecModel::from(vec![false, true, false, true]))));
+        ui.set_home_row(1);
+    })));
+    scenes.push(("theme_apps_page", Box::new(|ui| {
+        ui.set_home_apps_page(true);
+        ui.set_home_row(3);
+    })));
     let only = std::env::var("ONLY").unwrap_or_default();
     for (name, f) in &scenes {
         if !only.is_empty() && !only.split(',').any(|o| name.starts_with(o)) {

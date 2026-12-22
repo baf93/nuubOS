@@ -3484,17 +3484,44 @@ export component HomeWindow inherits Window {
      * of the card (user request 2026-10-10). */
     property <length> home-show-h: max(110px, min(root.home-rows-h * 0.42, 260px * root.home-s));
     property <length> home-show-w: min(root.home-show-h * 1.75, (root.width - 2 * root.home-pad) * 0.86);
-    property <length> home-y1: root.home-label-h + root.home-big-h + root.home-info-h + root.home-section-gap;
-    property <length> home-y2: root.home-y1 + root.home-label-h + root.home-show-h + root.home-section-gap;
-    property <length> home-y3: root.home-y2 + root.home-label-h + root.home-show-h + root.home-section-gap;
-    property <length> home-total-h: root.home-y3 + root.home-label-h + root.home-chip-h + root.home-bottom-pad;
+    /* Rows of the theme (screens.home rows, themes.rs): which are shown
+     * and in what order (home-row-pos = place of row id 0 Recently Played,
+     * 1 Systems, 2 Collections, 3 Applications). The applications page
+     * (a theme that keeps them in a submenu) shows their row alone. */
+    in-out property <[int]> home-row-pos: [0, 1, 2, 3];
+    in-out property <[int]> home-row-at: [0, 1, 2, 3];
+    in-out property <[bool]> home-row-on: [true, true, true, true];
+    in-out property <bool> home-apps-page: false;
+    pure function row-shown(id: int) -> bool { root.home-apps-page ? id == 3 : root.home-row-on[id] }
+    /* y after row `id` placed at y (summed in the same order as the fixed
+     * layout before themes: the default stays pixel-identical). */
+    pure function row-end(y: length, id: int, tail: length) -> length {
+        !root.row-shown(id) ? y
+        : id == 0 ? y + root.home-label-h + root.home-big-h + root.home-info-h + tail
+        : id == 3 ? y + root.home-label-h + root.home-chip-h + tail
+        : y + root.home-label-h + root.home-show-h + tail
+    }
+    property <length> home-s1: root.row-end(0px, root.home-row-at[0], root.home-section-gap);
+    property <length> home-s2: root.row-end(root.home-s1, root.home-row-at[1], root.home-section-gap);
+    property <length> home-s3: root.row-end(root.home-s2, root.home-row-at[2], root.home-section-gap);
+    pure function row-y(id: int) -> length {
+        root.home-row-pos[id] == 0 ? 0px : root.home-row-pos[id] == 1 ? root.home-s1
+        : root.home-row-pos[id] == 2 ? root.home-s2 : root.home-s3
+    }
+    property <length> home-y0: root.row-y(0);
+    property <length> home-y1: root.row-y(1);
+    property <length> home-y2: root.row-y(2);
+    property <length> home-y3: root.row-y(3);
+    property <length> home-total-h:
+        root.row-shown(root.home-row-at[3]) ? root.row-end(root.home-s3, root.home-row-at[3], root.home-bottom-pad)
+        : root.row-shown(root.home-row-at[2]) ? root.row-end(root.home-s2, root.home-row-at[2], root.home-bottom-pad)
+        : root.row-shown(root.home-row-at[1]) ? root.row-end(root.home-s1, root.home-row-at[1], root.home-bottom-pad)
+        : root.row-end(0px, root.home-row-at[0], root.home-bottom-pad);
     property <length> home-max-scroll: max(0px, root.home-total-h - root.home-rows-h);
     /* A section stops one edge fade below the top, so the fade never
      * dims its title (it covers the end of the section above). */
     property <length> home-fade-h: 20px * root.home-s;
-    property <length> home-v-scroll: root.home-row == 0 ? 0px
-        : max(0px, min((root.home-row == 1 ? root.home-y1 : root.home-row == 2 ? root.home-y2 : root.home-y3)
-            - root.home-fade-h, root.home-max-scroll));
+    property <length> home-v-scroll: max(0px, min(root.row-y(root.home-row) - root.home-fade-h, root.home-max-scroll));
     /* System / collection page: a header with the platform's identity. */
     /* Compact header; the info panel (title and chips on two lines like
      * the Home) opens right under the focused row, the rows below move
@@ -4811,7 +4838,8 @@ export component HomeWindow inherits Window {
                 animate y { duration: 300ms * Motion.factor; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
 
                 HomeRow {
-                    x: 0; y: 0; width: parent.width;
+                    x: 0; y: root.home-y0; width: parent.width;
+                    visible: root.row-shown(0);
                     label: root.i18n-strings[0];
                     cards: root.home-recent;
                     index: root.home-recent-index;
@@ -4831,6 +4859,7 @@ export component HomeWindow inherits Window {
                 }
                 HomeRow {
                     x: 0; y: root.home-y1; width: parent.width;
+                    visible: root.row-shown(1);
                     label: root.i18n-strings[840];
                     cards: root.home-systems;
                     index: root.home-systems-index;
@@ -4850,6 +4879,7 @@ export component HomeWindow inherits Window {
                 }
                 HomeRow {
                     x: 0; y: root.home-y2; width: parent.width;
+                    visible: root.row-shown(2);
                     label: root.i18n-strings[537];
                     cards: root.home-collections;
                     index: root.home-collections-index;
@@ -4869,6 +4899,7 @@ export component HomeWindow inherits Window {
                 }
                 HomeRow {
                     x: 0; y: root.home-y3; width: parent.width;
+                    visible: root.row-shown(3);
                     label: root.i18n-strings[135];
                     cards: root.home-apps;
                     index: root.home-apps-index;
@@ -7271,7 +7302,7 @@ export component HomeWindow inherits Window {
                             kind: "face"; face-position: root.context-face-position;
                             label: root.home-focused.kind == 0 ? root.i18n-strings[523] : root.home-focused.kind == 2 ? root.i18n-strings[849] : root.i18n-strings[3];
                         }
-                        if k == "back" && root.library-open: ActionHint { kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186]; }
+                        if k == "back" && (root.library-open || root.home-apps-page): ActionHint { kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186]; }
                         if k == "find": ActionHint { kind: "select"; label: root.i18n-strings[828]; }
                         if k == "settings" && !root.library-open: ActionHint { kind: "start"; label: root.i18n-strings[3]; }
                         if k == "menu": ActionHint { kind: "menu"; label: root.i18n-strings[187]; }
@@ -7288,7 +7319,7 @@ export component HomeWindow inherits Window {
                             kind: "face"; face-position: root.context-face-position;
                             label: root.home-focused.kind == 0 ? root.i18n-strings[523] : root.home-focused.kind == 2 ? root.i18n-strings[849] : root.i18n-strings[3];
                         }
-                        if k == "back" && root.library-open: ActionHint { kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186]; }
+                        if k == "back" && (root.library-open || root.home-apps-page): ActionHint { kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186]; }
                         if k == "find": ActionHint { kind: "select"; label: root.i18n-strings[828]; }
                         if k == "settings" && !root.library-open: ActionHint { kind: "start"; label: root.i18n-strings[3]; }
                         if k == "menu": ActionHint { kind: "menu"; label: root.i18n-strings[187]; }
@@ -7305,7 +7336,7 @@ export component HomeWindow inherits Window {
                             kind: "face"; face-position: root.context-face-position;
                             label: root.home-focused.kind == 0 ? root.i18n-strings[523] : root.home-focused.kind == 2 ? root.i18n-strings[849] : root.i18n-strings[3];
                         }
-                        if k == "back" && root.library-open: ActionHint { kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186]; }
+                        if k == "back" && (root.library-open || root.home-apps-page): ActionHint { kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186]; }
                         if k == "find": ActionHint { kind: "select"; label: root.i18n-strings[828]; }
                         if k == "settings" && !root.library-open: ActionHint { kind: "start"; label: root.i18n-strings[3]; }
                         if k == "menu": ActionHint { kind: "menu"; label: root.i18n-strings[187]; }
@@ -7349,7 +7380,7 @@ export component HomeWindow inherits Window {
                 if !root.settings-open && (root.find-open && !root.library-open && root.find-zone != 2): ActionHint {
                     kind: "face"; face-position: root.select-face-position; label: root.i18n-strings[185];
                 }
-                if !root.settings-open && (root.library-open || root.home-modal || root.find-open): ActionHint {
+                if !root.settings-open && (root.library-open || root.home-modal || root.find-open || root.home-apps-page): ActionHint {
                     kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186];
                 }
                 if !root.settings-open: Rectangle { horizontal-stretch: 1; }

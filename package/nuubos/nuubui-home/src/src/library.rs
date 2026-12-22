@@ -1123,6 +1123,22 @@ fn build_home(ui: &HomeWindow) {
             .collect(),
     );
 
+    /* A theme that keeps the applications in a submenu: one tile at the
+     * end of Systems opens their page. */
+    let systems = if home_rows().contains(&ROW_APPS) {
+        systems
+    } else {
+        let mut v = systems;
+        v.push(HomeCard {
+            key: APPS_TILE.into(),
+            kind: KIND_APP,
+            title: tr(ui, 135, "Applications").into(),
+            aspect: SHELF_ASPECT,
+            available: true,
+            ..Default::default()
+        });
+        with_x_units(v)
+    };
     let counts = [recent.len() as i32, systems.len() as i32, collections.len() as i32, apps.len() as i32];
     /* A newly played game becomes the first recent: focus it, and bring the
      * focus back to Recently Played when that row appears. */
@@ -1131,8 +1147,8 @@ fn build_home(ui: &HomeWindow) {
     let new_first = recent.first().map(|c| c.key.clone());
     if old_first != new_first && new_first.is_some() {
         ui.set_home_recent_index(0);
-        if old_recent.row_count() == 0 {
-            ui.set_home_row(0);
+        if old_recent.row_count() == 0 && home_rows().contains(&ROW_RECENT) && !APPS_PAGE.with(|p| p.get()) {
+            ui.set_home_row(ROW_RECENT);
         }
     }
     if let Some(m) = set_model(ui.get_home_recent(), recent) {
@@ -1343,8 +1359,10 @@ fn apply_snapshot(ui: &HomeWindow, snap: LibSnapshot) {
     drop_changed_covers();
     if user_changed {
         /* Another user's Home starts at the top, on Recently Played
-         * even while it is empty (user request 2026-10-08). */
-        ui.set_home_row(0);
+         * even while it is empty (user request 2026-10-08); on the first
+         * row of a theme without it. */
+        close_apps_page(ui);
+        ui.set_home_row(home_rows()[0]);
         ui.set_home_recent_index(0);
         ui.set_home_systems_index(0);
         ui.set_home_collections_index(0);
@@ -2046,11 +2064,66 @@ fn focused_card(ui: &HomeWindow) -> Option<HomeCard> {
 
 /* Every section is reachable, empty ones included (empty-state card). */
 fn move_row(ui: &HomeWindow, delta: i32) -> bool {
-    let row = ui.get_home_row() + delta;
-    if !(ROW_RECENT..=ROW_APPS).contains(&row) {
+    if APPS_PAGE.with(|p| p.get()) {
         return false;
     }
-    ui.set_home_row(row);
+    let rows = home_rows();
+    let at = rows.iter().position(|r| *r == ui.get_home_row()).unwrap_or(0) as i32 + delta;
+    let Some(row) = usize::try_from(at).ok().and_then(|i| rows.get(i)) else { return false };
+    ui.set_home_row(*row);
+    sync_focus(ui);
+    true
+}
+
+/* Home rows of the theme (screens.home rows): row ids in order; Systems
+ * always among them (the compiler refuses a Home without). */
+const APPS_TILE: &str = "@applications";
+thread_local! {
+    static HOME_ROWS: RefCell<Vec<i32>> = RefCell::new(vec![ROW_RECENT, ROW_SYSTEMS, ROW_COLLECTIONS, ROW_APPS]);
+    static APPS_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn home_rows() -> Vec<i32> {
+    HOME_ROWS.with(|r| r.borrow().clone())
+}
+
+pub fn set_home_rows(ui: &HomeWindow, mut rows: Vec<i32>) {
+    rows.retain(|r| (ROW_RECENT..=ROW_APPS).contains(r));
+    rows.dedup();
+    if !rows.contains(&ROW_SYSTEMS) {
+        rows = vec![ROW_RECENT, ROW_SYSTEMS, ROW_COLLECTIONS, ROW_APPS];
+    }
+    if rows == home_rows() {
+        return;
+    }
+    let mut at = rows.clone();
+    at.extend((ROW_RECENT..=ROW_APPS).filter(|r| !rows.contains(r)));
+    let pos: Vec<i32> = (ROW_RECENT..=ROW_APPS).map(|r| at.iter().position(|x| *x == r).unwrap_or(0) as i32).collect();
+    let on: Vec<bool> = (ROW_RECENT..=ROW_APPS).map(|r| rows.contains(&r)).collect();
+    ui.set_home_row_at(ModelRc::new(VecModel::from(at)));
+    ui.set_home_row_pos(ModelRc::new(VecModel::from(pos)));
+    ui.set_home_row_on(ModelRc::new(VecModel::from(on)));
+    HOME_ROWS.with(|r| *r.borrow_mut() = rows.clone());
+    close_apps_page(ui);
+    /* Home starts at the top: the theme's first row. */
+    ui.set_home_row(rows[0]);
+    build_home(ui);
+}
+
+/* The applications page of a theme that keeps them in a submenu. */
+fn open_apps_page(ui: &HomeWindow) {
+    APPS_PAGE.with(|p| p.set(true));
+    ui.set_home_apps_page(true);
+    ui.set_home_row(ROW_APPS);
+    sync_focus(ui);
+}
+
+fn close_apps_page(ui: &HomeWindow) -> bool {
+    if !APPS_PAGE.with(|p| p.replace(false)) {
+        return false;
+    }
+    ui.set_home_apps_page(false);
+    ui.set_home_row(ROW_SYSTEMS);
     sync_focus(ui);
     true
 }
@@ -2209,6 +2282,8 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
             if grid {
                 play_ui_sound(action);
                 close_grid(ui);
+            } else if close_apps_page(ui) {
+                play_ui_sound(action);
             }
             return;
         }
@@ -2216,6 +2291,7 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
             let Some(card) = focused_card(ui) else { return };
             play_ui_sound(action);
             match card.kind {
+                KIND_APP if card.key.as_str() == APPS_TILE => open_apps_page(ui),
                 KIND_COLLECTION | KIND_SYSTEM => open_grid(ui, &card),
                 KIND_NEW_COLLECTION => crate::findui::new_collection(ui, None),
                 KIND_GAME => press_game(ui, &card),

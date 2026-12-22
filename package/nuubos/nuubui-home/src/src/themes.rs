@@ -305,6 +305,18 @@ thread_local! {
     static BACKGROUND: std::cell::RefCell<(String, String)> = const { std::cell::RefCell::new((String::new(), String::new())) };
 }
 
+/* Home's rows of the theme (screens.home.rows: recent, systems,
+ * collections, apps in its order); missing = nuubOS's four. */
+fn apply_home_rows(ui: &HomeWindow, dir: &str) {
+    let text = if dir.is_empty() { String::new() } else { std::fs::read_to_string(format!("{dir}/compiled/screens.conf")).unwrap_or_default() };
+    let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('='))).map(str::trim);
+    let rows: Vec<i32> = (0..8)
+        .map_while(|i| get(&format!("home.rows.{i}")))
+        .filter_map(|r| match r { "recent" => Some(0), "systems" => Some(1), "collections" => Some(2), "apps" => Some(3), _ => None })
+        .collect();
+    crate::library::set_home_rows(ui, if rows.is_empty() { vec![0, 1, 2, 3] } else { rows });
+}
+
 /* The renderer has (or no longer has) its OpenGL underlay. */
 pub fn underlay_ready(ui: &HomeWindow) {
     BACKGROUND.with(|b| b.borrow_mut().1.clear());
@@ -372,6 +384,7 @@ pub fn apply(ui: &HomeWindow, tokens: &[(String, String)]) {
     LAYOUT_DIR.with(|d| *d.borrow_mut() = dir.clone());
     apply_home_layout(ui, &dir);
     apply_components(ui, &dir, tokens);
+    apply_home_rows(ui, &dir);
     let t = ui.global::<Theme>();
     let shape = ui.global::<Shape>();
     for (k, v) in tokens {

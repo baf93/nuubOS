@@ -118,6 +118,7 @@ const STATES: &[&str] = &["normal", "focused", "disabled", "selected"];
 
 const SCREENS: &[&str] =
     &["home", "system_list", "game_list", "game_details", "start_game", "quick_menu"];
+const HOME_ROWS: &[&str] = &["recent", "systems", "collections", "apps"];
 const PRESETS: &[&str] = &["carousel", "grid", "list", "shelf", "showcase", "fullart", "wheel"];
 const KINDS: &[&str] = &[
     "rect", "image", "text", "list", "clock", "battery", "wifi", "logo", "cover", "video", "hints",
@@ -1364,6 +1365,31 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
             r.err("screen", format!("{name}: not an object"));
             continue;
         };
+        /* Home's rows: which of today's sections it shows, in its order.
+         * Systems is essential; applications left out become one tile in
+         * Systems that opens their page (user 2026-12-22). */
+        if let Some(rows) = m.get("rows") {
+            if name != "home" {
+                r.err("screen", format!("{name}.rows: only home has rows"));
+            } else if let Some(list) = rows.as_array() {
+                let mut seen = HashSet::new();
+                for (i, x) in list.iter().enumerate() {
+                    match x.as_str() {
+                        Some(k) if HOME_ROWS.contains(&k) && seen.insert(k) => screen_lines.push((format!("home.rows.{i}"), k.to_owned())),
+                        Some(k) if HOME_ROWS.contains(&k) => r.err("screen", format!("home.rows: {k} is used twice")),
+                        _ => r.err("screen", format!("home.rows are {}", HOME_ROWS.join(", "))),
+                    }
+                }
+                if !seen.contains("systems") {
+                    r.err("essential", "home.rows: systems must be there (applications may go in a submenu)");
+                }
+            } else {
+                r.err("screen", "home.rows is a list");
+            }
+            if !m.contains_key("preset") && !m.contains_key("elements") {
+                continue;
+            }
+        }
         match (m.get("preset"), m.get("elements")) {
             (Some(p), None) => {
                 if !p.as_str().is_some_and(|x| PRESETS.contains(&x)) {
@@ -1374,7 +1400,7 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 }
                 let mut f = vec![];
                 flatten(name, v, &mut f);
-                screen_lines.extend(f);
+                screen_lines.extend(f.into_iter().filter(|(k, _)| !k.starts_with("home.rows.")));
             }
             (None, Some(Value::Array(elems))) => {
                 if matches!(name.as_str(), "quick_menu") {
