@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BR="$ROOT/external/buildroot"
 # Applied in this order, removed in reverse order.
 PATCHES=(
-    "$ROOT/patches/buildroot/0001-mesa3d-26.3.1-no-target-spirv-tools-buildroot-2026.11.patch"
+    "$ROOT/patches/buildroot/0001-mesa3d-26.3.3-no-target-spirv-tools-buildroot-2026.11.patch"
     "$ROOT/patches/buildroot/0002-ffmpeg-7.1.6-buildroot-2026.11.patch"
     "$ROOT/patches/buildroot/0003-libopenssl-4.1.1-buildroot-2026.11.patch"
     "$ROOT/patches/buildroot/0004-wayland-protocols-1.50-buildroot-2026.11.patch"
