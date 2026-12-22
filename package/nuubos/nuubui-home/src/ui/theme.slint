@@ -142,6 +142,11 @@ export global Look {
     in-out property <length> popup-radius: -1px;
     in-out property <bool> popup-fill-set: false;
     in-out property <color> popup-fill;
+    /* Inner pages (screens.*.params): game_list columns (0 = by width)
+     * and its info panel; game_details cover on the right. */
+    in-out property <int> list-columns: 0;
+    in-out property <bool> list-info: true;
+    in-out property <bool> details-cover-right: false;
     /* user_picker (login): 0 carousel (nuubOS), 1 list, 2 grid; avatar
      * 0 rounded, 1 circle, 2 square; card corner < 0 = Shape.large. */
     in-out property <int> picker-variant: 0;

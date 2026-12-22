@@ -2696,7 +2696,8 @@ component GameDetailsPage inherits Rectangle {
     property <length> cover-w: min(root.hero-h * root.aspect,
         root.width * (root.width < root.height * 1.15 ? 0.34 : root.width < root.height * 1.5 ? 0.37 : 0.40));
     property <length> cover-h: root.cover-w / root.aspect;
-    property <length> text-x: root.pad + root.cover-w + 22px * root.s;
+    /* A theme's game_details may put the cover on the right. */
+    property <length> text-x: Look.details-cover-right ? root.pad : root.pad + root.cover-w + 22px * root.s;
     property <length> desc-size: 14px * root.s;
     property <length> step-px: root.desc-size * 1.3 * 3;
 
@@ -2733,7 +2734,7 @@ component GameDetailsPage inherits Rectangle {
 
         /* Hero cover (pre-rounded by Rust), or a titled placeholder. */
         Rectangle {
-            x: root.pad; y: root.hero-y + 4px * root.s;
+            x: Look.details-cover-right ? root.width - root.pad - root.cover-w : root.pad; y: root.hero-y + 4px * root.s;
             width: root.cover-w; height: root.cover-h;
             border-radius: Look.cover-radius(self.height, 0.04);
             background: root.has-cover ? Theme.background : Theme.surface-container;
@@ -2767,7 +2768,7 @@ component GameDetailsPage inherits Rectangle {
 
         VerticalLayout {
             x: root.text-x; y: root.hero-y;
-            width: root.width - root.text-x - root.pad; height: root.hero-h;
+            width: Look.details-cover-right ? root.width - 2 * root.pad - root.cover-w - 22px * root.s : root.width - root.text-x - root.pad; height: root.hero-h;
             spacing: 6px * root.s;
 
             MarqueeText {
@@ -3533,12 +3534,13 @@ export component HomeWindow inherits Window {
      * the Home) opens right under the focused row, the rows below move
      * down by library-info-h (user request 2026-10-10). */
     property <length> library-head-h: 42px * root.home-s;
-    property <length> library-info-h: 78px * root.home-s;
+    /* A theme's game_list may hide the info panel under the grid. */
+    property <length> library-info-h: Look.list-info || root.library-list ? 78px * root.home-s : 0px;
     property <length> library-view-h: root.home-area-h - root.library-head-h;
     /* Grid density: about one column per 320 logical px (2 on handhelds,
      * up to 5 on wide screens); a cover uses up to 82 % of the height
      * left by the info panel, so the next row peeks in. */
-    property <int> library-target-columns: max(2, min(5, round(root.width / 320px)));
+    property <int> library-target-columns: Look.list-columns > 0 ? Look.list-columns : max(2, min(5, round(root.width / 320px)));
     property <length> library-cell-h: max(110px, min((root.library-view-h - root.library-info-h) * 0.82,
         ((root.width - 2 * root.home-pad + root.home-gap) / root.library-target-columns - root.home-gap)
         / root.library-aspect));
@@ -5273,7 +5275,7 @@ export component HomeWindow inherits Window {
                             }
                         }
                         /* Under the focused cover, kept inside the grid. */
-                        if root.home-focus-valid && !root.library-list: HomeInfoPanel {
+                        if root.home-focus-valid && !root.library-list && Look.list-info: HomeInfoPanel {
                             /* Always on the screen's side margin, like the
                              * header (user request 2026-10-10), whatever the
                              * column, cover shape or grid centring. */

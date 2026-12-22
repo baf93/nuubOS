@@ -351,6 +351,11 @@ fn apply_home_rows(ui: &HomeWindow, dir: &str) {
         .filter_map(|r| match r { "recent" => Some(0), "systems" => Some(1), "collections" => Some(2), "apps" => Some(3), _ => None })
         .collect();
     crate::library::set_home_rows(ui, if rows.is_empty() { vec![0, 1, 2, 3] } else { rows });
+    /* Inner pages: the parameters of game_list and game_details. */
+    let look = ui.global::<Look>();
+    look.set_list_columns(get("game_list.params.columns").and_then(|v| v.parse::<i32>().ok()).filter(|c| (2..=6).contains(c)).unwrap_or(0));
+    look.set_list_info(get("game_list.params.info") != Some("false"));
+    look.set_details_cover_right(get("game_details.params.cover") == Some("right"));
 }
 
 /* The renderer has (or no longer has) its OpenGL underlay. */

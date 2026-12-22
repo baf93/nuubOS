@@ -199,6 +199,10 @@ refused('badavatar', base(id='badavatar', components={'user_picker': {'avatar': 
 refused('palepicker', base(id='palepicker', components={'user_picker': {'focus_fill': '#eeeeee'}}), 'contrast')
 refused('darktoggle', base(id='darktoggle', components={'toggle': {'color': '#101010'}}), 'contrast')
 refused('badslider', base(id='badslider', components={'slider': {'variant': 'knob'}}), 'component')
+rc, out = build(theme('pages', base(id='pages', screens={'game_list': {'params': {'columns': 4, 'info': False}}, 'game_details': {'params': {'cover': 'right'}}})))
+sc = open(os.path.join(t, 'pages', 'compiled', 'screens.conf')).read() if rc == 0 else out
+check('inner pages tuned', rc == 0 and 'game_list.params.columns=4' in sc and 'game_list.params.info=false' in sc and 'game_details.params.cover=right' in sc, sc)
+refused('badcolumns', base(id='badcolumns', screens={'game_list': {'params': {'columns': 9}}}), 'value')
 refused('baditem', base(id='baditem', components={'top_bar': {'left': ['weather']}}), 'component')
 refused('twice', base(id='twice', components={'top_bar': {'left': ['clock'], 'right': ['clock']}}), 'component')
 refused('crowded', base(id='crowded', components={'top_bar': {'center': ['clock'], 'right': ['user', 'controllers', 'audio', 'wifi', 'battery', 'battery_percent']}}), 'offscreen')

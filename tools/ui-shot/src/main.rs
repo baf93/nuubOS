@@ -2423,6 +2423,23 @@ fn main() {
         ui.set_settings_dialog_title(s(ui, 907).into()); ui.set_settings_dialog_body(s(ui, 908).into());
         ui.set_settings_dialog_confirm(s(ui, 909).into()); ui.set_settings_dialog_index(1); ui.set_settings_dialog_open(true);
     })));
+    /* Inner pages of a theme: a game grid with 3 columns and no info
+     * panel, Game Details with the cover on the right. */
+    scenes.push(("theme_pages_grid", Box::new(|ui| {
+        ui.set_settings_dialog_open(false); ui.set_settings_open(false); ui.set_details_active(false);
+        let l = ui.global::<Look>();
+        l.set_list_columns(3);
+        l.set_list_info(false);
+        ui.set_library_list(false); ui.set_library_index(4); ui.set_library_open(true);
+    })));
+    scenes.push(("theme_pages_details", Box::new(|ui| {
+        ui.set_library_open(false);
+        ui.global::<Look>().set_details_cover_right(true);
+        ui.set_settings_open(true); ui.set_details_active(true); ui.set_settings_view(50); ui.set_gen_index(0);
+        ui.set_details_title("Tobu Tobu Girl Deluxe".into()); ui.set_details_subtitle("Game Boy Color".into());
+        ui.set_details_meta("Platform  •  Tangram Games".into());
+        ui.set_details_cover(slint::Image::load_from_path(std::path::Path::new("/shot/covers/tobu-tobu-girl-deluxe.png")).unwrap_or_default()); ui.set_details_has_cover(true);
+    })));
     let only = std::env::var("ONLY").unwrap_or_default();
     for (name, f) in &scenes {
         if !only.is_empty() && !only.split(',').any(|o| name.starts_with(o)) {

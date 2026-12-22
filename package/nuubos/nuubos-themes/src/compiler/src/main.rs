@@ -1513,6 +1513,31 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 continue;
             }
         }
+        /* Inner pages tuned without a layout of their own: game_list
+         * columns 2..6 and info (the panel under the grid), game_details
+         * cover left/right. */
+        if !m.contains_key("preset") && !m.contains_key("elements") {
+            if let Some(Value::Object(pm)) = m.get("params") {
+                for (k, x) in pm {
+                    let ok = match (name.as_str(), k.as_str()) {
+                        ("game_list", "columns") => num(x).is_some_and(|c| (2.0..=6.0).contains(&c) && c.fract() == 0.0),
+                        ("game_list", "info") => x.is_boolean(),
+                        ("game_details", "cover") => matches!(x.as_str(), Some("left" | "right")),
+                        _ => {
+                            r.warn(format!("{name}.params.{k}: ignored without a preset"));
+                            continue;
+                        }
+                    };
+                    if !ok {
+                        r.err("value", format!("{name}.params.{k}: game_list columns 2..6, info true/false; game_details cover left/right"));
+                    }
+                }
+                let mut f = vec![];
+                flatten(name, v, &mut f);
+                screen_lines.extend(f.into_iter().filter(|(k, _)| !k.starts_with("home.rows.")));
+                continue;
+            }
+        }
         match (m.get("preset"), m.get("elements")) {
             (Some(p), None) => {
                 if !p.as_str().is_some_and(|x| PRESETS.contains(&x)) {
