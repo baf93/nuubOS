@@ -64,3 +64,8 @@ LINUX_FIRMWARE_LICENSE = Redistributable binary firmware (LICENCE.rtlwifi_firmwa
 # more. Re-add -Dallow-broken-lto=true only as a measured experiment.
 MESA3D_CFLAGS += -O3
 MESA3D_CXXFLAGS += -O3
+
+# wlroots: color management stays off (`color-management` is an auto
+# feature: with lcms2 in staging, which openjdk pulls in, a reconfigure
+# linked liblcms2 and the result depended on the build order; 2026-12-22).
+WLROOTS_CONF_OPTS += -Dcolor-management=disabled
