@@ -89,7 +89,10 @@ const COMPONENTS: &[(&str, &[&str])] = &[
     ("game_card", &["cover", "tile", "plain"]),
     ("focus", &["ring", "border"]),
     ("system_logo", &["glyph", "text", "image"]),
-    ("list_row", &["pill", "flat", "card"]),
+    ("list_row", &["card", "flat", "pill"]),
+    ("chevron", &["arrow", "triangle", "plus", "none"]),
+    ("section_title", &["default"]),
+    ("button", &["default"]),
     ("background", &["solid", "gradient", "image", "per_system"]),
     ("top_bar", &["default", "minimal", "hidden"]),
     ("bottom_bar", &["default", "minimal"]),
@@ -550,6 +553,18 @@ impl Assets {
                 _ => f,
             }
         })
+    }
+}
+
+/* A radius: a corner name (resolved from the theme's shape) or 0..48 px. */
+fn corner_px(v: &Value, base: &[(String, String)]) -> Option<f64> {
+    match v {
+        Value::String(s) => CORNERS
+            .iter()
+            .find(|c| c.0 == s)
+            .and_then(|c| base.iter().find(|b| b.0 == format!("shape.{}", c.1)))
+            .and_then(|b| b.1.parse::<f64>().ok()),
+        v => num(v).filter(|x| (0.0..=48.0).contains(x)),
     }
 }
 
@@ -1228,15 +1243,7 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                     r.warn(format!("game_card.variant {variant} is drawn as cover for now"));
                 }
                 if let Some(rv) = m.get("radius") {
-                    let px = match rv {
-                        Value::String(s) => CORNERS
-                            .iter()
-                            .find(|c| c.0 == s)
-                            .and_then(|c| base.iter().find(|b| b.0 == format!("shape.{}", c.1)))
-                            .and_then(|b| b.1.parse::<f64>().ok()),
-                        v => num(v).filter(|x| (0.0..=48.0).contains(x)),
-                    };
-                    match px {
+                    match corner_px(rv, &base) {
                         Some(px) => comp_lines.push(("game_card.radius.px".into(), px.to_string())),
                         None => r.err("value", "game_card.radius is a corner (tiny, small, medium, large, huge) or 0..48"),
                     }
@@ -1333,6 +1340,51 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 }
                 other => r.warn(format!("background.variant {other} is drawn as solid for now")),
             },
+            "list_row" | "chevron" | "section_title" | "button" => {
+                /* A colour of the component and what is read on it. */
+                let on = |k: &str, against: &str, min: f64, r: &mut Report| {
+                    let Some(v) = m.get(k) else { return };
+                    let c = v.as_str().and_then(|x| color_value(x, &first_colors)).and_then(|x| parse_hex(&x));
+                    let Some(c) = c else {
+                        r.err("value", format!("{name}.{k} is a colour or a colour token"));
+                        return;
+                    };
+                    if let Some(a) = first_colors.get(against).and_then(|x| parse_hex(x)) {
+                        if contrast(c, a) < min && src.format == 2 {
+                            r.err("contrast", format!("{name}.{k}: contrast {:.1} with {against} (at least {min})", contrast(c, a)));
+                        }
+                    }
+                };
+                match name.as_str() {
+                    "list_row" => {
+                        on("fill", "text", 4.5, r);
+                        on("focus_fill", "accent-text", 4.5, r);
+                    }
+                    "button" => {
+                        on("fill", "accent-text", 4.5, r);
+                        on("focus_fill", "background", 4.5, r);
+                    }
+                    "chevron" => on("color", "background", 3.0, r),
+                    _ => {
+                        on("color", "background", 4.5, r);
+                        if m.get("size").is_some_and(|x| !num(x).is_some_and(|x| (11.0..=20.0).contains(&x))) {
+                            r.err("value", "section_title.size is 11..20");
+                        }
+                        if m.get("weight").is_some_and(|x| !num(x).is_some_and(|x| (300.0..=900.0).contains(&x))) {
+                            r.err("value", "section_title.weight is 300..900");
+                        }
+                        if m.get("uppercase").is_some_and(|x| !x.is_boolean()) {
+                            r.err("value", "section_title.uppercase is true or false");
+                        }
+                    }
+                }
+                if let Some(rv) = m.get("radius").filter(|_| name == "list_row" || name == "button") {
+                    match corner_px(rv, &base) {
+                        Some(px) => comp_lines.push((format!("{name}.radius.px"), px.to_string())),
+                        None => r.err("value", format!("{name}.radius is a corner (tiny, small, medium, large, huge) or 0..48")),
+                    }
+                }
+            }
             "top_bar" | "bottom_bar" => {
                 if !matches!(variant, "" | "default" | "minimal") {
                     r.warn(format!("{name}.variant {variant} is drawn as default for now"));

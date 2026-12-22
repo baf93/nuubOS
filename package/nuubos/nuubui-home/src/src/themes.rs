@@ -293,6 +293,30 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     look.set_bottom_center(slint::ModelRc::new(VecModel::from(zone("center"))));
     look.set_bottom_right(slint::ModelRc::new(VecModel::from(zone("right"))));
     look.set_bottom_bar_slots(get("bottom_bar.zones") == Some("1"));
+    /* Settings rows, arrows, section titles, buttons. */
+    let px = |k: &str, lo: f32, hi: f32| get(k).and_then(|v| v.parse::<f32>().ok()).filter(|x| (lo..=hi).contains(x));
+    let variant = get("list_row.variant");
+    look.set_row_flat(variant == Some("flat"));
+    look.set_row_pill(variant == Some("pill"));
+    look.set_row_radius(px("list_row.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+    let set_color = |c: Option<Color>, set: &dyn Fn(Color), flag: &dyn Fn(bool)| match c {
+        Some(c) => {
+            set(c);
+            flag(true);
+        }
+        None => flag(false),
+    };
+    set_color(color("list_row.fill"), &|c| look.set_row_fill(c), &|b| look.set_row_fill_set(b));
+    set_color(color("list_row.focus_fill"), &|c| look.set_row_focus(c), &|b| look.set_row_focus_set(b));
+    look.set_chevron(match get("chevron.variant") { Some("triangle") => 1, Some("plus") => 2, Some("none") => 3, _ => 0 });
+    set_color(color("chevron.color"), &|c| look.set_chevron_color(c), &|b| look.set_chevron_color_set(b));
+    look.set_section_size(px("section_title.size", 11.0, 20.0).unwrap_or(13.0));
+    look.set_section_weight(px("section_title.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(600));
+    look.set_section_upper(get("section_title.uppercase") == Some("true"));
+    set_color(color("section_title.color"), &|c| look.set_section_color(c), &|b| look.set_section_color_set(b));
+    look.set_button_radius(px("button.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+    set_color(color("button.fill"), &|c| look.set_button_fill(c), &|b| look.set_button_fill_set(b));
+    set_color(color("button.focus_fill"), &|c| look.set_button_focus(c), &|b| look.set_button_focus_set(b));
     if cover_radius_tag() != before {
         crate::library::relocalize(ui);
     }

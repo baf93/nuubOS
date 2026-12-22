@@ -2315,6 +2315,20 @@ fn main() {
         ui.set_home_apps_page(true);
         ui.set_home_row(3);
     })));
+    /* Settings style: flat rows, triangle arrows, upper-case section
+     * titles, square buttons (list_row, chevron, section_title, button). */
+    scenes.push(("theme_settings", Box::new(|ui| {
+        ui.set_home_apps_page(false);
+        let l = ui.global::<Look>();
+        l.set_row_flat(true);
+        l.set_row_radius(4.0);
+        l.set_chevron(1);
+        l.set_section_upper(true);
+        l.set_section_size(12.0);
+        l.set_section_weight(700);
+        l.set_button_radius(4.0);
+        ui.set_settings_open(true); ui.set_settings_view(1); ui.set_settings_selected_index(1); ui.set_connectivity_selected_index(4);
+    })));
     let only = std::env::var("ONLY").unwrap_or_default();
     for (name, f) in &scenes {
         if !only.is_empty() && !only.split(',').any(|o| name.starts_with(o)) {

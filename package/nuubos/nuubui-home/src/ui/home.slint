@@ -378,10 +378,10 @@ component SettingsSectionHeader inherits Rectangle {
         y: 0;
         width: min(self.content-width, root.width - (root.scope-label != "" ? scope-text.preferred-width + 22px : 0px));
         height: parent.height;
-        label: root.label;
-        text-color: Theme.primary;
-        text-size: 13px;
-        text-weight: 600;
+        label: Look.section-upper ? root.label.to-uppercase() : root.label;
+        text-color: Look.section-color-set ? Look.section-color : Theme.primary;
+        text-size: Look.section-size;
+        text-weight: Look.section-weight;
     }
 
     Rectangle {
@@ -539,14 +539,18 @@ component SettingsSelectableRow inherits Rectangle {
     /* Outline = the row's own fill, the face an inset fill above it: one
      * pass each instead of a stencil stroke (three passes in FemtoVG). */
     property <length> outline-width: root.selected ? 2px : 1px;
-    border-radius: Shape.medium;
-    background: root.armed ? Theme.error : root.selected ? Theme.primary : root.emphasized ? Theme.primary-container : Theme.surface-container-low;
+    /* Theme (Look list_row): shape and faces. */
+    property <length> corner: Look.row-pill ? self.height / 2 : Look.row-radius >= 0 ? Look.row-radius : Shape.medium;
+    property <color> face: Look.row-fill-set ? Look.row-fill : Theme.surface-container-low;
+    property <bool> bare: Look.row-flat && !root.selected && !root.armed && !root.emphasized;
+    border-radius: root.corner;
+    background: root.bare ? root.face.transparentize(1.0) : root.armed ? Theme.error : root.selected ? Look.focus-ink(Theme.primary) : root.emphasized ? Theme.primary-container : root.face;
     Rectangle {
         x: root.outline-width; y: root.outline-width;
         width: parent.width - 2 * root.outline-width; height: parent.height - 2 * root.outline-width;
-        border-radius: max(0px, Shape.medium - root.outline-width);
-        background: root.armed ? Theme.error-container
-            : root.selected ? Theme.secondary-container : Theme.surface-container-low;
+        border-radius: max(0px, root.corner - root.outline-width);
+        background: root.bare ? root.face.transparentize(1.0) : root.armed ? Theme.error-container
+            : root.selected ? (Look.row-focus-set ? Look.row-focus : Theme.secondary-container) : root.face;
     }
 
     SettingsToggle {
@@ -564,11 +568,11 @@ component SettingsSelectableRow inherits Rectangle {
         height: parent.height;
         horizontal-alignment: right;
         vertical-alignment: center;
-        text: "›";
-        color: root.selected ? Theme.on-secondary-container : Theme.outline;
+        text: Look.chevron == 1 ? "▸" : Look.chevron == 2 ? "+" : "›";
+        color: Look.chevron-color-set ? Look.chevron-color : root.selected ? Theme.on-secondary-container : Theme.outline;
         font-size: (22px) * Theme.text-scale;
         font-weight: 700;
-        visible: root.navigates && !root.toggle && !root.show-preview && !root.show-swatch && !root.armed;
+        visible: root.navigates && Look.chevron != 3 && !root.toggle && !root.show-preview && !root.show-swatch && !root.armed;
     }
 
     Rectangle {
@@ -729,11 +733,12 @@ component SettingsActionButton inherits Rectangle {
 
     /* M3 common button, full shape: tonal at rest, filled when focused;
      * destructive actions use the error roles. */
-    border-radius: self.height / 2;
+    border-radius: Look.button-radius >= 0 ? Look.button-radius : self.height / 2;
     background: root.armed ? Theme.error-container
         : root.danger
         ? (root.selected ? Theme.error : Theme.error-container)
-        : (root.selected ? Theme.primary : Theme.primary-container);
+        : (root.selected ? (Look.button-focus-set ? Look.button-focus : Theme.primary)
+            : (Look.button-fill-set ? Look.button-fill : Theme.primary-container));
     border-width: root.armed ? 2px : 0px;
     border-color: Theme.error;
     opacity: root.enabled ? 1.0 : 0.38;
