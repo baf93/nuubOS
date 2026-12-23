@@ -497,3 +497,102 @@ fn neighbour(lists: &[Live], from: usize, dir: usize) -> Option<usize> {
     }
     best.map(|(_, i)| i)
 }
+
+/* ------------------------------------------------------------------ */
+/* A system's games by the engine (theming.md "Game list engine")     */
+/* ------------------------------------------------------------------ */
+
+/* The game list keeps library.rs's state (library-games, library-index:
+ * Confirm, Details, covers and L1/R1 work unchanged); the engine gives
+ * its layout, its card and how the d-pad moves through it. */
+thread_local! {
+    static LIBRARY: RefCell<Option<(ListSpec, i32)>> = const { RefCell::new(None) };
+}
+
+pub fn library_active() -> bool {
+    LIBRARY.with(|l| l.borrow().is_some())
+}
+
+pub fn configure_library(ui: &HomeWindow, spec: Option<ListSpec>, u: f32) {
+    let Some(spec) = spec else {
+        LIBRARY.with(|l| *l.borrow_mut() = None);
+        ui.set_theme_library_on(false);
+        return;
+    };
+    let (iw, ih, cols) = spec.card(u);
+    let f = if spec.iw > 0.0 { iw / spec.iw } else { 1.0 };
+    let tmpl: Vec<ThemeEl> = spec.tmpl.iter().map(|e| {
+        let mut e = e.clone();
+        if f != 1.0 {
+            e.x *= f; e.y *= f; e.w *= f; e.h *= f;
+            e.size *= f; e.radius *= f; e.border_w *= f; e.shadow *= f;
+        }
+        e
+    }).collect();
+    let center = spec.center.unwrap_or(matches!(spec.layout, WHEEL | HERO));
+    ui.set_theme_library(ThemeList {
+        id: spec.id.clone().into(),
+        x: spec.x, y: spec.y, w: spec.w, h: spec.h,
+        layout: spec.layout,
+        iw, ih,
+        gap: spec.gap,
+        cols,
+        focus: 0, first: 0, count: 0,
+        active: true,
+        scale: spec.scale,
+        ring: spec.ring,
+        center,
+        vertical: spec.vertical,
+        items: ModelRc::default(),
+        tmpl: ModelRc::new(VecModel::from(tmpl)),
+    });
+    ui.set_theme_library_on(true);
+    LIBRARY.with(|l| *l.borrow_mut() = Some((spec, cols)));
+}
+
+/* The index the d-pad goes to in the game list (None: it stays). */
+pub fn library_step(action: &str, focus: i32, len: i32) -> Option<i32> {
+    LIBRARY.with(|l| {
+        let l = l.borrow();
+        let (spec, cols) = l.as_ref()?;
+        if len <= 0 {
+            return None;
+        }
+        let dir = match action {
+            "menu_up" => 0,
+            "menu_down" => 1,
+            "menu_left" => 2,
+            "menu_right" => 3,
+            _ => return None,
+        };
+        let step = if spec.layout == GRID {
+            let c = (*cols).max(1);
+            match dir {
+                0 => -c,
+                1 if focus + c < len => c,
+                1 if focus / c < (len - 1) / c => len - 1 - focus,
+                1 => return None,
+                2 if focus % c > 0 => -1,
+                3 if focus % c < c - 1 => 1,
+                _ => return None,
+            }
+        } else {
+            let along = if spec.across() { [2, 3] } else { [0, 1] };
+            if dir == along[0] { -1 } else if dir == along[1] { 1 } else { return None }
+        };
+        let next = focus + step;
+        if (0..len).contains(&next) {
+            Some(next)
+        } else if spec.wrap.unwrap_or(spec.layout == WHEEL) && step.abs() == 1 {
+            Some(next.rem_euclid(len))
+        } else {
+            None
+        }
+    })
+}
+
+/* The covers to decode around the focus (library.rs grid_window). */
+pub fn library_window(focus: i32) -> (usize, usize) {
+    let lo = (focus.max(0) as usize).saturating_sub(COVER_AROUND);
+    (lo, focus.max(0) as usize + COVER_AROUND + 1)
+}

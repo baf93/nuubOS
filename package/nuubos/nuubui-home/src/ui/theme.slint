@@ -185,6 +185,60 @@ export global Look {
     public pure function avatar-radius(w: length) -> length {
         root.picker-avatar == 1 ? w / 2 : root.picker-avatar == 2 ? 0px : w * 0.22
     }
+    /* Controls style (theming.md "Controls style"): a colour with alpha 0
+     * = nuubOS's own; a length < 0 = nuubOS's own. */
+    in-out property <string> font-ui: "Cantarell";
+    in-out property <string> font-title: "";
+    in-out property <color> row-text: transparent;
+    in-out property <color> row-focus-text: transparent;
+    in-out property <color> row-detail: transparent;
+    in-out property <color> row-value: transparent;
+    in-out property <color> row-border: transparent;
+    in-out property <length> row-border-w: -1px;
+    in-out property <length> row-size: 17px;
+    in-out property <int> row-weight: 0;
+    in-out property <bool> row-font-title: false;
+    in-out property <color> button-text: transparent;
+    in-out property <color> button-focus-text: transparent;
+    in-out property <color> button-border: transparent;
+    in-out property <length> button-border-w: 0px;
+    in-out property <int> button-weight: 600;
+    in-out property <bool> button-font-title: false;
+    in-out property <bool> section-font-title: true;
+    in-out property <length> chevron-size: 22px;
+    in-out property <color> toggle-off: transparent;
+    in-out property <color> toggle-knob: transparent;
+    in-out property <color> toggle-knob-off: transparent;
+    in-out property <color> slider-track: transparent;
+    in-out property <color> slider-knob: transparent;
+    /* 0 by the variant, 1 bar, 2 round, 3 square, 4 none. */
+    in-out property <int> slider-knob-shape: 0;
+    in-out property <length> slider-thickness: -1px;
+    in-out property <color> popup-border: transparent;
+    in-out property <length> popup-border-w: 0px;
+    /* settings_menu: the category rail of Settings. */
+    in-out property <color> menu-fill: transparent;
+    in-out property <color> menu-focus-fill: transparent;
+    in-out property <color> menu-text: transparent;
+    in-out property <color> menu-focus-text: transparent;
+    in-out property <length> menu-radius: -1px;
+    in-out property <bool> menu-font-title: false;
+    /* page_title: the title of a Settings page. */
+    in-out property <color> title-color: transparent;
+    in-out property <length> title-size: 26px;
+    in-out property <int> title-weight: 700;
+    in-out property <bool> title-font-title: true;
+    /* app_page: the header of an app's page (0 gradient, 1 solid, 2 none). */
+    in-out property <int> app-header: 0;
+    in-out property <color> app-color: transparent;
+    /* keyboard: the on-screen keyboard. */
+    in-out property <color> kb-fill: transparent;
+    in-out property <color> kb-key: transparent;
+    in-out property <color> kb-key-focus: transparent;
+    in-out property <color> kb-text: transparent;
+    in-out property <length> kb-radius: -1px;
+    public pure function pick(c: color, fallback: color) -> color { c.alpha > 0 ? c : fallback }
+    public pure function font(title: bool) -> string { title && root.font-title != "" ? root.font-title : root.font-ui }
     /* The focus colour of rows and buttons (focus.color, else Theme.primary). */
     public pure function focus-ink(primary: color) -> color { root.focus-color-set ? root.focus-color : primary }
 }

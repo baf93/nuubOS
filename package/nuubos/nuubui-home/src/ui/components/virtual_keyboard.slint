@@ -2,7 +2,7 @@
 // Architecture inspired by Slint's MIT-licensed virtual keyboard example,
 // adapted for controller-first navigation and nuubOS visual language.
 
-import { Theme, Shape } from "../theme.slint";
+import { Theme, Shape, Look } from "../theme.slint";
 
 /* The one text field of nuubOS: what is being entered as a label above an
  * M3 filled field. Every text entry (system keyboard, Quick Menu Web
@@ -50,8 +50,8 @@ component KeyboardKey inherits Rectangle {
     /* Material 3 tonal keys, the focused key filled with the primary role,
      * a latched modifier with the secondary container. */
     height: 34px;
-    border-radius: Shape.small;
-    background: root.selected ? Theme.primary : root.active ? Theme.primary-container : Theme.surface-container-high;
+    border-radius: Look.kb-radius >= 0 ? Look.kb-radius : Shape.small;
+    background: root.selected ? Look.pick(Look.kb-key-focus, Theme.primary) : root.active ? Theme.primary-container : Look.pick(Look.kb-key, Theme.surface-container-high);
     visible: root.label != "";
 
     /* Caps Lock bar under the label. */
@@ -68,7 +68,7 @@ component KeyboardKey inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         text: root.label;
-        color: root.selected ? Theme.on-primary : root.active ? Theme.on-primary-container : Theme.text;
+        color: root.selected ? Theme.on-primary : root.active ? Theme.on-primary-container : Look.pick(Look.kb-text, Theme.text);
         font-size: (root.label.character-count > 1 ? 12px : 15px) * Theme.text-scale;
         font-weight: root.selected ? 600 : 500;
     }
@@ -98,7 +98,9 @@ export component SystemVirtualKeyboard inherits Rectangle {
     callback focus-entry();
     callback place-cursor-at(int);
 
-    background: Theme.surface-container-low;
+    background: Look.pick(Look.kb-fill, Theme.surface-container-low);
+    accessible-role: groupbox;
+    accessible-id: "t:keyboard";
 
     focus-entry() => { physical-input.focus(); }
     place-cursor-at(offset) => { root.typed = false; physical-input.set-selection-offsets(offset, offset); }

@@ -22,16 +22,30 @@ const TL_SCHEMA = {
     ['tilt', 'num', -6, 6, 1], ['frame', 'image'], ['window', 'window'], ['frame_on_top', 'bool'], ['lift', 'num', -24, 24, 1],
     ['aspect', 'aspect']],
   focus: [['variant', 'enum', ['ring', 'border']], ['color', 'color'], ['width', 'num', 1, 8, 1]],
-  list_row: [['variant', 'enum', ['card', 'flat', 'pill']], ['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color']],
-  chevron: [['variant', 'enum', ['arrow', 'triangle', 'plus', 'none']], ['color', 'color']],
-  section_title: [['size', 'num', 11, 20, 1], ['weight', 'num', 300, 900, 100], ['uppercase', 'bool'], ['color', 'color'], ['fill', 'color']],
-  button: [['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color']],
-  toggle: [['variant', 'enum', ['switch', 'square']], ['color', 'color']],
-  slider: [['variant', 'enum', ['line', 'thin']], ['color', 'color']],
-  popup: [['radius', 'corner'], ['fill', 'color']],
-  toast: [['variant', 'enum', ['pill', 'card']], ['radius', 'corner'], ['fill', 'color'],
-    ['icon', 'enum', ['round', 'square', 'none']], ['position', 'enum', ['top_left', 'top_center', 'top_right']]],
-  quick_menu: [['radius', 'corner'], ['fill', 'color']],
+  list_row: [['variant', 'enum', ['card', 'flat', 'pill']], ['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color'],
+    ['text', 'color'], ['focus_text', 'color'], ['detail', 'color'], ['value', 'color'], ['border', 'color'],
+    ['border_w', 'num', 0, 6, 1], ['size', 'num', 12, 24, 1, 17], ['weight', 'num', 300, 900, 100, 400], ['font', 'enum', ['ui', 'title']]],
+  chevron: [['variant', 'enum', ['arrow', 'triangle', 'plus', 'none']], ['color', 'color'], ['size', 'num', 12, 32, 1, 22]],
+  section_title: [['size', 'num', 11, 20, 1], ['weight', 'num', 300, 900, 100], ['uppercase', 'bool'], ['color', 'color'], ['fill', 'color'],
+    ['font', 'enum', ['ui', 'title']]],
+  button: [['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color'], ['text', 'color'], ['focus_text', 'color'],
+    ['border', 'color'], ['border_w', 'num', 0, 6, 1], ['weight', 'num', 300, 900, 100, 600], ['font', 'enum', ['ui', 'title']]],
+  toggle: [['variant', 'enum', ['switch', 'square']], ['color', 'color'], ['off', 'color'], ['knob', 'color'], ['knob_off', 'color']],
+  slider: [['variant', 'enum', ['line', 'thin']], ['color', 'color'], ['track', 'color'], ['knob', 'color'],
+    ['knob_shape', 'enum', ['bar', 'round', 'square', 'none']], ['thickness', 'num', 2, 14, 1, 4]],
+  popup: [['radius', 'corner'], ['fill', 'color'], ['border', 'color'], ['border_w', 'num', 0, 6, 1]],
+  toast: [['variant', 'enum', ['pill', 'card']], ['radius', 'corner'], ['fill', 'color'], ['text', 'color'],
+    ['border', 'color'], ['border_w', 'num', 0, 6, 1],
+    ['icon', 'enum', ['round', 'square', 'none']],
+    ['position', 'enum', ['top_left', 'top_center', 'top_right', 'bottom_left', 'bottom_center', 'bottom_right']]],
+  quick_menu: [['side', 'enum', ['left', 'right']], ['radius', 'corner'], ['fill', 'color'], ['border', 'color'], ['border_w', 'num', 0, 6, 1]],
+  settings_menu: [['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color'], ['text', 'color'], ['focus_text', 'color'],
+    ['font', 'enum', ['ui', 'title']]],
+  page_title: [['color', 'color'], ['size', 'num', 18, 36, 1, 26], ['weight', 'num', 300, 900, 100, 700], ['font', 'enum', ['ui', 'title']]],
+  app_page: [['variant', 'enum', ['gradient', 'solid', 'none']], ['color', 'color']],
+  osd: [['variant', 'enum', ['card', 'pill', 'bar']], ['position', 'enum', ['bottom', 'top', 'center']], ['radius', 'corner'],
+    ['fill', 'color'], ['text', 'color'], ['border', 'color'], ['border_w', 'num', 0, 6, 1]],
+  keyboard: [['radius', 'corner'], ['fill', 'color'], ['key', 'color'], ['key_focus', 'color'], ['text', 'color']],
   user_picker: [['variant', 'enum', ['carousel', 'list', 'grid']], ['avatar', 'enum', ['rounded', 'circle', 'square']],
     ['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color']],
   top_bar: [['variant', 'enum', ['default', 'minimal']], ['zones', 'zones']],
@@ -46,6 +60,8 @@ const TL_TOKENS = {
   user_picker: ['surface', 'text', 'avatar-fill'], top_bar: ['text', 'text-secondary', 'success', 'danger'],
   bottom_bar: ['text-secondary', 'accent'], panel: ['surface', 'text', 'text-secondary'],
   chip: ['accent-muted', 'accent-text', 'border-soft', 'notice'],
+  settings_menu: ['surface', 'text-secondary', 'focus-fill'], page_title: ['text'], app_page: ['accent'],
+  osd: ['surface', 'text', 'accent'], keyboard: ['surface', 'text', 'accent'],
 };
 const TL_ALL_TOKENS = ['accent', 'accent-light', 'accent-muted', 'accent-text', 'focus-fill', 'text', 'text-secondary',
   'text-dim', 'text-faint', 'text-disabled', 'background', 'surface', 'border', 'border-soft', 'warning', 'success',
@@ -75,6 +91,11 @@ const TL_WORDS = {
   texture: 'tl_texture', caption: 'tl_caption', caption_fill: 'tl_caption_fill', caption_ink: 'tl_caption_ink',
   sticker: 'tl_sticker', tilt: 'tl_tilt', frame: 'tl_frame', window: 'tl_window', frame_on_top: 'tl_frame_top',
   lift: 'tl_lift', aspect: 'tl_aspect',
+  text: 'te_text', focus_text: 'tl_focus_text', detail: 'tl_detail_ink', value: 'tl_value_ink', border_w: 'tl_border_w',
+  font: 'tl_font', ui: 'tl_font_ui', title: 'tl_font_title', off: 'tl_off_color', knob: 'tl_knob',
+  side: 'tl_side', bottom_left: 'tl_bottom_left', bottom_center: 'tl_bottom_center', bottom_right: 'tl_bottom_right',
+  gradient: 'tl_gradient', solid: 'tl_solid', bottom: 'tl_bottom', top: 'tl_top', key: 'tl_key', key_focus: 'tl_key_focus',
+  knob_off: 'tl_knob_off', track: 'tl_track', knob_shape: 'tl_knob_shape', bar: 'tl_knob_bar', thickness: 'tl_thickness',
   user: 'tl_i_user', clock: 'ts_clock', controllers: 'tl_i_controllers', audio: 'tl_i_audio', wifi: 'tl_i_wifi',
   battery: 'ts_battery', battery_percent: 'tl_i_battery_percent', confirm: 'tl_i_confirm', details: 'tl_i_details',
   back: 'tl_i_back', find: 'tl_i_find', settings: 'tl_i_settings', menu: 'tl_i_menu',
@@ -431,13 +452,13 @@ function tlPartPanel(o, colors) {
   const schema = TL_SCHEMA[part];
   if (schema) {
     const comp = tlComp(o, part);
-    for (const [key, type, a, b, step] of schema) {
+    for (const [key, type, a, b, step, def] of schema) {
       const cur = comp.cur[key];
       const set = (v) => tlSetComp(part, (c) => { c[key] = v; });
       if (type === 'enum') nodes.push(tlSeg(tlWord(key), a.map((v) => [v, tlWord(v)]), cur, set, 'tl-' + part + key));
       else if (type === 'color') nodes.push(tsSwatch(tlWord(key), cur, colors, set));
       else if (type === 'corner') nodes.push(tlCornerField(tlWord(key), cur, set));
-      else if (type === 'num') nodes.push(tsSlider(tlWord(key), cur === undefined || cur === '' ? Math.max(a, 0) : Number(cur), a, b, set));
+      else if (type === 'num') nodes.push(tsSlider(tlWord(key), cur === undefined || cur === '' ? (def !== undefined ? def : Math.max(a, 0)) : Number(cur), a, b, set));
       else if (type === 'image') nodes.push(tlImageField(part, key, cur, set));
       else if (type === 'window') nodes.push(...tlWindowField(cur, set));
       else if (type === 'aspect') {
@@ -659,7 +680,7 @@ function tlPartsList() {
   for (const [i, p] of tlParts().entries()) if (!seen.some((s) => s.p === p.p)) seen.push({ p: p.p, i });
   if (!seen.find((s) => s.p === 'background')) seen.unshift({ p: 'background', i: -1 });
   /* Drawn by the Quick Menu's own process: not in nuubUI's map. */
-  for (const p of ['quick_menu', 'toast']) if (!seen.find((s) => s.p === p)) seen.push({ p, i: -1 });
+  for (const p of ['quick_menu', 'toast', 'osd', 'keyboard']) if (!seen.find((s) => s.p === p)) seen.push({ p, i: -1 });
   return [h('h3', { text: T('tl_parts') }), h('div', { class: 'ts-layers' }, ...seen.map((s) => h('div', {
     class: 'ts-layer' + (TL.part === s.p ? ' on' : ''), data: { key: 'tl-pl-' + s.p },
     on: { click: () => tlSelect(s.p, s.i) } }, icon(s.p.startsWith('el:') ? 'layer-group' : 'palette'), h('span', { text: tlPartName(s.p) }))))];

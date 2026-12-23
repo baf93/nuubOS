@@ -92,6 +92,52 @@ export global Look {
     in-out property <color> toast-fill;
     in-out property <int> toast-icon: 0;
     in-out property <int> toast-position: 0;
+    /* Controls style, as nuubUI's Look (theming.md "Controls style"):
+     * alpha 0 / a length < 0 = nuubOS's own. */
+    in-out property <string> font-ui: "Cantarell";
+    in-out property <string> font-title: "";
+    in-out property <color> row-text: transparent;
+    in-out property <color> row-focus-text: transparent;
+    in-out property <color> row-value: transparent;
+    in-out property <color> row-border: transparent;
+    in-out property <length> row-border-w: -1px;
+    in-out property <length> row-size: 17px;
+    in-out property <int> row-weight: 0;
+    in-out property <bool> row-font-title: false;
+    in-out property <bool> section-font-title: true;
+    in-out property <color> toggle-off: transparent;
+    in-out property <color> toggle-knob: transparent;
+    in-out property <color> toggle-knob-off: transparent;
+    in-out property <color> slider-track: transparent;
+    in-out property <color> slider-knob: transparent;
+    in-out property <int> slider-knob-shape: 0;
+    in-out property <length> slider-thickness: -1px;
+    in-out property <color> popup-border: transparent;
+    in-out property <length> popup-border-w: 0px;
+    in-out property <color> panel-border: transparent;
+    in-out property <length> panel-border-w: 0px;
+    in-out property <color> toast-text: transparent;
+    in-out property <color> toast-border: transparent;
+    in-out property <length> toast-border-w: 0px;
+    /* quick_menu.side: the panel on the right edge instead of the left. */
+    in-out property <bool> panel-right: false;
+    /* The volume OSD (component osd): 0 card, 1 pill, 2 bar; where it
+     * shows: 0 bottom, 1 top, 2 centre; its own fill, text, border. */
+    in-out property <int> osd-variant: 0;
+    /* keyboard: the Web Mode keyboard. */
+    in-out property <color> kb-fill: transparent;
+    in-out property <color> kb-key: transparent;
+    in-out property <color> kb-key-focus: transparent;
+    in-out property <color> kb-text: transparent;
+    in-out property <length> kb-radius: -1px;
+    in-out property <int> osd-position: 0;
+    in-out property <color> osd-fill: transparent;
+    in-out property <color> osd-text: transparent;
+    in-out property <color> osd-border: transparent;
+    in-out property <length> osd-border-w: -1px;
+    in-out property <length> osd-radius: -1px;
+    public pure function pick(c: color, fallback: color) -> color { c.alpha > 0 ? c : fallback }
+    public pure function font(title: bool) -> string { title && root.font-title != "" ? root.font-title : root.font-ui }
     public pure function focus-ink(primary: color) -> color { root.focus-color-set ? root.focus-color : primary }
 }
 
@@ -101,6 +147,7 @@ component MarqueeText inherits Rectangle {
     in property <color> text-color: #ffffff;
     in property <length> text-size: 16px;
     in property <int> text-weight: 400;
+    in property <string> text-font: Look.font-ui;
     in property <bool> active: true;
     in property <bool> align-right: false;
     in property <bool> align-center: false;
@@ -130,6 +177,7 @@ component MarqueeText inherits Rectangle {
         color: root.text-color;
         font-size: (root.text-size) * Theme.text-scale;
         font-weight: root.text-weight;
+        font-family: root.text-font;
         /* At rest an overflowing label ends in "…" (larger Text Size). */
         width: !root.active && self.preferred-width > parent.width ? parent.width : self.preferred-width;
         overflow: elide;
@@ -159,6 +207,7 @@ component MarqueeText inherits Rectangle {
         color: root.text-color;
         font-size: (root.text-size) * Theme.text-scale;
         font-weight: root.text-weight;
+        font-family: root.text-font;
         width: self.preferred-width;
         height: parent.height;
         vertical-alignment: center;
@@ -312,8 +361,9 @@ component MaterialSlider inherits Rectangle {
 
     /* M3 slider: thick rounded track split by a bar handle with a small
      * gap on each side; active part primary, inactive part tonal. */
-    property <length> track-h: Look.slider-thin ? 4px : 8px;
-    property <length> gap: Look.slider-thin ? 0px : 3px;
+    property <length> track-h: Look.slider-thickness >= 0 ? Look.slider-thickness : Look.slider-thin ? 4px : 8px;
+    property <int> knob: Look.slider-knob-shape > 0 ? Look.slider-knob-shape : Look.slider-thin ? 2 : 1;
+    property <length> gap: root.knob == 1 ? 3px : 0px;
     property <length> handle-x: (root.width - 4px) * root.fraction;
     property <color> ink: Look.slider-color-set ? Look.slider-color : Theme.primary;
 
@@ -335,17 +385,18 @@ component MaterialSlider inherits Rectangle {
         width: max(0px, parent.width - self.x);
         height: root.track-h;
         border-radius: root.track-h / 2;
-        background: Theme.surface-container-highest;
+        background: Look.pick(Look.slider-track, Theme.surface-container-highest);
         visible: self.width > 0px;
     }
 
     Rectangle {
-        x: Look.slider-thin ? root.handle-x - 5px : root.handle-x;
-        y: Look.slider-thin ? 2px : 0px;
-        width: Look.slider-thin ? 14px : 4px;
-        height: Look.slider-thin ? 14px : parent.height;
-        border-radius: Look.slider-thin ? 7px : 2px;
-        background: root.ink;
+        x: root.knob == 1 ? root.handle-x : root.handle-x - 5px;
+        y: root.knob == 1 ? 0px : 2px;
+        width: root.knob == 1 ? 4px : 14px;
+        height: root.knob == 1 ? parent.height : 14px;
+        border-radius: root.knob == 1 ? 2px : root.knob == 3 ? 3px : 7px;
+        background: Look.pick(Look.slider-knob, root.ink);
+        visible: root.knob != 4;
     }
 }
 
@@ -376,8 +427,8 @@ component NotificationCard inherits Rectangle {
     height: 72px;
     background: Look.toast-fill-set ? Look.toast-fill : Theme.surface-container-high;
     border-radius: Look.toast-pill ? self.height / 2 : Look.toast-radius >= 0 ? Look.toast-radius : Shape.large;
-    border-width: root.severity >= 2 ? 1px : 0px;
-    border-color: root.accent;
+    border-width: root.severity >= 2 ? max(1px, Look.toast-border-w) : Look.toast-border-w;
+    border-color: root.severity >= 2 ? root.accent : Look.toast-border;
 
     Rectangle {
         x: 14px;
@@ -415,7 +466,7 @@ component NotificationCard inherits Rectangle {
         x: root.text-x; y: 11px; width: parent.width - root.text-x - 14px - root.trailing; height: 25px;
         passes: 1;
         label: root.title;
-        text-color: Theme.text;
+        text-color: Look.pick(Look.toast-text, Theme.text);
         text-size: 17px;
         text-weight: 600;
     }
@@ -480,6 +531,7 @@ component QmSectionHeader inherits Rectangle {
         color: Look.section-color-set ? Look.section-color : Theme.primary;
         font-size: Look.section-size * Theme.text-scale;
         font-weight: Look.section-weight;
+        font-family: Look.font(Look.section-font-title);
         overflow: elide;
     }
 }
@@ -491,9 +543,9 @@ component QmSwitch inherits Rectangle {
     width: 44px;
     height: 24px;
     border-radius: Look.toggle-square ? 5px : self.height / 2;
-    background: root.checked ? (Look.toggle-color-set ? Look.toggle-color : Theme.primary) : Theme.surface-container-highest;
+    background: root.checked ? (Look.toggle-color-set ? Look.toggle-color : Theme.primary) : Look.pick(Look.toggle-off, Theme.surface-container-highest);
     border-width: root.checked ? 0px : 2px;
-    border-color: Theme.outline;
+    border-color: Look.pick(Look.toggle-off, Theme.outline);
 
     Rectangle {
         property <length> size: root.checked ? 18px : 12px;
@@ -502,7 +554,7 @@ component QmSwitch inherits Rectangle {
         width: self.size;
         height: self.size;
         border-radius: Look.toggle-square ? 3px : self.size / 2;
-        background: root.checked ? Theme.on-primary : Theme.outline;
+        background: root.checked ? Look.pick(Look.toggle-knob, Theme.on-primary) : Look.pick(Look.toggle-knob-off, Theme.outline);
     }
 }
 
@@ -530,8 +582,8 @@ component QmRow inherits Rectangle {
     border-radius: Look.row-pill ? self.height / 2 : Look.row-radius >= 0 ? Look.row-radius : Shape.medium;
     background: root.bare ? root.face.transparentize(1.0) : root.armed ? Theme.error-container
         : root.selected ? (Look.row-focus-set ? Look.row-focus : Theme.secondary-container) : root.face;
-    border-width: root.selected || root.armed ? 2px : 1px;
-    border-color: root.bare ? root.face.transparentize(1.0) : root.armed ? Theme.error : root.selected ? Look.focus-ink(Theme.primary) : root.face;
+    border-width: root.selected || root.armed ? max(2px, Look.row-border-w) : Look.row-border-w >= 0 ? Look.row-border-w : 1px;
+    border-color: root.bare ? root.face.transparentize(1.0) : root.armed ? Theme.error : root.selected ? Look.focus-ink(Theme.primary) : Look.pick(Look.row-border, root.face);
 
     QmSwitch {
         x: parent.width - 12px - self.width;
@@ -557,9 +609,10 @@ component QmRow inherits Rectangle {
         y: 0;
         height: parent.height;
         label: root.shown-value;
-        text-color: root.selected ? Theme.on-secondary-container : Theme.text-dim;
+        text-color: root.selected ? Look.pick(Look.row-focus-text, Theme.on-secondary-container) : Look.pick(Look.row-value, Theme.text-dim);
         text-size: 14px;
         text-weight: 500;
+        text-font: Look.font(Look.row-font-title);
         align-right: true;
         active: root.selected;
         visible: root.shown-value != "";
@@ -571,9 +624,10 @@ component QmRow inherits Rectangle {
         width: root.shown-value == "" ? parent.width - 24px - (root.show-icon && !root.armed ? 26px : 0px) - (root.toggle ? 54px : 0px) : max(0px, value-text.x - 22px);
         height: root.armed ? parent.height * 0.52 : parent.height;
         label: root.title;
-        text-color: root.armed ? Theme.on-error-container : root.selected ? Theme.text : #d0d3d8;
-        text-size: root.armed ? 16px : 17px;
-        text-weight: root.selected ? 600 : 500;
+        text-color: root.armed ? Theme.on-error-container : root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, #d0d3d8);
+        text-size: root.armed ? 16px : Look.row-size;
+        text-weight: Look.row-weight > 0 ? Look.row-weight : root.selected ? 600 : 500;
+        text-font: Look.font(Look.row-font-title);
         active: root.selected;
     }
 
@@ -630,8 +684,8 @@ component QmKey inherits Rectangle {
     in property <string> label: "";
     in property <bool> selected: false;
 
-    border-radius: Shape.small;
-    background: root.selected ? Theme.primary : Theme.surface-container-high;
+    border-radius: Look.kb-radius >= 0 ? Look.kb-radius : Shape.small;
+    background: root.selected ? Look.pick(Look.kb-key-focus, Theme.primary) : Look.pick(Look.kb-key, Theme.surface-container-high);
     visible: root.label != "";
 
     Text {
@@ -640,7 +694,7 @@ component QmKey inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         text: root.label;
-        color: root.selected ? Theme.on-primary : Theme.text;
+        color: root.selected ? Theme.on-primary : Look.pick(Look.kb-text, Theme.text);
         font-size: (root.label.character-count > 1 ? 12px : 15px) * Theme.text-scale;
         font-weight: root.selected ? 600 : 500;
     }
@@ -661,8 +715,8 @@ component QmSliderRow inherits Rectangle {
     property <bool> bare: Look.row-flat && !root.selected;
     border-radius: Look.row-pill ? min(self.height / 2, 24px) : Look.row-radius >= 0 ? Look.row-radius : Shape.medium;
     background: root.bare ? root.face.transparentize(1.0) : root.selected ? (Look.row-focus-set ? Look.row-focus : Theme.secondary-container) : root.face;
-    border-width: root.selected ? 2px : 1px;
-    border-color: root.bare ? root.face.transparentize(1.0) : root.selected ? Look.focus-ink(Theme.primary) : root.face;
+    border-width: root.selected ? max(2px, Look.row-border-w) : Look.row-border-w >= 0 ? Look.row-border-w : 1px;
+    border-color: root.bare ? root.face.transparentize(1.0) : root.selected ? Look.focus-ink(Theme.primary) : Look.pick(Look.row-border, root.face);
 
     value-text := MarqueeText {
         width: root.value == "" ? 0px : min(self.content-width + 4px, parent.width * 0.58);
@@ -670,9 +724,10 @@ component QmSliderRow inherits Rectangle {
         y: root.show-slider ? 4px : 0px;
         height: root.line-height;
         label: root.value;
-        text-color: root.selected ? Theme.on-secondary-container : Theme.text-dim;
+        text-color: root.selected ? Look.pick(Look.row-focus-text, Theme.on-secondary-container) : Look.pick(Look.row-value, Theme.text-dim);
         text-size: 14px;
         text-weight: 500;
+        text-font: Look.font(Look.row-font-title);
         align-right: true;
         active: root.selected;
         visible: root.value != "";
@@ -684,9 +739,10 @@ component QmSliderRow inherits Rectangle {
         width: root.value == "" ? parent.width - 24px : max(0px, value-text.x - 22px);
         height: root.line-height;
         label: root.title;
-        text-color: root.selected ? Theme.text : #d0d3d8;
-        text-size: 17px;
-        text-weight: root.selected ? 600 : 500;
+        text-color: root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, #d0d3d8);
+        text-size: Look.row-size;
+        text-weight: Look.row-weight > 0 ? Look.row-weight : root.selected ? 600 : 500;
+        text-font: Look.font(Look.row-font-title);
         active: root.selected;
     }
 
@@ -1152,7 +1208,7 @@ export component QuickMenuWindow inherits Window {
 
     title: root.i18n-strings[232];
     background: #00000000;
-    default-font-family: "Cantarell";
+    default-font-family: Look.font-ui;
 
     Rectangle {
         x: 0;
@@ -1163,16 +1219,22 @@ export component QuickMenuWindow inherits Window {
         visible: root.menu-panel-visible;
     }
 
+    property <length> panel-x: Look.panel-right ? root.width - root.panel-width : 0px;
+    property <length> panel-corner: Look.panel-radius >= 0 ? Look.panel-radius : Shape.large;
     Rectangle {
-        x: 0;
+        x: root.panel-x;
         y: 0;
         width: root.panel-width;
         height: parent.height;
         /* M3 modal side sheet: large shape on the free edge, no divider. */
         background: Look.panel-fill-set ? Look.panel-fill : Theme.background;
-        border-top-right-radius: Look.panel-radius >= 0 ? Look.panel-radius : Shape.large;
-        border-bottom-right-radius: Look.panel-radius >= 0 ? Look.panel-radius : Shape.large;
+        border-top-right-radius: Look.panel-right ? 0px : root.panel-corner;
+        border-bottom-right-radius: Look.panel-right ? 0px : root.panel-corner;
+        border-top-left-radius: Look.panel-right ? root.panel-corner : 0px;
+        border-bottom-left-radius: Look.panel-right ? root.panel-corner : 0px;
         visible: root.menu-panel-visible;
+        border-width: Look.panel-border-w;
+        border-color: Look.panel-border;
         clip: true;
 
         /* GAME: actions of the running game, first in the menu. */
@@ -1797,7 +1859,7 @@ export component QuickMenuWindow inherits Window {
 
     /* Audio output dropdown, anchored to the Audio row. */
     Rectangle {
-        x: 16px;
+        x: root.panel-x + 16px;
         y: root.audio-dd-below + root.audio-dd-height > root.height - 8px
             ? max(8px, root.audio-row-y - root.scroll - 4px - root.audio-dd-height)
             : root.audio-dd-below;
@@ -1805,6 +1867,8 @@ export component QuickMenuWindow inherits Window {
         height: root.audio-dd-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
         border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
+        border-width: Look.popup-border-w;
+        border-color: Look.popup-border;
         clip: true;
         visible: root.menu-panel-visible && root.audio-output-dropdown-open;
         z: 70;
@@ -1825,7 +1889,7 @@ export component QuickMenuWindow inherits Window {
     property <length> cast-dd-height: 12px + max(1, min(root.cast-options.length, root.audio-output-dropdown-visible-rows)) * (root.row-height + root.row-gap) - root.row-gap;
     property <length> cast-dd-below: root.cast-row-y + root.row-height + 4px - root.scroll;
     Rectangle {
-        x: 16px;
+        x: root.panel-x + 16px;
         y: root.cast-dd-below + root.cast-dd-height > root.height - 8px
             ? max(8px, root.cast-row-y - root.scroll - 4px - root.cast-dd-height)
             : root.cast-dd-below;
@@ -1833,6 +1897,8 @@ export component QuickMenuWindow inherits Window {
         height: root.cast-dd-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
         border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
+        border-width: Look.popup-border-w;
+        border-color: Look.popup-border;
         clip: true;
         visible: root.menu-panel-visible && root.cast-dropdown-open;
         z: 70;
@@ -1854,7 +1920,7 @@ export component QuickMenuWindow inherits Window {
     property <length> players-dd-height: 12px + 30px + min(root.players-options.length, root.audio-output-dropdown-visible-rows) * (root.row-height + root.row-gap) - root.row-gap;
     property <length> players-dd-below: root.players-row-y - root.scroll + root.row-height + 4px;
     Rectangle {
-        x: 16px;
+        x: root.panel-x + 16px;
         y: root.players-dd-below + root.players-dd-height > root.height - 8px
             ? max(8px, root.players-row-y - root.scroll - 4px - root.players-dd-height)
             : root.players-dd-below;
@@ -1862,6 +1928,8 @@ export component QuickMenuWindow inherits Window {
         height: root.players-dd-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
         border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
+        border-width: Look.popup-border-w;
+        border-color: Look.popup-border;
         clip: true;
         visible: root.menu-panel-visible && root.players-dropdown-open;
         z: 70;
@@ -1892,7 +1960,7 @@ export component QuickMenuWindow inherits Window {
     property <length> sheet-height: 12px + 30px + min(root.game-sheet-titles.length, root.audio-output-dropdown-visible-rows) * (root.row-height + root.row-gap) - root.row-gap;
     property <length> sheet-below: root.sheet-anchor-y + root.row-height + 4px;
     Rectangle {
-        x: 16px;
+        x: root.panel-x + 16px;
         y: root.sheet-below + root.sheet-height > root.height - 8px
             ? max(8px, root.sheet-anchor-y - 4px - root.sheet-height)
             : root.sheet-below;
@@ -1900,6 +1968,8 @@ export component QuickMenuWindow inherits Window {
         height: root.sheet-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
         border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
+        border-width: Look.popup-border-w;
+        border-color: Look.popup-border;
         clip: true;
         visible: root.menu-panel-visible && root.game-sheet-open;
         z: 70;
@@ -1931,7 +2001,7 @@ export component QuickMenuWindow inherits Window {
     /* State Slot dropdown, anchored to the State Slot row (or the discs,
      * anchored to the Disc row). */
     Rectangle {
-        x: 16px;
+        x: root.panel-x + 16px;
         y: root.slot-row-y + root.row-height + 4px + root.slot-dd-height > root.height - 8px
             ? max(8px, root.slot-row-y - 4px - root.slot-dd-height)
             : root.slot-row-y + root.row-height + 4px;
@@ -1939,6 +2009,8 @@ export component QuickMenuWindow inherits Window {
         height: root.slot-dd-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
         border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
+        border-width: Look.popup-border-w;
+        border-color: Look.popup-border;
         clip: true;
         visible: root.menu-panel-visible && root.game-slot-dropdown-open;
         z: 70;
@@ -1959,7 +2031,7 @@ export component QuickMenuWindow inherits Window {
     property <length> layout-dd-height: 12px + 4 * (root.row-height + root.row-gap) - root.row-gap;
     property <length> layout-dd-row-y: root.layout-row-y - root.scroll;
     Rectangle {
-        x: 16px;
+        x: root.panel-x + 16px;
         y: root.layout-dd-row-y + root.row-height + 4px + root.layout-dd-height > root.height - 8px
             ? max(8px, root.layout-dd-row-y - 4px - root.layout-dd-height)
             : root.layout-dd-row-y + root.row-height + 4px;
@@ -1967,6 +2039,8 @@ export component QuickMenuWindow inherits Window {
         height: root.layout-dd-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
         border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
+        border-width: Look.popup-border-w;
+        border-color: Look.popup-border;
         clip: true;
         visible: root.menu-panel-visible && root.game-layout-dropdown-open;
         z: 70;
@@ -1985,37 +2059,60 @@ export component QuickMenuWindow inherits Window {
      * controller capture when Quick Menu itself is closed. */
     /* OSD-only mode uses a surface sized to the card itself. */
     property <bool> osd-compact: root.surface-mode == 1;
+    /* The theme's OSD (theming.md "Indicators"): a card (title, level,
+     * percent), a pill (one line) or a bare bar; at the bottom, the top
+     * or the centre (the OSD-only surface is anchored by main.rs). */
+    property <int> osd-v: Look.osd-variant;
+    property <length> osd-h: root.osd-v == 1 ? 48px : root.osd-v == 2 ? 28px : 82px;
     Rectangle {
         x: (parent.width - 360px) / 2;
-        y: root.osd-compact ? (parent.height - self.height) / 2 : parent.height - 142px;
+        y: root.osd-compact ? (parent.height - self.height) / 2
+            : Look.osd-position == 1 ? 60px
+            : Look.osd-position == 2 ? (parent.height - self.height) / 2
+            : parent.height - 60px - self.height;
         width: 360px;
-        height: 82px;
-        background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
-        border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
+        height: root.osd-h;
+        background: Look.pick(Look.osd-fill, Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high);
+        border-radius: Look.osd-radius >= 0 ? min(Look.osd-radius, self.height / 2)
+            : root.osd-v == 1 || root.osd-v == 2 ? self.height / 2
+            : Look.popup-radius >= 0 ? Look.popup-radius : Shape.large;
+        border-width: Look.osd-border-w >= 0 ? Look.osd-border-w : Look.popup-border-w;
+        border-color: Look.pick(Look.osd-border, Look.popup-border);
         visible: root.volume-osd-visible && root.surface-mode != 2;
         z: 80;
 
         MarqueeText {
             x: 18px; y: 12px; width: parent.width - 36px; height: 25px;
             label: root.volume-osd-title;
-            text-color: Theme.text;
+            text-color: Look.pick(Look.osd-text, Theme.text);
             text-size: 20px;
             text-weight: 600;
-            
+            visible: root.osd-v == 0;
         }
 
         MarqueeText {
-            x: 18px; y: 42px; width: parent.width - 36px; height: 22px;
+            x: 18px; y: root.osd-v == 0 ? 42px : (parent.height - self.height) / 2;
+            width: parent.width - 36px; height: 22px;
             label: root.volume-osd-detail;
-            text-color: root.volume-osd-supported ? Theme.text-secondary : #d4d7dc;
+            text-color: root.volume-osd-supported ? Theme.text-secondary : Look.pick(Look.osd-text, #d4d7dc);
             text-size: root.volume-osd-supported ? 15px : 14px;
             text-weight: 600;
             visible: !root.volume-osd-supported;
-            
+        }
+
+        /* The pill: the level icon on the left, the bar, the percent. */
+        Image {
+            x: 16px; y: (parent.height - self.height) / 2; width: 22px; height: 22px;
+            source: root.volume-osd-muted ? @image-url("assets/icons/volume-xmark.svg") : @image-url("assets/icons/volume-high.svg");
+            image-fit: contain;
+            colorize: Look.pick(Look.osd-text, Theme.text);
+            visible: root.osd-v == 1 && root.volume-osd-supported;
         }
 
         MaterialSlider {
-            x: 18px; y: 48px; width: parent.width - 36px;
+            x: root.osd-v == 1 ? 50px : root.osd-v == 2 ? 14px : 18px;
+            y: root.osd-v == 0 ? 48px : (parent.height - self.height) / 2;
+            width: root.osd-v == 1 ? parent.width - 50px - 64px : root.osd-v == 2 ? parent.width - 28px : parent.width - 36px;
             fraction: root.volume-osd-fraction;
             visible: root.volume-osd-supported;
         }
@@ -2025,17 +2122,20 @@ export component QuickMenuWindow inherits Window {
             x: parent.width - 42px; y: 12px; width: 24px; height: 24px;
             source: @image-url("assets/icons/volume-xmark.svg");
             image-fit: contain;
-            colorize: Theme.text;
-            visible: root.volume-osd-supported && root.volume-osd-muted;
+            colorize: Look.pick(Look.osd-text, Theme.text);
+            visible: root.osd-v == 0 && root.volume-osd-supported && root.volume-osd-muted;
         }
 
         Text {
-            x: parent.width - 68px; y: 11px; width: 50px; height: 25px;
+            x: parent.width - 68px; y: root.osd-v == 0 ? 11px : (parent.height - self.height) / 2;
+            width: 50px; height: 25px;
             text: root.volume-osd-supported && !root.volume-osd-muted ? root.volume-osd-detail : "";
-            color: Theme.text;
-            font-size: (18px) * Theme.text-scale;
+            color: Look.pick(Look.osd-text, Theme.text);
+            font-size: (root.osd-v == 1 ? 15px : 18px) * Theme.text-scale;
             font-weight: 700;
             horizontal-alignment: right;
+            vertical-alignment: center;
+            visible: root.osd-v != 2;
         }
     }
 
@@ -2047,7 +2147,7 @@ export component QuickMenuWindow inherits Window {
         y: 0;
         width: parent.width;
         height: parent.height;
-        background: Theme.surface-container-low;
+        background: Look.pick(Look.kb-fill, Theme.surface-container-low);
         visible: root.surface-mode == 2;
 
         property <length> pad: 18px;
@@ -2128,8 +2228,9 @@ export component QuickMenuWindow inherits Window {
      * whichever surface ends up on top.
      */
     toast-card := NotificationCard {
-        x: Look.toast-position == 1 ? 14px : Look.toast-position == 2 ? (root.width - self.width) / 2 : root.width - 14px - self.width;
-        y: 14px;
+        x: Look.toast-position == 1 || Look.toast-position == 3 ? 14px
+            : Look.toast-position == 2 || Look.toast-position == 4 ? (root.width - self.width) / 2 : root.width - 14px - self.width;
+        y: Look.toast-position >= 3 ? root.height - 14px - self.height : 14px;
         width: 400px;
         icon: root.toast-icon;
         severity: root.toast-severity;
@@ -2354,7 +2455,7 @@ export component NotificationWindow inherits Window {
 
     title: "nuubOS Notification";
     background: #00000000;
-    default-font-family: "Cantarell";
+    default-font-family: Look.font-ui;
 
     toast-card := NotificationCard {
         x: 8px;
@@ -2381,7 +2482,7 @@ export component StreamHudWindow inherits Window {
 
     title: "nuubOS Stream Overlay";
     background: #00000000;
-    default-font-family: "Cantarell";
+    default-font-family: Look.font-ui;
 
     property <length> pad: 6px;
     property <length> line: 17px;

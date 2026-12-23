@@ -1212,6 +1212,9 @@ fn pick_empty_variant(ui: &HomeWindow) {
 
 /* Grid rows whose covers should be decoded now. */
 fn grid_window(ui: &HomeWindow) -> (usize, usize) {
+    if crate::themelists::library_active() {
+        return crate::themelists::library_window(ui.get_library_index());
+    }
     let cols = ui.get_library_columns().max(1);
     let rows = ui.get_library_visible_rows().max(1);
     let focus_row = ui.get_library_index().max(0) / cols;
@@ -2302,6 +2305,19 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
         /* The theme's own Home lists (themelists.rs). */
         "menu_up" | "menu_down" | "menu_left" | "menu_right" if !grid && crate::themelists::active() => {
             crate::themelists::move_focus(ui, action)
+        }
+        /* The theme's game list (themelists.rs library_step). */
+        "menu_up" | "menu_down" | "menu_left" | "menu_right" if grid && crate::themelists::library_active() => {
+            let count = ui.get_library_games().row_count() as i32;
+            match crate::themelists::library_step(action, ui.get_library_index(), count) {
+                Some(next) => {
+                    ui.set_library_index(next);
+                    refresh_grid_window(ui);
+                    flash_grid_position(ui, next, count);
+                    true
+                }
+                None => false,
+            }
         }
         "menu_up" => if grid { move_grid(ui, -cols, false) } else { move_row(ui, -1) },
         "menu_down" => if grid { move_grid(ui, cols, false) } else { move_row(ui, 1) },

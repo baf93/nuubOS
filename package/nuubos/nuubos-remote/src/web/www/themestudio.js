@@ -60,6 +60,10 @@ const TS_KINDS = [
   { kind: 'caption', icon: 'circle-info', label: () => T('tl_p_caption'), page: 'game_details' },
   { kind: 'backdrop', icon: 'image', label: () => T('tl_p_backdrop'), page: 'game_details' },
   { key: 'game_meta', kind: 'text', icon: 'sliders', label: () => T('tl_p_meta'), bind: 'game.meta', page: 'game_details' },
+  /* Start Game's large preview (theming.md "Start Game parts"). */
+  { kind: 'save_preview', icon: 'image', label: () => T('tl_p_save_preview'), page: 'start_game' },
+  { key: 'sg_name', kind: 'text', icon: 'star', label: () => T('ts_game_name'), bind: 'game.name', page: 'start_game' },
+  { key: 'sg_system', kind: 'text', icon: 'microchip', label: () => T('ts_game_system'), bind: 'game.system', page: 'start_game' },
 ];
 /* The pieces a page cannot do without: its list, or Game Details'
  * actions. */
@@ -238,6 +242,7 @@ function tsAdd(x) {
     if (kind === 'caption') { e.font_size = 13; e.color = 'text-secondary'; }
     if (kind === 'chips') e.font_size = 16;
     if (kind === 'backdrop') { e.pos = [0, 0]; e.size = ['100%', '100%']; e.opacity = 0.5; }
+    if (kind === 'save_preview') { e.size = ['60%', '50%']; e.radius = 16; }
     els.push(e);
     TS.sel = id;
   });
@@ -440,10 +445,13 @@ function tsElementNode(o, e, r, colors, k, sample) {
   } else if (e.kind === 'text' || e.kind === 'clock' || e.kind === 'battery') {
     node.append(h('span', { style: `color:${ink};font-size:${fs}px`, text: e.kind === 'clock' ? '12:34' : e.kind === 'battery' ? '87%' : e.bind === 'user.name' ? 'Player' : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
   } else if (e.kind === 'list') {
-    const engine = TS.page === 'home' && e.bind && e.bind !== 'rows';
+    const engine = (TS.page === 'home' && e.bind && e.bind !== 'rows') || tsLibEngine(e);
     node.append(engine ? tsEngineContent(e, r, colors, k, TS_CLASSES[TS.cls][1] / 480)
       : tsContent(e.bind, { w: r.w * k, h: r.h * k }, colors, k * (TS_CLASSES[TS.cls][1] / 480)));
     if (!sample) node.append(h('span', { class: 'ts-tag', text: tsListName(e) }));
+  } else if (e.kind === 'save_preview') {
+    node.append(h('div', { class: 'ts-content', style: `background:#000;border-radius:inherit;display:flex;align-items:flex-end;padding:6%;color:#fff;font-size:${Math.max(9, 18 * k)}px;font-weight:700` },
+      h('span', { text: T('tl_p_save_preview') })));
   } else if (e.kind === 'actions' || e.kind === 'chips') {
     /* nuubOS's buttons / badges at the part's size, across or down. */
     const u = (TS_CLASSES[TS.cls][1] / 480) * k * (Number(e.font_size) || 16) / 16;
@@ -716,8 +724,9 @@ function tsElementPanel(o, colors) {
       tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align || 'left',
         (v) => v && set((t) => { if (v === 'left') delete t.align; else t.align = v; }), 'ts-dal-'));
   }
-  if (e.kind === 'list' && TS.page === 'home') nodes.push(...tsListPanel(o, e0, set, colors));
-  if (e.kind === 'list' && TS.page !== 'home') {
+  const libList = e.kind === 'list' && TS.page === 'game_list' && e0.bind === 'games';
+  if (e.kind === 'list' && (TS.page === 'home' || libList)) nodes.push(...tsListPanel(o, e0, set, colors));
+  if (e.kind === 'list' && TS.page !== 'home' && !libList) {
     if (e0.bind === 'games') {
       nodes.push(tlSeg(T('tl_columns'), [[0, tlWord('default')], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']], e0.columns || 0,
         (v) => set((t) => { if (v) t.columns = v; else delete t.columns; }), 'ts-col-'));
@@ -857,8 +866,16 @@ function tsSplitDetails(els) {
   add({ id: 'caption', kind: 'caption', pos: [R(r.x + pad), R(barY + barH + 6)], size: [R(r.w - 2 * pad), capH], font_size: 13, color: 'text-secondary' });
 }
 
+/* A system's games drawn by the engine: any layout but the grid, or the
+ * theme's own card (theming.md "Game list engine"). */
+function tsLibEngine(e) {
+  return TS.page === 'game_list' && e.bind === 'games' && ((e.layout && e.layout !== 'grid')
+    || (Array.isArray(e.template) && e.template.length > 0) || Array.isArray(e.item));
+}
+
 /* A list's name in the layers and on the stage: what it shows. */
 function tsListName(e) {
+  if (tsLibEngine(e)) return T('tl_src_games') + ' · ' + T((TS_LAYOUTS.find(([v]) => v === e.layout) || [0, 'te_grid'])[1]);
   if (TS.page !== 'home' || !e.bind || e.bind === 'rows') return T('ts_content');
   const src = (TS_SOURCES.find(([v]) => v === e.bind) || [0, 'ts_content'])[1];
   return T(src) + (e.layout && e.layout !== 'carousel' ? ' · ' + T((TS_LAYOUTS.find(([v]) => v === e.layout) || [0, 'te_carousel'])[1]) : '');
@@ -875,7 +892,9 @@ const TS_ITEM_BINDS = [['item.title', 'tl_it_title'], ['item.system', 'tl_it_sys
  * (theming.md "Home engine"). */
 function tsListPanel(o, e0, set, colors) {
   const segOf = (label, opts, cur, fn, key) => tlSeg(label, opts.map(([v, k]) => [v, T(k)]), cur, fn, key);
-  const nodes = [segOf(T('tl_bind'), TS_SOURCES, e0.bind || 'rows', (v) => v && set((t) => {
+  /* A system's game list: always its games, nuubOS's grid by default. */
+  const lib = TS.page === 'game_list';
+  const nodes = lib ? [] : [segOf(T('tl_bind'), TS_SOURCES, e0.bind || 'rows', (v) => v && set((t) => {
     t.bind = v;
     if (v === 'rows') { delete t.scope; t.layout = 'carousel'; return; }
     delete t.titles; delete t.info;
@@ -885,7 +904,7 @@ function tsListPanel(o, e0, set, colors) {
     }
     if (v !== 'games') delete t.scope;
   }), 'ts-src-')];
-  if (e0.bind === 'rows' || !e0.bind) {
+  if (!lib && (e0.bind === 'rows' || !e0.bind)) {
     nodes.push(tlSeg(T('tl_titles'), [[true, T('tl_on')], [false, T('tl_off')]], e0.titles !== false,
       (v) => set((t) => { if (v) delete t.titles; else t.titles = false; }), 'ts-ti-'),
     tlSeg(T('tl_info'), [[true, T('tl_on')], [false, T('tl_off')]], e0.info !== false,
@@ -894,7 +913,7 @@ function tsListPanel(o, e0, set, colors) {
     h('p', { class: 'ts-hint', text: T('tl_rows_hint') }));
     return nodes;
   }
-  if (e0.bind === 'games') {
+  if (!lib && e0.bind === 'games') {
     const others = tsScreen(o, TS.page).els.filter((x) => x.kind === 'list' && x.id !== e0.id && ['systems', 'collections'].includes(x.bind));
     if (others.length) {
       nodes.push(tlSeg(T('tl_of'), others.map((x) => ['follow:' + x.id, x.id]), e0.scope, (v) => v && set((t) => { t.scope = v; }), 'ts-of-'));
@@ -902,7 +921,7 @@ function tsListPanel(o, e0, set, colors) {
     nodes.push(tsField(T('tl_scope'), e0.scope || '', (v) => set((t) => { if (v) t.scope = v; }), { type: 'text' }),
       h('p', { class: 'ts-hint', text: T('tl_scope_hint') }));
   }
-  const lay = e0.layout || 'carousel';
+  const lay = e0.layout || (lib ? 'grid' : 'carousel');
   nodes.push(segOf(T('tl_layout'), TS_LAYOUTS, lay, (v) => v && set((t) => { t.layout = v; }), 'ts-lay-'));
   const item = Array.isArray(e0.item) ? e0.item : null;
   const setItem = (i, v) => set((t) => {
@@ -930,7 +949,11 @@ function tsListPanel(o, e0, set, colors) {
   tlSeg(T('tl_keep_center'), [[true, T('tl_on')], [false, T('tl_off')]], e0.center === undefined ? ['wheel', 'hero'].includes(lay) : e0.center,
     (v) => v !== undefined && set((t) => { t.center = v; }), 'ts-center-'));
   nodes.push(...tsCardEditor(e0, set, colors));
-  nodes.push(h('p', { class: 'ts-hint', text: T('tl_list_hint2') }));
+  if (lib && !tsLibEngine(e0)) {
+    nodes.push(tlSeg(T('tl_info'), [[true, T('tl_on')], [false, T('tl_off')]], e0.info !== false,
+      (v) => set((t) => { if (v) delete t.info; else t.info = false; }), 'ts-in-'));
+  }
+  nodes.push(h('p', { class: 'ts-hint', text: T(lib ? 'tl_lib_hint' : 'tl_list_hint2') }));
   return nodes;
 }
 

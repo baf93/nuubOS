@@ -105,6 +105,12 @@ const COMPONENTS: &[(&str, &[&str])] = &[
     ("keyboard", &["default", "compact"]),
     ("splash", &["default", "image"]),
     ("icons", &["default", "outline"]),
+    /* Settings' category menu and page titles, an app's page header, the
+     * volume / brightness indicator (theming.md "Controls style"). */
+    ("settings_menu", &["default"]),
+    ("page_title", &["default"]),
+    ("app_page", &["gradient", "solid", "none"]),
+    ("osd", &["card", "pill", "bar"]),
 ];
 /* Top bar items and their smallest width (logical px; the user's name
  * elides, controllers turn compact). */
@@ -134,6 +140,9 @@ const KINDS: &[&str] = &[
     /* Game Details as base parts the theme places and styles itself
      * (theming.md "Game Details parts", the user 2026-12-23). */
     "actions", "chips", "description", "caption", "backdrop",
+    /* Start Game's large preview of the chosen save (theming.md "Start
+     * Game parts"): the `saves` list then holds only the save cards. */
+    "save_preview",
 ];
 const DETAIL_PARTS: &[&str] = &["actions", "chips", "description", "caption", "backdrop"];
 /* The button hints a `hint` element can show (bind). */
@@ -483,6 +492,52 @@ fn luminance(c: [u8; 4]) -> f64 {
 fn contrast(a: [u8; 4], b: [u8; 4]) -> f64 {
     let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/* The extra style keys of a component (theming.md "Controls style"). */
+enum Style {
+    Color,
+    Num(f64, f64),
+    Words(&'static [&'static str]),
+}
+const FONT_PICK: &[&str] = &["ui", "title"];
+fn style_keys(name: &str) -> &'static [(&'static str, Style)] {
+    match name {
+        "list_row" => &[
+            ("text", Style::Color), ("focus_text", Style::Color), ("detail", Style::Color), ("value", Style::Color),
+            ("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)), ("size", Style::Num(12.0, 24.0)),
+            ("weight", Style::Num(300.0, 900.0)), ("font", Style::Words(FONT_PICK)),
+        ],
+        "button" => &[
+            ("text", Style::Color), ("focus_text", Style::Color), ("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)),
+            ("weight", Style::Num(300.0, 900.0)), ("font", Style::Words(FONT_PICK)),
+        ],
+        "section_title" => &[("font", Style::Words(FONT_PICK))],
+        "chevron" => &[("size", Style::Num(12.0, 32.0))],
+        "toggle" => &[("off", Style::Color), ("knob", Style::Color), ("knob_off", Style::Color)],
+        "slider" => &[
+            ("track", Style::Color), ("knob", Style::Color),
+            ("knob_shape", Style::Words(&["bar", "round", "square", "none"])), ("thickness", Style::Num(2.0, 14.0)),
+        ],
+        "popup" => &[("border", Style::Color), ("border_w", Style::Num(0.0, 6.0))],
+        "quick_menu" => &[("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)), ("side", Style::Words(&["left", "right"]))],
+        "settings_menu" => &[
+            ("fill", Style::Color), ("focus_fill", Style::Color), ("text", Style::Color), ("focus_text", Style::Color),
+            ("font", Style::Words(FONT_PICK)),
+        ],
+        "page_title" => &[
+            ("color", Style::Color), ("size", Style::Num(18.0, 36.0)), ("weight", Style::Num(300.0, 900.0)),
+            ("font", Style::Words(FONT_PICK)),
+        ],
+        "app_page" => &[("color", Style::Color)],
+        "keyboard" => &[("fill", Style::Color), ("key", Style::Color), ("key_focus", Style::Color), ("text", Style::Color)],
+        "osd" => &[
+            ("fill", Style::Color), ("text", Style::Color), ("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)),
+            ("position", Style::Words(&["bottom", "top", "center"])),
+        ],
+        "toast" => &[("text", Style::Color), ("border", Style::Color), ("border_w", Style::Num(0.0, 6.0))],
+        _ => &[],
+    }
 }
 
 fn num(v: &Value) -> Option<f64> {
@@ -880,6 +935,11 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                 }
                 None => r.err("layout", format!("{what}: an image needs \"image\"")),
             },
+            "save_preview" => {
+                if ctx.screen != "start_game" {
+                    r.err("layout", format!("{what}: save_preview is a part of Start Game (start_game only)"));
+                }
+            }
             k if DETAIL_PARTS.contains(&k) => {
                 if ctx.screen != "game_details" {
                     r.err("layout", format!("{what}: {k} is a part of Game Details (game_details only)"));
@@ -963,7 +1023,8 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                 if e.get("columns").is_some_and(|x| !x.as_i64().is_some_and(|c| (2..=6).contains(&c))) {
                     r.err("value", format!("{what}.columns is 2 to 6"));
                 }
-                if !page && !LIST_LAYOUTS.contains(&lay) {
+                /* No layout: nuubOS's (Home's carousel, the system's grid). */
+                if !page && !lay.is_empty() && !LIST_LAYOUTS.contains(&lay) {
                     r.err("layout", format!("{what}: list layout is one of {}", LIST_LAYOUTS.join(", ")));
                 }
                 match e.get("bind").and_then(Value::as_str) {
@@ -1349,6 +1410,27 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
     for (name, v) in &comps {
         let Some(m) = v.as_object() else { continue };
         let variant = m.get("variant").and_then(Value::as_str).unwrap_or("");
+        /* The full style of Settings' and the Quick Menu's controls (the
+         * user 2026-12-23: "solo stile ma devo poter cambiare il font, il
+         * colore, come è renderizzata la riga, il toggle e così via"):
+         * colours, sizes and the font, checked here; taste is the
+         * author's, so only values out of range are refused. */
+        for (k, kind) in style_keys(name) {
+            let Some(x) = m.get(*k) else { continue };
+            let ok = match kind {
+                Style::Color => color_ok(x),
+                Style::Num(lo, hi) => num(x).is_some_and(|n| (*lo..=*hi).contains(&n)),
+                Style::Words(w) => x.as_str().is_some_and(|s| w.contains(&s)),
+            };
+            if !ok {
+                let what = match kind {
+                    Style::Color => "a colour or a colour token".to_owned(),
+                    Style::Num(lo, hi) => format!("{lo}..{hi}"),
+                    Style::Words(w) => format!("one of {}", w.join(", ")),
+                };
+                r.err("value", format!("{name}.{k} is {what}"));
+            }
+        }
         match name.as_str() {
             "game_card" => {
                 if !matches!(variant, "" | "cover") {
@@ -1621,8 +1703,20 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                     if m.get("icon").is_some_and(|x| !matches!(x.as_str(), Some("round" | "square" | "none"))) {
                         r.err("value", "toast.icon is round, square or none");
                     }
-                    if m.get("position").is_some_and(|x| !matches!(x.as_str(), Some("top_right" | "top_left" | "top_center"))) {
-                        r.err("value", "toast.position is top_right, top_left or top_center");
+                    if m.get("position").is_some_and(|x| !matches!(x.as_str(), Some("top_right" | "top_left" | "top_center" | "bottom_left" | "bottom_center" | "bottom_right"))) {
+                        r.err("value", "toast.position is top_right, top_left, top_center, bottom_left, bottom_center or bottom_right");
+                    }
+                }
+            }
+            "settings_menu" | "page_title" | "app_page" | "keyboard" | "osd" => {
+                if name == "keyboard" && !matches!(variant, "" | "default") {
+                    r.warn(format!("keyboard.variant {variant} is drawn as default for now"));
+                }
+                if let Some(rv) = m.get("radius") {
+                    match corner_px(rv, &base) {
+                        Some(px) if name != "page_title" && name != "app_page" => comp_lines.push((format!("{name}.radius.px"), px.to_string())),
+                        Some(_) => r.warn(format!("{name}.radius ignored (no corners)")),
+                        None => r.err("value", format!("{name}.radius is a corner (tiny, small, medium, large, huge) or 0..48")),
                     }
                 }
             }
@@ -1651,6 +1745,11 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
             r.err("screen", format!("{name}: not an object"));
             continue;
         };
+        /* nuubOS has no page of its own for the systems: they are a list
+         * of Home, which the theme lays out as it likes (Home engine). */
+        if name == "system_list" {
+            r.warn("system_list is not drawn: systems are shown on Home (place a list bound to systems there)");
+        }
         /* Home's rows: which of today's sections it shows, in its order.
          * Systems is essential; applications left out become one tile in
          * Systems that opens their page (user 2026-12-22). */

@@ -351,13 +351,14 @@ component MenuActionHint inherits Rectangle {
  * derived from the logical window size; components never assume 640x480. */
 component SettingsCategory inherits Rectangle {
     accessible-role: groupbox;
-    accessible-id: "t:list_row";
+    accessible-id: "t:settings_menu";
     in property <string> label: "";
     in property <bool> selected: false;
 
-    /* M3 navigation drawer item: pill-shaped active indicator. */
-    border-radius: self.height / 2;
-    background: root.selected ? Theme.secondary-container : #00000000;
+    /* M3 navigation drawer item: pill-shaped active indicator (the
+     * theme's settings_menu: corners, fills, text colours, font). */
+    border-radius: Look.menu-radius >= 0 ? min(Look.menu-radius, self.height / 2) : self.height / 2;
+    background: root.selected ? Look.pick(Look.menu-focus-fill, Theme.secondary-container) : #00000000;
 
     MarqueeText {
         x: 16px;
@@ -365,9 +366,10 @@ component SettingsCategory inherits Rectangle {
         width: parent.width - 28px;
         height: parent.height;
         label: root.label;
-        text-color: root.selected ? Theme.on-secondary-container : Theme.text-secondary;
+        text-color: root.selected ? Look.pick(Look.menu-focus-text, Theme.on-secondary-container) : Look.pick(Look.menu-text, Theme.text-secondary);
         text-size: 17px;
         text-weight: root.selected ? 700 : 500;
+        text-font: Look.font(Look.menu-font-title);
         active: root.selected;
     }
 }
@@ -402,6 +404,7 @@ component SettingsSectionHeader inherits Rectangle {
         text-color: Look.section-color-set ? Look.section-color : Theme.primary;
         text-size: Look.section-size;
         text-weight: Look.section-weight;
+        text-font: Look.font(Look.section-font-title);
     }
 
     Rectangle {
@@ -445,11 +448,11 @@ component SettingsToggle inherits Rectangle {
     height: 24px;
     border-radius: Look.toggle-square ? 5px : self.height / 2;
     /* Off: the outline is this fill under the inset track (no stroke). */
-    background: root.checked ? (Look.toggle-color-set ? Look.toggle-color : Theme.primary) : Theme.outline;
+    background: root.checked ? (Look.toggle-color-set ? Look.toggle-color : Theme.primary) : Look.pick(Look.toggle-off, Theme.outline);
     Rectangle {
         x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px;
         border-radius: Look.toggle-square ? 3px : self.height / 2;
-        background: Theme.surface-container-highest;
+        background: Look.pick(Look.toggle-off, Theme.surface-container-highest);
         visible: !root.checked;
     }
 
@@ -460,7 +463,7 @@ component SettingsToggle inherits Rectangle {
         width: self.size;
         height: self.size;
         border-radius: Look.toggle-square ? 3px : self.size / 2;
-        background: root.checked ? Theme.on-primary : Theme.outline;
+        background: root.checked ? Look.pick(Look.toggle-knob, Theme.on-primary) : Look.pick(Look.toggle-knob-off, Theme.outline);
         animate x, width { duration: 120ms * Motion.factor; easing: ease-in-out; }
     }
 }
@@ -473,8 +476,10 @@ component MaterialSlider inherits Rectangle {
     accessible-id: "t:slider";
     in property <float> fraction: 0.0;
 
-    property <length> track-h: Look.slider-thin ? 4px : 8px;
-    property <length> gap: Look.slider-thin ? 0px : 3px;
+    property <length> track-h: Look.slider-thickness >= 0 ? Look.slider-thickness : Look.slider-thin ? 4px : 8px;
+    /* The knob: bar (M3), round, square or none. */
+    property <int> knob: Look.slider-knob-shape > 0 ? Look.slider-knob-shape : Look.slider-thin ? 2 : 1;
+    property <length> gap: root.knob == 1 ? 3px : 0px;
     property <length> handle-x: (root.width - 4px) * root.fraction;
     property <color> ink: Look.slider-color-set ? Look.slider-color : Theme.primary;
 
@@ -496,17 +501,18 @@ component MaterialSlider inherits Rectangle {
         width: max(0px, parent.width - self.x);
         height: root.track-h;
         border-radius: root.track-h / 2;
-        background: Theme.surface-container-highest;
+        background: Look.pick(Look.slider-track, Theme.surface-container-highest);
         visible: self.width > 0px;
     }
 
     Rectangle {
-        x: Look.slider-thin ? root.handle-x - 5px : root.handle-x;
-        y: Look.slider-thin ? 2px : 0px;
-        width: Look.slider-thin ? 14px : 4px;
-        height: Look.slider-thin ? 14px : parent.height;
-        border-radius: Look.slider-thin ? 7px : 2px;
-        background: root.ink;
+        x: root.knob == 1 ? root.handle-x : root.handle-x - 5px;
+        y: root.knob == 1 ? 0px : 2px;
+        width: root.knob == 1 ? 4px : 14px;
+        height: root.knob == 1 ? parent.height : 14px;
+        border-radius: root.knob == 1 ? 2px : root.knob == 3 ? 3px : 7px;
+        background: Look.pick(Look.slider-knob, root.ink);
+        visible: root.knob != 4;
     }
 }
 
@@ -565,13 +571,13 @@ component SettingsSelectableRow inherits Rectangle {
 
     /* Outline = the row's own fill, the face an inset fill above it: one
      * pass each instead of a stencil stroke (three passes in FemtoVG). */
-    property <length> outline-width: root.selected ? 2px : 1px;
+    property <length> outline-width: root.selected ? max(2px, Look.row-border-w) : Look.row-border-w >= 0 ? Look.row-border-w : 1px;
     /* Theme (Look list_row): shape and faces. */
     property <length> corner: Look.row-pill ? self.height / 2 : Look.row-radius >= 0 ? Look.row-radius : Shape.medium;
     property <color> face: Look.row-fill-set ? Look.row-fill : Theme.surface-container-low;
     property <bool> bare: Look.row-flat && !root.selected && !root.armed && !root.emphasized;
     border-radius: root.corner;
-    background: root.bare ? root.face.transparentize(1.0) : root.armed ? Theme.error : root.selected ? Look.focus-ink(Theme.primary) : root.emphasized ? Theme.primary-container : root.face;
+    background: root.bare ? root.face.transparentize(1.0) : root.armed ? Theme.error : root.selected ? Look.focus-ink(Theme.primary) : root.emphasized ? Theme.primary-container : Look.pick(Look.row-border, root.face);
     Rectangle {
         x: root.outline-width; y: root.outline-width;
         width: parent.width - 2 * root.outline-width; height: parent.height - 2 * root.outline-width;
@@ -598,7 +604,7 @@ component SettingsSelectableRow inherits Rectangle {
         accessible-id: "t:chevron";
         text: Look.chevron == 1 ? "▸" : Look.chevron == 2 ? "+" : "›";
         color: Look.chevron-color-set ? Look.chevron-color : root.selected ? Theme.on-secondary-container : Theme.outline;
-        font-size: (22px) * Theme.text-scale;
+        font-size: (Look.chevron-size) * Theme.text-scale;
         font-weight: 700;
         visible: root.navigates && Look.chevron != 3 && !root.toggle && !root.show-preview && !root.show-swatch && !root.armed;
     }
@@ -678,9 +684,10 @@ component SettingsSelectableRow inherits Rectangle {
         y: 0;
         height: parent.height;
         label: root.shown-value;
-        text-color: root.selected ? Theme.on-secondary-container : Theme.text-dim;
+        text-color: root.selected ? Look.pick(Look.row-focus-text, Theme.on-secondary-container) : Look.pick(Look.row-value, Theme.text-dim);
         text-size: 14px;
         text-weight: 500;
+        text-font: Look.font(Look.row-font-title);
         align-right: true;
         active: root.selected;
         visible: root.shown-value != "";
@@ -695,9 +702,10 @@ component SettingsSelectableRow inherits Rectangle {
             : max(0px, value-text.x - 20px);
         height: root.has-detail ? parent.height * 0.50 : parent.height;
         label: root.title;
-        text-color: root.armed ? Theme.on-error-container : root.selected ? Theme.text : #d0d3d8;
-        text-size: 17px;
-        text-weight: root.selected || root.emphasized ? 600 : 500;
+        text-color: root.armed ? Theme.on-error-container : root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, #d0d3d8);
+        text-size: Look.row-size;
+        text-weight: Look.row-weight > 0 ? Look.row-weight : root.selected || root.emphasized ? 600 : 500;
+        text-font: Look.font(Look.row-font-title);
         active: root.selected;
     }
 
@@ -707,9 +715,10 @@ component SettingsSelectableRow inherits Rectangle {
         width: title-text.width;
         height: parent.height * 0.36;
         label: root.detail;
-        text-color: root.armed ? Theme.on-error-container : Theme.text-faint;
+        text-color: root.armed ? Theme.on-error-container : Look.pick(Look.row-detail, Theme.text-faint);
         text-weight: root.armed ? 600 : 400;
         text-size: 12px;
+        text-font: Look.font(Look.row-font-title);
         active: root.selected;
         visible: root.has-detail && !root.progress-shown;
     }
@@ -771,8 +780,8 @@ component SettingsActionButton inherits Rectangle {
         ? (root.selected ? Theme.error : Theme.error-container)
         : (root.selected ? (Look.button-focus-set ? Look.button-focus : Theme.primary)
             : (Look.button-fill-set ? Look.button-fill : Theme.primary-container));
-    border-width: root.armed ? 2px : 0px;
-    border-color: Theme.error;
+    border-width: root.armed ? 2px : Look.button-border-w;
+    border-color: root.armed ? Theme.error : Look.button-border;
     opacity: root.enabled ? 1.0 : 0.38;
 
     MarqueeText {
@@ -784,9 +793,10 @@ component SettingsActionButton inherits Rectangle {
         text-color: root.armed ? Theme.on-error-container
             : root.danger
             ? (root.selected ? #690005 : Theme.on-error-container)
-            : (root.selected ? Theme.on-primary : Theme.on-primary-container);
+            : (root.selected ? Look.pick(Look.button-focus-text, Theme.on-primary) : Look.pick(Look.button-text, Theme.on-primary-container));
         text-size: root.two-lines ? 15px : 16px;
-        text-weight: 600;
+        text-weight: Look.button-weight;
+        text-font: Look.font(Look.button-font-title);
         align-center: true;
         active: root.selected;
     }
@@ -2596,6 +2606,10 @@ component SavesPage inherits Rectangle {
     in property <string> note;
     /* Opening: the content fades and rises in (the page itself is opaque). */
     in property <bool> open: false;
+    /* Start Game as the theme's parts (theming.md "Start Game parts"):
+     * 0 the whole page, 1 only the save cards (the `saves` list), 2 only
+     * the large preview of the chosen save (`save_preview`). */
+    in property <int> part: 0;
     out property <int> visible-cards: max(1, floor((root.width - 2 * root.pad + root.gap) / (root.card-w + root.gap)));
 
     /* Short screens (720x480 at scale 1.125: ~325 px of page): smaller
@@ -2607,19 +2621,19 @@ component SavesPage inherits Rectangle {
     property <length> thumb-h: (root.short ? 56px : 76px) * root.s;
     property <length> card-h: root.thumb-h + (root.short ? 36px : 40px) * root.s * Theme.text-scale;
     property <length> head-h: (root.short ? 40px : 52px) * root.s * Theme.text-scale;
-    property <length> row-y: root.height - 12px * root.s - root.card-h;
+    property <length> row-y: root.part == 1 ? max(0px, (root.height - root.card-h - 26px * root.s) / 2) + 26px * root.s : root.height - 12px * root.s - root.card-h;
     property <length> section-y: root.row-y - 26px * root.s;
-    property <length> preview-y: root.pad * 0.6 + root.head-h;
-    property <length> preview-h: root.section-y - 8px * root.s - root.preview-y;
+    property <length> preview-y: root.part == 2 ? 0px : root.pad * 0.6 + root.head-h;
+    property <length> preview-h: root.part == 2 ? root.height : root.section-y - 8px * root.s - root.preview-y;
     property <bool> fresh: root.index >= root.items.length;
     property <StartSheetItem> cur: root.fresh ? { label: "", detail: "", tile: "", short: "", latest: false, deleting: false, has-thumb: false }
         : root.items[root.index];
 
     clip: true;
-    background: Theme.background;
+    background: root.part == 0 ? Theme.background : transparent;
 
     /* The cover as the backdrop, then scrims (as Game Details). */
-    if root.has-cover: Image {
+    if root.part == 0 && root.has-cover: Image {
         width: parent.width; height: parent.height;
         source: root.cover;
         image-fit: ImageFit.cover;
@@ -2627,6 +2641,7 @@ component SavesPage inherits Rectangle {
     }
     Rectangle {
         width: parent.width; height: parent.height;
+        visible: root.part == 0;
         background: @linear-gradient(180deg, Theme.background.transparentize(0.35) 0%,
             Theme.background.transparentize(0.1) 60%, Theme.background 100%);
     }
@@ -2639,6 +2654,7 @@ component SavesPage inherits Rectangle {
         animate y { duration: 240ms * Motion.factor; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
         VerticalLayout {
             x: root.pad; y: root.pad * 0.6; width: root.width - 2 * root.pad; height: root.head-h;
+            visible: root.part == 0;
             spacing: 2px * root.s;
             alignment: center;
             MarqueeText {
@@ -2657,8 +2673,9 @@ component SavesPage inherits Rectangle {
 
         /* The selected save, large. */
         preview := Rectangle {
-            x: root.pad; y: root.preview-y;
-            width: root.width - 2 * root.pad; height: root.preview-h;
+            x: root.part == 2 ? 0px : root.pad; y: root.preview-y;
+            width: root.part == 2 ? root.width : root.width - 2 * root.pad; height: root.preview-h;
+            visible: root.part != 1;
             border-radius: Shape.large;
             background: #000000;
             border-width: root.cur.deleting ? 3px : 0px;
@@ -2736,6 +2753,7 @@ component SavesPage inherits Rectangle {
 
         Text {
             x: root.pad; y: root.section-y; width: root.width - 2 * root.pad; height: 20px * root.s;
+            visible: root.part != 2;
             vertical-alignment: center;
             text: root.items.length == 0 && root.note != "" ? root.note : root.section-label;
             color: root.items.length == 0 ? Theme.text-dim : Theme.text-secondary;
@@ -2746,6 +2764,7 @@ component SavesPage inherits Rectangle {
         /* The cards: the saves, then Start from the Beginning. */
         Rectangle {
             x: 0; y: root.row-y - 4px * root.s; width: root.width; height: root.card-h + 8px * root.s;
+            visible: root.part != 2;
             clip: true;
             for item[i] in root.items: save-card := Rectangle {
                 property <bool> sel: root.index == i;
@@ -3419,6 +3438,11 @@ export struct ThemeLive {
     bt-audio: bool,
     muted: bool,
     game-ok: bool,
+    /* system.name / system.count / section.title: the system on screen
+     * (a game list's, else the focused card's) and Home's section. */
+    sys-name: string,
+    sys-count: string,
+    section: string,
     game-name: string,
     game-system: string,
     game-last: string,
@@ -3840,6 +3864,9 @@ component ThemeElView inherits Rectangle {
                 : root.el.bind == "game.last_played" ? (root.live.game-ok ? root.live.game-last : "")
                 : root.el.bind == "game.playtime" ? (root.live.game-ok ? root.live.game-time : "")
                 : root.el.bind == "game.meta" ? (root.live.game-ok ? root.live.game-meta : "")
+                : root.el.bind == "system.name" ? root.live.sys-name
+                : root.el.bind == "system.count" ? root.live.sys-count
+                : root.el.bind == "section.title" ? root.live.section
                 : root.el.text;
         }
     }
@@ -4024,6 +4051,9 @@ component ThemeListView inherits Rectangle {
         property <int> d: self.i - root.f;
         property <bool> on: self.d == 0;
         property <bool> lit: self.on && root.l.active;
+        /* A system's game list hands over every game: only the cards
+         * near the focus are built. */
+        property <bool> near: abs(self.d) <= 60;
         property <int> lay: root.l.layout;
         /* carousel / shelf / hero go across, list and wheel down; a
          * "vertical" carousel is a list. */
@@ -4049,14 +4079,14 @@ component ThemeListView inherits Rectangle {
         opacity: self.lay == 3 ? max(0, 1 - abs(self.d) * 0.2) : 1;
         visible: self.lay == 3 ? abs(self.d) <= 5 : self.lay == 4 ? abs(self.d) <= 1 : true;
         animate x, y, width, height { duration: 170ms * Motion.factor; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
-        if root.l.tmpl.length == 0: HomeCardView {
+        if item.near && root.l.tmpl.length == 0: HomeCardView {
             width: parent.width; height: parent.height;
             card: card;
             focused: item.lit;
             draw-ring: root.l.ring;
             unavailable-label: root.unavailable-label;
         }
-        if root.l.tmpl.length > 0: Rectangle {
+        if item.near && root.l.tmpl.length > 0: Rectangle {
             width: parent.width; height: parent.height;
             for t in root.l.tmpl: ThemeItemElView {
                 el: t; card: card; focused: item.lit; k: item.sc;
@@ -4252,6 +4282,10 @@ export component HomeWindow inherits Window {
      * nuubOS's rows; the focused card of the active list. */
     in-out property <bool> theme-engine: false;
     in-out property <[ThemeList]> theme-lists: [];
+    /* A system's games by the engine (themelists.rs configure_library):
+     * the layout and card of the theme over library-games. */
+    in-out property <bool> theme-library-on: false;
+    in-out property <ThemeList> theme-library;
     in-out property <HomeCard> theme-focus-card;
     in-out property <bool> theme-focus-valid: false;
     in-out property <bool> theme-rows-info: true;
@@ -4268,6 +4302,9 @@ export component HomeWindow inherits Window {
     in-out property <ThemeRect> theme-list;
     in-out property <ThemeRect> theme-details;
     in-out property <ThemeRect> theme-start;
+    /* Start Game as parts: the save cards in theme-start, the preview here. */
+    in-out property <bool> theme-start-parts: false;
+    in-out property <ThemeEl> theme-start-preview;
     property <bool> game-list-shown: root.library-open && !root.settings-open && !root.find-open
         && !root.details-page && !root.start-sheet-open;
     property <bool> home-shown: !root.settings-open && !root.library-open && !root.find-open;
@@ -4390,6 +4427,12 @@ export component HomeWindow inherits Window {
         battery: root.battery-percent, battery-state: root.battery-state, battery-label: root.battery-label,
         saver: root.system-effective-profile == "battery-saver", bt-audio: root.audio-bluetooth-available, muted: root.audio-muted,
         game-ok: root.home-focus-valid && root.home-focused.kind == 0,
+        sys-name: root.library-open ? root.library-title
+            : !root.home-focus-valid ? "" : root.home-focused.kind == 3 ? root.home-focused.title : root.home-focused.system-name,
+        sys-count: root.library-open ? root.library-detail : root.home-focus-valid && root.home-focused.kind == 3 ? root.home-focused.detail : "",
+        section: root.library-open ? root.library-title
+            : root.home-row == 0 ? root.i18n-strings[0] : root.home-row == 1 ? root.i18n-strings[840]
+            : root.home-row == 2 ? root.i18n-strings[537] : root.i18n-strings[135],
         game-name: root.home-focused.title, game-system: root.home-focused.system-name,
         game-last: root.home-focused.last-played, game-time: root.home-focused.play-time,
         cover: root.home-focused.cover, has-cover: root.home-focus-valid && root.home-focused.kind == 0 && root.home-focused.has-cover,
@@ -6002,7 +6045,7 @@ export component HomeWindow inherits Window {
                 y: root.theme-list.w > 0 ? root.theme-list.y - home-view.y : root.home-top-pad;
                 width: root.library-w;
                 height: root.library-area-h;
-                visible: root.library-open;
+                visible: root.library-open && !root.theme-library-on;
 
                 property <length> step: root.library-cell-h + root.home-gap;
                 property <int> focus-row: floor(root.library-index / root.library-columns);
@@ -6294,6 +6337,18 @@ export component HomeWindow inherits Window {
             l: l;
             unavailable-label: root.i18n-strings[205];
         }
+        if root.theme-library-on && root.game-list-shown: ThemeListView {
+            l: {
+                id: root.theme-library.id, x: root.theme-library.x, y: root.theme-library.y,
+                w: root.theme-library.w, h: root.theme-library.h, layout: root.theme-library.layout,
+                iw: root.theme-library.iw, ih: root.theme-library.ih, gap: root.theme-library.gap,
+                cols: root.theme-library.cols, focus: root.library-index, first: 0,
+                count: root.library-games.length, active: true, scale: root.theme-library.scale,
+                ring: root.theme-library.ring, center: root.theme-library.center,
+                vertical: root.theme-library.vertical, items: root.library-games, tmpl: root.theme-library.tmpl,
+            };
+            unavailable-label: root.i18n-strings[205];
+        }
         for el in root.theme-home: ThemeElView {
             visible: root.home-shown && el.front;
             el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
@@ -6338,6 +6393,8 @@ export component HomeWindow inherits Window {
                 y: (parent.height - self.height) / 2;
                 background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
                 border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.extra-large;
+                border-width: Look.popup-border-w;
+                border-color: Look.popup-border;
                 clip: true;
                 MarqueeText {
                     x: 22px; y: 14px; width: parent.width - 44px; height: 30px;
@@ -6413,7 +6470,33 @@ export component HomeWindow inherits Window {
             height: root.theme-start.w > 0 ? root.theme-start.h : parent.height - 102px;
             open: root.start-sheet-open;
             visible: root.start-sheet-open && !root.settings-open;
-            s: min(root.home-s, max(1.0, self.width / 640px));
+            part: root.theme-start-parts ? 1 : 0;
+            s: min(root.home-s, max(1.0, root.theme-start-parts ? root.width / 640px : self.width / 640px));
+            title: root.start-sheet-title;
+            system-name: root.start-sheet-system;
+            cover: root.start-sheet-cover;
+            has-cover: root.start-sheet-has-cover;
+            items: root.start-sheet-items;
+            index: root.start-sheet-index;
+            scroll: root.start-sheet-scroll;
+            hardcore: root.start-sheet-hardcore;
+            continue-label: root.i18n-strings[763];
+            fresh-label: root.i18n-strings[764];
+            section-label: root.i18n-strings[904];
+            latest-label: root.i18n-strings[905];
+            note: root.start-sheet-hardcore ? root.i18n-strings[911]
+                : root.start-sheet-items.length == 0 ? root.i18n-strings[906] : "";
+        }
+        /* Start Game's large preview as a part of its own. */
+        if root.theme-start-parts: SavesPage {
+            x: root.theme-start-preview.x; y: root.theme-start-preview.y;
+            width: root.theme-start-preview.w; height: root.theme-start-preview.h;
+            border-radius: root.theme-start-preview.radius;
+            accessible-role: groupbox; accessible-id: "t:el:" + root.theme-start-preview.id;
+            open: root.start-sheet-open;
+            visible: root.start-sheet-open && !root.settings-open;
+            part: 2;
+            s: min(root.home-s, max(1.0, root.width / 640px));
             title: root.start-sheet-title;
             system-name: root.start-sheet-system;
             cover: root.start-sheet-cover;
@@ -6468,8 +6551,8 @@ export component HomeWindow inherits Window {
                 width: root.settings-rail-width;
                 visible: !root.app-shell && !root.shell-covered;
                 height: parent.height - 70px;
-                background: Theme.surface-container-low;
-                border-radius: Shape.large;
+                background: Look.pick(Look.menu-fill, Theme.surface-container-low);
+                border-radius: Look.menu-radius >= 0 ? Look.menu-radius : Shape.large;
                 clip: true;
                 /* Eight categories do not fit at 640x480: the rail scrolls
                  * just enough to keep the selected one visible. */
@@ -6555,14 +6638,22 @@ export component HomeWindow inherits Window {
                 /* Full screen application page: the app's colour washes down
                  * from the top and its name sits above the title, like AppPage. */
                 if root.app-shell: Rectangle {
+                    x: 0; y: 0; width: parent.width; height: root.settings-content-y - 6px;
+                    accessible-role: groupbox; accessible-id: "t:app_page";
+                }
+                if root.app-shell && Look.app-header == 0: Rectangle {
                     x: 0; y: 0; width: parent.width; height: root.settings-content-y + 24px;
-                    background: @linear-gradient(180deg, Theme.primary.transparentize(0.68) 0%, Theme.background.transparentize(1.0) 100%);
+                    background: @linear-gradient(180deg, Look.pick(Look.app-color, Theme.primary).transparentize(0.68) 0%, Theme.background.transparentize(1.0) 100%);
+                }
+                if root.app-shell && Look.app-header == 1: Rectangle {
+                    x: 0; y: 0; width: parent.width; height: root.settings-content-y - 6px;
+                    background: Look.pick(Look.app-color, Theme.primary).transparentize(0.6);
                 }
                 if root.app-shell: MarqueeText {
                     x: root.settings-content-x; y: 6px;
                     width: root.settings-content-width; height: 16px;
                     label: root.app-shell-kicker.to-uppercase();
-                    text-color: Theme.primary;
+                    text-color: Look.pick(Look.app-color, Theme.primary);
                     text-size: 12px;
                     text-weight: 700;
                     text-letter-spacing: 1.2px;
@@ -6653,9 +6744,12 @@ export component HomeWindow inherits Window {
                         : root.settings-title-view == 75 ? root.i18n-strings[1435]
                         : root.settings-title-view == 76 || root.settings-title-view == 77 ? root.i18n-strings[1454]
                         : root.i18n-strings[3];
-                    text-color: Theme.text;
-                    text-size: 26px;
-                    text-weight: 700;
+                    accessible-role: groupbox;
+                    accessible-id: "t:page_title";
+                    text-color: Look.pick(Look.title-color, Theme.text);
+                    text-size: Look.title-size;
+                    text-weight: Look.title-weight;
+                    text-font: Look.font(Look.title-font-title);
                 }
 
                 /* One sticky section header for every page. It names the section
@@ -9444,6 +9538,8 @@ export component HomeWindow inherits Window {
             /* M3 dialog: tonal surface, extra-large shape. */
             background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
             border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.extra-large;
+            border-width: Look.popup-border-w;
+            border-color: Look.popup-border;
             clip: true;
 
             title := Text {
@@ -9494,6 +9590,8 @@ export component HomeWindow inherits Window {
             /* M3 dialog: tonal surface, extra-large shape. */
             background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
             border-radius: Look.popup-radius >= 0 ? Look.popup-radius : Shape.extra-large;
+            border-width: Look.popup-border-w;
+            border-color: Look.popup-border;
 
             MarqueeText {
                 x: 22px; y: 14px;

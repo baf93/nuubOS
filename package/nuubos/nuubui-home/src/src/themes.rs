@@ -73,7 +73,13 @@ pub fn load(file: &str) -> Vec<(String, String)> {
         .find_map(|l| l.strip_prefix("font.ui="))
         .map(|f| if f.starts_with('/') { f.to_owned() } else { format!("{dir}/{f}") })
         .unwrap_or_default();
+    let title = text
+        .lines()
+        .find_map(|l| l.strip_prefix("font.title="))
+        .map(|f| if f.starts_with('/') { f.to_owned() } else { format!("{dir}/{f}") })
+        .unwrap_or_default();
     std::iter::once(("font.ui".to_owned(), font))
+        .chain(std::iter::once(("font.title".to_owned(), title)))
         .chain(std::iter::once(("dir".to_owned(), dir.clone())))
         .chain(DEFAULTS
         .iter()
@@ -157,12 +163,44 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
      * the list; rectangles relative to the card). */
     let mut home_lists: Vec<(String, (f32, f32, f32, f32), Vec<(String, String)>)> = vec![];
     let mut tmpl: Vec<(String, String, ThemeEl)> = vec![];
+    /* A system's games (game_list) drawn by the engine too: its list,
+     * props and card template (theming.md "Game list engine"). */
+    let mut lib_list: Option<(String, (f32, f32, f32, f32), Vec<(String, String)>)> = None;
+    let mut lib_tmpl: Vec<ThemeEl> = vec![];
     for line in text.lines() {
         let f: Vec<&str> = line.split('\t').collect();
         let page = f.get(1).and_then(|p| PAGES.iter().position(|x| x == p));
         if f.len() >= 11 && f[0] == "E" && f[1] == "home" && f[3].is_empty() && f[4] == "list" {
             let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
             home_lists.push((f[2].to_owned(), (n(5) * sx, n(6) * sy, n(7) * sx, n(8) * sy), vec![]));
+        }
+        if f.len() >= 11 && f[0] == "E" && f[1] == "game_list" && f[3].is_empty() && f[4] == "list" && lib_list.is_none() {
+            let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+            lib_list = Some((f[2].to_owned(), (n(5) * sx, n(6) * sy, n(7) * sx, n(8) * sy), vec![]));
+        }
+        if f.len() >= 11 && f[0] == "E" && f[1] == "game_list" && !f[3].is_empty() && lib_list.as_ref().is_some_and(|(id, ..)| id == f[3]) {
+            let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+            lib_tmpl.push(ThemeEl {
+                kind: f[4].into(),
+                page: f[1].into(),
+                x: n(5) * sx, y: n(6) * sy, w: n(7) * sx, h: n(8) * sy,
+                rot: n(9),
+                ink: parse_color(DEFAULTS[5].1).unwrap_or_default(),
+                size: 16.0 * u * sy,
+                id: f[2].into(),
+                ..Default::default()
+            });
+            continue;
+        }
+        if f.len() >= 5 && f[0] == "P" && f[1] == "game_list" {
+            if let Some((id, _, props)) = lib_list.as_mut() {
+                if id == f[2] {
+                    props.push((f[3].to_owned(), f[4].to_owned()));
+                } else if let Some(el) = lib_tmpl.iter_mut().find(|e| e.id.as_str() == f[2]) {
+                    el_prop(el, f[3], f[4], dir, u * sy);
+                    continue;
+                }
+            }
         }
         if f.len() >= 11 && f[0] == "E" && f[1] == "home" && !f[3].is_empty() && home_lists.iter().any(|(id, ..)| id == f[3]) {
             let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
@@ -228,37 +266,27 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
     let us = u * sy;
     let specs: Vec<crate::themelists::ListSpec> = home_lists
         .iter()
-        .filter_map(|(id, (x, y, w, h), props)| {
+        .filter_map(|(id, rect, props)| {
             let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
-            let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok());
-            let bind = get("bind").unwrap_or("rows");
-            if bind == "rows" {
+            if get("bind").unwrap_or("rows") == "rows" {
                 return None;
             }
-            let layout = crate::themelists::ListSpec::layout_of(get("layout").unwrap_or("carousel"));
-            let flag = |k: &str| get(k).map(|v| v == "true");
-            Some(crate::themelists::ListSpec {
-                id: id.clone(),
-                bind: bind.to_owned(),
-                scope: get("scope").unwrap_or("").to_owned(),
-                layout,
-                x: *x, y: *y, w: *w, h: *h,
-                iw: num("item.0").or_else(|| num("params.item.0")).unwrap_or(0.0) * us,
-                ih: num("item.1").or_else(|| num("params.item.1")).unwrap_or(0.0) * us,
-                gap: num("gap").unwrap_or(12.0).clamp(0.0, 200.0) * us,
-                cols: num("columns").map(|c| c as i32).unwrap_or(0),
-                scale: num("focus_scale").unwrap_or(if matches!(layout, 0 | 5) { 1.06 } else { 1.0 }).clamp(0.5, 1.6),
-                ring: flag("ring").unwrap_or(true),
-                center: flag("center"),
-                vertical: get("direction") == Some("vertical"),
-                wrap: flag("wrap"),
-                nav: ["up", "down", "left", "right"].map(|d| get(&format!("nav.{d}")).unwrap_or("").to_owned()),
-                tmpl: tmpl.iter().filter(|(p, ..)| p == id).map(|(.., e)| e.clone()).collect(),
-            })
+            Some(list_spec(id, *rect, props, tmpl.iter().filter(|(p, ..)| p == id).map(|(.., e)| e.clone()).collect(), us))
         })
         .collect();
     let engine = !specs.is_empty();
     crate::themelists::configure(ui, specs, us);
+    /* The game list by the engine: any layout but nuubOS's grid, or the
+     * grid with the theme's own card (a template or a card size). */
+    let lib = lib_list.and_then(|(id, rect, props)| {
+        let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
+        let own = get("layout").is_some_and(|l| l != "grid") || !lib_tmpl.is_empty() || get("item.0").is_some();
+        own.then(|| list_spec(&id, rect, &props, lib_tmpl, us))
+    });
+    if lib.is_some() {
+        rects[1] = None;
+    }
+    crate::themelists::configure_library(ui, lib, us);
     if engine {
         rects[0] = None;
         list_ids[0].clear();
@@ -283,6 +311,12 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
         rects[2] = None;
         list_ids[2].clear();
     }
+    /* Start Game as parts: its large preview placed by the theme; the
+     * `saves` list then holds only the save cards. */
+    let preview = els.iter().position(|(p, _, e)| p == "start_game" && e.kind == "save_preview").map(|i| els.remove(i).2);
+    els.retain(|(p, _, e)| !(p == "start_game" && e.kind == "save_preview"));
+    ui.set_theme_start_parts(preview.is_some() && rects[3].is_some());
+    ui.set_theme_start_preview(preview.unwrap_or_default());
     let (home, pages): (Vec<_>, Vec<_>) = els.into_iter().map(|(p, _, e)| (p, e)).partition(|(p, _)| p == "home");
     ui.set_theme_home(slint::ModelRc::new(VecModel::from(home.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
     ui.set_theme_pages(slint::ModelRc::new(VecModel::from(pages.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
@@ -306,6 +340,32 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
     ui.set_theme_list(r(1));
     ui.set_theme_details(r(2));
     ui.set_theme_start(r(3));
+}
+
+/* An engine list from its layout rows (theming.md "Home engine"). */
+fn list_spec(id: &str, (x, y, w, h): (f32, f32, f32, f32), props: &[(String, String)], tmpl: Vec<ThemeEl>, us: f32) -> crate::themelists::ListSpec {
+    let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
+    let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok());
+    let layout = crate::themelists::ListSpec::layout_of(get("layout").unwrap_or("carousel"));
+    let flag = |k: &str| get(k).map(|v| v == "true");
+    crate::themelists::ListSpec {
+        id: id.to_owned(),
+        bind: get("bind").unwrap_or("games").to_owned(),
+        scope: get("scope").unwrap_or("").to_owned(),
+        layout,
+        x, y, w, h,
+        iw: num("item.0").or_else(|| num("params.item.0")).unwrap_or(0.0) * us,
+        ih: num("item.1").or_else(|| num("params.item.1")).unwrap_or(0.0) * us,
+        gap: num("gap").unwrap_or(12.0).clamp(0.0, 200.0) * us,
+        cols: num("columns").map(|c| c as i32).unwrap_or(0),
+        scale: num("focus_scale").unwrap_or(if matches!(layout, 0 | 5) { 1.06 } else { 1.0 }).clamp(0.5, 1.6),
+        ring: flag("ring").unwrap_or(true),
+        center: flag("center"),
+        vertical: get("direction") == Some("vertical"),
+        wrap: flag("wrap"),
+        nav: ["up", "down", "left", "right"].map(|d| get(&format!("nav.{d}")).unwrap_or("").to_owned()),
+        tmpl,
+    }
 }
 
 /* One property of a theme element (layout P row); lengths in u. */
@@ -506,6 +566,54 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     set_color(color("toggle.color"), &|c| look.set_toggle_color(c), &|b| look.set_toggle_color_set(b));
     look.set_slider_thin(get("slider.variant") == Some("thin"));
     set_color(color("slider.color"), &|c| look.set_slider_color(c), &|b| look.set_slider_color_set(b));
+    /* Controls style (theming.md "Controls style"): unset = nuubOS's. */
+    let none = Color::from_argb_u8(0, 0, 0, 0);
+    let ink = |k: &str| color(k).unwrap_or(none);
+    look.set_row_text(ink("list_row.text"));
+    look.set_row_focus_text(ink("list_row.focus_text"));
+    look.set_row_detail(ink("list_row.detail"));
+    look.set_row_value(ink("list_row.value"));
+    look.set_row_border(ink("list_row.border"));
+    look.set_row_border_w(px("list_row.border_w", 0.0, 6.0).unwrap_or(-1.0));
+    look.set_row_size(px("list_row.size", 12.0, 24.0).unwrap_or(17.0));
+    look.set_row_weight(px("list_row.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(0));
+    look.set_row_font_title(get("list_row.font") == Some("title"));
+    look.set_button_text(ink("button.text"));
+    look.set_button_focus_text(ink("button.focus_text"));
+    look.set_button_border(ink("button.border"));
+    look.set_button_border_w(px("button.border_w", 0.0, 6.0).unwrap_or(0.0));
+    look.set_button_weight(px("button.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(600));
+    look.set_button_font_title(get("button.font") == Some("title"));
+    look.set_section_font_title(get("section_title.font") != Some("ui"));
+    look.set_chevron_size(px("chevron.size", 12.0, 32.0).unwrap_or(22.0));
+    look.set_toggle_off(ink("toggle.off"));
+    look.set_toggle_knob(ink("toggle.knob"));
+    look.set_toggle_knob_off(ink("toggle.knob_off"));
+    look.set_slider_track(ink("slider.track"));
+    look.set_slider_knob(ink("slider.knob"));
+    look.set_slider_knob_shape(match get("slider.knob_shape") { Some("bar") => 1, Some("round") => 2, Some("square") => 3, Some("none") => 4, _ => 0 });
+    look.set_slider_thickness(px("slider.thickness", 2.0, 14.0).unwrap_or(-1.0));
+    look.set_popup_border(ink("popup.border"));
+    look.set_popup_border_w(px("popup.border_w", 0.0, 6.0).unwrap_or(0.0));
+    /* Settings' category menu and page titles, an app page's header, the
+     * on-screen keyboard (theming.md "Controls style"). */
+    look.set_menu_fill(ink("settings_menu.fill"));
+    look.set_menu_focus_fill(ink("settings_menu.focus_fill"));
+    look.set_menu_text(ink("settings_menu.text"));
+    look.set_menu_focus_text(ink("settings_menu.focus_text"));
+    look.set_menu_radius(px("settings_menu.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+    look.set_menu_font_title(get("settings_menu.font") == Some("title"));
+    look.set_title_color(ink("page_title.color"));
+    look.set_title_size(px("page_title.size", 18.0, 36.0).unwrap_or(26.0));
+    look.set_title_weight(px("page_title.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(700));
+    look.set_title_font_title(get("page_title.font") != Some("ui"));
+    look.set_app_header(match get("app_page.variant") { Some("solid") => 1, Some("none") => 2, _ => 0 });
+    look.set_app_color(ink("app_page.color"));
+    look.set_kb_fill(ink("keyboard.fill"));
+    look.set_kb_key(ink("keyboard.key"));
+    look.set_kb_key_focus(ink("keyboard.key_focus"));
+    look.set_kb_text(ink("keyboard.text"));
+    look.set_kb_radius(px("keyboard.radius.px", 0.0, 48.0).unwrap_or(-1.0));
     look.set_popup_radius(px("popup.radius.px", 0.0, 48.0).unwrap_or(-1.0));
     set_color(color("popup.fill"), &|c| look.set_popup_fill(c), &|b| look.set_popup_fill_set(b));
     /* user_picker: the login screen. */
@@ -639,7 +747,14 @@ pub fn apply(ui: &HomeWindow, tokens: &[(String, String)]) {
         match k.as_str() {
             "font.ui" => {
                 let family = font_family(v).unwrap_or_else(|| "Cantarell".to_owned());
+                ui.global::<Look>().set_font_ui(family.as_str().into());
                 ui.set_theme_font_family(family.into());
+                continue;
+            }
+            /* fonts.title: section titles, and rows / buttons that ask
+             * for it ("" = the UI's font). */
+            "font.title" => {
+                ui.global::<Look>().set_font_title(font_family(v).unwrap_or_default().into());
                 continue;
             }
             "motion.speed" => {

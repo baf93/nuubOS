@@ -629,7 +629,60 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     for (w, h) in sizes {
         shot(win, w, h, "theme_qm_controls");
     }
+    /* Controls style of the Quick Menu: row text, border, size and
+     * weight, switch / slider parts, panel and popup borders. */
+    look.set_row_text(c(0xff, 0xe6, 0xc0));
+    look.set_row_focus_text(c(0xff, 0xff, 0xff));
+    look.set_row_value(c(0xff, 0xb3, 0x47));
+    look.set_row_border(c(0x5a, 0x40, 0x20));
+    look.set_row_border_w(2.0);
+    look.set_row_size(18.0);
+    look.set_row_weight(700);
+    look.set_toggle_off(c(0x40, 0x30, 0x20));
+    look.set_toggle_knob(c(0x1a, 0x10, 0x05));
+    look.set_slider_track(c(0x40, 0x30, 0x20));
+    look.set_slider_knob(c(0xff, 0xe6, 0xc0));
+    look.set_slider_knob_shape(2);
+    look.set_slider_thickness(8.0);
+    look.set_panel_border(c(0xff, 0xb3, 0x47));
+    look.set_panel_border_w(2.0);
+    look.set_popup_border(c(0xff, 0xb3, 0x47));
+    look.set_popup_border_w(2.0);
+    for (w, h) in sizes {
+        shot(win, w, h, "theme_qm_style");
+    }
+    /* quick_menu.side right: the panel and its dropdowns on the right. */
+    look.set_panel_right(true);
+    for (w, h) in sizes {
+        shot(win, w, h, "theme_qm_right");
+    }
+    look.set_panel_right(false);
     qm.set_audio_output_dropdown_open(false);
+    /* The volume indicator (component osd): the card, a pill at the top,
+     * a bare bar in the centre. */
+    qm.set_menu_panel_visible(false);
+    qm.set_volume_osd_title(t(240));
+    qm.set_volume_osd_detail("64%".into());
+    qm.set_volume_osd_fraction(0.64);
+    qm.set_volume_osd_visible(true);
+    for (w, h) in sizes {
+        shot(win, w, h, "theme_osd_card");
+    }
+    look.set_osd_variant(1);
+    look.set_osd_position(1);
+    look.set_osd_fill(c(0x2a, 0x1d, 0x10));
+    look.set_osd_border(c(0xff, 0xb3, 0x47));
+    look.set_osd_border_w(2.0);
+    for (w, h) in sizes {
+        shot(win, w, h, "theme_osd_pill");
+    }
+    look.set_osd_variant(2);
+    look.set_osd_position(2);
+    for (w, h) in sizes {
+        shot(win, w, h, "theme_osd_bar");
+    }
+    qm.set_volume_osd_visible(false);
+    qm.set_menu_panel_visible(true);
     qm.hide().unwrap();
     drop(qm);
     let card = NotificationWindow::new().unwrap();
@@ -2573,11 +2626,33 @@ fn main() {
         ui.set_settings_dialog_title(s(ui, 907).into()); ui.set_settings_dialog_body(s(ui, 908).into());
         ui.set_settings_dialog_confirm(s(ui, 909).into()); ui.set_settings_dialog_index(1); ui.set_settings_dialog_open(true);
     })));
+    /* Controls style (theming.md "Controls style"): row text, borders,
+     * size, weight and the title font; switch and slider parts; popup
+     * border. */
+    scenes.push(("theme_controls_style", Box::new(|ui| {
+        let l = ui.global::<Look>();
+        let c = |r, g, b| slint::Color::from_rgb_u8(r, g, b);
+        l.set_row_text(c(0xff, 0xe6, 0xc0)); l.set_row_focus_text(c(0x1a, 0x10, 0x05)); l.set_row_value(c(0xff, 0xb3, 0x47));
+        l.set_row_detail(c(0xc0, 0x90, 0x60)); l.set_row_border(c(0xff, 0xb3, 0x47)); l.set_row_border_w(2.0);
+        l.set_row_size(19.0); l.set_row_weight(700); l.set_row_focus(c(0xff, 0xb3, 0x47)); l.set_row_focus_set(true);
+        l.set_chevron_size(28.0);
+        l.set_toggle_off(c(0x40, 0x30, 0x20)); l.set_toggle_knob(c(0x1a, 0x10, 0x05)); l.set_toggle_knob_off(c(0xa0, 0x80, 0x60));
+        l.set_slider_track(c(0x40, 0x30, 0x20)); l.set_slider_knob(c(0xff, 0xe6, 0xc0)); l.set_slider_knob_shape(3); l.set_slider_thickness(8.0);
+        l.set_popup_border(c(0xff, 0xb3, 0x47)); l.set_popup_border_w(3.0);
+        l.set_button_text(c(0xff, 0xe6, 0xc0)); l.set_button_border(c(0xff, 0xb3, 0x47)); l.set_button_border_w(2.0); l.set_button_weight(800);
+        ui.set_settings_dialog_open(false);
+    })));
     /* Inner pages of a theme: a game grid with 3 columns and no info
      * panel, Game Details with the cover on the right. */
     scenes.push(("theme_pages_grid", Box::new(|ui| {
         ui.set_settings_dialog_open(false); ui.set_settings_open(false); ui.set_details_active(false);
         let l = ui.global::<Look>();
+        let none = slint::Color::from_argb_u8(0, 0, 0, 0);
+        for f in [Look::set_row_text, Look::set_row_focus_text, Look::set_row_value, Look::set_row_detail, Look::set_row_border,
+                  Look::set_toggle_off, Look::set_toggle_knob, Look::set_toggle_knob_off, Look::set_slider_track, Look::set_slider_knob,
+                  Look::set_popup_border, Look::set_button_text, Look::set_button_border] { f(&l, none); }
+        l.set_row_border_w(-1.0); l.set_row_size(17.0); l.set_row_weight(0); l.set_row_focus_set(false); l.set_chevron_size(22.0);
+        l.set_slider_knob_shape(0); l.set_slider_thickness(-1.0); l.set_popup_border_w(0.0); l.set_button_border_w(0.0); l.set_button_weight(600);
         l.set_list_columns(3);
         l.set_list_info(false);
         ui.set_library_list(false); ui.set_library_index(4); ui.set_library_open(true);
@@ -2667,8 +2742,41 @@ fn main() {
         ui.set_start_sheet_title("Tobu Tobu Girl Deluxe".into()); ui.set_start_sheet_system("Game Boy Color".into());
         ui.set_start_sheet_open(true);
     })));
+    /* Start Game as parts (theming.md "Start Game parts"): the save
+     * cards in a strip at the bottom, the large preview in a framed box,
+     * the game's name as the theme's text. */
+    scenes.push(("theme_start_parts", Box::new(|ui| {
+        let mut title = el("start_game", "text", 24.0, 56.0, 592.0, 40.0, (0, 0, 0), true);
+        title.bind = "game.name".into(); title.size = 26.0; title.weight = 800; title.align = 1;
+        ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(vec![
+            el("start_game", "rect", 0.0, 300.0, 640.0, 128.0, (0x1a, 0x14, 0x30), false), title]))));
+        ui.set_theme_start(ThemeRect { x: 0.0, y: 300.0, w: 640.0, h: 128.0, ..Default::default() });
+        let mut pv = el("start_game", "save_preview", 120.0, 100.0, 400.0, 190.0, (0, 0, 0), false); pv.radius = 18.0;
+        ui.set_theme_start_preview(pv);
+        ui.set_theme_start_parts(true);
+        ui.set_start_sheet_index(1);
+    })));
+    /* A system's games by the engine: a wheel of wide cards with the
+     * theme's own card design (theming.md "Game list engine"). */
+    scenes.push(("theme_library_engine", Box::new(|ui| {
+        ui.set_start_sheet_open(false); ui.set_theme_start_parts(false);
+        ui.set_theme_start(ThemeRect::default());
+        ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(Vec::<ThemeEl>::new()))));
+        let mut wheel = spec("games", "games", themelists::WHEEL, (180.0, 50.0, 440.0, 378.0));
+        wheel.iw = 360.0; wheel.ih = 64.0; wheel.scale = 1.08;
+        let mut back = tel("rect", "", 0.0, 0.0, 360.0, 64.0); back.fill = slint::Color::from_rgb_u8(0x24, 0x1c, 0x40); back.radius = 14.0;
+        let mut cover = tel("cover", "", 8.0, 6.0, 40.0, 52.0); cover.radius = 6.0;
+        let mut title = tel("text", "item.title", 60.0, 10.0, 290.0, 26.0); title.size = 16.0; title.weight = 700;
+        let mut sys = tel("text", "item.detail", 60.0, 36.0, 290.0, 20.0); sys.size = 12.0;
+        sys.ink = slint::Color::from_rgb_u8(0xb0, 0xa8, 0xd0);
+        wheel.tmpl = vec![back, cover, title, sys];
+        themelists::configure_library(ui, Some(wheel), 1.0);
+        ui.set_library_index(3); ui.set_library_open(true);
+    })));
     /* Settings → General → Theme: the gallery (themes.rs builds it). */
     scenes.push(("theme_gallery", Box::new(|ui| {
+        themelists::configure_library(ui, None, 1.0);
+        ui.set_library_open(false);
         ui.set_start_sheet_open(false);
         ui.set_theme_start(ThemeRect::default());
         ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(Vec::<ThemeEl>::new()))));
