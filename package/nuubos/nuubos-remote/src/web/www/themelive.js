@@ -11,7 +11,7 @@
  * four screen shapes stays as the "All Shapes" mode (themestudio.js). */
 
 const TL = {
-  mode: 'live', map: null, stamp: 0, busy: false, offline: false, part: null, idx: -1, hover: null,
+  mode: 'shapes', map: null, stamp: 0, busy: false, offline: false, part: null, idx: -1, hover: null,
   timer: null, queued: false, cls: null, drag: null,
 };
 
@@ -212,7 +212,7 @@ function tlSelect(part, idx, paint = true) {
   } else {
     TS.sel = null;
   }
-  if (paint) tlPaint();
+  if (paint) tsRepaint();
 }
 
 function tlStage(view) {
@@ -513,15 +513,25 @@ function tlImageField(part, key, cur, set) {
  * a hint says how to get one. */
 function tlSystemArt(kind) {
   const o = tsDoc();
-  const sys = TL.map && TL.map.system;
+  /* The system: the one picked here, else the one on the console. */
+  const sys = TS.sys || (TL.map && TL.map.system) || '';
   const comp = kind === 'background' ? 'background' : 'system_logo';
   const key = kind === 'background' ? 'systems' : 'images';
   const map = ((o.components || {})[comp] || {})[key] || {};
   const nodes = [h('h3', { text: T(kind === 'background' ? 'tl_sys_bg' : 'tl_sys_logo') })];
   const count = Object.keys(map).length;
   if (count) nodes.push(h('p', { class: 'ts-hint', text: T('tl_sys_count', count) }));
+  if (!TS.systems) {
+    TS.systems = [];
+    get('library').then((l) => { TS.systems = rows(l.system).map((r) => [r[0], r[1]]); tsRepaint(); }).catch(() => {});
+  }
+  const pickSys = h('select', { class: 'input ts-sys', 'aria-label': T('tl_sys_pick'), data: { key: 'tl-sys-pick-' + kind } },
+    h('option', { value: '', text: T('tl_sys_pick') }),
+    ...TS.systems.map(([id, name]) => h('option', { value: id, text: (map[id] ? '● ' : '') + name, selected: id === sys ? true : null })));
+  pickSys.addEventListener('change', () => { TS.sys = pickSys.value; tsRepaint(); });
+  nodes.push(pickSys);
   if (!sys) {
-    nodes.push(h('p', { class: 'ts-hint', text: T('tl_sys_hint') }));
+    nodes.push(h('p', { class: 'ts-hint', text: T('tl_sys_hint2') }));
     return nodes;
   }
   const set = (v) => tsEdit((x) => {
@@ -550,7 +560,8 @@ function tlSystemArt(kind) {
     input.click();
   };
   const cur = map[sys];
-  nodes.push(h('div', { class: 'tl-zone' }, h('span', { text: TL.map.system_name || sys }),
+  const sysName = (TS.systems.find(([id]) => id === sys) || [])[1] || (TL.map && TL.map.system === sys && TL.map.system_name) || sys;
+  nodes.push(h('div', { class: 'tl-zone' }, h('span', { text: sysName }),
     button(cur ? T('tl_replace') : T('tl_upload'), pick, { icon: 'image', key: 'tl-sys-' + kind }),
     cur ? button(T('tl_none'), () => set(undefined), { key: 'tl-sys-x-' + kind }) : null));
   return nodes;
@@ -783,9 +794,15 @@ function tlAdd(x) {
   tlPaint();
 }
 
+/* "Try on the Console": the console's own screen, opened on the scene
+ * being edited when a button reaches it; back to the canvas. */
 function tlMode(mode) {
   TL.mode = mode;
-  TS.root.querySelectorAll('.tl-mode button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
   TS.root.classList.toggle('tl-live', mode === 'live');
-  if (mode === 'live') { tlPaint(); tlRefresh(0); } else tsPaint();
+  TL.part = null;
+  if (mode === 'live') {
+    tlPaint();
+    const key = { settings: 'settings', quick_menu: 'quick_menu' }[TS.scene];
+    if (key) tlKey(key); else tlRefresh(0);
+  } else tsPaint();
 }

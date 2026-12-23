@@ -6,9 +6,10 @@ to sign in, build its rail and render every page's frame, so a script that
 does not parse or throws while loading shows up as a browser console error.
 
 The theme editor's source (theme_source) is a small free-layout theme, so
-the Theme Studio draws its canvas, layers and panels (#/themes/qa/shapes);
+the Theme Studio draws its canvas, layers and panels (#/themes/qa; qa2 has
+no layout of its own: its scenes open taken apart);
 studio.view answers a console map and /api/studio.png a picture, so the
-live view draws the screen and its parts (#/themes/qa).
+live view draws the screen and its parts (#/themes/qa/live).
 
 usage: python3 -I fake_web.py WWW_DIR PORT
 """
@@ -89,7 +90,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ['nuubos', 'nuubOS', 'nuubOS', '1.0', '1', '/usr/share/nuubos/themes/nuubos', 'main'],
                 ['qa', 'QA', 'QA', '1.0', '0', '/userdata/themes/qa', 'main']], 'selected': 'nuubos'}).encode()
         if self.path.startswith('/api/get?t=theme_source'):
-            body = json.dumps({'json': json.dumps(THEME, indent=2)}).encode()
+            # nuubOS's own theme draws no free layout; qa2 is a fresh
+            # theme on it, so the Studio shows Home taken apart.
+            doc = THEME
+            if 'id=nuubos' in self.path:
+                doc = {'format': 2, 'id': 'nuubos', 'name': 'nuubOS', 'moods': {'main': {'name': 'nuubOS', 'colors': {}}}}
+            elif 'id=qa2' in self.path:
+                doc = {'format': 2, 'id': 'qa2', 'name': 'QA2', 'extends': 'nuubos', 'moods': {'main': {'name': 'QA2', 'colors': {'accent': '#22d3ee'}}}}
+            body = json.dumps({'json': json.dumps(doc, indent=2)}).encode()
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))

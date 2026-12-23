@@ -41,7 +41,7 @@ else qa_ok "#/themes: gallery of $cards cards with edit, duplicate and new"; fi
 # parts of its map, the remote and the theme panel, no script error.
 out="$QA_RUN/logs/web-h-live"
 timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=5000 --enable-logging=stderr --v=0 \
-    --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/themes/qa" > "$out.html" 2> "$out.log"
+    --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/themes/qa/live" > "$out.html" 2> "$out.log"
 errs=$(grep -E 'CONSOLE.*"(Uncaught|Unhandled)|Content Security Policy' "$out.log")
 parts=$(grep -o 'data-key="tl-pl-' "$out.html" | grep -c .)
 if [ -n "$errs" ]; then qa_bad "#/themes/qa live: $(printf '%s' "$errs" | head -1 | sed 's/.*CONSOLE[^"]*//')"
@@ -51,15 +51,63 @@ elif [ "$parts" -lt 6 ] || ! grep -q 'class="tl-pad"' "$out.html" || ! grep -q '
 # library (bar items, hints, cover, game texts) on the page shown.
 elif ! grep -q 'data-key="ts-custom-home"' "$out.html" || ! grep -q 'data-key="tl-add-hint"' "$out.html" || ! grep -q 'data-key="tl-add-game_name"' "$out.html" || ! grep -q 'data-key="tl-add-battery_percent"' "$out.html"; then qa_bad "#/themes/qa live: Customize or the element library missing"
 else qa_ok "#/themes/qa live: console picture, $parts parts, remote, theme panel, customize, library"; fi
-# The schematic editor (themestudio.js, All Shapes) on a free-layout theme:
-# canvas, elements, layers and the shape selector drawn, no script error.
+# The scenes' canvas (themestudio.js + themescenes.js), the default view:
+# Home taken apart into elements, layers, the shape selector, every
+# scene's button and the library (Home's sections in their modes, the
+# custom elements), no script error.
 out="$QA_RUN/logs/web-h-studio"
 timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=5000 --enable-logging=stderr --v=0 \
-    --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/themes/qa/shapes" > "$out.html" 2> "$out.log"
+    --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/themes/qa" > "$out.html" 2> "$out.log"
 errs=$(grep -E 'CONSOLE.*"(Uncaught|Unhandled)|Content Security Policy' "$out.log")
 els=$(grep -o 'class="ts-el ' "$out.html" | grep -c .)
 if [ -n "$errs" ]; then qa_bad "#/themes/qa: $(printf '%s' "$errs" | head -1 | sed 's/.*CONSOLE[^"]*//')"
 elif ! grep -q 'class="ts-stage"' "$out.html"; then qa_bad "#/themes/qa: no studio canvas"
 elif [ "$els" -lt 3 ] || ! grep -q 'class="ts-layer' "$out.html" || ! grep -q 'ts-classes' "$out.html"; then qa_bad "#/themes/qa: canvas without elements ($els), layers or shapes"
-else qa_ok "#/themes/qa: Theme Studio draws $els elements, layers and shapes"; fi
+elif ! grep -q 'data-key="ts-sc-settings"' "$out.html" || ! grep -q 'data-key="ts-sc-style"' "$out.html" || ! grep -q 'data-key="ts-pre-sec-systems"' "$out.html" || ! grep -q 'data-key="ts-pre-sec-systems-wheel"' "$out.html" || ! grep -q 'data-key="ts-pre-text"' "$out.html" || ! grep -q 'data-key="tl-mode-live"' "$out.html"; then qa_bad "#/themes/qa: scene buttons, library or Try on the Console missing"
+else qa_ok "#/themes/qa: Theme Studio draws $els elements, layers, shapes, scenes and library"; fi
+# A style scene drawn from the theme's components: Settings' parts.
+for sc in settings quick_menu toast osd keyboard login app_page style; do
+  out="$QA_RUN/logs/web-h-scene-$sc"
+  timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=5000 --enable-logging=stderr --v=0 \
+      --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/themes/qa/scene/$sc" > "$out.html" 2> "$out.log"
+  errs=$(grep -E 'CONSOLE.*"(Uncaught|Unhandled)|Content Security Policy' "$out.log")
+  mp=$(grep -o 'class="ts-mp' "$out.html" | grep -c .)
+  if [ -n "$errs" ]; then qa_bad "#/themes/qa/scene/$sc: $(printf '%s' "$errs" | head -1 | sed 's/.*CONSOLE[^"]*//')"
+  elif [ "$sc" = style ]; then
+    if ! grep -q 'class="ts-overall"' "$out.html" || ! grep -q 'tl-font-ui' "$out.html"; then qa_bad "#/themes/qa/scene/style: shapes or theme panel missing"
+    else qa_ok "#/themes/qa/scene/style: Home at every shape, colours and fonts"; fi
+  elif [ "$mp" -lt 1 ] || ! grep -q 'data-key="ts-part-' "$out.html"; then qa_bad "#/themes/qa/scene/$sc: no parts drawn ($mp)"
+  else qa_ok "#/themes/qa/scene/$sc: $mp parts drawn"; fi
+done
+# The scenes taken apart compile: the decomposition a first change stores
+# (tests/qa/lib/studio) through the host theme compiler.
+tb="$QA_ROOT/../../output/h700/host/bin/nuubos-theme-build"
+if [ -x "$tb" ]; then
+  dw="$QA_RUN/web-h-decompose"; rm -rf "$dw"; mkdir -p "$dw/www" "$dw/webh"
+  cp -r "$www/." "$dw/www/"; cp "$QA_ROOT/lib/studio/decompose.html" "$QA_ROOT/lib/studio/decompose.js" "$QA_ROOT/lib/studio/interact.js" "$dw/www/"
+  sed 's|</body>|<script src="interact.js"></script></body>|' "$www/index.html" > "$dw/www/interact.html"
+  dport=$(( port + 1 ))
+  python3 -I "$QA_ROOT/lib/fake_web.py" "$dw/www" "$dport" & dsrv=$!
+  sleep 1
+  timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=4000 --user-data-dir="$QA_RUN/web-h-profile" \
+      --dump-dom "http://127.0.0.1:$dport/decompose.html" > "$dw/out.html" 2>/dev/null
+  timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=6000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile" \
+      --dump-dom "http://127.0.0.1:$dport/interact.html#/themes/qa2" > "$dw/interact.html" 2>/dev/null
+  kill "$dsrv" 2>/dev/null
+  ilines=$(python3 -I -c 'import html,re,sys; m=re.search(r"<pre id=\"qa-out\">(.*?)</pre>", open(sys.argv[1]).read(), re.S); print(html.unescape(m.group(1)) if m else "BAD no result")' "$dw/interact.html")
+  if [ -n "$ilines" ] && ! printf '%s\n' "$ilines" | grep -q '^BAD'; then qa_ok "Studio by hand: $(printf '%s\n' "$ilines" | grep -c '^ok') steps (section in, stored, undo, Settings switch, Overall Style)"
+  else qa_bad "Studio by hand: $(printf '%s\n' "$ilines" | grep '^BAD' | head -2 | tr '\n' ' ')"; fi
+  if python3 -I - "$dw/out.html" "$dw/webh/theme.json" <<'PY'
+import html, json, re, sys
+m = re.search(r'<div id="out">(.*?)</div>', open(sys.argv[1]).read(), re.S)
+s = html.unescape(m.group(1)) if m else ''
+if not s.startswith('{'): print(s[:300]); sys.exit(1)
+json.dump(json.loads(s), open(sys.argv[2], 'w'))
+PY
+  then
+    res=$("$tb" --themes "$QA_ROOT/../../package/nuubos/nuubos-themes/src/themes" --check "$dw/webh" 2>&1)
+    if printf '%s' "$res" | grep -q '^OK webh' && ! printf '%s' "$res" | grep -q 'WARN'; then qa_ok "Studio: every scene taken apart compiles clean"
+    else qa_bad "Studio: scenes taken apart: $(printf '%s' "$res" | grep -v '^OK' | head -2 | tr '\n' ' ')"; fi
+  else qa_bad "Studio: the scenes could not be taken apart"; fi
+else qa_skip "Studio decomposition: no host theme compiler (build host-nuubos-themes)"; fi
 qa_done
