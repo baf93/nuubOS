@@ -152,9 +152,40 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
     let mut list_info = [true; 4];
     let mut list_titles = [true; 4];
     let mut list_columns = 0;
+    /* The Home engine (themelists.rs): every list of Home (id, rect,
+     * its properties) and the elements of the card templates (parent =
+     * the list; rectangles relative to the card). */
+    let mut home_lists: Vec<(String, (f32, f32, f32, f32), Vec<(String, String)>)> = vec![];
+    let mut tmpl: Vec<(String, String, ThemeEl)> = vec![];
     for line in text.lines() {
         let f: Vec<&str> = line.split('\t').collect();
         let page = f.get(1).and_then(|p| PAGES.iter().position(|x| x == p));
+        if f.len() >= 11 && f[0] == "E" && f[1] == "home" && f[3].is_empty() && f[4] == "list" {
+            let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+            home_lists.push((f[2].to_owned(), (n(5) * sx, n(6) * sy, n(7) * sx, n(8) * sy), vec![]));
+        }
+        if f.len() >= 11 && f[0] == "E" && f[1] == "home" && !f[3].is_empty() && home_lists.iter().any(|(id, ..)| id == f[3]) {
+            let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+            tmpl.push((f[3].to_owned(), f[2].to_owned(), ThemeEl {
+                kind: f[4].into(),
+                page: f[1].into(),
+                x: n(5) * sx, y: n(6) * sy, w: n(7) * sx, h: n(8) * sy,
+                rot: n(9),
+                ink: parse_color(DEFAULTS[5].1).unwrap_or_default(),
+                size: 16.0 * u * sy,
+                id: f[2].into(),
+                ..Default::default()
+            }));
+            continue;
+        }
+        if f.len() >= 5 && f[0] == "P" && f[1] == "home" {
+            if let Some((.., props)) = home_lists.iter_mut().find(|(id, ..)| id == f[2]) {
+                props.push((f[3].to_owned(), f[4].to_owned()));
+            } else if let Some((_, _, el)) = tmpl.iter_mut().find(|(_, id, _)| id == f[2]) {
+                el_prop(el, f[3], f[4], dir, u * sy);
+                continue;
+            }
+        }
         if f.len() >= 11 && f[0] == "E" && f[3].is_empty() && page.is_some() {
             let pi = page.unwrap_or(0);
             let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
@@ -189,29 +220,47 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
                 continue;
             }
             let Some((_, _, el)) = els.iter_mut().find(|(p, id, _)| p == f[1] && id == f[2]) else { continue };
-            let v = f[4];
-            match f[3] {
-                "fill" => el.fill = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
-                "color" => el.ink = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or(el.ink),
-                "text" => el.text = v.into(),
-                "bind" => el.bind = v.into(),
-                "font_size" => el.size = v.parse::<f32>().unwrap_or(16.0) * u * sy,
-                "radius" => el.radius = v.parse::<f32>().unwrap_or(0.0) * u * sy,
-                /* Theme Studio's basics: opacity 0.05..1, a border, a
-                 * shadow (u), text weight and alignment. */
-                "opacity" => el.fade = 1.0 - v.parse::<f32>().unwrap_or(1.0).clamp(0.05, 1.0),
-                "border" => el.border = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
-                "border_w" => el.border_w = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 16.0) * u * sy,
-                "shadow" => el.shadow = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 32.0) * u * sy,
-                "weight" => el.weight = v.parse::<i32>().unwrap_or(400).clamp(100, 900),
-                "align" => el.align = match v { "center" => 1, "right" => 2, _ => 0 },
-                "image" => {
-                    let p = if v.starts_with('/') { v.to_owned() } else { format!("{dir}/{v}") };
-                    el.img = slint::Image::load_from_path(std::path::Path::new(&p)).unwrap_or_default();
-                }
-                _ => {}
-            }
+            el_prop(el, f[3], f[4], dir, u * sy);
         }
+    }
+    /* Home lists bound to anything but nuubOS's rows: the engine. */
+    let us = u * sy;
+    let specs: Vec<crate::themelists::ListSpec> = home_lists
+        .iter()
+        .filter_map(|(id, (x, y, w, h), props)| {
+            let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
+            let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok());
+            let bind = get("bind").unwrap_or("rows");
+            if bind == "rows" {
+                return None;
+            }
+            let layout = crate::themelists::ListSpec::layout_of(get("layout").unwrap_or("carousel"));
+            let flag = |k: &str| get(k).map(|v| v == "true");
+            Some(crate::themelists::ListSpec {
+                id: id.clone(),
+                bind: bind.to_owned(),
+                scope: get("scope").unwrap_or("").to_owned(),
+                layout,
+                x: *x, y: *y, w: *w, h: *h,
+                iw: num("item.0").or_else(|| num("params.item.0")).unwrap_or(0.0) * us,
+                ih: num("item.1").or_else(|| num("params.item.1")).unwrap_or(0.0) * us,
+                gap: num("gap").unwrap_or(12.0).clamp(0.0, 200.0) * us,
+                cols: num("columns").map(|c| c as i32).unwrap_or(0),
+                scale: num("focus_scale").unwrap_or(if matches!(layout, 0 | 5) { 1.06 } else { 1.0 }).clamp(0.5, 1.6),
+                ring: flag("ring").unwrap_or(true),
+                center: flag("center"),
+                vertical: get("direction") == Some("vertical"),
+                wrap: flag("wrap"),
+                nav: ["up", "down", "left", "right"].map(|d| get(&format!("nav.{d}")).unwrap_or("").to_owned()),
+                tmpl: tmpl.iter().filter(|(p, ..)| p == id).map(|(.., e)| e.clone()).collect(),
+            })
+        })
+        .collect();
+    let engine = !specs.is_empty();
+    crate::themelists::configure(ui, specs, us);
+    if engine {
+        rects[0] = None;
+        list_ids[0].clear();
     }
     let (home, pages): (Vec<_>, Vec<_>) = els.into_iter().map(|(p, _, e)| (p, e)).partition(|(p, _)| p == "home");
     ui.set_theme_home(slint::ModelRc::new(VecModel::from(home.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
@@ -236,6 +285,33 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
     ui.set_theme_list(r(1));
     ui.set_theme_details(r(2));
     ui.set_theme_start(r(3));
+}
+
+/* One property of a theme element (layout P row); lengths in u. */
+fn el_prop(el: &mut ThemeEl, k: &str, v: &str, dir: &str, us: f32) {
+    match k {
+        "fill" => el.fill = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
+        "color" => el.ink = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or(el.ink),
+        "text" => el.text = v.into(),
+        "bind" => el.bind = v.into(),
+        "font_size" => el.size = v.parse::<f32>().unwrap_or(16.0) * us,
+        "radius" => el.radius = v.parse::<f32>().unwrap_or(0.0) * us,
+        /* Theme Studio's basics: opacity 0.05..1, a border, a
+         * shadow (u), text weight and alignment. */
+        "opacity" => el.fade = 1.0 - v.parse::<f32>().unwrap_or(1.0).clamp(0.05, 1.0),
+        "border" => el.border = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
+        "border_w" => el.border_w = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 16.0) * us,
+        "shadow" => el.shadow = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 32.0) * us,
+        "weight" => el.weight = v.parse::<i32>().unwrap_or(400).clamp(100, 900),
+        "align" => el.align = match v { "center" => 1, "right" => 2, _ => 0 },
+        /* In a card template: on the focused card only, or the others. */
+        "visible_when" | "visible_when.0" => el.when = match v { "focused" | "selected" => 1, "unfocused" => 2, _ => el.when },
+        "image" => {
+            let p = if v.starts_with('/') { v.to_owned() } else { format!("{dir}/{v}") };
+            el.img = slint::Image::load_from_path(std::path::Path::new(&p)).unwrap_or_default();
+        }
+        _ => {}
+    }
 }
 
 fn parse_rgba(v: &str) -> Option<Color> {

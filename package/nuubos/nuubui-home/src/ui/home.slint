@@ -3361,6 +3361,37 @@ export struct ThemeEl {
     /* Text alignment: 0 left, 1 centre, 2 right. */
     align: int,
     shadow: length,
+    /* Inside a card template: 0 always, 1 on the focused card only,
+     * 2 on the other cards only (visible_when focused / not). */
+    when: int,
+}
+
+/* A list of the theme's Home engine (theming.md "Home engine"): any
+ * source, any layout, its cards drawn by nuubOS or by the theme's
+ * template. `items` is a window of the whole list starting at `first`;
+ * `focus` and `count` are indices / sizes of the whole list. Layouts:
+ * 0 carousel, 1 grid, 2 list, 3 wheel, 4 hero, 5 shelf. */
+export struct ThemeList {
+    id: string,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    layout: int,
+    iw: length,
+    ih: length,
+    gap: length,
+    cols: int,
+    focus: int,
+    first: int,
+    count: int,
+    active: bool,
+    scale: float,
+    ring: bool,
+    center: bool,
+    vertical: bool,
+    items: [HomeCard],
+    tmpl: [ThemeEl],
 }
 
 /* What the theme's elements show live (ThemeElView): the bar's items, the
@@ -3774,6 +3805,147 @@ component ThemeElView inherits Rectangle {
     }
 }
 
+/* One element of a card template, scaled with the card (k). */
+component ThemeItemElView inherits Rectangle {
+    in property <ThemeEl> el;
+    in property <HomeCard> card;
+    in property <bool> focused;
+    in property <float> k: 1.0;
+    x: root.el.x * root.k; y: root.el.y * root.k; width: root.el.w * root.k; height: root.el.h * root.k;
+    visible: root.el.when == 0 || (root.el.when == 1) == root.focused;
+    opacity: 1 - root.el.fade;
+    if root.el.kind == "rect": Rectangle {
+        background: root.el.fill;
+        border-radius: root.el.radius * root.k;
+        border-color: root.el.border;
+        border-width: root.el.border-w * root.k;
+        drop-shadow-blur: root.el.shadow * root.k;
+        drop-shadow-offset-y: root.el.shadow * root.k / 3;
+        drop-shadow-color: root.el.shadow > 0 ? #00000088 : transparent;
+    }
+    if root.el.kind == "image": Image {
+        width: parent.width; height: parent.height;
+        source: root.el.img;
+        image-fit: contain;
+    }
+    /* The card's own picture: a game's cover, a system's or app's icon. */
+    if root.el.kind == "cover": Rectangle {
+        clip: true;
+        border-radius: root.el.radius * root.k;
+        background: root.card.has-cover && root.card.kind == 0 ? transparent : root.card.accent.transparentize(0.55);
+        if root.card.has-cover: Image {
+            width: parent.width; height: parent.height;
+            source: root.card.cover;
+            image-fit: root.card.kind == 0 ? cover : contain;
+        }
+        if !root.card.has-cover: Text {
+            width: parent.width - 12px; x: 6px; height: parent.height;
+            text: root.card.title;
+            color: #ffffff;
+            font-size: min(parent.height * 0.14, 22px) * Theme.text-scale;
+            font-weight: 600;
+            wrap: word-wrap;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+    if root.el.kind == "text": Text {
+        width: parent.width; height: parent.height;
+        color: root.el.ink;
+        font-size: root.el.size * root.k * Theme.text-scale;
+        font-weight: root.el.weight > 0 ? root.el.weight : 400;
+        horizontal-alignment: root.el.align == 1 ? center : root.el.align == 2 ? right : left;
+        vertical-alignment: center;
+        overflow: elide;
+        text: root.el.bind == "item.title" ? root.card.title
+            : root.el.bind == "item.detail" ? root.card.detail
+            : root.el.bind == "item.system" ? root.card.system-name
+            : root.el.bind == "item.last_played" ? (root.card.kind == 0 ? root.card.last-played : "")
+            : root.el.bind == "item.playtime" ? root.card.play-time
+            : root.el.bind == "item.tag" ? root.card.tag1
+            : root.el.text;
+    }
+}
+
+/* A list of the Home engine (ThemeList): the cards of its window placed
+ * by its layout, the focused one scaled; positions animate, so moving the
+ * focus scrolls, turns the wheel or slides the hero picture. */
+component ThemeListView inherits Rectangle {
+    in property <ThemeList> l;
+    in property <string> unavailable-label;
+    x: root.l.x; y: root.l.y; width: root.l.w; height: root.l.h;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-id: "t:el:" + root.l.id;
+    property <int> f: root.l.focus;
+    property <int> cols: max(1, root.l.cols);
+    property <length> sx: root.l.iw + root.l.gap;
+    property <length> sy: root.l.ih + root.l.gap;
+    /* Room left of / above the focused card when the list scrolls. */
+    property <length> lead-x: max(0px, min(root.sx * 0.6, (root.width - root.l.iw) / 2));
+    property <length> lead-y: max(0px, min(root.sy * 0.6, (root.height - root.l.ih) / 2));
+    property <length> run-x: root.l.count * root.sx - root.l.gap;
+    property <length> run-y: (root.l.layout == 1 ? ceil(root.l.count / root.cols) : root.l.count) * root.sy - root.l.gap;
+    /* Room for the focus ring and the scaled card at the list's edges. */
+    property <length> pad: 8px + max(0px, (root.l.scale - 1) * max(root.l.iw, root.l.ih) / 2);
+    property <length> scroll-x: root.l.center ? root.f * root.sx - (root.width - root.l.iw) / 2
+        : max(0px - root.pad, min(root.f * root.sx - root.lead-x, root.run-x - root.width + root.pad));
+    property <length> scroll-y: root.l.center ? (root.l.layout == 1 ? floor(root.f / root.cols) : root.f) * root.sy - (root.height - root.l.ih) / 2
+        : max(0px - root.pad, min((root.l.layout == 1 ? floor(root.f / root.cols) : root.f) * root.sy - root.lead-y, root.run-y - root.height + root.pad));
+    property <length> grid-x: max(0px, (root.width - (root.cols * root.sx - root.l.gap)) / 2);
+    for card[j] in root.l.items: item := Rectangle {
+        property <int> i: root.l.first + j;
+        property <int> d: self.i - root.f;
+        property <bool> on: self.d == 0;
+        property <bool> lit: self.on && root.l.active;
+        property <int> lay: root.l.layout;
+        /* carousel / shelf / hero go across, list and wheel down; a
+         * "vertical" carousel is a list. */
+        property <bool> down: self.lay == 2 || self.lay == 3 || (self.lay == 0 && root.l.vertical);
+        property <float> sc: self.lit ? root.l.scale
+            : self.lay == 3 ? max(0.55, 1 - abs(self.d) * 0.12)
+            : self.lay == 5 ? 0.86 : 1.0;
+        property <length> bx: self.lay == 1 ? root.grid-x + mod(self.i, root.cols) * root.sx
+            : self.lay == 3 ? (root.width - root.l.iw) / 2 + (1 - cos(clamp(self.d, -6, 6) * 13deg)) * root.width * 0.55
+            : self.lay == 4 ? (root.width - root.l.iw) / 2 + self.d * root.width
+            : self.down ? (root.width - root.l.iw) / 2
+            : self.i * root.sx - root.scroll-x;
+        property <length> by: self.lay == 1 ? floor(self.i / root.cols) * root.sy - root.scroll-y
+            : self.lay == 3 ? (root.height - root.l.ih) / 2 + self.d * (root.l.ih * 0.92 + root.l.gap)
+            : self.down ? self.i * root.sy - root.scroll-y
+            : self.lay == 5 ? root.height - root.l.ih
+            : (root.height - root.l.ih) / 2;
+        width: root.l.iw * self.sc;
+        height: root.l.ih * self.sc;
+        /* Scaled around the card's centre; a shelf grows from its base. */
+        x: self.bx - (self.width - root.l.iw) / 2;
+        y: self.lay == 5 ? self.by - (self.height - root.l.ih) : self.by - (self.height - root.l.ih) / 2;
+        opacity: self.lay == 3 ? max(0, 1 - abs(self.d) * 0.2) : 1;
+        visible: self.lay == 3 ? abs(self.d) <= 5 : self.lay == 4 ? abs(self.d) <= 1 : true;
+        animate x, y, width, height { duration: 170ms * Motion.factor; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
+        if root.l.tmpl.length == 0: HomeCardView {
+            width: parent.width; height: parent.height;
+            card: card;
+            focused: item.lit;
+            draw-ring: root.l.ring;
+            unavailable-label: root.unavailable-label;
+        }
+        if root.l.tmpl.length > 0: Rectangle {
+            width: parent.width; height: parent.height;
+            for t in root.l.tmpl: ThemeItemElView {
+                el: t; card: card; focused: item.lit; k: item.sc;
+            }
+            /* nuubOS's focus ring around a card the theme drew (ring
+             * false: the template shows the focus itself). */
+            if root.l.ring && item.lit: Rectangle {
+                x: -4px; y: -4px; width: parent.width + 8px; height: parent.height + 8px;
+                border-radius: 12px;
+                border-width: Look.focus-width;
+                border-color: Look.focus-ink(Theme.accent);
+            }
+        }
+    }
+}
+
 export component HomeWindow inherits Window {
     /* Lifecycle splash (boot, restart, power off), drawn by src/splash.rs:
      * `splash-image` = boot/reboot raster, `splash-base` = power-off raster,
@@ -3940,6 +4112,12 @@ export component HomeWindow inherits Window {
     /* The theme's list element on Home: its id (Theme Studio map) and
      * whether the rows draw their section titles and info panel. */
     in-out property <string> theme-rows-id;
+    /* The theme's Home engine (themelists.rs): its lists replace
+     * nuubOS's rows; the focused card of the active list. */
+    in-out property <bool> theme-engine: false;
+    in-out property <[ThemeList]> theme-lists: [];
+    in-out property <HomeCard> theme-focus-card;
+    in-out property <bool> theme-focus-valid: false;
     in-out property <bool> theme-rows-info: true;
     in-out property <bool> theme-rows-titles: true;
     in-out property <bool> theme-list-info: true;
@@ -4056,12 +4234,14 @@ export component HomeWindow inherits Window {
         : max(1, ceil(root.library-view-h / (root.library-cell-h + root.home-gap)));
     property <HomeCard> home-focused: root.library-open ? root.library-games[root.library-index]
         : root.find-open ? root.find-results[root.find-result-index]
+        : root.theme-engine ? root.theme-focus-card
         : root.home-row == 0 ? root.home-recent[root.home-recent-index]
         : root.home-row == 1 ? root.home-systems[root.home-systems-index]
         : root.home-row == 2 ? root.home-collections[root.home-collections-index]
         : root.home-apps[root.home-apps-index];
     property <bool> home-focus-valid: root.library-open ? root.library-games.length > 0
         : root.find-open ? root.find-zone == 2 && root.find-results.length > 0
+        : root.theme-engine ? root.theme-focus-valid
         : root.home-row == 0 ? root.home-recent.length > 0
         : root.home-row == 1 ? root.home-systems.length > 0
         : root.home-row == 2 ? root.home-collections.length > 0
@@ -5380,7 +5560,7 @@ export component HomeWindow inherits Window {
                 width: root.theme-rows-set ? root.theme-rows-w : parent.width;
                 height: root.home-rows-h;
                 clip: true;
-                visible: !root.library-open && !root.find-open;
+                visible: !root.library-open && !root.find-open && !root.theme-engine;
 
               /* The column glides to the selected section. */
               home-column := Rectangle {
@@ -5943,6 +6123,11 @@ export component HomeWindow inherits Window {
                 }
             }
 
+        }
+        for l in root.theme-lists: ThemeListView {
+            visible: root.home-shown && root.theme-engine;
+            l: l;
+            unavailable-label: root.i18n-strings[205];
         }
         for el in root.theme-home: ThemeElView {
             visible: root.home-shown && el.front;

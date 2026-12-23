@@ -134,13 +134,15 @@ const KINDS: &[&str] = &[
 ];
 /* The button hints a `hint` element can show (bind). */
 const HINT_BINDS: &[&str] = &["confirm", "details", "back", "find", "settings", "menu"];
-const LIST_LAYOUTS: &[&str] = &["carousel", "grid", "list", "wheel", "shelf"];
+const LIST_LAYOUTS: &[&str] = &["carousel", "grid", "list", "wheel", "shelf", "hero"];
 const LIST_BINDS: &[&str] = &["systems", "games", "rows", "collections", "recent", "apps", "details", "saves"];
 const TEXT_BINDS: &[&str] = &[
     "game.name", "game.system", "game.year", "game.players", "game.genre", "game.playtime", "game.last_played",
     "system.name", "system.count", "section.title", "clock", "battery", "wifi", "user.name",
+    /* Inside a list's card template: the card's own data. */
+    "item.title", "item.detail", "item.system", "item.last_played", "item.playtime", "item.tag",
 ];
-const CONDITIONS: &[&str] = &["focused", "selected", "has_art", "no_art", "battery_low"];
+const CONDITIONS: &[&str] = &["focused", "unfocused", "selected", "has_art", "no_art", "battery_low"];
 /* Words, not codes: a theme file is read by people (theming.md). */
 const ANCHORS: &[(&str, f64, f64)] = &[
     ("top-left", 0.0, 0.0), ("top", 0.5, 0.0), ("top-right", 1.0, 0.0),
@@ -891,6 +893,45 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                         r.err("value", format!("{what}.{k} is true or false"));
                     }
                 }
+                /* The Home engine (theming.md "Home engine"): the card size,
+                 * spacing, focus, direction, wrap, the lists beside it and
+                 * which games (a system, a collection, or the card focused
+                 * in another list). */
+                if let Some(it) = e.get("item") {
+                    let ok = it.as_array().is_some_and(|a| a.len() == 2 && a.iter().all(|v| v.as_f64().is_some_and(|n| (8.0..=1920.0).contains(&n))));
+                    if !ok {
+                        r.err("value", format!("{what}.item is [width, height] in u"));
+                    }
+                }
+                for (k, lo, hi) in [("gap", 0.0, 200.0), ("focus_scale", 0.5, 1.6)] {
+                    if e.get(k).is_some_and(|x| !x.as_f64().is_some_and(|n| (lo..=hi).contains(&n))) {
+                        r.err("value", format!("{what}.{k} is {lo} to {hi}"));
+                    }
+                }
+                for k in ["ring", "center", "wrap"] {
+                    if e.get(k).is_some_and(|x| !x.is_boolean()) {
+                        r.err("value", format!("{what}.{k} is true or false"));
+                    }
+                }
+                if e.get("direction").is_some_and(|x| !matches!(x.as_str(), Some("horizontal" | "vertical"))) {
+                    r.err("value", format!("{what}.direction is horizontal or vertical"));
+                }
+                if let Some(n) = e.get("nav") {
+                    let ok = n.as_object().is_some_and(|m| m.iter().all(|(k, v)| matches!(k.as_str(), "up" | "down" | "left" | "right") && v.is_string()));
+                    if !ok {
+                        r.err("value", format!("{what}.nav names lists for up, down, left, right"));
+                    }
+                }
+                if let Some(sc) = e.get("scope") {
+                    let ok = sc.as_str().is_some_and(|v| {
+                        ["system:", "collection:", "follow:"].iter().any(|p| v.strip_prefix(p).is_some_and(|x| !x.is_empty() && x.len() <= 64))
+                    });
+                    if !ok {
+                        r.err("value", format!("{what}.scope is system:<id>, collection:<id> or follow:<list id>"));
+                    }
+                } else if ctx.screen == "home" && e.get("bind").and_then(Value::as_str) == Some("games") {
+                    r.err("layout", format!("{what}: games on Home need a scope (system:, collection: or follow:<list>)"));
+                }
                 /* The game grid's columns (2..6), as game_list.params.columns. */
                 if e.get("columns").is_some_and(|x| !x.as_i64().is_some_and(|c| (2..=6).contains(&c))) {
                     r.err("value", format!("{what}.columns is 2 to 6"));
@@ -969,7 +1010,7 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
          * the item's own rectangle (params.item = [w, h] in u). */
         if kind == "list" {
             if let Some(Value::Array(t)) = e.get("template") {
-                let item = e.get("params").and_then(|p| p.get("item"));
+                let item = e.get("item").or_else(|| e.get("params").and_then(|p| p.get("item")));
                 let (iw, ih) = match item {
                     Some(Value::Array(a)) if a.len() == 2 => (
                         a[0].as_f64().map(|v| v * ctx.u).unwrap_or(rect.w),

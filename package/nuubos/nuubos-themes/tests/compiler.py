@@ -293,6 +293,31 @@ badtitles = json.loads(json.dumps(EVERY)); badtitles['home']['elements'][0]['tit
 refused('badtitles', base(id='badtitles', screens=badtitles), 'value')
 badcols = json.loads(json.dumps(EVERY)); badcols['game_list']['elements'][0]['columns'] = 9
 refused('badcolumns', base(id='badcolumns', screens=badcols), 'value')
+# Home engine (theming.md): several lists, any source and layout, card
+# templates with the card's own data, a list following another.
+ENGINE = {'home': {'bars': 'theme', 'elements': [
+    {'id': 'sys', 'kind': 'list', 'bind': 'systems', 'layout': 'wheel', 'pos': [0, 50], 'size': [240, 380], 'item': [200, 60], 'focus_scale': 1.1, 'wrap': True, 'nav': {'right': 'games'}},
+    {'id': 'games', 'kind': 'list', 'bind': 'games', 'scope': 'follow:sys', 'layout': 'grid', 'columns': 3, 'pos': ['40%', 50], 'size': ['58%', 380], 'item': [110, 160], 'gap': 10, 'ring': False,
+     'template': [{'id': 'c', 'kind': 'cover', 'pos': [0, 0], 'size': ['100%', '100%'], 'radius': 10},
+                  {'id': 'sel', 'kind': 'rect', 'fill': 'accent', 'pos': [0, 0], 'size': ['100%', 6], 'visible_when': 'focused'},
+                  {'id': 't', 'kind': 'text', 'bind': 'item.title', 'pos': [4, 130], 'size': ['96%', 26], 'font_size': 12}]},
+    {'id': 'apps', 'kind': 'list', 'bind': 'apps', 'layout': 'hero', 'direction': 'horizontal', 'pos': [0, 440], 'size': ['100%', 40]}]}}
+eg = theme('engine', base(id='engine', screens=ENGINE))
+rc, out = build(eg)
+lay = open(os.path.join(eg, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('Home engine compiles clean', rc == 0 and 'WARN' not in out, out)
+check('engine list properties as P rows', 'P\thome\tgames\tscope\tfollow:sys' in lay and 'P\thome\tsys\tnav.right\tgames' in lay and 'P\thome\tgames\titem.0\t110' in lay, lay)
+check('card template inside the card', 'E\thome\tt\tgames\ttext\t4.00\t130.00' in lay, lay)
+noscope = json.loads(json.dumps(ENGINE)); del noscope['home']['elements'][1]['scope']
+refused('noscope', base(id='noscope', screens=noscope), 'layout')
+badscope = json.loads(json.dumps(ENGINE)); badscope['home']['elements'][1]['scope'] = 'everything'
+refused('badscope', base(id='badscope', screens=badscope), 'value')
+baditem = json.loads(json.dumps(ENGINE)); baditem['home']['elements'][0]['item'] = [200]
+refused('baditem', base(id='baditem', screens=baditem), 'value')
+badscale = json.loads(json.dumps(ENGINE)); badscale['home']['elements'][0]['focus_scale'] = 3
+refused('badscale', base(id='badscale', screens=badscale), 'value')
+badnav = json.loads(json.dumps(ENGINE)); badnav['home']['elements'][0]['nav'] = {'north': 'games'}
+refused('badnav', base(id='badnav', screens=badnav), 'value')
 big = theme('bigimg', base(id='bigimg', preview='p.png'))
 png(os.path.join(big, 'p.png'), 5000, 2)
 rc, out = build(big, '--check')

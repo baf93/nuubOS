@@ -357,7 +357,7 @@ function tlSetComp(name, fn) {
 
 function tlSeg(label, options, cur, onSet, key) {
   return h('div', { class: 'ts-style' }, h('span', { text: label }),
-    h('div', { class: 'ts-seg' }, ...options.map(([v, text]) => h('button', {
+    h('div', { class: 'ts-seg' + (options.length > 3 && options.some(([, t]) => String(t).length > 6) ? ' wrap' : '') }, ...options.map(([v, text]) => h('button', {
       type: 'button', class: cur === v ? 'on' : '', text, data: { key: key + v },
       on: { click: () => onSet(cur === v ? undefined : v) },
     }))));
@@ -684,7 +684,7 @@ function tlPaint() {
   if (s && page) {
     left.push(...tsScreenPanel(o, page),
     h('h3', { text: T('tl_library') }),
-    h('div', { class: 'ts-add' }, ...TS_KINDS.map((x) => h('button', {
+    h('div', { class: 'ts-add' }, ...TS_KINDS.filter((x) => !x.home || page === 'home').map((x) => h('button', {
       type: 'button', class: 'ts-addbtn', data: { key: 'tl-add-' + (x.key || x.kind) },
       on: { click: () => { TS.page = page; TS.cls = s.cls; tlAdd(x); } } }, icon(x.icon), h('span', { text: x.label() })))),
     h('p', { class: 'ts-hint', text: T('tl_library_hint2') }));

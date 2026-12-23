@@ -59,8 +59,8 @@ const NOTICE_MS: u64 = 2500;
 
 const KIND_GAME: i32 = 0;
 const KIND_NEW_COLLECTION: i32 = 1;
-const KIND_COLLECTION: i32 = 2;
-const KIND_SYSTEM: i32 = 3;
+pub(crate) const KIND_COLLECTION: i32 = 2;
+pub(crate) const KIND_SYSTEM: i32 = 3;
 const KIND_APP: i32 = 4;
 pub(crate) const KIND_RESULTS: i32 = 5;
 
@@ -1171,6 +1171,7 @@ fn build_home(ui: &HomeWindow) {
     ui.set_home_apps_index(ui.get_home_apps_index().clamp(0, (counts[3] - 1).max(0)));
     ui.set_library_scanning(snap.scanning);
     sync_focus(ui);
+    crate::themelists::refresh(ui);
 }
 
 /* Card focus lives in the models (HomeCard.focused) and changes only on
@@ -1276,6 +1277,10 @@ fn keep_visible_covers(ui: &HomeWindow) {
             keep.insert(cover_key(&g.cover, big));
         }
     });
+    /* The theme's Home lists (themelists.rs). */
+    for p in crate::themelists::cover_paths() {
+        keep.insert(cover_key(&p, big));
+    }
     if ui.get_library_open() {
         let (lo, hi) = grid_window(ui);
         let model = ui.get_library_games();
@@ -1291,6 +1296,7 @@ fn keep_visible_covers(ui: &HomeWindow) {
 /* A decoded cover arrived: refresh the cards that show it. Home rows are
  * rebuilt (their x-units depend on the cover shape); grid rows in place. */
 fn cover_arrived(ui: &HomeWindow, path: &str) {
+    crate::themelists::cover_arrived(ui, path);
     let in_home = [ui.get_home_recent(), ui.get_home_systems(), ui.get_home_collections(), ui.get_home_apps()]
         .iter()
         .any(|m| (0..m.row_count()).any(|i| m.row_data(i).is_some_and(|c| c.cover_path == path)))
@@ -1998,6 +2004,35 @@ pub(crate) fn open_grid(ui: &HomeWindow, card: &HomeCard) {
     fetch_grid(ui, scope, true);
 }
 
+/* The games of a scope as cards without covers (the theme's Home lists,
+ * themelists.rs); `done` runs on the UI thread. */
+pub(crate) fn fetch_scope_cards(ui: &HomeWindow, scope: String, done: fn(&HomeWindow, String, Vec<HomeCard>)) {
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let Ok(reply) = library_command(&format!("GAMES\t{scope}")) else { return };
+        let games = parse_games(&reply);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let snap = STATE.with(|st| st.borrow().snap.clone());
+            let cards = games.iter().map(|g| game_card(&ui, &snap, g, false)).collect();
+            done(&ui, scope, cards);
+        });
+    });
+}
+
+/* A game card with its cover, once decoded (asks for it otherwise:
+ * cover_arrived follows). */
+pub(crate) fn with_cover(ui: &HomeWindow, mut card: HomeCard) -> HomeCard {
+    if card.has_cover || card.kind != KIND_GAME || card.cover_path.is_empty() {
+        return card;
+    }
+    if let Some((img, _)) = request_cover(ui, card.cover_path.as_str(), false) {
+        card.cover = img;
+        card.has_cover = true;
+    }
+    card
+}
+
 /* The application page shows the icon of the tile it was opened from. */
 fn app_page_icon(ui: &HomeWindow, card: &HomeCard) {
     ui.set_app_page_icon(card.cover.clone());
@@ -2056,6 +2091,9 @@ pub(crate) fn show_notice(ui: &HomeWindow, text: String) {
 fn focused_card(ui: &HomeWindow) -> Option<HomeCard> {
     if ui.get_library_open() {
         return ui.get_library_games().row_data(ui.get_library_index().max(0) as usize);
+    }
+    if crate::themelists::active() {
+        return crate::themelists::focused(ui);
     }
     match ui.get_home_row() {
         ROW_RECENT => ui.get_home_recent().row_data(ui.get_home_recent_index().max(0) as usize),
@@ -2261,6 +2299,10 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
     let grid = ui.get_library_open();
     let cols = ui.get_library_columns().max(1);
     let moved = match action {
+        /* The theme's own Home lists (themelists.rs). */
+        "menu_up" | "menu_down" | "menu_left" | "menu_right" if !grid && crate::themelists::active() => {
+            crate::themelists::move_focus(ui, action)
+        }
         "menu_up" => if grid { move_grid(ui, -cols, false) } else { move_row(ui, -1) },
         "menu_down" => if grid { move_grid(ui, cols, false) } else { move_row(ui, 1) },
         /* The list has one column: left/right page it. */

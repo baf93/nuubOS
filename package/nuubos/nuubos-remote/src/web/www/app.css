@@ -509,6 +509,8 @@ body.studio #page { max-width: none; }
 .ts-seg button { flex: 1; height: 30px; padding: 0 8px; border-radius: 15px; font-size: 12.5px; color: var(--text-secondary); text-align: center;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ts-seg button:hover { color: var(--text); }
+.ts-seg.wrap { flex-wrap: wrap; border-radius: 16px; }
+.ts-seg.wrap button { flex: 1 1 30%; }
 .ts-seg button.on { background: var(--primary-container); color: var(--on-primary-container); }
 .ts-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .ts .ts-row .btn, .ts-ov .btn { height: 36px; padding: 0 14px; font-size: 13.5px; }
@@ -546,3 +548,21 @@ body.studio #page { max-width: none; }
 .tg-new .tg-name { flex-direction: column; align-items: flex-start; gap: 4px; padding-bottom: 16px; }
 .tg-new .tg-name span { white-space: normal; }
 .tg-new:hover { border-color: var(--primary); }
+
+/* Theme Studio: a list's own card design (one card, its pieces dragged). */
+.ts-cardwrap { display: flex; justify-content: center; padding: 12px; background: repeating-conic-gradient(#ffffff10 0 25%, transparent 0 50%) 0 0 / 16px 16px; border-radius: 12px; }
+.ts-card { position: relative; background: #00000040; outline: 1px dashed rgba(255, 255, 255, .4); touch-action: none; }
+.ts-cel { position: absolute; display: flex; align-items: center; overflow: hidden; cursor: move; outline: 1px dashed rgba(255, 255, 255, .25); }
+.ts-cel.sel { outline: 2px solid var(--primary); overflow: visible; z-index: 2; }
+.ts-cel.cover { background: #6b7280; justify-content: center; }
+.ts-cel.cover > .icon { width: 30%; height: 30%; opacity: .7; }
+.ts-cel.when { outline-style: dotted; }
+.ts-cel > span { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+.ts-cel img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.ts-cgrip { position: absolute; right: -5px; bottom: -5px; width: 10px; height: 10px; border-radius: 3px; background: var(--primary); cursor: nwse-resize; }
+.ts-engine { position: absolute; inset: 0; overflow: hidden; padding: 0; }
+.ts-ecard { position: absolute; overflow: hidden; display: flex; align-items: flex-end; }
+.ts-ecard > span { padding: 4%; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ts-epiece { position: absolute; display: flex; align-items: center; overflow: hidden; }
+.ts-epiece > span { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ts-epiece img { width: 100%; height: 100%; object-fit: contain; }

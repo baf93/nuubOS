@@ -1,0 +1,473 @@
+/* The theme's Home engine (docs/dev/theming.md "Home engine"): a free
+ * layout of Home with lists of its own instead of nuubOS's rows. Each list
+ * has a source (recent, systems, collections, apps, or the games of a
+ * system / collection, also of the card focused in another list), a layout
+ * (carousel, grid, list, wheel, hero, shelf) and cards drawn by nuubOS or by
+ * the theme's template. The d-pad moves inside the focused list and, at its
+ * edge, to the list beside it (the theme's `nav`, else the nearest one in
+ * that direction). The focused card is Home's focused card for everything
+ * else (Confirm, Details, the theme's game texts). */
+
+use crate::{HomeCard, HomeWindow, ThemeEl, ThemeList};
+use slint::{Model, ModelRc, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/* Layouts, as ThemeList.layout. */
+pub const CAROUSEL: i32 = 0;
+pub const GRID: i32 = 1;
+pub const LIST: i32 = 2;
+pub const WHEEL: i32 = 3;
+pub const HERO: i32 = 4;
+pub const SHELF: i32 = 5;
+
+/* Cards given to Slint around the focus (a system may have thousands). */
+const WINDOW_BEFORE: usize = 24;
+const WINDOW_AFTER: usize = 40;
+/* Covers decoded around the focus of a games list. */
+const COVER_AROUND: usize = 14;
+
+#[derive(Clone, Default, Debug)]
+pub struct ListSpec {
+    pub id: String,
+    pub bind: String,
+    /* games: "system:<id>", "collection:<id>" or "follow:<list id>". */
+    pub scope: String,
+    pub layout: i32,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /* Card size (0 = from the layout). */
+    pub iw: f32,
+    pub ih: f32,
+    pub gap: f32,
+    pub cols: i32,
+    pub scale: f32,
+    pub ring: bool,
+    pub center: Option<bool>,
+    pub vertical: bool,
+    pub wrap: Option<bool>,
+    /* up, down, left, right: ids of the lists beside it. */
+    pub nav: [String; 4],
+    pub tmpl: Vec<ThemeEl>,
+}
+
+impl ListSpec {
+    pub fn layout_of(name: &str) -> i32 {
+        match name {
+            "grid" => GRID,
+            "list" => LIST,
+            "wheel" => WHEEL,
+            "hero" => HERO,
+            "shelf" => SHELF,
+            _ => CAROUSEL,
+        }
+    }
+    /* The card size the layout gives when the theme sets none. */
+    fn card(&self, u: f32) -> (f32, f32, i32) {
+        let gap = self.gap;
+        let cols = if self.cols > 0 { self.cols } else { 4 };
+        let (w, h) = match self.layout {
+            GRID => {
+                let w = ((self.w - gap * (cols - 1) as f32) / cols as f32).max(24.0);
+                (w, w * 1.33)
+            }
+            LIST => (self.w, 56.0 * u),
+            WHEEL => (self.w * 0.6, (self.h / 7.0).max(24.0)),
+            HERO => (self.w, self.h),
+            _ if self.vertical => (self.w, 56.0 * u),
+            _ => {
+                let h = self.h * 0.9;
+                (h * 0.75, h)
+            }
+        };
+        let iw = if self.iw > 0.0 { self.iw } else { w };
+        let ih = if self.ih > 0.0 { self.ih } else { h };
+        /* A grid fits as many columns as its card size allows. */
+        let cols = if self.layout == GRID && self.cols <= 0 {
+            (((self.w + gap) / (iw + gap)).floor() as i32).max(1)
+        } else {
+            cols
+        };
+        (iw, ih, cols)
+    }
+    fn across(&self) -> bool {
+        matches!(self.layout, CAROUSEL | HERO | SHELF) && !self.vertical
+    }
+}
+
+struct Live {
+    spec: ListSpec,
+    cards: Vec<HomeCard>,
+    /* games lists: the scope on screen / asked for. */
+    scope: String,
+    focus: usize,
+    first: usize,
+    items: Rc<VecModel<HomeCard>>,
+    tmpl: ModelRc<ThemeEl>,
+    iw: f32,
+    ih: f32,
+    cols: i32,
+}
+
+#[derive(Default)]
+struct Engine {
+    lists: Vec<Live>,
+    active: usize,
+    model: Option<Rc<VecModel<ThemeList>>>,
+}
+
+thread_local! {
+    static ENGINE: RefCell<Engine> = RefCell::new(Engine::default());
+}
+
+pub fn active() -> bool {
+    ENGINE.with(|e| !e.borrow().lists.is_empty())
+}
+
+/* The theme's lists of Home (themes.rs, at every apply / relayout);
+ * empty = nuubOS's rows. Focus and loaded games survive a relayout of
+ * the same lists. */
+pub fn configure(ui: &HomeWindow, specs: Vec<ListSpec>, u: f32) {
+    let on = !specs.is_empty();
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let old: Vec<Live> = std::mem::take(&mut e.lists);
+        for spec in specs {
+            let (iw, ih, cols) = spec.card(u);
+            let tmpl = ModelRc::new(VecModel::from(spec.tmpl.clone()));
+            let prev = old.iter().find(|l| l.spec.id == spec.id && l.spec.bind == spec.bind && l.spec.scope == spec.scope);
+            e.lists.push(Live {
+                cards: prev.map(|p| p.cards.clone()).unwrap_or_default(),
+                scope: prev.map(|p| p.scope.clone()).unwrap_or_default(),
+                focus: prev.map(|p| p.focus).unwrap_or(0),
+                first: 0,
+                items: Rc::new(VecModel::default()),
+                tmpl,
+                iw,
+                ih,
+                cols,
+                spec,
+            });
+        }
+        if e.active >= e.lists.len() {
+            e.active = 0;
+        }
+        /* Start on the first list that is not a follower. */
+        if !old.is_empty() && e.lists.is_empty() {
+            e.active = 0;
+        }
+        e.model = None;
+    });
+    ui.set_theme_engine(on);
+    if on {
+        refresh(ui);
+    } else {
+        ui.set_theme_lists(ModelRc::default());
+        ui.set_theme_focus_valid(false);
+    }
+}
+
+fn home_model(ui: &HomeWindow, bind: &str) -> Option<ModelRc<HomeCard>> {
+    match bind {
+        "recent" => Some(ui.get_home_recent()),
+        "systems" => Some(ui.get_home_systems()),
+        "collections" => Some(ui.get_home_collections()),
+        "apps" => Some(ui.get_home_apps()),
+        _ => None,
+    }
+}
+
+/* The scope a games list wants now ("" = nothing to show). */
+fn wanted_scope(lists: &[Live], i: usize) -> String {
+    let s = &lists[i].spec.scope;
+    if let Some(src) = s.strip_prefix("follow:") {
+        let Some(l) = lists.iter().find(|l| l.spec.id == src) else { return String::new() };
+        return match l.cards.get(l.focus) {
+            Some(c) if c.kind == crate::library::KIND_SYSTEM => format!("system:{}", c.key),
+            Some(c) if c.kind == crate::library::KIND_COLLECTION => format!("collection:{}", c.key),
+            _ => String::new(),
+        };
+    }
+    s.clone()
+}
+
+/* Home's models changed (library.rs build_home) or a list's games
+ * arrived: every list again from its source. */
+pub fn refresh(ui: &HomeWindow) {
+    if !active() {
+        return;
+    }
+    let mut fetch = vec![];
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let n = e.lists.len();
+        for i in 0..n {
+            let bind = e.lists[i].spec.bind.clone();
+            if let Some(m) = home_model(ui, &bind) {
+                let cards: Vec<HomeCard> = m.iter().collect();
+                let l = &mut e.lists[i];
+                l.cards = cards;
+                l.focus = l.focus.min(l.cards.len().saturating_sub(1));
+            }
+        }
+        /* games lists after the others: a follower reads its source. */
+        for i in 0..n {
+            if e.lists[i].spec.bind != "games" {
+                continue;
+            }
+            let want = wanted_scope(&e.lists, i);
+            if want != e.lists[i].scope {
+                let l = &mut e.lists[i];
+                l.scope = want.clone();
+                l.cards.clear();
+                l.focus = 0;
+                if !want.is_empty() {
+                    fetch.push(want);
+                }
+            }
+        }
+    });
+    for scope in fetch {
+        crate::library::fetch_scope_cards(ui, scope, games_arrived);
+    }
+    publish(ui);
+}
+
+fn games_arrived(ui: &HomeWindow, scope: String, cards: Vec<HomeCard>) {
+    ENGINE.with(|e| {
+        for l in e.borrow_mut().lists.iter_mut() {
+            if l.spec.bind == "games" && l.scope == scope {
+                l.cards = cards.clone();
+                l.focus = l.focus.min(l.cards.len().saturating_sub(1));
+            }
+        }
+    });
+    publish(ui);
+}
+
+/* A decoded cover: the games lists showing it take it. */
+pub fn cover_arrived(ui: &HomeWindow, path: &str) {
+    let hit = ENGINE.with(|e| {
+        e.borrow().lists.iter().any(|l| l.spec.bind == "games" && l.cards.iter().any(|c| c.cover_path.as_str() == path))
+    });
+    if hit {
+        publish(ui);
+    }
+}
+
+/* Covers the engine shows (library.rs keeps them in its cache). */
+pub fn cover_paths() -> Vec<String> {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        e.lists
+            .iter()
+            .filter(|l| l.spec.bind == "games")
+            .flat_map(|l| {
+                let lo = l.focus.saturating_sub(COVER_AROUND);
+                l.cards.iter().skip(lo).take(COVER_AROUND * 2 + 1).map(|c| c.cover_path.to_string())
+            })
+            .collect()
+    })
+}
+
+/* The lists as Slint draws them: each list's window of cards, its focus. */
+fn publish(ui: &HomeWindow) {
+    let rows: Vec<ThemeList> = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let active = e.active;
+        let mut rows = vec![];
+        for (i, l) in e.lists.iter_mut().enumerate() {
+            let len = l.cards.len();
+            let first = l.focus.saturating_sub(WINDOW_BEFORE);
+            let last = (l.focus + WINDOW_AFTER + 1).min(len);
+            let games = l.spec.bind == "games";
+            let window: Vec<HomeCard> = l.cards[first.min(len)..last]
+                .iter()
+                .enumerate()
+                .map(|(k, c)| {
+                    let at = first + k;
+                    if games && at.abs_diff(l.focus) <= COVER_AROUND {
+                        crate::library::with_cover(ui, c.clone())
+                    } else {
+                        c.clone()
+                    }
+                })
+                .collect();
+            /* Same cards in place: Slint keeps the card items (and
+             * animates them) instead of rebuilding them. */
+            if l.first == first && l.items.row_count() == window.len() {
+                for (k, c) in window.into_iter().enumerate() {
+                    if l.items.row_data(k).is_none_or(|o| !same(&o, &c)) {
+                        l.items.set_row_data(k, c);
+                    }
+                }
+            } else {
+                l.items.set_vec(window);
+            }
+            l.first = first;
+            let center = l.spec.center.unwrap_or(matches!(l.spec.layout, WHEEL | HERO));
+            rows.push(ThemeList {
+                id: l.spec.id.clone().into(),
+                x: l.spec.x,
+                y: l.spec.y,
+                w: l.spec.w,
+                h: l.spec.h,
+                layout: l.spec.layout,
+                iw: l.iw,
+                ih: l.ih,
+                gap: l.spec.gap,
+                cols: l.cols,
+                focus: l.focus as i32,
+                first: first as i32,
+                count: len as i32,
+                active: i == active,
+                scale: l.spec.scale,
+                ring: l.spec.ring,
+                center,
+                vertical: l.spec.vertical,
+                items: ModelRc::from(l.items.clone()),
+                tmpl: l.tmpl.clone(),
+            });
+        }
+        rows
+    });
+    let model = ENGINE.with(|e| e.borrow().model.clone());
+    match model {
+        Some(m) if m.row_count() == rows.len() => {
+            for (i, r) in rows.into_iter().enumerate() {
+                m.set_row_data(i, r);
+            }
+        }
+        _ => {
+            let m = Rc::new(VecModel::from(rows));
+            ENGINE.with(|e| e.borrow_mut().model = Some(m.clone()));
+            ui.set_theme_lists(ModelRc::from(m));
+        }
+    }
+    match focused(ui) {
+        Some(c) => {
+            ui.set_theme_focus_card(c);
+            ui.set_theme_focus_valid(true);
+        }
+        None => ui.set_theme_focus_valid(false),
+    }
+}
+
+fn same(a: &HomeCard, b: &HomeCard) -> bool {
+    a.key == b.key && a.title == b.title && a.has_cover == b.has_cover && a.detail == b.detail
+        && a.cover_path == b.cover_path && a.available == b.available && a.tag1 == b.tag1
+        && a.p0 == b.p0 && a.previews == b.previews
+}
+
+/* The card Confirm / Details act on. */
+pub fn focused(_ui: &HomeWindow) -> Option<HomeCard> {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        let l = e.lists.get(e.active)?;
+        l.cards.get(l.focus).cloned()
+    })
+}
+
+/* d-pad on the engine's Home: true when the focus moved. */
+pub fn move_focus(ui: &HomeWindow, action: &str) -> bool {
+    let dir = match action {
+        "menu_up" => 0,
+        "menu_down" => 1,
+        "menu_left" => 2,
+        "menu_right" => 3,
+        _ => return false,
+    };
+    let moved = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let a = e.active;
+        let Some(l) = e.lists.get_mut(a) else { return false };
+        let len = l.cards.len();
+        let step: Option<i64> = if len == 0 {
+            None
+        } else if l.spec.layout == GRID {
+            let cols = l.cols.max(1) as i64;
+            let f = l.focus as i64;
+            match dir {
+                0 if f - cols >= 0 => Some(-cols),
+                1 if f + cols < len as i64 => Some(cols),
+                /* the last row, short: down goes to its last card */
+                1 if (f / cols) < ((len as i64 - 1) / cols) => Some(len as i64 - 1 - f),
+                2 if f % cols > 0 => Some(-1),
+                3 if f % cols < cols - 1 && f + 1 < len as i64 => Some(1),
+                _ => None,
+            }
+        } else {
+            let along = if l.spec.across() { [2, 3] } else { [0, 1] };
+            if dir == along[0] {
+                Some(-1)
+            } else if dir == along[1] {
+                Some(1)
+            } else {
+                None
+            }
+        };
+        if let Some(s) = step {
+            let wrap = l.spec.wrap.unwrap_or(l.spec.layout == WHEEL);
+            let next = l.focus as i64 + s;
+            let next = if (0..len as i64).contains(&next) {
+                Some(next as usize)
+            } else if wrap && s.abs() == 1 {
+                Some(next.rem_euclid(len as i64) as usize)
+            } else {
+                None
+            };
+            if let Some(n) = next {
+                l.focus = n;
+                return true;
+            }
+        }
+        /* At the edge: the list beside it. */
+        match neighbour(&e.lists, a, dir) {
+            Some(n) => {
+                e.active = n;
+                true
+            }
+            None => false,
+        }
+    });
+    if moved {
+        /* A follower list shows the games of the new focus. */
+        refresh(ui);
+    }
+    moved
+}
+
+fn neighbour(lists: &[Live], from: usize, dir: usize) -> Option<usize> {
+    let me = &lists[from];
+    let named = &me.spec.nav[dir];
+    if !named.is_empty() {
+        return lists.iter().position(|l| &l.spec.id == named);
+    }
+    let c = |l: &Live| (l.spec.x + l.spec.w / 2.0, l.spec.y + l.spec.h / 2.0);
+    let (mx, my) = c(me);
+    let mut best: Option<(f32, usize)> = None;
+    for (i, l) in lists.iter().enumerate() {
+        if i == from || l.cards.is_empty() {
+            continue;
+        }
+        let (x, y) = c(l);
+        let (dx, dy) = (x - mx, y - my);
+        /* Along the direction and how far off to the side. */
+        let (along, side) = match dir {
+            0 => (-dy, dx.abs()),
+            1 => (dy, dx.abs()),
+            2 => (-dx, dy.abs()),
+            _ => (dx, dy.abs()),
+        };
+        if along <= 1.0 {
+            continue;
+        }
+        let score = along + side * 2.0;
+        if best.is_none_or(|(s, _)| score < s) {
+            best = Some((score, i));
+        }
+    }
+    best.map(|(_, i)| i)
+}

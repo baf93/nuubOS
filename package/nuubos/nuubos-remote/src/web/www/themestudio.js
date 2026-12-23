@@ -48,6 +48,7 @@ const TS_KINDS = [
   { kind: 'audio', icon: 'headphones', label: () => T('tl_i_audio') },
   { kind: 'hint', icon: 'circle-info', label: () => T('ts_hint'), bind: 'confirm' },
   { kind: 'cover', icon: 'film', label: () => T('tl_cover') },
+  { key: 'list', kind: 'list', icon: 'gamepad', label: () => T('tl_list'), home: true },
   { key: 'game_name', kind: 'text', icon: 'star', label: () => T('ts_game_name'), bind: 'game.name' },
   { key: 'game_system', kind: 'text', icon: 'microchip', label: () => T('ts_game_system'), bind: 'game.system' },
   { key: 'game_last', kind: 'text', icon: 'clock', label: () => T('ts_game_last'), bind: 'game.last_played' },
@@ -204,6 +205,7 @@ const TS_SIZES = {
 function tsAdd(x) {
   const k = typeof x === 'string' ? TS_KINDS.find((y) => y.kind === x && !y.key) || { kind: x } : x;
   const kind = k.kind;
+  if (kind === 'list') { tsAddList(); return; }
   tsEdit((o) => {
     const els = tsOwnEls(o, TS.page);
     const id = tsNewId(els, k.key || kind);
@@ -343,6 +345,72 @@ function tsContent(bind, r, colors, k) {
   return box;
 }
 
+/* A Home list of the engine (any source but nuubOS's rows): its layout,
+ * card size, spacing, focus and the card's own design, as the console
+ * draws them (themelists.rs). u = screen px per theme unit, k = stage
+ * px per screen px. */
+const TS_SAMPLE = ['Adventure', 'Racing', 'Puzzle', 'Quest', 'Arcade', 'Classics', 'Platform', 'Legends', 'Rally', 'Space'];
+function tsEngineContent(e, r, colors, k, u) {
+  const box = h('div', { class: 'ts-content ts-engine' });
+  const lay = e.layout || 'carousel', W = r.w, H = r.h;
+  const gap = (e.gap === undefined ? 12 : Number(e.gap)) * u;
+  const vertical = e.direction === 'vertical';
+  let cw, ch;
+  if (lay === 'grid') { const c = Number(e.columns) || 4; cw = Math.max(24, (W - gap * (c - 1)) / c); ch = cw * 1.33; }
+  else if (lay === 'list' || (lay === 'carousel' && vertical)) { cw = W; ch = 56 * u; }
+  else if (lay === 'wheel') { cw = W * 0.6; ch = Math.max(24, H / 7); }
+  else if (lay === 'hero') { cw = W; ch = H; }
+  else { ch = H * 0.9; cw = ch * 0.75; }
+  if (Array.isArray(e.item)) { cw = Number(e.item[0]) * u; ch = Number(e.item[1]) * u; }
+  const zoom = Number(e.focus_scale) || (['carousel', 'shelf'].includes(lay) ? 1.06 : 1);
+  const center = e.center === undefined ? ['wheel', 'hero'].includes(lay) : e.center;
+  const cols = lay === 'grid' ? (Number(e.columns) || Math.max(1, Math.floor((W + gap) / (cw + gap)))) : 1;
+  const focus = center ? 2 : 0;
+  const n = lay === 'grid' ? cols * Math.ceil(H / (ch + gap) + 1) : 14;
+  for (let i = 0; i < n; i++) {
+    const d = i - focus;
+    let x, y, op = 1;
+    if (lay === 'grid') { x = (i % cols) * (cw + gap); y = Math.floor(i / cols) * (ch + gap); }
+    else if (lay === 'wheel') {
+      const a = Math.max(-6, Math.min(6, d)) * 13 * Math.PI / 180;
+      x = (W - cw) / 2 + (1 - Math.cos(a)) * W * 0.55; y = H / 2 - ch / 2 + d * (ch * 0.92 + gap); op = Math.max(0, 1 - Math.abs(d) * 0.2);
+    } else if (lay === 'hero') { x = (W - cw) / 2 + d * W; y = (H - ch) / 2; }
+    else if (lay === 'list' || vertical) { x = (W - cw) / 2; y = (center ? H / 2 - ch / 2 : 0) + d * (ch + gap); }
+    else { x = (center ? W / 2 - cw / 2 : 8 * u) + d * (cw + gap); y = lay === 'shelf' ? H - ch : (H - ch) / 2; }
+    if (x > W + cw || y > H + ch || x + cw < -cw || y + ch < -ch) continue;
+    const lit = i === focus, z = lit ? zoom : lay === 'wheel' ? Math.max(0.55, 1 - Math.abs(d) * 0.12) : lay === 'shelf' ? 0.86 : 1;
+    if (lay === 'wheel' && Math.abs(d) > 5) continue;
+    const card = h('div', { class: 'ts-ecard', style: `left:${(x - cw * (z - 1) / 2) * k}px;top:${(y - ch * (z - 1) * (lay === 'shelf' ? 1 : 0.5)) * k}px;width:${cw * z * k}px;height:${ch * z * k}px;opacity:${op}` });
+    const t = Array.isArray(e.template) && e.template.length ? e.template : null;
+    if (!t) {
+      card.style.background = colors.surface;
+      card.style.borderRadius = 10 * u * k + 'px';
+      card.append(h('span', { style: `color:${colors.text};font-size:${11 * u * k}px`, text: TS_SAMPLE[i % TS_SAMPLE.length] }));
+    } else {
+      const sx = cw * z * k / Number((e.item || [120])[0]), sy = ch * z * k / Number((e.item || [0, 160])[1]);
+      const pv = (v, full, sc) => (typeof v === 'string' && /%$/.test(v) ? parseFloat(v) / 100 * full : Number(v || 0) * sc);
+      for (const te of t) {
+        if (te.visible_when === 'focused' && !lit) continue;
+        if (te.visible_when === 'unfocused' && lit) continue;
+        const pw = cw * z * k, ph = ch * z * k;
+        const n2 = h('div', { class: 'ts-epiece', style: `left:${pv(te.pos && te.pos[0], pw, sx)}px;top:${pv(te.pos && te.pos[1], ph, sy)}px;width:${pv(te.size && te.size[0], pw, sx)}px;height:${pv(te.size && te.size[1], ph, sy)}px;opacity:${te.opacity === undefined ? 1 : te.opacity}` });
+        const rad = (Number(te.radius) || 0) * sy + 'px';
+        if (te.kind === 'cover') { n2.style.background = `linear-gradient(160deg, ${colors.accent}55, ${colors.surface})`; n2.style.borderRadius = rad; }
+        if (te.kind === 'rect') { n2.style.background = tsColor(te.fill, colors) || colors.surface; n2.style.borderRadius = rad; }
+        if (te.kind === 'image' && te.image) n2.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + te.image, 300), alt: '', draggable: 'false' }));
+        if (te.kind === 'text') {
+          const txt = te.bind === 'item.title' ? TS_SAMPLE[i % TS_SAMPLE.length] : te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '';
+          n2.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * sy}px;font-weight:${te.weight || 700};text-align:${te.align || 'left'}`, text: txt }));
+        }
+        card.append(n2);
+      }
+    }
+    if (lit && e.ring !== false) card.style.outline = `${3 * u * k}px solid ${colors.accent}`;
+    box.append(card);
+  }
+  return box;
+}
+
 function tsElementNode(o, e, r, colors, k, sample) {
   const node = h('div', { class: 'ts-el ts-' + e.kind, style: `left:${r.x * k}px;top:${r.y * k}px;width:${r.w * k}px;height:${r.h * k}px;transform:rotate(${Number(e.rot) || 0}deg)` });
   const ink = tsColor(e.color, colors) || colors.text;
@@ -356,8 +424,10 @@ function tsElementNode(o, e, r, colors, k, sample) {
   } else if (e.kind === 'text' || e.kind === 'clock' || e.kind === 'battery') {
     node.append(h('span', { style: `color:${ink};font-size:${fs}px`, text: e.kind === 'clock' ? '12:34' : e.kind === 'battery' ? '87%' : e.bind === 'user.name' ? 'Player' : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
   } else if (e.kind === 'list') {
-    node.append(tsContent(e.bind, { w: r.w * k, h: r.h * k }, colors, k * (TS_CLASSES[TS.cls][1] / 480)));
-    if (!sample) node.append(h('span', { class: 'ts-tag', text: T('ts_content') }));
+    const engine = TS.page === 'home' && e.bind && e.bind !== 'rows';
+    node.append(engine ? tsEngineContent(e, r, colors, k, TS_CLASSES[TS.cls][1] / 480)
+      : tsContent(e.bind, { w: r.w * k, h: r.h * k }, colors, k * (TS_CLASSES[TS.cls][1] / 480)));
+    if (!sample) node.append(h('span', { class: 'ts-tag', text: tsListName(e) }));
   } else {
     /* Bar items, hints, the cover: drawn by the console, a labelled
      * placeholder here. */
@@ -564,7 +634,7 @@ function tsElementPanel(o, colors) {
   const r = tsRect(e, W, H);
   const set = (fn) => tsEdit((x) => { const t = tsOwnEls(x, TS.page).find((y) => y.id === TS.sel); if (t) fn(t, x); });
   const geo = (k) => (v) => { const nr = { ...r, [k]: v }; tsCommitRect(TS.sel, nr); };
-  const kindLabel = e.kind === 'list' ? T('ts_content') : (tsKindOf(e) || { label: () => e.kind }).label();
+  const kindLabel = e.kind === 'list' ? tsListName(e) : (tsKindOf(e) || { label: () => e.kind }).label();
   const nodes = [
     h('h3', { text: kindLabel }),
     h('div', { class: 'ts-grid2' },
@@ -593,7 +663,8 @@ function tsElementPanel(o, colors) {
   if (e.kind === 'cover') {
     nodes.push(tsSlider(T('ts_radius'), Number(e0.radius) || 0, 0, 60, (v) => set((t) => { if (v) t.radius = v; else delete t.radius; })));
   }
-  if (e.kind === 'list') {
+  if (e.kind === 'list' && TS.page === 'home') nodes.push(...tsListPanel(o, e0, set, colors));
+  if (e.kind === 'list' && TS.page !== 'home') {
     if (e0.bind === 'games') {
       nodes.push(tlSeg(T('tl_columns'), [[0, tlWord('default')], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']], e0.columns || 0,
         (v) => set((t) => { if (v) t.columns = v; else delete t.columns; }), 'ts-col-'));
@@ -613,6 +684,12 @@ function tsElementPanel(o, colors) {
     nodes.push(tsSlider(T('ts_size'), Number(e0.font_size) || 16, 11, 72, (v) => set((t) => { t.font_size = v; })));
   }
   if (e.kind === 'image') nodes.push(button(T('ts_replace_image'), () => tsPickImage(TS.sel), { icon: 'image', key: 'ts-img' }));
+  const lists = tsScreen(o, TS.page).els.filter((x) => x.kind === 'list').length;
+  if (e.kind === 'list' && TS.page === 'home') {
+    nodes.push(h('div', { class: 'ts-row' },
+      button(T('ts_duplicate'), () => tsDuplicate(), { icon: 'copy', key: 'ts-dup' }),
+      lists > 1 ? button(C(618, 'Delete'), () => tsDelete(), { icon: 'trash-can', key: 'ts-del', cls: 'danger' }) : null));
+  }
   if (e.kind !== 'list') {
     nodes.push(tsSlider(T('ts_rotation'), Number(e0.rot) || 0, -180, 180, (v) => set((t) => { if (v) t.rot = v; else delete t.rot; })));
     nodes.push(h('div', { class: 'ts-row' },
@@ -650,10 +727,246 @@ function tsScreenPanel(o, page) {
   return nodes;
 }
 
+function tsDuplicate() {
+  tsEdit((x) => {
+    const list = tsOwnEls(x, TS.page);
+    const src = list.find((y) => y.id === TS.sel);
+    if (!src) return;
+    const c = JSON.parse(JSON.stringify(src));
+    c.id = tsNewId(list, src.kind);
+    if (Array.isArray(c.pos) && typeof c.pos[0] === 'number') c.pos = [c.pos[0] + 12, c.pos[1] + 12];
+    list.push(c);
+    TS.sel = c.id;
+  });
+}
+
+/* ------------------------------------------- Home engine: a list */
+
+/* nuubOS's rows as lists of their own: Recently Played, Systems, Apps
+ * in the rows' rectangle (u), each then moved, sized and drawn freely. */
+function tsSplitRows(els) {
+  const i = els.findIndex((e) => e.kind === 'list' && (e.bind || 'rows') === 'rows');
+  if (i < 0) return;
+  const r = els[i];
+  const x = Array.isArray(r.pos) ? r.pos[0] : 0;
+  const y = Array.isArray(r.pos) && typeof r.pos[1] === 'number' ? r.pos[1] : 50;
+  const w = Array.isArray(r.size) ? r.size[0] : '100%';
+  const hh = Array.isArray(r.size) && typeof r.size[1] === 'number' ? r.size[1] : 380;
+  const a = Math.round(hh * 0.52), b = Math.round(hh * 0.24), c = hh - a - b - 16;
+  els.splice(i, 1,
+    { id: tsNewId(els, 'recent'), kind: 'list', bind: 'recent', layout: 'carousel', pos: [x, y], size: [w, a] },
+    { id: tsNewId(els, 'systems'), kind: 'list', bind: 'systems', layout: 'carousel', pos: [x, y + a + 8], size: [w, b] },
+    { id: tsNewId(els, 'apps'), kind: 'list', bind: 'apps', layout: 'carousel', pos: [x, y + a + b + 16], size: [w, c] });
+}
+
+/* A new list on Home: nuubOS's rows become lists first (a Home of the
+ * engine shows lists only). */
+function tsAddList() {
+  tsEdit((o) => {
+    const els = tsOwnEls(o, TS.page);
+    if (TS.page === 'home') tsSplitRows(els);
+    const id = tsNewId(els, 'list');
+    els.push({ id, kind: 'list', bind: TS.page === 'home' ? 'recent' : TS_PAGES.find((p) => p.id === TS.page).bind,
+      layout: 'carousel', pos: [40, 120], size: [300, 180] });
+    TS.sel = id;
+  });
+}
+
+/* A list's name in the layers and on the stage: what it shows. */
+function tsListName(e) {
+  if (TS.page !== 'home' || !e.bind || e.bind === 'rows') return T('ts_content');
+  const src = (TS_SOURCES.find(([v]) => v === e.bind) || [0, 'ts_content'])[1];
+  return T(src) + (e.layout && e.layout !== 'carousel' ? ' · ' + T((TS_LAYOUTS.find(([v]) => v === e.layout) || [0, 'te_carousel'])[1]) : '');
+}
+
+const TS_SOURCES = [['rows', 'tl_src_rows'], ['recent', 'tl_r_recent'], ['systems', 'tl_r_systems'],
+  ['collections', 'tl_r_collections'], ['apps', 'tl_r_apps'], ['games', 'tl_src_games']];
+const TS_LAYOUTS = [['carousel', 'te_carousel'], ['grid', 'te_grid'], ['list', 'tl_list'], ['wheel', 'tl_l_wheel'],
+  ['hero', 'tl_l_hero'], ['shelf', 'tl_l_shelf']];
+const TS_ITEM_BINDS = [['item.title', 'tl_it_title'], ['item.system', 'tl_it_system'], ['item.detail', 'tl_it_detail'],
+  ['item.last_played', 'ts_game_last'], ['item.playtime', 'ts_game_time'], ['item.tag', 'tl_it_tag'], ['', 'ts_text']];
+
+/* Source, layout, card size, spacing, focus and the card's own design
+ * (theming.md "Home engine"). */
+function tsListPanel(o, e0, set, colors) {
+  const segOf = (label, opts, cur, fn, key) => tlSeg(label, opts.map(([v, k]) => [v, T(k)]), cur, fn, key);
+  const nodes = [segOf(T('tl_bind'), TS_SOURCES, e0.bind || 'rows', (v) => v && set((t) => {
+    t.bind = v;
+    if (v === 'rows') { delete t.scope; t.layout = 'carousel'; return; }
+    delete t.titles; delete t.info;
+    if (v === 'games' && !t.scope) {
+      const other = tsScreen(tsDoc(), TS.page).els.find((x) => x.kind === 'list' && x.id !== t.id && ['systems', 'collections'].includes(x.bind));
+      t.scope = other ? 'follow:' + other.id : 'collection:favorites';
+    }
+    if (v !== 'games') delete t.scope;
+  }), 'ts-src-')];
+  if (e0.bind === 'rows' || !e0.bind) {
+    nodes.push(tlSeg(T('tl_titles'), [[true, T('tl_on')], [false, T('tl_off')]], e0.titles !== false,
+      (v) => set((t) => { if (v) delete t.titles; else t.titles = false; }), 'ts-ti-'),
+    tlSeg(T('tl_info'), [[true, T('tl_on')], [false, T('tl_off')]], e0.info !== false,
+      (v) => set((t) => { if (v) delete t.info; else t.info = false; }), 'ts-in-'),
+    button(T('tl_split'), () => tsEdit((x) => { tsSplitRows(tsOwnEls(x, TS.page)); TS.sel = null; }), { icon: 'layer-group', key: 'ts-split', cls: 'primary' }),
+    h('p', { class: 'ts-hint', text: T('tl_rows_hint') }));
+    return nodes;
+  }
+  if (e0.bind === 'games') {
+    const others = tsScreen(o, TS.page).els.filter((x) => x.kind === 'list' && x.id !== e0.id && ['systems', 'collections'].includes(x.bind));
+    if (others.length) {
+      nodes.push(tlSeg(T('tl_of'), others.map((x) => ['follow:' + x.id, x.id]), e0.scope, (v) => v && set((t) => { t.scope = v; }), 'ts-of-'));
+    }
+    nodes.push(tsField(T('tl_scope'), e0.scope || '', (v) => set((t) => { if (v) t.scope = v; }), { type: 'text' }),
+      h('p', { class: 'ts-hint', text: T('tl_scope_hint') }));
+  }
+  const lay = e0.layout || 'carousel';
+  nodes.push(segOf(T('tl_layout'), TS_LAYOUTS, lay, (v) => v && set((t) => { t.layout = v; }), 'ts-lay-'));
+  const item = Array.isArray(e0.item) ? e0.item : null;
+  const setItem = (i, v) => set((t) => {
+    const it = Array.isArray(t.item) ? [...t.item] : [120, 160];
+    it[i] = v;
+    t.item = it;
+  });
+  nodes.push(h('h3', { text: T('tl_card') }),
+    tsSlider(T('tl_card_w'), item ? item[0] : 0, 20, 640, (v) => setItem(0, v)),
+    tsSlider(T('tl_card_h'), item ? item[1] : 0, 20, 480, (v) => setItem(1, v)),
+    item ? button(T('tl_auto'), () => set((t) => { delete t.item; }), { key: 'ts-item-auto' }) : h('p', { class: 'ts-hint', text: T('tl_auto_hint') }),
+    tsSlider(T('tl_gap'), e0.gap === undefined ? 12 : Number(e0.gap), 0, 60, (v) => set((t) => { t.gap = v; })),
+    tsSlider(T('tl_zoom'), Math.round((e0.focus_scale || (['carousel', 'shelf'].includes(lay) ? 1.06 : 1)) * 100), 50, 160, (v) => set((t) => { t.focus_scale = v / 100; })),
+    tlSeg(T('tl_ring'), [[true, T('tl_on')], [false, T('tl_off')]], e0.ring !== false, (v) => v !== undefined && set((t) => { if (v) delete t.ring; else t.ring = false; }), 'ts-ring-'));
+  if (lay === 'carousel') {
+    nodes.push(tlSeg(T('tl_dir'), [['horizontal', T('tl_across')], ['vertical', T('tl_down')]], e0.direction || 'horizontal',
+      (v) => v && set((t) => { if (v === 'vertical') t.direction = v; else delete t.direction; }), 'ts-dir-'));
+  }
+  if (lay === 'grid') {
+    nodes.push(tlSeg(T('tl_columns'), [[0, tlWord('default')], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']], e0.columns || 0,
+      (v) => set((t) => { if (v) t.columns = v; else delete t.columns; }), 'ts-col-'));
+  }
+  nodes.push(tlSeg(T('tl_wrap'), [[true, T('tl_on')], [false, T('tl_off')]], e0.wrap === undefined ? lay === 'wheel' : e0.wrap,
+    (v) => v !== undefined && set((t) => { t.wrap = v; }), 'ts-wrap-'),
+  tlSeg(T('tl_keep_center'), [[true, T('tl_on')], [false, T('tl_off')]], e0.center === undefined ? ['wheel', 'hero'].includes(lay) : e0.center,
+    (v) => v !== undefined && set((t) => { t.center = v; }), 'ts-center-'));
+  nodes.push(...tsCardEditor(e0, set, colors));
+  nodes.push(h('p', { class: 'ts-hint', text: T('tl_list_hint2') }));
+  return nodes;
+}
+
+/* The card's own design: a small canvas of one card where its pieces are
+ * dragged and sized (stored in % of the card, so any card size keeps
+ * them), and the selected piece's settings. */
+const TS_CARD = { sel: null };
+function tsCardEditor(e0, set, colors) {
+  const own = Array.isArray(e0.template) && e0.template.length > 0;
+  const nodes = [h('h3', { text: T('tl_design') }),
+    tlSeg('', [[false, T('tl_card_native')], [true, T('tl_card_own')]], own, (v) => v !== undefined && set((t) => {
+      if (!v) { delete t.template; return; }
+      if (!Array.isArray(t.item)) t.item = [120, 160];
+      t.template = [
+        { id: t.id + '-cover', kind: 'cover', pos: [0, 0], size: ['100%', '100%'], radius: 10 },
+        { id: t.id + '-band', kind: 'rect', fill: '#000000aa', pos: [0, '80%'], size: ['100%', '20%'] },
+        { id: t.id + '-title', kind: 'text', bind: 'item.title', color: 'text', font_size: 13, pos: ['5%', '80%'], size: ['90%', '20%'] },
+      ];
+    }), 'ts-own-')];
+  if (!own) return nodes;
+  const it = Array.isArray(e0.item) ? e0.item : [120, 160];
+  const k = Math.min(260 / it[0], 260 / it[1]);
+  const W = it[0] * k, H = it[1] * k;
+  const pct = (v, full) => (typeof v === 'string' && /%$/.test(v) ? parseFloat(v) / 100 * full : Number(v || 0) * k);
+  const box = h('div', { class: 'ts-card', style: `width:${W}px;height:${H}px` });
+  const setEl = (id, fn) => set((t) => { const x = (t.template || []).find((y) => y.id === id); if (x) fn(x, t); });
+  for (const te of e0.template) {
+    const r = { x: pct(te.pos && te.pos[0], W), y: pct(te.pos && te.pos[1], H), w: pct(te.size && te.size[0], W), h: pct(te.size && te.size[1], H) };
+    const n = h('div', { class: 'ts-cel' + (TS_CARD.sel === te.id ? ' sel' : ''), style: `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px` });
+    if (te.kind === 'rect') { n.style.background = tsColor(te.fill, colors) || colors.surface; n.style.borderRadius = (Number(te.radius) || 0) * k + 'px'; }
+    if (te.kind === 'cover') { n.classList.add('cover'); n.append(icon('image')); n.style.borderRadius = (Number(te.radius) || 0) * k + 'px'; }
+    if (te.kind === 'image') n.append(te.image ? h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + te.image, 300), alt: '', draggable: 'false' }) : icon('image'));
+    if (te.kind === 'text') n.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * k}px;text-align:${te.align || 'left'}`, text: te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '' }));
+    if (te.visible_when) n.classList.add('when');
+    /* drag to move, the corner to size; % of the card */
+    const grip = h('i', { class: 'ts-cgrip' });
+    n.append(grip);
+    n.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      TS_CARD.sel = te.id;
+      const sizing = ev.target === grip;
+      const x0 = ev.clientX, y0 = ev.clientY, r0 = { ...r };
+      n.setPointerCapture(ev.pointerId);
+      const mv = (e2) => {
+        const dx = e2.clientX - x0, dy = e2.clientY - y0;
+        if (sizing) { r.w = Math.max(4, r0.w + dx); r.h = Math.max(4, r0.h + dy); } else { r.x = r0.x + dx; r.y = r0.y + dy; }
+        Object.assign(n.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+      };
+      const up = () => {
+        n.removeEventListener('pointermove', mv);
+        n.removeEventListener('pointerup', up);
+        const p = (v, full) => Math.round(v / full * 1000) / 10 + '%';
+        setEl(te.id, (x) => { x.pos = [p(r.x, W), p(r.y, H)]; x.size = [p(r.w, W), p(r.h, H)]; });
+      };
+      n.addEventListener('pointermove', mv);
+      n.addEventListener('pointerup', up);
+    });
+    box.append(n);
+  }
+  nodes.push(h('div', { class: 'ts-cardwrap' }, box));
+  const add = (kind, extra) => set((t) => {
+    t.template = t.template || [];
+    let i = 1;
+    while (t.template.some((y) => y.id === `${t.id}-${kind}-${i}`)) i++;
+    const id = `${t.id}-${kind}-${i}`;
+    t.template.push({ id, kind, pos: ['10%', '10%'], size: ['80%', kind === 'text' ? '15%' : '40%'], ...extra });
+    TS_CARD.sel = id;
+  });
+  nodes.push(h('div', { class: 'ts-add' },
+    ...[['cover', 'film', T('tl_cover'), { radius: 8 }], ['text', 'pen', T('tl_it_title'), { bind: 'item.title', color: 'text', font_size: 14 }],
+      ['rect', 'layer-group', T('ts_rect'), { fill: 'accent', radius: 6 }], ['image', 'image', T('ts_image'), {}]]
+      .map(([kind, ic, label, extra]) => h('button', { type: 'button', class: 'ts-addbtn', data: { key: 'ts-cadd-' + kind },
+        on: { click: () => add(kind, extra) } }, icon(ic), h('span', { text: label })))));
+  const te = e0.template.find((x) => x.id === TS_CARD.sel);
+  if (te) {
+    const se = (fn) => setEl(te.id, fn);
+    if (te.kind === 'text') {
+      nodes.push(tlSeg(T('tl_bind'), TS_ITEM_BINDS.map(([b, key]) => [b, T(key)]), te.bind || '', (v) => v !== undefined && se((x) => { if (v) x.bind = v; else { delete x.bind; x.text = x.text || T('ts_text'); } }), 'ts-cb-'));
+      if (!te.bind) nodes.push(tsField(T('ts_text'), te.text || '', (v) => se((x) => { x.text = v; }), { type: 'text' }));
+      nodes.push(tsSwatch(T('ts_bg_color'), te.color, colors, (v) => se((x) => { x.color = v; })),
+        tsSlider(T('ts_size'), Number(te.font_size) || 16, 11, 72, (v) => se((x) => { x.font_size = v; })),
+        tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], te.weight, (v) => se((x) => { x.weight = v; }), 'ts-cw-'),
+        tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], te.align || 'left', (v) => se((x) => { x.align = v; }), 'ts-ca-'));
+    }
+    if (te.kind === 'rect') nodes.push(tsSwatch(T('ts_fill'), te.fill, colors, (v) => se((x) => { x.fill = v; })));
+    if (te.kind === 'rect' || te.kind === 'cover') nodes.push(tsSlider(T('ts_radius'), Number(te.radius) || 0, 0, 60, (v) => se((x) => { x.radius = v; })));
+    if (te.kind === 'image') nodes.push(button(T('ts_replace_image'), () => tsPickCardImage(e0.id, te.id), { icon: 'image', key: 'ts-cimg' }));
+    nodes.push(tsSlider(T('tl_opacity'), Math.round((te.opacity === undefined ? 1 : Number(te.opacity)) * 100), 5, 100, (v) => se((x) => { if (v >= 100) delete x.opacity; else x.opacity = v / 100; })),
+      tlSeg(T('tl_when'), [['', T('tl_when_always')], ['focused', T('tl_when_focused')], ['unfocused', T('tl_when_others')]], te.visible_when || '',
+        (v) => v !== undefined && se((x) => { if (v) x.visible_when = v; else delete x.visible_when; }), 'ts-cwhen-'),
+      button(C(618, 'Delete'), () => set((t) => { t.template = t.template.filter((y) => y.id !== te.id); if (!t.template.length) delete t.template; TS_CARD.sel = null; }), { icon: 'trash-can', key: 'ts-cdel', cls: 'danger' }));
+  }
+  nodes.push(h('p', { class: 'ts-hint', text: T('tl_card_hint') }));
+  return nodes;
+}
+
+/* A picture for a card piece, uploaded into the theme's img/. */
+function tsPickCardImage(listId, elId) {
+  const input = h('input', { type: 'file', accept: '.png,.jpg,.jpeg' });
+  input.addEventListener('change', async () => {
+    const f = input.files[0];
+    if (!f) return;
+    const name = 'img/' + f.name.toLowerCase().replace(/[^a-z0-9.]+/g, '-');
+    try {
+      await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true });
+    } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
+    tsEdit((x) => {
+      const l = tsOwnEls(x, TS.page).find((y) => y.id === listId);
+      const te = l && (l.template || []).find((y) => y.id === elId);
+      if (te) te.image = name;
+    });
+  });
+  input.click();
+}
+
 function tsDelete() {
   const o = tsDoc();
   const e = tsScreen(o, TS.page).els.find((x) => x.id === TS.sel);
-  if (!e || e.kind === 'list') return;
+  /* A page keeps at least one list (Home may have many). */
+  if (!e || (e.kind === 'list' && tsScreen(o, TS.page).els.filter((x) => x.kind === 'list').length < 2)) return;
   tsEdit((x) => {
     const list = tsOwnEls(x, TS.page);
     const i = list.findIndex((y) => y.id === TS.sel);
@@ -748,7 +1061,7 @@ function tsLayers(o) {
     on: { click: () => { TS.sel = e.id; tsPaint(); } },
   },
   icon(e.kind === 'list' ? 'gamepad' : (tsKindOf(e) || { icon: 'layer-group' }).icon),
-  h('span', { text: e.kind === 'list' ? T('ts_content') : e.kind === 'hint' ? T('ts_hint') + ' · ' + tlWord(e.bind || '') : e.text || (tsKindOf(e) ? tsKindOf(e).label() : e.id) }),
+  h('span', { text: e.kind === 'list' ? tsListName(e) : e.kind === 'hint' ? T('ts_hint') + ' · ' + tlWord(e.bind || '') : e.text || (tsKindOf(e) ? tsKindOf(e).label() : e.id) }),
   e.kind === 'list' ? null : h('button', { type: 'button', class: 'ts-mini', title: C(618, 'Delete'), on: { click: (ev) => { ev.stopPropagation(); TS.sel = e.id; tsDelete(); } } }, '✕'),
   h('button', { type: 'button', class: 'ts-mini', title: T('ts_forward'), disabled: i === els.length - 1, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, 1); } } }, '▲'),
   h('button', { type: 'button', class: 'ts-mini', title: T('ts_backward'), disabled: i === 0, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, -1); } } }, '▼')));
@@ -825,7 +1138,7 @@ function tsPaint() {
   /* side panels */
   root.querySelector('.ts-left').replaceChildren(
     h('h3', { text: T('ts_add') }),
-    h('div', { class: 'ts-add' }, ...TS_KINDS.map((x) => h('button', {
+    h('div', { class: 'ts-add' }, ...TS_KINDS.filter((x) => !x.home || TS.page === 'home').map((x) => h('button', {
       type: 'button', class: 'ts-addbtn', disabled: !info.free, data: { key: 'ts-add-' + (x.key || x.kind) },
       on: { click: () => tsAdd(x) } }, icon(x.icon), h('span', { text: x.label() })))),
     ...tsScreenPanel(o, TS.page),

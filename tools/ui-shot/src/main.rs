@@ -9,10 +9,23 @@ mod qr;
 #[path = "/workspace/package/nuubos/nuubui-home/src/src/themes.rs"]
 #[allow(dead_code)]
 mod themes;
+#[path = "/workspace/package/nuubos/nuubui-home/src/src/themelists.rs"]
+#[allow(dead_code)]
+mod themelists;
 mod library {
-    use crate::HomeWindow;
-    use slint::{ModelRc, VecModel};
+    use crate::{HomeCard, HomeWindow};
+    use slint::{Model, ModelRc, VecModel};
+    pub(crate) const KIND_COLLECTION: i32 = 2;
+    pub(crate) const KIND_SYSTEM: i32 = 3;
     pub fn relocalize(_ui: &HomeWindow) {}
+    /* Any scope: the scene's recent games (no libraryd here). */
+    pub(crate) fn fetch_scope_cards(ui: &HomeWindow, scope: String, done: fn(&HomeWindow, String, Vec<HomeCard>)) {
+        let cards: Vec<HomeCard> = ui.get_home_recent().iter().collect();
+        done(ui, scope, cards);
+    }
+    pub(crate) fn with_cover(_ui: &HomeWindow, card: HomeCard) -> HomeCard {
+        card
+    }
     /* library.rs set_home_rows without rebuilding Home's models. */
     pub fn set_home_rows(ui: &HomeWindow, mut rows: Vec<i32>) {
         rows.retain(|r| (0..=3).contains(r));
@@ -1742,9 +1755,58 @@ fn main() {
         ui.set_theme_rows_set(true); ui.set_theme_rows_id("rows".into());
         ui.set_theme_rows_info(false); ui.set_theme_rows_titles(false); ui.set_theme_bars_home(true);
     })));
+    /* The Home engine (theming.md "Home engine"): the theme's own lists,
+     * three very different Homes from the same parts. */
+    fn tel(kind: &str, bind: &str, x: f32, y: f32, w: f32, h: f32) -> ThemeEl {
+        ThemeEl { kind: kind.into(), bind: bind.into(), x, y, w, h, size: 15.0, id: format!("{kind}-{bind}").into(),
+                  ink: slint::Color::from_rgb_u8(0xff, 0xff, 0xff), ..Default::default() }
+    }
+    fn spec(id: &str, bind: &str, layout: i32, r: (f32, f32, f32, f32)) -> themelists::ListSpec {
+        themelists::ListSpec { id: id.into(), bind: bind.into(), layout, x: r.0, y: r.1, w: r.2, h: r.3,
+                               gap: 12.0, scale: 1.0, ring: true, ..Default::default() }
+    }
+    scenes.push(("home_engine_wheel", Box::new(|ui| {
+        ui.set_theme_home(ModelRc::default()); ui.set_theme_bars_home(false);
+        let mut wheel = spec("systems", "systems", themelists::WHEEL, (0.0, 50.0, 250.0, 378.0));
+        wheel.iw = 200.0; wheel.ih = 60.0; wheel.scale = 1.1;
+        let mut games = spec("games", "games", themelists::GRID, (260.0, 60.0, 370.0, 360.0));
+        games.scope = "follow:systems".into(); games.cols = 3; games.iw = 110.0; games.ih = 160.0;
+        let mut title = tel("text", "item.title", 0.0, 132.0, 110.0, 26.0); title.size = 12.0; title.align = 1;
+        let mut band = tel("rect", "", 0.0, 130.0, 110.0, 30.0);
+        band.fill = slint::Color::from_argb_u8(0xcc, 0x10, 0x10, 0x18); band.radius = 0.0;
+        let mut cover = tel("cover", "", 0.0, 0.0, 110.0, 160.0); cover.radius = 10.0;
+        games.tmpl = vec![cover, band, title];
+        themelists::configure(ui, vec![wheel, games], 1.0);
+    })));
+    scenes.push(("home_engine_wheel_games", Box::new(|ui| {
+        crate::themelists::move_focus(ui, "menu_right");
+        crate::themelists::move_focus(ui, "menu_down");
+    })));
+    scenes.push(("home_engine_hero", Box::new(|ui| {
+        let hero = spec("hero", "recent", themelists::HERO, (0.0, 0.0, 640.0, 330.0));
+        let mut apps = spec("apps", "apps", themelists::CAROUSEL, (16.0, 340.0, 608.0, 130.0));
+        apps.iw = 100.0; apps.ih = 110.0; apps.scale = 1.12;
+        themelists::configure(ui, vec![hero, apps], 1.0);
+    })));
+    scenes.push(("home_engine_list", Box::new(|ui| {
+        let mut list = spec("games", "recent", themelists::LIST, (20.0, 60.0, 300.0, 360.0));
+        list.ih = 54.0; list.gap = 6.0; list.ring = false;
+        let mut bg = tel("rect", "", 0.0, 0.0, 300.0, 54.0);
+        bg.fill = slint::Color::from_argb_u8(0x30, 0xff, 0xff, 0xff); bg.radius = 27.0;
+        let mut on = tel("rect", "", 0.0, 0.0, 300.0, 54.0);
+        on.fill = slint::Color::from_rgb_u8(0xff, 0x7a, 0x2f); on.radius = 27.0; on.when = 1;
+        let mut t = tel("text", "item.title", 22.0, 4.0, 260.0, 28.0); t.size = 17.0; t.weight = 700;
+        let mut sub = tel("text", "item.system", 22.0, 28.0, 260.0, 22.0); sub.size = 12.0;
+        list.tmpl = vec![bg, on, t, sub];
+        let mut cover = tel("cover", "", 350.0, 70.0, 260.0, 300.0); cover.radius = 18.0; cover.page = "home".into();
+        let mut name = tel("text", "game.name", 350.0, 380.0, 270.0, 30.0); name.size = 20.0; name.weight = 700; name.page = "home".into(); name.front = true;
+        ui.set_theme_home(ModelRc::from(Rc::new(VecModel::from(vec![cover, name]))));
+        themelists::configure(ui, vec![list], 1.0);
+    })));
     scenes.push(("home_shelf", Box::new(|ui| {
         ui.set_theme_home(ModelRc::default()); ui.set_theme_rows_set(false); ui.set_theme_rows_id("".into());
         ui.set_theme_rows_info(true); ui.set_theme_rows_titles(true); ui.set_theme_bars_home(false);
+        themelists::configure(ui, vec![], 1.0);
         ui.set_home_row(1); ui.set_home_systems_index(0);
     })));
     scenes.push(("home_collections", Box::new(|ui| { ui.set_home_row(2); ui.set_home_collections_index(0); })));

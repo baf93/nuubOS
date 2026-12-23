@@ -21,6 +21,7 @@ mod studio;
 mod storageui;
 mod syncui;
 mod themes;
+mod themelists;
 mod tsui;
 mod underlay;
 mod ztui;
