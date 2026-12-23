@@ -94,11 +94,16 @@ static TERMINAL_SHEET: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
  * 2026-12-13): only warnings/errors and the game's own feedback
  * (game.* events, e.g. a saved screenshot) get a card. */
 static QUIET_IN_GAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/* The same setting while a port runs (Discord 2026-12-23: ports showed
+ * every card). A port is portsd's session, emud stays idle and reports
+ * quiet_notifications=0, so the user's setting is read from SETTINGS. */
+static QUIET_IN_PORT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn quiet_drops(event: &str, severity: i32) -> bool {
     severity < SEVERITY_WARNING
         && !event.starts_with("game.")
-        && QUIET_IN_GAME.load(std::sync::atomic::Ordering::Relaxed)
+        && (QUIET_IN_GAME.load(std::sync::atomic::Ordering::Relaxed)
+            || QUIET_IN_PORT.load(std::sync::atomic::Ordering::Relaxed))
 }
 const MEDIA_SOCKET: &str = "/run/nuubos/mediad.sock";
 const CAST_SOCKET: &str = "/run/nuubos/castd.sock";
@@ -3384,7 +3389,7 @@ fn emulation_command(command: &str) -> std::io::Result<String> {
         if reader.read_line(&mut line)? == 0 {
             break;
         }
-        let done = (command != "STATUS" && command != "STATES" && command != "CHEATS")
+        let done = (command != "STATUS" && command != "STATES" && command != "CHEATS" && command != "SETTINGS")
             || line.trim_end() == "end=1"
             || line.starts_with("ERR");
         reply.push_str(&line);
@@ -4020,6 +4025,17 @@ fn read_port_state() -> PortState {
 }
 
 fn apply_port_running(ui: &QuickMenuWindow, port: PortState) {
+    /* PortMaster's own interface is not a game: every card shows. */
+    if port.running && !port.portmaster {
+        thread::spawn(|| {
+            let quiet = emulation_command("SETTINGS")
+                .map(|reply| reply.lines().any(|line| line == "quiet_notifications=1"))
+                .unwrap_or(false);
+            QUIET_IN_PORT.store(quiet, std::sync::atomic::Ordering::Relaxed);
+        });
+    } else {
+        QUIET_IN_PORT.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
     if !port.running && (PORT_RESUME_ROW..=PORT_QUIT_ROW).contains(&ui.get_selected_index()) {
         ui.set_selected_index(3);
     }
