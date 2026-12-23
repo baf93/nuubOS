@@ -56,8 +56,13 @@ start_runtime()
         return "$rc"
     fi
 
+    # Up to 15 s while it is alive: at boot it reads its libraries from the
+    # card behind the UI (realtime I/O class), and 2 s left a start without
+    # any sound (2026-12-23).
     i=0
-    while [ ! -S "$RUNTIME/pipewire-0" ] && [ "$i" -lt 40 ]; do
+    while [ ! -S "$RUNTIME/pipewire-0" ] && [ "$i" -lt 300 ]; do
+        # The pidfile appears a moment after start-stop-daemon returns.
+        [ "$i" -lt 20 ] || kill -0 "$(cat "$PW_PID" 2>/dev/null)" 2>/dev/null || break
         sleep 0.05
         i=$((i + 1))
     done
@@ -79,7 +84,8 @@ start_runtime()
     fi
 
     i=0
-    while [ "$i" -lt 40 ]; do
+    while [ "$i" -lt 300 ]; do
+        [ "$i" -lt 20 ] || kill -0 "$(cat "$WP_PID" 2>/dev/null)" 2>/dev/null || break
         XDG_RUNTIME_DIR="$RUNTIME" PIPEWIRE_RUNTIME_DIR="$RUNTIME" \
             wpctl status >/dev/null 2>&1 && return 0
         sleep 0.05
@@ -91,7 +97,8 @@ start_runtime()
 }
 
 case "${1:-}" in
-    start) start_runtime ;;
+    # One more try: nothing else would start it until the next boot.
+    start) start_runtime || { sleep 1; start_runtime; } ;;
     stop)
         stop_pidfile "$WP_PID"
         stop_pidfile "$PW_PID"

@@ -205,9 +205,11 @@ struct audio_state {
 	bool volume_config_dirty;
 	struct timespec volume_config_due;
 	bool pipewire_volume_dirty;
-	/* A failed route apply waits ROUTE_RETRY_MS before the next try
-	 * (main loop timer), instead of retrying on every event. */
+	/* A failed route apply waits before the next try (main loop timer),
+	 * instead of retrying on every event: ROUTE_RETRY_MS, doubled at
+	 * every failure in a row up to ROUTE_RETRY_MAX_MS. */
 	bool route_retry;
+	unsigned long long route_retry_delay;
 	unsigned long long route_retry_due;
 	struct timespec pipewire_volume_due;
 	/* Playback PCMs watched for a stall (watch_pcms()). */
@@ -764,8 +766,11 @@ static int apply_pipewire_default(const char *selected,
 /* While PipeWire/WirePlumber are still starting (boot), the route helper
  * fails after up to 1.5 s; retried on every HDMI/Bluetooth/USB event it kept
  * the main loop busy for seconds and STATUS (web Audio page, 4 s timeout)
- * waited behind it. One try per ROUTE_RETRY_MS, the main loop retries. */
+ * waited behind it. The main loop retries, less and less often: with
+ * PipeWire down for good, one try a second took 20 % of a core
+ * (2026-12-23). */
 #define ROUTE_RETRY_MS 1000ULL
+#define ROUTE_RETRY_MAX_MS 30000ULL
 static unsigned long long monotonic_ms(void);
 
 static void reconcile_selection(struct audio_state *state)
@@ -790,13 +795,17 @@ static void reconcile_selection(struct audio_state *state)
 	 * volume). */
 	if (strcmp(state->applied_route, state->selected) == 0) {
 		state->route_retry = false;
+		state->route_retry_delay = 0;
 		return;
 	}
 	state->applied_route[0] = '\0';
 	if (state->route_retry && monotonic_ms() < state->route_retry_due)
 		return;
 	state->route_retry = true;
-	state->route_retry_due = monotonic_ms() + ROUTE_RETRY_MS;
+	state->route_retry_delay = state->route_retry_delay == 0 ? ROUTE_RETRY_MS :
+		state->route_retry_delay * 2 > ROUTE_RETRY_MAX_MS ?
+		ROUTE_RETRY_MAX_MS : state->route_retry_delay * 2;
+	state->route_retry_due = monotonic_ms() + state->route_retry_delay;
 
 	if (apply_pipewire_default(state->selected, state->sink_id,
 				   sizeof(state->sink_id)) != 0) {
@@ -815,6 +824,7 @@ static void reconcile_selection(struct audio_state *state)
 		return;
 	}
 	state->route_retry = false;
+	state->route_retry_delay = 0;
 	(void)copy_string(state->applied_route,
 			  sizeof(state->applied_route),
 			  state->selected);
@@ -4093,6 +4103,16 @@ int main(int argc, char **argv)
 		    flush_volume_config(&state) != 0)
 			fprintf(stderr,
 				"nuubos-audiod: deferred volume persist failed\n");
+		/* PipeWire came (back) up after audiod: watch its registry
+		 * again, and apply the route now rather than at the retry. */
+		if (pw_fd < 0 && state.route_retry &&
+		    access(PIPEWIRE_RUNTIME "/pipewire-0", F_OK) == 0) {
+			pw_fd = sink_watch_open(&sink_watch, &state);
+			if (pw_fd >= 0) {
+				state.route_retry_delay = 0;
+				state.route_retry_due = 0;
+			}
+		}
 		if (state.route_retry && monotonic_ms() >= state.route_retry_due) {
 			reconcile_selection(&state);
 			if (!state.route_retry) {
