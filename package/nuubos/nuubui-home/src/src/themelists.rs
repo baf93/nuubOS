@@ -397,6 +397,22 @@ pub fn focused(_ui: &HomeWindow) -> Option<HomeCard> {
     })
 }
 
+/* The card whose system is on screen: the focused one, or in a list
+ * that follows another (scope follow:<id>) the card it follows, so a
+ * system's background stays while its games are browsed. */
+pub fn focused_owner(_ui: &HomeWindow) -> Option<HomeCard> {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        let l = e.lists.get(e.active)?;
+        if let Some(src) = l.spec.scope.strip_prefix("follow:") {
+            if let Some(f) = e.lists.iter().find(|x| x.spec.id == src) {
+                return f.cards.get(f.focus).cloned();
+            }
+        }
+        l.cards.get(l.focus).cloned()
+    })
+}
+
 /* d-pad on the engine's Home: true when the focus moved. */
 pub fn move_focus(ui: &HomeWindow, action: &str) -> bool {
     let dir = match action {

@@ -703,6 +703,7 @@ function tlElementPanel(o, colors) {
     extra.push(tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], e0.weight, (v) => set((t) => { if (v) t.weight = v; else delete t.weight; }), 'tl-w'),
       tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align, (v) => set((t) => { if (v) t.align = v; else delete t.align; }), 'tl-al'));
   }
+  if (e0.kind === 'text') extra.push(...tsTextFont(e0, set, 'tl-tf-'));
   if (e0.kind === 'text') {
     extra.push(h('div', { class: 'ts-style' }, h('span', { text: T('tl_bind') }),
       h('div', { class: 'ts-seg' }, ...TS_TEXT_BINDS.map(([v, key]) => h('button', {

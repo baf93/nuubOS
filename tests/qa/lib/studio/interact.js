@@ -19,6 +19,13 @@
   setTimeout(async () => {
     try {
       say(!!q('.ts-stage') && !(doc().screens), 'canvas shown, theme untouched');
+      say(!!q('.ts-guide [data-key="ts-guide-ok"]'), 'first visit: the three-step guide');
+      q('[data-key="ts-guide-never"]').click();
+      say(!q('.ts-guide') && localStorage.getItem('nuubos.studio.guide') === 'never', "guide: Don't Show Again remembered");
+      q('[data-key="ts-guide"]').click();
+      say(!!q('.ts-guide'), 'guide: the ? brings it back');
+      q('[data-key="ts-guide-ok"]').click();
+      say(!q('.ts-guide'), 'guide: Got It closes it');
       const tile = q('[data-key="ts-pre-sec-systems-wheel"]');
       say(!!tile, 'library: Systems as a wheel');
       tile.click();

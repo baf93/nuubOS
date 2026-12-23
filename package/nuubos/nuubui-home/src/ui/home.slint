@@ -3412,6 +3412,9 @@ export struct ThemeEl {
     dir: int,
     gap: length,
     labels: bool,
+    /* A text in the theme's title font, in capitals. */
+    title-font: bool,
+    upper: bool,
 }
 
 /* A list of the theme's Home engine (theming.md "Home engine"): any
@@ -3873,10 +3876,11 @@ component ThemeElView inherits Rectangle {
             color: root.el.ink;
             font-size: root.el.size * Theme.text-scale;
             font-weight: root.el.weight > 0 ? root.el.weight : 400;
+            font-family: Look.font(root.el.title-font);
             horizontal-alignment: root.el.align == 1 ? center : root.el.align == 2 ? right : left;
             vertical-alignment: center;
             overflow: elide;
-            text: root.el.kind == "clock" || root.el.bind == "clock" ? root.clock
+            property <string> raw: root.el.kind == "clock" || root.el.bind == "clock" ? root.clock
                 : root.el.bind == "battery" ? (root.battery >= 0 ? root.battery + "%" : "")
                 : root.el.bind == "user.name" ? root.user
                 : root.el.bind == "game.name" ? (root.live.game-ok ? root.live.game-name : "")
@@ -3888,6 +3892,7 @@ component ThemeElView inherits Rectangle {
                 : root.el.bind == "system.count" ? root.live.sys-count
                 : root.el.bind == "section.title" ? root.live.section
                 : root.el.text;
+            text: root.el.upper ? self.raw.to-uppercase() : self.raw;
         }
     }
 }
@@ -4032,16 +4037,18 @@ component ThemeItemElView inherits Rectangle {
         color: root.el.ink;
         font-size: root.el.size * root.k * Theme.text-scale;
         font-weight: root.el.weight > 0 ? root.el.weight : 400;
+        font-family: Look.font(root.el.title-font);
         horizontal-alignment: root.el.align == 1 ? center : root.el.align == 2 ? right : left;
         vertical-alignment: center;
         overflow: elide;
-        text: root.el.bind == "item.title" ? root.card.title
+        property <string> raw: root.el.bind == "item.title" ? root.card.title
             : root.el.bind == "item.detail" ? root.card.detail
             : root.el.bind == "item.system" ? root.card.system-name
             : root.el.bind == "item.last_played" ? (root.card.kind == 0 ? root.card.last-played : "")
             : root.el.bind == "item.playtime" ? root.card.play-time
             : root.el.bind == "item.tag" ? root.card.tag1
             : root.el.text;
+        text: root.el.upper ? self.raw.to-uppercase() : self.raw;
     }
 }
 

@@ -13,7 +13,11 @@ transparent dot tile over covers) and kapow-pow.png (the focused card's
 sticker, its word set in the theme's own Comic Neue); for Cartridge:
 cartridge.jpg (a dark console shelf with slots) and cartridge-shell.png
 (a generic cartridge shell, the cover goes on its label: game_card.window
-10/19/80/62 %).
+10/19/80/62 %); for Jingle's Home: jingle-garland.png, jingle-bow.png (the
+focused card's sticker), jingle-snow.png (a flake tile over covers); for
+Kapow's Home: kapow-bubble.png (a speech balloon); for Lounge:
+lounge-<system>.jpg (one picture per system in its registry colour); for
+Terminal: terminal-scan.png (scanlines over covers).
 """
 import math
 import os
@@ -239,6 +243,85 @@ def kapow():
     return svg("".join(b), defs)
 
 
+# Lounge: one soft picture per system, from the registry's colour
+# (package/nuubos/nuubos-library/src/systems.conf), no artwork of the system.
+LOUNGE = {
+    "nes": "#c8323c", "snes": "#6b5bc4", "n64": "#2a8f4a", "gb": "#7c8a3a", "gbc": "#8a3fb8", "gba": "#4b3fb0",
+    "nds": "#8c9198", "mastersystem": "#c22a2a", "megadrive": "#1f4fa8", "gamegear": "#2f3a46", "saturn": "#5a5f6a",
+    "dreamcast": "#e06a1f", "psx": "#3d6fb8", "psp": "#2c2f36", "pcengine": "#d0532b", "neogeo": "#b8952a",
+    "arcade": "#c43a7a", "pico8": "#ff004d", "ports": "#e0a030",
+}
+
+
+def lounge(colour, seed):
+    """Dim room light in the system's colour: a glow, soft discs, a floor."""
+    r = random.Random(seed)
+    w, h = 1280, 720
+    defs = (f'<radialGradient id="g" cx="0.72" cy="0.38" r="0.75"><stop offset="0" stop-color="{colour}" stop-opacity="0.85"/>'
+            f'<stop offset="0.55" stop-color="{colour}" stop-opacity="0.22"/><stop offset="1" stop-color="#07070c" stop-opacity="0"/></radialGradient>'
+            '<linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/>'
+            '<stop offset="1" stop-color="#000" stop-opacity="0.7"/></linearGradient>'
+            '<filter id="b"><feGaussianBlur stdDeviation="28"/></filter>')
+    b = [f'<rect width="{w}" height="{h}" fill="#07070c"/>', f'<rect width="{w}" height="{h}" fill="url(#g)"/>']
+    for _ in range(9):
+        x, y, rr = r.uniform(420, 1240), r.uniform(60, 520), r.uniform(40, 150)
+        b.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{rr:.0f}" fill="{colour}" opacity="{r.uniform(0.12, 0.35):.2f}" filter="url(#b)"/>')
+    for _ in range(26):
+        x, y = r.uniform(380, 1270), r.uniform(20, 600)
+        b.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{r.uniform(1.5, 4):.1f}" fill="#ffffff" opacity="{r.uniform(0.15, 0.5):.2f}"/>')
+    b.append(f'<rect y="{h * 0.55:.0f}" width="{w}" height="{h * 0.45:.0f}" fill="url(#f)"/>')
+    return svg("".join(b), defs, w=w, h=h)
+
+
+def jingle_garland():
+    """A strand of warm lights for the top of Home (transparent)."""
+    r = random.Random(1225)
+    w, h = 1280, 90
+    b = [f'<path d="M0,18 Q160,70 320,22 T640,22 T960,22 T1280,22" fill="none" stroke="#1f5a3e" stroke-width="7"/>']
+    for i in range(33):
+        t = i / 32
+        x = t * w
+        seg = (x % 320) / 320
+        y = 20 + 46 * math.sin(math.pi * seg) * 0.95
+        col = r.choice(["#ffd166", "#ff6b6b", "#7fd1ff", "#9be38f", "#fff1c1"])
+        b.append(f'<circle cx="{x:.0f}" cy="{y + 12:.0f}" r="16" fill="{col}" opacity="0.22"/>'
+                 f'<rect x="{x - 4:.0f}" y="{y - 2:.0f}" width="8" height="8" rx="2" fill="#2d3b33"/>'
+                 f'<ellipse cx="{x:.0f}" cy="{y + 12:.0f}" rx="7" ry="10" fill="{col}"/>')
+    return svg("".join(b), w=w, h=h)
+
+
+def jingle_bow():
+    """A red ribbon bow: the focused card's sticker."""
+    return svg('<path d="M80,78 C40,30 8,40 14,74 C20,104 56,96 80,82 Z" fill="#d62839" stroke="#7a0f1c" stroke-width="5"/>'
+               '<path d="M80,78 C120,30 152,40 146,74 C140,104 104,96 80,82 Z" fill="#d62839" stroke="#7a0f1c" stroke-width="5"/>'
+               '<path d="M74,86 L52,150 L70,140 L78,156 L86,90 Z" fill="#b51d2e" stroke="#7a0f1c" stroke-width="4"/>'
+               '<path d="M86,86 L108,150 L90,140 L82,156 L74,90 Z" fill="#c92334" stroke="#7a0f1c" stroke-width="4"/>'
+               '<circle cx="80" cy="80" r="15" fill="#e63946" stroke="#7a0f1c" stroke-width="5"/>'
+               '<path d="M30,62 C40,52 56,56 66,70" fill="none" stroke="#ff8a8a" stroke-width="4" stroke-linecap="round"/>',
+               w=160, h=160)
+
+
+def jingle_snow():
+    """Transparent tile of a few snowflakes over the covers."""
+    r = random.Random(1226)
+    b = []
+    for _ in range(5):
+        x, y = r.uniform(4, 60), r.uniform(4, 60)
+        b.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r.uniform(0.9, 1.8):.1f}" fill="#ffffff" opacity="0.55"/>')
+    return svg("".join(b), w=64, h=64)
+
+
+def kapow_bubble():
+    """A speech balloon with its tail (stretched over a text part)."""
+    return svg('<path d="M40,8 H560 Q592,8 592,40 V128 Q592,160 560,160 H150 L96,212 L108,160 H40 Q8,160 8,128 V40 Q8,8 40,8 Z" '
+               'fill="#ffffff" stroke="#0b0918" stroke-width="8" stroke-linejoin="round"/>', w=600, h=220)
+
+
+def terminal_scan():
+    """Scanlines over the covers (transparent tile)."""
+    return svg('<rect y="0" width="4" height="1" fill="#000" opacity="0.38"/><rect y="2" width="4" height="1" fill="#000" opacity="0.18"/>', w=4, h=4)
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
@@ -262,6 +345,19 @@ def main():
             fh.write(f())
         png = os.path.join(out, f"{name}.png")
         subprocess.run(["magick", "-background", "none", "-density", "96", src, "-strip", png], check=True)
+        os.remove(src)
+    for i, (sys_id, colour) in enumerate(LOUNGE.items()):
+        src = os.path.join(out, f"lounge-{sys_id}.svg")
+        with open(src, "w") as fh:
+            fh.write(lounge(colour, 4000 + i))
+        subprocess.run(["magick", "-density", "96", src, "-quality", "80", "-strip", os.path.join(out, f"lounge-{sys_id}.jpg")], check=True)
+        os.remove(src)
+    for name, f in (("jingle-garland", jingle_garland), ("jingle-bow", jingle_bow), ("jingle-snow", jingle_snow),
+                    ("kapow-bubble", kapow_bubble), ("terminal-scan", terminal_scan)):
+        src = os.path.join(out, f"{name}.svg")
+        with open(src, "w") as fh:
+            fh.write(f())
+        subprocess.run(["magick", "-background", "none", "-density", "96", src, "-strip", os.path.join(out, f"{name}.png")], check=True)
         os.remove(src)
     font = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../package/nuubos/nuubos-themes/src/themes/kapow/fonts/ComicNeue-Bold.ttf")
     png = os.path.join(out, "kapow-pow.png")

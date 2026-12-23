@@ -385,6 +385,8 @@ fn el_prop(el: &mut ThemeEl, k: &str, v: &str, dir: &str, us: f32) {
         "shadow" => el.shadow = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 32.0) * us,
         "weight" => el.weight = v.parse::<i32>().unwrap_or(400).clamp(100, 900),
         "align" => el.align = match v { "center" => 1, "right" => 2, _ => 0 },
+        "font" => el.title_font = v == "title",
+        "uppercase" => el.upper = v == "true",
         /* In a card template: on the focused card only, or the others. */
         "visible_when" | "visible_when.0" => el.when = match v { "focused" | "selected" => 1, "unfocused" => 2, _ => el.when },
         /* Game Details' actions part. */

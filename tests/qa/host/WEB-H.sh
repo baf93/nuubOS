@@ -95,7 +95,7 @@ if [ -x "$tb" ]; then
       --dump-dom "http://127.0.0.1:$dport/interact.html#/themes/qa2" > "$dw/interact.html" 2>/dev/null
   kill "$dsrv" 2>/dev/null
   ilines=$(python3 -I -c 'import html,re,sys; m=re.search(r"<pre id=\"qa-out\">(.*?)</pre>", open(sys.argv[1]).read(), re.S); print(html.unescape(m.group(1)) if m else "BAD no result")' "$dw/interact.html")
-  if [ -n "$ilines" ] && ! printf '%s\n' "$ilines" | grep -q '^BAD'; then qa_ok "Studio by hand: $(printf '%s\n' "$ilines" | grep -c '^ok') steps (section in, stored, undo, Settings switch, Overall Style)"
+  if [ -n "$ilines" ] && ! printf '%s\n' "$ilines" | grep -q '^BAD'; then qa_ok "Studio by hand: $(printf '%s\n' "$ilines" | grep -c '^ok') steps (guide, section in, stored, undo, Settings switch, Overall Style)"
   else qa_bad "Studio by hand: $(printf '%s\n' "$ilines" | grep '^BAD' | head -2 | tr '\n' ' ')"; fi
   if python3 -I - "$dw/out.html" "$dw/webh/theme.json" <<'PY'
 import html, json, re, sys

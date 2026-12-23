@@ -1066,6 +1066,13 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
         if e.get("align").is_some_and(|v| !matches!(v.as_str(), Some("left" | "center" | "right"))) {
             r.err("value", format!("{what}.align is left, center or right"));
         }
+        /* A text in the theme's title font, in capitals. */
+        if e.get("font").is_some_and(|v| !v.as_str().is_some_and(|f| FONT_PICK.contains(&f))) {
+            r.err("value", format!("{what}.font is ui or title"));
+        }
+        if e.get("uppercase").is_some_and(|v| !v.is_boolean()) {
+            r.err("value", format!("{what}.uppercase is true or false"));
+        }
         ctx.z += 1;
         let _ = writeln!(
             ctx.tsv,

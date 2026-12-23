@@ -457,7 +457,7 @@ function tsElementNode(o, e, r, colors, k, sample) {
     if (e.image) node.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.image, 600), draggable: 'false', alt: '' }));
     else node.append(icon('image'));
   } else if (e.kind === 'text' || e.kind === 'clock' || e.kind === 'battery') {
-    node.append(h('span', { style: `color:${ink};font-size:${fs}px`, text: e.kind === 'clock' ? '12:34' : e.kind === 'battery' ? '87%' : e.bind === 'user.name' ? 'Player' : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
+    node.append(h('span', { style: `color:${ink};font-size:${fs}px;${e.uppercase ? 'text-transform:uppercase;' : ''}${e.weight ? 'font-weight:' + e.weight + ';' : ''}${e.font === 'title' ? 'font-family:Georgia,serif;' : ''}`, text: e.kind === 'clock' ? '12:34' : e.kind === 'battery' ? '87%' : e.bind === 'user.name' ? 'Player' : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
   } else if (e.kind === 'list') {
     const engine = (TS.page === 'home' && e.bind && e.bind !== 'rows') || tsLibEngine(e);
     node.append(engine ? tsEngineContent(e, r, colors, k, TS_CLASSES[TS.cls][1] / 480)
@@ -789,6 +789,14 @@ function tsElementPanel(o, colors) {
   return nodes;
 }
 
+/* A text's font (the theme's text or title font) and capitals. */
+function tsTextFont(e0, set, key) {
+  return [tlSeg(T('tl_font'), [['ui', T('tl_font_ui')], ['title', T('tl_font_title')]], e0.font || 'ui',
+    (v) => set((t) => { if (v === 'title') t.font = v; else delete t.font; }), key + 'f-'),
+  tlSeg(T('tl_uppercase'), [[true, T('tl_on')], [false, T('tl_off')]], !!e0.uppercase,
+    (v) => v !== undefined && set((t) => { if (v) t.uppercase = true; else delete t.uppercase; }), key + 'u-')];
+}
+
 /* A page's own controls: customize it, and whose bars it shows. */
 function tsScreenPanel(o, page) {
   const scr = (o.screens && o.screens[page]) || {};
@@ -1009,7 +1017,7 @@ function tsCardEditor(e0, set, colors) {
     if (te.kind === 'rect') { n.style.background = tsColor(te.fill, colors) || colors.surface; n.style.borderRadius = (Number(te.radius) || 0) * k + 'px'; }
     if (te.kind === 'cover') { n.classList.add('cover'); n.append(icon('image')); n.style.borderRadius = (Number(te.radius) || 0) * k + 'px'; }
     if (te.kind === 'image') n.append(te.image ? h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + te.image, 300), alt: '', draggable: 'false' }) : icon('image'));
-    if (te.kind === 'text') n.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * k}px;text-align:${te.align || 'left'}`, text: te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '' }));
+    if (te.kind === 'text') n.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * k}px;text-align:${te.align || 'left'};${te.uppercase ? 'text-transform:uppercase;' : ''}`, text: te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '' }));
     if (te.visible_when) n.classList.add('when');
     /* drag to move, the corner to size; % of the card */
     const grip = h('i', { class: 'ts-cgrip' });
@@ -1060,7 +1068,8 @@ function tsCardEditor(e0, set, colors) {
       nodes.push(tsSwatch(T('ts_bg_color'), te.color, colors, (v) => se((x) => { x.color = v; })),
         tsSlider(T('ts_size'), Number(te.font_size) || 16, 11, 72, (v) => se((x) => { x.font_size = v; })),
         tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], te.weight, (v) => se((x) => { x.weight = v; }), 'ts-cw-'),
-        tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], te.align || 'left', (v) => se((x) => { x.align = v; }), 'ts-ca-'));
+        tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], te.align || 'left', (v) => se((x) => { x.align = v; }), 'ts-ca-'),
+        ...tsTextFont(te, se, 'ts-cf-'));
     }
     if (te.kind === 'rect') nodes.push(tsSwatch(T('ts_fill'), te.fill, colors, (v) => se((x) => { x.fill = v; })));
     if (te.kind === 'rect' || te.kind === 'cover') nodes.push(tsSlider(T('ts_radius'), Number(te.radius) || 0, 0, 60, (v) => se((x) => { x.radius = v; })));
@@ -1311,6 +1320,7 @@ function themeStudio(id) {
           on: { click: () => { TS.cls = c; tsPaint(); } } }))),
         h('button', { type: 'button', class: 'ts-icon ts-undo', title: T('ts_undo'), on: { click: () => tsUndo(false) } }, icon('rotate-left')),
         h('button', { type: 'button', class: 'ts-icon ts-redo', title: T('ts_redo'), on: { click: () => tsUndo(true) } }, icon('rotate')),
+        h('button', { type: 'button', class: 'ts-icon ts-help', title: T('ts_guide_title'), data: { key: 'ts-guide' }, on: { click: () => tsGuide(true) } }, icon('circle-info')),
         button(T('ts_try'), () => tlMode('live'), { icon: 'tv', key: 'tl-mode-live', cls: 'ts-try' }),
         button(T('ts_back_canvas'), () => tlMode('shapes'), { icon: 'pen', key: 'tl-mode-shapes', cls: 'ts-back primary' })),
       h('div', { class: 'ts-body' },
@@ -1318,6 +1328,7 @@ function themeStudio(id) {
         h('div', { class: 'ts-center' }, h('div', { class: 'ts-view' }), h('div', { class: 'ts-minis' })),
         h('aside', { class: 'ts-right' })));
     window.addEventListener('resize', () => tsPaint());
+    setTimeout(() => tsGuide(false), 0);
   }
   /* A fresh picture each time the studio is put on the page (not on the
    * re-renders while it is shown): the console may have moved since. */

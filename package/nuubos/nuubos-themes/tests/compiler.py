@@ -343,6 +343,16 @@ lay = open(os.path.join(eg, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 els
 check('Home engine compiles clean', rc == 0 and 'WARN' not in out, out)
 check('engine list properties as P rows', 'P\thome\tgames\tscope\tfollow:sys' in lay and 'P\thome\tsys\tnav.right\tgames' in lay and 'P\thome\tgames\titem.0\t110' in lay, lay)
 check('card template inside the card', 'E\thome\tt\tgames\ttext\t4.00\t130.00' in lay, lay)
+# A text in the theme's title font, in capitals (Gazette's headline).
+TF = json.loads(json.dumps(ENGINE)); TF['home']['elements'].append({'id': 'hl', 'kind': 'text', 'bind': 'game.name', 'pos': [0, 0], 'size': [200, 30], 'font': 'title', 'uppercase': True})
+tf = theme('textfont', base(id='textfont', screens=TF))
+rc, out = build(tf)
+lay = open(os.path.join(tf, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('text font and capitals as P rows', rc == 0 and 'WARN' not in out and 'P\thome\thl\tfont\ttitle' in lay and 'P\thome\thl\tuppercase\ttrue' in lay, out + lay)
+badtf = json.loads(json.dumps(TF)); badtf['home']['elements'][-1]['font'] = 'comic'
+refused('badtextfont', base(id='badtextfont', screens=badtf), 'value')
+badup = json.loads(json.dumps(TF)); badup['home']['elements'][-1]['uppercase'] = 'yes'
+refused('baduppercase', base(id='baduppercase', screens=badup), 'value')
 # Game Details as parts (theming.md "Game Details parts"): no list, the
 # actions are the essential piece; the parts belong to game_details only.
 PARTS = {'game_details': {'elements': [

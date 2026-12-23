@@ -3,7 +3,7 @@
   "id": "jingle",
   "name": "Jingle",
   "author": "nuubOS",
-  "version": "1.0",
+  "version": "1.1",
   "license": "GPL-3.0-or-later",
   "min_nuubos": "1.1",
   "extends": "nuubos",
@@ -41,33 +41,164 @@
     }
   },
   "shape": {
-    "corners": { "tiny": 6, "small": 10, "medium": 16, "large": 20, "huge": 32 },
+    "corners": {
+      "tiny": 6,
+      "small": 10,
+      "medium": 16,
+      "large": 20,
+      "huge": 32
+    },
     "border": 1
   },
   "components": {
-    "game_card": { "variant": "cover", "radius": "large" },
-    "focus": { "variant": "ring", "color": "#ffd166", "width": 3 },
-    "background": { "variant": "image", "image": "img/background.jpg", "focus": [50, 40], "dim": 0.35 },
-    "top_bar": { "variant": "minimal" },
-    "list_row": { "variant": "pill" },
-    "section_title": { "uppercase": true, "weight": 800, "color": "#ffd166" },
-    "button": { "radius": "huge" },
-    "slider": { "variant": "thin" },
-    "quick_menu": { "radius": "huge", "fill": "#0f1c2e" },
-    "toast": { "variant": "pill", "fill": "#1a2a3e" },
-    "popup": { "radius": "huge", "fill": "#13233a" },
-    "user_picker": { "variant": "carousel", "avatar": "circle" }
+    "game_card": {
+      "variant": "cover",
+      "radius": "large",
+      "texture": "img/card-snow.png",
+      "sticker": "img/card-bow.png",
+      "lift": 6
+    },
+    "focus": {
+      "variant": "ring",
+      "color": "#ffd166",
+      "width": 3
+    },
+    "background": {
+      "variant": "image",
+      "image": "img/background.jpg",
+      "focus": [
+        50,
+        40
+      ],
+      "dim": 0.35
+    },
+    "top_bar": {
+      "variant": "minimal"
+    },
+    "list_row": {
+      "variant": "pill",
+      "border": "#2a3b52",
+      "border_w": 1
+    },
+    "section_title": {
+      "uppercase": true,
+      "weight": 800,
+      "color": "#ffd166"
+    },
+    "button": {
+      "radius": "huge",
+      "border": "#ffd166",
+      "border_w": 1
+    },
+    "slider": {
+      "variant": "thin",
+      "track": "#2a3b52",
+      "knob": "#ffd166",
+      "knob_shape": "round"
+    },
+    "quick_menu": {
+      "variant": "sheet",
+      "radius": "huge",
+      "fill": "#0f1c2e",
+      "border": "#ffd166",
+      "border_w": 2
+    },
+    "toast": {
+      "variant": "pill",
+      "position": "bottom_center",
+      "fill": "#1a2a3e",
+      "border": "#ffd166",
+      "border_w": 1
+    },
+    "popup": {
+      "radius": "huge",
+      "fill": "#13233a",
+      "border": "#ffd166",
+      "border_w": 1
+    },
+    "user_picker": {
+      "variant": "carousel",
+      "avatar": "circle"
+    },
+    "toggle": {
+      "variant": "switch",
+      "off": "#22324a",
+      "knob": "#ffd166",
+      "knob_off": "#8fa3bf"
+    },
+    "osd": {
+      "variant": "pill",
+      "position": "top",
+      "fill": "#0f1c2e",
+      "border": "#ffd166",
+      "border_w": 1
+    },
+    "page_title": {
+      "color": "#ffd166"
+    }
   },
   "games": {
     "default": {
       "bezel": {
-        "matte": { "from": "#081226", "to": "#16324a", "angle": 180 },
-        "frame": { "image": "img/bezel-frame.png", "slice": [14, 14, 14, 14] },
+        "matte": {
+          "from": "#081226",
+          "to": "#16324a",
+          "angle": 180
+        },
+        "frame": {
+          "image": "img/bezel-frame.png",
+          "slice": [
+            14,
+            14,
+            14,
+            14
+          ]
+        },
         "decor": [
-          { "at": "left", "image": "img/bezel-tree.png", "min_gap": 50 },
-          { "at": "right", "logo": true }
+          {
+            "at": "left",
+            "image": "img/bezel-tree.png",
+            "min_gap": 50
+          },
+          {
+            "at": "right",
+            "logo": true
+          }
         ]
       }
+    }
+  },
+  "screens": {
+    "home": {
+      "elements": [
+        {
+          "id": "garland",
+          "kind": "image",
+          "image": "img/garland.png",
+          "pos": [
+            0,
+            36
+          ],
+          "size": [
+            "100%",
+            38
+          ]
+        },
+        {
+          "id": "content",
+          "kind": "list",
+          "bind": "rows",
+          "layout": "carousel",
+          "pos": [
+            0,
+            64
+          ],
+          "size": [
+            "100%",
+            372
+          ]
+        }
+      ]
     }
   }
 }

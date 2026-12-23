@@ -147,7 +147,8 @@ function tsLibrary(o, free) {
   }
   const pieces = TS_KINDS.filter((x) => !TS_CUSTOM.includes(x.kind) && x.kind !== 'list' && (!x.page || x.page === page)
     && !(page !== 'game_details' && x.page === 'game_details'));
-  nodes.push(h('div', { class: 'ts-pres' }, ...tiles),
+  nodes.push(h('p', { class: 'ts-hint', text: T(page === 'home' ? 'ts_ready_hint' : 'ts_parts_hint') }),
+    h('div', { class: 'ts-pres' }, ...tiles),
     h('div', { class: 'ts-add' }, ...pieces.map((x) => tsLibTile({ key: x.key || x.kind, entry: x }, x.label(), x.icon))));
   nodes.push(h('h3', { text: T('ts_custom') }),
     h('div', { class: 'ts-add' }, ...TS_KINDS.filter((x) => TS_CUSTOM.includes(x.kind)).map((x) => tsLibTile({ key: x.kind, entry: x }, x.label(), x.icon))),
@@ -436,4 +437,35 @@ function tsPaintGeneral(root, sc, o, colors) {
   root.querySelector('.ts-left').replaceChildren(h('h3', { text: sc.label() }), tsPartList(sc));
   /* The theme panel without its "click the screen" hint. */
   root.querySelector('.ts-right').replaceChildren(...(TL.part ? tlPartPanel(o, colors) : tlThemePanel(o, colors).slice(1)));
+}
+
+/* First visit: how the Studio works in three steps (the user, after
+ * trying the scenes: "Non ho ancora capito la reale flessibilità").
+ * "Got It" hides it until the next visit, "Don't Show Again" for good;
+ * the "?" of the top bar brings it back. */
+const TS_GUIDE_KEY = 'nuubos.studio.guide';
+
+function tsGuide(force) {
+  if (!TS.root) return;
+  const old = TS.root.querySelector('.ts-guide');
+  if (old) old.remove();
+  if (!force) {
+    let never = false;
+    try { never = localStorage.getItem(TS_GUIDE_KEY) === 'never'; } catch (e) { never = false; }
+    if (never || TS.guideSeen) return;
+  }
+  const close = (never) => {
+    TS.guideSeen = true;
+    if (never) { try { localStorage.setItem(TS_GUIDE_KEY, 'never'); } catch (e) { /* private mode: until the next visit */ } }
+    card.remove();
+  };
+  const step = (n, ic) => h('li', {}, h('span', { class: 'ts-guide-n', text: String(n) }), icon(ic), h('span', { text: T('ts_guide_' + n) }));
+  const card = h('div', { class: 'ts-guide', role: 'dialog', 'aria-label': T('ts_guide_title') },
+    h('div', { class: 'ts-guide-card' },
+      h('h3', { text: T('ts_guide_title') }),
+      h('ol', {}, step(1, 'layer-group'), step(2, 'plus'), step(3, 'pen')),
+      h('div', { class: 'ts-guide-acts' },
+        button(T('ts_guide_never'), () => close(true), { key: 'ts-guide-never' }),
+        button(T('ts_guide_ok'), () => close(false), { key: 'ts-guide-ok', cls: 'primary' }))));
+  TS.root.appendChild(card);
 }

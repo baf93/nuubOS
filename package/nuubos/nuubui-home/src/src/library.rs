@@ -1200,7 +1200,7 @@ pub fn system_on_screen(ui: &HomeWindow) -> (String, String) {
         return (String::new(), String::new());
     }
     let card = if crate::themelists::active() {
-        crate::themelists::focused(ui)
+        crate::themelists::focused_owner(ui)
     } else if ui.get_home_row() == ROW_SYSTEMS {
         ui.get_home_systems().row_data(ui.get_home_systems_index().max(0) as usize)
     } else {

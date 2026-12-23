@@ -2862,6 +2862,14 @@ fn main() {
                 if w == 1920 {
                     continue;
                 }
+                /* As nuubui-home does on a resize: the theme laid out
+                 * for this screen's class (else the previews kept the
+                 * layout of the size before, 16:9 places on a 4:3
+                 * screen). Only here: the scenes apply their themes
+                 * without a theme folder of their own. */
+                win.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: output_scale(w, h) });
+                win.set_size(slint::PhysicalSize::new(w, h));
+                themes::relayout(&ui);
                 shot(&win, w, h, &format!("preview_{id}"));
             }
         }

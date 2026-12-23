@@ -454,6 +454,14 @@ body.studio #page { max-width: none; }
 .ts-mini:hover:not(:disabled) { background: var(--sc-high); color: var(--text); }
 .ts-mini:disabled { opacity: .25; cursor: default; }
 .ts-hint { font-size: 12px; color: var(--text-dim); line-height: 1.4; }
+.ts-guide { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: rgb(0 0 0 / .55); padding: 16px; }
+.ts-guide-card { max-width: 460px; width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; }
+.ts-guide-card h3 { margin: 0; font-size: 18px; }
+.ts-guide-card ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.ts-guide-card li { display: grid; grid-template-columns: 26px 20px 1fr; gap: 10px; align-items: center; line-height: 1.4; }
+.ts-guide-card .icon { width: 18px; height: 18px; color: var(--primary); }
+.ts-guide-n { width: 26px; height: 26px; border-radius: 13px; display: grid; place-items: center; background: var(--primary-container); color: var(--on-primary-container); font-weight: 700; font-size: 13px; }
+.ts-guide-acts { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .ts-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .ts-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .ts-field input { width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--sm); background: var(--sc); color: var(--text); font-size: 14px; min-width: 0; }
