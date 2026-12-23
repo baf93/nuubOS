@@ -1,0 +1,355 @@
+//! nuubUI straight on the panel (minimal stack prototype, NUUBOS_UI_OUTPUT=kms):
+//! a Slint platform with no compositor and no GPU. The CPU draws into normal
+//! memory, only what changed is copied into a KMS buffer, a page flip shows
+//! it. Input needs nothing here: it comes from inputd over D-Bus.
+//!
+//! The picture is kept in normal memory because the KMS buffers are uncached
+//! for the CPU: blending reads the pixels, and there that is very slow.
+
+use drm::buffer::{Buffer, DrmFourcc};
+use drm::control::{connector, crtc, dumbbuffer::DumbBuffer, framebuffer, Device as ControlDevice, Event, Mode, ModeTypeFlags, PageFlipFlags};
+use slint::platform::software_renderer::{MinimalSoftwareWindow, PhysicalRegion, PremultipliedRgbaColor, RepaintBufferType, TargetPixel};
+use slint::platform::{EventLoopProxy, Platform, WindowAdapter, WindowEvent};
+use slint::{EventLoopError, PhysicalSize, PlatformError};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::os::unix::net::UnixStream;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+struct Card(std::fs::File);
+impl AsFd for Card {
+    fn as_fd(&self) -> BorrowedFd<'_> { self.0.as_fd() }
+}
+impl drm::Device for Card {}
+impl ControlDevice for Card {}
+
+/* XRGB8888, the panel's own format. */
+#[repr(transparent)]
+#[derive(Clone, Copy, Default)]
+struct Xrgb(u32);
+
+impl TargetPixel for Xrgb {
+    #[inline(always)]
+    fn blend(&mut self, c: PremultipliedRgbaColor) {
+        let a = 255 - c.alpha as u32;
+        let part = |v: u32| {
+            let x = (v & 0x00ff_00ff) * a + 0x0080_0080;
+            ((x + ((x >> 8) & 0x00ff_00ff)) >> 8) & 0x00ff_00ff
+        };
+        let src = (c.red as u32) << 16 | (c.green as u32) << 8 | c.blue as u32;
+        self.0 = (part(self.0) | (part(self.0 >> 8) & 0xff) << 8).wrapping_add(src);
+    }
+    #[inline(always)]
+    fn from_rgb(r: u8, g: u8, b: u8) -> Self {
+        Self((r as u32) << 16 | (g as u32) << 8 | b as u32)
+    }
+}
+
+struct Target {
+    fb: framebuffer::Handle,
+    map: *mut u32,
+    stride: usize,
+    /* False until its first picture, which is copied whole; then `stale` is
+     * what the frame shown after it changed. */
+    used: bool,
+    stale: Option<PhysicalRegion>,
+}
+
+struct Output {
+    card: Card,
+    conn: connector::Handle,
+    crtc: crtc::Handle,
+    mode: Mode,
+    targets: Vec<Target>,
+    next: usize,
+    lit: bool,
+    flipping: bool,
+    pixels: Vec<Xrgb>,
+    width: usize,
+    height: usize,
+}
+
+impl Output {
+    fn open() -> Result<Self, String> {
+        let err = |what: &str, e: std::io::Error| format!("{what}: {e}");
+        let card = Card(std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/card0").map_err(|e| err("card0", e))?);
+        let res = card.resource_handles().map_err(|e| err("resources", e))?;
+        let info = res.connectors().iter()
+            .filter_map(|c| card.get_connector(*c, false).ok())
+            .find(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
+            .ok_or("no connected display")?;
+        let mode = *info.modes().iter().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).unwrap_or(&info.modes()[0]);
+        let crtc = info.encoders().iter()
+            .filter_map(|e| card.get_encoder(*e).ok())
+            .find_map(|e| res.filter_crtcs(e.possible_crtcs()).first().copied())
+            .ok_or("no crtc")?;
+        let (w, h) = mode.size();
+        let mut targets = Vec::new();
+        for _ in 0..2 {
+            let mut dumb: DumbBuffer = card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Xrgb8888, 32).map_err(|e| err("buffer", e))?;
+            let fb = card.add_framebuffer(&dumb, 24, 32).map_err(|e| err("framebuffer", e))?;
+            let stride = dumb.pitch() as usize / 4;
+            /* Mapped for the life of the process. */
+            let mut mapping = card.map_dumb_buffer(&mut dumb).map_err(|e| err("map", e))?;
+            let map = mapping.as_mut_ptr() as *mut u32;
+            std::mem::forget(mapping);
+            targets.push(Target { fb, map, stride, used: false, stale: None });
+        }
+        Ok(Self { card, conn: info.handle(), crtc, mode, targets, next: 0, lit: false, flipping: false,
+            pixels: vec![Xrgb::default(); w as usize * h as usize], width: w as usize, height: h as usize })
+    }
+
+    fn copy(&self, t: &Target, region: Option<&PhysicalRegion>) {
+        let rows = |x: usize, y: usize, w: usize, h: usize| {
+            let (w, h) = (w.min(self.width.saturating_sub(x)), h.min(self.height.saturating_sub(y)));
+            for line in y..y + h {
+                let src = &self.pixels[line * self.width + x..][..w];
+                unsafe { std::ptr::copy_nonoverlapping(src.as_ptr() as *const u32, t.map.add(line * t.stride + x), w) }
+            }
+        };
+        match region {
+            None => rows(0, 0, self.width, self.height),
+            Some(r) => for (p, s) in r.iter() {
+                rows(p.x.max(0) as usize, p.y.max(0) as usize, s.width as usize, s.height as usize);
+            },
+        }
+    }
+
+    /* Copies the frame just drawn (plus what this buffer missed) and shows it. */
+    fn present(&mut self, drawn: PhysicalRegion) -> std::io::Result<()> {
+        let n = self.next;
+        if self.lit {
+            let t = &self.targets[n];
+            if t.used {
+                self.copy(t, t.stale.as_ref());
+                self.copy(t, Some(&drawn));
+            } else {
+                self.copy(t, None);
+            }
+            self.card.page_flip(self.crtc, t.fb, PageFlipFlags::EVENT, None)?;
+            self.flipping = true;
+        } else {
+            self.copy(&self.targets[n], None);
+            self.card.set_crtc(self.crtc, Some(self.targets[n].fb), (0, 0), &[self.conn], Some(self.mode))?;
+            self.lit = true;
+        }
+        self.targets[n].used = true;
+        self.next = 1 - n;
+        self.targets[1 - n].stale = Some(drawn);
+        Ok(())
+    }
+}
+
+/* No frame on screen until Home is complete (warm start): the last Home's picture is on
+ * screen meanwhile (proto/minimal/first.c). */
+static HOLD: AtomicBool = AtomicBool::new(false);
+
+pub fn hold(on: bool) { HOLD.store(on, Ordering::SeqCst); }
+
+thread_local! { static PLATFORM: RefCell<Option<Rc<RefCell<Output>>>> = const { RefCell::new(None) }; }
+
+/* What is on screen now, as a QOI picture (lossless, decoded in ~20 ms). */
+pub fn save_picture(path: &std::path::Path) -> bool {
+    PLATFORM.with(|p| {
+        let p = p.borrow();
+        let Some(Ok(o)) = p.as_ref().map(|o| o.try_borrow()) else { return false };
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, qoi(&o.pixels, o.width, o.height)).is_ok() && std::fs::rename(&tmp, path).is_ok()
+    })
+}
+
+/* https://qoiformat.org/qoi-specification.pdf, RGB. */
+fn qoi(px: &[Xrgb], w: usize, h: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(px.len());
+    out.extend_from_slice(b"qoif");
+    out.extend_from_slice(&(w as u32).to_be_bytes());
+    out.extend_from_slice(&(h as u32).to_be_bytes());
+    out.extend_from_slice(&[3, 0]);
+    let mut seen = [u32::MAX; 64];
+    let (mut prev, mut run) = (0u32, 0u8);
+    for p in px {
+        let c = p.0 & 0xff_ffff;
+        if c == prev {
+            run += 1;
+            if run == 62 { out.push(0xc0 | (run - 1)); run = 0; }
+            continue;
+        }
+        if run > 0 { out.push(0xc0 | (run - 1)); run = 0; }
+        let (r, g, b) = ((c >> 16) as u8, (c >> 8) as u8, c as u8);
+        let slot = ((r as usize) * 3 + (g as usize) * 5 + (b as usize) * 7 + 255 * 11) % 64;
+        if seen[slot] == c {
+            out.push(slot as u8);
+        } else {
+            seen[slot] = c;
+            let dr = r.wrapping_sub((prev >> 16) as u8) as i8;
+            let dg = g.wrapping_sub((prev >> 8) as u8) as i8;
+            let db = b.wrapping_sub(prev as u8) as i8;
+            let (rg, bg) = (dr.wrapping_sub(dg), db.wrapping_sub(dg));
+            if (-2..2).contains(&dr) && (-2..2).contains(&dg) && (-2..2).contains(&db) {
+                out.push(0x40 | ((dr + 2) as u8) << 4 | ((dg + 2) as u8) << 2 | (db + 2) as u8);
+            } else if (-32..32).contains(&dg) && (-8..8).contains(&rg) && (-8..8).contains(&bg) {
+                out.extend_from_slice(&[0x80 | (dg + 32) as u8, ((rg + 8) as u8) << 4 | (bg + 8) as u8]);
+            } else {
+                out.extend_from_slice(&[0xfe, r, g, b]);
+            }
+        }
+        prev = c;
+    }
+    if run > 0 { out.push(0xc0 | (run - 1)); }
+    out.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+    out
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+struct Queue { jobs: VecDeque<Job>, quit: bool }
+
+struct Proxy { queue: Arc<Mutex<Queue>>, wake: Arc<UnixStream> }
+
+impl EventLoopProxy for Proxy {
+    fn quit_event_loop(&self) -> Result<(), EventLoopError> {
+        self.queue.lock().unwrap().quit = true;
+        let _ = (&*self.wake).write(&[1]);
+        Ok(())
+    }
+    fn invoke_from_event_loop(&self, job: Job) -> Result<(), EventLoopError> {
+        self.queue.lock().unwrap().jobs.push_back(job);
+        /* A full socket already wakes the loop. */
+        let _ = (&*self.wake).write(&[1]);
+        Ok(())
+    }
+}
+
+struct Kms {
+    window: Rc<MinimalSoftwareWindow>,
+    output: Rc<RefCell<Output>>,
+    queue: Arc<Mutex<Queue>>,
+    wake: Arc<UnixStream>,
+    woken: UnixStream,
+    start: Instant,
+}
+
+#[repr(C)]
+struct PollFd { fd: i32, events: i16, revents: i16 }
+extern "C" { fn poll(fds: *mut PollFd, n: std::ffi::c_ulong, timeout: i32) -> i32; }
+
+fn r_area(o: &Output, pixels: u64) -> u64 { pixels * 100 / (o.width * o.height) as u64 }
+
+fn uptime() -> String {
+    std::fs::read_to_string("/proc/uptime").unwrap_or_default().split(' ').next().unwrap_or("").to_string()
+}
+
+impl Platform for Kms {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> { Ok(self.window.clone()) }
+    fn duration_since_start(&self) -> Duration { self.start.elapsed() }
+    fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
+        Some(Box::new(Proxy { queue: self.queue.clone(), wake: self.wake.clone() }))
+    }
+
+    fn run_event_loop(&self) -> Result<(), PlatformError> {
+        let (w, h) = { let o = self.output.borrow(); (o.width as u32, o.height as u32) };
+        self.window.set_size(PhysicalSize::new(w, h));
+        self.window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        self.window.request_redraw();
+        let stats = std::env::var_os("NUUBOS_UI_STATS").is_some();
+        let (mut frames, mut draw, mut show, mut worst, mut area) = (0u32, Duration::ZERO, Duration::ZERO, Duration::ZERO, 0u64);
+        let boot_trace = std::env::var_os("NUUBOS_UI_TRACE").is_some();
+        let mut since = Instant::now();
+        let mut first = true;
+        loop {
+            loop {
+                let job = {
+                    let mut q = self.queue.lock().unwrap();
+                    if q.quit { q.quit = false; return Ok(()); }
+                    q.jobs.pop_front()
+                };
+                let Some(job) = job else { break };
+                job();
+            }
+            slint::platform::update_timers_and_animations();
+
+            let mut out = self.output.borrow_mut();
+            if !out.flipping {
+                let mut failed = None;
+                let shown = self.window.draw_if_needed(|r| {
+                    let t0 = Instant::now();
+                    let width = out.width;
+                    let before = area;
+                    let region = r.render(&mut out.pixels, width);
+                    let t1 = Instant::now();
+                    area += region.iter().map(|(_, s)| s.width as u64 * s.height as u64).sum::<u64>();
+                    /* Held: drawn (that is what asks for the covers), not shown;
+                     * the first picture shown is copied whole. */
+                    if !HOLD.load(Ordering::SeqCst) {
+                        if let Err(e) = out.present(region) { failed = Some(e); }
+                    }
+                    let share = r_area(&out, area - before);
+                    if boot_trace && self.start.elapsed() < Duration::from_secs(15) {
+                        eprintln!("nuubui-home: kms: frame up {} area {share}% draw {:.1} ms", uptime(), (t1 - t0).as_secs_f32() * 1e3);
+                    }
+                    frames += 1;
+                    draw += t1 - t0; show += t1.elapsed(); worst = worst.max(t0.elapsed());
+                });
+                if let Some(e) = failed { return Err(PlatformError::Other(format!("display: {e}"))); }
+                if shown && first && out.lit {
+                    first = false;
+                    eprintln!("nuubui-home: kms: first frame, uptime {}", uptime());
+                }
+            }
+            if stats && frames > 0 && since.elapsed() > Duration::from_secs(1) {
+                eprintln!("nuubui-home: kms: up {} frames {frames} in {:.2}s draw {:.1} ms copy {:.1} ms worst {:.1} ms area {:.0}%", uptime(),
+                    since.elapsed().as_secs_f32(), draw.as_secs_f32() * 1e3 / frames as f32, show.as_secs_f32() * 1e3 / frames as f32,
+                    worst.as_secs_f32() * 1e3, area as f64 * 100.0 / (frames as f64 * (out.width * out.height) as f64));
+                frames = 0; draw = Duration::ZERO; show = Duration::ZERO; worst = Duration::ZERO; area = 0; since = Instant::now();
+            } else if frames == 0 { since = Instant::now(); }
+
+            /* While a flip is on its way its event wakes the loop: one frame per refresh. */
+            let mut wait = slint::platform::duration_until_next_timer_update();
+            if self.window.has_active_animations() && !out.flipping { wait = Some(Duration::ZERO); }
+            let ms = wait.map_or(-1, |d| d.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32);
+            let mut fds = [PollFd { fd: out.card.0.as_raw_fd(), events: 1, revents: 0 }, PollFd { fd: self.woken.as_raw_fd(), events: 1, revents: 0 }];
+            unsafe { poll(fds.as_mut_ptr(), 2, ms) };
+            if fds[0].revents != 0 {
+                for e in out.card.receive_events().map_err(|e| PlatformError::Other(format!("display events: {e}")))? {
+                    if let Event::PageFlip(_) = e { out.flipping = false; }
+                }
+            }
+            if fds[1].revents != 0 { let _ = (&self.woken).read(&mut [0u8; 256]); }
+        }
+    }
+}
+
+/* The compositor's policy for the built-in panels (nuubos-wl-output-apply). */
+fn panel_scale(w: u32, h: u32) -> f32 {
+    if w == 720 && (h == 720 || h == 480) { 1.125 } else { 1.0 }
+}
+
+/* NUUBOS_UI_TRACE: where the time from exec to the first picture goes. */
+pub fn mark(what: &str) {
+    if std::env::var_os("NUUBOS_UI_TRACE").is_some() { eprintln!("nuubui-home: kms: mark up {} {what}", uptime()); }
+}
+
+/* True when nuubUI now draws straight to the panel. */
+pub fn install() -> bool {
+    let output = match Output::open() {
+        Ok(o) => o,
+        Err(e) => { eprintln!("nuubui-home: kms: {e}"); return false; }
+    };
+    let Ok((wake, woken)) = UnixStream::pair() else { return false };
+    let _ = wake.set_nonblocking(true);
+    let _ = woken.set_nonblocking(true);
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+    window.set_size(PhysicalSize::new(output.width as u32, output.height as u32));
+    /* Before the window is built: covers are prepared at the panel's scale. */
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: panel_scale(output.width as u32, output.height as u32) });
+    let output = Rc::new(RefCell::new(output));
+    PLATFORM.with(|p| *p.borrow_mut() = Some(output.clone()));
+    slint::platform::set_platform(Box::new(Kms { window, output, queue: Default::default(),
+        wake: Arc::new(wake), woken, start: Instant::now() })).is_ok()
+}

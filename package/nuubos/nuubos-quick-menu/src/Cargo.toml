@@ -17,6 +17,9 @@ wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
 # Input method protocol (Web Mode text entry), generated from protocols/.
 wayland-scanner = "=0.31.11"
 
+# The menu on a hardware plane, without a compositor (kms.rs).
+drm = "=0.14.1"
+
 [build-dependencies]
 slint-build = "=1.18.1"
 

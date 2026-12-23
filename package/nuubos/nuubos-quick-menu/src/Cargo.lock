@@ -2550,6 +2550,7 @@ dependencies = [
 name = "nuubos-quick-menu"
 version = "0.1.0"
 dependencies = [
+ "drm",
  "glutin",
  "raw-window-handle",
  "slint",

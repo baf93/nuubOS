@@ -6,6 +6,8 @@ mod datetime;
 mod filesui;
 mod findui;
 mod gameui;
+mod kmsui;
+mod warm;
 mod library;
 mod lighting;
 mod mediaui;
@@ -406,6 +408,7 @@ fn start_localization_listener(ui: &HomeWindow) {
                     if line.starts_with("language=") {
                         snapshot = line;
                     } else if line.starts_with("available=") {
+                        warm::save("localization", &snapshot);
                         let code = parse_localization_snapshot(&snapshot);
                         let weak = weak.clone();
                         let _ = slint::invoke_from_event_loop(move || {
@@ -576,12 +579,12 @@ fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
     ui.set_user_picker_open(open);
 }
 fn refresh_users(ui:&HomeWindow,p:&Arc<AtomicBool>){if let Ok(r)=users_command("STATUS"){apply_users(ui,&parse_users(&r),p);}}
-fn start_users_listener(ui:&HomeWindow,picker:Arc<AtomicBool>){let weak=ui.as_weak();thread::spawn(move||loop{match UnixStream::connect(USERS_SOCKET){Ok(mut x)=>{if x.write_all(b"SUBSCRIBE\n").is_err(){thread::sleep(Duration::from_millis(500));continue;}let mut b=String::new();for l in BufReader::new(x).lines(){let Ok(l)=l else{break};b.push_str(&l);b.push('\n');if l=="end=1"{let snap=parse_users(&b);b.clear();let w=weak.clone();let p=picker.clone();let _=slint::invoke_from_event_loop(move||if let Some(ui)=w.upgrade(){apply_users(&ui,&snap,&p);});}}}Err(_)=>thread::sleep(Duration::from_millis(500))}});}
+fn start_users_listener(ui:&HomeWindow,picker:Arc<AtomicBool>){let weak=ui.as_weak();thread::spawn(move||loop{match UnixStream::connect(USERS_SOCKET){Ok(mut x)=>{if x.write_all(b"SUBSCRIBE\n").is_err(){thread::sleep(Duration::from_millis(500));continue;}let mut b=String::new();for l in BufReader::new(x).lines(){let Ok(l)=l else{break};b.push_str(&l);b.push('\n');if l=="end=1"{let snap=parse_users(&b);warm::save("users",&b);b.clear();let w=weak.clone();let p=picker.clone();let _=slint::invoke_from_event_loop(move||if let Some(ui)=w.upgrade(){apply_users(&ui,&snap,&p);});}}}Err(_)=>thread::sleep(Duration::from_millis(500))}});}
 fn parse_regional(r:&str)->RSnap{let mut o=RSnap{timezone:"UTC".into(),auto_time:true,keyboard:"us".into(),last_sync:0,local_date:"---- -- --".into(),local_time:"--:--".into()};for l in r.lines(){let Some((k,v))=l.split_once('=') else{continue};match k{"timezone"=>o.timezone=v.into(),"automatic_time"=>o.auto_time=v=="1","keyboard_layout"=>o.keyboard=v.into(),"last_sync"=>o.last_sync=v.parse().unwrap_or(0),"local_date"=>o.local_date=v.into(),"local_time"=>o.local_time=v.into(),_=>{}}}o}
 fn keyboard_label(c:&str)->&'static str{match c{"uk"=>"English (UK)","it"=>"Italiano","fr"=>"Français","de"=>"Deutsch","es"=>"Español","pt-latin1"=>"Português",_=>"English (US)"}}fn virtual_layout(c:&str)->&'static str{match c{"fr"=>"azerty","de"=>"qwertz",_=>"qwerty"}}
 fn apply_regional(ui:&HomeWindow,s:&RSnap){ui.set_timezone(s.timezone.clone().into());ui.set_automatic_time(s.auto_time);ui.set_manual_date_label(datetime::date_label(ui,&s.local_date).into());ui.set_manual_time_label(s.local_time.clone().into());ui.set_keyboard_layout_code(s.keyboard.clone().into());ui.set_keyboard_layout_label(keyboard_label(&s.keyboard).into());ui.set_keyboard_layout(virtual_layout(&s.keyboard).into());ui.set_last_time_sync_label(if s.last_sync>0{tr(ui,299,"Time synchronized").into()}else{tr(ui,302,"Never").into()});}
 fn refresh_regional(ui:&HomeWindow){if let Ok(r)=regional_command("STATUS"){apply_regional(ui,&parse_regional(&r));}}
-fn start_regional_listener(ui:&HomeWindow){let weak=ui.as_weak();thread::spawn(move||loop{match UnixStream::connect(REGIONAL_SOCKET){Ok(mut x)=>{if x.write_all(b"SUBSCRIBE\n").is_err(){thread::sleep(Duration::from_millis(500));continue;}let mut b=String::new();for l in BufReader::new(x).lines(){let Ok(l)=l else{break};b.push_str(&l);b.push('\n');if l.starts_with("local_time="){let q=parse_regional(&b);b.clear();let w=weak.clone();let _=slint::invoke_from_event_loop(move||if let Some(ui)=w.upgrade(){apply_regional(&ui,&q);});}}}Err(_)=>thread::sleep(Duration::from_millis(500))}});}
+fn start_regional_listener(ui:&HomeWindow){let weak=ui.as_weak();thread::spawn(move||loop{match UnixStream::connect(REGIONAL_SOCKET){Ok(mut x)=>{if x.write_all(b"SUBSCRIBE\n").is_err(){thread::sleep(Duration::from_millis(500));continue;}let mut b=String::new();for l in BufReader::new(x).lines(){let Ok(l)=l else{break};b.push_str(&l);b.push('\n');if l.starts_with("local_time="){let q=parse_regional(&b);warm::save("regional",&b);b.clear();let w=weak.clone();let _=slint::invoke_from_event_loop(move||if let Some(ui)=w.upgrade(){apply_regional(&ui,&q);});}}}Err(_)=>thread::sleep(Duration::from_millis(500))}});}
 fn update_controllers_menu_scroll(ui:&HomeWindow){
     /* Controllers & Input: CONTROLLERS (0-3), then RUMBLE & LIGHTING (4-6,
      * 4-5 without RGB hardware) - one section boundary at row 4. */
@@ -6749,6 +6752,15 @@ fn start_shutdown_transition(ui: &HomeWindow, mode: String) {
     if ui.get_lifecycle_on() && ui.get_transition_mode() == kind {
         return;
     }
+    /* The next start shows this Home at once: only the plain Home page. */
+    if let Some(path) = warm::picture() {
+        if !(ui.get_lifecycle_on() || ui.get_settings_open() || ui.get_find_open() || ui.get_home_sheet_open() || ui.get_start_sheet_open()
+            || ui.get_library_open() || ui.get_user_picker_open() || ui.get_media_open() || ui.get_files_open() || ui.get_op_screen_open()
+            || ui.get_notes_open() || ui.get_safe_screen_open() || ui.get_atlas_open() || ui.get_oob_active())
+        {
+            kmsui::save_picture(&path);
+        }
+    }
     run_splash(ui, kind);
 }
 
@@ -6818,6 +6830,9 @@ fn start_lifecycle_listener(ui: &HomeWindow) {
  * fullscreen Home (direct scanout). NUUBOS_UI_RENDERER=software, or a
  * failure to get an OpenGL ES backend, falls back to the CPU renderer. */
 fn select_renderer() {
+    if std::env::var("NUUBOS_UI_OUTPUT").as_deref() == Ok("kms") && kmsui::install() {
+        return;
+    }
     let software = std::env::var("NUUBOS_UI_RENDERER").map(|v| v == "software").unwrap_or(false);
     if !software {
         match slint::BackendSelector::new()
@@ -6839,16 +6854,36 @@ fn select_renderer() {
     }
 }
 
+/* The last known language, users and clock settings (warm.rs), before any
+ * service is up. With the user picker at start nobody is signed in yet. */
+fn warm_start(ui: &HomeWindow, picker: &Arc<AtomicBool>) {
+    if let Some(b) = warm::load("localization") { apply_language(ui, &parse_localization_snapshot(&b)); }
+    if let Some(b) = warm::load("regional") { apply_regional(ui, &parse_regional(&b)); }
+    if let Some(b) = warm::load("users") {
+        let mut users = parse_users(&b);
+        users.switch_requested = false;
+        users.selection = users.mode == "select" && users.users.len() > 1;
+        if users.selection { users.active.clear(); }
+        apply_users(ui, &users, picker);
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
+    kmsui::mark("main");
     select_renderer();
+    kmsui::mark("display open");
     let ui = HomeWindow::new()?;
+    kmsui::mark("window built");
     ui.window().set_fullscreen(true);
     /* The first frame continues the boot raster (kernel, labwc). */
     let _ = BOOT_PALETTE.get_or_init(splash::load_palette);
     prepare_splash(&ui, "boot");
 
     apply_language(&ui, "en");
+    kmsui::mark("splash, language");
     let user_picker_active=Arc::new(AtomicBool::new(false));
+    kmsui::hold(warm::on() && warm::picture().map(|p| p.exists()).unwrap_or(false));
+    if warm::on() { warm_start(&ui, &user_picker_active); }
     refresh_users(&ui,&user_picker_active); refresh_regional(&ui);
     /* Also with nobody signed in yet: the user picker wears the last
      * user's Mood (themes::apply_active). */
@@ -6863,7 +6898,10 @@ fn main() -> Result<(), slint::PlatformError> {
     start_audio_product_listener(&ui);
     /* No empty-state cards before libraryd's first snapshot. */
     ui.set_library_known(false);
+    kmsui::mark("theme, users, listeners");
     library::start_cover_loader(&ui);
+    /* Never the library of a user who still has to be chosen. */
+    if warm::on() && !ui.get_active_user_id().is_empty() { library::warm_start(&ui); }
     library::start_library_listener(&ui);
     library::start_game_listener(&ui);
     library::start_ports_listener(&ui);
@@ -6957,13 +6995,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 let gate_ref = Rc::downgrade(&gate);
                 let weak = weak.clone();
                 gate.start(slint::TimerMode::Repeated, Duration::from_millis(20), move || {
-                    if !library::home_covers_settled() && std::time::Instant::now() < deadline {
+                    let ready = if warm::on() {
+                        weak.upgrade().map(|ui| library::first_covers_ready(&ui)).unwrap_or(true)
+                    } else {
+                        library::home_covers_settled()
+                    };
+                    if !ready && std::time::Instant::now() < deadline {
                         return;
                     }
                     if let Some(gate) = gate_ref.upgrade() {
                         gate.stop();
                     }
                     if let Some(ui) = weak.upgrade() {
+                        kmsui::mark("home shown");
+                        /* Warm: Home is complete, no animation to wait for. */
+                        if warm::on() { ui.set_lifecycle_on(false); kmsui::hold(false); return; }
                         start_boot_transition(&ui);
                     }
                 });
@@ -6990,7 +7036,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let fallback = begin.clone();
             Timer::single_shot(Duration::from_millis(4000), move || fallback());
         } else {
-            Timer::single_shot(Duration::from_millis(400), move || begin());
+            Timer::single_shot(Duration::from_millis(if warm::on() { 0 } else { 400 }), move || begin());
         }
     }
     let weak = ui.as_weak();

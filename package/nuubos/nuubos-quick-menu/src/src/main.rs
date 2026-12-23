@@ -1,5 +1,6 @@
 mod gpu;
 mod ime;
+mod kms;
 mod splash;
 mod splash_core;
 slint::include_modules!();
@@ -16,6 +17,7 @@ use slint::{
     VecModel,
 };
 
+use kms::{Conn, Qh, Queue};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -35,7 +37,7 @@ use wayland_client::{
         wl_buffer, wl_compositor, wl_region, wl_registry, wl_shm, wl_shm_pool,
         wl_surface,
     },
-    Connection, Dispatch, EventQueue, QueueHandle,
+    Connection, Dispatch, QueueHandle,
 };
 
 use wayland_protocols::wp::fractional_scale::v1::client::{
@@ -288,6 +290,15 @@ impl TargetPixel for BgraPixel {
     }
 }
 
+impl BgraPixel {
+    /* `top` over this pixel, both premultiplied. */
+    fn over(&mut self, top: Self) {
+        let a = 255 - top.a as u16;
+        let mix = |under: u8, over: u8| (under as u16 * a / 255) as u8 + over;
+        *self = Self { b: mix(self.b, top.b), g: mix(self.g, top.g), r: mix(self.r, top.r), a: mix(self.a, top.a) };
+    }
+}
+
 /* One persistent wl_shm buffer. Two of them are swapped so Slint only
  * repaints what changed since that buffer was last presented. */
 struct ShmBuffer {
@@ -365,6 +376,8 @@ struct WaylandState {
     viewport: Option<WpViewport>,
     scale120: u32,
     rendered_scale120: u32,
+    /* Without a compositor: the hardware plane (kms.rs). */
+    kms: Option<kms::Overlay>,
 }
 
 impl WaylandState {
@@ -391,6 +404,7 @@ impl WaylandState {
             viewport: None,
             scale120: 120,
             rendered_scale120: 120,
+            kms: None,
         }
     }
 
@@ -402,7 +416,7 @@ impl WaylandState {
 
     fn create_overlay(
         &mut self,
-        qh: &QueueHandle<Self>,
+        qh: &Qh,
         kind: SurfaceKind,
     ) -> Result<(), Box<dyn std::error::Error>> {
         /*
@@ -411,6 +425,14 @@ impl WaylandState {
          * handles, so keep owned handles across later state mutation.
          */
         self.destroy_overlay();
+
+        if let Some(kms) = self.kms.as_mut() {
+            self.configured_size = Some(kms.create(kind));
+            self.scale120 = kms.scale120();
+            self.closed = false;
+            return Ok(());
+        }
+        let qh = qh.0.as_ref().ok_or("no Wayland queue")?;
 
         let compositor = self
             .compositor
@@ -532,6 +554,9 @@ impl WaylandState {
         if !self.unmapping {
             self.commit_unmap();
         }
+        if let Some(kms) = self.kms.as_mut() {
+            kms.destroy();
+        }
 
         if let Some(viewport) = self.viewport.take() {
             viewport.destroy();
@@ -567,6 +592,10 @@ impl WaylandState {
     /* Commit a null buffer (unmap). Configures still in flight are then
      * ignored instead of acked. Returns whether a surface existed. */
     fn commit_unmap(&mut self) -> bool {
+        if let Some(kms) = self.kms.as_ref() {
+            /* destroy_overlay, which always follows, takes it off. */
+            return kms.exists();
+        }
         match self.surface.as_ref() {
             Some(surface) => {
                 self.unmapping = true;
@@ -582,8 +611,9 @@ impl WaylandState {
         &mut self,
         width: u32,
         height: u32,
-        qh: &QueueHandle<Self>,
+        qh: &Qh,
     ) -> Result<ShmBuffer, Box<dyn std::error::Error>> {
+        let qh = qh.0.as_ref().ok_or("no Wayland queue")?;
         let bytes = (width as usize) * (height as usize) * 4;
         self.frame_seq += 1;
         let backing_path = format!(
@@ -631,8 +661,8 @@ impl WaylandState {
     fn render_and_commit(
         &mut self,
         window: &slint::Window,
-        qh: &QueueHandle<Self>,
-        conn: &Connection,
+        qh: &Qh,
+        conn: &Conn,
     ) -> Result<(u32, u32), Box<dyn std::error::Error>> {
         let (logical_width, logical_height) = self
             .configured_size
@@ -642,7 +672,7 @@ impl WaylandState {
             return Err("compositor returned zero-sized layer surface".into());
         }
 
-        let scale120 = if self.viewport.is_some() { self.scale120.max(120) } else { 120 };
+        let scale120 = if self.viewport.is_some() || self.kms.is_some() { self.scale120.max(120) } else { 120 };
         let width = (logical_width * scale120 + 60) / 120;
         let height = (logical_height * scale120 + 60) / 120;
         if scale120 != self.rendered_scale120 {
@@ -655,6 +685,12 @@ impl WaylandState {
         window.set_size(PhysicalSize::new(width, height));
 
         platform::update_timers_and_animations();
+
+        if let Some(kms) = self.kms.as_mut() {
+            let Some(UiWindow::Soft(soft)) = self.slint_window.as_ref() else { return Err("Slint window unavailable".into()) };
+            kms.render(soft)?;
+            return Ok((logical_width, logical_height));
+        }
 
         if let Some(UiWindow::Gpu(gpu_window)) = self.slint_window.clone() {
             let surface = self
@@ -2667,8 +2703,8 @@ struct Notifier {
     toasts: Toasts,
     card: NotificationWindow,
     state: WaylandState,
-    queue: EventQueue<WaylandState>,
-    qh: QueueHandle<WaylandState>,
+    queue: Queue,
+    qh: Qh,
     mapped: bool,
 }
 
@@ -2686,7 +2722,7 @@ impl Notifier {
         self.toasts.apply(ui, &self.card);
     }
 
-    fn redraw(&mut self, conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
+    fn redraw(&mut self, conn: &Conn) -> Result<(), Box<dyn std::error::Error>> {
         self.state.render_and_commit(self.card.window(), &self.qh, conn)?;
         self.queue.roundtrip(&mut self.state)?;
         if self.state.needs_rescale() {
@@ -2696,7 +2732,7 @@ impl Notifier {
         Ok(())
     }
 
-    fn map(&mut self, conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
+    fn map(&mut self, conn: &Conn) -> Result<(), Box<dyn std::error::Error>> {
         self.state.create_overlay(&self.qh, SurfaceKind::Toast)?;
         conn.flush()?;
         let _ = wait_for_configure(&mut self.queue, &mut self.state)?;
@@ -2706,7 +2742,7 @@ impl Notifier {
         Ok(())
     }
 
-    fn unmap(&mut self, conn: &Connection) {
+    fn unmap(&mut self, conn: &Conn) {
         if self.state.commit_unmap() {
             let _ = conn.flush();
             let _ = self.queue.roundtrip(&mut self.state);
@@ -2719,7 +2755,7 @@ impl Notifier {
 
     /* Bring the surface in line with the visible notification. Hidden while
      * the lifecycle curtain is shown so it never covers it. */
-    fn sync(&mut self, conn: &Connection, suppressed: bool) {
+    fn sync(&mut self, conn: &Conn, suppressed: bool) {
         let want = self.toasts.current.is_some() && !suppressed;
         let result = if want && !self.mapped {
             let result = self.map(conn);
@@ -2739,7 +2775,7 @@ impl Notifier {
         }
     }
 
-    fn clear(&mut self, ui: &QuickMenuWindow, conn: &Connection) {
+    fn clear(&mut self, ui: &QuickMenuWindow, conn: &Conn) {
         self.toasts.clear();
         self.apply(ui);
         self.sync(conn, true);
@@ -4184,8 +4220,8 @@ impl StreamSample {
 struct StreamHud {
     card: StreamHudWindow,
     state: WaylandState,
-    queue: EventQueue<WaylandState>,
-    qh: QueueHandle<WaylandState>,
+    queue: Queue,
+    qh: Qh,
     mapped: bool,
     last: Option<(Instant, StreamSample)>,
 }
@@ -4249,7 +4285,7 @@ impl StreamHud {
         self.card.set_line_two(two.join("   ").into());
     }
 
-    fn redraw(&mut self, conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
+    fn redraw(&mut self, conn: &Conn) -> Result<(), Box<dyn std::error::Error>> {
         self.state.render_and_commit(self.card.window(), &self.qh, conn)?;
         self.queue.roundtrip(&mut self.state)?;
         if self.state.needs_rescale() {
@@ -4259,7 +4295,7 @@ impl StreamHud {
         Ok(())
     }
 
-    fn unmap(&mut self, conn: &Connection) {
+    fn unmap(&mut self, conn: &Conn) {
         if self.state.commit_unmap() {
             let _ = conn.flush();
             let _ = self.queue.roundtrip(&mut self.state);
@@ -4272,7 +4308,7 @@ impl StreamHud {
 
     /* Shown over a running Moonlight stream with the overlay on, never
      * over the menu or the lifecycle curtain; redrawn when `changed`. */
-    fn sync(&mut self, conn: &Connection, want: bool, changed: bool) {
+    fn sync(&mut self, conn: &Conn, want: bool, changed: bool) {
         let want = want && !self.card.get_line_one().is_empty();
         if !want {
             if self.mapped {
@@ -4809,10 +4845,10 @@ fn activate_web_row(
     ui: &QuickMenuWindow,
     mapped: &mut bool,
     brightness_dirty: &mut bool,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let close = match ui.get_selected_index() {
         20 => true,
@@ -5649,7 +5685,7 @@ fn start_input_subscription(tx: Sender<AppEvent>) {
 }
 
 fn wait_for_configure(
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
 ) -> Result<(u32, u32), Box<dyn std::error::Error>> {
     while state.configured_size.is_none() && !state.closed {
@@ -5695,10 +5731,10 @@ impl PerfOverlay {
 
 fn map_overlay(
     ui: &QuickMenuWindow,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     refresh_i18n(ui);
     refresh_theme(ui);
@@ -5799,10 +5835,10 @@ fn map_overlay(
 
 fn redraw_overlay(
     ui: &QuickMenuWindow,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     state.render_and_commit(ui.window(), qh, conn)?;
     queue.roundtrip(state)?;
@@ -5818,10 +5854,10 @@ fn redraw_overlay(
 fn map_passive(
     ui: &QuickMenuWindow,
     kind: SurfaceKind,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     /*
      * Volume OSD and notifications use the already-qualified layer-shell
@@ -5846,10 +5882,10 @@ fn map_passive(
 
 fn redraw_surface(
     ui: &QuickMenuWindow,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     state.render_and_commit(ui.window(), qh, conn)?;
     queue.roundtrip(state)?;
@@ -5862,9 +5898,9 @@ fn redraw_surface(
 
 fn unmap_passive(
     ui: &QuickMenuWindow,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    conn: &Connection,
+    conn: &Conn,
 ) {
     if state.commit_unmap() {
         let _ = conn.flush();
@@ -5888,10 +5924,10 @@ fn present(
     ui: &QuickMenuWindow,
     mapped: bool,
     passive: &mut Option<SurfaceKind>,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if mapped {
         return redraw_overlay(ui, queue, state, qh, conn);
@@ -5950,10 +5986,10 @@ fn pace_animation_frame(next_deadline: &mut Instant) {
 fn animate_shutdown(
     mode: &str,
     ui: &QuickMenuWindow,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let kind = if mode == "reboot" { "reboot" } else { "poweroff" };
     ui.set_lifecycle_mode(mode.into());
@@ -6009,9 +6045,9 @@ fn animate_shutdown(
 
 fn unmap_overlay(
     ui: &QuickMenuWindow,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    conn: &Connection,
+    conn: &Conn,
 ) {
     let _ = fs::remove_file(MAPPED_FILE);
     let _ = fs::remove_file(SURFACE_FILE);
@@ -6050,10 +6086,10 @@ fn activate_selected(
     _mapped: &mut bool,
     pending_sleep: &mut bool,
     brightness_dirty: &mut bool,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     /* Restart and Power Off end the session: second press (armed row). */
     let index = ui.get_selected_index();
@@ -6103,10 +6139,10 @@ fn end_session(
     ui: &QuickMenuWindow,
     notifier: &mut Notifier,
     brightness_dirty: &mut bool,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     flush_brightness(ui, brightness_dirty)?;
     play_named_sound(if restart { "restart" } else { "poweroff" });
@@ -6125,10 +6161,10 @@ fn end_session(
 fn open_power_osd(
     ui: &QuickMenuWindow,
     mapped: &mut bool,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     /* Not over a full-screen operation (system update, SD2 restore): a
      * restart or Sleep would interrupt it (user request 2026-10-12). */
@@ -6162,10 +6198,10 @@ fn handle_power_osd(
     mapped: &mut bool,
     pending_sleep: &mut bool,
     brightness_dirty: &mut bool,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let current = ui.get_power_osd_index();
     let select = |index: i32| {
@@ -6205,10 +6241,10 @@ fn activate_stream_row(
     ui: &QuickMenuWindow,
     mapped: &mut bool,
     brightness_dirty: &mut bool,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let index = ui.get_selected_index();
     if index == 17 && ui.get_game_confirm_index() != index {
@@ -6256,10 +6292,10 @@ fn activate_game_row(
     ui: &QuickMenuWindow,
     mapped: &mut bool,
     brightness_dirty: &mut bool,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let index = ui.get_selected_index();
     if matches!(index, 10 | 12 | 14) && ui.get_game_confirm_index() != index {
@@ -6345,10 +6381,10 @@ fn handle_event(
     mapped: &mut bool,
     pending_sleep: &mut bool,
     brightness_dirty: &mut bool,
-    queue: &mut EventQueue<WaylandState>,
+    queue: &mut Queue,
     state: &mut WaylandState,
-    qh: &QueueHandle<WaylandState>,
-    conn: &Connection,
+    qh: &Qh,
+    conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !event.pressed {
         if (event.action == "menu_left" || event.action == "menu_right")
@@ -6873,19 +6909,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let _ = fs::remove_file(MAPPED_FILE);
     let _ = fs::remove_file(SURFACE_FILE);
 
-    let conn = Connection::connect_to_env()?;
+    let screen = if std::env::var("NUUBOS_UI_OUTPUT").as_deref() == Ok("kms") { Some(kms::Screen::open()?) } else { None };
+    let conn = if screen.is_some() { Conn::Kms } else { Conn::Wayland(Connection::connect_to_env()?) };
 
     let software = std::env::var("NUUBOS_UI_RENDERER").map(|v| v == "software").unwrap_or(false);
-    let egl = if software {
-        None
-    } else {
-        match gpu::Egl::new(&conn) {
+    let egl = if let (false, Conn::Wayland(conn)) = (software, &conn) {
+        match gpu::Egl::new(conn) {
             Ok(egl) => Some(egl),
             Err(error) => {
                 eprintln!("quick-menu: EGL unavailable={}, using software", error);
                 None
             }
         }
+    } else {
+        None
     };
     let render_window = UiWindow::new(egl.as_ref());
     let card_render_window = UiWindow::new(egl.as_ref());
@@ -6909,32 +6946,40 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let hud_card = StreamHudWindow::new()?;
     refresh_theme(&ui);
 
-    let mut queue = conn.new_event_queue::<WaylandState>();
-    let qh = queue.handle();
+    /* A queue with its globals, or the hardware plane instead. */
+    let link = |state: &mut WaylandState, id: usize| -> Result<(Queue, Qh), Box<dyn std::error::Error>> {
+        match (&conn, &screen) {
+            (Conn::Wayland(conn), _) => {
+                let mut queue = conn.new_event_queue::<WaylandState>();
+                let qh = queue.handle();
+                conn.display().get_registry(&qh, ());
+                queue.roundtrip(state)?;
+                Ok((Queue(Some(queue)), Qh(Some(qh))))
+            }
+            (_, Some(screen)) => {
+                state.kms = Some(kms::Overlay::new(screen, id));
+                Ok((Queue(None), Qh(None)))
+            }
+            _ => Err("no display".into()),
+        }
+    };
 
     let mut state = WaylandState::new(true, "menu");
     state.slint_window = Some(render_window);
-    conn.display().get_registry(&qh, ());
-    queue.roundtrip(&mut state)?;
+    let (mut queue, qh) = link(&mut state, 1)?;
 
     /* The notification surface lives on its own queue with its own globals,
      * so its configure/frame traffic never interleaves with the menu's. */
-    let mut notify_queue = conn.new_event_queue::<WaylandState>();
-    let notify_qh = notify_queue.handle();
     let mut notify_state = WaylandState::new(false, "notify");
     notify_state.slint_window = Some(card_render_window);
-    conn.display().get_registry(&notify_qh, ());
-    notify_queue.roundtrip(&mut notify_state)?;
+    let (notify_queue, notify_qh) = link(&mut notify_state, 2)?;
 
     /* The stream overlay likewise. */
-    let mut hud_queue = conn.new_event_queue::<WaylandState>();
-    let hud_qh = hud_queue.handle();
     let mut hud_state = WaylandState::new(false, "hud");
     hud_state.slint_window = Some(hud_render_window);
-    conn.display().get_registry(&hud_qh, ());
-    hud_queue.roundtrip(&mut hud_state)?;
+    let (hud_queue, hud_qh) = link(&mut hud_state, 3)?;
 
-    if !state.globals_ready() || !notify_state.globals_ready() || !hud_state.globals_ready() {
+    if screen.is_none() && (!state.globals_ready() || !notify_state.globals_ready() || !hud_state.globals_ready()) {
         return Err(
             "Labwc does not advertise required wl_compositor/wl_shm/zwlr_layer_shell_v1 globals"
                 .into(),

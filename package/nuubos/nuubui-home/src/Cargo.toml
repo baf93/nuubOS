@@ -12,6 +12,8 @@ zbus = "=5.19.0"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 # The theme background underlay (underlay.rs): the same glow Slint's FemtoVG renderer uses.
 glow = "=0.18.0"
+# nuubUI straight on the panel (kmsui.rs).
+drm = "=0.14.1"
 # Theme Studio's part map (studio.rs): the live item tree of the window.
 i-slint-core = { version = "=1.18.1", default-features = false }
 

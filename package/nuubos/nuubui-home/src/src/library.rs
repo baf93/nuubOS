@@ -767,6 +767,18 @@ pub fn home_covers_settled() -> bool {
         && STATE.with(|st| !st.borrow().covers.values().any(|c| matches!(c, CoverState::Loading)))
 }
 
+/* Warm start: the covers one sees first are there (the first games of
+ * Recently Played; the rows below and what is off screen come after). */
+pub fn first_covers_ready(ui: &HomeWindow) -> bool {
+    const FIRST: usize = 4;
+    let target = cover_target(ui, false);
+    SNAPSHOT_SEEN.load(Ordering::SeqCst)
+        && STATE.with(|st| {
+            let st = st.borrow();
+            st.snap.recent.iter().take(FIRST).all(|g| !matches!(st.covers.get(&cover_key(&g.cover, target)), Some(CoverState::Loading)))
+        })
+}
+
 pub fn start_cover_loader(ui: &HomeWindow) {
     let (tx, rx) = mpsc::channel::<(String, u32, f32)>();
     let _ = COVER_QUEUE.set(Mutex::new(tx));
@@ -1867,6 +1879,14 @@ pub fn start_game_listener(ui: &HomeWindow) {
     });
 }
 
+/* Home from the library's last known snapshot (warm.rs). */
+pub fn warm_start(ui: &HomeWindow) {
+    let Some(block) = crate::warm::load("library") else { return };
+    apply_snapshot(ui, parse_snapshot(&block));
+    SNAPSHOT_SEEN.store(true, Ordering::SeqCst);
+    ui.set_library_known(true);
+}
+
 pub fn start_library_listener(ui: &HomeWindow) {
     let weak = ui.as_weak();
     thread::spawn(move || loop {
@@ -1883,6 +1903,7 @@ pub fn start_library_listener(ui: &HomeWindow) {
                     block.push('\n');
                     if line == "end=1" {
                         let snap = parse_snapshot(&block);
+                        crate::warm::save("library", &block);
                         block.clear();
                         let weak = weak.clone();
                         let _ = slint::invoke_from_event_loop(move || {
