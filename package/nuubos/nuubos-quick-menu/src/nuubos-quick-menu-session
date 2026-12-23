@@ -1,7 +1,7 @@
 #!/bin/sh
 
 PIDFILE=/run/nuubos/quick-menu.pid
-DAEMON=/usr/bin/nuubos-quick-menu
+DAEMON="${NUUBOS_QUICK_MENU:-/usr/bin/nuubos-quick-menu}"
 
 pid_command()
 {
@@ -59,6 +59,38 @@ stop_current()
         /run/nuubos/quick-menu-surface \
         /run/nuubos/quick-menu-state
 }
+
+# At boot the menu's ~9 MB of card reads and its GL start compete with
+# Home's: it starts once Home is ready (docs/dev/platform.md "Boot time"),
+# at the latest after 20 s (safe mode, a Home that does not start). One
+# waiter is enough: the labwc autostart and the first nuubos-wl-output-apply
+# (restart) come within ~200 ms, and the menu reads the output when it starts.
+RUN="${NUUBOS_RUN:-/run/nuubos}"
+UI_READY="$RUN/ui-ready"
+WAITER="$RUN/quick-menu-waiter"
+wait_for_home()
+{
+    [ -z "$(running_pids)" ] || return 0
+    if [ -d "$WAITER" ]; then
+        PID="$(cat "$WAITER/pid" 2>/dev/null)"
+        case "$(tr '\0' ' ' < "/proc/${PID:-none}/cmdline" 2>/dev/null)" in
+            *nuubos-quick-menu-session*) exit 0 ;;
+        esac
+    fi
+    [ -e "$UI_READY" ] && return 0
+    mkdir -p "$WAITER"
+    echo "$$" > "$WAITER/pid"
+    TRIES=0
+    while [ ! -e "$UI_READY" ] && [ "$TRIES" -lt 200 ]; do
+        sleep 0.1
+        TRIES=$((TRIES + 1))
+    done
+    rm -rf "$WAITER"
+}
+
+case "${1:-start}" in
+    start|restart) wait_for_home ;;
+esac
 
 case "${1:-start}" in
     restart)

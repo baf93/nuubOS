@@ -41,9 +41,26 @@ elif ! /usr/bin/wlr-randr 2>/dev/null | grep -q '^HDMI-A-'; then
     /usr/bin/nuubos-wl-output-apply --panel-scale
 fi
 
+hdmi_connected()
+{
+    grep -qx connected "${NUUBOS_DRM_SYS:-/sys/class/drm}"/card*-HDMI-A-*/status 2>/dev/null
+}
+
+# The kernel's first connector poll, 10 s after the start, reports a change
+# with nothing plugged in: at every boot the policy was applied again and the
+# Quick Menu, just started, was replaced by a second one (2026-12-23). An
+# event without HDMI before and after it changes nothing; with HDMI every
+# event counts (a TV waking up keeps the connector connected).
+HDMI_WAS=0
+hdmi_connected && HDMI_WAS=1
+
 udevadm monitor --udev --subsystem-match=drm 2>/dev/null | while read -r LINE; do
     case "$LINE" in
         *" change "*|*" bind "*|*" unbind "*)
+            HDMI_NOW=0
+            hdmi_connected && HDMI_NOW=1
+            [ "$HDMI_WAS$HDMI_NOW" = 00 ] && continue
+            HDMI_WAS=$HDMI_NOW
             /usr/bin/nuubos-wl-output-apply
             ;;
     esac
