@@ -3,6 +3,58 @@ slint::include_modules!();
 #[path = "/workspace/package/nuubos/nuubui-home/src/src/qr.rs"]
 mod qr;
 
+/* The console's own theme code (THEME_PREVIEWS): Home wearing each
+ * compiled theme exactly as nuubui-home applies it, for the gallery's
+ * pictures. The few nuubui-home calls it makes are stubbed below. */
+#[path = "/workspace/package/nuubos/nuubui-home/src/src/themes.rs"]
+#[allow(dead_code)]
+mod themes;
+mod library {
+    use crate::HomeWindow;
+    use slint::{ModelRc, VecModel};
+    pub fn relocalize(_ui: &HomeWindow) {}
+    /* library.rs set_home_rows without rebuilding Home's models. */
+    pub fn set_home_rows(ui: &HomeWindow, mut rows: Vec<i32>) {
+        rows.retain(|r| (0..=3).contains(r));
+        rows.dedup();
+        if !rows.contains(&1) {
+            rows = vec![0, 1, 2, 3];
+        }
+        let mut at = rows.clone();
+        at.extend((0..=3).filter(|r| !rows.contains(r)));
+        let pos: Vec<i32> = (0..=3).map(|r| at.iter().position(|x| *x == r).unwrap_or(0) as i32).collect();
+        let on: Vec<bool> = (0..=3).map(|r| rows.contains(&r)).collect();
+        ui.set_home_row_at(ModelRc::new(VecModel::from(at)));
+        ui.set_home_row_pos(ModelRc::new(VecModel::from(pos)));
+        ui.set_home_row_on(ModelRc::new(VecModel::from(on)));
+        ui.set_home_row(rows[0]);
+    }
+}
+#[allow(dead_code)]
+mod underlay {
+    #[derive(Clone, Default)]
+    pub enum Background {
+        #[default]
+        None,
+        Gradient([f32; 3], [f32; 3], f32),
+        Picture(std::rc::Rc<(u32, u32, Vec<u8>)>, String),
+    }
+    /* The software renderer: Home draws the background itself. */
+    pub fn available() -> bool {
+        false
+    }
+    pub fn set(_ui: &crate::HomeWindow, _bg: Background) {}
+}
+fn tr(ui: &HomeWindow, index: usize, fallback: &str) -> String {
+    let t = s(ui, index);
+    if t.is_empty() { fallback.to_owned() } else { t }
+}
+fn open_settings_choice(_ui: &HomeWindow, _context: &str, _title: &str, _options: Vec<(String, String)>, _current: &str) {}
+pub(crate) fn apply_text_size(ui: &HomeWindow, size: i32) {
+    ui.set_text_size(size);
+    ui.global::<Theme>().set_text_scale(themes::font_scale());
+}
+
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType, PremultipliedRgbaColor};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -1567,7 +1619,9 @@ fn main() {
             key: title.into(), kind, title: title.into(), detail: detail.into(), system_name: system.into(),
             last_played: detail.split("  •  ").nth(1).unwrap_or("").into(),
             play_time: detail.split("  •  ").nth(2).map(|t| t.trim_start_matches("Played ")).unwrap_or("").into(),
-            cover_path: "".into(), has_cover: img.is_some(), cover: img.unwrap_or_default(), aspect, x_units: 0.0,
+            cover_path: "".into(), has_cover: img.is_some(), cover: img.unwrap_or_default(),
+            /* A theme's one shape for every game card (library.rs game_card). */
+            aspect: if kind == 0 { crate::themes::card_aspect().unwrap_or(aspect) } else { aspect }, x_units: 0.0,
             accent: slint::Color::from_rgb_u8((accent >> 16) as u8, (accent >> 8) as u8, accent as u8),
             available, focused: false, ..Default::default()
         }
@@ -2495,10 +2549,61 @@ fn main() {
             card("Ember", "nuubOS", "Warm orange on charcoal.", "", false, false, None, 0x100d0c, 0x2b2522, 0xff7a2f, 12.0),
             card("Kapow!", "nuubOS", "", "Download", false, true, None, 0x1b1e24, 0x2c3038, 0x8a92a0, 12.0),
         ]))));
+        /* The built-ins carry real pictures of Home (themes.rs card_source). */
+        let model = ui.get_theme_gallery();
+        for (i, id) in [(0usize, "nuubos"), (1, "jingle"), (2, "ember")] {
+            if let (Some(mut c), Ok(img)) = (model.row_data(i), slint::Image::load_from_path(std::path::Path::new(
+                &format!("/workspace/package/nuubos/nuubos-themes/src/themes/{id}/previews/4x3.jpg")))) {
+                c.preview = img;
+                c.has_preview = true;
+                model.set_row_data(i, c);
+            }
+        }
         ui.set_theme_gallery_index(1);
         ui.set_settings_open(true);
         ui.set_theme_gallery_open(true);
     })));
+    /* THEME_PREVIEWS="dir dir ...": Home (Recently Played) wearing each
+     * compiled theme, preview_<id>_<WxH>.png, then stop. */
+    if let Some(list) = std::env::var("THEME_PREVIEWS").ok().filter(|l| !l.trim().is_empty()) {
+        for (name, f) in &scenes {
+            if *name == "home" || *name == "home_recent" {
+                f(&ui);
+            }
+        }
+        let base = list.split_whitespace().find(|d| d.ends_with("/nuubos")).unwrap_or("").to_owned();
+        let original: Vec<HomeCard> = ui.get_home_recent().iter().collect();
+        for dir in list.split_whitespace() {
+            let id = dir.rsplit('/').next().unwrap_or("theme");
+            /* nuubOS's own look first: what a theme leaves out is the default. */
+            if !base.is_empty() {
+                themes::apply(&ui, &themes::load(&themes::tokens_file(&base)));
+            }
+            themes::apply(&ui, &themes::load(&themes::tokens_file(dir)));
+            /* The theme may give every game card one shape (library.rs
+             * game_card): the Recently Played cards again, laid out anew. */
+            let mut cards = original.clone();
+            if !cards.is_empty() {
+                let mut u = 0.0;
+                for c in cards.iter_mut() {
+                    if c.kind == 0 {
+                        c.aspect = themes::card_aspect().unwrap_or(c.aspect);
+                    }
+                    c.x_units = u;
+                    u += c.aspect;
+                }
+                ui.set_home_recent(ModelRc::from(Rc::new(VecModel::from(cards))));
+            }
+            sync_focus(&ui);
+            for (w, h) in sizes {
+                if w == 1920 {
+                    continue;
+                }
+                shot(&win, w, h, &format!("preview_{id}"));
+            }
+        }
+        return;
+    }
     let only = std::env::var("ONLY").unwrap_or_default();
     for (name, f) in &scenes {
         if !only.is_empty() && !only.split(',').any(|o| name.starts_with(o)) {

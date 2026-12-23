@@ -921,6 +921,8 @@ fn game_card(ui: &HomeWindow, snap: &LibSnapshot, g: &LibGame, load: bool) -> Ho
         Some((_, a)) => a.clamp(0.5, 1.8),
         None => if g.aspect > 0.0 { g.aspect } else { system_aspect },
     };
+    /* A theme may give every game card one shape (game_card.aspect). */
+    let aspect = crate::themes::card_aspect().unwrap_or(aspect);
     HomeCard {
         key: g.id.clone().into(),
         kind: KIND_GAME,

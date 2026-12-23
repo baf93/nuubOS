@@ -27,11 +27,32 @@ for id in $pages; do
     elif [ "$rail" -ne "$want" ]; then qa_bad "#/$id: rail has $rail of $want pages"
     else qa_ok "#/$id loads, rail $rail/$want"; fi
 done
-# The Theme Studio (themestudio.js) on a free-layout theme: canvas,
-# elements, layers and the shape selector drawn, no script error.
-out="$QA_RUN/logs/web-h-studio"
+# The theme editor's start: every theme as a card with its picture, edit
+# and duplicate, and the card that starts from nothing.
+out="$QA_RUN/logs/web-h-gallery"
+timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=4000 --enable-logging=stderr --v=0 \
+    --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/themes" > "$out.html" 2> "$out.log"
+errs=$(grep -E 'CONSOLE.*"(Uncaught|Unhandled)' "$out.log")
+cards=$(grep -o 'class="tg-card[ "]' "$out.html" | grep -c .)
+if [ -n "$errs" ]; then qa_bad "#/themes: $(printf '%s' "$errs" | head -1 | sed 's/.*CONSOLE[^"]*//')"
+elif [ "$cards" -lt 3 ] || ! grep -q 'data-key="tg-dup-qa"' "$out.html" || ! grep -q 'data-key="te-new"' "$out.html"; then qa_bad "#/themes: gallery cards ($cards), duplicate or new missing"
+else qa_ok "#/themes: gallery of $cards cards with edit, duplicate and new"; fi
+# The Theme Studio's live view (themelive.js): the console's picture, the
+# parts of its map, the remote and the theme panel, no script error.
+out="$QA_RUN/logs/web-h-live"
 timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=5000 --enable-logging=stderr --v=0 \
     --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/themes/qa" > "$out.html" 2> "$out.log"
+errs=$(grep -E 'CONSOLE.*"(Uncaught|Unhandled)' "$out.log")
+parts=$(grep -o 'data-key="tl-pl-' "$out.html" | grep -c .)
+if [ -n "$errs" ]; then qa_bad "#/themes/qa live: $(printf '%s' "$errs" | head -1 | sed 's/.*CONSOLE[^"]*//')"
+elif ! grep -q 'class="tl-stage"' "$out.html" || ! grep -q 'class="tl-shot"' "$out.html"; then qa_bad "#/themes/qa live: no console picture"
+elif [ "$parts" -lt 6 ] || ! grep -q 'class="tl-pad"' "$out.html" || ! grep -q 'tl-font-ui' "$out.html"; then qa_bad "#/themes/qa live: parts ($parts), remote or theme panel missing"
+else qa_ok "#/themes/qa live: console picture, $parts parts, remote, theme panel"; fi
+# The schematic editor (themestudio.js, All Shapes) on a free-layout theme:
+# canvas, elements, layers and the shape selector drawn, no script error.
+out="$QA_RUN/logs/web-h-studio"
+timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=5000 --enable-logging=stderr --v=0 \
+    --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/themes/qa/shapes" > "$out.html" 2> "$out.log"
 errs=$(grep -E 'CONSOLE.*"(Uncaught|Unhandled)' "$out.log")
 els=$(grep -o 'class="ts-el ' "$out.html" | grep -c .)
 if [ -n "$errs" ]; then qa_bad "#/themes/qa: $(printf '%s' "$errs" | head -1 | sed 's/.*CONSOLE[^"]*//')"

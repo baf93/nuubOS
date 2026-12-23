@@ -17,6 +17,7 @@ mod qr;
 mod splash;
 mod splash_core;
 mod steamlink;
+mod studio;
 mod storageui;
 mod syncui;
 mod themes;
@@ -6777,6 +6778,16 @@ fn start_lifecycle_listener(ui: &HomeWindow) {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(ui) = weak.upgrade() {
                                 themes::apply_active(&ui);
+                            }
+                        });
+                        continue;
+                    }
+                    /* The web Theme Studio's live view (studio.rs). */
+                    if mode == "studio-map" {
+                        let weak = weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                studio::write_map(&ui);
                             }
                         });
                         continue;

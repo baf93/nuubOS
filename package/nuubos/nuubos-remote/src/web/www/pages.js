@@ -859,6 +859,8 @@ function teSchedule(render) {
     }
     TE.busy = false;
     if (render) render();
+    /* The Theme Studio's live view takes the console's new picture. */
+    if (TE.ok && typeof tsAfterSave === 'function') tsAfterSave();
   }, 700);
 }
 
@@ -917,6 +919,8 @@ page('themes', 'manage', () => T('te_title'), async (path) => {
   const all = rows(themes.list);
   const builtin = (t) => t[4] === '1';
   if (path[0]) {
+    /* #/themes/<id>/shapes opens the schematic editor of every shape. */
+    if (path[1] === 'shapes') TL.mode = 'shapes';
     if (TE.id !== path[0]) {
       const src = await get('theme_source', { id: path[0] }, true);
       Object.assign(TE, { id: path[0], json: src.json, tab: 'quick', lines: [], ok: true });
@@ -925,31 +929,70 @@ page('themes', 'manage', () => T('te_title'), async (path) => {
     const t = all.find((x) => x[0] === TE.id);
     return { title: t ? t[1] : TE.id, nodes: teEditor(), topics: [], studio: true };
   }
+  /* The start (theming.md "Theme editor start"): every installed theme with
+   * its picture; edit one (a built-in one through a copy of yours: those
+   * stay as shipped), duplicate it, or start from nothing. */
   const mine = all.filter((t) => !builtin(t));
+  const sources = await Promise.all(mine.map((t) => get('theme_source', { id: t[0] }).catch(() => ({}))));
+  const parent = {};
+  mine.forEach((t, i) => { try { parent[t[0]] = JSON.parse(sources[i].json || '{}').extends || ''; } catch (e) { parent[t[0]] = ''; } });
+  const pathOf = (id) => (all.find((x) => x[0] === id) || [])[5] || '';
+  const picture = (t) => {
+    const urls = [];
+    for (let id = t[0], n = 0; id && n < 4; id = parent[id], n++) urls.push(pathOf(id) + '/previews/4x3.jpg');
+    const img = h('img', { alt: '', loading: 'lazy', src: '/api/img?' + new URLSearchParams({ p: urls[0], w: 480 }) });
+    let i = 0;
+    img.addEventListener('error', () => {
+      if (++i < urls.length) img.src = '/api/img?' + new URLSearchParams({ p: urls[i], w: 480 });
+      else img.replaceWith(h('div', { class: 'tg-none', text: t[1] }));
+    });
+    return img;
+  };
+  const named = async (title, value) => {
+    const v = await form(title, [{ name: 'name', label: C(1146, 'Name'), value }]);
+    return v && v.name.trim() ? v.name.trim() : null;
+  };
+  const duplicate = async (t, edit) => {
+    const name = await named(edit ? T('te_edit_copy') : T('te_duplicate'), T('te_copy_name', t[1]));
+    if (!name) return;
+    const r = await act('theme.duplicate', { id: t[0], name }, { topics: ['themes'] });
+    if (!r.ok || !r.id) { toast(T('te_failed'), (r.lines || []).join(' · '), true); return; }
+    TE.id = null;
+    go('themes/' + r.id);
+  };
+  const scratch = async () => {
+    const name = await named(T('te_scratch'), '');
+    if (!name) return;
+    let id = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'my-theme';
+    while (all.some((t) => t[0] === id)) id = (id.slice(0, 29) + '-' + Math.floor(Math.random() * 90 + 10));
+    if (!THEME_ID.test(id)) { toast(T('te_id_bad'), '', true); return; }
+    const users = await get('users').catch(() => ({}));
+    const me = rows(users.user).find((u) => u[0] === users.active);
+    const json = { format: 2, id, name, author: (me && me[1]) || 'nuubOS', version: '1.0', min_nuubos: '1.1', extends: 'nuubos', moods: { main: { name, colors: {} } } };
+    Object.assign(TE, { id, json: JSON.stringify(json, null, 2), tab: 'quick', lines: [], ok: true });
+    teSchedule(null);
+    go('themes/' + id);
+  };
+  const card = (t) => {
+    const own = !builtin(t);
+    const used = t[0] === themes.selected;
+    return h('div', { class: 'tg-card' + (used ? ' used' : ''), data: { key: 'tg-' + t[0] } },
+      h('div', { class: 'tg-pic' }, picture(t), used ? h('span', { class: 'tg-badge', text: T('te_in_use') }) : null),
+      h('div', { class: 'tg-name' }, h('b', { text: t[1] }), h('span', { text: own ? T('te_mine_tag') : 'nuubOS' })),
+      h('div', { class: 'tg-acts' },
+        button(T('te_edit'), () => (own ? go('themes/' + t[0]) : duplicate(t, true)), { icon: 'pen', key: 'tg-edit-' + t[0], cls: 'primary', title: own ? null : T('te_builtin_hint') }),
+        button(T('te_duplicate'), () => duplicate(t, false), { icon: 'copy', key: 'tg-dup-' + t[0] }),
+        used ? null : button(T('te_use'), () => act('mood.select', { id: t[0] }, { topics: ['themes'] }), { key: 'tg-use-' + t[0] }),
+        own && !used ? button(T('te_delete'), async () => { await act('mood.remove', { id: t[0] }, { topics: ['themes'] }); },
+          { icon: 'trash-can', key: 'tg-del-' + t[0], arm: { prompt: C(191, 'Press again to confirm') } }) : null));
+  };
+  const order = [...mine, ...all.filter(builtin)];
   const nodes = [
-    h('div', { class: 'notice', text: T('te_hint') }),
-    group(row({ key: 'te-new', title: T('te_new'), icon: 'plus', chevron: true, on: async () => {
-      const base = await choose(T('te_from'), all.map((t) => ({ value: t[0], label: t[1], detail: t[2] })), 'nuubos');
-      if (base === null) return;
-      const v = await form(T('te_new'), [{ name: 'name', label: C(1146, 'Name'), value: '' }]);
-      if (!v || !v.name.trim()) return;
-      let id = v.name.trim().toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'my-theme';
-      while (all.some((t) => t[0] === id)) id = (id.slice(0, 29) + '-' + Math.floor(Math.random() * 90 + 10));
-      if (!THEME_ID.test(id)) { toast(T('te_id_bad'), '', true); return; }
-      const src = await get('theme_source', { id: base }, true);
-      let b = {};
-      try { b = JSON.parse(src.json); } catch (e) { /* a format 1 Mood: extends only */ }
-      const json = {
-        format: 2, id, name: v.name.trim(), author: '', version: '1.0', min_nuubos: '1.1', extends: base,
-        moods: b.moods && b.format === 2 ? { [Object.keys(b.moods)[0]]: b.moods[Object.keys(b.moods)[0]] } : { main: { name: v.name.trim(), colors: {} } },
-      };
-      Object.assign(TE, { id, json: JSON.stringify(json, null, 2), tab: 'quick', lines: [], ok: true });
-      teSchedule(null);
-      go('themes/' + id);
-    } })),
-    mine.length ? section(T('te_mine')) : null,
-    mine.length ? group(...mine.map((t) => row({ key: 'te-' + t[0], title: t[1], detail: t[2], chevron: true,
-      value: t[0] === themes.selected ? '✓' : '', on: () => go('themes/' + t[0]) }))) : null,
+    h('div', { class: 'notice', text: T('te_start_hint') }),
+    h('div', { class: 'tg' },
+      h('button', { class: 'tg-card tg-new', type: 'button', data: { key: 'te-new' }, on: { click: () => scratch().catch(() => {}) } },
+        h('div', { class: 'tg-pic' }, icon('plus')), h('div', { class: 'tg-name' }, h('b', { text: T('te_scratch') }), h('span', { text: T('te_scratch_hint') }))),
+      ...order.map(card)),
   ];
   return { title: T('te_title'), nodes, topics: ['themes'] };
 });

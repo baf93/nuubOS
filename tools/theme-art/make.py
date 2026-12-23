@@ -8,7 +8,12 @@ scales them per screen class around the theme's focus point) and the
 in-game bezel parts (RetroArch patch 0019): jingle-frame.png and
 kapow-frame.png (9-slice frames, borders of 14 px), jingle-tree.png and
 kapow-burst.png (decorations of the side panels), kapow-dots.png (the
-tiled matte).
+tiled matte), and the comic game cards' parts: kapow-halftone.png (a
+transparent dot tile over covers) and kapow-pow.png (the focused card's
+sticker, its word set in the theme's own Comic Neue); for Cartridge:
+cartridge.jpg (a dark console shelf with slots) and cartridge-shell.png
+(a generic cartridge shell, the cover goes on its label: game_card.window
+10/19/80/62 %).
 """
 import math
 import os
@@ -80,6 +85,62 @@ def kapow_dots():
                '<circle cx="6" cy="6" r="3.2" fill="#e0367a" opacity="0.55"/>'
                '<circle cx="18" cy="18" r="3.2" fill="#e0367a" opacity="0.55"/>',
                w=24, h=24)
+
+
+def kapow_halftone():
+    """Transparent halftone tile: ink dots over the cover art."""
+    return svg('<circle cx="3" cy="3" r="1.25" fill="#0b0918" opacity="0.30"/>'
+               '<circle cx="9" cy="9" r="1.25" fill="#0b0918" opacity="0.30"/>',
+               w=12, h=12)
+
+
+def kapow_pow():
+    """Starburst for the focused card; the word is added by main()."""
+    r = random.Random(77)
+    pts = []
+    for i in range(28):
+        rr = 150 if i % 2 == 0 else 104
+        rr *= r.uniform(0.9, 1.08)
+        a = math.pi * i / 14
+        pts.append(f"{170 + rr * math.cos(a):.0f},{170 + rr * math.sin(a):.0f}")
+    p = " ".join(pts)
+    return svg(f'<polygon points="{p}" fill="#0b0918" transform="translate(10,10)"/>'
+               f'<polygon points="{p}" fill="#ffd23f" stroke="#0b0918" stroke-width="8" stroke-linejoin="round"/>',
+               w=350, h=350)
+
+
+def cartridge_shell():
+    """A generic game cartridge: grey shell, grip ridges, a label recess
+    (the cover is drawn into it), a notch at the bottom edge."""
+    w, h = 400, 500
+    body = ('M 22 0 H 378 Q 400 0 400 22 V 470 Q 400 500 370 500 H 260 V 486 H 140 V 500 H 30 Q 0 500 0 470 V 22 Q 0 0 22 0 Z')
+    ridges = "".join(f'<rect x="{60 + i * 24}" y="18" width="12" height="54" rx="4" fill="#5d6370"/>' for i in range(12))
+    return svg('<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">'
+               '<stop offset="0" stop-color="#9aa1ad"/><stop offset="1" stop-color="#6f7684"/></linearGradient></defs>'
+               f'<path d="{body}" fill="url(#g)" stroke="#2c3038" stroke-width="6"/>'
+               f'{ridges}'
+               '<rect x="40" y="95" width="320" height="310" rx="10" fill="#3b404b"/>'
+               '<rect x="36" y="91" width="328" height="318" rx="12" fill="none" stroke="#2c3038" stroke-width="4"/>'
+               '<rect x="150" y="430" width="100" height="20" rx="6" fill="#4b515c"/>',
+               w=w, h=h)
+
+
+def cartridge():
+    """A console shelf: dark plastic with a row of slots and soft light."""
+    defs = ('<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0" stop-color="#1c1f26"/><stop offset="1" stop-color="#0d0f13"/></linearGradient>'
+            '<linearGradient id="slot" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0" stop-color="#050608"/><stop offset="1" stop-color="#15181e"/></linearGradient>')
+    b = [f'<rect width="{W}" height="{H}" fill="url(#bg)"/>']
+    for y in (300, 760):
+        b.append(f'<rect x="0" y="{y - 40}" width="{W}" height="120" fill="#22262e"/>')
+        b.append(f'<rect x="0" y="{y - 40}" width="{W}" height="3" fill="#3a3f4a"/>')
+        for i in range(9):
+            x = 60 + i * 210
+            b.append(f'<rect x="{x}" y="{y}" width="170" height="26" rx="8" fill="url(#slot)" stroke="#2f343e" stroke-width="3"/>')
+    for i in range(0, W, 6):
+        b.append(f'<rect x="{i}" y="0" width="1" height="{H}" fill="#ffffff" opacity="0.015"/>')
+    return svg("".join(b), defs)
 
 
 def jingle():
@@ -181,7 +242,7 @@ def kapow():
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, f in (("jingle", jingle), ("kapow", kapow)):
+    for name, f in (("jingle", jingle), ("kapow", kapow), ("cartridge", cartridge)):
         src = os.path.join(out, f"{name}.svg")
         with open(src, "w") as fh:
             fh.write(f())
@@ -195,6 +256,19 @@ def main():
         subprocess.run(["magick", "-background", "none", "-density", "96", src, "-strip",
                         os.path.join(out, f"{name}.png")], check=True)
         os.remove(src)
+    for name, f in (("kapow-halftone", kapow_halftone), ("kapow-pow", kapow_pow), ("cartridge-shell", cartridge_shell)):
+        src = os.path.join(out, f"{name}.svg")
+        with open(src, "w") as fh:
+            fh.write(f())
+        png = os.path.join(out, f"{name}.png")
+        subprocess.run(["magick", "-background", "none", "-density", "96", src, "-strip", png], check=True)
+        os.remove(src)
+    font = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../package/nuubos/nuubos-themes/src/themes/kapow/fonts/ComicNeue-Bold.ttf")
+    png = os.path.join(out, "kapow-pow.png")
+    subprocess.run(["magick", png, "-font", font, "-pointsize", "92", "-gravity", "center",
+                    "-stroke", "#0b0918", "-strokewidth", "14", "-fill", "#0b0918", "-annotate", "-8x-8+6+8", "POW!",
+                    "-stroke", "none", "-fill", "#ff4d6d", "-annotate", "-8x-8+0+0", "POW!",
+                    "-resize", "200x200", "-strip", png], check=True)
 
 
 if __name__ == "__main__":

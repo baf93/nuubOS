@@ -2549,6 +2549,7 @@ name = "nuubui-home"
 version = "0.1.0"
 dependencies = [
  "glow",
+ "i-slint-core",
  "image",
  "slint",
  "slint-build",

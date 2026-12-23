@@ -167,6 +167,7 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
                 front: rects[pi].is_some(),
                 ink: parse_color(DEFAULTS[5].1).unwrap_or_default(),
                 size: 16.0 * u * sy,
+                id: f[2].into(),
                 ..Default::default()
             }));
         } else if f.len() >= 5 && f[0] == "P" && page.is_some() {
@@ -179,6 +180,14 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
                 "bind" => el.bind = v.into(),
                 "font_size" => el.size = v.parse::<f32>().unwrap_or(16.0) * u * sy,
                 "radius" => el.radius = v.parse::<f32>().unwrap_or(0.0) * u * sy,
+                /* Theme Studio's basics: opacity 0.05..1, a border, a
+                 * shadow (u), text weight and alignment. */
+                "opacity" => el.fade = 1.0 - v.parse::<f32>().unwrap_or(1.0).clamp(0.05, 1.0),
+                "border" => el.border = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
+                "border_w" => el.border_w = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 16.0) * u * sy,
+                "shadow" => el.shadow = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 32.0) * u * sy,
+                "weight" => el.weight = v.parse::<i32>().unwrap_or(400).clamp(100, 900),
+                "align" => el.align = match v { "center" => 1, "right" => 2, _ => 0 },
                 "image" => {
                     let p = if v.starts_with('/') { v.to_owned() } else { format!("{dir}/{v}") };
                     el.img = slint::Image::load_from_path(std::path::Path::new(&p)).unwrap_or_default();
@@ -232,6 +241,13 @@ pub fn relayout(ui: &HomeWindow) {
  * Shape.medium: the cover loaders round covers with them. */
 static CARD_RADIUS: AtomicU32 = AtomicU32::new(0xbf80_0000);
 static SHAPE_MEDIUM: AtomicU32 = AtomicU32::new(0x4140_0000);
+/* game_card.aspect: one shape for every game card (f32 bits, 0 = the cover's). */
+static CARD_ASPECT: AtomicU32 = AtomicU32::new(0);
+
+pub fn card_aspect() -> Option<f32> {
+    let a = f32::from_bits(CARD_ASPECT.load(Ordering::Relaxed));
+    (0.5..=1.8).contains(&a).then_some(a)
+}
 
 /* Corner radius of a cover `target_px` high, in physical px: the theme's,
  * else Shape.medium but at least `frac` of the height (Look.cover-radius). */
@@ -246,7 +262,7 @@ pub fn cover_radius(scale: f32, target_px: u32, frac: f32) -> f32 {
 
 /* Cover cache key part: covers shaped for another radius are not reused. */
 pub fn cover_radius_tag() -> u32 {
-    CARD_RADIUS.load(Ordering::Relaxed) ^ SHAPE_MEDIUM.load(Ordering::Relaxed)
+    CARD_RADIUS.load(Ordering::Relaxed) ^ SHAPE_MEDIUM.load(Ordering::Relaxed) ^ CARD_ASPECT.load(Ordering::Relaxed).rotate_left(7)
 }
 
 /* The theme's components (compiled/components.conf): card corners, the
@@ -266,6 +282,35 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     let medium = tokens.iter().find(|(k, _)| k == "shape.radius-m").and_then(|(_, v)| v.parse::<f32>().ok()).unwrap_or(12.0);
     SHAPE_MEDIUM.store(medium.to_bits(), Ordering::Relaxed);
     look.set_card_radius(radius.unwrap_or(-1.0));
+    /* Comic-panel parts of the game cards. */
+    let num = |k: &str, lo: f32, hi: f32| get(k).and_then(|v| v.parse::<f32>().ok()).filter(|x| (lo..=hi).contains(x));
+    let picture = |k: &str| -> Option<slint::Image> {
+        let v = get(k).filter(|v| !v.is_empty() && !dir.is_empty() && !v.contains(".."))?;
+        slint::Image::load_from_path(std::path::Path::new(&format!("{dir}/{v}"))).ok()
+    };
+    let ink = color("game_card.ink");
+    look.set_card_ink(ink.unwrap_or_default());
+    look.set_card_ink_w(if ink.is_some() { num("game_card.ink_width", 0.0, 8.0).unwrap_or(3.0) } else { 0.0 });
+    look.set_card_offset(if ink.is_some() { num("game_card.offset", 0.0, 12.0).unwrap_or(0.0) } else { 0.0 });
+    let tex = picture("game_card.texture");
+    look.set_card_texture_on(tex.is_some());
+    look.set_card_texture(tex.unwrap_or_default());
+    look.set_card_caption(get("game_card.caption") == Some("true"));
+    look.set_card_caption_fill(color("game_card.caption_fill").or_else(|| tokens.iter().find(|(t, _)| t == "accent").and_then(|(_, c)| parse_color(c))).unwrap_or_else(|| Color::from_rgb_u8(0xff, 0xd2, 0x3f)));
+    look.set_card_caption_ink(color("game_card.caption_ink").or(ink).unwrap_or_else(|| Color::from_rgb_u8(0, 0, 0)));
+    let sticker = picture("game_card.sticker");
+    look.set_card_sticker_on(sticker.is_some());
+    look.set_card_sticker(sticker.unwrap_or_default());
+    look.set_card_tilt(num("game_card.tilt", -6.0, 6.0).unwrap_or(0.0));
+    let frame = picture("game_card.frame");
+    look.set_card_frame_on(frame.is_some());
+    look.set_card_frame(frame.unwrap_or_default());
+    look.set_card_frame_top(get("game_card.frame_on_top") == Some("true"));
+    let win: Vec<f32> = (0..4).filter_map(|i| num(&format!("game_card.window.{i}"), 0.0, 100.0)).collect();
+    let win = if win.len() == 4 { win } else { vec![0.0, 0.0, 100.0, 100.0] };
+    look.set_card_window(slint::ModelRc::new(VecModel::from(win.iter().map(|v| v / 100.0).collect::<Vec<f32>>())));
+    look.set_card_lift(num("game_card.lift", -24.0, 24.0).unwrap_or(0.0));
+    CARD_ASPECT.store(num("game_card.aspect", 0.5, 1.8).unwrap_or(0.0).to_bits(), Ordering::Relaxed);
     look.set_focus_border(get("focus.variant") == Some("border"));
     match color("focus.color") {
         Some(c) => {
@@ -330,6 +375,7 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     look.set_section_weight(px("section_title.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(600));
     look.set_section_upper(get("section_title.uppercase") == Some("true"));
     set_color(color("section_title.color"), &|c| look.set_section_color(c), &|b| look.set_section_color_set(b));
+    set_color(color("section_title.fill"), &|c| look.set_section_fill(c), &|b| look.set_section_fill_set(b));
     look.set_button_radius(px("button.radius.px", 0.0, 48.0).unwrap_or(-1.0));
     set_color(color("button.fill"), &|c| look.set_button_fill(c), &|b| look.set_button_fill_set(b));
     set_color(color("button.focus_fill"), &|c| look.set_button_focus(c), &|b| look.set_button_focus_set(b));
@@ -771,9 +817,15 @@ fn card_source(path: &str, class: &str, current: bool) -> Option<CardSource> {
     let picture = kv(&components, &format!("background.file.{class}"))
         .or_else(|| kv(&components, "background.file.4x3"))
         .and_then(|rel| card_picture(&format!("{path}/{rel}"), 480));
-    let preview = kv(&manifest, "preview")
-        .filter(|p| !p.is_empty())
-        .and_then(|rel| card_picture(&format!("{path}/{rel}"), 480));
+    /* A picture of Home wearing the theme: the built-ins carry one per
+     * screen shape (tools/theme-art/previews.sh), else the theme's own
+     * preview; without either the card draws a miniature from its colours. */
+    let preview = card_picture(&format!("{path}/previews/{class}.jpg"), 720)
+        .or_else(|| {
+            kv(&manifest, "preview")
+                .filter(|p| !p.is_empty())
+                .and_then(|rel| card_picture(&format!("{path}/{rel}"), 480))
+        });
     Some(CardSource {
         value: path.to_owned(),
         name: kv(&manifest, "name").unwrap_or_default(),

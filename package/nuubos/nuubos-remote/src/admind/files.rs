@@ -136,6 +136,17 @@ pub fn image(req: &mut Request) -> Option<Response> {
 
 const CACHE_IMAGES: &str = "private, max-age=300";
 
+/* GET /api/studio.png: the Theme Studio's last screenshot (api.rs
+ * studio_view), never cached. */
+pub fn studio_shot(req: &mut Request, dir: &str) -> Option<Response> {
+    let p = Path::new(dir).join("shot.png");
+    let extra = vec![("Cache-Control".into(), "no-store".into())];
+    match send_with(req.stream(), &p, false, extra) {
+        Ok(()) => None,
+        Err(_) => Some(Response::error(404, "path")),
+    }
+}
+
 /* GET /api/download?p=ABS */
 pub fn download(req: &mut Request) -> Option<Response> {
     let Some(p) = inside(req.q("p"), &roots(), false).filter(|p| p.is_file()) else {

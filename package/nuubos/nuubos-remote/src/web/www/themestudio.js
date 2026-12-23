@@ -534,8 +534,7 @@ function tsLabel(key) { return key.startsWith('#') ? C(Number(key.slice(1))) : T
 
 function tsThemePanel(o, colors) {
   const setColor = (token) => (v) => tsEdit((x) => { teMood(x).colors[token] = tsColor(v, colors) || v; });
-  const bg = (o.components && o.components.background) || {};
-  const nodes = [
+  return [
     h('h3', { text: T('te_colors') }),
     h('div', { class: 'ts-palette' }, ...[
       ['accent', T('te_accent')], ['background', T('te_background')], ['surface', T('te_panels')],
@@ -545,6 +544,14 @@ function tsThemePanel(o, colors) {
       input.addEventListener('change', () => setColor(tok)(input.value));
       return h('label', { class: 'ts-chip' }, h('i', { style: `background:${colors[tok]}` }, input), h('span', { text: label }));
     })),
+    ...tsBackgroundPanel(o, colors),
+    ...tsStylesPanel(o)];
+}
+
+/* The background: a colour, a gradient or a picture. */
+function tsBackgroundPanel(o, colors) {
+  const bg = (o.components && o.components.background) || {};
+  const nodes = [
     h('h3', { text: T('te_bgimage') }),
     h('div', { class: 'ts-row' },
       button(T('ts_bg_color'), () => tsEdit((x) => { x.components = x.components || {}; x.components.background = { variant: 'solid' }; }), { cls: bg.variant === 'solid' ? 'primary' : '', key: 'ts-bg-solid' }),
@@ -569,7 +576,12 @@ function tsThemePanel(o, colors) {
   if (bg.variant === 'image') {
     nodes.push(tsSlider(T('ts_dim'), Math.round((Number(bg.dim) || 0) * 100), 0, 80, (v) => tsEdit((x) => { x.components.background.dim = v / 100; })));
   }
-  nodes.push(h('h3', { text: T('te_style') }));
+  return nodes;
+}
+
+/* One look per component, in a click. */
+function tsStylesPanel(o) {
+  const nodes = [h('h3', { text: T('te_style') })];
   for (const [comp, key, opts] of TS_STYLES) {
     const cur = (o.components && o.components[comp] && o.components[comp].variant) || '';
     nodes.push(h('div', { class: 'ts-style' }, h('span', { text: tsLabel(key) }),
@@ -618,6 +630,8 @@ function tsPaintStatus() { if (tsStatusBox) tsStatusBox.paint(); }
 function tsPaint() {
   const root = TS.root;
   if (!root || !root.isConnected) return;
+  /* The live view (themelive.js) is the default canvas. */
+  if (TL.mode === 'live') { tlPaint(); return; }
   const o = tsDoc();
   const colors = tsColors(o);
   const view = root.querySelector('.ts-view');
@@ -677,8 +691,11 @@ function tsPaint() {
 function themeStudio(id) {
   if (TS.id !== id || !TS.root) {
     Object.assign(TS, { id, page: 'home', sel: null, undo: [], redo: [] });
-    TS.root = h('div', { class: 'ts' },
+    TS.root = h('div', { class: 'ts' + (TL.mode === 'live' ? ' tl-live' : '') },
       h('div', { class: 'ts-top' },
+        h('div', { class: 'ts-seg tl-mode', role: 'group' }, ...[['live', T('tl_mode_live')], ['shapes', T('tl_mode_shapes')]].map(([m, label]) => h('button', {
+          type: 'button', class: TL.mode === m ? 'on' : '', text: label, data: { mode: m, key: 'tl-mode-' + m },
+          on: { click: () => tlMode(m) } }))),
         h('div', { class: 'ts-pages' }, ...TS_PAGES.map((p) => h('button', {
           type: 'button', class: 'ts-page', data: { page: p.id, key: 'ts-p-' + p.id }, text: p.label(),
           on: { click: () => { TS.page = p.id; TS.sel = null; tsPaint(); } } }))),
@@ -693,6 +710,7 @@ function themeStudio(id) {
         h('div', { class: 'ts-center' }, h('div', { class: 'ts-view' }), h('div', { class: 'ts-minis' })),
         h('aside', { class: 'ts-right' })));
     window.addEventListener('resize', () => tsPaint());
+    if (TL.mode === 'live') setTimeout(() => tlRefresh(0), 0);
   }
   setTimeout(tsPaint, 0);
   return TS.root;

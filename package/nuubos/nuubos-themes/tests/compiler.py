@@ -216,6 +216,31 @@ rc, out = build(theme('innerfree', base(id='innerfree', screens={'game_details':
 lay = open(os.path.join(t, 'innerfree', 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else out
 check('inner pages laid out freely', rc == 0 and '\tgame_details\tband\t' in lay and '\tstart_game\tsaves\t\tlist\t' in lay, lay)
 refused('nodetails', base(id='nodetails', screens={'game_details': {'elements': [DETAILS['elements'][0]]}}), 'essential')
+# The Theme Studio's basics on elements (opacity, border, shadow, weight, align).
+STUDIO = lambda **e: {'home': {'elements': [
+    {'id': 'content', 'kind': 'list', 'bind': 'rows', 'layout': 'carousel', 'pos': [0, 60], 'size': ['100%', 360]},
+    dict({'id': 'x', 'kind': 'rect', 'fill': 'accent', 'pos': [10, 10], 'size': [40, 40]}, **e)]}}
+rc, out = build(theme('studio', base(id='studio', screens=STUDIO(opacity=0.5, border='text', border_w=2, shadow=6))))
+check('studio basics accepted', rc == 0 and 'ERR' not in out, out)
+refused('opacity0', base(id='opacity0', screens=STUDIO(opacity=0)), 'value')
+refused('badalign', base(id='badalign', screens=STUDIO(align='middle')), 'value')
+refused('heavy', base(id='heavy', screens=STUDIO(weight=1000)), 'value')
+# Comic game cards and caption-box section titles (theming.md "Game card styling").
+COMIC = {'game_card': {'ink': '#0b0918', 'ink_width': 4, 'offset': 7, 'texture': 'img/star.png', 'caption': True,
+                       'caption_fill': 'accent', 'caption_ink': '#0b0918', 'sticker': 'img/frame.png', 'tilt': -2},
+         'section_title': {'fill': '#ffd23f', 'color': '#0b0918'}}
+rc, out = build(theme('comic', base(id='comic', components=COMIC), ['img/star.png', 'img/frame.png']), '--check')
+check('comic cards accepted', rc == 0 and 'ERR' not in out, out)
+rc, out = build(theme('shaped', base(id='shaped', components={'game_card': {'frame': 'img/frame.png', 'window': [10, 19, 80, 62],
+    'frame_on_top': False, 'aspect': 0.8, 'lift': 14}}), ['img/frame.png']), '--check')
+check('shaped cards accepted', rc == 0 and 'ERR' not in out, out)
+refused('badwindow', base(id='badwindow', components={'game_card': {'window': [50, 0, 60, 100]}}), 'value')
+refused('badaspect', base(id='badaspect', components={'game_card': {'aspect': 3}}), 'value')
+refused('biglift', base(id='biglift', components={'game_card': {'lift': 40}}), 'value')
+refused('bigoffset', base(id='bigoffset', components={'game_card': {'ink': '#000000', 'offset': 20}}), 'value')
+refused('badcaption', base(id='badcaption', components={'game_card': {'caption': 'yes'}}), 'value')
+refused('nosticker', base(id='nosticker', components={'game_card': {'sticker': 'img/gone.png'}}), 'asset')
+refused('dimcaption', base(id='dimcaption', components={'section_title': {'fill': '#ffd23f', 'color': '#ffe27a'}}), 'contrast')
 refused('textdecor', base(id='textdecor', games={'default': {'bezel': {'decor': [{'at': 'left', 'text': 'Hi'}]}}}), 'games')
 refused('badgap', base(id='badgap', games={'default': {'bezel': {'decor': [{'at': 'left', 'logo': True, 'min_gap': -4}]}}}), 'games')
 off = json.loads(json.dumps(GRID)); off['elements'][3]['pos'] = [200, 8]

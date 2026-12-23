@@ -458,6 +458,39 @@ body.studio #page { max-width: none; }
 .ts-tokens { display: flex; gap: 6px; align-items: center; }
 .ts-tok { width: 28px; height: 28px; border-radius: 14px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .2); }
 .ts-tok.on { box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--primary); }
+
+/* Theme Studio, live (themelive.js): the console's own screen, its parts
+ * outlined under the pointer, the remote on the left. */
+.ts.tl-live .ts-pages, .ts.tl-live .ts-classes { display: none; }
+.ts-seg.tl-mode { display: inline-flex; }
+.ts-seg.tl-mode button { flex: none; height: 32px; padding: 0 16px; white-space: nowrap; }
+.tl-stage { position: relative; overflow: hidden; border-radius: 10px; box-shadow: 0 0 0 1px var(--border), 0 10px 40px rgba(0, 0, 0, .45);
+  touch-action: none; user-select: none; outline: none; flex: none; cursor: pointer; background: #000; }
+.tl-stage:focus-visible { box-shadow: 0 0 0 2px var(--primary), 0 10px 40px rgba(0, 0, 0, .45); }
+.tl-shot { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: auto; pointer-events: none; }
+.tl-layer { position: absolute; inset: 0; }
+.tl-box { position: absolute; pointer-events: none; border-radius: 3px; }
+.tl-box.hover { box-shadow: 0 0 0 2px #ff3ea5, 0 0 12px rgba(255, 62, 165, .5); }
+.tl-box.same { box-shadow: 0 0 0 1px rgba(255, 62, 165, .9); background: rgba(255, 62, 165, .08); }
+.tl-box.sel { box-shadow: 0 0 0 2px #ff3ea5; background: rgba(255, 62, 165, .14); }
+.tl-box.ghost { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #ff3ea5; background: rgba(255, 255, 255, .1); }
+.tl-tag { position: absolute; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; white-space: nowrap;
+  background: #ff3ea5; color: #fff; pointer-events: none; z-index: 6; }
+.tl-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 60px 20px; color: var(--text-secondary); text-align: center; }
+.tl-empty .icon { width: 36px; height: 36px; }
+.tl-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tl-key { height: 40px; border-radius: var(--md); background: var(--sc); font-weight: 700; font-size: 15px; color: var(--text);
+  display: grid; place-items: center; text-align: center; padding: 0; }
+.tl-key:hover { background: var(--sc-high); }
+.tl-key.a { background: var(--primary); color: var(--on-primary); }
+.tl-key.b { background: var(--secondary-container); color: var(--on-secondary-container); }
+.tl-jumps { flex-wrap: wrap; }
+.tl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tl-zone { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.tl-zone > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-zone .ts-seg button { min-width: 30px; padding: 0 8px; }
+.tl-corner { display: flex; flex-direction: column; gap: 6px; }
+
 .ts-tokens input[type=color], .ts-chip input[type=color] { width: 36px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
 .ts-slider { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .ts-slider span { grid-column: 1 / -1; }
@@ -487,3 +520,25 @@ body.studio #page { max-width: none; }
 }
 .ts-classes { flex: none; }
 .ts-classes button { flex: none; padding: 0 12px; font-variant-numeric: tabular-nums; }
+
+/* Theme editor start: every installed theme with its picture. */
+.tg { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; margin-top: 14px; }
+.tg-card { display: flex; flex-direction: column; border-radius: var(--lg); overflow: hidden; background: var(--sc); text-align: left; padding: 0;
+  outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .14s var(--ease); }
+.tg-card.used { outline-color: var(--primary); }
+.tg-pic { position: relative; aspect-ratio: 4 / 3; background: var(--sch, #000); display: grid; place-items: center; overflow: hidden; }
+.tg-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tg-none { padding: 16px; font-size: 20px; font-weight: 700; color: var(--text-secondary); text-align: center; }
+.tg-badge { position: absolute; top: 10px; left: 10px; padding: 4px 10px; border-radius: 12px; font-size: 12px; font-weight: 600;
+  background: var(--primary); color: var(--on-primary, #000); }
+.tg-name { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 12px 14px 4px; }
+.tg-name b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-name span { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+.tg-acts { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 14px; }
+.tg-acts .btn { height: 34px; padding: 0 12px; font-size: 13px; }
+.tg-new { cursor: pointer; border: 2px dashed var(--outline, rgba(255,255,255,.2)); background: transparent; color: inherit; font: inherit; }
+.tg-new .tg-pic { background: transparent; }
+.tg-new .tg-pic svg, .tg-new .tg-pic img { width: 44px; height: 44px; opacity: .7; }
+.tg-new .tg-name { flex-direction: column; align-items: flex-start; gap: 4px; padding-bottom: 16px; }
+.tg-new .tg-name span { white-space: normal; }
+.tg-new:hover { border-color: var(--primary); }

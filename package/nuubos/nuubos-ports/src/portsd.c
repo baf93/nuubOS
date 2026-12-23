@@ -1105,13 +1105,22 @@ static int connect_socket(const char *path, int timeout_ms)
 }
 
 /* Game gamepads stay on for as long as this connection is open: if portsd
- * dies, inputd gives the controllers back to the nuubUI by itself. */
-static int input_gamepads_on(void)
+ * dies, inputd gives the controllers back to the nuubUI by itself.
+ * guide: PortMaster's sessions get pads with the guide button (BTN_MODE,
+ * "GAMEPADS ON menu"; mod_nuubOS.txt maps it), which the Quick Menu's
+ * Game Menu row taps (GAME_MENU): the physical Menu button stays the
+ * Quick Menu's (user decision 2026-12-23). Emulators and apps keep the
+ * pads without it (it renumbers L3/R3 in SDL's button order). */
+static bool input_guide;
+
+static int input_gamepads_on(bool guide)
 {
-	static const char command[] = "GAMEPADS ON\n";
+	const char *command = guide ? "GAMEPADS ON menu\n" : "GAMEPADS ON\n";
 	char answer[64];
 	size_t used = 0;
 	int fd = connect_socket(INPUT_SOCKET, 1000);
+
+	input_guide = guide;
 
 	if (fd < 0)
 		return -1;
@@ -2151,7 +2160,7 @@ static const char *launch_session(const char *port)
 		return "sandbox";
 	copy_text(sandbox_src, sizeof(sandbox_src), sandbox_ports());
 
-	session.input_fd = input_gamepads_on();
+	session.input_fd = input_gamepads_on(true);
 	if (session.input_fd < 0)
 		log_msg("portsd: inputd game gamepads unavailable");
 	battery_refresh();
@@ -2505,7 +2514,7 @@ static const char *start_app_session(void)
 	slot = free_job();
 	if (slot < 0)
 		return "busy";
-	session.input_fd = input_gamepads_on();
+	session.input_fd = input_gamepads_on(false);
 	if (session.input_fd < 0)
 		log_msg("portsd: inputd game gamepads unavailable");
 	battery_refresh();
@@ -2603,7 +2612,7 @@ static void process_input_link(void)
 		/* inputd restarted: take the gamepads again. */
 		close(session.input_fd);
 		used = 0;
-		session.input_fd = input_gamepads_on();
+		session.input_fd = input_gamepads_on(input_guide);
 		return;
 	}
 	/* Quit (H + Start) ends the port like a game; the other emulation
@@ -3541,6 +3550,19 @@ static void handle_command(struct client *c, char *line)
 		session.paused = pause;
 		reply(c, "OK\n");
 		notify_subscribers();
+	} else if (!strcmp(line, "GAME_MENU")) {
+		/* The Quick Menu's Game Menu row: a short guide press on player
+		 * 1 (inputd PADPRESS; its OK lines are skipped by
+		 * process_input_link). */
+		if (session.state != SESSION_RUNNING || session.paused || !input_guide ||
+		    session.input_fd < 0) {
+			reply(c, "ERR no-session\n");
+			return;
+		}
+		(void)write_all(session.input_fd, "PADPRESS 1\n", 11);
+		usleep(120000);
+		(void)write_all(session.input_fd, "PADPRESS 0\n", 11);
+		reply(c, "OK\n");
 	} else if (!strcmp(line, "QUIT")) {
 		if (session.state != SESSION_RUNNING) {
 			reply(c, "ERR no-session\n");

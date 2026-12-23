@@ -115,6 +115,7 @@ fn route(req: &mut Request) -> Option<Response> {
             })
         }
         ("GET", "/api/img") => files::image(req),
+        ("GET", "/api/studio.png") => files::studio_shot(req, &api::studio_dir()),
         ("GET", "/api/download") => files::download(req),
         ("PUT", "/api/upload") => Some(upload(req)),
         _ => Some(Response::error(404, "path")),

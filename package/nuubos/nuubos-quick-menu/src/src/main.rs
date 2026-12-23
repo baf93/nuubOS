@@ -77,6 +77,13 @@ const PORTS_SOCKET: &str = "/run/nuubos/portsd.sock";
 /* PORT section (EPIC-058): a PortMaster port or PortMaster's interface. */
 const PORT_RESUME_ROW: i32 = 44;
 const PORT_QUIT_ROW: i32 = 45;
+/* Game Menu (a port only, user decision 2026-12-23): the menu button is
+ * the Quick Menu's, so this row taps the game's own menu button (the
+ * gamepad's guide, portsd GAME_MENU) after the port resumes. */
+const PORT_MENU_ROW: i32 = 56;
+fn is_port_row(index: i32) -> bool {
+    (PORT_RESUME_ROW..=PORT_QUIT_ROW).contains(&index) || index == PORT_MENU_ROW
+}
 const WEB_SOCKET: &str = "/run/nuubos/webd.sock";
 /* TERMINAL section (nuubos-termd): Resume, Keyboard, Quit Terminal. */
 const TERM_SOCKET: &str = "/run/nuubos/termd.sock";
@@ -3989,11 +3996,17 @@ struct PortState {
     running: bool,
     /* PortMaster's own interface, not a port */
     portmaster: bool,
+    /* A PortMaster port: its pads have the guide button (Game Menu row) */
+    game_menu: bool,
 }
 
 fn port_state_from(reply: &str) -> PortState {
     let running = reply.lines().any(|line| line == "state=running");
-    PortState { running, portmaster: running && reply.lines().any(|line| line == "session=portmaster") }
+    PortState {
+        running,
+        portmaster: running && reply.lines().any(|line| line == "session=portmaster"),
+        game_menu: running && reply.lines().any(|line| line == "session=port"),
+    }
 }
 
 fn port_command(command: &str) -> std::io::Result<String> {
@@ -4036,10 +4049,13 @@ fn apply_port_running(ui: &QuickMenuWindow, port: PortState) {
     } else {
         QUIET_IN_PORT.store(false, std::sync::atomic::Ordering::Relaxed);
     }
-    if !port.running && (PORT_RESUME_ROW..=PORT_QUIT_ROW).contains(&ui.get_selected_index()) {
+    if !port.running && is_port_row(ui.get_selected_index()) {
         ui.set_selected_index(3);
+    } else if !port.game_menu && ui.get_selected_index() == PORT_MENU_ROW {
+        ui.set_selected_index(PORT_RESUME_ROW);
     }
     ui.set_port_portmaster(port.portmaster);
+    ui.set_port_game_menu(port.game_menu);
     ui.set_port_section_visible(port.running);
 }
 
@@ -5218,7 +5234,11 @@ fn selectable_menu_indices(ui: &QuickMenuWindow) -> Vec<i32> {
         indices.extend_from_slice(&[18, 28, 14]);
     }
     if ui.get_port_section_visible() {
-        indices.extend_from_slice(&[PORT_RESUME_ROW, PORT_QUIT_ROW]);
+        if ui.get_port_game_menu() {
+            indices.extend_from_slice(&[PORT_RESUME_ROW, PORT_MENU_ROW, PORT_QUIT_ROW]);
+        } else {
+            indices.extend_from_slice(&[PORT_RESUME_ROW, PORT_QUIT_ROW]);
+        }
     }
     if ui.get_term_section_visible() {
         indices.extend_from_slice(&[TERM_RESUME_ROW, TERM_KEYBOARD_ROW, TERM_QUIT_ROW]);
@@ -6633,8 +6653,9 @@ fn handle_event(
         "menu_confirm" if *mapped
             && !ui.get_lifecycle_active()
             && ui.get_port_section_visible()
-            && (PORT_RESUME_ROW..=PORT_QUIT_ROW).contains(&ui.get_selected_index()) =>
+            && is_port_row(ui.get_selected_index()) =>
         {
+            let game_menu = ui.get_selected_index() == PORT_MENU_ROW;
             if ui.get_selected_index() == PORT_QUIT_ROW {
                 if let Err(error) = port_command("QUIT") {
                     eprintln!("quick-menu: port QUIT failed={error}");
@@ -6645,6 +6666,16 @@ fn handle_event(
             flush_brightness(ui, brightness_dirty)?;
             unmap_overlay(ui, queue, state, conn);
             *mapped = false;
+            if game_menu {
+                /* After RESUME (unmap_overlay), once the port has its
+                 * focus back: portsd taps the guide button. */
+                thread::spawn(|| {
+                    thread::sleep(Duration::from_millis(150));
+                    if let Err(error) = port_command("GAME_MENU") {
+                        eprintln!("quick-menu: port GAME_MENU failed={error}");
+                    }
+                });
+            }
         }
         "menu_confirm" if *mapped
             && !ui.get_lifecycle_active()

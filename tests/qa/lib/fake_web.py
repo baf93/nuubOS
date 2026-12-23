@@ -6,10 +6,13 @@ to sign in, build its rail and render every page's frame, so a script that
 does not parse or throws while loading shows up as a browser console error.
 
 The theme editor's source (theme_source) is a small free-layout theme, so
-the Theme Studio draws its canvas, layers and panels (#/themes/qa).
+the Theme Studio draws its canvas, layers and panels (#/themes/qa/shapes);
+studio.view answers a console map and /api/studio.png a picture, so the
+live view draws the screen and its parts (#/themes/qa).
 
 usage: python3 -I fake_web.py WWW_DIR PORT
 """
+import base64
 import http.server
 import json
 import sys
@@ -28,6 +31,19 @@ THEME = {
 }
 
 
+MAP = {'w': 720, 'h': 720, 'scale': 1.0, 'screen': 'home', 'parts': [
+    {'p': 'top_bar', 'x': 600, 'y': 8, 'w': 40, 'h': 24},
+    {'p': 'section_title', 'x': 24, 'y': 60, 'w': 300, 'h': 28},
+    {'p': 'game_card', 'x': 24, 'y': 100, 'w': 160, 'h': 200},
+    {'p': 'game_card', 'x': 200, 'y': 100, 'w': 160, 'h': 200},
+    {'p': 'focus', 'x': 20, 'y': 96, 'w': 168, 'h': 208},
+    {'p': 'el:band', 'x': 22, 'y': 75, 'w': 337, 'h': 135},
+    {'p': 'bottom_bar', 'x': 24, 'y': 690, 'w': 90, 'h': 24},
+]}
+# 1x1 PNG
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=ROOT, **k)
@@ -42,10 +58,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             return
         body = b'{}'
+        ctype = 'application/json'
+        if self.command == 'POST':
+            n = int(self.headers.get('Content-Length') or 0)
+            try:
+                op = json.loads(self.rfile.read(n) or b'{}').get('op', '')
+            except ValueError:
+                op = ''
+            if op == 'studio.view':
+                body = json.dumps({'ok': True, 'map': MAP, 'stamp': 1}).encode()
+            if op == 'theme.duplicate':
+                body = json.dumps({'ok': True, 'id': 'qa-copy'}).encode()
+        if self.path.startswith('/api/studio.png'):
+            body, ctype = PNG, 'image/png'
+        if self.path.startswith('/api/get?t=themes'):
+            # The editor's start: a built-in theme and one of the user's.
+            body = json.dumps({'list': [
+                ['nuubos', 'nuubOS', 'nuubOS', '1.0', '1', '/usr/share/nuubos/themes/nuubos', 'main'],
+                ['qa', 'QA', 'QA', '1.0', '0', '/userdata/themes/qa', 'main']], 'selected': 'nuubos'}).encode()
         if self.path.startswith('/api/get?t=theme_source'):
             body = json.dumps({'json': json.dumps(THEME, indent=2)}).encode()
         self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)

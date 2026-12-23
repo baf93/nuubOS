@@ -24,7 +24,7 @@ Start here in a new session. Done 2026-11-19 (pushed): OTA GitHub fallback, #43 
 Next version (1.1 "Beacon", branch `beacon`, nightlies `1.1.0-nightly.YYYYMMDD`; not before 1.0): PR #51, #48 list view, #49 fresh start without the snapshot, armhf multiarch + PortMaster CFW detection (Discord chiibob), #46 standalone emulators/libmali, #36 external apps, melonDS screen auto-swap, Quick Menu Wi-Fi/BT toggles, themes, perf/power emulator work, the 2026-11-10 "now or after 1.0" list.
 
 ## After nightly 4 (Discord 2026-12-23, TraceFractal; decide with the user)
-- Ports cannot get the Menu button (PortMaster's pokedaisy uses it for its own menu): inputd keeps it as the Quick Menu button and the game pads have no BTN_MODE on purpose (it would renumber L3/R3 in SDL/RetroArch order; only Steam Link gets it, `GAMEPADS ON guide`). Idea: for port sessions only, pads with BTN_MODE + an SDL mapping that names `guide`, a short press to the port and a hold for the Quick Menu. Changes input behaviour: user decision first. Workaround: remap the port's menu (R3).
+- Ports and the Menu button: DONE for nightly 4 (user decision 2026-12-23: Menu stays the Quick Menu's, a Quick Menu row Game Menu sends the port the guide button; emulation.md "Game Menu in ports"). Reply to TraceFractal when nightly 4 is out (text to the user first).
 - Performance overlay: the busiest core's load next to the average (`cpu` shows all cores together; one core is usually the limit).
 - On-screen keyboard: on the RG34XXSP X does not toggle Shift (game rename and the first-start Wi-Fi password). In code `face_north` (BTN_NORTH = 307) toggles Shift on every keyboard; ask which button does it on that console (a different evdev code for X?).
 - File sharing (SMB) of SD2 too (#feature-requests).

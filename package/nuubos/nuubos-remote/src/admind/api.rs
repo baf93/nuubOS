@@ -6,6 +6,7 @@
  * settings exist...). Actions that a service does not announce itself are
  * followed by a change event for the other open pages. */
 
+use std::os::unix::fs::OpenOptionsExt;
 use crate::events::changed;
 use crate::files;
 use crate::svc::{self, call, call0, kv, sock, sock_ok, sock_timeout, tool, tool_ok};
@@ -424,23 +425,32 @@ pub fn action(b: &Value) -> R {
             if text.len() > 200 * 1024 || serde_json::from_str::<Value>(&text).is_err() {
                 return Err("value".into());
             }
-            let u = svc::active_user();
-            let mut c = std::process::Command::new(svc::bin("nuubos-themectl"));
-            c.args(["edit", &id, &u]).stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
-            let mut child = c.spawn().map_err(|_| "tool".to_owned())?;
-            if let Some(mut w) = child.stdin.take() {
-                use std::io::Write;
-                let _ = w.write_all(text.as_bytes());
-            }
-            let out = child.wait_with_output().map_err(|_| "tool".to_owned())?;
-            let lines: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect();
-            let saved = out.status.success();
-            if saved {
-                changed("themes");
-            }
-            Ok(json!({ "ok": saved, "lines": lines }))
+            theme_edit(&id, &text)
         }
+        /* Duplicate (also how a built-in theme is edited: those stay as
+         * shipped): the whole theme folder, pictures, fonts and sounds
+         * included, under a new id and name, then built and selected. */
+        "theme.duplicate" => {
+            let src = token(&a("id"))?;
+            let name = plain(a("name").trim(), 40)?;
+            if name.is_empty() { return Err("value".into()); }
+            theme_duplicate(&src, &name)
+        }
+
+        /* Theme Studio's live view (theming.md "Theme Studio, live"): a
+         * menu button pressed from the page (inputd TAP, routed like the
+         * real one), and the screen as shown with the map of its themeable
+         * parts (nuubUI writes it on "studio-map" in its control FIFO). */
+        "studio.key" => {
+            let k = one_of(&a("key"), &[
+                "menu_up", "menu_down", "menu_left", "menu_right", "menu_confirm", "menu_back",
+                "face_north", "face_west", "select", "page_prev", "page_next", "tab_prev", "tab_next",
+                "quick_menu", "settings",
+            ])?;
+            sock_ok("inputd", &format!("TAP {k}"))?;
+            ok()
+        }
+        "studio.view" => studio_view(),
 
         /* Remote services and the device credential. */
         "remote.set" => {
@@ -730,4 +740,137 @@ mod tests {
         assert_eq!(action(&json!({ "op": "system.sleep", "v": "1000" })).unwrap_err(), "value");
         assert_eq!(action(&json!({ "op": "system.hypersleep", "v": "2" })).unwrap_err(), "value");
     }
+}
+
+/* ------------------------------------------------------- theme studio */
+
+pub fn studio_dir() -> String {
+    format!("{}/studio", svc::run_dir())
+}
+
+/* nuubos-themectl edit: the theme.json is compiled, installed and selected
+ * for the active user; the compiler's lines come back either way. */
+fn theme_edit(id: &str, text: &str) -> R {
+    let u = svc::active_user();
+    let mut c = std::process::Command::new(svc::bin("nuubos-themectl"));
+    c.args(["edit", id, &u]).stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    let mut child = c.spawn().map_err(|_| "tool".to_owned())?;
+    if let Some(mut w) = child.stdin.take() {
+        use std::io::Write;
+        let _ = w.write_all(text.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|_| "tool".to_owned())?;
+    let lines: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect();
+    let saved = out.status.success();
+    if saved {
+        changed("themes");
+    }
+    Ok(json!({ "ok": saved, "lines": lines }))
+}
+
+/* A free theme id from a name: lowercase letters, digits and dashes. */
+fn theme_id_from(name: &str, taken: &dyn Fn(&str) -> bool) -> String {
+    let mut base = String::new();
+    for c in name.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() { base.push(c) } else if !base.ends_with('-') && !base.is_empty() { base.push('-') }
+    }
+    let mut base: String = base.trim_end_matches('-').chars().take(28).collect();
+    if base.is_empty() { base = "my-theme".into(); }
+    if !taken(&base) { return base; }
+    (2..1000).map(|n| format!("{base}-{n}")).find(|i| !taken(i)).unwrap_or(base)
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path, top: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let n = e.file_name();
+        /* Build output and the shipped gallery pictures are not sources. */
+        if top && (n == "compiled" || n == "previews" || n == "theme.json") { continue; }
+        let t = e.file_type()?;
+        if t.is_dir() { copy_tree(&e.path(), &to.join(&n), false)?; }
+        else if t.is_file() { std::fs::copy(e.path(), to.join(&n))?; }
+    }
+    Ok(())
+}
+
+fn theme_duplicate(src: &str, name: &str) -> R {
+    let list = svc::kv(&svc::tool_ok("nuubos-themectl", &["list"])?);
+    /* kv: one theme is a row, several are a list of rows. */
+    let strs = |r: &Value| -> Vec<String> { r.as_array().map(|f| f.iter().map(|x| x.as_str().unwrap_or("").to_owned()).collect()).unwrap_or_default() };
+    let rows: Vec<Vec<String>> = match list["theme"].as_array() {
+        Some(a) if a.first().is_some_and(Value::is_string) => vec![strs(&list["theme"])],
+        Some(a) => a.iter().map(strs).collect(),
+        None => vec![],
+    };
+    let Some(row) = rows.iter().find(|r| r.first().map(String::as_str) == Some(src)) else { return Err("theme".into()) };
+    let r = crate::root();
+    let edits = format!("{r}/userdata/themes-edit");
+    let taken = |i: &str| rows.iter().any(|r| r[0] == i) || std::path::Path::new(&format!("{edits}/{i}")).exists();
+    let id = theme_id_from(name, &taken);
+    let text = svc::tool_ok("nuubos-themectl", &["source", src])?;
+    let mut j: Value = serde_json::from_str(&text).map_err(|_| "value".to_owned())?;
+    j["id"] = json!(id);
+    j["name"] = json!(name);
+    /* The folder with the theme's files: the editor's copy, else as installed. */
+    let from = [format!("{edits}/{src}"), row.get(5).cloned().unwrap_or_default()]
+        .into_iter().find(|d| !d.is_empty() && std::path::Path::new(d).is_dir()).ok_or("theme")?;
+    let to = std::path::PathBuf::from(format!("{edits}/{id}"));
+    if copy_tree(std::path::Path::new(&from), &to, true).is_err() {
+        let _ = std::fs::remove_dir_all(&to);
+        return Err("storage".into());
+    }
+    let out = theme_edit(&id, &serde_json::to_string_pretty(&j).unwrap_or_default())?;
+    if out["ok"] != json!(true) {
+        let _ = std::fs::remove_dir_all(&to);
+        return Ok(out);
+    }
+    Ok(json!({ "ok": true, "id": id }))
+}
+
+fn studio_view() -> R {
+    use std::io::Write;
+    let dir = studio_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let map_path = format!("{dir}/map.json");
+    let before = std::fs::metadata(&map_path).and_then(|m| m.modified()).ok();
+    /* Non-blocking: without nuubUI reading its FIFO there is no map. */
+    let fifo = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc_nonblock())
+        .open(format!("{}/ui-control", svc::run_dir()));
+    let asked = match fifo {
+        Ok(mut f) => f.write_all(b"studio-map\n").is_ok(),
+        Err(_) => false,
+    };
+    let mut map = Value::Null;
+    if asked {
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(25));
+            let now = std::fs::metadata(&map_path).and_then(|m| m.modified()).ok();
+            if now.is_some() && now != before {
+                break;
+            }
+        }
+        if let Ok(text) = std::fs::read_to_string(&map_path) {
+            map = serde_json::from_str(&text).unwrap_or(Value::Null);
+        }
+    }
+    let shot = svc::tool(&svc::bin("nuubos-screenshot"), &["--quiet", &dir], None)?;
+    let shot = shot.lines().next().unwrap_or("").trim().to_owned();
+    if shot.is_empty() {
+        return Err("screenshot".into());
+    }
+    std::fs::rename(&shot, format!("{dir}/shot.png")).map_err(|_| "screenshot".to_owned())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    Ok(json!({ "ok": true, "map": map, "stamp": stamp }))
+}
+
+fn libc_nonblock() -> i32 {
+    /* O_NONBLOCK on Linux (aarch64 and x86_64 alike). */
+    0o4000
 }

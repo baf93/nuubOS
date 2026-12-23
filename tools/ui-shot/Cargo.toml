@@ -5,8 +5,9 @@ edition = "2021"
 build = "build.rs"
 
 [dependencies]
-slint = { version = "=1.18.1", default-features = false, features = ["std", "renderer-software", "compat-1-18"] }
+slint = { version = "=1.18.1", default-features = false, features = ["std", "renderer-software", "compat-1-18", "unstable-fontique-011"] }
 png = "0.18"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 i-slint-core = { version = "=1.18.1", features = ["image-decoders", "svg"] }
 
 [build-dependencies]

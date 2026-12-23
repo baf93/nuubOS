@@ -324,7 +324,7 @@ case "${1:-}" in
             [ -f "$u" ] || continue
             grep -qx "THEME=$id" "$u" && set_user_theme "$(basename "$(dirname "$u")")" "$DEFAULT"
         done
-        rm -rf "${INSTALLED:?}/$id"
+        rm -rf "${INSTALLED:?}/$id" "${EDITS:?}/$id"
         echo OK
         ;;
     select)

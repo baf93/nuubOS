@@ -1799,9 +1799,14 @@ static bool padmap_receiving;
 static struct vpad vpads[MAX_VPADS];
 static bool gamepads_on;
 /* GAMEPADS ON guide (Steam Link): the pads also have BTN_MODE, which
- * Valve's app sends to the PC as the Steam button. Games never get it: it
- * would renumber L3/R3 in RetroArch's and SDL's button order. */
+ * Valve's app sends to the PC as the Steam button. Emulated games never
+ * get it: it would renumber L3/R3 in RetroArch's and SDL's button order.
+ * GAMEPADS ON menu (PortMaster's sessions, mod_nuubOS.txt maps it): the
+ * same pads without Steam Link's F6 keyboard; the Quick Menu's Game Menu
+ * row taps it through portsd. Only PADPRESS sends it: the physical Menu
+ * button stays the Quick Menu's. */
 static bool vpad_guide;
+static bool vpad_stream_keys;
 /* PADPRESS: buttons the owner holds on player 1 on top of the controller
  * (Steam button sequences sent by nuubos-streamd). */
 #define PADPRESS_MODE 0x1
@@ -2446,7 +2451,7 @@ static void set_gamepads(bool enabled)
 		sync_vpads();
 	else
 		destroy_vpads();
-	stream_keys_set(enabled && vpad_guide);
+	stream_keys_set(enabled && vpad_stream_keys);
 	sync_input_grab();
 	apply_stick_poll();
 }
@@ -3476,10 +3481,13 @@ static void handle_command(struct client *client, const char *line)
 	/* Emulation Service: game gamepads for the lifetime of this
 	 * connection (a crashed session never leaves controllers grabbed). */
 	if (strcmp(line, "GAMEPADS ON") == 0 ||
-	    strcmp(line, "GAMEPADS ON guide") == 0) {
+	    strcmp(line, "GAMEPADS ON guide") == 0 ||
+	    strcmp(line, "GAMEPADS ON menu") == 0) {
 		client->owns_gamepads = true;
-		if (!gamepads_on)
+		if (!gamepads_on) {
 			vpad_guide = line[11] != '\0';
+			vpad_stream_keys = strcmp(line + 11, " guide") == 0;
+		}
 		set_gamepads(true);
 		(void)write_all(client->fd, "OK\n");
 		return;
@@ -3573,6 +3581,25 @@ static void handle_command(struct client *client, const char *line)
 		(void)write_all(client->fd, "OK\n");
 		return;
 	}
+	/* TAP <action>: one press and release of a menu action, as if the
+	 * button was used (the web Theme Studio's remote, nuubos-admind):
+	 * routed like the real button to Home or the Quick Menu. Never while
+	 * a session owns the controllers. */
+	if (strncmp(line, "TAP ", 4) == 0) {
+		const char *action = line + 4;
+
+		if (gamepads_on || !(action_is_navigation(action) ||
+				     strcmp(action, "quick_menu") == 0 ||
+				     strcmp(action, "settings") == 0)) {
+			(void)write_all(client->fd, "ERR action\n");
+			return;
+		}
+		emit_action_state(action, "pressed");
+		emit_action_state(action, "released");
+		(void)write_all(client->fd, "OK\n");
+		return;
+	}
+
 	if (strcmp(line, "MENU OPEN") == 0) {
 		set_menu_grab(true);
 		(void)write_all(client->fd, "OK\n");

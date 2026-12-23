@@ -50,12 +50,18 @@
     "border": 2
   },
   "components": {
-    "game_card": { "variant": "cover", "radius": "small" },
+    "game_card": {
+      "variant": "cover", "radius": "tiny",
+      "ink": "#0b0918", "ink_width": 4, "offset": 7,
+      "texture": "img/card-halftone.png",
+      "caption": true, "caption_fill": "accent", "caption_ink": "#0b0918",
+      "sticker": "img/card-pow.png", "tilt": -2
+    },
     "focus": { "variant": "border", "color": "accent-light", "width": 4 },
     "background": { "variant": "image", "image": "img/background.jpg", "focus": [50, 46], "dim": 0.15 },
     "list_row": { "variant": "card", "radius": "small" },
     "chevron": { "variant": "triangle" },
-    "section_title": { "uppercase": true, "weight": 900, "size": 14, "color": "accent" },
+    "section_title": { "uppercase": true, "weight": 900, "size": 14, "color": "#0b0918", "fill": "accent" },
     "button": { "radius": "small" },
     "toggle": { "variant": "square" },
     "quick_menu": { "radius": 0 },

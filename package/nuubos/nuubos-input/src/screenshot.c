@@ -295,7 +295,14 @@ int main(int argc, char **argv)
 	struct picture pic = { 0 };
 	char dir[384], path[512], tmp[560];
 	bool ok = false;
+	/* --quiet DIR: no notification (the web Theme Studio's live view
+	 * takes one after every change: no toast, sound or light). */
+	bool quiet = argc > 2 && strcmp(argv[1], "--quiet") == 0;
 
+	if (quiet) {
+		argv++;
+		argc--;
+	}
 	if (argc > 1)
 		snprintf(dir, sizeof(dir), "%s", argv[1]);
 	else if (default_dir(dir, sizeof(dir)) != 0) {
@@ -315,6 +322,7 @@ int main(int argc, char **argv)
 		}
 	}
 	free(pic.rows);
-	notify(ok);
+	if (!quiet)
+		notify(ok);
 	return ok ? 0 : 1;
 }

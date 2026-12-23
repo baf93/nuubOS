@@ -688,7 +688,7 @@ fn check_params(what: &str, m: &Map<String, Value>, skip: &[&str], colors: &BTre
         }
         match v {
             Value::Number(_) | Value::Bool(_) => {}
-            Value::String(s) if k == "frame" || k == "image" || k == "texture" => {
+            Value::String(s) if k == "frame" || k == "image" || k == "texture" || k == "sticker" => {
                 assets.check(&format!("{what}.{k}"), s, &["png", "jpg", "jpeg"], MAX_PACKAGE, r);
             }
             Value::String(s) if s.starts_with('#') => {
@@ -907,6 +907,15 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                     r.err("value", format!("{what}.{k}: {s} is not a colour or colour token"));
                 }
             }
+        }
+        /* The Theme Studio's basics (theming.md "Theme Studio, live"). */
+        for (k, lo, hi) in [("opacity", 0.05, 1.0), ("border_w", 0.0, 16.0), ("shadow", 0.0, 32.0), ("weight", 100.0, 900.0)] {
+            if e.get(k).is_some_and(|v| !num(v).is_some_and(|v| (lo..=hi).contains(&v))) {
+                r.err("value", format!("{what}.{k} is {lo}..{hi}"));
+            }
+        }
+        if e.get("align").is_some_and(|v| !matches!(v.as_str(), Some("left" | "center" | "right"))) {
+            r.err("value", format!("{what}.align is left, center or right"));
         }
         ctx.z += 1;
         let _ = writeln!(
@@ -1257,6 +1266,48 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 if m.contains_key("states") {
                     r.warn("game_card.states are not drawn yet (use focus)");
                 }
+                /* Comic panels and the like (theming.md "Game card
+                 * styling"): ink outline, hard offset shadow, a texture
+                 * over the covers, the title in a caption box, a sticker
+                 * on the focused card. Pictures are checked as assets. */
+                for k in ["ink", "caption_fill", "caption_ink"] {
+                    if m.get(k).is_some_and(|c| !color_ok(c)) {
+                        r.err("value", format!("game_card.{k} is a colour or a colour token"));
+                    }
+                }
+                for (k, hi) in [("ink_width", 8.0), ("offset", 12.0)] {
+                    if m.get(k).is_some_and(|x| !num(x).is_some_and(|x| (0.0..=hi).contains(&x))) {
+                        r.err("value", format!("game_card.{k} is 0..{hi}"));
+                    }
+                }
+                if m.get("caption").is_some_and(|x| !x.is_boolean()) {
+                    r.err("value", "game_card.caption is true or false");
+                }
+                /* Shaped cards (cartridges, discs, tapes...): a frame
+                 * picture, the window of the art inside it (x, y, w, h in %
+                 * of the card), the frame over or under the art, one shape
+                 * for every card, and the focused card lifted or pushed. */
+                if let Some(w) = m.get("window") {
+                    let ok = w.as_array().is_some_and(|a| a.len() == 4 && a.iter().all(|x| num(x).is_some_and(|x| (0.0..=100.0).contains(&x))))
+                        && w.as_array().is_some_and(|a| num(&a[0]).unwrap_or(0.0) + num(&a[2]).unwrap_or(0.0) <= 100.0
+                            && num(&a[1]).unwrap_or(0.0) + num(&a[3]).unwrap_or(0.0) <= 100.0
+                            && num(&a[2]).unwrap_or(0.0) >= 10.0 && num(&a[3]).unwrap_or(0.0) >= 10.0);
+                    if !ok {
+                        r.err("value", "game_card.window is [x, y, w, h] in % of the card, inside it, w and h at least 10");
+                    }
+                }
+                if m.get("frame_on_top").is_some_and(|x| !x.is_boolean()) {
+                    r.err("value", "game_card.frame_on_top is true or false");
+                }
+                if m.get("lift").is_some_and(|x| !num(x).is_some_and(|x| (-24.0..=24.0).contains(&x))) {
+                    r.err("value", "game_card.lift is -24..24 (px up, negative = down)");
+                }
+                if m.get("aspect").is_some_and(|x| !num(x).is_some_and(|x| (0.5..=1.8).contains(&x))) {
+                    r.err("value", "game_card.aspect is 0.5..1.8 (width / height)");
+                }
+                if m.get("tilt").is_some_and(|x| !num(x).is_some_and(|x| (-6.0..=6.0).contains(&x))) {
+                    r.err("value", "game_card.tilt is -6..6 (degrees, the caption and sticker)");
+                }
             }
             "focus" => {
                 if m.get("color").is_some_and(|c| !color_ok(c)) {
@@ -1372,7 +1423,19 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                     }
                     "chevron" => on("color", "background", 3.0, r),
                     _ => {
-                        on("color", "background", 4.5, r);
+                        /* With a fill (a caption box) the title is read on the fill. */
+                        let hex = |k: &str| m.get(k).and_then(Value::as_str).and_then(|x| color_value(x, &first_colors)).and_then(|x| parse_hex(&x));
+                        if m.contains_key("fill") {
+                            match (hex("fill"), m.get("color").map_or_else(|| first_colors.get("text").and_then(|x| parse_hex(x)), |_| hex("color"))) {
+                                (Some(f), Some(c)) if src.format == 2 && contrast(c, f) < 4.5 => {
+                                    r.err("contrast", format!("section_title.color: contrast {:.1} on its fill (at least 4.5)", contrast(c, f)));
+                                }
+                                (Some(_), Some(_)) => {}
+                                _ => r.err("value", "section_title.fill and color are colours or colour tokens"),
+                            }
+                        } else {
+                            on("color", "background", 4.5, r);
+                        }
                         if m.get("size").is_some_and(|x| !num(x).is_some_and(|x| (11.0..=20.0).contains(&x))) {
                             r.err("value", "section_title.size is 11..20");
                         }

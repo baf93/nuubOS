@@ -35,7 +35,9 @@ GODOT_OPTS="--resolution ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT} -f"
 # The nuubOS game gamepad (buttons south, east, north, west, D-pad on hat 0), the only
 # kind of controller ports see: every physical pad reaches them through it. Mapped by
 # the Anbernic labels, as ports expect on these consoles: A east, B south, X north, Y west.
-NUUBOS_GAMEPAD_MAPPING="060000006e7575624f532047616d6500,nuubOS Gamepad,a:b1,b:b0,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,leftstick:b10,rightstick:b11,leftx:a0,lefty:a1,rightx:a2,righty:a3,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,platform:Linux,"
+# PortMaster's sessions get it with the guide button (portsd "GAMEPADS ON menu"): the
+# Quick Menu's Game Menu row taps it, the physical Menu button opens the Quick Menu.
+NUUBOS_GAMEPAD_MAPPING="060000006e7575624f532047616d6500,nuubOS Gamepad,a:b1,b:b0,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,guide:b10,leftstick:b11,rightstick:b12,leftx:a0,lefty:a1,rightx:a2,righty:a3,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,platform:Linux,"
 
 get_controls() {
   ANALOGSTICKS="${ANALOG_STICKS:-2}"

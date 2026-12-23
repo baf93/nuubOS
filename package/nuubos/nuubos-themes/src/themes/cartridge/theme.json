@@ -1,0 +1,57 @@
+{
+  "format": 2,
+  "id": "cartridge",
+  "name": "Cartridge",
+  "author": "nuubOS",
+  "version": "1.0",
+  "license": "GPL-3.0-or-later",
+  "min_nuubos": "1.1",
+  "extends": "nuubos",
+  "description": "Every game is a cartridge on the shelf; the one you pick slides out of its slot.",
+  "moods": {
+    "classic": {
+      "name": "Classic",
+      "colors": {
+        "accent": "#e4483a",
+        "accent-light": "#ff8a7e",
+        "accent-muted": "#c45a50",
+        "accent-text": "#ffe2de",
+        "focus-fill": "#3a1714",
+        "background": "#111318",
+        "surface": "#22262e",
+        "border": "#343a45",
+        "border-soft": "#2a2f38",
+        "avatar-fill": "#191c22"
+      }
+    },
+    "atomic": {
+      "name": "Atomic",
+      "colors": {
+        "accent": "#9b7bff",
+        "accent-light": "#c2b0ff",
+        "accent-muted": "#8069c9",
+        "accent-text": "#ece6ff",
+        "focus-fill": "#251b45",
+        "background": "#111318",
+        "surface": "#22262e",
+        "border": "#343a45",
+        "border-soft": "#2a2f38",
+        "avatar-fill": "#191c22"
+      }
+    }
+  },
+  "shape": { "corners": { "tiny": 2, "small": 4, "medium": 6, "large": 10, "huge": 16 } },
+  "components": {
+    "game_card": {
+      "variant": "cover", "radius": "tiny",
+      "frame": "img/shell.png", "window": [10, 19, 80, 62],
+      "aspect": 0.8, "lift": 14
+    },
+    "focus": { "variant": "border", "color": "accent-light", "width": 3 },
+    "background": { "variant": "image", "image": "img/background.jpg", "focus": [50, 40], "dim": 0.1 },
+    "list_row": { "variant": "card", "radius": "small" },
+    "section_title": { "uppercase": true, "weight": 800, "size": 13, "color": "accent-light" },
+    "button": { "radius": "small" },
+    "toggle": { "variant": "square" }
+  }
+}

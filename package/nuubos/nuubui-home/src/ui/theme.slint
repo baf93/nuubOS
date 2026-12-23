@@ -78,6 +78,32 @@ export global Look {
     public pure function cover-radius(h: length, frac: float) -> length {
         root.card-radius >= 0 ? root.card-radius : max(Shape.medium, h * frac)
     }
+    /* game_card comic-panel parts (theming.md "Game card styling"): ink
+     * outline + its width, hard offset shadow in the ink, a texture over
+     * covers (its own alpha, no opacity layer), the title in a caption
+     * box, a sticker on the focused card; tilt of caption and sticker. */
+    in-out property <color> card-ink: #000000;
+    in-out property <length> card-ink-w: 0px;
+    in-out property <length> card-offset: 0px;
+    in-out property <bool> card-texture-on: false;
+    in-out property <image> card-texture;
+    in-out property <bool> card-caption: false;
+    in-out property <color> card-caption-fill: #ffd23f;
+    in-out property <color> card-caption-ink: #000000;
+    in-out property <bool> card-sticker-on: false;
+    in-out property <image> card-sticker;
+    in-out property <float> card-tilt: 0;
+    /* Shaped cards: frame picture (under the art, or over it), the art's
+     * window in fractions of the card [x, y, w, h], lift of the focused
+     * card in px (negative = down). */
+    in-out property <bool> card-frame-on: false;
+    in-out property <image> card-frame;
+    in-out property <bool> card-frame-top: false;
+    in-out property <[float]> card-window: [0, 0, 1, 1];
+    in-out property <length> card-lift: 0px;
+    /* section_title.fill: the title sits in a box of this colour. */
+    in-out property <bool> section-fill-set: false;
+    in-out property <color> section-fill;
     /* focus: "ring" (glow, ring, dark gap) or "border" (one band on the
      * edge); its colour (default Theme.primary) and band width. */
     in-out property <bool> focus-border: false;
