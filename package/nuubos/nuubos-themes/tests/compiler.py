@@ -410,10 +410,32 @@ rc, out = build(fake, '--check')
 check('refused: not a font', rc != 0 and 'not a single font' in out, out)
 
 # 4. Warnings, not errors.
-rc, out = build(theme('warn', base(id='warn', futurefield=1, components={'game_card': {'variant': 'tile', 'states': {'focused': {'opacity': 0.7}}}, 'keyboard': {'variant': 'compact'}})), '--check')
-check('unknown field and opacity warn only', rc == 0 and 'WARN unknown field futurefield' in out and 'overlay' in out, out)
-check('what is not drawn yet says so', 'drawn as cover for now' in out and "keyboard.variant compact is drawn as default for now" in out and 'states are not drawn yet' in out, out)
+rc, out = build(theme('warn', base(id='warn', futurefield=1, components={'game_card': {'states': {'focused': {'opacity': 0.7}}}})), '--check')
+check('unknown field and states warn only', rc == 0 and 'WARN unknown field futurefield' in out and 'game_card.states ignored' in out, out)
 check('--check writes nothing', not os.path.exists(os.path.join(t, 'warn', 'compiled')))
+# The format promises only what the console draws: what it does not is refused.
+refused('tilecard', base(id='tilecard', components={'game_card': {'variant': 'tile'}}), 'component')
+refused('compactkb', base(id='compactkb', components={'keyboard': {'variant': 'compact'}}), 'component')
+refused('hiddenbar', base(id='hiddenbar', components={'top_bar': {'variant': 'hidden'}}), 'component')
+refused('sheetpopup', base(id='sheetpopup', components={'popup': {'variant': 'sheet'}}), 'component')
+warned('splash', base(id='splash', components={'splash': {'variant': 'default'}}), 'component splash ignored')
+rc, out = build(theme('qmsheet', base(id='qmsheet', components={'quick_menu': {'variant': 'sheet', 'border': 'accent', 'border_w': 2}})), '--check')
+check('quick menu sheet is clean', rc == 0 and 'WARN' not in out, out)
+
+# 4b. Per-system art: a background and a logo for one system.
+sa = theme('sysart', base(id='sysart', components={
+    'background': {'variant': 'gradient', 'from': '#101830', 'to': 'background', 'systems': {'snes': 'img/bg-snes.png'}},
+    'system_logo': {'variant': 'image', 'images': {'snes': 'img/logo-snes.png'}}}), files=['img/bg-snes.png', 'img/logo-snes.png'])
+rc, out = build(sa)
+sc = os.path.join(sa, 'compiled')
+comp = open(os.path.join(sc, 'components.conf')).read() if rc == 0 else ''
+check('per-system background compiles per class', rc == 0 and 'background.system.snes.' in comp
+      and any(f.startswith('background-') and f.endswith('-snes.jpg') for f in os.listdir(sc)), out)
+check('system logo images are kept', 'system_logo.images.snes=' in comp, comp or out)
+refused('sysbad', base(id='sysbad', components={'background': {'systems': {'snes': 'img/none.png'}}}), 'asset')
+refused('sysid', base(id='sysid', components={'background': {'systems': {'../x': 'img/a.png'}}}), 'value', files=['img/a.png'])
+warned('logonoimg', base(id='logonoimg', components={'system_logo': {'variant': 'image'}}), 'system_logo.variant image')
+warned('persys', base(id='persys', components={'background': {'variant': 'per_system'}}), 'background.variant per_system')
 
 # 5. A failed build keeps the previous compiled theme.
 bad = base(fonts={'ui': 'fonts/gone.ttf'})

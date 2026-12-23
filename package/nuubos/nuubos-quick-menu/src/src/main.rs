@@ -2625,6 +2625,7 @@ macro_rules! apply_look {
             look.set_toast_border(ink("toast.border"));
             look.set_toast_border_w(look_px(c, "toast.border_w", 0.0, 6.0).unwrap_or(0.0));
             look.set_panel_right(look_get(c, "quick_menu.side") == Some("right"));
+            look.set_panel_sheet(look_get(c, "quick_menu.variant") == Some("sheet"));
             /* The volume OSD (theming.md "Indicators"). */
             look.set_osd_variant(match look_get(c, "osd.variant") { Some("pill") => 1, Some("bar") => 2, _ => 0 });
             let osd_pos = match look_get(c, "osd.position") { Some("top") => 1, Some("center") => 2, _ => 0 };

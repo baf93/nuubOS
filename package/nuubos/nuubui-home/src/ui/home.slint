@@ -1253,6 +1253,10 @@ export struct HomeCard {
      * (library.rs sync_focus): a binding on the shared index would mark
      * every card layer dirty on every move. */
     focused: bool,
+    /* Systems: the theme's own logo (system_logo.images), drawn in its
+     * colours in place of the name. */
+    logo: image,
+    has-logo: bool,
 }
 
 /* Plus sign (New Collection), own geometry. */
@@ -1850,8 +1854,18 @@ component HomeShowcaseView inherits Rectangle {
             visible: root.card.previews > 0;
         }
 
-        /* Identity: icon well, then name and count at the bottom. */
-        if root.card.kind == 3 || root.card.kind == 2: Rectangle {
+        /* The theme's logo of the system, in its own colours. */
+        if root.card.has-logo: Image {
+            x: root.pad; y: root.pad;
+            width: root.title-w; height: parent.height * 0.42;
+            source: root.card.logo;
+            image-fit: contain;
+            horizontal-alignment: left;
+            vertical-alignment: top;
+        }
+        /* Identity: icon well, then name and count at the bottom
+         * (system_logo text: no icon well). */
+        if (root.card.kind == 3 && !root.card.has-logo && Look.system-logo != 1) || root.card.kind == 2: Rectangle {
             x: root.pad; y: root.pad;
             width: 30px * root.s; height: self.width;
             border-radius: Shape.medium;
@@ -1879,7 +1893,7 @@ component HomeShowcaseView inherits Rectangle {
              * broken ("Entertainme/nt" on 720x720, 2026-10-20); a word that
              * still does not fit (720x480) puts the title on one line,
              * scrolling on the focused card (user 2026-12-18). */
-            if !root.title-long: Text {
+            if !root.card.has-logo && (!root.title-long): Text {
                 text: root.card.title;
                 wrap: word-wrap;
                 overflow: elide;
@@ -1889,14 +1903,14 @@ component HomeShowcaseView inherits Rectangle {
                 font-size: (root.title-size) * Theme.text-scale;
                 font-weight: 700;
             }
-            if root.title-long && root.focused: MarqueeText {
+            if !root.card.has-logo && (root.title-long && root.focused): MarqueeText {
                 height: 23px * root.s * Theme.text-scale;
                 label: root.card.title;
                 text-color: root.ink;
                 text-size: root.title-size;
                 text-weight: 700;
             }
-            if root.title-long && !root.focused: Text {
+            if !root.card.has-logo && (root.title-long && !root.focused): Text {
                 height: 23px * root.s * Theme.text-scale;
                 text: root.card.title;
                 overflow: elide;
@@ -2437,18 +2451,23 @@ component DetailActionButton inherits Rectangle {
     property <bool> open: root.labels || (root.action.primary && !root.compact) || root.focused;
     property <color> ink: !root.action.enabled ? Theme.text-disabled
         : root.action.armed ? Theme.on-error-container
-        : root.action.primary ? (root.focused ? Theme.on-primary : Theme.on-primary-container)
+        : root.action.primary ? (root.focused ? Look.pick(Look.button-focus-text, Theme.on-primary) : Look.pick(Look.button-text, Theme.on-primary-container))
         : root.action.on ? Theme.primary
-        : root.focused ? Theme.on-secondary-container
-        : Theme.text-secondary;
+        : root.focused ? Look.pick(Look.button-focus-text, Theme.on-secondary-container)
+        : Look.pick(Look.button-text, Theme.text-secondary);
 
     height: root.h;
     width: root.fill ? root.fill-w : root.open ? root.h * 0.42 + root.icon-size + 8px * root.s + label.preferred-width + root.h * 0.48 : root.h;
-    border-radius: root.h / 2;
+    /* The theme's button: corners, fills, border, text, weight, font. */
+    border-radius: Look.button-radius >= 0 ? min(Look.button-radius, root.h / 2) : root.h / 2;
     background: root.action.armed ? Theme.error-container
+        : root.focused && Look.button-focus-set ? Look.button-focus
+        : !root.focused && Look.button-fill-set ? Look.button-fill
         : root.action.primary ? (root.focused ? Theme.primary : Theme.primary-container)
         : root.focused ? Theme.secondary-container
         : Theme.surface-container-high.transparentize(0.25);
+    border-width: Look.button-border-w;
+    border-color: Look.button-border;
     animate width { duration: 140ms * Motion.factor; easing: ease-out; }
 
     /* Focus ring detached by a gap, as on the Home cards. */
@@ -2472,7 +2491,8 @@ component DetailActionButton inherits Rectangle {
         text: root.action.label;
         color: root.ink;
         font-size: (15px * root.s) * Theme.text-scale;
-        font-weight: 600;
+        font-weight: Look.button-weight;
+        font-family: Look.font(Look.button-font-title);
         vertical-alignment: center;
         visible: root.open;
     }
@@ -3986,8 +4006,13 @@ component ThemeItemElView inherits Rectangle {
     if root.el.kind == "cover": Rectangle {
         clip: true;
         border-radius: root.el.radius * root.k;
-        background: root.card.has-cover && root.card.kind == 0 ? transparent : root.card.accent.transparentize(0.55);
-        if root.card.has-cover: Image {
+        background: root.card.has-logo ? transparent : root.card.has-cover && root.card.kind == 0 ? transparent : root.card.accent.transparentize(0.55);
+        if root.card.has-logo: Image {
+            width: parent.width; height: parent.height;
+            source: root.card.logo;
+            image-fit: contain;
+        }
+        if root.card.has-cover && !root.card.has-logo: Image {
             width: parent.width; height: parent.height;
             source: root.card.cover;
             image-fit: root.card.kind == 0 ? cover : contain;

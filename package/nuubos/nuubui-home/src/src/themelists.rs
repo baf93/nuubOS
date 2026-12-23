@@ -372,6 +372,7 @@ fn publish(ui: &HomeWindow) {
             ui.set_theme_lists(ModelRc::from(m));
         }
     }
+    crate::library::follow_background(ui);
     match focused(ui) {
         Some(c) => {
             ui.set_theme_focus_card(c);

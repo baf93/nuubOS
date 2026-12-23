@@ -121,6 +121,8 @@ export global Look {
     in-out property <length> toast-border-w: 0px;
     /* quick_menu.side: the panel on the right edge instead of the left. */
     in-out property <bool> panel-right: false;
+    /* quick_menu.variant sheet: a floating card off the screen's edges. */
+    in-out property <bool> panel-sheet: false;
     /* The volume OSD (component osd): 0 card, 1 pill, 2 bar; where it
      * shows: 0 bottom, 1 top, 2 centre; its own fill, text, border. */
     in-out property <int> osd-variant: 0;
@@ -1219,19 +1221,21 @@ export component QuickMenuWindow inherits Window {
         visible: root.menu-panel-visible;
     }
 
-    property <length> panel-x: Look.panel-right ? root.width - root.panel-width : 0px;
+    /* A sheet floats 12 px off the edges, rounded on every corner. */
+    property <length> sheet-m: Look.panel-sheet ? 12px : 0px;
+    property <length> panel-x: Look.panel-right ? root.width - root.panel-width - root.sheet-m : root.sheet-m;
     property <length> panel-corner: Look.panel-radius >= 0 ? Look.panel-radius : Shape.large;
     Rectangle {
         x: root.panel-x;
-        y: 0;
+        y: root.sheet-m;
         width: root.panel-width;
-        height: parent.height;
+        height: parent.height - 2 * root.sheet-m;
         /* M3 modal side sheet: large shape on the free edge, no divider. */
         background: Look.panel-fill-set ? Look.panel-fill : Theme.background;
-        border-top-right-radius: Look.panel-right ? 0px : root.panel-corner;
-        border-bottom-right-radius: Look.panel-right ? 0px : root.panel-corner;
-        border-top-left-radius: Look.panel-right ? root.panel-corner : 0px;
-        border-bottom-left-radius: Look.panel-right ? root.panel-corner : 0px;
+        border-top-right-radius: Look.panel-right && !Look.panel-sheet ? 0px : root.panel-corner;
+        border-bottom-right-radius: Look.panel-right && !Look.panel-sheet ? 0px : root.panel-corner;
+        border-top-left-radius: Look.panel-right || Look.panel-sheet ? root.panel-corner : 0px;
+        border-bottom-left-radius: Look.panel-right || Look.panel-sheet ? root.panel-corner : 0px;
         visible: root.menu-panel-visible;
         border-width: Look.panel-border-w;
         border-color: Look.panel-border;
@@ -1860,9 +1864,9 @@ export component QuickMenuWindow inherits Window {
     /* Audio output dropdown, anchored to the Audio row. */
     Rectangle {
         x: root.panel-x + 16px;
-        y: root.audio-dd-below + root.audio-dd-height > root.height - 8px
+        y: root.sheet-m + (root.audio-dd-below + root.audio-dd-height > root.height - 8px
             ? max(8px, root.audio-row-y - root.scroll - 4px - root.audio-dd-height)
-            : root.audio-dd-below;
+            : root.audio-dd-below);
         width: root.panel-width - 32px;
         height: root.audio-dd-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
@@ -1890,9 +1894,9 @@ export component QuickMenuWindow inherits Window {
     property <length> cast-dd-below: root.cast-row-y + root.row-height + 4px - root.scroll;
     Rectangle {
         x: root.panel-x + 16px;
-        y: root.cast-dd-below + root.cast-dd-height > root.height - 8px
+        y: root.sheet-m + (root.cast-dd-below + root.cast-dd-height > root.height - 8px
             ? max(8px, root.cast-row-y - root.scroll - 4px - root.cast-dd-height)
-            : root.cast-dd-below;
+            : root.cast-dd-below);
         width: root.panel-width - 32px;
         height: root.cast-dd-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
@@ -1921,9 +1925,9 @@ export component QuickMenuWindow inherits Window {
     property <length> players-dd-below: root.players-row-y - root.scroll + root.row-height + 4px;
     Rectangle {
         x: root.panel-x + 16px;
-        y: root.players-dd-below + root.players-dd-height > root.height - 8px
+        y: root.sheet-m + (root.players-dd-below + root.players-dd-height > root.height - 8px
             ? max(8px, root.players-row-y - root.scroll - 4px - root.players-dd-height)
-            : root.players-dd-below;
+            : root.players-dd-below);
         width: root.panel-width - 32px;
         height: root.players-dd-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
@@ -1961,9 +1965,9 @@ export component QuickMenuWindow inherits Window {
     property <length> sheet-below: root.sheet-anchor-y + root.row-height + 4px;
     Rectangle {
         x: root.panel-x + 16px;
-        y: root.sheet-below + root.sheet-height > root.height - 8px
+        y: root.sheet-m + (root.sheet-below + root.sheet-height > root.height - 8px
             ? max(8px, root.sheet-anchor-y - 4px - root.sheet-height)
-            : root.sheet-below;
+            : root.sheet-below);
         width: root.panel-width - 32px;
         height: root.sheet-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
@@ -2002,9 +2006,9 @@ export component QuickMenuWindow inherits Window {
      * anchored to the Disc row). */
     Rectangle {
         x: root.panel-x + 16px;
-        y: root.slot-row-y + root.row-height + 4px + root.slot-dd-height > root.height - 8px
+        y: root.sheet-m + (root.slot-row-y + root.row-height + 4px + root.slot-dd-height > root.height - 8px
             ? max(8px, root.slot-row-y - 4px - root.slot-dd-height)
-            : root.slot-row-y + root.row-height + 4px;
+            : root.slot-row-y + root.row-height + 4px);
         width: root.panel-width - 32px;
         height: root.slot-dd-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;
@@ -2032,9 +2036,9 @@ export component QuickMenuWindow inherits Window {
     property <length> layout-dd-row-y: root.layout-row-y - root.scroll;
     Rectangle {
         x: root.panel-x + 16px;
-        y: root.layout-dd-row-y + root.row-height + 4px + root.layout-dd-height > root.height - 8px
+        y: root.sheet-m + (root.layout-dd-row-y + root.row-height + 4px + root.layout-dd-height > root.height - 8px
             ? max(8px, root.layout-dd-row-y - 4px - root.layout-dd-height)
-            : root.layout-dd-row-y + root.row-height + 4px;
+            : root.layout-dd-row-y + root.row-height + 4px);
         width: root.panel-width - 32px;
         height: root.layout-dd-height;
         background: Look.popup-fill-set ? Look.popup-fill : Theme.surface-container-high;

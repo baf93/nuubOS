@@ -1056,6 +1056,8 @@ fn build_home(ui: &HomeWindow) {
                     aspect: SHELF_ASPECT,
                     accent: parse_color(&s.color),
                     available: true,
+                    has_logo: crate::themes::system_logo(&s.id).is_some(),
+                    logo: crate::themes::system_logo(&s.id).unwrap_or_default(),
                     ..Default::default()
                 }, &s.previews)
             })
@@ -1178,7 +1180,37 @@ fn build_home(ui: &HomeWindow) {
  * the cards it moves between: Slint marks every binding on a shared index
  * dirty when it changes, and with it every cached card layer that read it
  * (18-22 layer re-renders per row change, a missed frame on each move). */
+/* The system on screen for the theme's per-system background: an open
+ * system's games, else a focused system card on Home. */
+pub fn follow_background(ui: &HomeWindow) {
+    let (sys, _) = system_on_screen(ui);
+    crate::themes::background_system(ui, &sys);
+}
+
+/* The system on screen (id, name): an open system's games, else a
+ * focused system card on Home; ("", "") elsewhere. The Theme Studio
+ * offers its own pictures for it (studio.rs). */
+pub fn system_on_screen(ui: &HomeWindow) -> (String, String) {
+    if ui.get_library_open() {
+        let id = STATE.with(|st| st.borrow().grid_scope.strip_prefix("system:").unwrap_or("").to_owned());
+        let name = if id.is_empty() { String::new() } else { ui.get_library_title().to_string() };
+        return (id, name);
+    }
+    if ui.get_settings_open() || ui.get_find_open() {
+        return (String::new(), String::new());
+    }
+    let card = if crate::themelists::active() {
+        crate::themelists::focused(ui)
+    } else if ui.get_home_row() == ROW_SYSTEMS {
+        ui.get_home_systems().row_data(ui.get_home_systems_index().max(0) as usize)
+    } else {
+        None
+    };
+    card.filter(|c| c.kind == KIND_SYSTEM).map(|c| (c.key.to_string(), c.title.to_string())).unwrap_or_default()
+}
+
 fn sync_focus(ui: &HomeWindow) {
+    follow_background(ui);
     let row = ui.get_home_row();
     let models = [
         (ui.get_home_recent(), row == ROW_RECENT, ui.get_home_recent_index()),
@@ -2053,6 +2085,7 @@ fn close_grid(ui: &HomeWindow) {
     ui.set_library_open(false);
     ui.set_library_games(ModelRc::default());
     keep_visible_covers(ui);
+    follow_background(ui);
 }
 
 /* ---------------------------------------------------------------- */

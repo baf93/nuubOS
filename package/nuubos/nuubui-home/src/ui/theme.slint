@@ -231,6 +231,9 @@ export global Look {
     /* app_page: the header of an app's page (0 gradient, 1 solid, 2 none). */
     in-out property <int> app-header: 0;
     in-out property <color> app-color: transparent;
+    /* system_logo: 0 the platform glyph, 1 the name only, 2 the theme's
+     * pictures (cards without one keep the glyph). */
+    in-out property <int> system-logo: 0;
     /* keyboard: the on-screen keyboard. */
     in-out property <color> kb-fill: transparent;
     in-out property <color> kb-key: transparent;

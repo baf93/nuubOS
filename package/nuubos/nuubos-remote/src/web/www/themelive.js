@@ -38,7 +38,7 @@ const TL_SCHEMA = {
     ['border', 'color'], ['border_w', 'num', 0, 6, 1],
     ['icon', 'enum', ['round', 'square', 'none']],
     ['position', 'enum', ['top_left', 'top_center', 'top_right', 'bottom_left', 'bottom_center', 'bottom_right']]],
-  quick_menu: [['side', 'enum', ['left', 'right']], ['radius', 'corner'], ['fill', 'color'], ['border', 'color'], ['border_w', 'num', 0, 6, 1]],
+  quick_menu: [['variant', 'enum', ['panel', 'sheet']], ['side', 'enum', ['left', 'right']], ['radius', 'corner'], ['fill', 'color'], ['border', 'color'], ['border_w', 'num', 0, 6, 1]],
   settings_menu: [['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color'], ['text', 'color'], ['focus_text', 'color'],
     ['font', 'enum', ['ui', 'title']]],
   page_title: [['color', 'color'], ['size', 'num', 18, 36, 1, 26], ['weight', 'num', 300, 900, 100, 700], ['font', 'enum', ['ui', 'title']]],
@@ -93,7 +93,7 @@ const TL_WORDS = {
   lift: 'tl_lift', aspect: 'tl_aspect',
   text: 'te_text', focus_text: 'tl_focus_text', detail: 'tl_detail_ink', value: 'tl_value_ink', border_w: 'tl_border_w',
   font: 'tl_font', ui: 'tl_font_ui', title: 'tl_font_title', off: 'tl_off_color', knob: 'tl_knob',
-  side: 'tl_side', bottom_left: 'tl_bottom_left', bottom_center: 'tl_bottom_center', bottom_right: 'tl_bottom_right',
+  side: 'tl_side', panel: 'tl_panel', sheet: 'tl_sheet', glyph: 'tl_glyph', image: 'tl_image', bottom_left: 'tl_bottom_left', bottom_center: 'tl_bottom_center', bottom_right: 'tl_bottom_right',
   gradient: 'tl_gradient', solid: 'tl_solid', bottom: 'tl_bottom', top: 'tl_top', key: 'tl_key', key_focus: 'tl_key_focus',
   knob_off: 'tl_knob_off', track: 'tl_track', knob_shape: 'tl_knob_shape', bar: 'tl_knob_bar', thickness: 'tl_thickness',
   user: 'tl_i_user', clock: 'ts_clock', controllers: 'tl_i_controllers', audio: 'tl_i_audio', wifi: 'tl_i_wifi',
@@ -445,7 +445,7 @@ function tlPartPanel(o, colors) {
   const same = tlParts().filter((p) => p.p === part).length;
   if (same > 1) nodes.push(h('p', { class: 'ts-hint', text: T('tl_all_same', same) }));
   if (part === 'background') {
-    nodes.push(...tsBackgroundPanel(o, colors));
+    nodes.push(...tsBackgroundPanel(o, colors), ...tlSystemArt('background'));
     nodes.push(h('h3', { text: T('tl_colors_here') }), tlTokenChips(TL_TOKENS.background, colors));
     return nodes;
   }
@@ -469,6 +469,7 @@ function tlPartPanel(o, colors) {
       else if (type === 'bool') nodes.push(tlSeg(tlWord(key), [[true, T('tl_on')], [false, T('tl_off')]], cur, set, 'tl-' + part + key));
       else if (type === 'zones') nodes.push(...tlZones(part, comp, colors));
     }
+    if (part === 'game_card') nodes.push(...tlSystemArt('logo'));
     if (Object.keys(comp.own).length) {
       nodes.push(button(T('tl_reset_part'), () => tsEdit((x) => { if (x.components) delete x.components[part]; }), { icon: 'rotate-left', key: 'tl-reset-' + part }));
     }
@@ -504,6 +505,55 @@ function tlImageField(part, key, cur, set) {
   return h('div', { class: 'tl-zone' }, h('span', { text: tlWord(key) }),
     button(cur ? T('tl_replace') : T('tl_upload'), pick, { icon: 'image', key: 'tl-img-' + part + key }),
     cur ? button(T('tl_none'), () => set(undefined), { key: 'tl-img-x-' + part + key }) : null);
+}
+
+/* A picture for the system on the console's screen (theming.md
+ * "Per-system art"): its background (background.systems) or its logo
+ * on the system cards (system_logo.images). Without a system on screen,
+ * a hint says how to get one. */
+function tlSystemArt(kind) {
+  const o = tsDoc();
+  const sys = TL.map && TL.map.system;
+  const comp = kind === 'background' ? 'background' : 'system_logo';
+  const key = kind === 'background' ? 'systems' : 'images';
+  const map = ((o.components || {})[comp] || {})[key] || {};
+  const nodes = [h('h3', { text: T(kind === 'background' ? 'tl_sys_bg' : 'tl_sys_logo') })];
+  const count = Object.keys(map).length;
+  if (count) nodes.push(h('p', { class: 'ts-hint', text: T('tl_sys_count', count) }));
+  if (!sys) {
+    nodes.push(h('p', { class: 'ts-hint', text: T('tl_sys_hint') }));
+    return nodes;
+  }
+  const set = (v) => tsEdit((x) => {
+    x.components = x.components || {};
+    const c = x.components[comp] = x.components[comp] || {};
+    c[key] = c[key] || {};
+    if (v) c[key][sys] = v; else delete c[key][sys];
+    if (!Object.keys(c[key]).length) delete c[key];
+    if (comp === 'system_logo') { if (c.images && !c.variant) c.variant = 'image'; else if (!c.images && c.variant === 'image') delete c.variant; }
+  });
+  if (comp === 'system_logo') {
+    const v = ((o.components || {}).system_logo || {}).variant;
+    nodes.push(tlSeg(T('tl_sys_logo_kind'), [['glyph', tlWord('glyph')], ['text', tlWord('text')], ['image', tlWord('image')]], v,
+      (nv) => tsEdit((x) => { x.components = x.components || {}; const c = x.components.system_logo = x.components.system_logo || {}; if (nv) c.variant = nv; else delete c.variant; }), 'tl-sys-logo-'));
+  }
+  const pick = () => {
+    const input = h('input', { type: 'file', accept: '.png,.jpg,.jpeg' });
+    input.addEventListener('change', async () => {
+      const f = input.files[0];
+      if (!f) return;
+      const ext = /\.jpe?g$/i.test(f.name) ? '.jpg' : '.png';
+      const name = (kind === 'background' ? 'img/bg-' : 'img/logo-') + sys + ext;
+      try { await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true }); } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
+      set(name);
+    });
+    input.click();
+  };
+  const cur = map[sys];
+  nodes.push(h('div', { class: 'tl-zone' }, h('span', { text: TL.map.system_name || sys }),
+    button(cur ? T('tl_replace') : T('tl_upload'), pick, { icon: 'image', key: 'tl-sys-' + kind }),
+    cur ? button(T('tl_none'), () => set(undefined), { key: 'tl-sys-x-' + kind }) : null));
+  return nodes;
 }
 
 /* Where the art sits inside a card's frame: x, y, width, height in % of

@@ -1087,7 +1087,7 @@ function tsDelete() {
 const TS_STYLES = [
   ['list_row', 'te_rows', [['card', 'te_card'], ['flat', 'te_flat'], ['pill', 'te_pill']]],
   ['focus', 'te_focus', [['ring', 'te_ring'], ['border', 'te_border']]],
-  ['top_bar', 'te_topbar', [['default', '#303'], ['minimal', 'te_minimal'], ['hidden', '#264']]],
+  ['top_bar', 'te_topbar', [['default', '#303'], ['minimal', 'te_minimal']]],
   ['toggle', 'te_switches', [['switch', 'te_switch'], ['square', '#1462']]],
   ['slider', 'te_sliders', [['line', 'te_line'], ['thin', 'te_thin']]],
   ['user_picker', '#277', [['carousel', 'te_carousel'], ['list', '#1529'], ['grid', 'te_grid']]],

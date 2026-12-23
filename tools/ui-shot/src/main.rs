@@ -18,6 +18,7 @@ mod library {
     pub(crate) const KIND_COLLECTION: i32 = 2;
     pub(crate) const KIND_SYSTEM: i32 = 3;
     pub fn relocalize(_ui: &HomeWindow) {}
+    pub fn follow_background(_ui: &HomeWindow) {}
     /* Any scope: the scene's recent games (no libraryd here). */
     pub(crate) fn fetch_scope_cards(ui: &HomeWindow, scope: String, done: fn(&HomeWindow, String, Vec<HomeCard>)) {
         let cards: Vec<HomeCard> = ui.get_home_recent().iter().collect();
@@ -657,6 +658,12 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
         shot(win, w, h, "theme_qm_right");
     }
     look.set_panel_right(false);
+    /* quick_menu.variant sheet: a floating card with a margin. */
+    look.set_panel_sheet(true);
+    for (w, h) in sizes {
+        shot(win, w, h, "theme_qm_sheet");
+    }
+    look.set_panel_sheet(false);
     qm.set_audio_output_dropdown_open(false);
     /* The volume indicator (component osd): the card, a pill at the top,
      * a bare bar in the centre. */
@@ -2559,7 +2566,17 @@ fn main() {
         ui.set_home_row_on(ModelRc::from(Rc::new(VecModel::from(vec![false, true, false, true]))));
         ui.set_home_row(1);
     })));
+    /* system_logo.images: a system's own logo picture on its card
+     * (theming.md "Per-system art"). */
+    scenes.push(("theme_system_logo", Box::new(|ui| {
+        let logo = slint::Image::load_from_path(std::path::Path::new(
+            "/workspace/package/nuubos/nuubos-emulation/src/shaders/bezel-logo.png")).unwrap_or_default();
+        let m = ui.get_home_systems();
+        if let Some(mut c) = m.row_data(0) { c.has_logo = true; c.logo = logo; m.set_row_data(0, c); }
+    })));
     scenes.push(("theme_apps_page", Box::new(|ui| {
+        let m = ui.get_home_systems();
+        if let Some(mut c) = m.row_data(0) { c.has_logo = false; c.logo = slint::Image::default(); m.set_row_data(0, c); }
         ui.set_home_apps_page(true);
         ui.set_home_row(3);
     })));

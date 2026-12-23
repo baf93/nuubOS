@@ -517,7 +517,8 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
         _ => 0,
     };
     look.set_background_kind(kind);
-    BACKGROUND.with(|b| *b.borrow_mut() = (if kind == 2 { text.clone() } else { String::new() }, String::new()));
+    BG_BASE.with(|b| b.set(kind));
+    BACKGROUND.with(|b| *b.borrow_mut() = (text.clone(), String::new()));
     apply_background(ui, dir);
     look.set_top_bar_minimal(get("top_bar.variant") == Some("minimal"));
     /* Zones: top_bar.<zone>.<n>=item, in order. */
@@ -622,9 +623,40 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     look.set_picker_radius(px("user_picker.radius.px", 0.0, 48.0).unwrap_or(-1.0));
     set_color(color("user_picker.fill"), &|c| look.set_picker_fill(c), &|b| look.set_picker_fill_set(b));
     set_color(color("user_picker.focus_fill"), &|c| look.set_picker_focus(c), &|b| look.set_picker_focus_set(b));
-    if cover_radius_tag() != before {
+    /* system_logo: the glyph, the name only, or the theme's pictures
+     * (system_logo.images.<system id>=path, relative to the theme). */
+    look.set_system_logo(match get("system_logo.variant") { Some("text") => 1, Some("image") => 2, _ => 0 });
+    let logos: Vec<(String, String)> = if get("system_logo.variant") == Some("image") {
+        text.lines()
+            .filter_map(|l| l.strip_prefix("system_logo.images."))
+            .filter_map(|l| l.split_once('='))
+            .filter(|(_, p)| !p.contains(".."))
+            .map(|(id, p)| (id.to_owned(), format!("{dir}/{}", p.trim())))
+            .collect()
+    } else {
+        vec![]
+    };
+    let logos_changed = LOGOS.with(|l| {
+        let mut l = l.borrow_mut();
+        let same = l.len() == logos.len() && l.iter().zip(&logos).all(|((a, _), b)| a == &b.0);
+        if !same {
+            *l = logos.iter().map(|(id, p)| (id.clone(), slint::Image::load_from_path(std::path::Path::new(p)).ok())).collect();
+        }
+        !same
+    });
+    if cover_radius_tag() != before || logos_changed {
         crate::library::relocalize(ui);
     }
+}
+
+thread_local! {
+    /* The theme's system logos, decoded once per theme. */
+    static LOGOS: std::cell::RefCell<Vec<(String, Option<slint::Image>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/* A system's logo from the theme (system_logo image). */
+pub fn system_logo(id: &str) -> Option<slint::Image> {
+    LOGOS.with(|l| l.borrow().iter().find(|(k, _)| k == id).and_then(|(_, i)| i.clone()))
 }
 
 thread_local! {
@@ -632,6 +664,24 @@ thread_local! {
      * (picture path + how it is drawn), so a re-apply or a resize within
      * the class reloads nothing. */
     static BACKGROUND: std::cell::RefCell<(String, String)> = const { std::cell::RefCell::new((String::new(), String::new())) };
+    /* The theme's own background kind, and the system on screen whose
+     * picture replaces it (background.systems). */
+    static BG_BASE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+    static BG_SYSTEM: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/* The system on screen changed (library.rs follow_background): its own
+ * picture when the theme has one, else the theme's background. */
+pub fn background_system(ui: &HomeWindow, sys: &str) {
+    if BG_SYSTEM.with(|s| s.borrow().as_str() == sys) {
+        return;
+    }
+    BG_SYSTEM.with(|s| *s.borrow_mut() = sys.to_owned());
+    let has = BACKGROUND.with(|b| b.borrow().0.contains("background.system."));
+    if has {
+        let dir = LAYOUT_DIR.with(|d| d.borrow().clone());
+        apply_background(ui, &dir);
+    }
 }
 
 /* Home's rows of the theme (screens.home.rows: recent, systems,
@@ -672,17 +722,24 @@ fn apply_background(ui: &HomeWindow, dir: &str) {
     let look = ui.global::<Look>();
     let gl = underlay::available();
     look.set_background_underlay(gl);
-    match look.get_background_kind() {
+    let (class, ..) = class(ui);
+    let sys = BG_SYSTEM.with(|s| s.borrow().clone());
+    let sys_rel = if sys.is_empty() { None } else {
+        BACKGROUND.with(|b| b.borrow().0.lines().find_map(|l| l.strip_prefix(&format!("background.system.{sys}.{class}=")).map(str::to_owned)))
+    };
+    let kind = if sys_rel.is_some() { 2 } else { BG_BASE.with(|b| b.get()) };
+    look.set_background_kind(kind);
+    match kind {
         1 => {
             let rgb = |c: Color| [c.red() as f32 / 255.0, c.green() as f32 / 255.0, c.blue() as f32 / 255.0];
             if gl {
                 underlay::set(ui, Background::Gradient(rgb(look.get_background_from()), rgb(look.get_background_to()), look.get_background_angle()));
             }
+            BACKGROUND.with(|b| b.borrow_mut().1.clear());
         }
         2 => {
-            let (class, ..) = class(ui);
             let (conf, shown) = BACKGROUND.with(|b| b.borrow().clone());
-            let rel = conf.lines().find_map(|l| l.strip_prefix(&format!("background.file.{class}=")).map(str::to_owned));
+            let rel = sys_rel.or_else(|| conf.lines().find_map(|l| l.strip_prefix(&format!("background.file.{class}=")).map(str::to_owned)));
             let path = rel.map(|r| format!("{dir}/{r}")).unwrap_or_default();
             let key = format!("{path}|{gl}");
             if key == shown {
@@ -718,7 +775,10 @@ fn apply_background(ui: &HomeWindow, dir: &str) {
             }
             BACKGROUND.with(|b| b.borrow_mut().1 = key);
         }
-        _ => underlay::set(ui, Background::None),
+        _ => {
+            underlay::set(ui, Background::None);
+            BACKGROUND.with(|b| b.borrow_mut().1.clear());
+        }
     }
 }
 
