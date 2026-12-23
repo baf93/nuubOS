@@ -1,0 +1,24 @@
+From: nuubOS
+Subject: [PATCH] watchdog: sunxi: restart the system before PSCI does
+
+TF-A's H616 SYSTEM_RESET sets the watchdog to its shortest timeout
+(0.5 s) but does not reload the counter. After a clean stop the watchdog
+is off and starts from zero; in an emergency restart (kernel panic with
+panic=N, sysrq b) it is already running, and a counter past 0.5 s never
+fires: the console stays frozen with its last picture. This driver's own
+restart handler reloads the counter, but its priority (128) is just below
+PSCI's (129). Above it, every restart with the module loaded uses it; PSCI
+stays for a restart before that, when nothing has started the watchdog.
+
+--- a/drivers/watchdog/sunxi_wdt.c
++++ b/drivers/watchdog/sunxi_wdt.c
+@@ -315,7 +315,8 @@
+ 
+ 	watchdog_init_timeout(&sunxi_wdt->wdt_dev, timeout, dev);
+ 	watchdog_set_nowayout(&sunxi_wdt->wdt_dev, nowayout);
+-	watchdog_set_restart_priority(&sunxi_wdt->wdt_dev, 128);
++	/* Above PSCI (129), whose reset does not reload a running watchdog. */
++	watchdog_set_restart_priority(&sunxi_wdt->wdt_dev, 192);
+ 
+ 	watchdog_set_drvdata(&sunxi_wdt->wdt_dev, sunxi_wdt);
+ 
