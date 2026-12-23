@@ -15,10 +15,15 @@ Mini included, with today's functions. What counts: the time until Home is
   Works today with the Quick Menu as its own process: it takes nuubUI's DRM
   descriptor with `pidfd_getfd` (one open file, one DRM master). Page flip
   events belong to the open file, so the Quick Menu must never ask for them.
-- To do, decides the whole design: a small Wayland server inside it (xdg_shell,
-  linux-dmabuf straight to the plane, frame callbacks, seat). RetroArch and
-  PPSSPP deliver GL and Vulkan frames through Wayland, so emulators, ports and
-  browser stay as they are. Mesa is loaded only by the game that uses it.
+- Games: `proto/minimal/gamewl.c`, a Wayland server for ONE full-screen client
+  (xdg_shell, linux-dmabuf v4, wl_output, an empty seat). Its buffers go
+  straight on the primary plane, never composed. RetroArch and PPSSPP run
+  unchanged, Vulkan and OpenGL. A buffer is flipped as soon as it is committed
+  and the frame callback goes out when it is on screen; the end of a flip comes
+  from an OUT_FENCE, not from an event. nuubUI lends the screen over
+  `/run/nuubos/kms-lend` (one byte = its last flip is done; hanging up gives it
+  back, also after a crash) and draws nothing meanwhile. Prototype in C, to be
+  merged into nuubUI's process with one atomic commit for game and menu.
 - To do: Home and Quick Menu in one process, for the RAM.
 - Boot: last Home picture -> Home from cached service data -> live data.
 
@@ -87,10 +92,33 @@ CubeXX, 2026-12-23). `NUUBOS_OVERLAY_OFF=1` brings back the off-when-empty way.
 To do: enable and disable in the kernel right after a vblank, so an empty layer
 can go off; what the always-on layer costs in power and bandwidth is not measured.
 
+## Games without labwc (CubeXX, QA profile, 2026-12-23)
+
+Work: GBA (mGBA, Vulkan and GL), PS1 (PCSX ReARMed, Vulkan), PSP (PPSSPP
+standalone, Vulkan). Also pause and Quick Menu over the game, menu with volume
+and a notification together, the closing splash, back to Home.
+
+Same GBA game, Vulkan, 12 s windows, one run on the minimal stack and the
+quietest of four on the product (the earlier ones had boot-time work running):
+
+| | Minimal | Product (labwc) |
+|---|---|---|
+| Emulation speed | 60 | 58-60 |
+| CPU, all four cores | 8.4 % | 13.8 % |
+| Memory available in game | 564 MB | 466 MB |
+
+An indication, not a benchmark: `early.sh` sets the performance governor, and
+the clocks were not recorded. Single dropped frames (33 ms) happen now and then,
+more with the menu in use; commit to screen is 5-14 ms. Press to picture is not
+measured (`tools/latency`).
+
 ## Not tested yet
 
-Any game without labwc, menu and volume together, HDMI, the rotated RG28XX, user
-picker, updates, panels other than 720x720.
+Ports, streaming, video and browser (subsurfaces, shared memory, keyboard and
+pointer are missing in gamewl), the on-screen keyboard, screen casting and night
+light (labwc protocols), HyperSleep during a game, HDMI, the rotated RG28XX,
+user picker, updates, panels other than 720x720, a crash of the game or of
+gamewl.
 
 ## Prototype traps
 
@@ -102,4 +130,4 @@ picker, updates, panels other than 720x720.
 - `early.sh` mounts USERDATA without the product's check; a real version must
   keep it.
 - Tools: `proto/minimal/` (`build-home.sh`, `early.sh` = one test boot that
-  restores the normal inittab first, `shot.c`, `planes.c`, `floor.c`).
+  restores the normal inittab first, `build-gamewl.sh`, `shot.c`, `shotplanes.c`, `planes.c`, `floor.c`).

@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -205,6 +205,18 @@ fn qoi(px: &[Xrgb], w: usize, h: usize) -> Vec<u8> {
     out
 }
 
+/* Where a game asks for the screen (proto/minimal/gamewl.c). It gets one byte
+ * once our last flip is done; the screen is ours again when it hangs up. */
+const LEND: &str = "/run/nuubos/kms-lend";
+
+fn lender() -> Option<UnixListener> {
+    let _ = std::fs::remove_file(LEND);
+    let l = UnixListener::bind(LEND).ok()?;
+    std::fs::set_permissions(LEND, std::os::unix::fs::PermissionsExt::from_mode(0o600)).ok()?;
+    l.set_nonblocking(true).ok()?;
+    Some(l)
+}
+
 type Job = Box<dyn FnOnce() + Send>;
 
 #[derive(Default)]
@@ -262,6 +274,9 @@ impl Platform for Kms {
         let boot_trace = std::env::var_os("NUUBOS_UI_TRACE").is_some();
         let mut since = Instant::now();
         let mut first = true;
+        let lend = lender();
+        let mut lent: Option<UnixStream> = None;
+        let mut told = false;
         loop {
             loop {
                 let job = {
@@ -275,7 +290,11 @@ impl Platform for Kms {
             slint::platform::update_timers_and_animations();
 
             let mut out = self.output.borrow_mut();
-            if !out.flipping {
+            if !out.flipping && !told {
+                if let Some(l) = &lent { let _ = (&*l).write(&[1]); told = true; }
+            }
+            /* Lent: nothing is drawn, the CPU is the game's. */
+            if !out.flipping && lent.is_none() {
                 let mut failed = None;
                 let shown = self.window.draw_if_needed(|r| {
                     let t0 = Instant::now();
@@ -311,13 +330,27 @@ impl Platform for Kms {
 
             /* While a flip is on its way its event wakes the loop: one frame per refresh. */
             let mut wait = slint::platform::duration_until_next_timer_update();
-            if self.window.has_active_animations() && !out.flipping { wait = Some(Duration::ZERO); }
+            if self.window.has_active_animations() && !out.flipping && lent.is_none() { wait = Some(Duration::ZERO); }
             let ms = wait.map_or(-1, |d| d.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32);
-            let mut fds = [PollFd { fd: out.card.0.as_raw_fd(), events: 1, revents: 0 }, PollFd { fd: self.woken.as_raw_fd(), events: 1, revents: 0 }];
-            unsafe { poll(fds.as_mut_ptr(), 2, ms) };
+            let lender_fd = lent.as_ref().map(|l| l.as_raw_fd()).or(lend.as_ref().map(|l| l.as_raw_fd())).unwrap_or(-1);
+            let mut fds = [PollFd { fd: out.card.0.as_raw_fd(), events: 1, revents: 0 }, PollFd { fd: self.woken.as_raw_fd(), events: 1, revents: 0 },
+                PollFd { fd: lender_fd, events: 1, revents: 0 }];
+            unsafe { poll(fds.as_mut_ptr(), 3, ms) };
             if fds[0].revents != 0 {
                 for e in out.card.receive_events().map_err(|e| PlatformError::Other(format!("display events: {e}")))? {
                     if let Event::PageFlip(_) = e { out.flipping = false; }
+                }
+            }
+            if fds[2].revents != 0 {
+                if lent.take().is_some() {
+                    /* The mode is set again, not flipped: the game's buffer may
+                     * have another format, and ours are copied whole. */
+                    out.lit = false;
+                    for t in &mut out.targets { t.used = false; }
+                    self.window.request_redraw();
+                } else if let Some(Ok((l, _))) = lend.as_ref().map(|l| l.accept()) {
+                    told = false;
+                    lent = Some(l);
                 }
             }
             if fds[1].revents != 0 { let _ = (&self.woken).read(&mut [0u8; 256]); }
