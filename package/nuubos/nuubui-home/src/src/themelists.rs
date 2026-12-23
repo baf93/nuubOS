@@ -82,8 +82,24 @@ impl ListSpec {
                 (h * 0.75, h)
             }
         };
-        let iw = if self.iw > 0.0 { self.iw } else { w };
-        let ih = if self.ih > 0.0 { self.ih } else { h };
+        let mut iw = if self.iw > 0.0 { self.iw } else { w };
+        let mut ih = if self.ih > 0.0 { self.ih } else { h };
+        /* A theme's card size never spills out of its list (a square
+         * screen gives a % wide list less room): shrunk, same shape. The
+         * room keeps the focus zoom and its ring inside (home.slint pad). */
+        if self.iw > 0.0 && self.ih > 0.0 {
+            let ring = 16.0;
+            let k = match self.layout {
+                GRID if self.cols > 0 => (self.w - ring - gap * (self.cols - 1) as f32) / self.cols as f32 / (iw * self.scale.max(1.0)),
+                LIST | WHEEL => (self.w - ring) / (iw * self.scale.max(1.0)),
+                _ if self.vertical => (self.w - ring) / (iw * self.scale.max(1.0)),
+                _ => (self.h - ring) / (ih * self.scale.max(1.0)),
+            };
+            if k > 0.0 && k < 1.0 {
+                iw *= k;
+                ih *= k;
+            }
+        }
         /* A grid fits as many columns as its card size allows. */
         let cols = if self.layout == GRID && self.cols <= 0 {
             (((self.w + gap) / (iw + gap)).floor() as i32).max(1)
@@ -136,7 +152,16 @@ pub fn configure(ui: &HomeWindow, specs: Vec<ListSpec>, u: f32) {
         let old: Vec<Live> = std::mem::take(&mut e.lists);
         for spec in specs {
             let (iw, ih, cols) = spec.card(u);
-            let tmpl = ModelRc::new(VecModel::from(spec.tmpl.clone()));
+            /* A card shrunk to fit its list: its template with it. */
+            let f = if spec.iw > 0.0 { iw / spec.iw } else { 1.0 };
+            let tmpl = ModelRc::new(VecModel::from(spec.tmpl.iter().map(|e| {
+                let mut e = e.clone();
+                if f != 1.0 {
+                    e.x *= f; e.y *= f; e.w *= f; e.h *= f;
+                    e.size *= f; e.radius *= f; e.border_w *= f; e.shadow *= f;
+                }
+                e
+            }).collect::<Vec<_>>()));
             let prev = old.iter().find(|l| l.spec.id == spec.id && l.spec.bind == spec.bind && l.spec.scope == spec.scope);
             e.lists.push(Live {
                 cards: prev.map(|p| p.cards.clone()).unwrap_or_default(),
@@ -151,9 +176,10 @@ pub fn configure(ui: &HomeWindow, specs: Vec<ListSpec>, u: f32) {
                 spec,
             });
         }
-        if e.active >= e.lists.len() {
-            e.active = 0;
-        }
+        /* The focus stays on the same list across a re-layout; a new
+         * set of lists starts on the first one (the theme's order). */
+        let was = old.get(e.active).map(|l| l.spec.id.clone());
+        e.active = was.and_then(|id| e.lists.iter().position(|l| l.spec.id == id)).unwrap_or(0);
         /* Start on the first list that is not a follower. */
         if !old.is_empty() && e.lists.is_empty() {
             e.active = 0;

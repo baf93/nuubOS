@@ -3905,9 +3905,19 @@ component DetailsActionsView inherits Rectangle {
             }
         }
     }
+    /* Down: the column scrolls to keep the focused action in the box. */
+    property <length> bh: 42px * root.s;
+    property <length> col-h: root.actions.length * (root.bh + root.el.gap) - root.el.gap;
+    property <length> off: root.el.dir != 1 ? 0px
+        : clamp(root.index * (root.bh + root.el.gap) + root.bh + 6px - root.height, 0px, max(0px, root.col-h + 6px - root.height));
+    clip: root.el.dir == 1;
     if root.el.dir == 1: VerticalLayout {
+        y: 5px - root.off;
+        height: root.col-h;
+        padding-left: 5px; padding-right: 5px;
         spacing: root.el.gap;
         alignment: start;
+        animate y { duration: 140ms * Motion.factor; easing: ease-out; }
         for action[i] in root.actions: HorizontalLayout {
             alignment: root.el.align == 1 ? center : root.el.align == 2 ? end : stretch;
             DetailActionButton {
@@ -3916,7 +3926,7 @@ component DetailsActionsView inherits Rectangle {
                 s: root.s;
                 labels: root.el.labels;
                 fill: root.el.labels && root.el.align == 0;
-                fill-w: root.width;
+                fill-w: root.width - 10px;
             }
         }
     }
@@ -4059,6 +4069,15 @@ component ThemeListView inherits Rectangle {
                 border-width: Look.focus-width;
                 border-color: Look.focus-ink(Theme.accent);
             }
+        }
+        /* The chosen card of a list the focus has left (a system whose
+         * games another list shows): a quiet mark, so the choice stays
+         * visible. */
+        if item.on && !root.l.active && root.l.items.length > 1: Rectangle {
+            x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
+            border-radius: 12px;
+            border-width: 2px;
+            border-color: Theme.accent.transparentize(0.45);
         }
     }
 }
