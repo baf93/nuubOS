@@ -7,7 +7,8 @@
 //! for the CPU: blending reads the pixels, and there that is very slow.
 
 use drm::buffer::{Buffer, DrmFourcc};
-use drm::control::{connector, crtc, dumbbuffer::DumbBuffer, framebuffer, Device as ControlDevice, Event, Mode, ModeTypeFlags, PageFlipFlags};
+use drm::control::{connector, crtc, dumbbuffer::DumbBuffer, framebuffer, Device as ControlDevice, Mode, ModeTypeFlags};
+use nuubos_quick_menu::screen;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PhysicalRegion, PremultipliedRgbaColor, RepaintBufferType, TargetPixel};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter, WindowEvent};
 use slint::{EventLoopError, PhysicalSize, PlatformError};
@@ -15,7 +16,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -131,12 +132,13 @@ impl Output {
             } else {
                 self.copy(t, None);
             }
-            self.card.page_flip(self.crtc, t.fb, PageFlipFlags::EVENT, None)?;
-            self.flipping = true;
+            /* False: a game has just taken the screen. */
+            self.flipping = unsafe { screen::screen_show(screen::HOME, t.fb.into(), self.width as i32, self.height as i32) };
         } else {
             self.copy(&self.targets[n], None);
             self.card.set_crtc(self.crtc, Some(self.targets[n].fb), (0, 0), &[self.conn], Some(self.mode))?;
             self.lit = true;
+            if !unsafe { screen::screen_start(self.card.0.as_raw_fd()) } { return Err(std::io::Error::other("no planes")); }
         }
         self.targets[n].used = true;
         self.next = 1 - n;
@@ -205,18 +207,6 @@ fn qoi(px: &[Xrgb], w: usize, h: usize) -> Vec<u8> {
     out
 }
 
-/* Where a game asks for the screen (proto/minimal/gamewl.c). It gets one byte
- * once our last flip is done; the screen is ours again when it hangs up. */
-const LEND: &str = "/run/nuubos/kms-lend";
-
-fn lender() -> Option<UnixListener> {
-    let _ = std::fs::remove_file(LEND);
-    let l = UnixListener::bind(LEND).ok()?;
-    std::fs::set_permissions(LEND, std::os::unix::fs::PermissionsExt::from_mode(0o600)).ok()?;
-    l.set_nonblocking(true).ok()?;
-    Some(l)
-}
-
 type Job = Box<dyn FnOnce() + Send>;
 
 #[derive(Default)]
@@ -249,7 +239,10 @@ struct Kms {
 
 #[repr(C)]
 struct PollFd { fd: i32, events: i16, revents: i16 }
-extern "C" { fn poll(fds: *mut PollFd, n: std::ffi::c_ulong, timeout: i32) -> i32; }
+extern "C" {
+    fn poll(fds: *mut PollFd, n: std::ffi::c_ulong, timeout: i32) -> i32;
+    fn read(fd: i32, to: *mut u8, n: usize) -> isize;
+}
 
 fn r_area(o: &Output, pixels: u64) -> u64 { pixels * 100 / (o.width * o.height) as u64 }
 
@@ -274,9 +267,7 @@ impl Platform for Kms {
         let boot_trace = std::env::var_os("NUUBOS_UI_TRACE").is_some();
         let mut since = Instant::now();
         let mut first = true;
-        let lend = lender();
-        let mut lent: Option<UnixStream> = None;
-        let mut told = false;
+        let mut lent = false;
         loop {
             loop {
                 let job = {
@@ -290,11 +281,8 @@ impl Platform for Kms {
             slint::platform::update_timers_and_animations();
 
             let mut out = self.output.borrow_mut();
-            if !out.flipping && !told {
-                if let Some(l) = &lent { let _ = (&*l).write(&[1]); told = true; }
-            }
             /* Lent: nothing is drawn, the CPU is the game's. */
-            if !out.flipping && lent.is_none() {
+            if !out.flipping && !lent {
                 let mut failed = None;
                 let shown = self.window.draw_if_needed(|r| {
                     let t0 = Instant::now();
@@ -318,6 +306,9 @@ impl Platform for Kms {
                 if let Some(e) = failed { return Err(PlatformError::Other(format!("display: {e}"))); }
                 if shown && first && out.lit {
                     first = false;
+                    /* Home is there: now the menu and the place for games. */
+                    unsafe { screen::gamewl_start(out.card.0.as_raw_fd()) };
+                    if let Ok(card) = out.card.0.try_clone() { nuubos_quick_menu::start_inside(card.into()); }
                     eprintln!("nuubui-home: kms: first frame, uptime {}", uptime());
                 }
             }
@@ -330,28 +321,22 @@ impl Platform for Kms {
 
             /* While a flip is on its way its event wakes the loop: one frame per refresh. */
             let mut wait = slint::platform::duration_until_next_timer_update();
-            if self.window.has_active_animations() && !out.flipping && lent.is_none() { wait = Some(Duration::ZERO); }
+            if self.window.has_active_animations() && !out.flipping && !lent { wait = Some(Duration::ZERO); }
             let ms = wait.map_or(-1, |d| d.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32);
-            let lender_fd = lent.as_ref().map(|l| l.as_raw_fd()).or(lend.as_ref().map(|l| l.as_raw_fd())).unwrap_or(-1);
-            let mut fds = [PollFd { fd: out.card.0.as_raw_fd(), events: 1, revents: 0 }, PollFd { fd: self.woken.as_raw_fd(), events: 1, revents: 0 },
-                PollFd { fd: lender_fd, events: 1, revents: 0 }];
-            unsafe { poll(fds.as_mut_ptr(), 3, ms) };
+            let shown = if out.lit { unsafe { screen::screen_event(screen::HOME) } } else { -1 };
+            let mut fds = [PollFd { fd: shown, events: 1, revents: 0 }, PollFd { fd: self.woken.as_raw_fd(), events: 1, revents: 0 }];
+            unsafe { poll(fds.as_mut_ptr(), 2, ms) };
             if fds[0].revents != 0 {
-                for e in out.card.receive_events().map_err(|e| PlatformError::Other(format!("display events: {e}")))? {
-                    if let Event::PageFlip(_) = e { out.flipping = false; }
-                }
-            }
-            if fds[2].revents != 0 {
-                if lent.take().is_some() {
-                    /* The mode is set again, not flipped: the game's buffer may
-                     * have another format, and ours are copied whole. */
-                    out.lit = false;
+                let mut n = [0u8; 8];
+                unsafe { read(shown, n.as_mut_ptr(), 8) };
+                let game = unsafe { screen::screen_owner() } != screen::HOME;
+                if lent && !game {
+                    /* Ours again: copied whole. */
                     for t in &mut out.targets { t.used = false; }
                     self.window.request_redraw();
-                } else if let Some(Ok((l, _))) = lend.as_ref().map(|l| l.accept()) {
-                    told = false;
-                    lent = Some(l);
                 }
+                lent = game;
+                out.flipping = !game && unsafe { screen::screen_busy() };
             }
             if fds[1].revents != 0 { let _ = (&self.woken).read(&mut [0u8; 256]); }
         }
@@ -368,8 +353,24 @@ pub fn mark(what: &str) {
     if std::env::var_os("NUUBOS_UI_TRACE").is_some() { eprintln!("nuubui-home: kms: mark up {} {what}", uptime()); }
 }
 
+extern "C" {
+    fn prctl(option: i32, a: std::ffi::c_ulong, b: std::ffi::c_ulong, c: std::ffi::c_ulong, d: std::ffi::c_ulong) -> i32;
+    fn mallopt(param: i32, value: i32) -> i32;
+}
+
+/* Less memory for the whole process, before its threads start: no 2 MB pages
+ * (they stay whole for a few used KB; games keep them) and two heaps instead
+ * of one per thread. NUUBOS_UI_LEAN=0: without, to compare. */
+fn lean() {
+    const PR_SET_THP_DISABLE: i32 = 41;
+    const M_ARENA_MAX: i32 = -8;
+    if std::env::var("NUUBOS_UI_LEAN").as_deref() == Ok("0") { return; }
+    unsafe { prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0); mallopt(M_ARENA_MAX, 2); }
+}
+
 /* True when nuubUI now draws straight to the panel. */
 pub fn install() -> bool {
+    lean();
     let output = match Output::open() {
         Ok(o) => o,
         Err(e) => { eprintln!("nuubui-home: kms: {e}"); return false; }

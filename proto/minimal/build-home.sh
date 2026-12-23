@@ -8,14 +8,15 @@ MAIN="$(cd "$1" && pwd)"; MODE="${2:-fast}" PKG="${3:-nuubui-home}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; OUT="$ROOT/output/minimal"
 [ -z "$(docker ps -q)" ] || { echo "another build is running"; exit 1; }
 mkdir -p "$OUT/$PKG" "$OUT/target"
-rsync -a --delete --exclude vendor "$ROOT/package/nuubos/$PKG/src/" "$OUT/$PKG/"
+for p in nuubui-home nuubos-quick-menu; do rsync -a --delete --exclude vendor "$ROOT/package/nuubos/$p/src/" "$OUT/$p/"; done
 if [ ! -d "$OUT/$PKG/vendor/i-slint-core" ]; then
     mkdir -p "$OUT/$PKG/vendor/i-slint-core"
     tar -xzf "$MAIN"/dl/br-cargo-home/registry/cache/*/i-slint-core-1.18.1.crate -C "$OUT/$PKG/vendor/i-slint-core" --strip-components=1
     for p in "$ROOT"/patches/packages/i-slint-core/*.patch; do patch -s -d "$OUT/$PKG/vendor/i-slint-core" -p1 <"$p"; done
 fi
 LTO=true CGU=1; [ "$MODE" = release ] || { LTO=off CGU=16; }
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+[ "$MODE" = release ] || { "$ROOT/proto/minimal/build-screen.sh" "$MAIN"; DEV="-e NUUBOS_SCREEN_LIB=/proto/lib"; }
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp ${DEV:-} \
     -e CARGO_HOME=/workspace/dl/br-cargo-home -e CARGO_TARGET_DIR=/proto/target \
     -e CARGO_PROFILE_RELEASE_LTO=$LTO -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$CGU \
     -e CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/workspace/output/h700/host/bin/aarch64-buildroot-linux-gnu-gcc \

@@ -1,6 +1,7 @@
 mod gpu;
 mod ime;
 mod kms;
+pub mod screen;
 mod splash;
 mod splash_core;
 slint::include_modules!();
@@ -6905,11 +6906,13 @@ fn handle_event(
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all("/run/nuubos")?;
-    fs::write(PIDFILE, format!("{}\n", std::process::id()))?;
+    let inside = kms::CARD.get().is_some();
+    /* As a thread of nuubUI the pid is not ours to be stopped by. */
+    if !inside { fs::write(PIDFILE, format!("{}\n", std::process::id()))?; }
     let _ = fs::remove_file(MAPPED_FILE);
     let _ = fs::remove_file(SURFACE_FILE);
 
-    let screen = if std::env::var("NUUBOS_UI_OUTPUT").as_deref() == Ok("kms") { Some(kms::Screen::open()?) } else { None };
+    let screen = if inside { Some(kms::Screen::open()?) } else { None };
     let conn = if screen.is_some() { Conn::Kms } else { Conn::Wayland(Connection::connect_to_env()?) };
 
     let software = std::env::var("NUUBOS_UI_RENDERER").map(|v| v == "software").unwrap_or(false);
@@ -7550,7 +7553,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn main() {
+pub fn main() {
     eprintln!("quick-menu: start pid={}", std::process::id());
 
     if let Err(error) = run() {
@@ -7561,4 +7564,13 @@ fn main() {
         let _ = fs::remove_file(STATE_FILE);
         std::process::exit(1);
     }
+}
+
+/* The menu as a thread of nuubUI's process, which owns the display. */
+pub fn start_inside(card: std::os::fd::OwnedFd) {
+    let _ = kms::CARD.set(card);
+    let started = thread::Builder::new().name("quick menu".into()).stack_size(8 << 20).spawn(|| {
+        if let Err(error) = run() { eprintln!("quick-menu: fatal={error}"); }
+    });
+    if let Err(error) = started { eprintln!("quick-menu: {error}"); }
 }

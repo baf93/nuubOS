@@ -2545,6 +2545,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuubos-quick-menu"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "drm",
+ "glutin",
+ "raw-window-handle",
+ "slint",
+ "slint-build",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "wayland-scanner",
+]
+
+[[package]]
 name = "nuubui-home"
 version = "0.1.0"
 dependencies = [
@@ -2552,6 +2569,7 @@ dependencies = [
  "glow",
  "i-slint-core",
  "image",
+ "nuubos-quick-menu",
  "slint",
  "slint-build",
  "zbus",

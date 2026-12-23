@@ -25,7 +25,7 @@ mount -t ext4 -o rw,noatime "$D" /state; m state
 # After the picture, not beside it: both read the card.
 [ -f /root/home.zst ] && zstd -qdc /root/home.zst > /dev/nuubui-home && chmod +x /dev/nuubui-home && BIN=/dev/nuubui-home
 m unpacked
-NUUBOS_UI_OUTPUT=kms NUUBOS_UI_STATS=1 NUUBOS_UI_TRACE=1 NUUBOS_UI_WARM=/state/cache/ui-warm setsid $BIN >/run/nuubos/kms.txt 2>&1 </dev/null &
+LD_LIBRARY_PATH=/root/kms NUUBOS_UI_OUTPUT=kms NUUBOS_UI_STATS=1 NUUBOS_UI_TRACE=1 NUUBOS_UI_WARM=/state/cache/ui-warm setsid $BIN >/run/nuubos/kms.txt 2>&1 </dev/null &
 m home launched
 . /usr/lib/nuubos/partitions.sh
 mkdir -p /userdata; mount -t exfat -o rw,noatime,fmask=0022,dmask=0022,iocharset=utf8,errors=remount-ro "$(nuubos_partition "$NUUBOS_PART_USERDATA")" /userdata
@@ -35,4 +35,6 @@ if [ -n "$SHOTS" ]; then
 		sleep 0.4; read -r u _ < /proc/uptime; /root/shot > /run/nuubos/s-$u.raw 2>/dev/null; done) </dev/null >/dev/null 2>&1 &
 fi
 [ -n "$HOLD" ] && sleep "$HOLD"
+# The product's governor once Home is up.
+(sleep 5; echo schedutil > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor) </dev/null >/dev/null 2>&1 &
 m go on

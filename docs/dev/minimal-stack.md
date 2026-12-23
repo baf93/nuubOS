@@ -9,22 +9,19 @@ Mini included, with today's functions. What counts: the time until Home is
 - nuubUI (the same Slint UI and theme engine) draws by CPU straight to KMS
   (`nuubui-home/src/src/kmsui.rs`, `NUUBOS_UI_OUTPUT=kms`): no compositor, EGL
   or Mesa. Input already comes from inputd, not from Wayland.
-- Small compositor of our own (the user's idea), not a general one: the game or
-  Home below, ONE full-screen transparent layer above, on which menu, stream HUD
-  and notifications are composed together (`nuubos-quick-menu/src/src/kms.rs`).
-  Works today with the Quick Menu as its own process: it takes nuubUI's DRM
-  descriptor with `pidfd_getfd` (one open file, one DRM master). Page flip
-  events belong to the open file, so the Quick Menu must never ask for them.
-- Games: `proto/minimal/gamewl.c`, a Wayland server for ONE full-screen client
-  (xdg_shell, linux-dmabuf v4, wl_output, an empty seat). Its buffers go
-  straight on the primary plane, never composed. RetroArch and PPSSPP run
-  unchanged, Vulkan and OpenGL. A buffer is flipped as soon as it is committed
-  and the frame callback goes out when it is on screen; the end of a flip comes
-  from an OUT_FENCE, not from an event. nuubUI lends the screen over
-  `/run/nuubos/kms-lend` (one byte = its last flip is done; hanging up gives it
-  back, also after a crash) and draws nothing meanwhile. Prototype in C, to be
-  merged into nuubUI's process with one atomic commit for game and menu.
-- To do: Home and Quick Menu in one process, for the RAM.
+- One process, nuubUI: Home, the Quick Menu (its crate as a library, a thread
+  with its own Slint platform) and the small compositor in C
+  (`nuubos-quick-menu/src/csrc/`). On labwc the Quick Menu is still its own
+  program (`program.rs`).
+- `screen.c` is the display's only hand: Home or the game on the primary plane,
+  ONE full-screen transparent layer above (menu, stream HUD, notifications),
+  both in one atomic commit per refresh. Two writers each take a refresh from
+  the other (dropped frames with the menu in use, when it was a process of its
+  own). A menu picture waits up to 25 ms for a moving game's next one.
+- `gamewl.c`: a Wayland server for ONE full-screen client (xdg_shell,
+  linux-dmabuf v4, wl_output, an empty seat). Its buffers go straight on the
+  primary plane, never composed. RetroArch, PPSSPP and Pocket Native run
+  unchanged, Vulkan and OpenGL.
 - Boot: last Home picture -> Home from cached service data -> live data.
 
 ## Caches
@@ -79,7 +76,9 @@ afterwards. A still 2 MB picture drawn by the first program: 1.08.
   over the primary works (`proto/minimal/planes.c`, plane state checked, not
   yet looked at on the panel).
 - RAM (PSS): product Home 122 MB + Quick Menu 72 + labwc 38 = ~231; prototype
-  Home 84-87 + Quick Menu 31 = ~118. Goal: 40-50 in all.
+  with two processes ~118-126; one process without 2 MB pages and with two
+  malloc arenas (`kmsui.rs` `lean()`) 87, measured right after the start (later
+  zram makes PSS look smaller: add SwapPss). Goal: 40-50.
 - Large redraws take 30-45 ms (~25-30 fps): to be made faster.
 
 ## The overlay plane on DE33
@@ -107,15 +106,51 @@ quietest of four on the product (the earlier ones had boot-time work running):
 | CPU, all four cores | 8.4 % | 13.8 % |
 | Memory available in game | 564 MB | 466 MB |
 
-An indication, not a benchmark: `early.sh` sets the performance governor, and
-the clocks were not recorded. Single dropped frames (33 ms) happen now and then,
-more with the menu in use; commit to screen is 5-14 ms. Press to picture is not
-measured (`tools/latency`).
+An indication, not a benchmark: `early.sh` set the performance governor then,
+and the clocks were not recorded.
+
+## Input delay and frame rate (when a game may start its next frame)
+
+Measured on the CubeXX, QA profile, 2026-12-23, same script on both, schedutil on
+both, product measured at 2 min of uptime. Press to picture with
+`tools/latency` (n=25-30, random phase: 8.3 ms of it is the wait for the next
+refresh at 60 Hz, which nothing removes):
+
+| | Product (labwc) | Minimal |
+|---|---|---|
+| NES, Vulkan | 23.3 ms | 13.8 |
+| PS1, Vulkan | 22.7 | 15.8 |
+| PSP, PPSSPP standalone | 79.0 | 25.8 (median 20.3, max 72) |
+| Crazy Taxi slot 9, new pictures in 10 s | 433, 534 | 516 (performance), 436 |
+
+Crazy Taxi varies as much between runs as between systems: no gain shown. The
+2026-12-22 figures in input.md for labwc were lower (12.5, 15.6, 56.6 ms).
+
+What it took, each found by a wrong version first:
+- Callback when the picture is on screen: CPU and GPU take turns, Mario Kart 7
+  (GL) 30-48 fps. A client must be able to go on at the vblank its frame missed.
+- Holding back the callback of a picture that already waits: two pictures every
+  three refreshes, a steady 40 fps. Always at the vblank: 58-60, but the extra
+  picture then never leaves the queue (more input delay, felt by the user).
+- Now each frame's cost is measured (callback to the end of its GPU work, a sync
+  file exported from the buffer; 3 outliers in 64 let go). It fits in a refresh:
+  callback at next vblank - cost - 2 ms. It does not: callback at each vblank.
+- A Vulkan client with two images starts its frame when it gets an image back,
+  not at the callback: the buffer that left the screen is returned with the
+  callback (26 -> 16 ms on PS1).
+- RetroArch's own automatic frame delay fights with this: off
+  (`video_frame_delay_auto = "false"`; in the tests by a wrapper, to be done in
+  emud on this stack).
+- Margin 500-2000 us: no difference beyond the noise; 2000 kept.
+- A client that has left the screen still needs its callbacks, or RetroArch hangs
+  ~20 s when it closes.
+
+Menu, volume and scrolling over a GBA game: 60.0 fps, no missed refresh.
 
 ## Not tested yet
 
 Ports, streaming, video and browser (subsurfaces, shared memory, keyboard and
-pointer are missing in gamewl), the on-screen keyboard, screen casting and night
+pointer are missing in gamewl.c), the on-screen keyboard, screen casting and night
 light (labwc protocols), HyperSleep during a game, HDMI, the rotated RG28XX,
 user picker, updates, panels other than 720x720, a crash of the game or of
 gamewl.
@@ -130,4 +165,4 @@ gamewl.
 - `early.sh` mounts USERDATA without the product's check; a real version must
   keep it.
 - Tools: `proto/minimal/` (`build-home.sh`, `early.sh` = one test boot that
-  restores the normal inittab first, `build-gamewl.sh`, `shot.c`, `shotplanes.c`, `planes.c`, `floor.c`).
+  restores the normal inittab first, `build-screen.sh` = csrc as a shared library in seconds, `shot.c`, `shotplanes.c`, `planes.c`, `floor.c`).

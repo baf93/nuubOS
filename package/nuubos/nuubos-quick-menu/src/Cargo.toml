@@ -22,6 +22,16 @@ drm = "=0.14.1"
 
 [build-dependencies]
 slint-build = "=1.18.1"
+cc = "=1.5.1"
+
+# Also a library: on the minimal stack the menu is a thread of nuubUI.
+[lib]
+name = "nuubos_quick_menu"
+path = "src/main.rs"
+
+[[bin]]
+name = "nuubos-quick-menu"
+path = "src/program.rs"
 
 [profile.release]
 panic = "abort"

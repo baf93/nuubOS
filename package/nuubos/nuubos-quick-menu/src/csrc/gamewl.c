@@ -1,49 +1,58 @@
 /* The game half of the small compositor (minimal stack prototype): a Wayland
- * server for ONE full-screen client whose GPU buffers go straight on the
- * primary plane, never composed. The Quick Menu's layer stays above it.
+ * server, a thread of nuubUI, for ONE full-screen client whose GPU buffers go
+ * straight on the primary plane (screen.c), never composed.
  *
- * nuubUI's open DRM file is used (one DRM master). nuubUI lends the screen
- * over /run/nuubos/kms-lend: connect, read one byte = its last flip is done;
- * closing the connection gives the screen back, also if this process dies.
- * Page flip events belong to the open file, so the end of each flip comes from
- * an OUT_FENCE instead.
- *
- * A buffer is flipped as soon as the client commits it and the frame callback
- * is sent when it is on screen, so a frame waits at most for the next vblank. */
+ * When a game may start its next frame (its frame callback) decides both the
+ * input delay and the speed. Each frame's cost is measured, from the callback
+ * to the end of its GPU work (a sync file of the buffer), and:
+ *  - it fits in a refresh: the callback goes out as late as the next vblank
+ *    allows (cost + margin before it), so the input read is the latest. The
+ *    buffer that left the screen goes back with it: a client with two images
+ *    (Vulkan) starts its frame when it gets one, not at the callback;
+ *  - it does not: the callback goes out at every vblank, so the CPU works on
+ *    the next frame beside the GPU. One picture more waits, the price of the
+ *    speed; it is gone as soon as the cost fits again.
+ */
 #define _GNU_SOURCE
-#include <dirent.h>
 #include <drm_fourcc.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
+#include <sys/timerfd.h>
+#include <sys/ioctl.h>
 #include <sys/un.h>
+#include <linux/dma-buf.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-server.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#include "screen.h"
 #include "linux-dmabuf-v1.h"
 #include "xdg-shell.h"
 
-#define LEND "/run/nuubos/kms-lend"
+#define RUNTIME "/run/nuubos/wayland-runtime"
 #define SOCKET_NAME "wayland-0"
+#define MARGIN "/run/nuubos/gamewl-margin"	/* us, to compare */
 #define SAY(...) do { fprintf(stderr, "gamewl: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 
 struct buf { /* a client's dma-buf on our DRM file */
 	struct wl_resource *res; /* NULL once the client destroyed it */
 	uint32_t fb;
 	int width, height;
+	int fd; /* the dma-buf, for its fences */
+	int64_t start, commit; /* its callback (0: unknown), its commit */
 	bool busy; /* on screen, on its way there, or waiting */
 };
 
 struct surface {
+	struct wl_list link;
 	struct wl_resource *res, *xdg, *top;
 	struct wl_resource *next; /* attached, not committed */
 	struct wl_listener next_gone;
@@ -55,14 +64,18 @@ struct params { int fd, plane; uint32_t offset, stride; uint64_t modifier; bool 
 
 static struct wl_display *display;
 static struct wl_event_loop *loop;
-static int card = -1, lend = -1, fence = -1;
-static uint32_t crtc, plane, p_fb, p_crtc, p_src[4], p_dst[4], p_out;
+static int card = -1;
 static int width, height, refresh_mhz;
 static struct buf *shown, *flying, *waiting;
+static struct wl_list surfaces;
 static struct surface *game;
-static struct wl_event_source *fence_source, *retry, *idle, *drop;
-static struct buf *last;	/* on screen until nuubUI has its own back */
-static struct { int64_t since, prev, asked, lat, worst; int frames, busy; } st;
+static struct wl_event_source *idle, *drop, *ready_source;
+static int clock_fd = -1;	/* when the next callback goes out */
+static struct buf *drawing;	/* the last committed, its GPU work watched */
+static struct buf *held;	/* off screen, given back with the next callback */
+static int64_t margin = 2000, period, vblank, called, ready_at, cost;
+static struct buf *old[4];	/* on screen until nuubUI's own picture is */
+static struct { int64_t since, prev, asked, lat, worst; int frames, missed; } st;
 
 static int64_t now_us(void)
 {
@@ -71,100 +84,12 @@ static int64_t now_us(void)
 	return t.tv_sec * 1000000LL + t.tv_nsec / 1000;
 }
 
-/* ---- display ---- */
-
-static int owner_card(void)
-{
-	DIR *proc = opendir("/proc");
-	struct dirent *e;
-	int got = -1;
-	while (got < 0 && proc && (e = readdir(proc))) {
-		char path[300], text[64] = "";
-		int pid = atoi(e->d_name), f;
-		struct dirent *d;
-		if (pid <= 0) continue;
-		snprintf(path, sizeof path, "/proc/%d/comm", pid);
-		if ((f = open(path, O_RDONLY | O_CLOEXEC)) < 0) continue;
-		if (read(f, text, sizeof text - 1) < 0) text[0] = 0;
-		close(f);
-		if (strcmp(text, "nuubui-home\n")) continue;
-		snprintf(path, sizeof path, "/proc/%d/fd", pid);
-		DIR *fds = opendir(path);
-		while (got < 0 && fds && (d = readdir(fds))) {
-			char link[300];
-			snprintf(path, sizeof path, "/proc/%d/fd/%s", pid, d->d_name);
-			ssize_t n = readlink(path, link, sizeof link - 1);
-			if (n < 0 || (link[n] = 0, strncmp(link, "/dev/dri/card", 13))) continue;
-			int p = syscall(SYS_pidfd_open, pid, 0);
-			if (p < 0) continue;
-			got = syscall(SYS_pidfd_getfd, p, atoi(d->d_name), 0);
-			close(p);
-		}
-		if (fds) closedir(fds);
-	}
-	if (proc) closedir(proc);
-	return got;
-}
-
-static uint32_t prop(uint32_t obj, uint32_t type, const char *name, uint64_t *value)
-{
-	drmModeObjectProperties *all = drmModeObjectGetProperties(card, obj, type);
-	uint32_t id = 0;
-	for (uint32_t i = 0; all && i < all->count_props; i++) {
-		drmModePropertyRes *p = drmModeGetProperty(card, all->props[i]);
-		if (p && !strcmp(p->name, name)) {
-			id = p->prop_id;
-			if (value) *value = all->prop_values[i];
-		}
-		drmModeFreeProperty(p);
-	}
-	drmModeFreeObjectProperties(all);
-	return id;
-}
-
-static bool open_display(void)
-{
-	if ((card = owner_card()) < 0) { SAY("nuubUI has no display open"); return false; }
-	if (drmSetClientCap(card, DRM_CLIENT_CAP_ATOMIC, 1)) { SAY("no atomic"); return false; }
-	drmModeRes *r = drmModeGetResources(card);
-	for (int i = 0; r && i < r->count_crtcs && !crtc; i++) {
-		drmModeCrtc *c = drmModeGetCrtc(card, r->crtcs[i]);
-		if (c && c->mode_valid) {
-			crtc = c->crtc_id;
-			width = c->mode.hdisplay;
-			height = c->mode.vdisplay;
-			refresh_mhz = (int)(c->mode.clock * 1000000LL / c->mode.htotal / c->mode.vtotal);
-		}
-		drmModeFreeCrtc(c);
-	}
-	drmModeFreeResources(r);
-	drmModePlaneRes *pr = drmModeGetPlaneResources(card);
-	for (uint32_t i = 0; pr && i < pr->count_planes; i++) {
-		uint64_t type = 0;
-		drmModePlane *p = drmModeGetPlane(card, pr->planes[i]);
-		prop(pr->planes[i], DRM_MODE_OBJECT_PLANE, "type", &type);
-		if (p && p->crtc_id == crtc && type == DRM_PLANE_TYPE_PRIMARY) plane = p->plane_id;
-		drmModeFreePlane(p);
-	}
-	drmModeFreePlaneResources(pr);
-	if (!crtc || !plane) { SAY("no lit display"); return false; }
-	static const char *src[] = { "SRC_X", "SRC_Y", "SRC_W", "SRC_H" }, *dst[] = { "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H" };
-	p_fb = prop(plane, DRM_MODE_OBJECT_PLANE, "FB_ID", NULL);
-	p_crtc = prop(plane, DRM_MODE_OBJECT_PLANE, "CRTC_ID", NULL);
-	for (int i = 0; i < 4; i++) {
-		p_src[i] = prop(plane, DRM_MODE_OBJECT_PLANE, src[i], NULL);
-		p_dst[i] = prop(plane, DRM_MODE_OBJECT_PLANE, dst[i], NULL);
-	}
-	p_out = prop(crtc, DRM_MODE_OBJECT_CRTC, "OUT_FENCE_PTR", NULL);
-	SAY("%dx%d %.2f Hz, crtc %u plane %u", width, height, refresh_mhz / 1000.0, crtc, plane);
-	return true;
-}
-
 static void buf_free(struct buf *b)
 {
 	if (!b || b->res || b->busy) return;
 	/* RMFB of a framebuffer on screen would turn the plane off. */
 	drmModeRmFB(card, b->fb);
+	close(b->fd);
 	free(b);
 }
 
@@ -176,130 +101,194 @@ static void buf_release(struct buf *b)
 	buf_free(b);
 }
 
-static void send_frames(void)
+static void send_frames_of(struct surface *s)
 {
 	struct wl_resource *cb, *tmp;
-	if (!game) return;
-	wl_resource_for_each_safe(cb, tmp, &game->frames) {
+	wl_resource_for_each_safe(cb, tmp, &s->frames) {
 		wl_callback_send_done(cb, (uint32_t)(now_us() / 1000));
 		wl_resource_destroy(cb);
+		called = now_us();
 	}
 }
 
-static bool take_screen(void)
+static void send_frames(void)
 {
-	struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = LEND };
-	struct timeval limit = { .tv_sec = 1 };
-	char c;
-	if (lend >= 0) return true;
-	lend = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	setsockopt(lend, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
-	if (connect(lend, (struct sockaddr *)&a, sizeof a) || read(lend, &c, 1) != 1) {
-		SAY("nuubUI does not lend the screen: %s", strerror(errno));
-		close(lend);
-		lend = -1;
-		return false;
+	if (held) { struct buf *b = held; held = NULL; buf_release(b); }
+	if (game) send_frames_of(game);
+}
+
+/* Callbacks at t (now if it has passed). */
+static void call_at(int64_t t)
+{
+	struct itimerspec i = { .it_value = { t / 1000000, t % 1000000 * 1000 } };
+	timerfd_settime(clock_fd, TFD_TIMER_ABSTIME, &i, NULL);
+}
+
+static int on_clock(int fd, uint32_t mask, void *data)
+{
+	uint64_t n;
+	(void)mask; (void)data;
+	if (read(fd, &n, sizeof n) == sizeof n) send_frames();
+	return 0;
+}
+
+static bool heavy(void) { return cost + margin >= period; }
+
+/* What a frame costs: more than nearly all of the last ones took (OUTLIERS of
+ * RECENT are let go: one slow frame must not delay the input for a second).
+ * Right after a start the few known ones count in full. */
+#define RECENT 64
+#define OUTLIERS 3
+static struct { int64_t c[RECENT], sum_gpu; int n, count; } seen;
+
+static void learn(int64_t c, int64_t gpu)
+{
+	int64_t top[OUTLIERS + 1] = { 0 };
+	seen.c[seen.n++ % RECENT] = c;
+	seen.sum_gpu += gpu;
+	seen.count++;
+	int have = seen.n < RECENT ? seen.n : RECENT, skip = have < RECENT ? have * OUTLIERS / RECENT : OUTLIERS;
+	for (int i = 0; i < have; i++) {
+		int64_t v = seen.c[i];
+		for (int k = 0; k <= skip; k++) if (v > top[k]) { int64_t x = top[k]; top[k] = v; v = x; }
 	}
-	SAY("the screen is the game's");
-	return true;
+	cost = top[skip];
+}
+
+/* The GPU is done with the last committed picture. */
+static int on_ready(int fd, uint32_t mask, void *data)
+{
+	int64_t t = now_us(), from, c;
+	(void)mask; (void)data;
+	wl_event_source_remove(ready_source);
+	ready_source = NULL;
+	close(fd);
+	if (!drawing) return 0;
+	from = drawing->commit > ready_at ? drawing->commit : ready_at;
+	c = t - from + (drawing->start ? drawing->commit - drawing->start : 0);
+	int64_t drawing_gpu = t - from;
+	ready_at = t;
+	drawing = NULL;
+	if (c > 3 * period) return 0; /* a load or a pause, not a frame */
+	learn(c, drawing_gpu);
+	return 0;
+}
+
+static void watch(struct buf *b)
+{
+	struct dma_buf_export_sync_file e = { .flags = DMA_BUF_SYNC_READ, .fd = -1 };
+	if (ready_source) { /* two at once: this one's cost would be a guess */
+		return;
+	}
+	if (ioctl(b->fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &e)) return;
+	drawing = b;
+	ready_source = wl_event_loop_add_fd(loop, e.fd, WL_EVENT_READABLE, on_ready, NULL);
 }
 
 static void flip(void);
 
-static int on_fence(int fd, uint32_t mask, void *data)
+static int on_shown(int fd, uint32_t mask, void *data)
 {
+	uint64_t n;
 	int64_t t = now_us();
 	(void)mask; (void)data;
-	wl_event_source_remove(fence_source);
-	close(fd);
-	fence = -1;
-	struct buf *old = shown;
+	if (read(fd, &n, sizeof n) < 0) return 0;
+	if (!flying || screen_busy()) return 0;
+	struct buf *prev = shown;
 	shown = flying;
 	flying = NULL;
-	if (old != shown) buf_release(old);
+	buf_release(held);
+	held = NULL;
+	if (prev != shown) { if (heavy() || waiting) buf_release(prev); else held = prev; }
 	st.frames++;
 	st.lat += t - st.asked;
 	if (st.prev && t - st.prev > st.worst) st.worst = t - st.prev;
 	st.prev = t;
+	if (vblank && t - vblank > period * 3 / 2) st.missed++;
+	vblank = t;
 	if (!st.since) st.since = t;
 	if (t - st.since > 2000000) {
-		SAY("%.1f fps, commit to screen %.1f ms, longest frame %.1f ms, busy %d", st.frames * 1e6 / (t - st.since), st.lat / 1e3 / st.frames, st.worst / 1e3, st.busy);
+		SAY("%.1f fps, commit to screen %.1f ms, longest frame %.1f ms, missed %d, cost %.1f ms (last %.1f, gpu %.1f)%s", st.frames * 1e6 / (t - st.since), st.lat / 1e3 / st.frames, st.worst / 1e3, st.missed, cost / 1e3, seen.n ? seen.c[(seen.n - 1) % RECENT] / 1e3 : 0, seen.count ? seen.sum_gpu / 1e3 / seen.count : 0, heavy() ? " (ahead)" : "");
 		st.since = t;
-		st.frames = st.busy = 0;
+		seen.sum_gpu = seen.count = 0;
+		st.frames = st.missed = 0;
 		st.lat = st.worst = 0;
 	}
-	send_frames();
+	/* A picture that waits is shown at the next vblank. While heavy its
+	 * callback goes out too, or two pictures would take three refreshes; else
+	 * it is held back, and the queue is gone. */
+	if (heavy()) send_frames();
+	else if (!waiting) call_at(t + period - cost - margin);
 	flip();
 	return 0;
 }
 
-static int on_retry(void *data) { (void)data; flip(); return 0; }
-
 static void flip(void)
 {
 	struct buf *b = waiting;
-	int out = -1;
-	if (!b || flying || !take_screen()) return;
-	/* A buffer of another size is shown at its own size, in the middle. */
-	int w = b->width < width ? b->width : width, h = b->height < height ? b->height : height;
-	uint64_t src[4] = { 0, 0, (uint64_t)w << 16, (uint64_t)h << 16 };
-	uint64_t dst[4] = { (uint64_t)(width - w) / 2, (uint64_t)(height - h) / 2, w, h };
-	drmModeAtomicReq *q = drmModeAtomicAlloc();
-	drmModeAtomicAddProperty(q, plane, p_fb, b->fb);
-	drmModeAtomicAddProperty(q, plane, p_crtc, crtc);
-	for (int i = 0; i < 4; i++) {
-		drmModeAtomicAddProperty(q, plane, p_src[i], src[i]);
-		drmModeAtomicAddProperty(q, plane, p_dst[i], dst[i]);
-	}
-	drmModeAtomicAddProperty(q, crtc, p_out, (uint64_t)(uintptr_t)&out);
-	int rc = drmModeAtomicCommit(card, q, DRM_MODE_ATOMIC_NONBLOCK, NULL);
-	drmModeAtomicFree(q);
-	if (rc == -EBUSY) { /* the menu's own update is on its way */
-		st.busy++;
-		wl_event_source_timer_update(retry, 1);
-		return;
+	if (!b || flying) return;
+	if (screen_owner() != SCREEN_GAME) {
+		screen_take(SCREEN_GAME);
+		FILE *f = fopen(MARGIN, "r");
+		long us;
+		margin = f && fscanf(f, "%ld", &us) == 1 ? us : 2000;
+		if (f) fclose(f);
+		SAY("the screen is the game's, margin %d us", (int)margin);
 	}
 	waiting = NULL;
-	if (rc) {
-		SAY("flip: %s", strerror(-rc));
-		buf_release(b);
-		wl_event_source_timer_update(idle, 16);
-		return;
-	}
 	flying = b;
-	fence = out;
-	fence_source = wl_event_loop_add_fd(loop, fence, WL_EVENT_READABLE, on_fence, NULL);
+	screen_show(SCREEN_GAME, b->fb, b->width, b->height);
+	/* Not on screen just after the coming vblank: missed, the GPU is still at
+	 * it. The next frame starts meanwhile. */
+	int64_t t = now_us();
+	call_at(t + period - (t - vblank) % period + 700);
 }
 
-static int on_idle(void *data) { (void)data; if (!flying) send_frames(); return 0; }
+/* Everyone but a game whose picture is on its way: a client that commits
+ * nothing to show, or has just left the screen, would wait forever. */
+static int on_idle(void *data)
+{
+	struct surface *s;
+	(void)data;
+	wl_list_for_each(s, &surfaces, link) if (s != game || (!flying && !waiting)) send_frames_of(s);
+	return 0;
+}
 
 static int on_drop(void *data)
 {
+	bool left = false;
 	(void)data;
-	buf_release(last);
-	last = NULL;
+	for (int i = 0; i < 4; i++) {
+		if (!old[i]) continue;
+		if (!screen_idle(old[i]->fb)) { left = true; continue; }
+		buf_release(old[i]);
+		old[i] = NULL;
+	}
+	if (left) wl_event_source_timer_update(drop, 50);
 	return 0;
+}
+
+static void keep(struct buf *b)
+{
+	for (int i = 0; b && i < 4; i++) if (!old[i]) { old[i] = b; return; }
+	/* No room: leaked rather than taken off a live screen. */
 }
 
 static void give_back(void)
 {
-	if (waiting) { buf_release(waiting); waiting = NULL; }
-	if (flying) { /* at most one vblank */
-		wl_event_source_remove(fence_source);
-		struct timespec t = { .tv_nsec = 40000000 };
-		nanosleep(&t, NULL);
-		close(fence);
-		fence = -1;
-		buf_release(shown);
-		shown = flying;
-		flying = NULL;
-	}
-	if (last) on_drop(NULL);
-	last = shown;
-	shown = NULL;
-	if (lend >= 0) { close(lend); lend = -1; SAY("the screen is nuubUI's"); }
-	wl_event_source_timer_update(drop, 300);
+	buf_release(held);
+	held = NULL;
+	if (waiting) buf_release(waiting);
+	keep(shown);
+	if (flying != shown) keep(flying);
+	waiting = shown = flying = NULL;
+	if (screen_owner() == SCREEN_GAME) { screen_take(SCREEN_HOME); SAY("the screen is nuubUI's"); }
+	wl_event_source_timer_update(drop, 50);
+	wl_event_source_timer_update(idle, 1);
 	memset(&st, 0, sizeof st);
+	drawing = NULL;
+	cost = called = ready_at = 0;
+	memset(&seen, 0, sizeof seen);
 }
 
 /* ---- wl_surface ---- */
@@ -359,7 +348,7 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
 	wl_list_init(&s->pending);
 	if (s->top && !s->configured) { s->configured = true; configure(s); }
 	if (!s->attached) {
-		if (!flying && !waiting) wl_event_source_timer_update(idle, 16);
+		if (s != game || (!flying && !waiting)) wl_event_source_timer_update(idle, 16);
 		return;
 	}
 	s->attached = false;
@@ -372,14 +361,18 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
 		/* Cursors and shared memory: not shown. */
 		if (s->top) SAY("a shared memory buffer: not shown");
 		wl_buffer_send_release(next);
+		wl_event_source_timer_update(idle, 16);
 		return;
 	}
 	game = s; /* the last one that draws */
 	struct buf *b = wl_resource_get_user_data(next);
 	if (waiting && waiting != b) buf_release(waiting);
 	b->busy = true;
+	b->commit = st.asked = now_us();
+	b->start = called;
+	called = 0;
 	waiting = b;
-	st.asked = now_us();
+	watch(b);
 	flip();
 }
 
@@ -404,6 +397,7 @@ static void surface_gone(struct wl_resource *r)
 		wl_list_init(wl_resource_get_link(cb));
 	}
 	wl_list_remove(&s->next_gone.link);
+	wl_list_remove(&s->link);
 	if (s->xdg) wl_resource_set_user_data(s->xdg, NULL);
 	if (s->top) wl_resource_set_user_data(s->top, NULL);
 	free(s);
@@ -417,6 +411,7 @@ static void create_surface(struct wl_client *c, struct wl_resource *r, uint32_t 
 		wl_client_post_no_memory(c);
 		return;
 	}
+	wl_list_insert(&surfaces, &s->link);
 	wl_list_init(&s->pending);
 	wl_list_init(&s->frames);
 	s->next_gone.notify = next_gone;
@@ -551,6 +546,8 @@ static struct wl_resource *import(struct wl_client *c, struct wl_resource *r, ui
 		free(b);
 		return NULL;
 	}
+	b->fd = p->fd;
+	p->fd = -1;
 	b->width = w;
 	b->height = h;
 	wl_resource_set_implementation(b->res, &buffer_impl, b, buffer_gone);
@@ -655,35 +652,52 @@ static void bind_plain(struct wl_client *c, void *d, uint32_t v, uint32_t id)
 	if (r) wl_resource_set_implementation(r, all[n].impl, NULL, NULL); else wl_client_post_no_memory(c);
 }
 
-static int on_stop(int sig, void *d) { (void)sig; (void)d; wl_display_terminate(display); return 0; }
-
-int main(void)
+static void *run(void *arg)
 {
 	struct entry table[2] = { { formats[0], 0, DRM_FORMAT_MOD_LINEAR }, { formats[1], 0, DRM_FORMAT_MOD_LINEAR } };
 	struct stat s;
-	setvbuf(stderr, NULL, _IOLBF, 0);
-	if (!open_display()) return 1;
-	if (stat("/dev/dri/renderD128", &s)) { SAY("no GPU"); return 1; }
+	(void)arg;
+	pthread_setname_np(pthread_self(), "game screen");
+	screen_mode(&width, &height, &refresh_mhz);
+	if (stat("/dev/dri/renderD128", &s)) { SAY("no GPU"); return NULL; }
 	gpu = s.st_rdev;
 	table_fd = memfd_create("formats", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-	if (table_fd < 0 || write(table_fd, table, sizeof table) != sizeof table) return 1;
+	if (table_fd < 0 || write(table_fd, table, sizeof table) != sizeof table) return NULL;
 	fcntl(table_fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL);
 	display = wl_display_create();
 	loop = wl_display_get_event_loop(display);
-	retry = wl_event_loop_add_timer(loop, on_retry, NULL);
+	wl_event_loop_add_fd(loop, screen_event(SCREEN_GAME), WL_EVENT_READABLE, on_shown, NULL);
 	idle = wl_event_loop_add_timer(loop, on_idle, NULL);
+	wl_list_init(&surfaces);
+	period = 1000000000LL / refresh_mhz;
+	clock_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+	wl_event_loop_add_fd(loop, clock_fd, WL_EVENT_READABLE, on_clock, NULL);
 	drop = wl_event_loop_add_timer(loop, on_drop, NULL);
-	wl_event_loop_add_signal(loop, SIGTERM, on_stop, NULL);
-	wl_event_loop_add_signal(loop, SIGINT, on_stop, NULL);
 	wl_display_init_shm(display);
 	wl_global_create(display, &wl_compositor_interface, 4, (void *)0, bind_plain);
 	wl_global_create(display, &xdg_wm_base_interface, 3, (void *)1, bind_plain);
 	wl_global_create(display, &zwp_linux_dmabuf_v1_interface, 4, (void *)2, bind_plain);
 	wl_global_create(display, &wl_output_interface, 3, NULL, bind_output);
 	wl_global_create(display, &wl_seat_interface, 5, NULL, bind_seat);
-	if (wl_display_add_socket(display, SOCKET_NAME)) { SAY("socket: %s", strerror(errno)); return 1; }
+	/* An absolute path: the environment is not touched beside other threads. */
+	mkdir(RUNTIME, 0700);
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = RUNTIME "/" SOCKET_NAME };
+	unlink(a.sun_path);
+	if (fd < 0 || bind(fd, (struct sockaddr *)&a, sizeof a) || chmod(a.sun_path, 0700) || listen(fd, 8) || wl_display_add_socket_fd(display, fd)) {
+		SAY("socket: %s", strerror(errno));
+		return NULL;
+	}
 	SAY("ready");
 	wl_display_run(display);
-	wl_display_destroy_clients(display);
+	return NULL;
+}
+
+int gamewl_start(int fd)
+{
+	pthread_t t;
+	card = fd;
+	if (pthread_create(&t, NULL, run, NULL)) return -1;
+	pthread_detach(t);
 	return 0;
 }
