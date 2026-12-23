@@ -205,6 +205,7 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
                 front: rects[pi].is_some(),
                 ink: parse_color(DEFAULTS[5].1).unwrap_or_default(),
                 size: 16.0 * u * sy,
+                gap: -1.0,
                 id: f[2].into(),
                 ..Default::default()
             }));
@@ -262,6 +263,26 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
         rects[0] = None;
         list_ids[0].clear();
     }
+    /* Game Details as the theme's parts (an actions element): the
+     * actions and the description are single pieces with state, drawn
+     * by their own views (theming.md "Game Details parts"). */
+    let part = |els: &mut Vec<(String, String, ThemeEl)>, kind: &str| {
+        let i = els.iter().position(|(p, _, e)| p == "game_details" && e.kind == kind)?;
+        let (.., e) = els.remove(i);
+        els.retain(|(p, _, e)| !(p == "game_details" && e.kind == kind));
+        Some(e)
+    };
+    let actions = part(&mut els, "actions");
+    let desc = part(&mut els, "description");
+    ui.set_theme_details_parts(actions.is_some());
+    ui.set_theme_details_desc_on(desc.is_some());
+    let gap0 = 10.0 * us;
+    ui.set_theme_details_actions(actions.map(|mut e| { if e.gap < 0.0 { e.gap = gap0; } e }).unwrap_or_default());
+    ui.set_theme_details_desc(desc.unwrap_or_default());
+    if ui.get_theme_details_parts() {
+        rects[2] = None;
+        list_ids[2].clear();
+    }
     let (home, pages): (Vec<_>, Vec<_>) = els.into_iter().map(|(p, _, e)| (p, e)).partition(|(p, _)| p == "home");
     ui.set_theme_home(slint::ModelRc::new(VecModel::from(home.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
     ui.set_theme_pages(slint::ModelRc::new(VecModel::from(pages.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
@@ -306,6 +327,10 @@ fn el_prop(el: &mut ThemeEl, k: &str, v: &str, dir: &str, us: f32) {
         "align" => el.align = match v { "center" => 1, "right" => 2, _ => 0 },
         /* In a card template: on the focused card only, or the others. */
         "visible_when" | "visible_when.0" => el.when = match v { "focused" | "selected" => 1, "unfocused" => 2, _ => el.when },
+        /* Game Details' actions part. */
+        "direction" => el.dir = i32::from(v == "vertical"),
+        "gap" => el.gap = v.parse::<f32>().unwrap_or(10.0).clamp(0.0, 100.0) * us,
+        "labels" => el.labels = v == "true",
         "image" => {
             let p = if v.starts_with('/') { v.to_owned() } else { format!("{dir}/{v}") };
             el.img = slint::Image::load_from_path(std::path::Path::new(&p)).unwrap_or_default();

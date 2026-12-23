@@ -53,12 +53,22 @@ const TS_KINDS = [
   { key: 'game_system', kind: 'text', icon: 'microchip', label: () => T('ts_game_system'), bind: 'game.system' },
   { key: 'game_last', kind: 'text', icon: 'clock', label: () => T('ts_game_last'), bind: 'game.last_played' },
   { key: 'game_time', kind: 'text', icon: 'play', label: () => T('ts_game_time'), bind: 'game.playtime' },
+  /* Game Details' own parts (theming.md "Game Details parts"). */
+  { kind: 'actions', icon: 'play', label: () => T('tl_p_actions'), page: 'game_details' },
+  { kind: 'description', icon: 'file', label: () => T('tl_p_description'), page: 'game_details' },
+  { kind: 'chips', icon: 'star-outline', label: () => T('tl_p_chips'), page: 'game_details' },
+  { kind: 'caption', icon: 'circle-info', label: () => T('tl_p_caption'), page: 'game_details' },
+  { kind: 'backdrop', icon: 'image', label: () => T('tl_p_backdrop'), page: 'game_details' },
+  { key: 'game_meta', kind: 'text', icon: 'sliders', label: () => T('tl_p_meta'), bind: 'game.meta', page: 'game_details' },
 ];
+/* The pieces a page cannot do without: its list, or Game Details'
+ * actions. */
+const tsEssential = (e) => e.kind === 'list' || e.kind === 'actions';
 /* nuubOS's bar items (drawn by the console as in its own bars). */
 const TS_BAR_KINDS = ['user', 'controllers', 'audio', 'wifi', 'battery', 'battery_percent'];
 /* What a text element can show besides its own words. */
 const TS_TEXT_BINDS = [['', 'ts_text'], ['user.name', 'tl_i_user'], ['clock', 'ts_clock'], ['battery', 'ts_battery'],
-  ['game.name', 'ts_game_name'], ['game.system', 'ts_game_system'], ['game.last_played', 'ts_game_last'], ['game.playtime', 'ts_game_time']];
+  ['game.name', 'ts_game_name'], ['game.system', 'ts_game_system'], ['game.meta', 'tl_p_meta'], ['game.last_played', 'ts_game_last'], ['game.playtime', 'ts_game_time']];
 const TS_HINT_BINDS = ['confirm', 'details', 'back', 'find', 'settings', 'menu'];
 const tsKindOf = (e) => TS_KINDS.find((x) => x.key && x.kind === e.kind && x.bind === e.bind) || TS_KINDS.find((x) => x.kind === e.kind);
 const SNAP = 6;
@@ -188,7 +198,7 @@ function tsStartFree() {
   const pg = TS_PAGES.find((p) => p.id === TS.page);
   tsEdit((o) => {
     const els = tsOwnEls(o, TS.page);
-    if (els.some((e) => e.kind === 'list')) return;
+    if (els.some(tsEssential)) return;
     const s = TS_START[TS.page];
     const e = { id: 'content', kind: 'list', bind: pg.bind, pos: s.pos, size: s.size };
     if (s.layout) e.layout = s.layout;
@@ -201,6 +211,7 @@ function tsStartFree() {
 const TS_SIZES = {
   rect: [160, 100], image: [120, 120], cover: [150, 150], user: [200, 34], controllers: [110, 34], audio: [36, 34],
   wifi: [36, 34], battery: [44, 34], battery_percent: [60, 34], hint: [150, 36],
+  actions: [420, 50], description: [380, 150], chips: [380, 30], caption: [420, 22],
 };
 function tsAdd(x) {
   const k = typeof x === 'string' ? TS_KINDS.find((y) => y.kind === x && !y.key) || { kind: x } : x;
@@ -222,6 +233,11 @@ function tsAdd(x) {
     }
     if (kind === 'clock' || kind === 'battery') { e.font_size = 20; e.color = 'text'; }
     if (kind === 'cover') e.radius = 12;
+    if (kind === 'actions') e.font_size = 16;
+    if (kind === 'description') { e.font_size = 14; e.color = 'text-secondary'; }
+    if (kind === 'caption') { e.font_size = 13; e.color = 'text-secondary'; }
+    if (kind === 'chips') e.font_size = 16;
+    if (kind === 'backdrop') { e.pos = [0, 0]; e.size = ['100%', '100%']; e.opacity = 0.5; }
     els.push(e);
     TS.sel = id;
   });
@@ -242,7 +258,7 @@ function tsCustomize(page) {
     const scr = (o.screens && o.screens[page]) || {};
     const preset = scr.preset || (TS.base && TS.base.screens && TS.base.screens[page] && TS.base.screens[page].preset);
     const els = tsOwnEls(o, page);
-    if (!els.some((e) => e.kind === 'list')) {
+    if (!els.some(tsEssential)) {
       const st = TS_START[page];
       const e = { id: 'content', kind: 'list', bind: pg.bind, pos: [0, 50], size: ['100%', 380] };
       if (page !== 'home') { e.pos = st.pos; e.size = st.size; }
@@ -428,6 +444,23 @@ function tsElementNode(o, e, r, colors, k, sample) {
     node.append(engine ? tsEngineContent(e, r, colors, k, TS_CLASSES[TS.cls][1] / 480)
       : tsContent(e.bind, { w: r.w * k, h: r.h * k }, colors, k * (TS_CLASSES[TS.cls][1] / 480)));
     if (!sample) node.append(h('span', { class: 'ts-tag', text: tsListName(e) }));
+  } else if (e.kind === 'actions' || e.kind === 'chips') {
+    /* nuubOS's buttons / badges at the part's size, across or down. */
+    const u = (TS_CLASSES[TS.cls][1] / 480) * k * (Number(e.font_size) || 16) / 16;
+    const down = e.kind === 'actions' && e.direction === 'vertical';
+    const wrap = h('div', { class: 'ts-pills', style: `flex-direction:${down ? 'column' : 'row'};gap:${(e.gap === undefined ? 10 : Number(e.gap)) * u}px;justify-content:${{ center: 'center', right: 'flex-end' }[e.align] || 'flex-start'}` });
+    const n = e.kind === 'actions' ? 5 : 2;
+    for (let i = 0; i < n; i++) {
+      const hh = (e.kind === 'actions' ? 42 : 26) * u;
+      const wide = e.kind === 'chips' || i === 0 || e.labels;
+      wrap.append(h('i', { style: `height:${hh}px;flex:none;width:${down && e.labels ? '100%' : (wide ? hh * (e.kind === 'chips' ? 4 : 3) : hh) + 'px'};border-radius:${hh / 2}px;background:${i === 0 && e.kind === 'actions' ? colors.accent : colors.surface}` }));
+    }
+    node.append(wrap);
+  } else if (e.kind === 'description') {
+    const fs2 = (Number(e.font_size) || 14) * (TS_CLASSES[TS.cls][1] / 480) * k;
+    const lines = h('div', { class: 'ts-lines' });
+    for (let i = 0; i < Math.max(1, Math.floor(r.h * k / (fs2 * 1.4))); i++) lines.append(h('i', { style: `height:${fs2 * 0.55}px;margin-bottom:${fs2 * 0.85}px;width:${i % 4 === 3 ? 60 : 96}%;background:${tsColor(e.color, colors) || colors.text}` }));
+    node.append(lines);
   } else {
     /* Bar items, hints, the cover: drawn by the console, a labelled
      * placeholder here. */
@@ -465,7 +498,7 @@ function tsDraw(stage, cls, k, interactive) {
   stage.style.background = tsBackground(o, colors);
   stage.replaceChildren();
   const { els } = tsScreen(o, TS.page);
-  const free = els.some((e) => e.kind === 'list');
+  const free = els.some(tsEssential);
   if (!free) {
     const r = { x: 0, y: 40 * H / 480, w: W, h: H - 84 * H / 480 };
     const n = tsElementNode(o, { kind: 'list', bind: TS_PAGES.find((p) => p.id === TS.page).bind }, r, colors, k, true);
@@ -660,8 +693,28 @@ function tsElementPanel(o, colors) {
     nodes.push(tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align || 'left',
       (v) => set((t) => { if (v === 'left') delete t.align; else t.align = v; }), 'ts-al-'));
   }
-  if (e.kind === 'cover') {
+  if (e.kind === 'cover' || e.kind === 'backdrop') {
     nodes.push(tsSlider(T('ts_radius'), Number(e0.radius) || 0, 0, 60, (v) => set((t) => { if (v) t.radius = v; else delete t.radius; })));
+  }
+  if (e.kind === 'actions') {
+    nodes.push(tlSeg(T('tl_dir'), [['horizontal', T('tl_across')], ['vertical', T('tl_down')]], e0.direction || 'horizontal',
+      (v) => v && set((t) => { if (v === 'vertical') t.direction = v; else delete t.direction; }), 'ts-adir-'),
+    tlSeg(T('tl_labels'), [[true, T('tl_on')], [false, T('tl_off')]], !!e0.labels,
+      (v) => v !== undefined && set((t) => { if (v) t.labels = true; else delete t.labels; }), 'ts-alab-'),
+    tsSlider(T('tl_gap'), e0.gap === undefined ? 10 : Number(e0.gap), 0, 60, (v) => set((t) => { t.gap = v; })),
+    tsSlider(T('ts_size'), Number(e0.font_size) || 16, 11, 40, (v) => set((t) => { t.font_size = v; })),
+    tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align || 'left',
+      (v) => v && set((t) => { if (v === 'left') delete t.align; else t.align = v; }), 'ts-aal-'),
+    h('p', { class: 'ts-hint', text: T('tl_p_actions_hint') }));
+  }
+  if (e.kind === 'chips') {
+    nodes.push(tsSlider(T('ts_size'), Number(e0.font_size) || 16, 11, 40, (v) => set((t) => { t.font_size = v; })));
+  }
+  if (e.kind === 'description' || e.kind === 'caption') {
+    nodes.push(tsSwatch(T('ts_bg_color'), e0.color, colors, (v) => set((t) => { t.color = v; })),
+      tsSlider(T('ts_size'), Number(e0.font_size) || 14, 11, 48, (v) => set((t) => { t.font_size = v; })),
+      tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align || 'left',
+        (v) => v && set((t) => { if (v === 'left') delete t.align; else t.align = v; }), 'ts-dal-'));
   }
   if (e.kind === 'list' && TS.page === 'home') nodes.push(...tsListPanel(o, e0, set, colors));
   if (e.kind === 'list' && TS.page !== 'home') {
@@ -676,6 +729,10 @@ function tsElementPanel(o, colors) {
     if (e0.bind === 'rows' || e0.bind === 'games') {
       nodes.push(tlSeg(T('tl_info'), [[true, T('tl_on')], [false, T('tl_off')]], e0.info !== false,
         (v) => set((t) => { if (v) delete t.info; else t.info = false; }), 'ts-in-'));
+    }
+    if (e0.bind === 'details') {
+      nodes.push(button(T('tl_split_parts'), () => tsEdit((x) => { tsSplitDetails(tsOwnEls(x, TS.page)); TS.sel = null; }), { icon: 'layer-group', key: 'ts-split-details', cls: 'primary' }),
+        h('p', { class: 'ts-hint', text: T('tl_split_parts_hint') }));
     }
     nodes.push(h('p', { class: 'ts-hint', text: T('tl_list_hint') }));
   }
@@ -770,6 +827,34 @@ function tsAddList() {
       layout: 'carousel', pos: [40, 120], size: [300, 180] });
     TS.sel = id;
   });
+}
+
+/* Game Details' list into its parts, inside the list's rectangle as
+ * nuubOS lays them out: the cover on the left; system, title, info,
+ * badges and the description beside it; the actions and their caption
+ * at the bottom (u at 640x480). */
+function tsSplitDetails(els) {
+  const i = els.findIndex((e) => e.kind === 'list' && e.bind === 'details');
+  if (i < 0) return;
+  const [W, H] = TS_CLASSES[TS_BASE];
+  const r = tsRect(els[i], W, H);
+  els.splice(i, 1);
+  const pad = 16, barH = 48, capH = 22;
+  const barY = r.y + r.h - capH - 8 - barH;
+  const heroH = barY - 12 - (r.y + pad);
+  const cw = Math.round(Math.min(heroH * 0.72, r.w * 0.36)), chh = Math.round(cw / 0.72);
+  const tx = r.x + pad + cw + 20, tw = r.x + r.w - pad - tx;
+  const y0 = r.y + pad;
+  const R = (v) => Math.round(v);
+  const add = (e) => { e.id = tsNewId(els, e.id); els.push(e); };
+  add({ id: 'cover', kind: 'cover', pos: [R(r.x + pad), R(y0)], size: [cw, Math.min(chh, R(heroH))], radius: 12 });
+  add({ id: 'system', kind: 'text', bind: 'game.system', pos: [R(tx), R(y0)], size: [R(tw), 18], font_size: 12, weight: 700, color: 'accent' });
+  add({ id: 'title', kind: 'text', bind: 'game.name', pos: [R(tx), R(y0 + 20)], size: [R(tw), 36], font_size: 24, weight: 700, color: 'text' });
+  add({ id: 'info', kind: 'text', bind: 'game.meta', pos: [R(tx), R(y0 + 58)], size: [R(tw), 20], font_size: 13, color: 'text-secondary' });
+  add({ id: 'chips', kind: 'chips', pos: [R(tx), R(y0 + 82)], size: [R(tw), 30], font_size: 16 });
+  add({ id: 'description', kind: 'description', pos: [R(tx), R(y0 + 118)], size: [R(tw), Math.max(30, R(barY - 12 - (y0 + 118)))], font_size: 14, color: 'text-secondary' });
+  add({ id: 'actions', kind: 'actions', pos: [R(r.x + pad), R(barY)], size: [R(r.w - 2 * pad), barH], font_size: 16 });
+  add({ id: 'caption', kind: 'caption', pos: [R(r.x + pad), R(barY + barH + 6)], size: [R(r.w - 2 * pad), capH], font_size: 13, color: 'text-secondary' });
 }
 
 /* A list's name in the layers and on the stage: what it shows. */
@@ -965,8 +1050,8 @@ function tsPickCardImage(listId, elId) {
 function tsDelete() {
   const o = tsDoc();
   const e = tsScreen(o, TS.page).els.find((x) => x.id === TS.sel);
-  /* A page keeps at least one list (Home may have many). */
-  if (!e || (e.kind === 'list' && tsScreen(o, TS.page).els.filter((x) => x.kind === 'list').length < 2)) return;
+  /* A page keeps at least one list or, on Game Details, its actions. */
+  if (!e || (tsEssential(e) && tsScreen(o, TS.page).els.filter(tsEssential).length < 2)) return;
   tsEdit((x) => {
     const list = tsOwnEls(x, TS.page);
     const i = list.findIndex((y) => y.id === TS.sel);
@@ -1138,7 +1223,7 @@ function tsPaint() {
   /* side panels */
   root.querySelector('.ts-left').replaceChildren(
     h('h3', { text: T('ts_add') }),
-    h('div', { class: 'ts-add' }, ...TS_KINDS.filter((x) => !x.home || TS.page === 'home').map((x) => h('button', {
+    h('div', { class: 'ts-add' }, ...TS_KINDS.filter((x) => (!x.home || TS.page === 'home') && (!x.page || x.page === TS.page)).map((x) => h('button', {
       type: 'button', class: 'ts-addbtn', disabled: !info.free, data: { key: 'ts-add-' + (x.key || x.kind) },
       on: { click: () => tsAdd(x) } }, icon(x.icon), h('span', { text: x.label() })))),
     ...tsScreenPanel(o, TS.page),

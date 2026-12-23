@@ -131,13 +131,17 @@ const KINDS: &[&str] = &[
     /* Every piece of nuubOS's bars as an element of its own (the Theme
      * Studio's "everything is an element", the user 2026-12-23). */
     "user", "controllers", "audio", "battery_percent", "hint",
+    /* Game Details as base parts the theme places and styles itself
+     * (theming.md "Game Details parts", the user 2026-12-23). */
+    "actions", "chips", "description", "caption", "backdrop",
 ];
+const DETAIL_PARTS: &[&str] = &["actions", "chips", "description", "caption", "backdrop"];
 /* The button hints a `hint` element can show (bind). */
 const HINT_BINDS: &[&str] = &["confirm", "details", "back", "find", "settings", "menu"];
 const LIST_LAYOUTS: &[&str] = &["carousel", "grid", "list", "wheel", "shelf", "hero"];
 const LIST_BINDS: &[&str] = &["systems", "games", "rows", "collections", "recent", "apps", "details", "saves"];
 const TEXT_BINDS: &[&str] = &[
-    "game.name", "game.system", "game.year", "game.players", "game.genre", "game.playtime", "game.last_played",
+    "game.name", "game.meta", "game.system", "game.year", "game.players", "game.genre", "game.playtime", "game.last_played",
     "system.name", "system.count", "section.title", "clock", "battery", "wifi", "user.name",
     /* Inside a list's card template: the card's own data. */
     "item.title", "item.detail", "item.system", "item.last_played", "item.playtime", "item.tag",
@@ -876,6 +880,29 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                 }
                 None => r.err("layout", format!("{what}: an image needs \"image\"")),
             },
+            k if DETAIL_PARTS.contains(&k) => {
+                if ctx.screen != "game_details" {
+                    r.err("layout", format!("{what}: {k} is a part of Game Details (game_details only)"));
+                }
+                if k == "actions" {
+                    ctx.lists.push("actions".into());
+                    if e.get("direction").is_some_and(|x| !matches!(x.as_str(), Some("horizontal" | "vertical"))) {
+                        r.err("value", format!("{what}.direction is horizontal or vertical"));
+                    }
+                    if e.get("labels").is_some_and(|x| !x.is_boolean()) {
+                        r.err("value", format!("{what}.labels is true or false"));
+                    }
+                    if e.get("gap").is_some_and(|x| !x.as_f64().is_some_and(|n| (0.0..=100.0).contains(&n))) {
+                        r.err("value", format!("{what}.gap is 0 to 100"));
+                    }
+                }
+                if k == "description" || k == "caption" {
+                    let fs_px = e.get("font_size").and_then(num).unwrap_or(14.0) * ctx.u;
+                    if fs_px < MIN_TEXT_PX {
+                        r.err("readability", format!("{what}: text of {fs_px:.1} px at {} (at least {MIN_TEXT_PX})", ctx.class));
+                    }
+                }
+            }
             "hint" => {
                 if !e.get("bind").and_then(Value::as_str).is_some_and(|b| HINT_BINDS.contains(&b)) {
                     r.err("layout", format!("{what}: a hint shows one of {}", HINT_BINDS.join(", ")));
@@ -1730,7 +1757,7 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                         "game_list" => &["games"],
                         /* the page's own content (cover, text, actions /
                          * the saves) in the list's rectangle */
-                        "game_details" => &["details"],
+                        "game_details" => &["details", "actions"],
                         "start_game" => &["saves"],
                         _ => &[],
                     };

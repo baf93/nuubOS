@@ -2417,10 +2417,14 @@ component DetailActionButton inherits Rectangle {
     in property <float> s: 1.0;
     /* Many actions: the primary one keeps its label only while focused. */
     in property <bool> compact: false;
+    /* A theme's actions part: every label shown; as wide as fill-w. */
+    in property <bool> labels: false;
+    in property <bool> fill: false;
+    in property <length> fill-w: 0px;
 
     property <length> h: 42px * root.s;
     property <length> icon-size: root.h * 0.40;
-    property <bool> open: (root.action.primary && !root.compact) || root.focused;
+    property <bool> open: root.labels || (root.action.primary && !root.compact) || root.focused;
     property <color> ink: !root.action.enabled ? Theme.text-disabled
         : root.action.armed ? Theme.on-error-container
         : root.action.primary ? (root.focused ? Theme.on-primary : Theme.on-primary-container)
@@ -2429,7 +2433,7 @@ component DetailActionButton inherits Rectangle {
         : Theme.text-secondary;
 
     height: root.h;
-    width: root.open ? root.h * 0.42 + root.icon-size + 8px * root.s + label.preferred-width + root.h * 0.48 : root.h;
+    width: root.fill ? root.fill-w : root.open ? root.h * 0.42 + root.icon-size + 8px * root.s + label.preferred-width + root.h * 0.48 : root.h;
     border-radius: root.h / 2;
     background: root.action.armed ? Theme.error-container
         : root.action.primary ? (root.focused ? Theme.primary : Theme.primary-container)
@@ -3364,6 +3368,11 @@ export struct ThemeEl {
     /* Inside a card template: 0 always, 1 on the focused card only,
      * 2 on the other cards only (visible_when focused / not). */
     when: int,
+    /* Game Details' actions: 1 = one under the other, the gap between
+     * them, every label shown. */
+    dir: int,
+    gap: length,
+    labels: bool,
 }
 
 /* A list of the theme's Home engine (theming.md "Home engine"): any
@@ -3429,6 +3438,13 @@ export struct ThemeLive {
     settings-on: bool,
     settings-label: string,
     menu-label: string,
+    /* Game Details' parts (theming.md "Game Details parts"). */
+    game-meta: string,
+    backdrop: image,
+    has-backdrop: bool,
+    chips: [DetailChip],
+    caption: string,
+    caption-ink: color,
 }
 
 /* One theme in Settings → General → Theme (the gallery): its own colours,
@@ -3775,6 +3791,29 @@ component ThemeElView inherits Rectangle {
             if root.el.bind == "settings" && root.live.settings-on: ActionHint { kind: "start"; label: root.live.settings-label; }
             if root.el.bind == "menu": ActionHint { kind: "menu"; label: root.live.menu-label; }
         }
+        /* Game Details' parts. */
+        if root.el.kind == "backdrop" && root.live.has-backdrop: Rectangle {
+            border-radius: root.el.radius;
+            clip: true;
+            Image {
+                width: parent.width; height: parent.height;
+                source: root.live.backdrop;
+                image-fit: cover;
+            }
+        }
+        if root.el.kind == "chips": ChipFlow {
+            width: parent.width;
+            chips: root.live.chips;
+            s: root.el.size / 16px;
+        }
+        if root.el.kind == "caption": MarqueeText {
+            width: parent.width; height: parent.height;
+            label: root.live.caption;
+            text-color: root.live.caption-ink.alpha > 0 ? root.live.caption-ink : root.el.ink;
+            text-size: root.el.size;
+            text-weight: root.el.weight > 0 ? root.el.weight : 400;
+            active: true;
+        }
         /* The focused game's cover. */
         if root.el.kind == "cover" && root.live.has-cover: Rectangle {
             border-radius: root.el.radius;
@@ -3800,7 +3839,85 @@ component ThemeElView inherits Rectangle {
                 : root.el.bind == "game.system" ? (root.live.game-ok ? root.live.game-system : "")
                 : root.el.bind == "game.last_played" ? (root.live.game-ok ? root.live.game-last : "")
                 : root.el.bind == "game.playtime" ? (root.live.game-ok ? root.live.game-time : "")
+                : root.el.bind == "game.meta" ? (root.live.game-ok ? root.live.game-meta : "")
                 : root.el.text;
+        }
+    }
+}
+
+/* Game Details' description as a part of its own: scrolled by up/down
+ * (desc-steps for the Rust clamp), styled by the theme. */
+component DetailsDescView inherits Rectangle {
+    in property <ThemeEl> el;
+    in property <string> text;
+    in property <int> step;
+    property <length> step-px: root.el.size * Theme.text-scale * 1.3 * 3;
+    out property <int> desc-steps: max(0, ceil((desc.preferred-height - root.height) / root.step-px));
+    x: root.el.x; y: root.el.y; width: root.el.w; height: root.el.h;
+    accessible-role: groupbox;
+    accessible-id: "t:el:" + root.el.id;
+    clip: true;
+    opacity: 1 - root.el.fade;
+    desc := Text {
+        y: -min(root.step * root.step-px, max(0px, self.preferred-height - root.height));
+        width: parent.width;
+        height: self.preferred-height;
+        text: root.text;
+        color: root.el.ink;
+        font-size: root.el.size * Theme.text-scale;
+        font-weight: root.el.weight > 0 ? root.el.weight : 400;
+        horizontal-alignment: root.el.align == 1 ? center : root.el.align == 2 ? right : left;
+        wrap: word-wrap;
+        animate y { duration: 160ms * Motion.factor; easing: ease-out; }
+    }
+    Rectangle {
+        y: parent.height - 12px; width: parent.width; height: 12px;
+        visible: root.step < root.desc-steps;
+        DetailIcon {
+            x: parent.width - self.width; width: 12px; height: 12px;
+            icon: 15; ink: root.el.ink;
+        }
+    }
+}
+
+/* Game Details' actions as a part of its own: across or one under the
+ * other, nuubOS's buttons at the theme's size. */
+component DetailsActionsView inherits Rectangle {
+    in property <ThemeEl> el;
+    in property <[DetailAction]> actions;
+    in property <int> index;
+    property <float> s: root.el.size / 16px;
+    x: root.el.x; y: root.el.y; width: root.el.w; height: root.el.h;
+    accessible-role: groupbox;
+    accessible-id: "t:el:" + root.el.id;
+    opacity: 1 - root.el.fade;
+    if root.el.dir == 0: HorizontalLayout {
+        spacing: root.el.gap;
+        alignment: root.el.align == 1 ? center : root.el.align == 2 ? end : start;
+        for action[i] in root.actions: VerticalLayout {
+            alignment: center;
+            DetailActionButton {
+                action: action;
+                focused: root.index == i;
+                s: root.s;
+                compact: !root.el.labels && root.actions.length >= 8;
+                labels: root.el.labels;
+            }
+        }
+    }
+    if root.el.dir == 1: VerticalLayout {
+        spacing: root.el.gap;
+        alignment: start;
+        for action[i] in root.actions: HorizontalLayout {
+            alignment: root.el.align == 1 ? center : root.el.align == 2 ? end : stretch;
+            DetailActionButton {
+                action: action;
+                focused: root.index == i;
+                s: root.s;
+                labels: root.el.labels;
+                fill: root.el.labels && root.el.align == 0;
+                fill-w: root.width;
+            }
         }
     }
 }
@@ -4266,7 +4383,36 @@ export component HomeWindow inherits Window {
         back-on: root.library-open || root.home-apps-page, back-label: root.i18n-strings[186], back-face: root.back-face-position,
         find-label: root.i18n-strings[828], settings-on: !root.library-open, settings-label: root.i18n-strings[3],
         menu-label: root.i18n-strings[187],
+        game-meta: root.home-focused.detail,
     };
+    /* On Game Details the game is the one open there. */
+    property <ThemeLive> theme-live-details: {
+        user: root.current-user-name, avatar: root.current-user-avatar, avatar-ok: root.current-user-avatar-available,
+        clock: root.topbar-time, controllers: root.topbar-controllers, wifi: root.wifi-state,
+        battery: root.battery-percent, battery-state: root.battery-state, battery-label: root.battery-label,
+        saver: root.system-effective-profile == "battery-saver", bt-audio: root.audio-bluetooth-available, muted: root.audio-muted,
+        game-ok: true,
+        game-name: root.details-title, game-system: root.details-subtitle,
+        game-last: root.theme-live.game-last, game-time: root.theme-live.game-time,
+        cover: root.details-cover, has-cover: root.details-has-cover,
+        confirm-on: true, confirm-label: root.theme-live.confirm-label, select-face: root.select-face-position,
+        details-on: false, details-label: "", context-face: root.context-face-position,
+        back-on: true, back-label: root.i18n-strings[186], back-face: root.back-face-position,
+        find-label: "", settings-on: false, settings-label: "", menu-label: root.i18n-strings[187],
+        game-meta: root.details-meta,
+        backdrop: root.details-backdrop, has-backdrop: root.details-has-backdrop,
+        chips: root.details-chips,
+        caption: root.details-part-caption,
+        caption-ink: root.details-part-caption-ink,
+    };
+    property <string> details-part-caption: root.gen-notice != "" ? root.gen-notice : root.details-caption;
+    property <color> details-part-caption-ink: root.gen-notice != "" ? Theme.notice : root.details-caption-armed ? Theme.error : transparent;
+    /* Game Details as the theme's own parts (an actions element): the
+     * description and the actions are single pieces with state. */
+    in-out property <bool> theme-details-parts: false;
+    in-out property <ThemeEl> theme-details-desc;
+    in-out property <bool> theme-details-desc-on: false;
+    in-out property <ThemeEl> theme-details-actions;
     in-out property <bool> theme-bars-home: false;
     in-out property <bool> theme-bars-list: false;
     in-out property <bool> theme-bars-details: false;
@@ -4638,7 +4784,7 @@ export component HomeWindow inherits Window {
     in-out property <string> details-caption: "";
     in-out property <bool> details-caption-armed: false;
     in-out property <int> details-desc-step: 0;
-    out property <int> details-desc-steps: details-page-view.desc-steps;
+    out property <int> details-desc-steps: root.theme-details-parts ? details-desc-part.desc-steps : details-page-view.desc-steps;
     /* Title of the shell (Game Details when empty; Files for the Files app). */
     in-out property <string> details-shell-title: "";
     /* Game Settings shows the game's system (System Settings, GitHub #12). */
@@ -7853,11 +7999,27 @@ export component HomeWindow inherits Window {
              * ground and the decorations behind it (window coordinates). */
             Rectangle {
                 y: -50px; width: parent.width; height: parent.height + 102px;
-                visible: root.details-page && root.theme-details.w > 0;
+                visible: root.details-page && (root.theme-details.w > 0 || root.theme-details-parts);
                 background: Theme.background;
                 for el in root.theme-pages: ThemeElView {
                     visible: el.page == "game_details" && !el.front;
-                    el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
+                    el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live-details;
+                }
+                if root.theme-details-parts: details-actions-part := DetailsActionsView {
+                    el: root.theme-details-actions;
+                    actions: root.details-actions;
+                    index: root.gen-index;
+                }
+            }
+            /* A description part: outside the conditional, so its scroll
+             * steps can be read (details-desc-steps). */
+            Rectangle {
+                y: -50px; width: parent.width; height: parent.height + 102px;
+                visible: root.details-page && root.theme-details-parts && root.theme-details-desc-on;
+                details-desc-part := DetailsDescView {
+                    el: root.theme-details-desc;
+                    text: root.details-description;
+                    step: root.details-desc-step;
                 }
             }
             details-page-view := GameDetailsPage {
@@ -7865,7 +8027,7 @@ export component HomeWindow inherits Window {
                 y: root.theme-details.w > 0 ? root.theme-details.y - 50px : 0;
                 width: root.theme-details.w > 0 ? root.theme-details.w : parent.width;
                 height: root.theme-details.w > 0 ? root.theme-details.h : parent.height;
-                visible: root.details-page;
+                visible: root.details-page && !root.theme-details-parts;
                 /* Height scale, capped by the width (square screens). */
                 s: min(root.home-s, max(1.0, self.width / 640px));
                 title: root.details-title;
@@ -7890,7 +8052,7 @@ export component HomeWindow inherits Window {
                 visible: root.details-page;
                 for el in root.theme-pages: ThemeElView {
                     visible: el.page == "game_details" && el.front;
-                    el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
+                    el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live-details;
                 }
             }
             AppPage {

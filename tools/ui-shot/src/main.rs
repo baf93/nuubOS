@@ -2628,7 +2628,37 @@ fn main() {
         ui.set_theme_details(ThemeRect { x: 160.0, y: 50.0, w: 480.0, h: 378.0, ..Default::default() });
         ui.set_settings_open(true); ui.set_details_active(true); ui.set_settings_view(50); ui.set_gen_index(0);
     })));
+    /* Game Details as the theme's own parts: a backdrop, the cover,
+     * texts, chips, a description box and the actions one under the
+     * other with every label (theming.md "Game Details parts"). */
+    scenes.push(("theme_details_parts", Box::new(|ui| {
+        ui.set_theme_details(ThemeRect::default());
+        let mut back = el("game_details", "backdrop", 0.0, 0.0, 640.0, 480.0, (0, 0, 0), false); back.fade = 0.6; back.radius = 0.0;
+        let mut paper = el("game_details", "rect", 196.0, 150.0, 420.0, 180.0, (0xf1, 0xe3, 0xc2), false); paper.radius = 6.0;
+        paper.border = slint::Color::from_rgb_u8(0x6b, 0x3e, 0x1e); paper.border_w = 3.0;
+        let mut cover = el("game_details", "cover", 24.0, 40.0, 150.0, 210.0, (0, 0, 0), false); cover.rot = -4.0;
+        let mut title = el("game_details", "text", 196.0, 40.0, 420.0, 44.0, (0, 0, 0), false);
+        title.bind = "game.name".into(); title.size = 28.0; title.weight = 900; title.ink = slint::Color::from_rgb_u8(0xff, 0xd2, 0x3f);
+        let mut meta = el("game_details", "text", 196.0, 84.0, 420.0, 22.0, (0, 0, 0), false); meta.bind = "game.meta".into(); meta.size = 14.0;
+        let chips = el("game_details", "chips", 196.0, 112.0, 420.0, 30.0, (0, 0, 0), false);
+        let mut desc = el("game_details", "description", 212.0, 162.0, 390.0, 156.0, (0, 0, 0), false);
+        desc.size = 14.0; desc.ink = slint::Color::from_rgb_u8(0x3a, 0x22, 0x10); desc.id = "desc".into();
+        let mut acts = el("game_details", "actions", 24.0, 262.0, 160.0, 166.0, (0, 0, 0), false);
+        acts.dir = 1; acts.labels = true; acts.gap = 5.0; acts.size = 11.5; acts.id = "acts".into();
+        let mut cap = el("game_details", "caption", 196.0, 340.0, 420.0, 20.0, (0, 0, 0), false); cap.size = 13.0;
+        ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(vec![back, paper, cover, title, meta, chips, cap]))));
+        ui.set_theme_details_parts(true); ui.set_theme_details_desc_on(true);
+        ui.set_theme_details_desc(desc); ui.set_theme_details_actions(acts);
+        ui.set_settings_open(true); ui.set_details_active(true); ui.set_settings_view(50); ui.set_gen_index(1);
+    })));
+    /* The same actions across, icons only but the focused one. */
+    scenes.push(("theme_details_parts_across", Box::new(|ui| {
+        let mut acts = el("game_details", "actions", 196.0, 380.0, 420.0, 60.0, (0, 0, 0), false);
+        acts.dir = 0; acts.gap = 10.0; acts.size = 16.0; acts.id = "acts".into();
+        ui.set_theme_details_actions(acts); ui.set_gen_index(0);
+    })));
     scenes.push(("theme_pages_free_start", Box::new(|ui| {
+        ui.set_theme_details_parts(false); ui.set_theme_details_desc_on(false);
         ui.set_settings_open(false); ui.set_details_active(false);
         ui.set_theme_details(ThemeRect::default());
         ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(vec![

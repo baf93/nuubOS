@@ -684,7 +684,7 @@ function tlPaint() {
   if (s && page) {
     left.push(...tsScreenPanel(o, page),
     h('h3', { text: T('tl_library') }),
-    h('div', { class: 'ts-add' }, ...TS_KINDS.filter((x) => !x.home || page === 'home').map((x) => h('button', {
+    h('div', { class: 'ts-add' }, ...TS_KINDS.filter((x) => (!x.home || page === 'home') && (!x.page || x.page === page)).map((x) => h('button', {
       type: 'button', class: 'ts-addbtn', data: { key: 'tl-add-' + (x.key || x.kind) },
       on: { click: () => { TS.page = page; TS.cls = s.cls; tlAdd(x); } } }, icon(x.icon), h('span', { text: x.label() })))),
     h('p', { class: 'ts-hint', text: T('tl_library_hint2') }));
@@ -705,7 +705,7 @@ function tlPage() {
 /* Adding from the library starts the free layout of the page if needed. */
 function tlAdd(x) {
   const o = tsDoc();
-  if (!tsScreen(o, TS.page).els.some((e) => e.kind === 'list')) tsStartFree();
+  if (!tsScreen(o, TS.page).els.some(tsEssential)) tsStartFree();
   tsAdd(x);
   TL.part = 'el:' + TS.sel;
   TL.idx = -1;

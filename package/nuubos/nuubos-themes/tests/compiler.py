@@ -308,6 +308,28 @@ lay = open(os.path.join(eg, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 els
 check('Home engine compiles clean', rc == 0 and 'WARN' not in out, out)
 check('engine list properties as P rows', 'P\thome\tgames\tscope\tfollow:sys' in lay and 'P\thome\tsys\tnav.right\tgames' in lay and 'P\thome\tgames\titem.0\t110' in lay, lay)
 check('card template inside the card', 'E\thome\tt\tgames\ttext\t4.00\t130.00' in lay, lay)
+# Game Details as parts (theming.md "Game Details parts"): no list, the
+# actions are the essential piece; the parts belong to game_details only.
+PARTS = {'game_details': {'elements': [
+    {'id': 'bg', 'kind': 'backdrop', 'pos': [0, 0], 'size': ['100%', '100%'], 'opacity': 0.5},
+    {'id': 'cover', 'kind': 'cover', 'pos': [20, 60], 'size': [160, 220], 'radius': 12},
+    {'id': 'title', 'kind': 'text', 'bind': 'game.name', 'pos': ['32%', 60], 'size': ['64%', 36], 'font_size': 24},
+    {'id': 'info', 'kind': 'text', 'bind': 'game.meta', 'pos': ['32%', 100], 'size': ['64%', 20], 'font_size': 13},
+    {'id': 'chips', 'kind': 'chips', 'pos': ['32%', 126], 'size': ['64%', 30]},
+    {'id': 'desc', 'kind': 'description', 'pos': ['32%', 160], 'size': ['64%', 200], 'font_size': 14},
+    {'id': 'acts', 'kind': 'actions', 'pos': [20, 300], 'size': [160, 160], 'direction': 'vertical', 'labels': True, 'gap': 6},
+    {'id': 'cap', 'kind': 'caption', 'pos': ['32%', 380], 'size': ['64%', 22], 'font_size': 13}]}}
+pt = theme('parts', base(id='parts', screens=PARTS))
+rc, out = build(pt)
+lay = open(os.path.join(pt, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('Game Details parts compile clean', rc == 0 and 'WARN' not in out, out)
+check('actions part rows', 'P\tgame_details\tacts\tdirection\tvertical' in lay and '\tactions\t' in lay, lay)
+noacts = json.loads(json.dumps(PARTS)); noacts['game_details']['elements'] = [x for x in noacts['game_details']['elements'] if x['kind'] != 'actions']
+refused('noactions', base(id='noactions', screens=noacts), 'essential')
+badadir = json.loads(json.dumps(PARTS)); badadir['game_details']['elements'][6]['direction'] = 'diagonal'
+refused('badactdir', base(id='badactdir', screens=badadir), 'value')
+onhome = json.loads(json.dumps(ENGINE)); onhome['home']['elements'].append({'id': 'a', 'kind': 'actions', 'pos': [0, 0], 'size': [100, 40]})
+refused('actionsonhome', base(id='actionsonhome', screens=onhome), 'layout')
 noscope = json.loads(json.dumps(ENGINE)); del noscope['home']['elements'][1]['scope']
 refused('noscope', base(id='noscope', screens=noscope), 'layout')
 badscope = json.loads(json.dumps(ENGINE)); badscope['home']['elements'][1]['scope'] = 'everything'

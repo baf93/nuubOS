@@ -1306,8 +1306,21 @@ fn blurred(src: &Image) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     Some(buf)
 }
 
-/* Left/right: actions; up/down: the description. */
+/* Left/right: actions; up/down: the description. A theme's actions
+ * one under the other swap them (theming.md "Game Details parts"). */
 fn details_move(ui: &HomeWindow, action: &str) {
+    let down = ui.get_theme_details_parts() && ui.get_theme_details_actions().dir == 1;
+    let action = if down {
+        match action {
+            "menu_up" => "menu_left",
+            "menu_down" => "menu_right",
+            "menu_left" => "menu_up",
+            "menu_right" => "menu_down",
+            other => other,
+        }
+    } else {
+        action
+    };
     match action {
         "menu_left" | "menu_right" => {
             let count = STATE.with(|st| st.borrow().keys.len()) as i32;
