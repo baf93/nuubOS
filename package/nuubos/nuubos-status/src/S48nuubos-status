@@ -51,8 +51,12 @@ start_wpa_listener()
         return 0
     fi
 
+    # Without the lock's descriptor (start_wpa_listener_locked): the listener
+    # stays in the background and would hold the lock for good. The next
+    # start, at the first wake from sleep, then waited forever and with it
+    # nuubos-suspend and nuubos-systemd (2026-12-23).
     wpa_cli -B -i wlan0 -a "$WPA_ACTION" -P "$WPA_PIDFILE" \
-        >/dev/null 2>&1 || true
+        >/dev/null 2>&1 9>&- || true
 }
 
 # One listener at a time: at boot S44 (once wpa_supplicant runs) and this
