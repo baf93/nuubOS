@@ -710,8 +710,12 @@ function themeStudio(id) {
         h('div', { class: 'ts-center' }, h('div', { class: 'ts-view' }), h('div', { class: 'ts-minis' })),
         h('aside', { class: 'ts-right' })));
     window.addEventListener('resize', () => tsPaint());
-    if (TL.mode === 'live') setTimeout(() => tlRefresh(0), 0);
   }
+  /* A fresh picture each time the studio is put on the page (not on the
+   * re-renders while it is shown): the console may have moved since. */
+  if (!TS.root.isConnected && TL.mode === 'live') setTimeout(() => tlRefresh(0), 0);
+  TS.root.classList.toggle('tl-live', TL.mode === 'live');
+  TS.root.querySelectorAll('.tl-mode button').forEach((b) => b.classList.toggle('on', b.dataset.mode === TL.mode));
   setTimeout(tsPaint, 0);
   return TS.root;
 }

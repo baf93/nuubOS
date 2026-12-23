@@ -26,6 +26,9 @@ function h(tag, attrs, ...kids) {
       else if (k === 'vars') for (const [n, x] of Object.entries(v)) el.style.setProperty(n, x);
       else if (k === 'data') for (const [n, x] of Object.entries(v)) el.dataset[n] = x;
       else if (k === 'props') Object.assign(el, v);
+      /* The console's CSP (style-src 'self') blocks style attributes;
+       * CSSOM is allowed: the Theme Studio sizes and places with it. */
+      else if (k === 'style') el.style.cssText = v;
       else el.setAttribute(k, v === true ? '' : v);
     }
   }

@@ -921,6 +921,8 @@ page('themes', 'manage', () => T('te_title'), async (path) => {
   if (path[0]) {
     /* #/themes/<id>/shapes opens the schematic editor of every shape. */
     if (path[1] === 'shapes') TL.mode = 'shapes';
+    /* Another theme opened from the gallery starts on the live view. */
+    else if (TE.id !== path[0]) TL.mode = 'live';
     if (TE.id !== path[0]) {
       const src = await get('theme_source', { id: path[0] }, true);
       Object.assign(TE, { id: path[0], json: src.json, tab: 'quick', lines: [], ok: true });

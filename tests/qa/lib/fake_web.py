@@ -44,7 +44,18 @@ MAP = {'w': 720, 'h': 720, 'scale': 1.0, 'screen': 'home', 'parts': [
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
 
 
+# The console's Content-Security-Policy (lighttpd.conf): found 2026-12-23,
+# without it here the Studio's inline styles passed the test and were
+# blocked on the console.
+CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; font-src 'self'; "
+       "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header('Content-Security-Policy', CSP)
+        super().end_headers()
+
     def __init__(self, *a, **k):
         super().__init__(*a, directory=ROOT, **k)
 
