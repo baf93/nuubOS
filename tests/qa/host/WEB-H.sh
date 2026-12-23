@@ -47,7 +47,10 @@ parts=$(grep -o 'data-key="tl-pl-' "$out.html" | grep -c .)
 if [ -n "$errs" ]; then qa_bad "#/themes/qa live: $(printf '%s' "$errs" | head -1 | sed 's/.*CONSOLE[^"]*//')"
 elif ! grep -q 'class="tl-stage"' "$out.html" || ! grep -q 'class="tl-shot"' "$out.html"; then qa_bad "#/themes/qa live: no console picture"
 elif [ "$parts" -lt 6 ] || ! grep -q 'class="tl-pad"' "$out.html" || ! grep -q 'tl-font-ui' "$out.html"; then qa_bad "#/themes/qa live: parts ($parts), remote or theme panel missing"
-else qa_ok "#/themes/qa live: console picture, $parts parts, remote, theme panel"; fi
+# Everything is an element: the page's Customize button and the whole
+# library (bar items, hints, cover, game texts) on the page shown.
+elif ! grep -q 'data-key="ts-custom-home"' "$out.html" || ! grep -q 'data-key="tl-add-hint"' "$out.html" || ! grep -q 'data-key="tl-add-game_name"' "$out.html" || ! grep -q 'data-key="tl-add-battery_percent"' "$out.html"; then qa_bad "#/themes/qa live: Customize or the element library missing"
+else qa_ok "#/themes/qa live: console picture, $parts parts, remote, theme panel, customize, library"; fi
 # The schematic editor (themestudio.js, All Shapes) on a free-layout theme:
 # canvas, elements, layers and the shape selector drawn, no script error.
 out="$QA_RUN/logs/web-h-studio"

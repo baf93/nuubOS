@@ -970,7 +970,17 @@ page('themes', 'manage', () => T('te_title'), async (path) => {
     if (!THEME_ID.test(id)) { toast(T('te_id_bad'), '', true); return; }
     const users = await get('users').catch(() => ({}));
     const me = rows(users.user).find((u) => u[0] === users.active);
-    const json = { format: 2, id, name, author: (me && me[1]) || 'nuubOS', version: '1.0', min_nuubos: '1.1', extends: 'nuubos', moods: { main: { name, colors: {} } } };
+    /* A clean screen (the user 2026-12-23: not the current theme): each
+     * page holds only its list, no bars; everything else is added from
+     * the Studio's library or "Customize this screen". */
+    const screens = {};
+    for (const p of TS_PAGES) {
+      const st = TS_START[p.id];
+      const e = { id: 'content', kind: 'list', bind: p.bind, pos: p.id === 'home' ? [0, 24] : st.pos, size: p.id === 'home' ? ['100%', 432] : st.size };
+      if (st.layout) e.layout = st.layout;
+      screens[p.id] = { bars: 'theme', elements: [e] };
+    }
+    const json = { format: 2, id, name, author: (me && me[1]) || 'nuubOS', version: '1.0', min_nuubos: '1.1', extends: 'nuubos', moods: { main: { name, colors: {} } }, screens };
     Object.assign(TE, { id, json: JSON.stringify(json, null, 2), tab: 'quick', lines: [], ok: true });
     teSchedule(null);
     go('themes/' + id);

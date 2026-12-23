@@ -32,13 +32,34 @@ const TS_START = {
   game_details: { pos: ['4%', 48], size: ['92%', 376] },
   start_game: { pos: ['12%', 64], size: ['76%', 340] },
 };
+/* The element library: shapes, every piece of nuubOS's bars and the
+ * focused game's details (theming.md "Everything is an element"). `key`
+ * tells apart the library entries that are one kind with a bind. */
 const TS_KINDS = [
   { kind: 'rect', icon: 'layer-group', label: () => T('ts_rect') },
   { kind: 'text', icon: 'pen', label: () => T('ts_text') },
   { kind: 'image', icon: 'image', label: () => T('ts_image') },
   { kind: 'clock', icon: 'clock', label: () => T('ts_clock') },
   { kind: 'battery', icon: 'battery-full', label: () => T('ts_battery') },
+  { kind: 'battery_percent', icon: 'battery-half', label: () => T('tl_i_battery_percent') },
+  { kind: 'wifi', icon: 'wifi', label: () => T('tl_i_wifi') },
+  { kind: 'user', icon: 'user', label: () => T('tl_i_user') },
+  { kind: 'controllers', icon: 'gamepad', label: () => T('tl_i_controllers') },
+  { kind: 'audio', icon: 'headphones', label: () => T('tl_i_audio') },
+  { kind: 'hint', icon: 'circle-info', label: () => T('ts_hint'), bind: 'confirm' },
+  { kind: 'cover', icon: 'film', label: () => T('tl_cover') },
+  { key: 'game_name', kind: 'text', icon: 'star', label: () => T('ts_game_name'), bind: 'game.name' },
+  { key: 'game_system', kind: 'text', icon: 'microchip', label: () => T('ts_game_system'), bind: 'game.system' },
+  { key: 'game_last', kind: 'text', icon: 'clock', label: () => T('ts_game_last'), bind: 'game.last_played' },
+  { key: 'game_time', kind: 'text', icon: 'play', label: () => T('ts_game_time'), bind: 'game.playtime' },
 ];
+/* nuubOS's bar items (drawn by the console as in its own bars). */
+const TS_BAR_KINDS = ['user', 'controllers', 'audio', 'wifi', 'battery', 'battery_percent'];
+/* What a text element can show besides its own words. */
+const TS_TEXT_BINDS = [['', 'ts_text'], ['user.name', 'tl_i_user'], ['clock', 'ts_clock'], ['battery', 'ts_battery'],
+  ['game.name', 'ts_game_name'], ['game.system', 'ts_game_system'], ['game.last_played', 'ts_game_last'], ['game.playtime', 'ts_game_time']];
+const TS_HINT_BINDS = ['confirm', 'details', 'back', 'find', 'settings', 'menu'];
+const tsKindOf = (e) => TS_KINDS.find((x) => x.key && x.kind === e.kind && x.bind === e.bind) || TS_KINDS.find((x) => x.kind === e.kind);
 const SNAP = 6;
 
 const TS = {
@@ -175,18 +196,88 @@ function tsStartFree() {
   });
 }
 
-function tsAdd(kind) {
+/* A new element of the library (x = a TS_KINDS entry or a kind). */
+const TS_SIZES = {
+  rect: [160, 100], image: [120, 120], cover: [150, 150], user: [200, 34], controllers: [110, 34], audio: [36, 34],
+  wifi: [36, 34], battery: [44, 34], battery_percent: [60, 34], hint: [150, 36],
+};
+function tsAdd(x) {
+  const k = typeof x === 'string' ? TS_KINDS.find((y) => y.kind === x && !y.key) || { kind: x } : x;
+  const kind = k.kind;
   tsEdit((o) => {
     const els = tsOwnEls(o, TS.page);
-    const id = tsNewId(els, kind);
-    const e = { id, kind, pos: [40 + els.length * 8, 60 + els.length * 8], size: kind === 'rect' ? [160, 100] : kind === 'image' ? [120, 120] : [160, 32] };
+    const id = tsNewId(els, k.key || kind);
+    const n = els.length % 12;
+    const e = { id, kind, pos: [40 + n * 10, 60 + n * 10], size: TS_SIZES[kind] || [180, 32] };
+    if (k.bind) e.bind = k.bind;
     if (kind === 'rect') { e.fill = 'accent'; e.radius = 12; }
-    if (kind === 'text') { e.text = T('ts_text'); e.font_size = 20; e.color = 'text'; }
+    if (kind === 'text') {
+      if (!k.bind) e.text = T('ts_text');
+      e.font_size = k.bind === 'game.name' ? 24 : 18;
+      if (k.bind === 'game.name') e.weight = 700;
+      e.color = k.bind && k.bind !== 'game.name' ? 'text-secondary' : 'text';
+      if (k.bind && k.bind.startsWith('game.')) e.size = [300, 32];
+    }
     if (kind === 'clock' || kind === 'battery') { e.font_size = 20; e.color = 'text'; }
+    if (kind === 'cover') e.radius = 12;
     els.push(e);
     TS.sel = id;
   });
   if (kind === 'image') tsPickImage(TS.sel);
+}
+
+/* "Customize this screen": every piece of the page becomes an element
+ * of its own: nuubOS's bar items, the button hints nuubOS shows there
+ * and the list. bars "theme" then hides nuubOS's own bars on the page.
+ * Pieces already there are kept; numbers are u at 640x480, anchored to
+ * the edge they sit on so each screen shape keeps them in place. */
+const TS_PRESET_LAYOUT = { carousel: 'carousel', grid: 'grid', list: 'list', shelf: 'shelf', wheel: 'wheel', showcase: 'carousel', fullart: 'carousel' };
+function tsCustomize(page) {
+  const pg = TS_PAGES.find((p) => p.id === page);
+  if (!pg) return;
+  TS.page = page;
+  tsEdit((o) => {
+    const scr = (o.screens && o.screens[page]) || {};
+    const preset = scr.preset || (TS.base && TS.base.screens && TS.base.screens[page] && TS.base.screens[page].preset);
+    const els = tsOwnEls(o, page);
+    if (!els.some((e) => e.kind === 'list')) {
+      const st = TS_START[page];
+      const e = { id: 'content', kind: 'list', bind: pg.bind, pos: [0, 50], size: ['100%', 380] };
+      if (page !== 'home') { e.pos = st.pos; e.size = st.size; }
+      if (st.layout) e.layout = TS_PRESET_LAYOUT[preset] || st.layout;
+      els.unshift(e);
+    }
+    o.screens[page].bars = 'theme';
+    const has = (kind, bind) => els.some((e) => e.kind === kind && (bind === undefined || e.bind === bind));
+    const put = (e) => { if (!has(e.kind, e.bind)) { e.id = tsNewId(els, e.bind || e.kind); els.push(e); } };
+    const top = (kind, x, w, extra = {}) => put({ kind, anchor: x < 0 ? 'top-right' : 'top-left', pos: [x, 8], size: [w, 34], ...extra });
+    top('user', 16, 220);
+    put({ kind: 'clock', anchor: 'top', pos: [0, 8], size: [120, 34], align: 'center', font_size: 20, weight: 600, color: 'text' });
+    top('controllers', -198, 110, { align: 'right' });
+    top('audio', -160, 36, { align: 'right' });
+    top('wifi', -122, 36, { align: 'right' });
+    top('battery_percent', -60, 60, { align: 'right' });
+    top('battery', -16, 44, { align: 'right' });
+    /* Hints in % of the width: four fit a square screen too. */
+    const hints = {
+      home: [['confirm', 1], ['details', 25.5], ['find', -25.5], ['settings', -1]],
+      game_list: [['confirm', 1], ['details', 25.5], ['find', -25.5], ['back', -1]],
+      game_details: [['confirm', 1], ['back', -1]],
+      start_game: [['confirm', 1], ['back', -1]],
+    }[page];
+    for (const [bind, x] of hints) {
+      put({ kind: 'hint', bind, anchor: x < 0 ? 'bottom-right' : 'bottom-left', pos: [x + '%', -8], size: ['24%', 36], align: x < 0 ? 'right' : 'left' });
+    }
+    /* The list keeps clear of the bar pieces (a clean screen's list
+     * starts at the top). */
+    const list = els.find((e) => e.kind === 'list');
+    if (list && !list.anchor && Array.isArray(list.pos) && typeof list.pos[1] === 'number' && list.pos[1] < 48) {
+      const h0 = Array.isArray(list.size) && typeof list.size[1] === 'number' ? list.size[1] : 380;
+      list.pos = [list.pos[0], 50];
+      list.size = [Array.isArray(list.size) ? list.size[0] : '100%', Math.min(h0, 380)];
+    }
+    TS.sel = null;
+  });
 }
 
 function tsPickImage(id) {
@@ -263,10 +354,18 @@ function tsElementNode(o, e, r, colors, k, sample) {
     if (e.image) node.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.image, 600), draggable: 'false', alt: '' }));
     else node.append(icon('image'));
   } else if (e.kind === 'text' || e.kind === 'clock' || e.kind === 'battery') {
-    node.append(h('span', { style: `color:${ink};font-size:${fs}px`, text: e.kind === 'clock' ? '12:34' : e.kind === 'battery' ? '87%' : e.bind === 'user.name' ? 'Player' : e.text || '' }));
+    node.append(h('span', { style: `color:${ink};font-size:${fs}px`, text: e.kind === 'clock' ? '12:34' : e.kind === 'battery' ? '87%' : e.bind === 'user.name' ? 'Player' : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
   } else if (e.kind === 'list') {
     node.append(tsContent(e.bind, { w: r.w * k, h: r.h * k }, colors, k * (TS_CLASSES[TS.cls][1] / 480)));
     if (!sample) node.append(h('span', { class: 'ts-tag', text: T('ts_content') }));
+  } else {
+    /* Bar items, hints, the cover: drawn by the console, a labelled
+     * placeholder here. */
+    const x = tsKindOf(e);
+    node.classList.add('ts-piece');
+    node.style.color = colors.text;
+    if (e.kind === 'cover') node.style.background = colors.surface;
+    node.append(icon(x ? x.icon : 'layer-group'), h('span', { text: e.kind === 'hint' ? tlWord(e.bind || 'confirm') : x ? x.label() : e.kind }));
   }
   return node;
 }
@@ -319,7 +418,7 @@ function tsDraw(stage, cls, k, interactive) {
     stage.append(node);
   }
   TS.cls = saved;
-  stage.append(...tsChrome(colors, W, H, k));
+  if (!(o.screens && o.screens[TS.page] && o.screens[TS.page].bars === 'theme')) stage.append(...tsChrome(colors, W, H, k));
   return { rects, W, H, free };
 }
 
@@ -465,7 +564,7 @@ function tsElementPanel(o, colors) {
   const r = tsRect(e, W, H);
   const set = (fn) => tsEdit((x) => { const t = tsOwnEls(x, TS.page).find((y) => y.id === TS.sel); if (t) fn(t, x); });
   const geo = (k) => (v) => { const nr = { ...r, [k]: v }; tsCommitRect(TS.sel, nr); };
-  const kindLabel = e.kind === 'list' ? T('ts_content') : (TS_KINDS.find((x) => x.kind === e.kind) || { label: () => e.kind }).label();
+  const kindLabel = e.kind === 'list' ? T('ts_content') : (tsKindOf(e) || { label: () => e.kind }).label();
   const nodes = [
     h('h3', { text: kindLabel }),
     h('div', { class: 'ts-grid2' },
@@ -481,10 +580,35 @@ function tsElementPanel(o, colors) {
     nodes.push(tsSwatch(T('ts_fill'), e0.fill, colors, (v) => set((t) => { t.fill = v; })));
     nodes.push(tsSlider(T('ts_radius'), Number(e0.radius) || 0, 0, 60, (v) => set((t) => { t.radius = v; })));
   }
-  if (e.kind === 'text') {
+  if (e.kind === 'text' && !e0.bind) {
     nodes.push(tsField(T('ts_text'), e0.text || '', (v) => set((t) => { t.text = v; }), { type: 'text' }));
   }
-  if (['text', 'clock', 'battery'].includes(e.kind)) {
+  if (e.kind === 'hint') {
+    nodes.push(tlSeg(T('tl_bind'), TS_HINT_BINDS.map((b) => [b, tlWord(b)]), e0.bind, (v) => set((t) => { t.bind = v; }), 'ts-hb-'));
+  }
+  if (e.kind === 'hint' || TS_BAR_KINDS.includes(e.kind)) {
+    nodes.push(tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align || 'left',
+      (v) => set((t) => { if (v === 'left') delete t.align; else t.align = v; }), 'ts-al-'));
+  }
+  if (e.kind === 'cover') {
+    nodes.push(tsSlider(T('ts_radius'), Number(e0.radius) || 0, 0, 60, (v) => set((t) => { if (v) t.radius = v; else delete t.radius; })));
+  }
+  if (e.kind === 'list') {
+    if (e0.bind === 'games') {
+      nodes.push(tlSeg(T('tl_columns'), [[0, tlWord('default')], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']], e0.columns || 0,
+        (v) => set((t) => { if (v) t.columns = v; else delete t.columns; }), 'ts-col-'));
+    }
+    if (e0.bind === 'rows') {
+      nodes.push(tlSeg(T('tl_titles'), [[true, T('tl_on')], [false, T('tl_off')]], e0.titles !== false,
+        (v) => set((t) => { if (v) delete t.titles; else t.titles = false; }), 'ts-ti-'));
+    }
+    if (e0.bind === 'rows' || e0.bind === 'games') {
+      nodes.push(tlSeg(T('tl_info'), [[true, T('tl_on')], [false, T('tl_off')]], e0.info !== false,
+        (v) => set((t) => { if (v) delete t.info; else t.info = false; }), 'ts-in-'));
+    }
+    nodes.push(h('p', { class: 'ts-hint', text: T('tl_list_hint') }));
+  }
+  if (['text', 'clock'].includes(e.kind)) {
     nodes.push(tsSwatch(T('ts_bg_color'), e0.color, colors, (v) => set((t) => { t.color = v; })));
     nodes.push(tsSlider(T('ts_size'), Number(e0.font_size) || 16, 11, 72, (v) => set((t) => { t.font_size = v; })));
   }
@@ -503,6 +627,25 @@ function tsElementPanel(o, colors) {
         TS.sel = c.id;
       }), { icon: 'copy', key: 'ts-dup' }),
       button(C(618, 'Delete'), () => tsDelete(), { icon: 'trash-can', key: 'ts-del', cls: 'danger' })));
+  }
+  return nodes;
+}
+
+/* A page's own controls: customize it, and whose bars it shows. */
+function tsScreenPanel(o, page) {
+  const scr = (o.screens && o.screens[page]) || {};
+  const free = Array.isArray(scr.elements);
+  const nodes = [h('h3', { text: T('tl_screen') })];
+  /* Also on a clean screen (New From Scratch): it adds nuubOS's pieces. */
+  const pieces = free && scr.elements.some((e) => e.kind === 'hint' || TS_BAR_KINDS.includes(e.kind));
+  if (scr.bars !== 'theme' || !pieces) {
+    nodes.push(button(T('tl_customize'), () => tsCustomize(page), { icon: 'layer-group', key: 'ts-custom-' + page, cls: 'primary' }),
+      h('p', { class: 'ts-hint', text: T('tl_customize_hint') }));
+  }
+  if (free) {
+    nodes.push(tlSeg(T('tl_bars'), [['native', T('tl_bars_native')], ['theme', T('tl_bars_theme')]], scr.bars === 'theme' ? 'theme' : 'native',
+      (v) => tsEdit((x) => { if (v === 'theme') x.screens[page].bars = 'theme'; else delete x.screens[page].bars; }), 'ts-bars-'),
+    h('p', { class: 'ts-hint', text: T('tl_bars_hint') }));
   }
   return nodes;
 }
@@ -604,8 +747,9 @@ function tsLayers(o) {
     class: 'ts-layer' + (e.id === TS.sel ? ' on' : ''), data: { key: 'ts-l-' + e.id },
     on: { click: () => { TS.sel = e.id; tsPaint(); } },
   },
-  icon(e.kind === 'list' ? 'gamepad' : (TS_KINDS.find((x) => x.kind === e.kind) || { icon: 'layer-group' }).icon),
-  h('span', { text: e.kind === 'list' ? T('ts_content') : e.text || e.id }),
+  icon(e.kind === 'list' ? 'gamepad' : (tsKindOf(e) || { icon: 'layer-group' }).icon),
+  h('span', { text: e.kind === 'list' ? T('ts_content') : e.kind === 'hint' ? T('ts_hint') + ' · ' + tlWord(e.bind || '') : e.text || (tsKindOf(e) ? tsKindOf(e).label() : e.id) }),
+  e.kind === 'list' ? null : h('button', { type: 'button', class: 'ts-mini', title: C(618, 'Delete'), on: { click: (ev) => { ev.stopPropagation(); TS.sel = e.id; tsDelete(); } } }, '✕'),
   h('button', { type: 'button', class: 'ts-mini', title: T('ts_forward'), disabled: i === els.length - 1, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, 1); } } }, '▲'),
   h('button', { type: 'button', class: 'ts-mini', title: T('ts_backward'), disabled: i === 0, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, -1); } } }, '▼')));
   return [h('h3', { text: T('ts_layers') }), h('div', { class: 'ts-layers' }, ...items.reverse()),
@@ -682,8 +826,9 @@ function tsPaint() {
   root.querySelector('.ts-left').replaceChildren(
     h('h3', { text: T('ts_add') }),
     h('div', { class: 'ts-add' }, ...TS_KINDS.map((x) => h('button', {
-      type: 'button', class: 'ts-addbtn', disabled: !info.free, data: { key: 'ts-add-' + x.kind },
-      on: { click: () => tsAdd(x.kind) } }, icon(x.icon), h('span', { text: x.label() })))),
+      type: 'button', class: 'ts-addbtn', disabled: !info.free, data: { key: 'ts-add-' + (x.key || x.kind) },
+      on: { click: () => tsAdd(x) } }, icon(x.icon), h('span', { text: x.label() })))),
+    ...tsScreenPanel(o, TS.page),
     ...tsLayers(o));
   root.querySelector('.ts-right').replaceChildren(...(tsElementPanel(o, colors) || tsThemePanel(o, colors)));
 }

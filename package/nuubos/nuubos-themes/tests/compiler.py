@@ -145,7 +145,7 @@ light = theme('light', base(id='light', components={'background': {'variant': 'i
 os.makedirs(os.path.join(light, 'img'), exist_ok=True)
 png(os.path.join(light, 'img', 'bg.png'), 40, 40, b'\xf0\xf0\xf0\xff')
 rc, out = build(light, '--check')
-check('refused: light picture under light text', rc != 0 and 'ERR contrast' in out and 'raise dim' in out, out)
+check('warned, not refused: light picture under light text', rc == 0 and 'WARN contrast' in out and 'raise dim' in out, out)
 
 # 2. A theme extending another user theme: the base's assets stay in its folder.
 d2 = theme('neon-night', {'format': 2, 'id': 'neon-night', 'name': 'Neon Night', 'author': 'B', 'version': '1.0',
@@ -161,7 +161,11 @@ def refused(name, doc, code, files=()):
     rc, out = build(theme(name, doc, files), '--check')
     check(f'refused: {name}', rc != 0 and f'ERR {code}' in out, out)
 
-refused('lowcontrast', base(id='lowcontrast', moods={'x': {'colors': {'text': '#30343b'}}}), 'contrast')
+def warned(name, doc, code, files=()):
+    rc, out = build(theme(name, doc, files), '--check')
+    check(f'warned, not refused: {name}', rc == 0 and f'WARN {code}' in out, out)
+
+warned('lowcontrast', base(id='lowcontrast', moods={'x': {'colors': {'text': '#30343b'}}}), 'contrast')
 refused('escape', base(id='escape', fonts={'ui': '../../etc/passwd.ttf'}), 'asset')
 refused('abs', base(id='abs', sounds={'back': '/usr/share/x.wav'}), 'asset')
 np = theme('notpcm', base(id='notpcm', sounds={'back': 'b.wav'}))
@@ -178,26 +182,26 @@ refused('badvariant', base(id='badvariant', components={'game_card': {'variant':
 refused('badradius', base(id='badradius', components={'game_card': {'radius': 'giant'}}), 'value')
 refused('badfocus', base(id='badfocus', components={'focus': {'variant': 'sparkle'}}), 'component')
 refused('widefocus', base(id='widefocus', components={'focus': {'width': 20}}), 'value')
-refused('hiddenfocus', base(id='hiddenfocus', components={'focus': {'color': '#16181c'}}), 'contrast')
+warned('hiddenfocus', base(id='hiddenfocus', components={'focus': {'color': '#16181c'}}), 'contrast')
 refused('halfgradient', base(id='halfgradient', components={'background': {'variant': 'gradient', 'from': '#000000'}}), 'component')
-refused('palegradient', base(id='palegradient', components={'background': {'variant': 'gradient', 'from': '#000000', 'to': '#e0e0e0'}}), 'contrast')
+warned('palegradient', base(id='palegradient', components={'background': {'variant': 'gradient', 'from': '#000000', 'to': '#e0e0e0'}}), 'contrast')
 rc, out = build(theme('emptybar', base(id='emptybar', components={'top_bar': {'left': [], 'center': [], 'right': []}})))
 check('a top bar with no items', rc == 0 and 'top_bar.zones=1' in open(os.path.join(t, 'emptybar', 'compiled', 'components.conf')).read(), out)
 refused('badhint', base(id='badhint', components={'bottom_bar': {'right': ['jump']}}), 'component')
-refused('crowdedhints', base(id='crowdedhints', components={'bottom_bar': {'center': ['find'], 'right': ['confirm', 'details', 'back', 'settings', 'menu']}}), 'offscreen')
+warned('crowdedhints', base(id='crowdedhints', components={'bottom_bar': {'center': ['find'], 'right': ['confirm', 'details', 'back', 'settings', 'menu']}}), 'offscreen')
 rc, out = build(theme('rows', base(id='rows', screens={'home': {'rows': ['systems', 'recent']}})))
 check('home rows in order', rc == 0 and 'home.rows.0=systems\nhome.rows.1=recent' in open(os.path.join(t, 'rows', 'compiled', 'screens.conf')).read(), out)
 refused('nosystems', base(id='nosystems', screens={'home': {'rows': ['recent', 'apps']}}), 'essential')
 refused('badrow', base(id='badrow', screens={'home': {'rows': ['systems', 'news']}}), 'screen')
-refused('palerow', base(id='palerow', components={'list_row': {'fill': '#e0e0e0'}}), 'contrast')
+warned('palerow', base(id='palerow', components={'list_row': {'fill': '#e0e0e0'}}), 'contrast')
 refused('bigsection', base(id='bigsection', components={'section_title': {'size': 40}}), 'value')
 refused('badchevron', base(id='badchevron', components={'chevron': {'variant': 'star'}}), 'component')
-refused('paletoast', base(id='paletoast', components={'toast': {'fill': '#f0f0f0'}}), 'contrast')
+warned('paletoast', base(id='paletoast', components={'toast': {'fill': '#f0f0f0'}}), 'contrast')
 refused('badtoast', base(id='badtoast', components={'toast': {'position': 'bottom'}}), 'value')
 refused('badpanel', base(id='badpanel', components={'quick_menu': {'radius': 99}}), 'value')
 refused('badavatar', base(id='badavatar', components={'user_picker': {'avatar': 'star'}}), 'value')
-refused('palepicker', base(id='palepicker', components={'user_picker': {'focus_fill': '#eeeeee'}}), 'contrast')
-refused('darktoggle', base(id='darktoggle', components={'toggle': {'color': '#101010'}}), 'contrast')
+warned('palepicker', base(id='palepicker', components={'user_picker': {'focus_fill': '#eeeeee'}}), 'contrast')
+warned('darktoggle', base(id='darktoggle', components={'toggle': {'color': '#101010'}}), 'contrast')
 refused('badslider', base(id='badslider', components={'slider': {'variant': 'knob'}}), 'component')
 rc, out = build(theme('pages', base(id='pages', screens={'game_list': {'params': {'columns': 4, 'info': False}}, 'game_details': {'params': {'cover': 'right'}}})))
 sc = open(os.path.join(t, 'pages', 'compiled', 'screens.conf')).read() if rc == 0 else out
@@ -205,7 +209,7 @@ check('inner pages tuned', rc == 0 and 'game_list.params.columns=4' in sc and 'g
 refused('badcolumns', base(id='badcolumns', screens={'game_list': {'params': {'columns': 9}}}), 'value')
 refused('baditem', base(id='baditem', components={'top_bar': {'left': ['weather']}}), 'component')
 refused('twice', base(id='twice', components={'top_bar': {'left': ['clock'], 'right': ['clock']}}), 'component')
-refused('crowded', base(id='crowded', components={'top_bar': {'center': ['clock'], 'right': ['user', 'controllers', 'audio', 'wifi', 'battery', 'battery_percent']}}), 'offscreen')
+warned('crowded', base(id='crowded', components={'top_bar': {'center': ['clock'], 'right': ['user', 'controllers', 'audio', 'wifi', 'battery', 'battery_percent']}}), 'offscreen')
 refused('badshader', base(id='badshader', games={'default': {'shader': {'id': 'custom.glsl'}}}), 'games')
 DETAILS = {'elements': [
     {'id': 'band', 'kind': 'rect', 'size': [120, '100%'], 'fill': 'surface'},
@@ -240,16 +244,55 @@ refused('biglift', base(id='biglift', components={'game_card': {'lift': 40}}), '
 refused('bigoffset', base(id='bigoffset', components={'game_card': {'ink': '#000000', 'offset': 20}}), 'value')
 refused('badcaption', base(id='badcaption', components={'game_card': {'caption': 'yes'}}), 'value')
 refused('nosticker', base(id='nosticker', components={'game_card': {'sticker': 'img/gone.png'}}), 'asset')
-refused('dimcaption', base(id='dimcaption', components={'section_title': {'fill': '#ffd23f', 'color': '#ffe27a'}}), 'contrast')
+warned('dimcaption', base(id='dimcaption', components={'section_title': {'fill': '#ffd23f', 'color': '#ffe27a'}}), 'contrast')
 refused('textdecor', base(id='textdecor', games={'default': {'bezel': {'decor': [{'at': 'left', 'text': 'Hi'}]}}}), 'games')
 refused('badgap', base(id='badgap', games={'default': {'bezel': {'decor': [{'at': 'left', 'logo': True, 'min_gap': -4}]}}}), 'games')
 off = json.loads(json.dumps(GRID)); off['elements'][3]['pos'] = [200, 8]
-refused('offscreen', base(id='offscreen', screens={'game_list': off}), 'offscreen', ['img/star.png'])
+warned('offscreen', base(id='offscreen', screens={'game_list': off}), 'offscreen', ['img/star.png'])
 tiny = json.loads(json.dumps(GRID)); tiny['elements'][1]['font_size'] = 8
-refused('tinytext', base(id='tinytext', screens={'game_list': tiny}), 'readability', ['img/star.png'])
+warned('tinytext', base(id='tinytext', screens={'game_list': tiny}), 'readability', ['img/star.png'])
 nolist = json.loads(json.dumps(GRID)); nolist['elements'] = nolist['elements'][:2]
 refused('nolist', base(id='nolist', screens={'game_list': nolist}), 'essential')
 refused('qmfree', base(id='qmfree', screens={'quick_menu': GRID}), 'screen', ['img/star.png'])
+# Everything is an element (theming.md): bars "theme", every bar item and
+# hint as an element, the list without titles / info, the grid's columns.
+EVERY = {'home': {'bars': 'theme', 'elements': [
+    {'id': 'content', 'kind': 'list', 'bind': 'rows', 'layout': 'carousel', 'pos': [0, 50], 'size': ['100%', 380], 'titles': False, 'info': False},
+    {'id': 'user', 'kind': 'user', 'pos': [16, 8], 'size': [220, 34]},
+    {'id': 'clock', 'kind': 'clock', 'anchor': 'top', 'pos': [0, 8], 'size': [120, 34], 'align': 'center'},
+    {'id': 'controllers', 'kind': 'controllers', 'anchor': 'top-right', 'pos': [-198, 8], 'size': [110, 34], 'align': 'right'},
+    {'id': 'audio', 'kind': 'audio', 'anchor': 'top-right', 'pos': [-160, 8], 'size': [36, 34]},
+    {'id': 'wifi', 'kind': 'wifi', 'anchor': 'top-right', 'pos': [-122, 8], 'size': [36, 34]},
+    {'id': 'pct', 'kind': 'battery_percent', 'anchor': 'top-right', 'pos': [-60, 8], 'size': [60, 34]},
+    {'id': 'battery', 'kind': 'battery', 'anchor': 'top-right', 'pos': [-16, 8], 'size': [44, 34]},
+    {'id': 'cover', 'kind': 'cover', 'pos': [16, 300], 'size': [120, 120], 'radius': 12},
+    {'id': 'name', 'kind': 'text', 'bind': 'game.name', 'pos': [150, 300], 'size': [300, 32], 'font_size': 24},
+    {'id': 'last', 'kind': 'text', 'bind': 'game.last_played', 'pos': [150, 336], 'size': [300, 24]},
+    {'id': 'play', 'kind': 'hint', 'bind': 'confirm', 'anchor': 'bottom-left', 'pos': [16, -8], 'size': [150, 36]},
+    {'id': 'set', 'kind': 'hint', 'bind': 'settings', 'anchor': 'bottom-right', 'pos': [-16, -8], 'size': [150, 36], 'align': 'right'}]},
+    'game_list': {'bars': 'theme', 'elements': [
+    {'id': 'content', 'kind': 'list', 'bind': 'games', 'layout': 'grid', 'pos': ['4%', 48], 'size': ['92%', 376], 'columns': 4, 'info': False}]}}
+ev = theme('every', base(id='every', screens=EVERY))
+rc, out = build(ev)
+scr = open(os.path.join(ev, 'compiled', 'screens.conf')).read() if rc == 0 else ''
+lay = open(os.path.join(ev, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('every piece an element compiles clean', rc == 0 and 'WARN' not in out, out)
+check('bars theme in screens.conf', 'home.bars=theme' in scr and 'game_list.bars=theme' in scr, scr)
+check('list titles / info / columns as P rows', 'P\thome\tcontent\ttitles\tfalse' in lay and 'P\tgame_list\tcontent\tcolumns\t4' in lay, lay)
+check('bar items and hints as E rows', all(f'\t{k}\t' in lay for k in ('user', 'controllers', 'audio', 'wifi', 'battery_percent', 'hint', 'cover')), lay)
+# New From Scratch (pages.js): every page only its list, no bars.
+SCRATCH = {p: {'bars': 'theme', 'elements': [dict(id='content', kind='list', bind=b, pos=[0, 24], size=['100%', 432], **({'layout': l} if l else {}))]}
+           for p, b, l in (('home', 'rows', 'carousel'), ('game_list', 'games', 'grid'), ('game_details', 'details', None), ('start_game', 'saves', None))}
+rc, out = build(theme('scratch', base(id='scratch', screens=SCRATCH)), '--check')
+check('New From Scratch compiles clean', rc == 0 and 'WARN' not in out, out)
+nohint = json.loads(json.dumps(EVERY)); nohint['home']['elements'][11].pop('bind')
+refused('hintnobind', base(id='hintnobind', screens=nohint), 'layout')
+badbars = json.loads(json.dumps(EVERY)); badbars['home']['bars'] = 'none'
+refused('badbars', base(id='badbars', screens=badbars), 'value')
+badtitles = json.loads(json.dumps(EVERY)); badtitles['home']['elements'][0]['titles'] = 'no'
+refused('badtitles', base(id='badtitles', screens=badtitles), 'value')
+badcols = json.loads(json.dumps(EVERY)); badcols['game_list']['elements'][0]['columns'] = 9
+refused('badcolumns', base(id='badcolumns', screens=badcols), 'value')
 big = theme('bigimg', base(id='bigimg', preview='p.png'))
 png(os.path.join(big, 'p.png'), 5000, 2)
 rc, out = build(big, '--check')

@@ -93,17 +93,36 @@ pub fn write_map(ui: &HomeWindow) {
         ControlFlow::Continue(())
     });
     let json = format!(
-        "{{\"w\":{},\"h\":{},\"scale\":{:.3},\"screen\":\"{}\",\"parts\":[{}]}}\n",
+        "{{\"w\":{},\"h\":{},\"scale\":{:.3},\"screen\":\"{}\",\"page\":\"{}\",\"parts\":[{}]}}\n",
         size.width,
         size.height,
         scale,
         screen(ui),
+        page(ui),
         parts
     );
     let _ = std::fs::create_dir_all(DIR);
     let tmp = format!("{DIR}/.map.json.tmp");
     if std::fs::write(&tmp, json).is_ok() {
         let _ = std::fs::rename(&tmp, format!("{DIR}/map.json"));
+    }
+}
+
+/* The theme page (screens.<page>) Home shows: the Studio adds elements
+ * there. Same order as home.slint's theme-bars-now. */
+fn page(ui: &HomeWindow) -> &'static str {
+    if ui.get_user_picker_open() || ui.get_find_open() || ui.get_home_sheet_open() && !ui.get_start_sheet_open() {
+        ""
+    } else if ui.get_details_page() {
+        "game_details"
+    } else if ui.get_settings_open() {
+        ""
+    } else if ui.get_start_sheet_open() {
+        "start_game"
+    } else if ui.get_library_open() {
+        "game_list"
+    } else {
+        "home"
     }
 }
 

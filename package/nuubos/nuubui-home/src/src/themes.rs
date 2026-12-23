@@ -146,6 +146,12 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
     let text = if dir.is_empty() { String::new() } else { std::fs::read_to_string(format!("{dir}/compiled/layout-{class}.tsv")).unwrap_or_default() };
     let mut els: Vec<(String, String, ThemeEl)> = vec![];
     let mut rects: [Option<(f32, f32, f32, f32)>; 4] = [None; 4];
+    /* Each page's list: its element id (the Theme Studio drags it by its
+     * map entry) and whether its info panel / section titles are drawn. */
+    let mut list_ids: [String; 4] = Default::default();
+    let mut list_info = [true; 4];
+    let mut list_titles = [true; 4];
+    let mut list_columns = 0;
     for line in text.lines() {
         let f: Vec<&str> = line.split('\t').collect();
         let page = f.get(1).and_then(|p| PAGES.iter().position(|x| x == p));
@@ -156,6 +162,7 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
             if f[4] == "list" {
                 if rects[pi].is_none() {
                     rects[pi] = Some((x, y, ew, eh));
+                    list_ids[pi] = f[2].to_owned();
                 }
                 continue;
             }
@@ -171,6 +178,16 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
                 ..Default::default()
             }));
         } else if f.len() >= 5 && f[0] == "P" && page.is_some() {
+            let pi = page.unwrap_or(0);
+            if !list_ids[pi].is_empty() && list_ids[pi] == f[2] {
+                match f[3] {
+                    "info" => list_info[pi] = f[4] != "false",
+                    "titles" => list_titles[pi] = f[4] != "false",
+                    "columns" if pi == 1 => list_columns = f[4].parse::<i32>().ok().filter(|c| (2..=6).contains(c)).unwrap_or(0),
+                    _ => {}
+                }
+                continue;
+            }
             let Some((_, _, el)) = els.iter_mut().find(|(p, id, _)| p == f[1] && id == f[2]) else { continue };
             let v = f[4];
             match f[3] {
@@ -209,8 +226,13 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
         }
         None => ui.set_theme_rows_set(false),
     }
+    ui.set_theme_rows_id(list_ids[0].as_str().into());
+    ui.set_theme_rows_info(list_info[0]);
+    ui.set_theme_rows_titles(list_titles[0]);
+    ui.set_theme_list_info(list_info[1]);
+    ui.set_theme_list_columns(list_columns);
     /* The inner pages' content rectangles (x, y, w, h; w = 0: nuubOS's). */
-    let r = |i: usize| rects[i].map(|(x, y, rw, rh)| ThemeRect { x, y, w: rw, h: rh }).unwrap_or_default();
+    let r = |i: usize| rects[i].map(|(x, y, rw, rh)| ThemeRect { x, y, w: rw, h: rh, id: list_ids[i].as_str().into() }).unwrap_or_default();
     ui.set_theme_list(r(1));
     ui.set_theme_details(r(2));
     ui.set_theme_start(r(3));
@@ -418,6 +440,12 @@ fn apply_home_rows(ui: &HomeWindow, dir: &str) {
     look.set_list_columns(get("game_list.params.columns").and_then(|v| v.parse::<i32>().ok()).filter(|c| (2..=6).contains(c)).unwrap_or(0));
     look.set_list_info(get("game_list.params.info") != Some("false"));
     look.set_details_cover_right(get("game_details.params.cover") == Some("right"));
+    /* bars "theme": the page draws its bar items itself (elements). */
+    let bars = |p: &str| get(&format!("{p}.bars")) == Some("theme");
+    ui.set_theme_bars_home(bars("home"));
+    ui.set_theme_bars_list(bars("game_list"));
+    ui.set_theme_bars_details(bars("game_details"));
+    ui.set_theme_bars_start(bars("start_game"));
 }
 
 /* The renderer has (or no longer has) its OpenGL underlay. */

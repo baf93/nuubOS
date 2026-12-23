@@ -1712,7 +1712,41 @@ fn main() {
         ui.set_home_row(0); ui.set_home_recent_index(0); ui.set_context_face_position(0); ui.set_select_face_position(1);
     })));
     scenes.push(("home_recent_end", Box::new(|ui| { ui.set_home_recent_index(5); })));
-    scenes.push(("home_shelf", Box::new(|ui| { ui.set_home_row(1); ui.set_home_systems_index(0); })));
+    /* "Everything is an element" (theming.md): Home without nuubOS's
+     * bars, every piece placed by the theme: user, clock, Wi-Fi,
+     * controllers, battery, the focused game's cover and texts, hints;
+     * the rows without section titles and info panel. */
+    scenes.push(("home_theme_elements", Box::new(|ui| {
+        let mk = |kind: &str, x: f32, y: f32, w: f32, h: f32| ThemeEl {
+            kind: kind.into(), page: "home".into(), id: kind.into(), x, y, w, h, front: true,
+            ink: slint::Color::from_rgb_u8(0xff, 0xff, 0xff), size: 16.0, ..Default::default() };
+        let mut name = mk("text", 250.0, 300.0, 370.0, 30.0); name.bind = "game.name".into(); name.size = 24.0; name.weight = 700;
+        let mut sys = mk("text", 250.0, 334.0, 370.0, 24.0); sys.bind = "game.system".into();
+        let mut last = mk("text", 250.0, 360.0, 370.0, 24.0); last.bind = "game.last_played".into();
+        let mut clock = mk("clock", 270.0, 8.0, 100.0, 34.0); clock.align = 1; clock.size = 20.0;
+        let mut pct = mk("battery_percent", 520.0, 8.0, 60.0, 34.0); pct.align = 2;
+        let mut cover = mk("cover", 20.0, 290.0, 210.0, 140.0); cover.radius = 12.0; cover.front = false;
+        let mut hints = vec![];
+        for (i, b) in ["confirm", "details", "back", "settings"].iter().enumerate() {
+            let mut hn = mk("hint", 20.0 + i as f32 * 150.0, 440.0, 140.0, 34.0); hn.bind = (*b).into(); hn.id = format!("hint-{b}").into();
+            hints.push(hn);
+        }
+        let mut els = vec![
+            ThemeEl { kind: "rect".into(), page: "home".into(), x: 0.0, y: 280.0, w: 640.0, h: 200.0,
+                      fill: slint::Color::from_argb_u8(0xc0, 0x10, 0x12, 0x20), ..Default::default() },
+            cover, mk("user", 16.0, 8.0, 220.0, 34.0), clock, mk("wifi", 470.0, 8.0, 40.0, 34.0),
+            mk("controllers", 400.0, 8.0, 60.0, 34.0), mk("battery", 580.0, 8.0, 44.0, 34.0), pct, name, sys, last];
+        els.extend(hints);
+        ui.set_theme_home(ModelRc::from(Rc::new(VecModel::from(els))));
+        ui.set_theme_rows_x(0.0); ui.set_theme_rows_y(50.0); ui.set_theme_rows_w(640.0); ui.set_theme_rows_h(230.0);
+        ui.set_theme_rows_set(true); ui.set_theme_rows_id("rows".into());
+        ui.set_theme_rows_info(false); ui.set_theme_rows_titles(false); ui.set_theme_bars_home(true);
+    })));
+    scenes.push(("home_shelf", Box::new(|ui| {
+        ui.set_theme_home(ModelRc::default()); ui.set_theme_rows_set(false); ui.set_theme_rows_id("".into());
+        ui.set_theme_rows_info(true); ui.set_theme_rows_titles(true); ui.set_theme_bars_home(false);
+        ui.set_home_row(1); ui.set_home_systems_index(0);
+    })));
     scenes.push(("home_collections", Box::new(|ui| { ui.set_home_row(2); ui.set_home_collections_index(0); })));
     scenes.push(("home_collections_new", Box::new(|ui| { ui.set_home_collections_index(2); })));
     scenes.push(("home_sheet", Box::new(|ui| {
@@ -2509,15 +2543,27 @@ fn main() {
         label.text = "Free layout".into();
         ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(vec![
             el("game_list", "rect", 24.0, 84.0, 592.0, 330.0, (0x2a, 0x1b, 0x55), false), label]))));
-        ui.set_theme_list(ThemeRect { x: 32.0, y: 92.0, w: 576.0, h: 314.0 });
+        ui.set_theme_list(ThemeRect { x: 32.0, y: 92.0, w: 576.0, h: 314.0, ..Default::default() });
         ui.set_library_list(false); ui.set_library_index(1); ui.set_library_open(true);
     })));
+    /* The game list with bars "theme": the list from the top edge, its
+     * hints as elements. */
+    scenes.push(("theme_pages_free_list_bars", Box::new(|ui| {
+        let mut back = el("game_list", "hint", 470.0, 440.0, 150.0, 34.0, (0, 0, 0), true);
+        back.bind = "back".into(); back.align = 2;
+        let mut play = el("game_list", "hint", 16.0, 440.0, 150.0, 34.0, (0, 0, 0), true);
+        play.bind = "confirm".into();
+        ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(vec![back, play]))));
+        ui.set_theme_list(ThemeRect { x: 24.0, y: 12.0, w: 592.0, h: 420.0, id: "content".into() });
+        ui.set_theme_list_columns(3); ui.set_theme_bars_list(true);
+    })));
     scenes.push(("theme_pages_free_details", Box::new(|ui| {
+        ui.set_theme_list_columns(0); ui.set_theme_bars_list(false);
         ui.set_library_open(false);
         ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(vec![
             el("game_details", "rect", 0.0, 50.0, 140.0, 378.0, (0x2a, 0x1b, 0x55), false),
             el("game_details", "rect", 150.0, 60.0, 8.0, 360.0, (0xff, 0xd2, 0x3f), true)]))));
-        ui.set_theme_details(ThemeRect { x: 160.0, y: 50.0, w: 480.0, h: 378.0 });
+        ui.set_theme_details(ThemeRect { x: 160.0, y: 50.0, w: 480.0, h: 378.0, ..Default::default() });
         ui.set_settings_open(true); ui.set_details_active(true); ui.set_settings_view(50); ui.set_gen_index(0);
     })));
     scenes.push(("theme_pages_free_start", Box::new(|ui| {
@@ -2525,7 +2571,7 @@ fn main() {
         ui.set_theme_details(ThemeRect::default());
         ui.set_theme_pages(ModelRc::from(Rc::new(VecModel::from(vec![
             el("start_game", "rect", 0.0, 330.0, 640.0, 98.0, (0x0e, 0x3b, 0x2c), false)]))));
-        ui.set_theme_start(ThemeRect { x: 40.0, y: 70.0, w: 560.0, h: 300.0 });
+        ui.set_theme_start(ThemeRect { x: 40.0, y: 70.0, w: 560.0, h: 300.0, ..Default::default() });
         ui.set_start_sheet_title("Tobu Tobu Girl Deluxe".into()); ui.set_start_sheet_system("Game Boy Color".into());
         ui.set_start_sheet_open(true);
     })));

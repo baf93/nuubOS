@@ -141,6 +141,10 @@ function tlScreen() {
 
 /* The page of theme.json an element id belongs to. */
 function tlElPage(o, id) {
+  /* Ids repeat across pages (each page's list is "content"): the page
+   * on the console first. */
+  const on = tlPage();
+  if (on && tsScreen(o, on).els.some((e) => e.id === id)) return on;
   for (const p of TS_PAGES) {
     if (tsScreen(o, p.id).els.some((e) => e.id === id)) return p.id;
   }
@@ -154,15 +158,27 @@ function tlParts() {
 /* The smallest part under a point: rows win over their page, a chevron
  * over its row. */
 function tlHit(x, y) {
-  let best = null;
+  let best = null, el = null;
+  /* Only the elements that draw nuubOS's parts themselves (bar items,
+   * hints): a shape behind the game cards leaves the cards clickable. */
+  const drawers = new Set(tsScreen(tsDoc(), tlPage() || 'home').els
+    .filter((e) => e.kind === 'hint' || TS_BAR_KINDS.includes(e.kind)).map((e) => 'el:' + e.id));
   for (const [i, p] of tlParts().entries()) {
     if (x < p.x || y < p.y || x > p.x + p.w || y > p.y + p.h) continue;
     if (!best || p.w * p.h < best.p.w * best.p.h) best = { p, i };
+    /* Such an element wins over the parts it draws itself
+     * (a bar item is also "top_bar", a hint "bottom_bar"): it is dragged;
+     * the style of those parts stays in "On This Screen". */
+    if (drawers.has(p.p) && (!el || p.w * p.h < el.p.w * el.p.h)) el = { p, i };
+  }
+  if (el && best && !best.p.p.startsWith('el:')) {
+    const b = best.p, e = el.p;
+    if (b.x >= e.x - 1 && b.y >= e.y - 1 && b.x + b.w <= e.x + e.w + 1 && b.y + b.h <= e.y + e.h + 1) return el;
   }
   return best;
 }
 
-function tlSelect(part, idx) {
+function tlSelect(part, idx, paint = true) {
   TL.part = part;
   TL.idx = idx;
   if (part && part.startsWith('el:')) {
@@ -175,7 +191,7 @@ function tlSelect(part, idx) {
   } else {
     TS.sel = null;
   }
-  tlPaint();
+  if (paint) tlPaint();
 }
 
 function tlStage(view) {
@@ -220,11 +236,23 @@ function tlStage(view) {
   stage.addEventListener('pointerleave', () => { hover.hidden = true; tag.hidden = true; });
   stage.addEventListener('pointerdown', (ev) => {
     const [x, y] = at(ev);
+    /* The selected element is dragged from anywhere inside it, even over
+     * smaller parts (a list over its game cards). */
+    const cur = TL.part && TL.part.startsWith('el:') ? tlParts()[TL.idx] : null;
+    if (cur && cur.p === TL.part && x >= cur.x && y >= cur.y && x <= cur.x + cur.w && y <= cur.y + cur.h && !ev.altKey) {
+      tlDragStart(ev, cur, x, y, k, null);
+      return;
+    }
     const hit = tlHit(x, y);
     /* A free element is dragged at once; anything else is selected. */
     if (hit && hit.p.p.startsWith('el:')) {
-      if (TL.part !== hit.p.p) tlSelect(hit.p.p, hit.i);
+      /* Selected without a repaint: the drag goes on on this picture
+       * (a repaint replaced the stage under the pointer, so the first
+       * drag of an element measured against a detached one and jumped). */
+      const fresh = TL.part !== hit.p.p;
+      if (fresh) tlSelect(hit.p.p, hit.i, false);
       tlDragStart(ev, hit.p, x, y, k, null);
+      if (TL.drag) TL.drag.repaint = fresh;
       return;
     }
     if (hit) tlSelect(hit.p.p, hit.i);
@@ -270,6 +298,8 @@ function tlDragStart(ev, p, x, y, k, handle) {
 
 function tlDragMove(ev, k) {
   const d = TL.drag;
+  if (!d.stage || !d.stage.isConnected) d.stage = TS.root.querySelector('.tl-stage');
+  if (!d.stage) return;
   const r0 = d.stage.getBoundingClientRect();
   const dx = (ev.clientX - r0.left) / k - d.x0, dy = (ev.clientY - r0.top) / k - d.y0;
   if (Math.abs(dx) + Math.abs(dy) > 1) d.moved = true;
@@ -290,6 +320,7 @@ function tlDragEnd() {
   TL.drag = null;
   if (d.moved) tlCommit(d.p, d.r);
   else tlPaint();
+  if (d.moved && d.repaint) tlPaint();
 }
 
 /* A rectangle in the console's logical pixels, back to the element's
@@ -426,6 +457,12 @@ function tlPartPanel(o, colors) {
     nodes.push(h('p', { class: 'ts-hint', text: T('tl_colors_hint') }));
   }
   if (part === 'game_card') nodes.push(...tlPagesParams(o));
+  /* nuubOS's bars: replaced piece by piece by the theme's elements. */
+  if ((part === 'top_bar' || part === 'bottom_bar') && tlPage()) {
+    nodes.push(h('h3', { text: T('tl_screen') }),
+      button(T('tl_customize'), () => tsCustomize(tlPage()), { icon: 'layer-group', key: 'tl-custom-bar', cls: 'primary' }),
+      h('p', { class: 'ts-hint', text: T('tl_customize_hint') }));
+  }
   return nodes;
 }
 
@@ -571,6 +608,8 @@ function tlElementPanel(o, colors) {
   const els = tsScreen(o, TS.page).els;
   const e0 = els.find((x) => x.id === TS.sel);
   const set = (fn) => tsEdit((x) => { const t = tsOwnEls(x, TS.page).find((y) => y.id === TS.sel); if (t) fn(t, x); });
+  /* The list is drawn by nuubOS's rows / grid / pages: no look of its own. */
+  if (e0.kind === 'list') return base;
   const extra = [h('h3', { text: T('tl_look') }),
     tsSlider(T('tl_opacity'), Math.round((e0.opacity === undefined ? 1 : Number(e0.opacity)) * 100), 5, 100, (v) => set((t) => { if (v >= 100) delete t.opacity; else t.opacity = v / 100; }))];
   if (e0.kind === 'rect') {
@@ -578,13 +617,15 @@ function tlElementPanel(o, colors) {
       tsSlider(T('tl_border_w'), Number(e0.border_w) || 0, 0, 16, (v) => set((t) => { if (v) t.border_w = v; else { delete t.border_w; delete t.border; } })),
       tsSlider(T('tl_shadow'), Number(e0.shadow) || 0, 0, 32, (v) => set((t) => { if (v) t.shadow = v; else delete t.shadow; })));
   }
-  if (['text', 'clock', 'battery'].includes(e0.kind)) {
+  if (['text', 'clock'].includes(e0.kind)) {
     extra.push(tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], e0.weight, (v) => set((t) => { if (v) t.weight = v; else delete t.weight; }), 'tl-w'),
-      tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align, (v) => set((t) => { if (v) t.align = v; else delete t.align; }), 'tl-al'),
-      h('div', { class: 'ts-style' }, h('span', { text: T('tl_bind') }),
-        h('div', { class: 'ts-seg' }, ...[['', T('ts_text')], ['user.name', T('tl_i_user')], ['clock', T('ts_clock')], ['battery', T('ts_battery')]].map(([v, t]) => h('button', {
-          type: 'button', class: (e0.bind || '') === v ? 'on' : '', text: t, data: { key: 'tl-bind-' + v },
-          on: { click: () => set((x) => { if (v) x.bind = v; else delete x.bind; if (!v && !x.text) x.text = T('ts_text'); }) } })))));
+      tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align, (v) => set((t) => { if (v) t.align = v; else delete t.align; }), 'tl-al'));
+  }
+  if (e0.kind === 'text') {
+    extra.push(h('div', { class: 'ts-style' }, h('span', { text: T('tl_bind') }),
+      h('div', { class: 'ts-seg' }, ...TS_TEXT_BINDS.map(([v, key]) => h('button', {
+        type: 'button', class: (e0.bind || '') === v ? 'on' : '', text: T(key), data: { key: 'tl-bind-' + v },
+        on: { click: () => set((x) => { if (v) x.bind = v; else delete x.bind; if (!v && !x.text) x.text = T('ts_text'); }) } })))));
   }
   const at = base.findIndex((n) => n && n.classList && n.classList.contains('ts-row'));
   if (at >= 0) base.splice(at, 0, ...extra); else base.push(...extra);
@@ -639,12 +680,14 @@ function tlPaint() {
   root.querySelector('.ts-redo').disabled = !TS.redo.length;
   const s = tlScreen();
   const left = [...tlRemote(), ...tlPartsList()];
-  if (s && TL.map && TL.map.screen === 'home') {
-    left.push(h('h3', { text: T('tl_library') }),
-      h('div', { class: 'ts-add' }, ...TS_KINDS.map((x) => h('button', {
-        type: 'button', class: 'ts-addbtn', data: { key: 'tl-add-' + x.kind },
-        on: { click: () => { TS.page = 'home'; TS.cls = s.cls; tlAdd(x.kind); } } }, icon(x.icon), h('span', { text: x.label() })))),
-      h('p', { class: 'ts-hint', text: T('tl_library_hint') }));
+  const page = tlPage();
+  if (s && page) {
+    left.push(...tsScreenPanel(o, page),
+    h('h3', { text: T('tl_library') }),
+    h('div', { class: 'ts-add' }, ...TS_KINDS.map((x) => h('button', {
+      type: 'button', class: 'ts-addbtn', data: { key: 'tl-add-' + (x.key || x.kind) },
+      on: { click: () => { TS.page = page; TS.cls = s.cls; tlAdd(x); } } }, icon(x.icon), h('span', { text: x.label() })))),
+    h('p', { class: 'ts-hint', text: T('tl_library_hint2') }));
   }
   root.querySelector('.ts-left').replaceChildren(...left);
   let panel = null;
@@ -654,13 +697,19 @@ function tlPaint() {
   tlPaintStatus();
 }
 
+/* The theme page the console shows (studio map), '' over Settings etc. */
+function tlPage() {
+  return (TL.map && TL.map.page) || '';
+}
+
 /* Adding from the library starts the free layout of the page if needed. */
-function tlAdd(kind) {
+function tlAdd(x) {
   const o = tsDoc();
   if (!tsScreen(o, TS.page).els.some((e) => e.kind === 'list')) tsStartFree();
-  tsAdd(kind);
+  tsAdd(x);
   TL.part = 'el:' + TS.sel;
   TL.idx = -1;
+  tlPaint();
 }
 
 function tlMode(mode) {

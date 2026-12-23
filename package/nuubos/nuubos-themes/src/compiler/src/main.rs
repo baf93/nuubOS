@@ -128,11 +128,16 @@ const HOME_ROWS: &[&str] = &["recent", "systems", "collections", "apps"];
 const PRESETS: &[&str] = &["carousel", "grid", "list", "shelf", "showcase", "fullart", "wheel"];
 const KINDS: &[&str] = &[
     "rect", "image", "text", "list", "clock", "battery", "wifi", "logo", "cover", "video", "hints",
+    /* Every piece of nuubOS's bars as an element of its own (the Theme
+     * Studio's "everything is an element", the user 2026-12-23). */
+    "user", "controllers", "audio", "battery_percent", "hint",
 ];
+/* The button hints a `hint` element can show (bind). */
+const HINT_BINDS: &[&str] = &["confirm", "details", "back", "find", "settings", "menu"];
 const LIST_LAYOUTS: &[&str] = &["carousel", "grid", "list", "wheel", "shelf"];
 const LIST_BINDS: &[&str] = &["systems", "games", "rows", "collections", "recent", "apps", "details", "saves"];
 const TEXT_BINDS: &[&str] = &[
-    "game.name", "game.system", "game.year", "game.players", "game.genre", "game.playtime",
+    "game.name", "game.system", "game.year", "game.players", "game.genre", "game.playtime", "game.last_played",
     "system.name", "system.count", "section.title", "clock", "battery", "wifi", "user.name",
 ];
 const CONDITIONS: &[&str] = &["focused", "selected", "has_art", "no_art", "battery_low"];
@@ -164,8 +169,16 @@ struct Report {
 }
 
 impl Report {
+    /* Taste is the author's (the user 2026-12-23: "flessibilità massima"):
+     * contrast, small text and elements past the edge are advice the
+     * editor shows, not a refusal. What would break the console (no game
+     * list, bad files, out-of-range values) stays an error. */
     fn err(&mut self, code: &str, text: impl Into<String>) {
-        self.errors.push((code.to_owned(), text.into()));
+        if matches!(code, "contrast" | "readability" | "offscreen") {
+            self.warnings.push(format!("{code}: {}", text.into()));
+        } else {
+            self.errors.push((code.to_owned(), text.into()));
+        }
     }
     fn warn(&mut self, text: impl Into<String>) {
         self.warnings.push(text.into());
@@ -861,11 +874,27 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                 }
                 None => r.err("layout", format!("{what}: an image needs \"image\"")),
             },
+            "hint" => {
+                if !e.get("bind").and_then(Value::as_str).is_some_and(|b| HINT_BINDS.contains(&b)) {
+                    r.err("layout", format!("{what}: a hint shows one of {}", HINT_BINDS.join(", ")));
+                }
+            }
             "list" => {
                 let lay = e.get("layout").and_then(Value::as_str).unwrap_or("");
                 /* Game Details and Start Game draw their own content in
                  * the list's rectangle: no layout to pick there. */
                 let page = matches!(e.get("bind").and_then(Value::as_str), Some("details" | "saves"));
+                /* Home's rows without their info panel or section titles:
+                 * the theme places those as elements of their own. */
+                for k in ["info", "titles"] {
+                    if e.get(k).is_some_and(|x| !x.is_boolean()) {
+                        r.err("value", format!("{what}.{k} is true or false"));
+                    }
+                }
+                /* The game grid's columns (2..6), as game_list.params.columns. */
+                if e.get("columns").is_some_and(|x| !x.as_i64().is_some_and(|c| (2..=6).contains(&c))) {
+                    r.err("value", format!("{what}.columns is 2 to 6"));
+                }
                 if !page && !LIST_LAYOUTS.contains(&lay) {
                     r.err("layout", format!("{what}: list layout is one of {}", LIST_LAYOUTS.join(", ")));
                 }
@@ -1617,6 +1646,13 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 screen_lines.extend(f.into_iter().filter(|(k, _)| !k.starts_with("home.rows.")));
             }
             (None, Some(Value::Array(elems))) => {
+                /* bars "theme": nuubOS's top and bottom bars are not drawn
+                 * on this screen, its elements are all there is. */
+                match m.get("bars").map(|b| b.as_str()) {
+                    None | Some(Some("native")) => {}
+                    Some(Some("theme")) => screen_lines.push((format!("{name}.bars"), "theme".into())),
+                    _ => r.err("value", format!("{name}.bars is native or theme")),
+                }
                 if matches!(name.as_str(), "quick_menu") {
                     r.err("screen", "quick_menu takes a preset only (it must always work over a game)");
                     continue;

@@ -31,13 +31,14 @@ THEME = {
 }
 
 
-MAP = {'w': 720, 'h': 720, 'scale': 1.0, 'screen': 'home', 'parts': [
+MAP = {'w': 720, 'h': 720, 'scale': 1.0, 'screen': 'home', 'page': 'home', 'parts': [
     {'p': 'top_bar', 'x': 600, 'y': 8, 'w': 40, 'h': 24},
     {'p': 'section_title', 'x': 24, 'y': 60, 'w': 300, 'h': 28},
     {'p': 'game_card', 'x': 24, 'y': 100, 'w': 160, 'h': 200},
     {'p': 'game_card', 'x': 200, 'y': 100, 'w': 160, 'h': 200},
     {'p': 'focus', 'x': 20, 'y': 96, 'w': 168, 'h': 208},
     {'p': 'el:band', 'x': 22, 'y': 75, 'w': 337, 'h': 135},
+    {'p': 'el:content', 'x': 0, 'y': 90, 'w': 720, 'h': 540},
     {'p': 'bottom_bar', 'x': 24, 'y': 690, 'w': 90, 'h': 24},
 ]}
 # 1x1 PNG

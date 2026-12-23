@@ -402,6 +402,10 @@ body.studio #page { max-width: none; }
 .ts-el > .icon { margin: auto; width: 40%; height: 40%; max-width: 48px; max-height: 48px; opacity: .6; }
 .ts-image:not(:has(img)) { background: repeating-conic-gradient(rgba(255, 255, 255, .08) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .ts-el > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; line-height: 1.1; }
+/* Bar items, hints and the cover: drawn by the console, a labelled
+ * placeholder in the schematic view. */
+.ts-el.ts-piece { gap: 4px; justify-content: center; border: 1px dashed rgba(255, 255, 255, .35); border-radius: 6px; font-size: 11px; padding: 0 4px; }
+.ts-el.ts-piece > .icon { margin: 0; flex: none; width: 14px; height: 14px; opacity: .8; }
 .ts-list { align-items: stretch; }
 .ts-list.ts-native { pointer-events: none; }
 .ts-list[data-id]:not(.sel) { outline: 1px dashed rgba(255, 255, 255, .25); outline-offset: -1px; }

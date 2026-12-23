@@ -2194,6 +2194,8 @@ component HomeRow inherits Rectangle {
     in property <length> show-w: 0px;
     in property <length> label-h;
     in property <length> info-h: 0px;
+    /* False: the theme places the section title as an element itself. */
+    in property <bool> titles: true;
     in property <length> pad;
     in property <length> gap;
     in property <float> s: 1.0;
@@ -2225,7 +2227,7 @@ component HomeRow inherits Rectangle {
     height: root.label-h + root.card-h + root.info-h;
     background: #00000000;
 
-    HomeSectionTitle {
+    if root.titles: HomeSectionTitle {
         x: root.pad; y: 0; width: parent.width - 2 * root.pad; height: root.label-h - 8px * root.s;
         label: root.label;
         active: root.active;
@@ -3329,6 +3331,8 @@ export struct ThemeRect {
     y: length,
     w: length,
     h: length,
+    /* The list element's id (Theme Studio). */
+    id: string,
 }
 
 export struct ThemeEl {
@@ -3357,6 +3361,43 @@ export struct ThemeEl {
     /* Text alignment: 0 left, 1 centre, 2 right. */
     align: int,
     shadow: length,
+}
+
+/* What the theme's elements show live (ThemeElView): the bar's items, the
+ * focused game and the button hints, computed once in HomeWindow. */
+export struct ThemeLive {
+    user: string,
+    avatar: image,
+    avatar-ok: bool,
+    clock: string,
+    controllers: [TopbarController],
+    wifi: string,
+    battery: int,
+    battery-state: string,
+    battery-label: string,
+    saver: bool,
+    bt-audio: bool,
+    muted: bool,
+    game-ok: bool,
+    game-name: string,
+    game-system: string,
+    game-last: string,
+    game-time: string,
+    cover: image,
+    has-cover: bool,
+    confirm-on: bool,
+    confirm-label: string,
+    select-face: int,
+    details-on: bool,
+    details-label: string,
+    context-face: int,
+    back-on: bool,
+    back-label: string,
+    back-face: int,
+    find-label: string,
+    settings-on: bool,
+    settings-label: string,
+    menu-label: string,
 }
 
 /* One theme in Settings → General → Theme (the gallery): its own colours,
@@ -3657,6 +3698,9 @@ component ThemeElView inherits Rectangle {
     in property <string> clock;
     in property <int> battery;
     in property <string> user;
+    in property <ThemeLive> live;
+    property <bool> bar-kind: root.el.kind == "user" || root.el.kind == "controllers" || root.el.kind == "audio"
+        || root.el.kind == "wifi" || root.el.kind == "battery" || root.el.kind == "battery_percent";
     x: root.el.x; y: root.el.y; width: root.el.w; height: root.el.h;
     accessible-role: groupbox;
     accessible-id: "t:el:" + root.el.id;
@@ -3679,7 +3723,38 @@ component ThemeElView inherits Rectangle {
             source: root.el.img;
             image-fit: contain;
         }
-        if root.el.kind == "text" || root.el.kind == "clock" || root.el.kind == "battery": Text {
+        /* A piece of nuubOS's top bar, at its own size, placed in the
+         * element's box by its alignment (vertically centred). */
+        if root.bar-kind: TopBarItem {
+            x: root.el.align == 1 ? (parent.width - self.width) / 2 : root.el.align == 2 ? parent.width - self.width : 0px;
+            y: (parent.height - self.height) / 2;
+            kind: root.el.kind; user: root.live.user; avatar: root.live.avatar; avatar-ok: root.live.avatar-ok;
+            clock: root.live.clock; controllers: root.live.controllers; wifi: root.live.wifi;
+            battery: root.live.battery; battery-state: root.live.battery-state; battery-label: root.live.battery-label;
+            saver: root.live.saver; bt-audio: root.live.bt-audio; muted: root.live.muted;
+        }
+        /* One button hint, shown when nuubOS would show it. */
+        if root.el.kind == "hint": HorizontalLayout {
+            width: parent.width; height: parent.height;
+            alignment: root.el.align == 1 ? center : root.el.align == 2 ? end : start;
+            if root.el.bind == "confirm" && root.live.confirm-on: ActionHint { kind: "face"; face-position: root.live.select-face; label: root.live.confirm-label; }
+            if root.el.bind == "details" && root.live.details-on: ActionHint { kind: "face"; face-position: root.live.context-face; label: root.live.details-label; }
+            if root.el.bind == "back" && root.live.back-on: ActionHint { kind: "face"; face-position: root.live.back-face; label: root.live.back-label; }
+            if root.el.bind == "find": ActionHint { kind: "select"; label: root.live.find-label; }
+            if root.el.bind == "settings" && root.live.settings-on: ActionHint { kind: "start"; label: root.live.settings-label; }
+            if root.el.bind == "menu": ActionHint { kind: "menu"; label: root.live.menu-label; }
+        }
+        /* The focused game's cover. */
+        if root.el.kind == "cover" && root.live.has-cover: Rectangle {
+            border-radius: root.el.radius;
+            clip: root.el.radius > 0;
+            Image {
+                width: parent.width; height: parent.height;
+                source: root.live.cover;
+                image-fit: contain;
+            }
+        }
+        if root.el.kind == "text" || root.el.kind == "clock": Text {
             width: parent.width; height: parent.height;
             color: root.el.ink;
             font-size: root.el.size * Theme.text-scale;
@@ -3688,8 +3763,12 @@ component ThemeElView inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             text: root.el.kind == "clock" || root.el.bind == "clock" ? root.clock
-                : root.el.kind == "battery" || root.el.bind == "battery" ? (root.battery >= 0 ? root.battery + "%" : "")
+                : root.el.bind == "battery" ? (root.battery >= 0 ? root.battery + "%" : "")
                 : root.el.bind == "user.name" ? root.user
+                : root.el.bind == "game.name" ? (root.live.game-ok ? root.live.game-name : "")
+                : root.el.bind == "game.system" ? (root.live.game-ok ? root.live.game-system : "")
+                : root.el.bind == "game.last_played" ? (root.live.game-ok ? root.live.game-last : "")
+                : root.el.bind == "game.playtime" ? (root.live.game-ok ? root.live.game-time : "")
                 : root.el.text;
         }
     }
@@ -3858,6 +3937,14 @@ export component HomeWindow inherits Window {
     in-out property <length> theme-rows-y: 0;
     in-out property <length> theme-rows-w: 0;
     in-out property <length> theme-rows-h: 0;
+    /* The theme's list element on Home: its id (Theme Studio map) and
+     * whether the rows draw their section titles and info panel. */
+    in-out property <string> theme-rows-id;
+    in-out property <bool> theme-rows-info: true;
+    in-out property <bool> theme-rows-titles: true;
+    in-out property <bool> theme-list-info: true;
+    /* The game list element's columns (0 = game_list.params / nuubOS's). */
+    in-out property <int> theme-list-columns: 0;
     /* Decorations of the theme's Home layout (behind / in front). */
     in-out property <[ThemeEl]> theme-home: [];
     /* The inner pages' free layouts (ThemeEl.page = game_list,
@@ -3872,8 +3959,10 @@ export component HomeWindow inherits Window {
     property <bool> home-shown: !root.settings-open && !root.library-open && !root.find-open;
     /* A new window size may be another class (themes::relayout). */
     callback theme-relayout();
-    property <length> home-label-h: 40px * root.home-s;
-    property <length> home-info-h: 84px * root.home-s;
+    /* A theme's list without section titles / info panel (list params
+     * titles / info false): the rows keep only room for the focus ring. */
+    property <length> home-label-h: root.theme-rows-titles ? 40px * root.home-s : 14px * root.home-s;
+    property <length> home-info-h: root.theme-rows-info ? 84px * root.home-s : 0px;
     property <length> home-gap: 16px * root.home-s;
     /* The Home scrolls vertically (user request 2026-10-09: bigger
      * content, more spacing, readable text). Recently Played covers take
@@ -3937,7 +4026,7 @@ export component HomeWindow inherits Window {
      * down by library-info-h (user request 2026-10-10). */
     property <length> library-head-h: 42px * root.home-s;
     /* A theme's game_list may hide the info panel under the grid. */
-    property <length> library-info-h: Look.list-info || root.library-list ? 78px * root.home-s : 0px;
+    property <length> library-info-h: (Look.list-info && root.theme-list-info) || root.library-list ? 78px * root.home-s : 0px;
     property <length> library-view-h: root.library-area-h - root.library-head-h;
     /* A system's games in the theme's rectangle (free layout), else the
      * whole Home area. */
@@ -3946,7 +4035,7 @@ export component HomeWindow inherits Window {
     /* Grid density: about one column per 320 logical px (2 on handhelds,
      * up to 5 on wide screens); a cover uses up to 82 % of the height
      * left by the info panel, so the next row peeks in. */
-    property <int> library-target-columns: Look.list-columns > 0 ? Look.list-columns : max(2, min(5, round(root.library-w / 320px)));
+    property <int> library-target-columns: root.theme-list-columns > 0 ? root.theme-list-columns : Look.list-columns > 0 ? Look.list-columns : max(2, min(5, round(root.library-w / 320px)));
     property <length> library-cell-h: max(110px, min((root.library-view-h - root.library-info-h) * 0.82,
         ((root.library-w - 2 * root.home-pad + root.home-gap) / root.library-target-columns - root.home-gap)
         / root.library-aspect));
@@ -3977,6 +4066,38 @@ export component HomeWindow inherits Window {
         : root.home-row == 1 ? root.home-systems.length > 0
         : root.home-row == 2 ? root.home-collections.length > 0
         : root.home-apps.length > 0;
+    /* The theme's live elements and its own bars (theming.md "Everything
+     * is an element"). */
+    property <ThemeLive> theme-live: {
+        user: root.current-user-name, avatar: root.current-user-avatar, avatar-ok: root.current-user-avatar-available,
+        clock: root.topbar-time, controllers: root.topbar-controllers, wifi: root.wifi-state,
+        battery: root.battery-percent, battery-state: root.battery-state, battery-label: root.battery-label,
+        saver: root.system-effective-profile == "battery-saver", bt-audio: root.audio-bluetooth-available, muted: root.audio-muted,
+        game-ok: root.home-focus-valid && root.home-focused.kind == 0,
+        game-name: root.home-focused.title, game-system: root.home-focused.system-name,
+        game-last: root.home-focused.last-played, game-time: root.home-focused.play-time,
+        cover: root.home-focused.cover, has-cover: root.home-focus-valid && root.home-focused.kind == 0 && root.home-focused.has-cover,
+        confirm-on: root.home-focus-valid,
+        confirm-label: root.home-focused.kind == 0 ? root.i18n-strings[413] : root.i18n-strings[414],
+        select-face: root.select-face-position,
+        details-on: root.home-focus-valid && (root.home-focused.kind == 0 || root.home-focused.kind == 2 || root.home-focused.kind == 3),
+        details-label: root.home-focused.kind == 0 ? root.i18n-strings[523] : root.home-focused.kind == 2 ? root.i18n-strings[849] : root.i18n-strings[3],
+        context-face: root.context-face-position,
+        back-on: root.library-open || root.home-apps-page, back-label: root.i18n-strings[186], back-face: root.back-face-position,
+        find-label: root.i18n-strings[828], settings-on: !root.library-open, settings-label: root.i18n-strings[3],
+        menu-label: root.i18n-strings[187],
+    };
+    in-out property <bool> theme-bars-home: false;
+    in-out property <bool> theme-bars-list: false;
+    in-out property <bool> theme-bars-details: false;
+    in-out property <bool> theme-bars-start: false;
+    /* nuubOS's top and bottom bars give way to the theme's elements on a
+     * page whose layout says bars "theme" (not over Settings, Find or a
+     * dialog, whose hints are their own). */
+    property <bool> theme-bars-now: !root.find-open && !root.home-sheet-open
+        && (root.details-page ? root.theme-bars-details
+            : !root.settings-open && (root.start-sheet-open ? root.theme-bars-start
+                : root.library-open ? root.theme-bars-list : root.theme-bars-home));
     in-out property <int> settings-selected-index: 0;
     in-out property <int> general-index: 0;
     in-out property <int> general-scroll-offset: 0;
@@ -5035,6 +5156,7 @@ export component HomeWindow inherits Window {
             y: 0;
             width: parent.width;
             height: 50px;
+            visible: !root.theme-bars-now;
             background: Look.top-bar-minimal ? Theme.background.transparentize(1.0) : Theme.background;
 
             Rectangle {
@@ -5230,17 +5352,19 @@ export component HomeWindow inherits Window {
          * collection. */
         for el in root.theme-home: ThemeElView {
             visible: root.home-shown && !el.front;
-            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name;
+            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
         }
         for el in root.theme-pages: ThemeElView {
             visible: el.page == "game_list" && root.game-list-shown && !el.front;
-            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name;
+            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
         }
         home-view := Rectangle {
             x: 0;
-            y: 50px;
+            /* Without nuubOS's bars (bars "theme") the theme's list may use
+             * the whole screen; its rectangles are window coordinates. */
+            y: root.theme-bars-now ? 0px : 50px;
             width: parent.width;
-            height: parent.height - 102px;
+            height: root.theme-bars-now ? parent.height : parent.height - 102px;
             visible: !root.settings-open;
             clip: true;
 
@@ -5273,6 +5397,7 @@ export component HomeWindow inherits Window {
                     active: root.home-row == 0;
                     card-h: root.home-big-h;
                     label-h: root.home-label-h;
+                    titles: root.theme-rows-titles;
                     info-h: root.home-info-h;
                     pad: root.home-pad;
                     gap: root.home-gap;
@@ -5295,6 +5420,7 @@ export component HomeWindow inherits Window {
                     card-h: root.home-show-h;
                     show-w: root.home-show-w;
                     label-h: root.home-label-h;
+                    titles: root.theme-rows-titles;
                     pad: root.home-pad;
                     gap: root.home-gap;
                     s: root.home-s;
@@ -5316,6 +5442,7 @@ export component HomeWindow inherits Window {
                     card-h: root.home-show-h;
                     show-w: root.home-show-w;
                     label-h: root.home-label-h;
+                    titles: root.theme-rows-titles;
                     pad: root.home-pad;
                     gap: root.home-gap;
                     s: root.home-s;
@@ -5337,6 +5464,7 @@ export component HomeWindow inherits Window {
                     card-h: root.home-chip-h;
                     chip-w: root.home-chip-w;
                     label-h: root.home-label-h;
+                    titles: root.theme-rows-titles;
                     pad: root.home-pad;
                     gap: root.home-gap * 0.8;
                     s: root.home-s;
@@ -5696,7 +5824,7 @@ export component HomeWindow inherits Window {
                             }
                         }
                         /* Under the focused cover, kept inside the grid. */
-                        if root.home-focus-valid && !root.library-list && Look.list-info: HomeInfoPanel {
+                        if root.home-focus-valid && !root.library-list && Look.list-info && root.theme-list-info: HomeInfoPanel {
                             /* Always on the screen's side margin, like the
                              * header (user request 2026-10-10), whatever the
                              * column, cover shape or grid centring. */
@@ -5818,11 +5946,30 @@ export component HomeWindow inherits Window {
         }
         for el in root.theme-home: ThemeElView {
             visible: root.home-shown && el.front;
-            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name;
+            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
         }
         for el in root.theme-pages: ThemeElView {
             visible: el.page == "game_list" && root.game-list-shown && el.front;
-            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name;
+            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
+        }
+        /* Each page's list element in the Theme Studio's map (drawn by
+         * the rows / grid / pages themselves): moved and sized on the
+         * console's picture like any element. */
+        if root.theme-rows-set && root.theme-rows-id != "" && root.home-shown: Rectangle {
+            x: root.theme-rows-x; y: root.theme-rows-y; width: root.theme-rows-w; height: root.theme-rows-h;
+            accessible-role: groupbox; accessible-id: "t:el:" + root.theme-rows-id;
+        }
+        if root.theme-list.w > 0 && root.theme-list.id != "" && root.game-list-shown: Rectangle {
+            x: root.theme-list.x; y: root.theme-list.y; width: root.theme-list.w; height: root.theme-list.h;
+            accessible-role: groupbox; accessible-id: "t:el:" + root.theme-list.id;
+        }
+        if root.theme-details.w > 0 && root.theme-details.id != "" && root.details-page && !root.start-sheet-open: Rectangle {
+            x: root.theme-details.x; y: root.theme-details.y; width: root.theme-details.w; height: root.theme-details.h;
+            accessible-role: groupbox; accessible-id: "t:el:" + root.theme-details.id;
+        }
+        if root.theme-start.w > 0 && root.theme-start.id != "" && root.start-sheet-open && !root.settings-open: Rectangle {
+            x: root.theme-start.x; y: root.theme-start.y; width: root.theme-start.w; height: root.theme-start.h;
+            accessible-role: groupbox; accessible-id: "t:el:" + root.theme-start.id;
         }
 
         /* Home modal sheet (Add to Collection, Manage a collection): M3
@@ -5907,7 +6054,7 @@ export component HomeWindow inherits Window {
         }
         for el in root.theme-pages: ThemeElView {
             visible: el.page == "start_game" && root.start-sheet-open && !root.settings-open && !el.front;
-            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name;
+            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
         }
         saves-page := SavesPage {
             x: root.theme-start.w > 0 ? root.theme-start.x : 0;
@@ -5934,7 +6081,7 @@ export component HomeWindow inherits Window {
         }
         for el in root.theme-pages: ThemeElView {
             visible: el.page == "start_game" && root.start-sheet-open && !root.settings-open && el.front;
-            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name;
+            el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
         }
 
         /* Settings shell: thematic categories only, no fake functionality. */
@@ -7525,7 +7672,7 @@ export component HomeWindow inherits Window {
                 background: Theme.background;
                 for el in root.theme-pages: ThemeElView {
                     visible: el.page == "game_details" && !el.front;
-                    el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name;
+                    el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
                 }
             }
             details-page-view := GameDetailsPage {
@@ -7558,7 +7705,7 @@ export component HomeWindow inherits Window {
                 visible: root.details-page;
                 for el in root.theme-pages: ThemeElView {
                     visible: el.page == "game_details" && el.front;
-                    el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name;
+                    el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
                 }
             }
             AppPage {
@@ -7765,6 +7912,7 @@ export component HomeWindow inherits Window {
             y: parent.height - 52px;
             width: parent.width;
             height: 52px;
+            visible: !root.theme-bars-now;
             background: Look.bottom-bar-minimal ? Theme.background.transparentize(1.0) : Theme.background;
 
             Rectangle {
