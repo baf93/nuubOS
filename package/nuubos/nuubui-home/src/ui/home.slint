@@ -825,6 +825,8 @@ component ShoulderHint inherits Rectangle {
 }
 
 component NavigationHint inherits Rectangle {
+    /* Left/right lists (the theme gallery) show the horizontal arrow. */
+    in property <bool> horizontal: false;
     width: 28px;
     height: 26px;
     border-radius: Shape.small;
@@ -837,7 +839,7 @@ component NavigationHint inherits Rectangle {
         height: parent.height;
         horizontal-alignment: center;
         vertical-alignment: center;
-        text: "↕";
+        text: root.horizontal ? "↔" : "↕";
         color: Theme.text;
         font-size: (18px) * Theme.text-scale;
         font-weight: 800;
@@ -888,6 +890,7 @@ component ActionHint inherits HorizontalLayout {
     VerticalLayout {
         alignment: center;
         if root.kind == "nav": NavigationHint { }
+        if root.kind == "nav-h": NavigationHint { horizontal: true; }
         if root.kind == "start": StartActionHint { }
         if root.kind == "select": StartActionHint { label: "SELECT"; width: 58px; }
         if root.kind == "menu": MenuActionHint { }
@@ -7701,7 +7704,7 @@ export component HomeWindow inherits Window {
                 }
                 /* Not on the keyboard sheet: its keys are obviously moved with the
                  * D-pad, and Delete/Shift need the room (640x480, long languages). */
-                if root.settings-open && !root.custom-hints && root.settings-view != 14 && root.settings-view != 6: ActionHint { kind: "nav"; label: root.i18n-strings[184]; }
+                if root.settings-open && !root.custom-hints && root.settings-view != 14 && root.settings-view != 6: ActionHint { kind: root.theme-gallery-open ? "nav-h" : "nav"; label: root.i18n-strings[184]; }
                 if root.settings-select-hint-visible && !root.custom-hints: ActionHint {
                     kind: "face"; face-position: root.select-face-position;
                     label: !root.settings-choice-open && root.gen-view
