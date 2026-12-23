@@ -1,6 +1,7 @@
 # Known open items (§37.8, from the 2026-10-05 review; keep current)
 
 ## Road to 1.0.0 (user decision 2026-11-19: bug fixes only until 1.0.0 stable, everything else goes to the next version)
+- FIXED 2026-12-23 (kernel patch 0121, not committed yet), CubeXX: an emergency restart froze the console instead of restarting it (platform.md "Emergency restart"). Still to do: a HyperSleep resume with the new DRAM mark rule, Fast Startup from a full power-off, and the same tests on an LPDDR4 console before Fast Startup becomes the default (planned for the nightly after nightly 4). Old module kept on that CubeXX as `/userdata/sunxi_wdt.ko.pre-0121` (can go).
 Start here in a new session. Done 2026-11-19 (pushed): OTA GitHub fallback, #43 Saturn BIOS, #41 ports chown, NES PAL-only dumps at 50 Hz (emulation.md), PR #47 clamshell lid vs HyperSleep (merged, thank-you posted), Fast Startup + Open Lid to Wake moved to Settings › System › EXPERIMENTAL (console + web, string 1497). All checked on the CubeXX.
 1. Bugs, in order:
    a. RG35XX Plus black screen after the OTA to RC4 (Discord ruisheng): his files never arrived (the user got no DM); RC4 -> RC5 OTA worked for him. Next: ask him in #general to post the link again (draft for the user to approve).

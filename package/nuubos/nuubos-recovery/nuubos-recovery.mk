@@ -16,6 +16,8 @@ define NUUBOS_RECOVERY_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
 		-Wall -Wextra -Werror $(@D)/dram-blob.c -o $(@D)/nuubos-dram-blob
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
+		-Wall -Wextra -Werror $(@D)/dram-mark.c -o $(@D)/nuubos-dram-mark
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
 		-Wall -Wextra -Werror $(@D)/errlog.c -o $(@D)/nuubos-errlog
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
 		-Wall -Wextra -Werror $(@D)/ioprio.c -o $(@D)/nuubos-ioprio
@@ -24,6 +26,7 @@ endef
 define NUUBOS_RECOVERY_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-boot-stages $(TARGET_DIR)/usr/libexec/nuubos-boot-stages
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-dram-blob $(TARGET_DIR)/usr/libexec/nuubos-dram-blob
+	$(INSTALL) -D -m 0755 $(@D)/nuubos-dram-mark $(TARGET_DIR)/usr/libexec/nuubos-dram-mark
 	$(INSTALL) -D -m 0755 $(@D)/S04nuubos-dram-blob $(TARGET_DIR)/etc/init.d/S04nuubos-dram-blob
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-diag $(TARGET_DIR)/usr/bin/nuubos-diag
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-diag-persist $(TARGET_DIR)/usr/libexec/nuubos-diag-persist

@@ -407,40 +407,14 @@ static void load_config(struct config_state *cfg)
 }
 
 /*
- * Fast Startup (user decision 2026-10-25, on by default; community freezes
- * on an RG SP): a cold start reuses the last DRAM training when the SPL
- * finds its mark in RTC GP0 (U-Boot 0006/0007, platform.md "Cached DRAM
- * training"). Off, the mark is cleared at every start and after every
- * HyperSleep resume (whose SPL sets it again), so any next cold start, a
- * crash included, trains in full (~5 s). Entering HyperSleep writes its own
- * resume flag into GP0: the resume is unaffected.
+ * Fast Startup: a cold start reuses the last DRAM training when the SPL
+ * finds its mark in RTC GP0 (U-Boot 0006/0007, platform.md "Fast Startup").
+ * S04nuubos-dram-blob takes the mark away at every start and gives it back
+ * at the end of a clean stop, only with the setting on. The SPL of a
+ * HyperSleep resume sets it again: taken away here after every return from
+ * sleep, so a crash after a resume trains in full too.
  */
-#define RTC_PAGE 0x07000000UL
-#define RTC_GP0 0x100
-#define DRAM_TRAINED_MARK 0x4e440001u
-
-static void apply_fast_startup(const struct config_state *cfg)
-{
-    volatile uint32_t *rtc;
-    int fd;
-
-    if (cfg->fast_startup)
-        return;
-    fd = open("/dev/mem", O_RDWR | O_SYNC | O_CLOEXEC);
-    if (fd < 0) {
-        fprintf(stderr, "systemd: fast startup: /dev/mem: %s\n", strerror(errno));
-        return;
-    }
-    rtc = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, RTC_PAGE);
-    close(fd);
-    if (rtc == MAP_FAILED) {
-        fprintf(stderr, "systemd: fast startup: mmap: %s\n", strerror(errno));
-        return;
-    }
-    if (rtc[RTC_GP0 / 4] == DRAM_TRAINED_MARK)
-        rtc[RTC_GP0 / 4] = 0;
-    munmap((void *)rtc, 4096);
-}
+#define DRAM_MARK "/usr/libexec/nuubos-dram-mark"
 
 static int run_argv(char *const argv[])
 {
@@ -752,7 +726,11 @@ static void enter_sleep_mode(struct runtime_state *st, bool by_lid)
     st->last_sleep_elapsed_ms = boottime_ms() - st->stage_enter_ms;
     if (run_lifecycle_helper(LIFECYCLE_POST_WAKE, "wake") != 0)
         fprintf(stderr, "systemd: post-wake hook failed\n");
-    apply_fast_startup(&st->cfg);
+    if (access(DRAM_MARK, X_OK) == 0) {
+        char *argv[]={DRAM_MARK,"hold",NULL};
+        if (run_argv(argv) != 0)
+            fprintf(stderr, "systemd: DRAM mark not cleared\n");
+    }
 
     snprintf(st->last_wake_reason,sizeof(st->last_wake_reason),
              suspend_rc != 0 ? "suspend-failed" : "user");
@@ -1648,7 +1626,6 @@ static void handle_command(struct client *c, struct runtime_state *st, const cha
         if(x!=0 && x!=1){(void)write_all(c->fd,"ERR invalid value\n");return;}
         st->cfg.fast_startup=x==1;
         if(atomic_save_config(&st->cfg)!=0){(void)write_all(c->fd,"ERR persist failed\n");return;}
-        apply_fast_startup(&st->cfg);
         (void)write_all(c->fd,"OK\n"); notify_subscribers(); return;
     }
     if(sscanf(line,"SET HDMI_5V %d",&x)==1){
@@ -1815,7 +1792,6 @@ int main(void)
     st.hdmi_5v_on=-1;
     refresh_battery(&st);
     (void)steer_charge_limit(&st,true);
-    apply_fast_startup(&st.cfg);
     st.idle_stage=IDLE_ACTIVE;
     st.stage_enter_ms=boottime_ms();
     snprintf(st.last_wake_reason,sizeof(st.last_wake_reason),"none");

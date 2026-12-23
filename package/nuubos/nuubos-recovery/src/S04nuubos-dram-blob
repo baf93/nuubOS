@@ -4,14 +4,28 @@
 # (nuubos-dram-blob, U-Boot patch 0007): the next cold boots and every
 # resume from universal standby restore it instead of training for 5 s.
 # Writes only after a full training (the blob changed).
+#
+# Fast Startup reuses it only after a clean stop: the SPL's mark is taken
+# away here at every start and given back by stop (rcK, the end of every
+# Restart / Power Off), so a start after a freeze, a crash or a battery cut
+# trains in full. Fast Startup off: it is never given back.
+
+CONF="${NUUBOS_SYSTEM_CONF:-/state/config/nuubos-system.conf}"
+MARK="${NUUBOS_DRAM_MARK:-/usr/libexec/nuubos-dram-mark}"
 
 case "$1" in
 start)
+    "$MARK" hold
     . /usr/lib/nuubos/partitions.sh
     disk="$(nuubos_boot_disk)" || exit 0
     /usr/libexec/nuubos-dram-blob "$disk" >/dev/null 2>&1
     ;;
-stop|restart|reload)
+stop)
+    if grep -qx 'EXPERIMENTAL_FAST_STARTUP=1' "$CONF" 2>/dev/null; then
+        "$MARK" allow
+    fi
+    ;;
+restart|reload)
     ;;
 *)
     echo "Usage: $0 {start|stop|restart}" >&2
