@@ -8,9 +8,14 @@
 
 enum { SCREEN_HOME = 0, SCREEN_GAME = 1 };
 
-/* The mode must be set already. card stays the caller's. */
-bool screen_start(int card);
+/* Picks the display: a TV if one is plugged in, else the panel; gives the size
+ * of the pictures, which a TV's planes scale up. card stays the caller's. */
+bool screen_open(int card, int *width, int *height);
+/* Lights it with the first picture. */
+bool screen_start(uint32_t fb, int width, int height);
+/* The size can change (a TV plugged in or out): both events then ring. */
 void screen_mode(int *width, int *height, int *refresh_mhz);
+int screen_scale120(void);	/* the UI's scale there, in 120ths */
 
 /* Readable (an eventfd) when a picture of `who` is on screen or the screen
  * changed owner. */
@@ -28,7 +33,7 @@ bool screen_busy(void);			/* a picture is still on its way */
 bool screen_idle(uint32_t fb);		/* not on screen, not on its way */
 
 /* The menu's full-screen ARGB layer; returns once it is on screen. */
-bool screen_menu(uint32_t fb);
+bool screen_menu(uint32_t fb, int width, int height);
 
 /* The colours' curve (night light): size entries each of red, green, blue;
  * NULL: none. The size is 0 where the display has no curve. */

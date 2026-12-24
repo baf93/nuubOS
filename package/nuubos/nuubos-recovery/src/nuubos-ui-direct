@@ -23,7 +23,6 @@ READY="$RUN/ui-ready"
 WAYLAND="$RUN/wayland-runtime"
 SUPERVISOR="${NUUBOS_UI_SUPERVISOR:-/usr/bin/nuubos-ui-supervisor}"
 NIGHTLIGHT="${NUUBOS_NIGHTLIGHT:-/usr/bin/nuubos-nightlight}"
-DRM="${NUUBOS_DRM_SYS:-/sys/class/drm}"
 READY_S="${NUUBOS_DIRECT_READY:-30}"
 STEADY="${NUUBOS_DIRECT_STEADY:-20}"
 TRIES_MAX=2
@@ -50,9 +49,7 @@ wanted()
     [ -e "$ENABLED" ] || return 1
     # Safe mode is for the best-known path.
     [ -e "$RECOVERY/safe-mode" ] && return 1
-    [ "$(tries)" -lt "$TRIES_MAX" ] || return 1
-    # HDMI is not written yet.
-    ! grep -qx connected "$DRM"/card*-HDMI-A-*/status 2>/dev/null
+    [ "$(tries)" -lt "$TRIES_MAX" ]
 }
 
 run()

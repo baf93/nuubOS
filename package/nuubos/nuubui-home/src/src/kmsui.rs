@@ -7,7 +7,7 @@
 //! for the CPU: blending reads the pixels, and there that is very slow.
 
 use drm::buffer::{Buffer, DrmFourcc};
-use drm::control::{connector, crtc, dumbbuffer::DumbBuffer, framebuffer, Device as ControlDevice, Mode, ModeTypeFlags};
+use drm::control::{dumbbuffer::DumbBuffer, framebuffer, Device as ControlDevice};
 use nuubos_quick_menu::screen;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PhysicalRegion, PremultipliedRgbaColor, RepaintBufferType, TargetPixel};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter, WindowEvent};
@@ -64,10 +64,9 @@ struct Target {
 
 struct Output {
     card: Card,
-    conn: connector::Handle,
-    crtc: crtc::Handle,
-    mode: Mode,
     targets: Vec<Target>,
+    /* Of the size before a TV came or went, until they leave the screen. */
+    old: Vec<Target>,
     next: usize,
     lit: bool,
     flipping: bool,
@@ -92,18 +91,47 @@ fn targets(card: &Card, w: u16, h: u16) -> Result<Vec<Target>, String> {
     Ok(targets)
 }
 
+fn idle(targets: &[Target]) -> bool { targets.iter().all(|t| unsafe { screen::screen_idle(t.fb.into()) }) }
+
+fn mode() -> (usize, usize) {
+    let (mut w, mut h, mut hz) = (0, 0, 0);
+    unsafe { screen::screen_mode(&mut w, &mut h, &mut hz) };
+    (w as usize, h as usize)
+}
+
 impl Output {
+    fn free(&self, t: Target, height: usize) {
+        unsafe { munmap(t.map as *mut std::ffi::c_void, t.stride * 4 * height) };
+        let _ = self.card.destroy_framebuffer(t.fb);
+        let _ = self.card.destroy_dumb_buffer(t.dumb);
+    }
+
+    fn sweep(&mut self) {
+        if self.old.is_empty() || !idle(&self.old) { return; }
+        for t in std::mem::take(&mut self.old) {
+            let height = t.dumb.size().1 as usize;
+            self.free(t, height);
+        }
+    }
+
     /* A game has the screen: the picture and the display's buffers go back to
      * the system, once none of them is on screen any more. */
     fn give_away(&mut self) {
-        if self.targets.is_empty() || !self.targets.iter().all(|t| unsafe { screen::screen_idle(t.fb.into()) }) { return; }
-        for t in self.targets.drain(..) {
-            unsafe { munmap(t.map as *mut std::ffi::c_void, t.stride * 4 * self.height) };
-            let _ = self.card.destroy_framebuffer(t.fb);
-            let _ = self.card.destroy_dumb_buffer(t.dumb);
-        }
+        if self.targets.is_empty() || !idle(&self.targets) { return; }
+        for t in std::mem::take(&mut self.targets) { self.free(t, self.height); }
         self.pixels = Vec::new();
         unsafe { malloc_trim(0) };
+    }
+
+    /* Another display, with pictures of another size? */
+    fn resized(&mut self) -> bool {
+        let (w, h) = mode();
+        if (w, h) == (self.width, self.height) { return false; }
+        self.old.append(&mut self.targets);
+        self.pixels = Vec::new();
+        self.width = w;
+        self.height = h;
+        true
     }
 
     /* True when the whole picture must be drawn again. */
@@ -121,20 +149,13 @@ impl Output {
     fn open() -> Result<Self, String> {
         let err = |what: &str, e: std::io::Error| format!("{what}: {e}");
         let card = Card(std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/card0").map_err(|e| err("card0", e))?);
-        let res = card.resource_handles().map_err(|e| err("resources", e))?;
-        let info = res.connectors().iter()
-            .filter_map(|c| card.get_connector(*c, false).ok())
-            .find(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
-            .ok_or("no connected display")?;
-        let mode = *info.modes().iter().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).unwrap_or(&info.modes()[0]);
-        let crtc = info.encoders().iter()
-            .filter_map(|e| card.get_encoder(*e).ok())
-            .find_map(|e| res.filter_crtcs(e.possible_crtcs()).first().copied())
-            .ok_or("no crtc")?;
-        let (w, h) = mode.size();
-        let targets = targets(&card, w, h)?;
-        Ok(Self { card, conn: info.handle(), crtc, mode, targets, next: 0, lit: false, flipping: false,
-            pixels: vec![Xrgb::default(); w as usize * h as usize], width: w as usize, height: h as usize })
+        /* The TV if there is one, else the panel. */
+        let (mut w, mut h) = (0, 0);
+        if !unsafe { screen::screen_open(card.0.as_raw_fd(), &mut w, &mut h) } { return Err("no display".into()); }
+        let targets = targets(&card, w as u16, h as u16)?;
+        let (width, height) = (w as usize, h as usize);
+        Ok(Self { card, targets, old: Vec::new(), next: 0, lit: false, flipping: false,
+            pixels: vec![Xrgb::default(); width * height], width, height })
     }
 
     fn copy(&self, t: &Target, region: Option<&PhysicalRegion>) {
@@ -168,9 +189,11 @@ impl Output {
             self.flipping = unsafe { screen::screen_show(screen::HOME, t.fb.into(), self.width as i32, self.height as i32) };
         } else {
             self.copy(&self.targets[n], None);
-            self.card.set_crtc(self.crtc, Some(self.targets[n].fb), (0, 0), &[self.conn], Some(self.mode))?;
+            let fb = self.targets[n].fb.into();
+            if !unsafe { screen::screen_start(fb, self.width as i32, self.height as i32) } { return Err(std::io::Error::other("not lit")); }
             self.lit = true;
-            if !unsafe { screen::screen_start(self.card.0.as_raw_fd()) } { return Err(std::io::Error::other("no planes")); }
+            /* On a TV it is not there yet: black was first. */
+            self.flipping = unsafe { screen::screen_busy() };
         }
         self.targets[n].used = true;
         self.next = 1 - n;
@@ -320,7 +343,9 @@ impl Platform for Kms {
                 let mut n = [0u8; 8];
                 unsafe { read(shown, n.as_mut_ptr(), 8) };
                 let game = unsafe { screen::screen_owner() } != screen::HOME;
-                if lent && !game {
+                out.sweep();
+                let resized = out.resized();
+                if (lent || resized) && !game {
                     /* Ours again: copied whole, and drawn whole if the
                      * picture was given away (the switch forgets what the
                      * renderer has drawn). */
@@ -333,20 +358,21 @@ impl Platform for Kms {
                 lent = game;
                 out.flipping = !game && unsafe { screen::screen_busy() };
                 if lent { out.give_away(); }
-                if changed {
-                    drop(out);
-                    lend(game);
+                let size = PhysicalSize::new(out.width as u32, out.height as u32);
+                drop(out);
+                if resized {
+                    /* Home lays itself out again, as on labwc. */
+                    self.window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale() });
+                    self.window.set_size(size);
                 }
+                if changed { lend(game); }
             }
             if fds[1].revents != 0 { let _ = (&self.woken).read(&mut [0u8; 256]); }
         }
     }
 }
 
-/* The compositor's policy for the built-in panels (nuubos-wl-output-apply). */
-fn panel_scale(w: u32, h: u32) -> f32 {
-    if w == 720 && (h == 720 || h == 480) { 1.125 } else { 1.0 }
-}
+fn scale() -> f32 { unsafe { screen::screen_scale120() as f32 / 120.0 } }
 
 /* NUUBOS_UI_TRACE: where the time from exec to the first picture goes. */
 pub fn mark(what: &str) {
@@ -383,7 +409,7 @@ pub fn install() -> bool {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
     window.set_size(PhysicalSize::new(output.width as u32, output.height as u32));
     /* Before the window is built: covers are prepared at the panel's scale. */
-    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: panel_scale(output.width as u32, output.height as u32) });
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale() });
     let output = Rc::new(RefCell::new(output));
     PLATFORM.with(|p| *p.borrow_mut() = Some(output.clone()));
     slint::platform::set_platform(Box::new(Kms { window, output, queue: Default::default(),

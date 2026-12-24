@@ -73,6 +73,15 @@ if [ "$1" = "--hdmi-mode" ]; then
     exit $?
 fi
 
+# Without labwc nuubUI follows this policy by itself (screen.c), and looks
+# again at every drm event: this one stands for a new TV Signal.
+if /usr/bin/nuubos-ui-direct running 2>/dev/null; then
+    case "$1" in
+        '') echo change > /sys/class/drm/card0/uevent ;;
+    esac
+    exit 0
+fi
+
 # Built-in panel density: the 720x720 (RG CubeXX, ~258 ppi) and 720x480
 # (RG34XX family, ~254 ppi) panels are much denser than the 640x480
 # reference (RG40XX-V, ~200 ppi). 1.125 gives the UI a 640x640 / 640x427

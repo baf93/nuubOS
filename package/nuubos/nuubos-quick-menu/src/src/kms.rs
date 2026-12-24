@@ -30,6 +30,14 @@ impl Queue {
     }
 }
 
+extern "C" { fn munmap(at: *mut std::ffi::c_void, size: usize) -> i32; }
+
+fn mode() -> (u32, u32) {
+    let (mut w, mut h, mut hz) = (0, 0, 0);
+    unsafe { crate::screen::screen_mode(&mut w, &mut h, &mut hz) };
+    (w as u32, h as u32)
+}
+
 struct Card(OwnedFd);
 impl AsFd for Card { fn as_fd(&self) -> BorrowedFd<'_> { self.0.as_fd() } }
 impl drm::Device for Card {}
@@ -46,8 +54,8 @@ pub static CARD: std::sync::OnceLock<OwnedFd> = std::sync::OnceLock::new();
  * always the whole screen and always on, transparent when empty. */
 pub struct Screen {
     card: Card,
-    width: u32,
-    height: u32,
+    /* Of the pictures; a TV plugged in or out changes it, see fit(). */
+    size: Cell<(u32, u32)>,
     layers: RefCell<Vec<Layer>>,
     targets: RefCell<Vec<Target>>,
     next: Cell<usize>,
@@ -58,7 +66,7 @@ type Rect = (i32, i32, i32, i32);
 /* A surface's picture, at its place on the screen. */
 struct Layer { id: usize, x: i32, y: i32, width: i32, height: i32, pixels: Vec<BgraPixel>, drawn: bool }
 
-struct Target { fb: framebuffer::Handle, map: *mut u32, stride: usize, stale: Vec<Rect> }
+struct Target { fb: framebuffer::Handle, dumb: DumbBuffer, map: *mut u32, stride: usize, stale: Vec<Rect> }
 
 pub struct Overlay { screen: Rc<Screen>, id: usize, size: Option<(u32, u32)> }
 
@@ -66,28 +74,56 @@ impl Screen {
     pub fn open() -> Result<Rc<Self>, String> {
         let err = |e: std::io::Error| e.to_string();
         let card = Card(CARD.get().ok_or("no display")?.try_clone().map_err(err)?);
-        let (mut w, mut h, mut hz) = (0, 0, 0);
-        unsafe { crate::screen::screen_mode(&mut w, &mut h, &mut hz) };
+        let (w, h) = mode();
+        let targets = Self::targets(&card, w, h)?;
+        let screen = Rc::new(Self { card, size: Cell::new((w, h)), layers: Default::default(), targets: RefCell::new(targets), next: Cell::new(1) });
+        screen.show(0)?;
+        Ok(screen)
+    }
+
+    fn targets(card: &Card, w: u32, h: u32) -> Result<Vec<Target>, String> {
+        let err = |e: std::io::Error| e.to_string();
         let mut targets = Vec::new();
         for _ in 0..2 {
-            let mut dumb = card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Argb8888, 32).map_err(err)?;
+            let mut dumb = card.create_dumb_buffer((w, h), DrmFourcc::Argb8888, 32).map_err(err)?;
             let fb = card.add_planar_framebuffer(&Argb(&dumb), drm::control::FbCmd2Flags::empty()).map_err(err)?;
             let stride = dumb.pitch() as usize / 4;
-            /* Mapped for the life of the process; new buffers are zeroed. */
+            /* Mapped until fit(); new buffers are zeroed. */
             let mut mapping = card.map_dumb_buffer(&mut dumb).map_err(err)?;
             let map = mapping.as_mut_ptr() as *mut u32;
             std::mem::forget(mapping);
-            targets.push(Target { fb, map, stride, stale: Vec::new() });
+            targets.push(Target { fb, dumb, map, stride, stale: Vec::new() });
         }
-        let screen = Rc::new(Self { card, width: w as u32, height: h as u32, layers: Default::default(), targets: RefCell::new(targets), next: Cell::new(1) });
-        screen.show(0)?;
-        Ok(screen)
+        Ok(targets)
+    }
+
+    /* The size of the display in use, once nothing of ours is shown: what is
+     * open when a TV comes or goes stays as it is, scaled, until it closes. */
+    fn fit(&self) {
+        let size = mode();
+        if size == self.size.get() || !self.layers.borrow().is_empty() { return; }
+        let new = match Self::targets(&self.card, size.0, size.1) {
+            Ok(t) => t,
+            Err(e) => { eprintln!("quick-menu: kms: {e}"); return; }
+        };
+        let old = self.targets.replace(new);
+        self.size.set(size);
+        self.next.set(1);
+        if let Err(e) = self.show(0) { eprintln!("quick-menu: kms: {e}"); }
+        for t in old {
+            /* Still there after show()'s second: better leaked than taken
+             * off a live screen. */
+            if !unsafe { crate::screen::screen_idle(t.fb.into()) } { continue; }
+            unsafe { munmap(t.map as *mut std::ffi::c_void, t.stride * 4 * t.dumb.size().1 as usize) };
+            let _ = self.card.destroy_framebuffer(t.fb);
+            let _ = self.card.destroy_dumb_buffer(t.dumb);
+        }
     }
 
     /* Returns once the picture is on screen. */
     fn show(&self, n: usize) -> Result<(), String> {
         let fb: u32 = self.targets.borrow()[n].fb.into();
-        if unsafe { crate::screen::screen_menu(fb) } { Ok(()) } else { Err("the layer was not shown".into()) }
+        if unsafe { crate::screen::screen_menu(fb, self.size.get().0 as i32, self.size.get().1 as i32) } { Ok(()) } else { Err("the layer was not shown".into()) }
     }
 
     /* Composes what changed (and what this buffer missed) and shows it. */
@@ -106,8 +142,9 @@ impl Screen {
     }
 
     fn compose(&self, t: &Target, layers: &[Layer], (x, y, w, h): Rect) {
-        let (x0, y0) = (x.clamp(0, self.width as i32), y.clamp(0, self.height as i32));
-        let (x1, y1) = ((x + w).clamp(x0, self.width as i32), (y + h).clamp(y0, self.height as i32));
+        let (width, height) = (self.size.get().0 as i32, self.size.get().1 as i32);
+        let (x0, y0) = (x.clamp(0, width), y.clamp(0, height));
+        let (x1, y1) = ((x + w).clamp(x0, width), (y + h).clamp(y0, height));
         let mut line = vec![BgraPixel::default(); (x1 - x0) as usize];
         for row in y0..y1 {
             line.fill(BgraPixel::default());
@@ -124,17 +161,15 @@ impl Screen {
             unsafe { std::ptr::copy_nonoverlapping(line.as_ptr() as *const u32, t.map.add(row as usize * t.stride + x0 as usize), line.len()) }
         }
     }
-
-    /* The compositor's policy for the built-in panels (nuubos-wl-output-apply). */
-    pub fn scale120(&self) -> u32 {
-        if self.width == 720 && (self.height == 720 || self.height == 480) { 135 } else { 120 }
-    }
 }
 
 impl Overlay {
     pub fn new(screen: &Rc<Screen>, id: usize) -> Self { Self { screen: screen.clone(), id, size: None } }
 
-    pub fn scale120(&self) -> u32 { self.screen.scale120() }
+    pub fn scale120(&self) -> u32 {
+        self.screen.fit();
+        unsafe { crate::screen::screen_scale120() as u32 }
+    }
 
     /* Same places as the layer surfaces (WaylandState::create_overlay).
      * Returns the logical size. */
@@ -143,7 +178,7 @@ impl Overlay {
         let s = self.scale120();
         let logical = |px: u32| px * 120 / s;
         let physical = |l: u32| (l * s + 60) / 120;
-        let (sw, sh) = (self.screen.width, self.screen.height);
+        let (sw, sh) = self.screen.size.get();
         let (lw, lh) = match kind {
             SurfaceKind::Volume => (crate::OSD_SURFACE_WIDTH, crate::OSD_SURFACE_HEIGHT),
             SurfaceKind::Toast => (crate::TOAST_SURFACE_WIDTH, crate::TOAST_SURFACE_HEIGHT),

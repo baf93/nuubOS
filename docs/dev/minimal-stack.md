@@ -226,8 +226,7 @@ Trap: `wl_shm_buffer_begin_access` aborts when two pools are open at once.
 To check on the console: NV12 and scaling on plane 41, its colours against
 labwc, the terminal's speed (each picture is copied whole), devices, night light.
 
-**Memory given back during a game** (Rust, NOT compiled yet: needs the Docker
-build). When the game's first picture is on screen, `kmsui.rs` frees Home's
+**Memory given back during a game** (type-checked, not built). When the game's first picture is on screen, `kmsui.rs` frees Home's
 picture and its two display buffers (~6 MB at 720x720) and `library::lend_covers`
 drops the decoded covers (up to 64 of ~460 KB); the cards keep their places.
 Covers are asked for again when the game is closing (`home_window_shown`), the
@@ -236,16 +235,45 @@ at the hand-over, no longer at every frame of the game.
 
 **`nuubos-ui-direct`** (nuubos-recovery; opt-in: `nuubos-ui-direct on|off|status`,
 file `/state/ui-direct`): `nuubos-ui-launch` tries it before labwc, so the normal
-boot scripts and card checks are used. labwc instead: safe mode, HDMI plugged at
-the start, two failed starts in a row. labwc in the same boot: exit code 78 (the
+boot scripts and card checks are used. labwc instead: safe mode, two failed
+starts in a row. labwc in the same boot: exit code 78 (the
 display cannot be taken), three crashes, no Home within 30 s. A start is good
 after 20 s of Home or an orderly restart; reasons are in
 `/state/recovery/history.log`. Test: `nuubos-recovery/tests/ui-direct.sh`.
-To check on the console: a real fallback of each kind, stop/start, and the
-shutdown (Home is killed first, so one black frame before the last splash:
-labwc avoids it by dropping DRM master, patch 0007). HDMI plugged while it runs
-does nothing yet.
+To check on the console: a real fallback of each kind, stop/start.
+
+**Shutdown without a black frame**: `nuubos-lifecycle-finalize` sends SIGUSR2 to
+nuubUI as it does to labwc (its patch 0007). `screen.c` ends the commit on its
+way, drops DRM master and shows nothing more; its last picture stays until
+`nuubos-splash --handoff` replaces it, then the process is killed.
+
+**HDMI** (`screen.c`; the policy of `nuubos-wl-output-apply`, which does nothing
+here but ask for another look after a new TV Signal):
+- A TV wins over the panel, at the start and when plugged in later (kernel
+  uevents; the slow EDID read is on its own thread, no frame waits for it). Its
+  preferred mode up to 1080 lines, or 480i/576i from TV Signal.
+- Pictures of at most 720 lines, scaled by the planes: Home, menu and games are
+  drawn at 1280x720 on a 1080p TV. On the TV's pipe the plane above the primary
+  (UI channel 8) cannot scale, VI channel 1 below it can: `scales()` asks with a
+  TEST_ONLY commit and gives it the top `zpos`.
+- The change happens between two commits. The last pictures are shown again at
+  once on the new display; Home and the game get the new size (`wl_output.mode`,
+  a new configure) and draw anew. A menu open at that moment stays, scaled, until
+  it closes. Back on the panel, whose planes cannot scale, a game's old picture
+  is cut to its middle until the game redraws.
+- TV first and then the panel off, the panel the other way round: they share a
+  clock (platform.md).
+- Not done: the video player at the TV's native resolution, the rotated RG28XX.
+- To check on the console: all of it; does VI channel 1 on top blend the menu
+  well, the cost of CPU drawing at 1280x720, a TV in standby, 480i/576i, a game
+  running while the TV comes and goes, sound following it.
+- Test: `nuubos-quick-menu/tests/plug.sh`, screen.c against a made-up H700 (which
+  planes scale, dead framebuffers, displays not there, DRM master).
+
+Tool: `proto/minimal/check-rust.sh MAIN_TREE` type-checks Home and the Quick Menu
+on the PC in 3 minutes the first time, without the container (it only runs the
+main tree's toolchain, at low priority, with its own copy of the crates).
 
 Missing still: casting (needs the composed picture; reading the game's buffer
 with the CPU is slow, look at the display engine's writeback first), video
-(mpv) and ports untried, HDMI, rotation.
+(mpv) and ports untried, rotation.

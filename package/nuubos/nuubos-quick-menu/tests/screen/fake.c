@@ -35,7 +35,7 @@ static void *vblanks(void *a)
 			fake.shot.format = f->format;
 			fake.shot.pictures++;
 			wanted.pictures = fake.shot.pictures;
-			if (f->at != UINT64_MAX && pread(card, fake.shot.px, sizeof fake.shot.px, (off_t)f->at) != sizeof fake.shot.px) abort();
+			if (f->at != UINT64_MAX && pread(card, fake.shot.px, (size_t)f->w * (size_t)f->h * 4, (off_t)f->at) != (ssize_t)f->w * f->h * 4) abort();
 			shown = want;
 			want = 0;
 			if (write(event, &one, 8) != 8) abort();
@@ -62,7 +62,8 @@ struct fake_shot fake_look(void)
 	return s;
 }
 
-void screen_mode(int *w, int *h, int *mhz) { *w = FAKE_W; *h = FAKE_H; *mhz = 60000; }
+void screen_mode(int *w, int *h, int *mhz) { *w = FAKE_W; *h = fake.small ? FAKE_H / 2 : FAKE_H; *mhz = 60000; }
+void fake_resize(void) { uint64_t one = 1; fake.small = true; if (write(event, &one, 8) != 8) abort(); }
 int screen_event(int who) { return who == SCREEN_GAME ? event : -1; }
 int screen_owner(void) { return fake.home ? SCREEN_HOME : SCREEN_GAME; }
 void screen_take(int who) { pthread_mutex_lock(&lock); fake.home = who == SCREEN_HOME; want = 0; pthread_mutex_unlock(&lock); }

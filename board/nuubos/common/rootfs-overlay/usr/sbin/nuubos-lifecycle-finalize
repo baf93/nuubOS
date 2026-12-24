@@ -86,8 +86,11 @@ HANDOFF=0
 if /usr/bin/nuubos-splash --handoff "$MODE" >>"$LOG" 2>&1; then
     HANDOFF=1
     log "drm-handoff=prepared"
-    if pidof labwc >/dev/null 2>&1; then
-        killall -USR2 labwc >>"$LOG" 2>&1 || true
+    # Without labwc nuubUI does the same (screen.c).
+    OWNER=labwc
+    /usr/bin/nuubos-ui-direct running && OWNER=nuubui-home
+    if pidof "$OWNER" >/dev/null 2>&1; then
+        killall -USR2 "$OWNER" >>"$LOG" 2>&1 || true
         handoff_wait && log "drm-handoff=shown-before-kill"
     fi
 else

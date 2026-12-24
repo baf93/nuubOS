@@ -96,7 +96,7 @@ static struct wl_event_loop *loop;
 static int card = -1;
 static int width, height, refresh_mhz;
 static struct buf *shown, *flying, *waiting;
-static struct wl_list surfaces;
+static struct wl_list surfaces, outputs;
 static struct surface *game;
 static struct wl_event_source *idle, *drop, *ready_source;
 static int clock_fd = -1;	/* when the next callback goes out */
@@ -306,12 +306,15 @@ static int on_hold(int fd, uint32_t mask, void *data)
 	return 0;
 }
 
+static void follow(void);
+
 static int on_shown(int fd, uint32_t mask, void *data)
 {
 	uint64_t n;
 	int64_t t = now_us();
 	(void)mask; (void)data;
 	if (read(fd, &n, sizeof n) < 0) return 0;
+	follow();
 	if (!flying || screen_busy()) return 0;
 	struct buf *prev = shown;
 	shown = flying;
@@ -395,7 +398,7 @@ static void keep(struct buf *b)
 	/* No room: leaked rather than taken off a live screen. */
 }
 
-static void give_back(void)
+static void drop_own(void)
 {
 	for (int i = 0; i < OWN; i++) {
 		if (!own[i]) continue;
@@ -403,6 +406,11 @@ static void give_back(void)
 		buf_free(own[i]); /* the others go when they leave the screen */
 		own[i] = NULL;
 	}
+}
+
+static void give_back(void)
+{
+	drop_own();
 	buf_release(held);
 	held = NULL;
 	if (waiting) buf_release(waiting);
@@ -599,6 +607,29 @@ static void configure(struct surface *s)
 	xdg_toplevel_send_configure(s->top, width, height, &states);
 	wl_array_release(&states);
 	xdg_surface_send_configure(s->xdg, wl_display_next_serial(display));
+}
+
+/* Another display (a TV plugged in or out): the client is told, as by any
+ * compositor, and draws at the new size when it is ready. */
+static void follow(void)
+{
+	struct wl_resource *r;
+	struct surface *s;
+	int w, h, mhz;
+	screen_mode(&w, &h, &mhz);
+	if (w == width && h == height && mhz == refresh_mhz) return;
+	width = w; height = h; refresh_mhz = mhz;
+	period = 1000000000LL / refresh_mhz;
+	vblank = 0;
+	SAY("the screen is %dx%d", width, height);
+	drop_own();
+	input_size(width, height);
+	wl_resource_for_each(r, &outputs) {
+		wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, width, height, refresh_mhz);
+		if (wl_resource_get_version(r) >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(r);
+	}
+	wl_list_for_each(s, &surfaces, link) if (s->top && s->configured) configure(s);
+	if (game && game->shm) { game->dirty = true; if (!waiting && !flying) draw(game); }
 }
 
 static void surface_commit(struct wl_client *c, struct wl_resource *r)
@@ -1021,7 +1052,8 @@ static void bind_output(struct wl_client *c, void *d, uint32_t v, uint32_t id)
 	struct wl_resource *r = wl_resource_create(c, &wl_output_interface, (int)v, id);
 	(void)d;
 	if (!r) { wl_client_post_no_memory(c); return; }
-	wl_resource_set_implementation(r, &output_impl, NULL, NULL);
+	wl_resource_set_implementation(r, &output_impl, NULL, unlink_resource);
+	wl_list_insert(&outputs, wl_resource_get_link(r));
 	wl_output_send_geometry(r, 0, 0, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "nuubOS", "screen", WL_OUTPUT_TRANSFORM_NORMAL);
 	wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, width, height, refresh_mhz);
 	if (v >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(r, 1);
@@ -1064,6 +1096,7 @@ static void *run(void *arg)
 	wl_event_loop_add_fd(loop, screen_event(SCREEN_GAME), WL_EVENT_READABLE, on_shown, NULL);
 	idle = wl_event_loop_add_timer(loop, on_idle, NULL);
 	wl_list_init(&surfaces);
+	wl_list_init(&outputs);
 	period = 1000000000LL / refresh_mhz;
 	clock_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	wl_event_loop_add_fd(loop, clock_fd, WL_EVENT_READABLE, on_clock, NULL);

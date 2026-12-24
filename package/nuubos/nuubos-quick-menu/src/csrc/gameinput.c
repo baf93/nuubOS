@@ -368,6 +368,13 @@ void input_focus(struct wl_resource *surface)
 	wl_resource_for_each(r, &pointers) if (focused(r)) enter_pointer(r);
 }
 
+void input_size(int width, int height)
+{
+	screen_w = width; screen_h = height;
+	if (at_x > width) at_x = width;
+	if (at_y > height) at_y = height;
+}
+
 void input_start(struct wl_display *d, int width, int height)
 {
 	display = d;

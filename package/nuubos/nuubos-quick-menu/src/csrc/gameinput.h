@@ -5,6 +5,7 @@
 #include <wayland-server.h>
 
 void input_start(struct wl_display *display, int width, int height);
+void input_size(int width, int height);
 /* The surface that gets the keys and the pointer; NULL: none. */
 void input_focus(struct wl_resource *surface);
 #endif

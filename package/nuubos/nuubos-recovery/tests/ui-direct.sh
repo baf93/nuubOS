@@ -9,12 +9,11 @@ FAIL=0
 ck() { if eval "$2"; then :; else echo "[FAIL] $1"; FAIL=1; fi; }
 
 R="$T/r"
-mkdir -p "$R/run/nuubos" "$R/state" "$T/drm/card0-HDMI-A-1"
-echo disconnected > "$T/drm/card0-HDMI-A-1/status"
+mkdir -p "$R/run/nuubos" "$R/state"
 printf '#!/bin/sh\nexec sh "%s" "$@"\n' "$HERE/../src/nuubos-ui-supervisor" > "$T/sup"
 printf '#!/bin/sh\necho x >> "%s"\n' "$T/night" > "$T/nightlight"
 chmod +x "$T/sup" "$T/nightlight"
-export NUUBOS_ROOT="$R" NUUBOS_DRM_SYS="$T/drm" NUUBOS_UI_SUPERVISOR="$T/sup" NUUBOS_NIGHTLIGHT="$T/nightlight"
+export NUUBOS_ROOT="$R" NUUBOS_UI_SUPERVISOR="$T/sup" NUUBOS_NIGHTLIGHT="$T/nightlight"
 export NUUBOS_UI_BIN="$T/ui" NUUBOS_DIRECT_READY=1 NUUBOS_DIRECT_STEADY=1 T
 TRIES="$R/state/recovery/ui-direct-tries"
 HIST="$R/state/recovery/history.log"
@@ -25,9 +24,6 @@ READY='echo ready > "$NUUBOS_ROOT/run/nuubos/ui-ready"'
 ck "off unless asked" '! direct wanted'
 direct on
 ck "on" 'direct wanted && [ "$(direct status | tr "\n" " ")" = "enabled=1 tries=0 " ]'
-echo connected > "$T/drm/card0-HDMI-A-1/status"
-ck "labwc with HDMI" '! direct wanted'
-echo disconnected > "$T/drm/card0-HDMI-A-1/status"
 touch "$R/state/recovery/safe-mode"
 ck "labwc in safe mode" '! direct wanted'
 rm "$R/state/recovery/safe-mode"

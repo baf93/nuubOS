@@ -285,6 +285,20 @@ int main(int argc, char **argv)
 	wl_display_roundtrip(qm.d);
 	CHECK(fake.curve == 0, "and gives them back when it ends");
 
+	/* Another display while a window is open. */
+	struct client n = join();
+	struct wl_surface *nw = window(&n);
+	put(nw, paint(&n, FAKE_W, FAKE_H, 0x00112233, WL_SHM_FORMAT_XRGB8888));
+	run(&n, 100);
+	fake_resize();
+	run(&n, 100);
+	CHECK(conf_w == FAKE_W && conf_h == FAKE_H / 2, "a new display: the window is told (%dx%d)", conf_w, conf_h);
+	put(nw, paint(&n, FAKE_W, FAKE_H / 2, 0x00abcdef, WL_SHM_FORMAT_XRGB8888));
+	run(&n, 100);
+	s = fake_look();
+	CHECK(s.h == FAKE_H / 2 && at(&s, 0, 0) == 0xabcdef && at(&s, 319, 119) == 0xabcdef, "and its next picture fills it (%dx%d)", s.w, s.h);
+	wl_display_disconnect(n.d);
+
 	/* Everyone leaves, the last one without a word. */
 	wl_display_disconnect(v.d);
 	wl_display_disconnect(c.d);
