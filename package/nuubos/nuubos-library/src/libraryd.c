@@ -2813,6 +2813,33 @@ static bool contains_nocase(const char *hay, const char *needle)
 	return false;
 }
 
+#include "pinyin-search.h"
+
+static bool matches_search_text(const struct game *g, const struct search_filter *f)
+{
+	const size_t title_bytes = strlen(g->title);
+	char full[title_bytes * PINYIN_MAX_SYLLABLE + 1];
+	char initials[title_bytes + 1];
+	bool converted = false;
+
+	for (int i = 0; i < f->word_count; i++) {
+		const char *word = f->words[i];
+
+		if (contains_nocase(g->title, word))
+			continue;
+		if (word[strspn(word, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")])
+			return false;
+		if (!converted) {
+			if (!pinyin_title(g->title, full, initials))
+				return false;
+			converted = true;
+		}
+		if (!contains_nocase(full, word) && !contains_nocase(initials, word))
+			return false;
+	}
+	return true;
+}
+
 static bool keep_search(const struct game *g, const void *arg)
 {
 	const struct search_filter *f = arg;
@@ -2826,9 +2853,8 @@ static bool keep_search(const struct game *g, const void *arg)
 		return false;
 	if (f->tag == -2 || (f->tag >= 0 && !(tags_of(g->id) & (1u << f->tag))))
 		return false;
-	for (int i = 0; i < f->word_count; i++)
-		if (!contains_nocase(g->title, f->words[i]))
-			return false;
+	if (f->word_count && !matches_search_text(g, f))
+		return false;
 	if (f->year_from && (g->year < f->year_from || g->year > f->year_to))
 		return false;
 	if (f->genre[0] && (!g->genre || !contains_nocase(g->genre, f->genre)))
