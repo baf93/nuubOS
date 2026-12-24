@@ -2,55 +2,62 @@ From: nuubOS <nuubos@localhost>
 Subject: [PATCH] drm/sun4i: turn the panel on beside the boot
 
 The first picture of the framebuffer console was drawn inside the probe,
-0.28 s on the CubeXX that every later step of the boot waited for.
+0.28 s on the CubeXX that every later step of the boot waited for. Without
+that console (fbcon=map:1) the panel came on only with the first program that
+draws, which then waited for it.
 
 Signed-off-by: nuubOS
 ---
 --- a/drivers/gpu/drm/sun4i/sun4i_drv.c
 +++ b/drivers/gpu/drm/sun4i/sun4i_drv.c
-@@ -15,6 +15,7 @@
+@@ -15,8 +15,10 @@
  #include <linux/of_graph.h>
  #include <linux/of_reserved_mem.h>
  #include <linux/platform_device.h>
 +#include <linux/workqueue.h>
  
  #include <drm/clients/drm_client_setup.h>
++#include <drm/clients/drm_fbdev_helper.h>
  #include <drm/drm_atomic_helper.h>
-@@ -60,6 +61,19 @@
+ #include <drm/drm_drv.h>
+ #include <drm/drm_fbdev_dma.h>
+@@ -60,6 +62,22 @@
  	DRM_FBDEV_DMA_DRIVER_OPS,
  };
  
 +/*
-+ * nuubOS: the framebuffer console's first picture turns the panel on, about a
-+ * quarter of a second of delays its start-up sequence asks for. The rest of
-+ * the boot does not wait for it.
++ * nuubOS: the first picture turns the panel on, about a quarter of a second of
++ * delays its start-up sequence asks for. The rest of the boot does not wait
++ * for it, and whoever draws first finds the panel on. No console needed
++ * (fbcon=map:1): its first picture would hold the console lock all along.
 + */
 +static struct drm_device *sun4i_client_drm;
 +
 +static void sun4i_client_setup(struct work_struct *work)
 +{
 +	drm_client_setup(sun4i_client_drm, NULL);
++	if (IS_ENABLED(CONFIG_DRM_FBDEV_EMULATION) && sun4i_client_drm->fb_helper)
++		drm_fb_helper_restore_fbdev_mode_unlocked(sun4i_client_drm->fb_helper, false);
 +}
 +static DECLARE_WORK(sun4i_client_work, sun4i_client_setup);
 +
  static int sun4i_drv_bind(struct device *dev)
  {
  	struct drm_device *drm;
-@@ -114,10 +128,11 @@
+@@ -114,9 +132,10 @@
  	if (ret)
  		goto finish_poll;
  
 -	drm_client_setup(drm, NULL);
 -
  	dev_set_drvdata(dev, drm);
- 
++
 +	sun4i_client_drm = drm;
 +	queue_work(system_dfl_wq, &sun4i_client_work);
-+
+ 
  	return 0;
  
- finish_poll:
-@@ -136,6 +151,7 @@
+@@ -136,6 +155,7 @@
  {
  	struct drm_device *drm = dev_get_drvdata(dev);
  

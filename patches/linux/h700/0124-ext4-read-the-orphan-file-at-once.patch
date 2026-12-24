@@ -1,0 +1,49 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] ext4: read the orphan file at once
+
+A mount reads the whole orphan file, one 4 KiB block after the other: 128
+small reads, most of the 80 ms the root file system took on the CubeXX and
+of the 50 of STATE.
+
+Signed-off-by: nuubOS
+---
+--- a/fs/ext4/orphan.c
++++ b/fs/ext4/orphan.c
+@@ -1,6 +1,7 @@
+ /*
+  * Ext4 orphan inode handling
+  */
++#include <linux/blkdev.h>
+ #include <linux/fs.h>
+ #include <linux/quotaops.h>
+ #include <linux/buffer_head.h>
+@@ -577,6 +578,7 @@
+ int ext4_init_orphan_info(struct super_block *sb)
+ {
+ 	struct ext4_orphan_info *oi = &EXT4_SB(sb)->s_orphan_info;
++	struct blk_plug plug;
+ 	struct inode *inode;
+ 	int i, j;
+ 	int ret;
+@@ -619,6 +621,21 @@
+ 		ret = -ENOMEM;
+ 		goto out_put;
+ 	}
++	/*
++	 * nuubOS: all of them asked for at once. One after the other they were
++	 * 128 small reads, most of the time a mount took from an SD card.
++	 */
++	blk_start_plug(&plug);
++	for (i = 0; i < oi->of_blocks; i++) {
++		struct buffer_head *bh = ext4_getblk(NULL, inode, i, 0);
++
++		if (IS_ERR_OR_NULL(bh))
++			break;
++		if (!ext4_buffer_uptodate(bh))
++			ext4_read_bh_lock(bh, REQ_META | REQ_PRIO, false);
++		brelse(bh);
++	}
++	blk_finish_plug(&plug);
+ 	for (i = 0; i < oi->of_blocks; i++) {
+ 		oi->of_binfo[i].ob_bh = ext4_bread(NULL, inode, i, 0);
+ 		if (IS_ERR(oi->of_binfo[i].ob_bh)) {

@@ -1,0 +1,19 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] Do not read the example files at every start
+
+Every program that uses fonts read the 40 files of
+/usr/share/fontconfig/conf.avail, which are not in use, only so that
+fc-conflist can name them: 0.2 s of a console's start (docs/dev/minimal-stack.md).
+
+Signed-off-by: nuubOS
+---
+--- a/src/fcinit.c
++++ b/src/fcinit.c
+@@ -118,7 +118,6 @@
+ 
+ 	return fallback;
+     }
+-    (void)FcConfigParseOnly (config, (const FcChar8 *)FC_TEMPLATEDIR, FcFalse);
+ 
+     if (config->cacheDirs && config->cacheDirs->num == 0) {
+ 	FcChar8 *prefix, *p;
