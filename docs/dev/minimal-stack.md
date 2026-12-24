@@ -370,10 +370,13 @@ with made-up services and presses buttons, measures and takes pictures (`tv`,
 `pc-prof.*` where the time goes. `slint-patch.sh sw|core` makes the patches again
 from the working copies. One pc-run at a time. An A53 is 5-6 times slower.
 
-## A smaller kernel (worked out on 2026-12-24, never built)
-`board/nuubos/platform/h700/linux-small-1.fragment` and `-2.fragment`, not enabled
-(`BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES`). Kconfig was run on 7.4 and accepts every
-line; sizes are the sums of the objects of the finished 7.4 build:
+## A smaller kernel (fragment 1 in use since 2026-12-24)
+`board/nuubos/platform/h700/linux-small-1.fragment` is in
+`BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES`; `-2.fragment` is not enabled. On the CubeXX:
+0.12 s less before Linux; Wi-Fi, Bluetooth controller, sound cards, USB hubs, GPU,
+CEC and sleep checked. Not yet: USB and Bluetooth devices, HDMI, ports. Wi-Fi lost
+at wake was first blamed on it, the full kernel does it too (platform.md, "Wi-Fi
+gone after a sleep"). Sizes are the sums of the objects of the finished 7.4 build:
 
 | | Built-in objects | Options `=y` | Start functions |
 |---|---|---|---|
@@ -381,13 +384,10 @@ line; sizes are the sums of the objects of the finished 7.4 build:
 | 1: hardware the H700 has not (NAND, NFS, SMMU, TPM, other SoCs), features the A53 has not, workarounds for other cores, server memory | 14.7 | 1288 | 613 |
 | 1 + 2: gamepad, video and USB storage drivers as modules, no BPF programs, no text console | 12.8 | 1224 | 549 |
 
-- Expected: `Image` ~6 MB smaller, so ~0.3 s less to load (0.045 s per MB,
-  platform.md) and ~5 MB more free RAM. What the fewer start functions save is not
-  known: `initcall_debug` on the console first.
 - `linux.config` still lists ACPI, KVM, Xen lines: leftovers, Kconfig drops them.
 - `PWRSEQ_SIMPLE=m`: the Wi-Fi card's controller waits for that module, so its
   150 ms can go after Home. Something must load it then (S44), or no Wi-Fi.
-- Try 1 alone, then 2. To check: Wi-Fi, Bluetooth, every gamepad family, USB
+- To check on 2 as well: Wi-Fi, Bluetooth, every gamepad family, USB
   storage and audio, SMB, video, ports (squashfs, loop), sleep, HDMI, TV Signal.
   BPF off: PortMaster and Pocket Native. Do not remove: COMPAT (32-bit ports), SCSI
   (USB storage), CGROUPS (portsd), DEBUG_FS (tests), `/dev/fb0` (S00/K11 splash).

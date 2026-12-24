@@ -6,6 +6,7 @@
 # covers: daemon:systemd:ACTION
 qa_needs sleep-ok
 qa_require_idle
+ui_direct && QA_PROCS="$(tr " " "\n" <<<"$QA_PROCS" | grep -vxE "labwc|nuubos-quick-me")"
 # HyperSleep wakes only with the power button: off for the test, back after.
 hs="$(remote 'nuubos-systemctl status' | kv hypersleep)"
 if [ "$hs" = 1 ]; then

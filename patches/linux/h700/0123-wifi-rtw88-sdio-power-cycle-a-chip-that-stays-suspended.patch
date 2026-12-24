@@ -1,0 +1,80 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] wifi: rtw88: sdio: power cycle a chip that stays suspended
+
+RTL8821CS on the H700 consoles: after a system resume (1 of 6 wakes with an
+RTC alarm, CubeXX, 2026-12-24) or a restart the chip enumerates but
+REG_SDIO_HSUS_CTRL never says it has resumed; rtw_power_on() fails and Wi-Fi
+is gone. Check it before the first power-on, in resume and in probe, and let
+the MMC core take the power away again, at most three times.
+
+Upstream-Status: Pending
+Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
+---
+--- a/drivers/net/wireless/realtek/rtw88/sdio.c	2026-12-24 19:49:23.450256015 +0100
++++ b/drivers/net/wireless/realtek/rtw88/sdio.c	2026-12-24 19:49:23.480534587 +0100
+@@ -1511,6 +1511,44 @@
+ 	return 0;
+ }
+ 
++/*
++ * After a power-on by the MMC core the chip now and then answers on the bus
++ * but never reports that it left its suspend state: the power-on sequence
++ * then failed ("failed to poll REG_SDIO_HSUS_CTRL[1]") and there was no
++ * Wi-Fi until the next restart, or not even then. Ask before anything else
++ * and take the power away once more if there is no answer.
++ */
++static int rtw_sdio_wake(struct rtw_dev *rtwdev, struct sdio_func *func)
++{
++	unsigned int try, poll;
++	int ret;
++
++	if (rtw_chip_wcpu_8051(rtwdev))
++		return 0;
++
++	for (try = 0; try < 3; try++) {
++		rtw_write8_clr(rtwdev, REG_SDIO_HSUS_CTRL, BIT_HCI_SUS_REQ);
++		for (poll = 0; poll < 50; poll++) {
++			if (rtw_read8(rtwdev, REG_SDIO_HSUS_CTRL) & BIT_HCI_RESUME_RDY)
++				return 0;
++			usleep_range(1000, 1500);
++		}
++
++		rtw_warn(rtwdev, "chip still suspended, power cycle %u", try + 1);
++		sdio_claim_host(func);
++		ret = mmc_hw_reset(func->card);
++		if (!ret)
++			ret = sdio_enable_func(func);
++		if (!ret)
++			ret = sdio_set_block_size(func, RTW_SDIO_BLOCK_SIZE);
++		sdio_release_host(func);
++		if (ret)
++			rtw_warn(rtwdev, "power cycle failed: %d", ret);
++	}
++
++	return -ETIMEDOUT;
++}
++
+ static int __maybe_unused rtw_sdio_resume(struct device *dev)
+ {
+ 	struct sdio_func *func = dev_to_sdio_func(dev);
+@@ -1532,6 +1570,11 @@
+ 		goto out;
+ 	}
+ 
++	sdio_release_host(func);
++	/* A failure is reported by the power-on that follows. */
++	rtw_sdio_wake(rtwdev, func);
++	sdio_claim_host(func);
++
+ 	ret = sdio_claim_irq(func, &rtw_sdio_handle_interrupt);
+ 	if (ret)
+ 		rtw_err(rtwdev, "Failed to claim SDIO IRQ on resume");
+@@ -1850,6 +1893,8 @@
+ 		goto err_sdio_declaim;
+ 	}
+ 
++	rtw_sdio_wake(rtwdev, sdio_func);
++
+ 	ret = rtw_chip_info_setup(rtwdev);
+ 	if (ret) {
+ 		rtw_err(rtwdev, "failed to setup chip information");
