@@ -1,0 +1,287 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] clip with round corners
+
+`clip: true` on a rectangle with border-radius clipped to the rectangle only, so
+what is inside showed through the corners (the Quick Menu's bars, the covers).
+The corners' pixels are kept when the clip begins and put back outside of the
+curve when it ends (round_clip.rs). Only for a whole buffer (render()), not line
+by line. TargetPixel gets mix() for the pixels along the curve.
+
+Signed-off-by: nuubOS
+---
+diff -ruN -x '*.orig' a/bands.rs b/bands.rs
+--- a/bands.rs
++++ b/bands.rs
+@@ -37,6 +37,8 @@
+     Texture(PhysicalRect, SceneTexture<'static>),
+     Shared(PhysicalRect, SharedBufferCommand),
+     Rectangle(PhysicalRect, PremultipliedRgbaColor),
++    BeginRound(round_clip::RoundClip),
++    EndRound,
+     Rounded(PhysicalRect, RoundedRectangle),
+     Linear(PhysicalRect, LinearGradientCommand),
+     Radial(PhysicalRect, RadialGradientCommand),
+@@ -111,6 +113,7 @@
+             dirty_region: region.intersection(&rows),
+             scale_factor,
+             commands: None,
++            round_clips: Vec::new(),
+         };
+         for c in commands {
+             to.replay(c, &rows);
+@@ -131,6 +134,8 @@
+                 }
+             }
+             Command::Rectangle(g, c) => self.process_simple_rectangle(*g, *c),
++            Command::BeginRound(clip) => self.begin(*clip),
++            Command::EndRound => self.end(),
+             Command::Rounded(g, r) => self.rounded_rectangle(g, r),
+             Command::Linear(g, c) => self.linear_gradient(g, c),
+             Command::Radial(g, c) => self.radial_gradient(g, c),
+diff -ruN -x '*.orig' a/draw_functions.rs b/draw_functions.rs
+--- a/draw_functions.rs
++++ b/draw_functions.rs
+@@ -945,9 +945,23 @@
+     fn background() -> Self {
+         Self::from_rgb(0, 0, 0)
+     }
++
++    /// nuubOS (round_clip.rs): `part` of 255 of this pixel, the rest of `other`.
++    fn mix(self, other: Self, part: u8) -> Self {
++        if part >= 128 { self } else { other }
++    }
++}
++
++/// One channel of TargetPixel::mix.
++pub fn mix_channel(this: u8, other: u8, part: u8) -> u8 {
++    ((this as u32 * part as u32 + other as u32 * (255 - part as u32) + 127) / 255) as u8
+ }
+ 
+ impl TargetPixel for Rgb8Pixel {
++    fn mix(self, o: Self, part: u8) -> Self {
++        Self::new(mix_channel(self.r, o.r, part), mix_channel(self.g, o.g, part), mix_channel(self.b, o.b, part))
++    }
++
+     fn blend(&mut self, color: PremultipliedRgbaColor) {
+         let a = (u8::MAX - color.alpha) as u16;
+         self.r = (self.r as u16 * a / 255) as u8 + color.red;
+@@ -961,6 +975,11 @@
+ }
+ 
+ impl TargetPixel for PremultipliedRgbaColor {
++    fn mix(self, o: Self, part: u8) -> Self {
++        let m = |a, b| mix_channel(a, b, part);
++        Self { red: m(self.red, o.red), green: m(self.green, o.green), blue: m(self.blue, o.blue), alpha: m(self.alpha, o.alpha) }
++    }
++
+     fn blend(&mut self, color: PremultipliedRgbaColor) {
+         let a = (u8::MAX - color.alpha) as u16;
+         self.red = (self.red as u16 * a / 255) as u8 + color.red;
+diff -ruN -x '*.orig' a/lib.rs b/lib.rs
+--- a/lib.rs
++++ b/lib.rs
+@@ -25,6 +25,7 @@
+ mod minimal_software_window;
+ #[cfg(feature = "path")]
+ mod path;
++mod round_clip;
+ mod scene;
+ 
+ use self::fonts::GlyphRenderer;
+@@ -62,7 +63,7 @@
+ use num_traits::Float;
+ use num_traits::NumCast;
+ 
+-pub use draw_functions::{PremultipliedRgbaColor, Rgb565BigEndianPixel, Rgb565Pixel, TargetPixel};
++pub use draw_functions::{PremultipliedRgbaColor, Rgb565BigEndianPixel, Rgb565Pixel, TargetPixel, mix_channel};
+ 
+ type PhysicalLength = euclid::Length<i16, PhysicalPx>;
+ type PhysicalRect = euclid::Rect<i16, PhysicalPx>;
+@@ -618,6 +619,7 @@
+                 scale_factor: factor,
+                 #[cfg(feature = "std")]
+                 commands: None,
++                round_clips: Vec::new(),
+             },
+             rotation,
+             #[cfg(feature = "systemfonts")]
+@@ -1592,6 +1594,9 @@
+ }
+ 
+ trait ProcessScene {
++    /// nuubOS: what is drawn until the end is clipped to round corners.
++    fn begin_round_clip(&mut self, _: round_clip::RoundClip) {}
++    fn end_round_clip(&mut self) {}
+     fn process_scene_texture(&mut self, geometry: PhysicalRect, texture: SceneTexture<'static>);
+     fn process_target_texture(
+         &mut self,
+@@ -1857,6 +1862,7 @@
+     /// Some: kept for bands::replay() instead of drawn at once.
+     #[cfg(feature = "std")]
+     commands: Option<Vec<bands::Command<TargetPixelBuffer::TargetPixel>>>,
++    round_clips: Vec<round_clip::Kept<TargetPixelBuffer::TargetPixel>>,
+ }
+ 
+ macro_rules! later {
+@@ -1985,6 +1991,16 @@
+ }
+ 
+ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<'_, B> {
++    fn begin_round_clip(&mut self, clip: round_clip::RoundClip) {
++        later!(self, bands::Command::BeginRound(clip));
++        self.begin(clip);
++    }
++
++    fn end_round_clip(&mut self) {
++        later!(self, bands::Command::EndRound);
++        self.end();
++    }
++
+     fn process_scene_texture(&mut self, geometry: PhysicalRect, texture: SceneTexture<'static>) {
+         later!(self, bands::Command::Texture(geometry, texture));
+         self.process_texture_impl(geometry, texture);
+@@ -2335,6 +2351,7 @@
+                     LogicalPoint::default(),
+                     (screen_size.cast() / scale_factor).cast(),
+                 ),
++                round_clips: 0,
+             },
+             scale_factor,
+             window,
+@@ -2760,6 +2777,7 @@
+     alpha: f32,
+     offset: LogicalPoint,
+     clip: LogicalRect,
++    round_clips: u16,
+ }
+ 
+ impl<T: ProcessScene> i_slint_core::item_rendering::ItemRenderer for SceneBuilder<'_, T> {
+@@ -3179,10 +3197,23 @@
+         // TODO
+     }
+ 
+-    fn combine_clip(&mut self, other: LogicalRect, _radius: LogicalBorderRadius) -> bool {
++    fn combine_clip(&mut self, other: LogicalRect, radius: LogicalBorderRadius) -> bool {
+         match self.current_state.clip.intersection(&other) {
+             Some(r) => {
+                 self.current_state.clip = r;
++                if !radius.is_zero()
++                    && matches!(self.rotation.orientation, RenderingRotation::NoRotation)
++                    && self.should_draw(&other)
++                {
++                    let offset = self.current_state.offset.to_vector();
++                    let radius = radius.cast::<f32>() * self.scale_factor;
++                    self.processor.begin_round_clip(round_clip::RoundClip {
++                        rect: other.translate(offset).cast() * self.scale_factor,
++                        visible: (r.translate(offset).cast() * self.scale_factor).round().cast(),
++                        radii: [radius.top_left, radius.top_right, radius.bottom_right, radius.bottom_left],
++                    });
++                    self.current_state.round_clips += 1;
++                }
+                 true
+             }
+             None => {
+@@ -3190,7 +3221,6 @@
+                 false
+             }
+         }
+-        // TODO: handle radius
+     }
+ 
+     fn get_current_clip(&self) -> LogicalRect {
+@@ -3224,7 +3254,11 @@
+     }
+ 
+     fn restore_state(&mut self) {
++        let inside = self.current_state.round_clips;
+         self.current_state = self.state_stack.pop().unwrap();
++        for _ in self.current_state.round_clips..inside {
++            self.processor.end_round_clip();
++        }
+     }
+ 
+     fn scale_factor(&self) -> ScaleFactor {
+diff -ruN -x '*.orig' a/round_clip.rs b/round_clip.rs
+--- a/round_clip.rs
++++ b/round_clip.rs
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: GPL-3.0-only
++//! nuubOS: `clip: true` with round corners. Everything inside is drawn with the
++//! straight clip as before; the corners' pixels are kept from before and put back
++//! outside of the curve when the clip ends, mixed along it. The picture is what a
++//! real round clip gives, whatever was drawn, and only corners cost anything.
++
++use super::*;
++
++#[derive(Clone, Copy)]
++pub(super) struct RoundClip {
++    /// The whole clip, and what an outer one leaves of it.
++    pub rect: euclid::Rect<f32, PhysicalPx>,
++    pub visible: PhysicalRect,
++    /// Top left, top right, bottom right, bottom left.
++    pub radii: [f32; 4],
++}
++
++impl RoundClip {
++    /// Corner n: its square on screen, and the centre of its circle.
++    fn corner(&self, n: usize) -> Option<(PhysicalRect, f32, f32, f32)> {
++        let r = self.radii[n].min(self.rect.width() / 2.).min(self.rect.height() / 2.);
++        if r < 0.5 {
++            return None;
++        }
++        let (right, bottom) = (n == 1 || n == 2, n >= 2);
++        let x = if right { self.rect.max_x() - r } else { self.rect.min_x() };
++        let y = if bottom { self.rect.max_y() - r } else { self.rect.min_y() };
++        let (cx, cy) = (if right { x } else { x + r }, if bottom { y } else { y + r });
++        let square = euclid::Rect::<f32, PhysicalPx>::new(euclid::point2(x, y), euclid::size2(r, r));
++        Some((square.round_out().cast().intersection(&self.visible)?, cx, cy, r))
++    }
++}
++
++pub(super) struct Kept<P> {
++    clip: RoundClip,
++    pixels: Vec<P>,
++}
++
++impl<B: target_pixel_buffer::TargetPixelBuffer> RenderToBuffer<'_, B> {
++    /// Rows and columns this renderer may touch.
++    fn reach(&self) -> PhysicalRect {
++        self.dirty_region.bounding_rect()
++    }
++
++    pub(super) fn begin(&mut self, clip: RoundClip) {
++        let mut pixels = Vec::new();
++        for n in 0..4 {
++            let Some(at) = clip.corner(n).and_then(|c| c.0.intersection(&self.reach())) else { continue };
++            for y in at.y_range() {
++                let line = self.buffer.line_slice(y as usize);
++                pixels.extend_from_slice(&line[at.min_x() as usize..at.max_x() as usize]);
++            }
++        }
++        self.round_clips.push(Kept { clip, pixels });
++    }
++
++    pub(super) fn end(&mut self) {
++        let Some(Kept { clip, pixels }) = self.round_clips.pop() else { return };
++        let mut kept = pixels.iter();
++        for n in 0..4 {
++            let Some((square, cx, cy, r)) = clip.corner(n) else { continue };
++            let Some(at) = square.intersection(&self.reach()) else { continue };
++            for y in at.y_range() {
++                let line = self.buffer.line_slice(y as usize);
++                let dy = y as f32 + 0.5 - cy;
++                for x in at.x_range() {
++                    let Some(before) = kept.next() else { return };
++                    let dx = x as f32 + 0.5 - cx;
++                    let d2 = dx * dx + dy * dy;
++                    if d2 <= (r - 0.5) * (r - 0.5) {
++                        continue;
++                    }
++                    let inside = (r + 0.5 - num_traits::Float::sqrt(d2)).clamp(0., 1.);
++                    let p = &mut line[x as usize];
++                    *p = p.mix(*before, (inside * 255. + 0.5) as u8);
++                }
++            }
++        }
++    }
++}

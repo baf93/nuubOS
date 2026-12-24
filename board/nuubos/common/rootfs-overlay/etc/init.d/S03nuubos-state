@@ -499,8 +499,6 @@ init_users()
 
     scan_users || return 1
 
-    rm -f "$USER_RUNTIME_DIR/active"
-
     #
     # Product contract:
     # - one profile always enters directly;
@@ -513,6 +511,7 @@ init_users()
         publish_active_user "$DEFAULT_USER" || return 1
         log "active user $DEFAULT_USER"
     else
+        rm -f "$USER_RUNTIME_DIR/active"
         mkdir -p /run/nuubos "$USER_RUNTIME_DIR" || return 1
         chmod 755 /run/nuubos "$USER_RUNTIME_DIR"
         log "user selection required"
@@ -720,12 +719,12 @@ prepare_ssh()
 # find it done, or wait for it (storage-early.sh).
 home_first()
 {
+    # Already there: nuubos-first.
+    [ ! -e /run/nuubos/ui-first ] || return 0
     /etc/init.d/S05nuubos-ui-first early
     [ -e /run/nuubos/ui-first ] || return 0
     . /usr/lib/nuubos/storage-early.sh
-    mkdir -p "$NUUBOS_EARLY"
-    : > "$NUUBOS_EARLY/S04nuubos-userdata"
-    : > "$NUUBOS_EARLY/S05nuubos-storage"
+    nuubos_storage_early_begin
     nuubos_storage_early </dev/null &
 }
 

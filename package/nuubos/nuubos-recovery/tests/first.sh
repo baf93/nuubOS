@@ -1,0 +1,45 @@
+#!/bin/sh
+# Host test for nuubos-first: when Home may start before every script, and as
+# whom. Run: sh package/nuubos/nuubos-recovery/tests/first.sh
+D="$(cd "$(dirname "$0")/.." && pwd)"
+T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT
+FAIL=0
+A=aaaaaaaa-0000-4000-8000-000000000001 B=bbbbbbbb-0000-4000-8000-000000000002
+ck() { if [ "$2" = "$3" ]; then :; else echo "[FAIL] $1: '$2' instead of '$3'"; FAIL=1; fi; }
+cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror "$D/src/first.c" -o "$T/first" || exit 1
+export NUUBOS_ROOT="$T/r"
+new() # login mode, users...
+{
+	rm -rf "${T:?}/r"; mkdir -p "$T/r/proc" "$T/r/dev" "$T/r/run" "$T/r/state/config" "$T/r/state/update" "$T/r/state/recovery"
+	echo "root=/dev/mmcblk0p5 rw" > "$T/r/proc/cmdline"
+	truncate -s 8M "$T/r/state.img"; mkfs.ext4 -q "$T/r/state.img" || exit 1
+	: > "$T/r/state/ui-direct"
+	printf 'NUUBOS_CONFIG_VERSION=6\nUSER_LOGIN_MODE=%s\nSETUP_COMPLETE=1\nDEFAULT_USER=%s\n' "$1" "$A" > "$T/r/state/config/nuubos.conf"
+	shift; for u; do mkdir -p "$T/r/state/users/$u"; : > "$T/r/state/users/$u/profile.conf"; done
+	mkdir -p "$T/r/state/users/default"
+}
+go() { "$T/first"; [ -e "$T/r/run/nuubos/home-first" ] && echo yes || echo no; }
+who() { cat "$T/r/run/nuubos/user/active" 2>/dev/null; }
+new AUTO $A; ck "one user" "$(go)" yes; ck "who" "$(who)" $A
+new DEFAULT $A $B; ck "default" "$(go)" yes; ck "default who" "$(who)" $A
+new SELECT $A $B; ck "to be chosen" "$(go)" yes; ck "nobody yet" "$(who)" ""
+new AUTO $B; ck "default user missing" "$(go)" no
+new AUTO $A; rm "$T/r/state/users/$A/profile.conf"; ck "broken profile" "$(go)" no
+new AUTO $A; sed -i s/COMPLETE=1/COMPLETE=0/ "$T/r/state/config/nuubos.conf"; ck "initial setup" "$(go)" no
+new AUTO $A; sed -i s/VERSION=6/VERSION=5/ "$T/r/state/config/nuubos.conf"; ck "old settings" "$(go)" no
+for f in recovery/safe-mode recovery/pending-reset diagnostics/boots; do
+	new AUTO $A; mkdir -p "$T/r/state/diagnostics"; echo 1 > "$T/r/state/$f"; ck "$f" "$(go)" no
+done
+new AUTO $A; echo a > "$T/r/state/update/trying"; ck "update on trial" "$(go)" no
+new AUTO $A; mkdir -p "$T/r/var/lib/nuubos-update"; : > "$T/r/var/lib/nuubos-update/restoring"; ck "rollback" "$(go)" no
+new AUTO $A; echo 1 > "$T/r/state/recovery/ui-direct-tries"; ck "one failed start" "$(go)" yes
+new AUTO $A; echo 2 > "$T/r/state/recovery/ui-direct-tries"; ck "two failed starts" "$(go)" no
+new AUTO $A; rm "$T/r/state/ui-direct"; ck "labwc" "$(go)" no
+new AUTO $A; echo "root=/dev/sda1" > "$T/r/proc/cmdline"; ck "other disk" "$(go)" no
+# e2fsck has work to do: the usual way.
+new AUTO $A; debugfs -w -R "ssv state 0" "$T/r/state.img" 2>/dev/null; ck "not closed" "$(go)" no
+new AUTO $A; debugfs -w -R "feature needs_recovery" "$T/r/state.img" >/dev/null 2>&1; ck "journal to replay" "$(go)" no
+new AUTO $A; debugfs -w -R "ssv error_count 3" "$T/r/state.img" 2>/dev/null; ck "errors" "$(go)" no
+new AUTO $A; truncate -s 100 "$T/r/state.img"; ck "no file system" "$(go)" no
+[ "$FAIL" = 0 ] && echo "[PASS] first"
+exit "$FAIL"

@@ -81,6 +81,9 @@ fi
 # Product release boot keeps tty1 free of getty output.
 if [ -f "$INITTAB" ]; then
     sed -i '/^tty1::respawn:/d' "$INITTAB"
+    # Home before everything else (package/nuubos/nuubos-recovery/src/first.c).
+    grep -q nuubos-first "$INITTAB" ||
+        sed -i '0,/^::sysinit:/s||::sysinit:/usr/sbin/nuubos-first\n::sysinit:|' "$INITTAB"
 fi
 
 echo "nuubOS rootfs configured with persistent state externalized"

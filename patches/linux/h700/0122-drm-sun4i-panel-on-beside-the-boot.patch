@@ -1,0 +1,60 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] drm/sun4i: turn the panel on beside the boot
+
+The first picture of the framebuffer console was drawn inside the probe,
+0.28 s on the CubeXX that every later step of the boot waited for.
+
+Signed-off-by: nuubOS
+---
+--- a/drivers/gpu/drm/sun4i/sun4i_drv.c
++++ b/drivers/gpu/drm/sun4i/sun4i_drv.c
+@@ -15,6 +15,7 @@
+ #include <linux/of_graph.h>
+ #include <linux/of_reserved_mem.h>
+ #include <linux/platform_device.h>
++#include <linux/workqueue.h>
+ 
+ #include <drm/clients/drm_client_setup.h>
+ #include <drm/drm_atomic_helper.h>
+@@ -60,6 +61,19 @@
+ 	DRM_FBDEV_DMA_DRIVER_OPS,
+ };
+ 
++/*
++ * nuubOS: the framebuffer console's first picture turns the panel on, about a
++ * quarter of a second of delays its start-up sequence asks for. The rest of
++ * the boot does not wait for it.
++ */
++static struct drm_device *sun4i_client_drm;
++
++static void sun4i_client_setup(struct work_struct *work)
++{
++	drm_client_setup(sun4i_client_drm, NULL);
++}
++static DECLARE_WORK(sun4i_client_work, sun4i_client_setup);
++
+ static int sun4i_drv_bind(struct device *dev)
+ {
+ 	struct drm_device *drm;
+@@ -114,10 +128,11 @@
+ 	if (ret)
+ 		goto finish_poll;
+ 
+-	drm_client_setup(drm, NULL);
+-
+ 	dev_set_drvdata(dev, drm);
+ 
++	sun4i_client_drm = drm;
++	queue_work(system_dfl_wq, &sun4i_client_work);
++
+ 	return 0;
+ 
+ finish_poll:
+@@ -136,6 +151,7 @@
+ {
+ 	struct drm_device *drm = dev_get_drvdata(dev);
+ 
++	flush_work(&sun4i_client_work);
+ 	dev_set_drvdata(dev, NULL);
+ 	drm_dev_unregister(drm);
+ 	drm_kms_helper_poll_fini(drm);

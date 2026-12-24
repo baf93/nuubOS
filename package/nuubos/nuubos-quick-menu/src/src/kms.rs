@@ -223,12 +223,24 @@ impl Overlay {
         let (w, h) = (physical(lw).min(sw), physical(lh).min(sh));
         let m = physical(crate::TOAST_SURFACE_MARGIN as u32);
         let (x, y) = match kind {
-            SurfaceKind::Volume => ((sw - w) / 2, sh - (h + physical(crate::OSD_SURFACE_MARGIN_BOTTOM as u32)).min(sh)),
-            SurfaceKind::Toast => (match crate::TOAST_POSITION.load(std::sync::atomic::Ordering::Relaxed) {
-                1 => m.min(sw - w),
-                2 => (sw - w) / 2,
-                _ => sw - (w + m).min(sw),
-            }, m.min(sh - h)),
+            /* 0 bottom, 1 top, 2 centre */
+            SurfaceKind::Volume => {
+                let m = physical(crate::OSD_SURFACE_MARGIN_BOTTOM as u32);
+                ((sw - w) / 2, match crate::OSD_POSITION.load(std::sync::atomic::Ordering::Relaxed) {
+                    1 => m.min(sh - h),
+                    2 => (sh - h) / 2,
+                    _ => sh - (h + m).min(sh),
+                })
+            }
+            /* 0 top right, 1 top left, 2 top centre, 3 bottom left, 4 bottom centre, 5 bottom right */
+            SurfaceKind::Toast => {
+                let place = crate::TOAST_POSITION.load(std::sync::atomic::Ordering::Relaxed);
+                (match place {
+                    1 | 3 => m.min(sw - w),
+                    2 | 4 => (sw - w) / 2,
+                    _ => sw - (w + m).min(sw),
+                }, if place >= 3 { sh - (h + m).min(sh) } else { m.min(sh - h) })
+            }
             SurfaceKind::StreamHud | SurfaceKind::Keyboard => (0, sh - h),
             _ => (0, 0),
         };

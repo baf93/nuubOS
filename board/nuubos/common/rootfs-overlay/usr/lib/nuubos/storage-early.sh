@@ -7,6 +7,14 @@
 NUUBOS_EARLY=/run/nuubos/storage-early
 NUUBOS_INITD="${NUUBOS_INITD:-/etc/init.d}"
 
+# From here on their own calls wait for nuubos_storage_early.
+nuubos_storage_early_begin()
+{
+    mkdir -p "$NUUBOS_EARLY"
+    : > "$NUUBOS_EARLY/S04nuubos-userdata"
+    : > "$NUUBOS_EARLY/S05nuubos-storage"
+}
+
 nuubos_storage_early()
 {
     for NUUBOS_S in S04nuubos-userdata S05nuubos-storage; do

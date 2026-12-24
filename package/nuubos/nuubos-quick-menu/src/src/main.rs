@@ -273,6 +273,13 @@ struct BgraPixel {
 }
 
 impl TargetPixel for BgraPixel {
+    /* The patched Slint of nuubUI only (patches/packages/i-slint-renderer-software). */
+    #[cfg(feature = "round-clip")]
+    fn mix(self, o: Self, part: u8) -> Self {
+        let m = |a, b| slint::platform::software_renderer::mix_channel(a, b, part);
+        Self { b: m(self.b, o.b), g: m(self.g, o.g), r: m(self.r, o.r), a: m(self.a, o.a) }
+    }
+
     fn blend(&mut self, color: PremultipliedRgbaColor) {
         let a = (u8::MAX - color.alpha) as u16;
         self.r = (self.r as u16 * a / 255) as u8 + color.red;

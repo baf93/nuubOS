@@ -33,3 +33,25 @@ pub fn system() -> zbus::Result<zbus::blocking::Connection> {
     *cached = Some(connection.clone());
     Ok(connection)
 }
+
+/// The same for what a service is asked once (a snapshot, a subscription):
+/// Home is up before the services (S05nuubos-ui-first), so while the system
+/// starts this waits for `name`. Not on the UI's thread.
+pub fn service(name: &str) -> zbus::Result<zbus::blocking::Connection> {
+    // The last services may take their name a moment after the last script.
+    let mut end = std::time::Instant::now();
+    loop {
+        if std::path::Path::new("/run/nuubos/booting").exists() {
+            end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        } else if std::time::Instant::now() >= end {
+            return system();
+        }
+        if let Ok(connection) = system() {
+            let owned = connection.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "NameHasOwner", &(name,));
+            if owned.is_ok_and(|reply| reply.body().deserialize::<bool>().unwrap_or(false)) {
+                return Ok(connection);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}

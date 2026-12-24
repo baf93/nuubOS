@@ -15,7 +15,7 @@ glow = "=0.18.0"
 # nuubUI straight on the panel (kmsui.rs).
 drm = "=0.14.1"
 # The Quick Menu and the small compositor, threads of nuubUI there.
-nuubos-quick-menu = { path = "../nuubos-quick-menu" }
+nuubos-quick-menu = { path = "../nuubos-quick-menu", features = ["round-clip"] }
 # Theme Studio's part map (studio.rs): the live item tree of the window.
 i-slint-core = { version = "=1.18.1", default-features = false }
 

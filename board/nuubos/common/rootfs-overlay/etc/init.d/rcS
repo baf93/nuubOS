@@ -19,12 +19,18 @@ done
 # charge screen, puts the governor back), and nuubUI read ahead from the card
 # while the first scripts run (docs/dev/minimal-stack.md "Boot order").
 G=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
-if [ -w "$G" ]; then
+if [ -w "$G" ] && [ ! -e /run/nuubos/boot-governor ]; then
 	mkdir -p /run/nuubos
 	cat "$G" > /run/nuubos/boot-governor
 	echo performance > "$G"
 fi
-cat /usr/lib/nuubos/nuubui-home.sqfs > /dev/null 2>&1 &
+# Home was started before this script (nuubos-first): it is waited for, then
+# the rest of the boot. Otherwise S03nuubos-state starts it.
+if [ -e /run/nuubos/home-first ]; then
+	/etc/init.d/S05nuubos-ui-first start
+else
+	cat /usr/lib/nuubos/nuubui-home.sqfs > /dev/null 2>&1 &
+fi
 for i in /etc/init.d/S??*; do
 
 	# Ignore dangling symlinks (if any).

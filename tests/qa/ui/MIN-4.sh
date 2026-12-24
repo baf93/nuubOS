@@ -9,7 +9,8 @@ ui_direct || qa_skip "the UI runs on labwc (nuubos-ui-direct on, then restart)"
 qa_needs uinput-nav
 qa_require_idle
 qa_in_qa_profile || { qa_bad "not in the QA profile"; qa_done; }
-again() { remote "{ /etc/init.d/S50nuubos-ui stop; $1 /etc/init.d/S50nuubos-ui start; } </dev/null >/dev/null 2>&1"; for _ in $(seq 1 40); do remote '[ -e /run/nuubos/ui-ready ]' && return 0; sleep 1; done; return 1; }
+# Without the diagnostic mode the log is a link to /dev/null.
+again() { remote "rm -f /run/nuubos/ui-direct.log; { /etc/init.d/S50nuubos-ui stop; $1 /etc/init.d/S50nuubos-ui start; } </dev/null >/dev/null 2>&1"; for _ in $(seq 1 40); do remote '[ -e /run/nuubos/ui-ready ]' && return 0; sleep 1; done; return 1; }
 qa_restore '{ /etc/init.d/S50nuubos-ui stop; /etc/init.d/S50nuubos-ui start; } </dev/null >/dev/null 2>&1; true'
 qa_touched "Home restarted twice"
 check "Home with its numbers on" again NUUBOS_UI_STATS=1 || qa_done

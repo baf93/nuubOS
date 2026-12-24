@@ -1,0 +1,802 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] turned and scaled items, exact linear gradients
+
+transform-rotation and transform-scale were ignored: what is inside is drawn
+as before on a layer of its own, which then goes to the picture turned.
+
+A diagonal gradient with several stops was drawn as overlapping pieces with a
+visible line where they met. Every pixel now takes its colour from one table.
+
+Signed-off-by: nuubOS
+---
+diff -ruN -x '*.orig' a/bands.rs b/bands.rs
+--- a/bands.rs
++++ b/bands.rs
+@@ -39,6 +39,7 @@
+     Rectangle(PhysicalRect, PremultipliedRgbaColor),
+     BeginRound(round_clip::RoundClip),
+     EndRound,
++    Turned(layer::Turned),
+     Rounded(PhysicalRect, RoundedRectangle),
+     Linear(PhysicalRect, LinearGradientCommand),
+     Radial(PhysicalRect, RadialGradientCommand),
+@@ -114,6 +115,8 @@
+             scale_factor,
+             commands: None,
+             round_clips: Vec::new(),
++            layers: Vec::new(),
++            touched: Default::default(),
+         };
+         for c in commands {
+             to.replay(c, &rows);
+@@ -136,6 +139,7 @@
+             Command::Rectangle(g, c) => self.process_simple_rectangle(*g, *c),
+             Command::BeginRound(clip) => self.begin(*clip),
+             Command::EndRound => self.end(),
++            Command::Turned(t) => self.turned(t),
+             Command::Rounded(g, r) => self.rounded_rectangle(g, r),
+             Command::Linear(g, c) => self.linear_gradient(g, c),
+             Command::Radial(g, c) => self.radial_gradient(g, c),
+diff -ruN -x '*.orig' a/draw_functions.rs b/draw_functions.rs
+--- a/draw_functions.rs
++++ b/draw_functions.rs
+@@ -641,107 +641,25 @@
+     rect: &PhysicalRect,
+     line: PhysicalLength,
+     g: &super::LinearGradientCommand,
+-    mut buffer: &mut [impl TargetPixel],
++    buffer: &mut [impl TargetPixel],
+     extra_left_clip: i16,
+ ) {
+-    let fill_col1 = g.flags & 0b010 != 0;
+-    let fill_col2 = g.flags & 0b100 != 0;
+-    let invert_slope = g.flags & 0b1 != 0;
+-
+-    let y = (line.get() - rect.min_y() + g.top_clip.get()) as i32;
+-    let size_y = (rect.height() + g.top_clip.get() + g.bottom_clip.get()) as i32;
+-    let start = g.start as i32;
+-
+-    let (mut color1, mut color2) = (g.color1, g.color2);
+-
+-    if g.start == 0 {
+-        let p = if invert_slope {
+-            (255 - start) * y / size_y
+-        } else {
+-            start + (255 - start) * y / size_y
+-        };
+-        if (fill_col1 || p >= 0) && (fill_col2 || p < 255) {
+-            let col = interpolate_color(p.clamp(0, 255) as u32, color1, color2);
+-            TargetPixel::blend_slice(buffer, col);
+-        }
+-        return;
+-    }
+-
+-    let size_x = (rect.width() + g.left_clip.get() + g.right_clip.get()) as i32;
+-
+-    let mut x = if invert_slope {
+-        (y * size_x * (255 - start)) / (size_y * start)
+-    } else {
+-        (size_y - y) * size_x * (255 - start) / (size_y * start)
+-    } + g.left_clip.get() as i32
+-        + extra_left_clip as i32;
+-
+-    let len = ((255 * size_x) / start) as usize;
+-
+-    if x < 0 {
+-        let l = (-x as usize).min(buffer.len());
+-        if invert_slope {
+-            if fill_col1 {
+-                TargetPixel::blend_slice(&mut buffer[..l], g.color1);
+-            }
+-        } else if fill_col2 {
+-            TargetPixel::blend_slice(&mut buffer[..l], g.color2);
+-        }
+-        buffer = &mut buffer[l..];
+-        x = 0;
+-    }
+-
+-    if buffer.len() + x as usize > len {
+-        let l = len.saturating_sub(x as usize);
+-        if invert_slope {
+-            if fill_col2 {
+-                TargetPixel::blend_slice(&mut buffer[l..], g.color2);
+-            }
+-        } else if fill_col1 {
+-            TargetPixel::blend_slice(&mut buffer[l..], g.color1);
+-        }
+-        buffer = &mut buffer[..l];
+-    }
+-
+-    if buffer.is_empty() {
+-        return;
+-    }
+-
+-    if !invert_slope {
+-        core::mem::swap(&mut color1, &mut color2);
+-    }
+-
+-    let dr = (((color2.red as i32 - color1.red as i32) * start) << 15) / (255 * size_x);
+-    let dg = (((color2.green as i32 - color1.green as i32) * start) << 15) / (255 * size_x);
+-    let db = (((color2.blue as i32 - color1.blue as i32) * start) << 15) / (255 * size_x);
+-    let da = (((color2.alpha as i32 - color1.alpha as i32) * start) << 15) / (255 * size_x);
+-
+-    let mut r = ((color1.red as u32) << 15).wrapping_add((x * dr) as _);
+-    let mut g = ((color1.green as u32) << 15).wrapping_add((x * dg) as _);
+-    let mut b = ((color1.blue as u32) << 15).wrapping_add((x * db) as _);
+-    let mut a = ((color1.alpha as u32) << 15).wrapping_add((x * da) as _);
+-
+-    if color1.alpha == 255 && color2.alpha == 255 {
++    let last = g.colors.len() as i32 - 1;
++    let mut at = g.first + g.down * (line.get() - rect.min_y()) as i32 + g.right * extra_left_clip as i32;
++    let mut color = || {
++        let c = g.colors[(at >> 16).clamp(0, last) as usize];
++        at += g.right;
++        c
++    };
++    if g.right == 0 {
++        TargetPixel::blend_slice(buffer, color());
++    } else if g.opaque {
+         buffer.fill_with(|| {
+-            let pix = TargetPixel::from_rgb((r >> 15) as u8, (g >> 15) as u8, (b >> 15) as u8);
+-            r = r.wrapping_add(dr as _);
+-            g = g.wrapping_add(dg as _);
+-            b = b.wrapping_add(db as _);
+-            pix
+-        })
++            let c = color();
++            TargetPixel::from_rgb(c.red, c.green, c.blue)
++        });
+     } else {
+-        for pix in buffer {
+-            pix.blend(PremultipliedRgbaColor {
+-                red: (r >> 15) as u8,
+-                green: (g >> 15) as u8,
+-                blue: (b >> 15) as u8,
+-                alpha: (a >> 15) as u8,
+-            });
+-            r = r.wrapping_add(dr as _);
+-            g = g.wrapping_add(dg as _);
+-            b = b.wrapping_add(db as _);
+-            a = a.wrapping_add(da as _);
+-        }
++        buffer.iter_mut().for_each(|p| p.blend(color()));
+     }
+ }
+ 
+diff -ruN -x '*.orig' a/layer.rs b/layer.rs
+--- a/layer.rs
++++ b/layer.rs
+@@ -0,0 +1,152 @@
++// SPDX-License-Identifier: GPL-3.0-only
++//! nuubOS: transform-rotation and transform-scale. What is inside is drawn
++//! straight on a layer of its own, by the same code as everything else; the part
++//! that was touched then goes to the picture turned. Without a transform nothing
++//! here runs.
++
++use super::*;
++
++/// From the pixels of a layer to those of what is below it.
++pub(super) type Placement = euclid::Transform2D<f32, PhysicalPx, PhysicalPx>;
++
++/// Rows exist from when something is drawn on them.
++pub(super) struct Rows {
++    rows: Vec<Vec<PremultipliedRgbaColor>>,
++    width: usize,
++}
++
++impl target_pixel_buffer::TargetPixelBuffer for Rows {
++    type TargetPixel = PremultipliedRgbaColor;
++    fn line_slice(&mut self, line: usize) -> &mut [PremultipliedRgbaColor] {
++        let row = &mut self.rows[line];
++        if row.is_empty() {
++            row.resize(self.width, TargetPixel::background());
++        }
++        row
++    }
++    fn num_lines(&self) -> usize {
++        self.rows.len()
++    }
++}
++
++pub(super) struct Layer {
++    pixels: Rows,
++    round_clips: Vec<round_clip::Kept<PremultipliedRgbaColor>>,
++    touched: PhysicalRect,
++    placement: Placement,
++    /// In the pixels of what is below.
++    clip: PhysicalRect,
++}
++
++impl Layer {
++    pub fn new(size: PhysicalSize, placement: Placement, clip: PhysicalRect) -> Self {
++        let (width, height) = (size.width.max(0) as usize, size.height.max(0) as usize);
++        let pixels = Rows { rows: alloc::vec![Vec::new(); height], width };
++        Self { pixels, round_clips: Vec::new(), touched: Default::default(), placement, clip }
++    }
++
++    pub fn draw<R>(&mut self, scale_factor: ScaleFactor, f: impl FnOnce(&mut RenderToBuffer<'_, Rows>) -> R) -> R {
++        let all = PhysicalSize::new(self.pixels.width as i16, self.pixels.rows.len() as i16);
++        let mut dirty_region = PhysicalRegion { count: 1, ..Default::default() };
++        dirty_region.rectangles[0] = PhysicalRect::from_size(all).to_box2d();
++        let mut to = RenderToBuffer {
++            buffer: &mut self.pixels,
++            dirty_range_cache: Vec::new(),
++            dirty_region,
++            scale_factor,
++            #[cfg(feature = "std")]
++            commands: None,
++            round_clips: core::mem::take(&mut self.round_clips),
++            layers: Vec::new(),
++            touched: self.touched,
++        };
++        let r = f(&mut to);
++        (self.round_clips, self.touched) = (to.round_clips, to.touched);
++        r
++    }
++
++    /// The touched part, ready for the picture. None: nothing to see.
++    pub fn finish(mut self) -> Option<Turned> {
++        let all = PhysicalSize::new(self.pixels.width as i16, self.pixels.rows.len() as i16);
++        let from = self.touched.intersection(&PhysicalRect::from_size(all))?;
++        let to = self.placement.outer_transformed_rect(&from.cast()).round_out();
++        let to = to.intersection(&self.clip.cast())?.cast::<i16>();
++        let back = self
++            .placement
++            .inverse()?
++            .then_translate(euclid::vec2(-from.min_x() as f32, -from.min_y() as f32));
++        let mut pixels = Vec::with_capacity(from.width() as usize * from.height() as usize);
++        for y in from.y_range() {
++            let row = target_pixel_buffer::TargetPixelBuffer::line_slice(&mut self.pixels, y as usize);
++            pixels.extend_from_slice(&row[from.min_x() as usize..from.max_x() as usize]);
++        }
++        Some(Turned { pixels, width: from.width() as i32, height: from.height() as i32, to, back })
++    }
++}
++
++pub(super) struct Turned {
++    pixels: Vec<PremultipliedRgbaColor>,
++    width: i32,
++    height: i32,
++    pub to: PhysicalRect,
++    back: Placement,
++}
++
++impl Turned {
++    fn at(&self, x: i32, y: i32) -> [u32; 4] {
++        if x < 0 || y < 0 || x >= self.width || y >= self.height {
++            return [0; 4];
++        }
++        let p = self.pixels[(y * self.width + x) as usize];
++        [p.red as u32, p.green as u32, p.blue as u32, p.alpha as u32]
++    }
++
++    /// Pixels `extra..` of row `line`: the four nearest pixels of the layer, mixed.
++    pub fn draw_line(&self, line: i16, extra: i16, buffer: &mut [impl TargetPixel]) {
++        const ONE: f32 = 65536.;
++        let first = self.back.transform_point(euclid::point2(
++            (self.to.min_x() + extra) as f32 + 0.5,
++            line as f32 + 0.5,
++        ));
++        let (u0, v0) = (first.x - 0.5, first.y - 0.5);
++        let (du, dv) = (self.back.m11, self.back.m12);
++        // Only where the row crosses the layer.
++        let (mut begin, mut end) = (0f32, buffer.len() as f32);
++        for (at, step, size) in [(u0, du, self.width), (v0, dv, self.height)] {
++            let (low, high) = (-1. - at, size as f32 - at);
++            if step.abs() < 1e-6 {
++                if low >= 0. || high <= 0. {
++                    return;
++                }
++                continue;
++            }
++            let (a, b) = (low / step, high / step);
++            begin = begin.max(a.min(b));
++            end = end.min(a.max(b) + 1.);
++        }
++        if begin >= end {
++            return;
++        }
++        let (begin, end) = (begin as usize, (end as usize).min(buffer.len()));
++        let (mut u, mut v) = (
++            ((u0 + du * begin as f32) * ONE) as i32,
++            ((v0 + dv * begin as f32) * ONE) as i32,
++        );
++        let (du, dv) = ((du * ONE) as i32, (dv * ONE) as i32);
++        for p in buffer.iter_mut().take(end).skip(begin) {
++            let (x, y) = (u >> 16, v >> 16);
++            let (fx, fy) = ((u as u32 >> 8) & 255, (v as u32 >> 8) & 255);
++            (u, v) = (u.wrapping_add(du), v.wrapping_add(dv));
++            let four = [self.at(x, y), self.at(x + 1, y), self.at(x, y + 1), self.at(x + 1, y + 1)];
++            let mix = |n: usize| {
++                let top = four[0][n] * (256 - fx) + four[1][n] * fx;
++                let bottom = four[2][n] * (256 - fx) + four[3][n] * fx;
++                ((top * (256 - fy) + bottom * fy + 0x8000) >> 16) as u8
++            };
++            let alpha = mix(3);
++            if alpha > 0 {
++                p.blend(PremultipliedRgbaColor { red: mix(0), green: mix(1), blue: mix(2), alpha });
++            }
++        }
++    }
++}
+diff -ruN -x '*.orig' a/lib.rs b/lib.rs
+--- a/lib.rs
++++ b/lib.rs
+@@ -25,6 +25,7 @@
+ mod minimal_software_window;
+ #[cfg(feature = "path")]
+ mod path;
++mod layer;
+ mod round_clip;
+ mod scene;
+ 
+@@ -620,6 +621,8 @@
+                 #[cfg(feature = "std")]
+                 commands: None,
+                 round_clips: Vec::new(),
++                layers: Vec::new(),
++                touched: Default::default(),
+             },
+             rotation,
+             #[cfg(feature = "systemfonts")]
+@@ -1279,7 +1282,7 @@
+     }
+ 
+     fn supports_transformations(&self) -> bool {
+-        false
++        true
+     }
+ }
+ 
+@@ -1597,6 +1600,12 @@
+     /// nuubOS: what is drawn until the end is clipped to round corners.
+     fn begin_round_clip(&mut self, _: round_clip::RoundClip) {}
+     fn end_round_clip(&mut self) {}
++    /// nuubOS: what is drawn until the end goes on a layer, placed when it ends.
++    /// False: not possible here, drawn as if there was no transform.
++    fn begin_layer(&mut self, _: PhysicalSize, _: layer::Placement, _: PhysicalRect) -> bool {
++        false
++    }
++    fn end_layer(&mut self) {}
+     fn process_scene_texture(&mut self, geometry: PhysicalRect, texture: SceneTexture<'static>);
+     fn process_target_texture(
+         &mut self,
+@@ -1647,92 +1656,15 @@
+     };
+ 
+     let color = if let Brush::LinearGradient(g) = &args.background {
+-        let angle = g.angle() + args.rotation.angle();
+-        let tan = angle.to_radians().tan().abs();
+-        let start = if !tan.is_finite() {
+-            255.
+-        } else {
+-            let h = tan * geom.width();
+-            255. * h / (h + geom.height())
+-        } as u8;
+-        let mut angle = angle as i32 % 360;
+-        if angle < 0 {
+-            angle += 360;
+-        }
+-        let mut stops = g
+-            .stops()
+-            .copied()
+-            .map(|mut s| {
+-                s.color = alpha_color(s.color, args.alpha);
+-                s
+-            })
+-            .peekable();
+-        let mut idx = 0;
+-        let stop_count = g.stops().count();
+-        while let (Some(mut s1), Some(mut s2)) = (stops.next(), stops.peek().copied()) {
+-            let mut flags = 0;
+-            if (angle % 180) > 90 {
+-                flags |= 0b1;
+-            }
+-            if angle <= 90 || angle > 270 {
+-                core::mem::swap(&mut s1, &mut s2);
+-                s1.position = 1. - s1.position;
+-                s2.position = 1. - s2.position;
+-                if idx == 0 {
+-                    flags |= 0b100;
+-                }
+-                if idx == stop_count - 2 {
+-                    flags |= 0b010;
+-                }
+-            } else {
+-                if idx == 0 {
+-                    flags |= 0b010;
+-                }
+-                if idx == stop_count - 2 {
+-                    flags |= 0b100;
+-                }
+-            }
+-
+-            idx += 1;
+-
+-            let (adjust_left, adjust_right) = if (angle % 180) > 90 {
+-                (
+-                    (geom.width() * s1.position).floor() as i16,
+-                    (geom.width() * (1. - s2.position)).ceil() as i16,
+-                )
+-            } else {
+-                (
+-                    (geom.width() * (1. - s2.position)).ceil() as i16,
+-                    (geom.width() * s1.position).floor() as i16,
+-                )
+-            };
+-
+-            let gr = LinearGradientCommand {
+-                color1: s1.color.into(),
+-                color2: s2.color.into(),
+-                start,
+-                flags,
+-                top_clip: Length::new(
+-                    (clipped.min_y() - geom.min_y() - (geom.height() * s1.position).floor()) as i16,
+-                ),
+-                bottom_clip: Length::new(
+-                    (geom.max_y() - clipped.max_y() - (geom.height() * (1. - s2.position)).ceil())
+-                        as i16,
+-                ),
+-                left_clip: Length::new((clipped.min_x() - geom.min_x()) as i16 - adjust_left),
+-                right_clip: Length::new((geom.max_x() - clipped.max_x()) as i16 - adjust_right),
+-            };
+-
+-            let act_rect = clipped.round().cast();
+-            let size_y = act_rect.height_length() + gr.top_clip + gr.bottom_clip;
+-            let size_x = act_rect.width_length() + gr.left_clip + gr.right_clip;
+-            if size_x.get() == 0 || size_y.get() == 0 {
+-                // the position are too close to each other
+-                // FIXME: For the first or the last, we should draw a plain color to the end
+-                continue;
+-            }
+-
+-            processor.process_linear_gradient(act_rect, gr);
++        let act_rect: PhysicalRect = clipped.round().cast();
++        let gradient = LinearGradientCommand::new(
++            g.angle() + args.rotation.angle(),
++            g.stops().map(|s| (s.position, alpha_color(s.color, args.alpha).into())),
++            euclid::size2(geom_w, geom_h),
++            euclid::vec2(act_rect.min_x() as f32 - geom.min_x(), act_rect.min_y() as f32 - geom.min_y()),
++        );
++        if let Some(gradient) = gradient {
++            processor.process_linear_gradient(act_rect, gradient);
+         }
+         Color::default()
+     } else if let Brush::RadialGradient(g) = &args.background {
+@@ -1863,6 +1795,9 @@
+     #[cfg(feature = "std")]
+     commands: Option<Vec<bands::Command<TargetPixelBuffer::TargetPixel>>>,
+     round_clips: Vec<round_clip::Kept<TargetPixelBuffer::TargetPixel>>,
++    layers: Vec<layer::Layer>,
++    /// Around everything drawn: what a layer has to place.
++    touched: PhysicalRect,
+ }
+ 
+ macro_rules! later {
+@@ -1875,7 +1810,20 @@
+     };
+ }
+ 
++/// Drawn on the layer that is open, if there is one.
++macro_rules! on_layer {
++    ($self:ident, $to:ident => $draw:expr) => {
++        if let Some(layer) = $self.layers.last_mut() {
++            return layer.draw($self.scale_factor, |$to| $draw);
++        }
++    };
++}
++
+ impl<B: target_pixel_buffer::TargetPixelBuffer> RenderToBuffer<'_, B> {
++    fn turned(&mut self, t: &layer::Turned) {
++        self.foreach_ranges(&t.to, |line, buffer, extra, _| t.draw_line(line, extra, buffer));
++    }
++
+     fn fill(&mut self, geometry: PhysicalRect, pixel: B::TargetPixel) {
+         later!(self, bands::Command::Fill(geometry, pixel));
+         self.foreach_ranges(&geometry, |_, buffer, _, _| buffer.fill(pixel));
+@@ -1886,6 +1834,7 @@
+         geometry: &PhysicalRect,
+         mut f: impl FnMut(i16, &mut [B::TargetPixel], i16, i16),
+     ) {
++        self.touched = self.touched.union(geometry);
+         let mut line = geometry.min_y();
+         while let Some(mut next) =
+             region_line_ranges(&self.dirty_region, line, &mut self.dirty_range_cache)
+@@ -1991,17 +1940,32 @@
+ }
+ 
+ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<'_, B> {
++    fn begin_layer(&mut self, size: PhysicalSize, placement: layer::Placement, clip: PhysicalRect) -> bool {
++        self.layers.push(layer::Layer::new(size, placement, clip));
++        true
++    }
++
++    fn end_layer(&mut self) {
++        let Some(turned) = self.layers.pop().and_then(layer::Layer::finish) else { return };
++        on_layer!(self, to => to.turned(&turned));
++        later!(self, bands::Command::Turned(turned));
++        self.turned(&turned);
++    }
++
+     fn begin_round_clip(&mut self, clip: round_clip::RoundClip) {
++        on_layer!(self, to => to.begin_round_clip(clip));
+         later!(self, bands::Command::BeginRound(clip));
+         self.begin(clip);
+     }
+ 
+     fn end_round_clip(&mut self) {
++        on_layer!(self, to => to.end_round_clip());
+         later!(self, bands::Command::EndRound);
+         self.end();
+     }
+ 
+     fn process_scene_texture(&mut self, geometry: PhysicalRect, texture: SceneTexture<'static>) {
++        on_layer!(self, to => to.process_scene_texture(geometry, texture));
+         later!(self, bands::Command::Texture(geometry, texture));
+         self.process_texture_impl(geometry, texture);
+     }
+@@ -2011,6 +1975,7 @@
+         texture: &target_pixel_buffer::DrawTextureArgs,
+         clip: PhysicalRect,
+     ) {
++        on_layer!(self, to => to.process_target_texture(texture, clip));
+         if self.buffer.draw_texture(texture, &self.dirty_region.intersection(&clip)) {
+             return;
+         }
+@@ -2058,6 +2023,7 @@
+         args: &target_pixel_buffer::DrawRectangleArgs,
+         clip: PhysicalRect,
+     ) {
++        on_layer!(self, to => to.process_rectangle(args, clip));
+         if self.buffer.draw_rectangle(args, &self.dirty_region.intersection(&clip)) {
+             return;
+         }
+@@ -2067,11 +2033,13 @@
+     }
+ 
+     fn process_rounded_rectangle(&mut self, geometry: PhysicalRect, rr: RoundedRectangle) {
++        on_layer!(self, to => to.process_rounded_rectangle(geometry, rr));
+         later!(self, bands::Command::Rounded(geometry, rr));
+         self.rounded_rectangle(&geometry, &rr);
+     }
+ 
+     fn process_simple_rectangle(&mut self, geometry: PhysicalRect, color: PremultipliedRgbaColor) {
++        on_layer!(self, to => to.process_simple_rectangle(geometry, color));
+         later!(self, bands::Command::Rectangle(geometry, color));
+         self.foreach_ranges(&geometry, |_line, buffer, _extra_left_clip, _extra_right_clip| {
+             <B::TargetPixel>::blend_slice(buffer, color)
+@@ -2079,14 +2047,17 @@
+     }
+ 
+     fn process_linear_gradient(&mut self, geometry: PhysicalRect, g: LinearGradientCommand) {
++        on_layer!(self, to => to.process_linear_gradient(geometry, g));
+         later!(self, bands::Command::Linear(geometry, g));
+         self.linear_gradient(&geometry, &g);
+     }
+     fn process_radial_gradient(&mut self, geometry: PhysicalRect, g: RadialGradientCommand) {
++        on_layer!(self, to => to.process_radial_gradient(geometry, g));
+         later!(self, bands::Command::Radial(geometry, g));
+         self.radial_gradient(&geometry, &g);
+     }
+     fn process_conic_gradient(&mut self, geometry: PhysicalRect, g: ConicGradientCommand) {
++        on_layer!(self, to => to.process_conic_gradient(geometry, g));
+         later!(self, bands::Command::Conic(geometry, g));
+         self.conic_gradient(&geometry, &g);
+     }
+@@ -2099,6 +2070,8 @@
+         commands: alloc::vec::Vec<path::Command>,
+         color: PremultipliedRgbaColor,
+     ) {
++        on_layer!(self, to => to.process_filled_path(path_geometry, clip_geometry, commands, color));
++        self.touched = self.touched.union(&clip_geometry);
+         later!(
+             self,
+             bands::Command::Path(
+@@ -2124,6 +2097,11 @@
+         stroke_line_join: i_slint_core::items::LineJoin,
+         stroke_miter_limit: f32,
+     ) {
++        on_layer!(self, to => to.process_stroked_path(
++            path_geometry, clip_geometry, commands, color, stroke_width,
++            stroke_line_cap, stroke_line_join, stroke_miter_limit,
++        ));
++        self.touched = self.touched.union(&clip_geometry);
+         later!(
+             self,
+             bands::Command::Path(
+@@ -2352,6 +2330,8 @@
+                     (screen_size.cast() / scale_factor).cast(),
+                 ),
+                 round_clips: 0,
++                layers: 0,
++                to_window: Default::default(),
+             },
+             scale_factor,
+             window,
+@@ -2361,6 +2341,49 @@
+         }
+     }
+ 
++    /// nuubOS: from here to restore_state() everything goes on a layer. Its
++    /// coordinates start where the visible part of the item does.
++    fn transform(&mut self, m: i_slint_core::lengths::ItemTransform) {
++        if m == Default::default()
++            || !matches!(self.rotation.orientation, RenderingRotation::NoRotation)
++        {
++            return;
++        }
++        let state = &mut self.current_state;
++        let Some(back) = m.inverse() else {
++            state.clip = LogicalRect::default();
++            return;
++        };
++        if state.clip.is_empty() {
++            return;
++        }
++        let factor = self.scale_factor.get();
++        let outside = state.offset.to_vector().cast::<f32>();
++        let visible = back.outer_transformed_rect(&state.clip.cast::<f32>()).inflate(1., 1.);
++        let size = euclid::Size2D::<f32, PhysicalPx>::new(visible.width() * factor, visible.height() * factor).ceil();
++        // More is not a size on screen: something scaled to almost nothing.
++        if size.width > 4096. || size.height > 4096. {
++            state.clip = LogicalRect::default();
++            return;
++        }
++        // offset + m * (p - inside), first in the window's units, then in pixels
++        let inside = -visible.origin.to_vector();
++        let place = i_slint_core::lengths::ItemTransform::translation(-inside.x, -inside.y)
++            .then(&m)
++            .then_translate(outside);
++        let placement = layer::Placement::new(
++            place.m11, place.m12, place.m21, place.m22, place.m31 * factor, place.m32 * factor,
++        );
++        let clip = (state.clip.cast::<f32>().translate(outside) * self.scale_factor).round().cast();
++        if !self.processor.begin_layer(size.cast(), placement, clip) {
++            return;
++        }
++        state.clip = visible.cast();
++        state.offset = inside.to_point().cast();
++        state.to_window = place.then(&state.to_window);
++        state.layers += 1;
++    }
++
+     fn should_draw(&self, rect: &LogicalRect) -> bool {
+         !rect.size.is_empty()
+             && self.current_state.alpha > 0.01
+@@ -2778,6 +2801,9 @@
+     offset: LogicalPoint,
+     clip: LogicalRect,
+     round_clips: u16,
++    layers: u16,
++    /// From the coordinates of the layer to those of the window.
++    to_window: i_slint_core::lengths::ItemTransform,
+ }
+ 
+ impl<T: ProcessScene> i_slint_core::item_rendering::ItemRenderer for SceneBuilder<'_, T> {
+@@ -3235,14 +3261,15 @@
+     fn current_transform(&self) -> i_slint_core::lengths::ItemTransform {
+         let v = self.current_state.offset.to_vector().cast::<f32>();
+         i_slint_core::lengths::ItemTransform::translation(v.x, v.y)
++            .then(&self.current_state.to_window)
+     }
+ 
+-    fn rotate(&mut self, _angle_in_degrees: f32) {
+-        // TODO (#6068)
++    fn rotate(&mut self, angle_in_degrees: f32) {
++        self.transform(euclid::Transform2D::rotation(euclid::Angle::degrees(angle_in_degrees)))
+     }
+ 
+-    fn scale(&mut self, _x_factor: f32, _y_factor: f32) {
+-        // TODO
++    fn scale(&mut self, x_factor: f32, y_factor: f32) {
++        self.transform(euclid::Transform2D::scale(x_factor, y_factor))
+     }
+ 
+     fn apply_opacity(&mut self, opacity: f32) {
+@@ -3254,11 +3281,15 @@
+     }
+ 
+     fn restore_state(&mut self) {
+-        let inside = self.current_state.round_clips;
++        // The clip and the transform are different items: a state has one of the two.
++        let inside = self.current_state;
+         self.current_state = self.state_stack.pop().unwrap();
+-        for _ in self.current_state.round_clips..inside {
++        for _ in self.current_state.round_clips..inside.round_clips {
+             self.processor.end_round_clip();
+         }
++        for _ in self.current_state.layers..inside.layers {
++            self.processor.end_layer();
++        }
+     }
+ 
+     fn scale_factor(&self) -> ScaleFactor {
+diff -ruN -x '*.orig' a/scene.rs b/scene.rs
+--- a/scene.rs
++++ b/scene.rs
+@@ -527,26 +527,67 @@
+     pub bottom_clip: PhysicalLength,
+ }
+ 
+-/// Goes from color 1 to color2
+-///
+-/// depending of `flags & 0b1`
+-///  - if false: on the left side, goes from `start` to 1, on the right side, goes from 0 to `1-start`
+-///  - if true: on the left side, goes from 0 to `1-start`, on the right side, goes from `start` to `1`
++/// nuubOS: a table of the colors along the gradient, and where each pixel is in it.
+ #[derive(Debug)]
+ pub struct LinearGradientCommand {
+-    pub color1: PremultipliedRgbaColor,
+-    pub color2: PremultipliedRgbaColor,
+-    pub start: u8,
+-    /// bit 0: if the slope is positive or negative
+-    /// bit 1: if we should fill with color1 on the left side when left_clip is negative (or transparent)
+-    /// bit 2: if we should fill with color2 on the left side when right_clip is negative (or transparent)
+-    pub flags: u8,
+-    /// If positive, the clip has the same meaning as in RoundedRectangle.
+-    /// If negative, that means the "stop" is only starting or stopping at that point
+-    pub left_clip: PhysicalLength,
+-    pub right_clip: PhysicalLength,
+-    pub top_clip: PhysicalLength,
+-    pub bottom_clip: PhysicalLength,
++    pub colors: Vec<PremultipliedRgbaColor>,
++    pub opaque: bool,
++    /// Place in the table of the first pixel, and what a step to the right or down
++    /// adds; 16 bits of fraction.
++    pub first: i32,
++    pub right: i32,
++    pub down: i32,
++}
++
++impl LinearGradientCommand {
++    /// `size`: the whole gradient; `corner`: the first pixel drawn, from its corner.
++    /// None: no colors.
++    pub fn new(
++        angle: f32,
++        stops: impl Iterator<Item = (f32, PremultipliedRgbaColor)>,
++        size: euclid::default::Size2D<f32>,
++        corner: euclid::default::Vector2D<f32>,
++    ) -> Option<Self> {
++        let stops: Vec<_> = stops.collect();
++        let last = stops.len().checked_sub(1)?;
++        let (from, to) = i_slint_core::graphics::line_for_angle(angle, size);
++        let line = to - from;
++        let length = line.square_length();
++        // Two places for each pixel of the longest side: no step to be seen.
++        let count = (2. * size.width.max(size.height)).clamp(64., 1024.) as usize;
++        let mut next = 0;
++        let colors: Vec<_> = (0..count)
++            .map(|n| {
++                let at = (n as f32 + 0.5) / count as f32;
++                while next <= last && stops[next].0 <= at {
++                    next += 1;
++                }
++                if next == 0 {
++                    return stops[0].1;
++                } else if next > last {
++                    return stops[last].1;
++                }
++                let ((p0, a), (p1, b)) = (stops[next - 1], stops[next]);
++                let part = (at - p0) / (p1 - p0);
++                let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * part + 0.5) as u8;
++                PremultipliedRgbaColor {
++                    red: mix(a.red, b.red),
++                    green: mix(a.green, b.green),
++                    blue: mix(a.blue, b.blue),
++                    alpha: mix(a.alpha, b.alpha),
++                }
++            })
++            .collect();
++        let step = if length > 0. { line * (count as f32 * 65536. / length) } else { Default::default() };
++        let first = corner + euclid::vec2(0.5, 0.5) - from.to_vector();
++        Some(Self {
++            opaque: colors.iter().all(|c| c.alpha == 255),
++            colors,
++            first: first.dot(step) as i32,
++            right: step.x as i32,
++            down: step.y as i32,
++        })
++    }
+ }
+ 
+ /// Radial gradient that interpolates colors from the center outward

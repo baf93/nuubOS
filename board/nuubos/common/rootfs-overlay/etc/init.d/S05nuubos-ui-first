@@ -24,6 +24,14 @@ case "${1:-}" in
 		/etc/init.d/S50nuubos-ui early
 		;;
 	start)
+		# Called by rcS before the first script: home-first.sh is about to
+		# say if Home starts. The second call finds it done.
+		if [ -e /run/nuubos/home-first ]; then
+			[ ! -e /run/nuubos/home-first.done ] || exit 0
+			: > /run/nuubos/home-first.done
+			I=0
+			while [ ! -e "$FIRST" ] && [ "$I" -lt 50 ]; do sleep 0.02; I=$((I + 1)); done
+		fi
 		[ -e "$FIRST" ] || exit 0
 		# inputd reads /dev/input as it is and follows its changes, statusd
 		# needs only sysfs. S47 and S48 find them running (S48 adds the

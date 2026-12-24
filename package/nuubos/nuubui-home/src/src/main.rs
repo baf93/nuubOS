@@ -579,7 +579,7 @@ fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
     ui.set_user_picker_open(open);
 }
 fn refresh_users(ui:&HomeWindow,p:&Arc<AtomicBool>){if let Ok(r)=users_command("STATUS"){apply_users(ui,&parse_users(&r),p);}}
-fn start_users_listener(ui:&HomeWindow,picker:Arc<AtomicBool>){let weak=ui.as_weak();thread::spawn(move||loop{match UnixStream::connect(USERS_SOCKET){Ok(mut x)=>{if x.write_all(b"SUBSCRIBE\n").is_err(){thread::sleep(Duration::from_millis(500));continue;}let mut b=String::new();for l in BufReader::new(x).lines(){let Ok(l)=l else{break};b.push_str(&l);b.push('\n');if l=="end=1"{let snap=parse_users(&b);warm::save("users",&b);b.clear();let w=weak.clone();let p=picker.clone();let _=slint::invoke_from_event_loop(move||if let Some(ui)=w.upgrade(){apply_users(&ui,&snap,&p);});}}}Err(_)=>thread::sleep(Duration::from_millis(500))}});}
+fn start_users_listener(ui:&HomeWindow,picker:Arc<AtomicBool>){let weak=ui.as_weak();thread::spawn(move||loop{match UnixStream::connect(USERS_SOCKET){Ok(mut x)=>{if x.write_all(b"SUBSCRIBE\n").is_err(){thread::sleep(Duration::from_millis(500));continue;}let mut b=String::new();for l in BufReader::new(x).lines(){let Ok(l)=l else{break};b.push_str(&l);b.push('\n');if l=="end=1"{let snap=parse_users(&b);warm::save("users",&b);if !snap.users.is_empty(){warm::forget_others(&snap.users.iter().map(|u|u.id.as_str()).collect::<Vec<_>>());}b.clear();let w=weak.clone();let p=picker.clone();let _=slint::invoke_from_event_loop(move||if let Some(ui)=w.upgrade(){apply_users(&ui,&snap,&p);});}}}Err(_)=>thread::sleep(Duration::from_millis(500))}});}
 fn parse_regional(r:&str)->RSnap{let mut o=RSnap{timezone:"UTC".into(),auto_time:true,keyboard:"us".into(),last_sync:0,local_date:"---- -- --".into(),local_time:"--:--".into()};for l in r.lines(){let Some((k,v))=l.split_once('=') else{continue};match k{"timezone"=>o.timezone=v.into(),"automatic_time"=>o.auto_time=v=="1","keyboard_layout"=>o.keyboard=v.into(),"last_sync"=>o.last_sync=v.parse().unwrap_or(0),"local_date"=>o.local_date=v.into(),"local_time"=>o.local_time=v.into(),_=>{}}}o}
 fn keyboard_label(c:&str)->&'static str{match c{"uk"=>"English (UK)","it"=>"Italiano","fr"=>"Français","de"=>"Deutsch","es"=>"Español","pt-latin1"=>"Português",_=>"English (US)"}}fn virtual_layout(c:&str)->&'static str{match c{"fr"=>"azerty","de"=>"qwertz",_=>"qwerty"}}
 fn apply_regional(ui:&HomeWindow,s:&RSnap){ui.set_timezone(s.timezone.clone().into());ui.set_automatic_time(s.auto_time);ui.set_manual_date_label(datetime::date_label(ui,&s.local_date).into());ui.set_manual_time_label(s.local_time.clone().into());ui.set_keyboard_layout_code(s.keyboard.clone().into());ui.set_keyboard_layout_label(keyboard_label(&s.keyboard).into());ui.set_keyboard_layout(virtual_layout(&s.keyboard).into());ui.set_last_time_sync_label(if s.last_sync>0{tr(ui,299,"Time synchronized").into()}else{tr(ui,302,"Never").into()});}
@@ -1607,7 +1607,7 @@ fn refresh_controllers(ui: &HomeWindow) {
             Vec<(String, String, String, bool, bool, i32, i32, i32)>,
             Vec<(i32, String, String, bool)>,
         )> {
-            let connection = crate::bus::system()?;
+            let connection = crate::bus::service("org.nuubOS.Controllers")?;
             let proxy = controllers_proxy(&connection)?;
             let devices = proxy.call("GetDevices", &())?;
             let assignments = proxy.call("GetAssignments", &())?;
@@ -2224,6 +2224,7 @@ fn parse_audio_policy_int(command: &str, fallback: i32) -> i32 {
 fn refresh_audio_policy(ui: &HomeWindow) {
     let weak = ui.as_weak();
     thread::spawn(move || {
+        warm::wait_for(AUDIO_SOCKET);
         let applications = parse_audio_policy_int("APPLICATIONS VOLUME GET", 100).clamp(0, 100);
         let navigation = parse_audio_policy_int("SYSTEM NAVIGATION GET", 1) != 0;
         let power = parse_audio_policy_int("SYSTEM POWER GET", 1) != 0;
@@ -2255,7 +2256,7 @@ fn refresh_audio(ui: &HomeWindow) {
     let weak = ui.as_weak();
     thread::spawn(move || {
         let result = (|| -> zbus::Result<AudioProductState> {
-            let connection = crate::bus::system()?;
+            let connection = crate::bus::service("org.nuubOS.Audio")?;
             let proxy = audio_proxy(&connection)?;
             let (mode, selected, volume, volume_supported,
                  bluetooth_available, headphones_available,
@@ -2363,7 +2364,7 @@ fn start_audio_product_listener(ui: &HomeWindow) {
     let weak = ui.as_weak();
 
     thread::spawn(move || loop {
-        let connection = match crate::bus::system() {
+        let connection = match crate::bus::service("org.nuubOS.Audio") {
             Ok(connection) => connection,
             Err(error) => {
                 eprintln!("home: Audio bus failed={error}");
@@ -3060,7 +3061,7 @@ fn refresh_rumble(ui: &HomeWindow) {
     let weak = ui.as_weak();
     thread::spawn(move || {
         let result = (|| -> zbus::Result<(bool, String)> {
-            let connection = crate::bus::system()?;
+            let connection = crate::bus::service("org.nuubOS.Rumble")?;
             let proxy = rumble_proxy(&connection)?;
             let (supported, _enabled): (bool, bool) = proxy.call("GetState", &())?;
             let mode: String = proxy.call("GetMode", &())?;
@@ -3126,7 +3127,7 @@ fn rumble_test() {
 fn start_controller_signal_listener(ui: &HomeWindow, signal_name: &'static str) {
     let weak = ui.as_weak();
     thread::spawn(move || {
-        let connection = match crate::bus::system() {
+        let connection = match crate::bus::service("org.nuubOS.Controllers") {
             Ok(connection) => connection,
             Err(error) => {
                 eprintln!("home: Controllers bus failed={error}");
@@ -3275,7 +3276,7 @@ fn start_rumble_listener(ui: &HomeWindow) {
     refresh_rumble(ui);
     let weak = ui.as_weak();
     thread::spawn(move || {
-        let Ok(connection) = crate::bus::system() else {
+        let Ok(connection) = crate::bus::service("org.nuubOS.Rumble") else {
             return;
         };
         let Ok(proxy) = rumble_proxy(&connection) else {
@@ -4238,7 +4239,7 @@ fn update_wifi_detail_scroll(ui: &HomeWindow) {
 fn start_wifi_aux_signal_listener(ui: &HomeWindow, signal_name: &'static str) {
     let weak = ui.as_weak();
     thread::spawn(move || loop {
-        let connection = match crate::bus::system() {
+        let connection = match crate::bus::service("org.nuubOS.Wifi") {
             Ok(connection) => connection,
             Err(error) => {
                 eprintln!("home: Wi-Fi auxiliary bus failed={error}");
@@ -4377,7 +4378,7 @@ fn start_wifi_product_listener(ui: &HomeWindow) {
 
     let weak = ui.as_weak();
     thread::spawn(move || loop {
-        let connection = match crate::bus::system() {
+        let connection = match crate::bus::service("org.nuubOS.Wifi") {
             Ok(connection) => connection,
             Err(error) => {
                 eprintln!("home: Wi-Fi system bus connection failed={error}");
@@ -4440,7 +4441,7 @@ fn start_wifi_product_listener(ui: &HomeWindow) {
 fn start_bluetooth_aux_signal_listener(ui: &HomeWindow, signal_name: &'static str) {
     let weak = ui.as_weak();
     thread::spawn(move || loop {
-        let connection = match crate::bus::system() {
+        let connection = match crate::bus::service("org.nuubOS.Bluetooth") {
             Ok(connection) => connection,
             Err(error) => {
                 eprintln!("home: Bluetooth auxiliary bus failed={error}");
@@ -4508,7 +4509,7 @@ fn start_bluetooth_product_listener(ui: &HomeWindow) {
 
     let weak = ui.as_weak();
     thread::spawn(move || loop {
-        let connection = match crate::bus::system() {
+        let connection = match crate::bus::service("org.nuubOS.Bluetooth") {
             Ok(connection) => connection,
             Err(error) => {
                 eprintln!("home: Bluetooth system bus connection failed={error}");
@@ -4774,27 +4775,23 @@ fn toggle_action_button_swap(ui: &HomeWindow) {
 }
 
 fn refresh_hint_mapping(ui: &HomeWindow) {
-    ui.set_action_button_swapped(binding_code("menu_confirm") == Some(305)); // BTN_EAST
-    ui.set_select_face_position(
-        binding_code("menu_confirm")
-            .map(face_position)
-            .unwrap_or(-1),
-    );
-    ui.set_back_face_position(
-        binding_code("menu_back")
-            .map(face_position)
-            .unwrap_or(-1),
-    );
-    ui.set_context_face_position(
-        binding_code("face_north")
-            .map(face_position)
-            .unwrap_or(-1),
-    );
-    ui.set_details_face_position(
-        binding_code("face_west")
-            .map(face_position)
-            .unwrap_or(-1),
-    );
+    if let Some(codes) = read_hint_mapping() { apply_hint_mapping(ui, codes); }
+}
+
+/* menu_confirm, menu_back, face_north, face_west; None: inputd is not there
+ * (Home starts before it, warm.rs) and the hints stay as they are. */
+fn read_hint_mapping() -> Option<[i32; 4]> {
+    let codes = [binding_code("menu_confirm")?, binding_code("menu_back")?, binding_code("face_north")?, binding_code("face_west")?];
+    warm::save("hints", &codes.map(|c| c.to_string()).join(" "));
+    Some(codes)
+}
+
+fn apply_hint_mapping(ui: &HomeWindow, codes: [i32; 4]) {
+    ui.set_action_button_swapped(codes[0] == 305); // BTN_EAST
+    ui.set_select_face_position(face_position(codes[0]));
+    ui.set_back_face_position(face_position(codes[1]));
+    ui.set_context_face_position(face_position(codes[2]));
+    ui.set_details_face_position(face_position(codes[3]));
 }
 
 fn update_display_audio_scroll(ui: &HomeWindow, count: i32) {
@@ -6385,6 +6382,11 @@ fn start_input_listener(
                 }
 
                 set_ui_capture(true);
+                /* inputd came after Home, or came back. */
+                if let Some(codes) = read_hint_mapping() {
+                    let weak = weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || if let Some(ui) = weak.upgrade() { apply_hint_mapping(&ui, codes); });
+                }
 
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
@@ -6863,6 +6865,10 @@ fn select_renderer() {
  * service is up. With the user picker at start nobody is signed in yet. */
 fn warm_start(ui: &HomeWindow, picker: &Arc<AtomicBool>) {
     if let Some(b) = warm::load("localization") { apply_language(ui, &parse_localization_snapshot(&b)); }
+    if let Some(b) = warm::load("hints") {
+        let codes: Vec<i32> = b.split_whitespace().filter_map(|c| c.parse().ok()).collect();
+        if let Ok(codes) = codes.try_into() { apply_hint_mapping(ui, codes); }
+    }
     if let Some(b) = warm::load("regional") { apply_regional(ui, &parse_regional(&b)); }
     if let Some(b) = warm::load("users") {
         let mut users = parse_users(&b);

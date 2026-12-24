@@ -4,6 +4,8 @@ LOGFILE=/run/nuubos/splash.log
 
 case "${1:-}" in
     start|restart)
+        # Home is there already (nuubos-first).
+        [ ! -e /run/nuubos/home-first.done ] || exit 0
         mkdir -p /run/nuubos
         rm -f /run/nuubos/splash.pid
 

@@ -91,7 +91,7 @@ pub fn refresh(ui: &HomeWindow) {
     let weak = ui.as_weak();
     thread::spawn(move || {
         let result = (|| -> zbus::Result<State> {
-            let connection = crate::bus::system()?;
+            let connection = crate::bus::service("org.nuubOS.Lighting")?;
             let proxy = proxy(&connection)?;
             let state: State = proxy.call("GetState", &())?;
             Ok(state)
@@ -111,7 +111,7 @@ pub fn start_listener(ui: &HomeWindow) {
     refresh(ui);
     let weak = ui.as_weak();
     thread::spawn(move || {
-        let Ok(connection) = crate::bus::system() else {
+        let Ok(connection) = crate::bus::service("org.nuubOS.Lighting") else {
             return;
         };
         let Ok(proxy) = proxy(&connection) else {

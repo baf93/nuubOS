@@ -21,6 +21,8 @@ define NUUBOS_RECOVERY_BUILD_CMDS
 		-Wall -Wextra -Werror $(@D)/errlog.c -o $(@D)/nuubos-errlog
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
 		-Wall -Wextra -Werror $(@D)/ioprio.c -o $(@D)/nuubos-ioprio
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
+		-Wall -Wextra -Werror $(@D)/first.c -o $(@D)/nuubos-first
 endef
 
 define NUUBOS_RECOVERY_INSTALL_TARGET_CMDS
@@ -32,6 +34,7 @@ define NUUBOS_RECOVERY_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-diag-persist $(TARGET_DIR)/usr/libexec/nuubos-diag-persist
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-errlog $(TARGET_DIR)/usr/libexec/nuubos-errlog
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-ioprio $(TARGET_DIR)/usr/libexec/nuubos-ioprio
+	$(INSTALL) -D -m 0755 $(@D)/nuubos-first $(TARGET_DIR)/usr/sbin/nuubos-first
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-recoveryctl $(TARGET_DIR)/usr/sbin/nuubos-recoveryctl
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-ui-supervisor $(TARGET_DIR)/usr/bin/nuubos-ui-supervisor
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-ui-direct $(TARGET_DIR)/usr/bin/nuubos-ui-direct

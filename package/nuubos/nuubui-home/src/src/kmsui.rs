@@ -35,6 +35,10 @@ impl ControlDevice for Card {}
 struct Xrgb(u32);
 
 impl TargetPixel for Xrgb {
+    fn mix(self, o: Self, part: u8) -> Self {
+        let m = |shift: u32| (slint::platform::software_renderer::mix_channel((self.0 >> shift) as u8, (o.0 >> shift) as u8, part) as u32) << shift;
+        Self(m(16) | m(8) | m(0))
+    }
     #[inline(always)]
     fn blend(&mut self, c: PremultipliedRgbaColor) {
         let a = 255 - c.alpha as u32;

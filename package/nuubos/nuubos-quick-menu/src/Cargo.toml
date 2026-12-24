@@ -20,6 +20,9 @@ wayland-scanner = "=0.31.11"
 # The menu on a hardware plane, without a compositor (kms.rs).
 drm = "=0.14.1"
 
+[features]
+round-clip = []
+
 [build-dependencies]
 slint-build = "=1.18.1"
 cc = "=1.5.1"

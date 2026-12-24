@@ -20,13 +20,14 @@ pub fn save(name: &'static str, block: &str) {
     let Some(folder) = folder() else { return };
     let mut last = LAST.get_or_init(Default::default).lock().unwrap();
     if last.get(name).map(|b| b == block).unwrap_or(false) { return; }
+    if keep(folder, name, block) { last.insert(name, block.to_owned()); }
+}
+
+fn keep(folder: &std::path::Path, name: &str, block: &str) -> bool {
     let tmp = folder.join(format!("{name}.tmp"));
-    if std::fs::read_to_string(folder.join(name)).map(|b| b == block).unwrap_or(false)
+    std::fs::read_to_string(folder.join(name)).map(|b| b == block).unwrap_or(false)
         || (std::fs::create_dir_all(folder).is_ok() && std::fs::write(&tmp, block).is_ok()
             && std::fs::rename(&tmp, folder.join(name)).is_ok())
-    {
-        last.insert(name, block.to_owned());
-    }
 }
 
 /* Who is signed in now (S03nuubos-state writes it before Home starts): the
@@ -65,7 +66,13 @@ pub fn storage() {
 
 #[cfg(test)]
 mod tests {
-    use super::user_of;
+    use super::{library_of, user_of};
+    #[test]
+    fn a_library_for_each_user() {
+        assert_eq!(library_of("0b-1f").as_deref(), Some("library-0b-1f"));
+        assert_eq!(library_of(""), None);
+        assert_eq!(library_of("../x"), None);
+    }
     #[test]
     fn who_is_signed_in() {
         let two = ["a", "b"];
@@ -77,3 +84,29 @@ mod tests {
 }
 
 pub fn load(name: &str) -> Option<String> { std::fs::read_to_string(folder()?.join(name)).ok() }
+
+/* The library is kept once for each user: who starts the console is often not
+ * the last who used it, and Home without it waits for the live one. */
+fn library_of(user: &str) -> Option<String> {
+    (!user.is_empty() && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| format!("library-{user}"))
+}
+
+pub fn load_library(user: &str) -> Option<String> { load(&library_of(user)?) }
+
+pub fn save_library(user: &str, block: &str) {
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let (Some(folder), Some(name)) = (folder(), library_of(user)) else { return };
+    let mut last = LAST.lock().unwrap();
+    if *last == block { return; }
+    if keep(folder, &name, block) { *last = block.to_owned(); }
+}
+
+/* Users who are no longer there. */
+pub fn forget_others(users: &[&str]) {
+    let Some(folder) = folder() else { return };
+    for f in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = f.file_name();
+        let name = name.to_string_lossy();
+        if name == "library" || name.strip_prefix("library-").is_some_and(|u| !users.contains(&u)) { let _ = std::fs::remove_file(f.path()); }
+    }
+}

@@ -1986,7 +1986,7 @@ pub fn start_game_listener(ui: &HomeWindow) {
 
 /* Home from the library's last known snapshot (warm.rs). */
 pub fn warm_start(ui: &HomeWindow) {
-    let Some(block) = crate::warm::load("library") else { return };
+    let Some(block) = crate::warm::load_library(&ui.get_active_user_id()) else { return };
     let snap = parse_snapshot(&block);
     /* The library of the last session's user, not of who is in now. */
     if ui.get_active_user_id().as_str() != snap.user { return; }
@@ -2011,7 +2011,7 @@ pub fn start_library_listener(ui: &HomeWindow) {
                     block.push('\n');
                     if line == "end=1" {
                         let snap = parse_snapshot(&block);
-                        crate::warm::save("library", &block);
+                        crate::warm::save_library(&snap.user, &block);
                         block.clear();
                         let weak = weak.clone();
                         let _ = slint::invoke_from_event_loop(move || {

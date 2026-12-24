@@ -4,7 +4,7 @@
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 case "$1" in
-	sw) C=i-slint-renderer-software N=0001-draw-large-regions-with-several-threads.patch ;;
+	sw) C=i-slint-renderer-software N=0003-turned-items-and-gradients.patch ;;
 	core) C=i-slint-core N=0003-less-work-per-frame.patch ;;
 esac
 D="$ROOT/patches/packages/$C"; cd "$ROOT/output/minimal"; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT; mkdir "$T/a"

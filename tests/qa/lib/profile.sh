@@ -12,14 +12,21 @@ qa_profile_setup() {
     mode="$(echo "$st" | kv login_mode)"
     [ -n "$orig" ] || { echo "no active profile"; return 1; }
     qa_idle || { echo "console busy"; return 1; }
-    out="$(remote 'nuubos-usersctl create QA')"
-    qa="$(echo "$out" | sed -n 's/^OK //p')"
-    [ -n "$qa" ] || { echo "create failed: $out"; return 1; }
-    printf 'orig=%s\nqa=%s\ndefault=%s\nmode=%s\n' "$orig" "$qa" "$def" "$mode" > "$QA_RUN/qa-profile"
+    # A console with its own test profile (NUUBOS_QA_USER, the CubeXX): that
+    # one, and it stays. Never the one in use, which is somebody's.
+    qa="${NUUBOS_QA_USER:-}"
+    if [ -n "$qa" ]; then
+        [ "$qa" != "$orig" ] && echo "$st" | grep -q "^user=$qa	QA	" || { echo "$qa is not a free profile called QA"; return 1; }
+    else
+        out="$(remote 'nuubos-usersctl create QA')"
+        qa="$(echo "$out" | sed -n 's/^OK //p')"
+        [ -n "$qa" ] || { echo "create failed: $out"; return 1; }
+    fi
+    printf 'orig=%s\nqa=%s\ndefault=%s\nmode=%s\nkeep=%s\n' "$orig" "$qa" "$def" "$mode" "${NUUBOS_QA_USER:+1}" > "$QA_RUN/qa-profile"
     out="$(remote "nuubos-usersctl activate $qa")"
     [ "$out" = OK ] || { echo "activate failed: $out"; return 1; }
     echo "QA profile $qa active (user profile $orig kept untouched)"
-    printf 'qa-profile: temporary profile QA %s, removed at the end; %s reactivated\n' "$qa" "$orig" >> "$QA_RUN/touched.txt"
+    printf 'qa-profile: temporary profile QA %s, removed at the end (kept with NUUBOS_QA_USER); %s reactivated\n' "$qa" "$orig" >> "$QA_RUN/touched.txt"
 }
 
 qa_profile_id() { kv qa < "$QA_RUN/qa-profile"; }
@@ -38,6 +45,11 @@ qa_profile_teardown() {
     [ "$out" = OK ] || { echo "reactivate $orig failed: $out"; return 1; }
     [ -n "$def" ] && remote "nuubos-usersctl set-default $def" >/dev/null
     [ -n "$mode" ] && remote "nuubos-usersctl set-login-mode $mode" >/dev/null
+    if [ "$(kv keep < "$QA_RUN/qa-profile")" = 1 ]; then
+        rm -f "$QA_RUN/qa-profile"
+        echo "QA profile kept, $orig active again"
+        return 0
+    fi
     out="$(remote "nuubos-usersctl delete $qa")"
     [ "$out" = OK ] || { echo "delete $qa failed: $out"; return 1; }
     remote "[ ! -e /userdata/users/$qa ]" || { echo "/userdata/users/$qa still there"; return 1; }

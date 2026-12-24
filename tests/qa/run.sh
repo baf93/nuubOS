@@ -6,7 +6,8 @@
 #                   [--only ID[,ID...]] [--list] [--host-only] [--device-only]
 #
 # Environment: NUUBOS_QA_SSH (ssh command or wrapper), NUUBOS_QA_TARGET,
-# NUUBOS_QA_PROFILE.
+# NUUBOS_QA_PROFILE, NUUBOS_QA_USER (id of a profile called QA that stays on
+# the console: used instead of a temporary one).
 set -uo pipefail
 
 QA_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

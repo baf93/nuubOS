@@ -10,7 +10,8 @@
 # diagnostic mode (S04nuubos-diagnostics, in RAM), and the firmware loads
 # in the background.
 
-for m in sun8i_dw_hdmi sun8i_mixer panfrost system_heap cma_heap; do
+# The USB host controllers likewise (S10udevd would load them later).
+for m in ehci-platform ohci-platform sun8i_dw_hdmi sun8i_mixer panfrost system_heap cma_heap; do
     modprobe "$m" 2>/dev/null
 done
 # Wi-Fi and Bluetooth load their firmware (~1 s together): in the
@@ -30,7 +31,16 @@ mkdir -p /run/nuubos
         sleep 0.1
         I=$((I + 1))
     done
+    # The Wi-Fi card's power sequence: a module, so that the kernel does not
+    # wait for the card before Home (docs/dev/minimal-stack.md).
+    modprobe pwrseq_simple 2>/dev/null
     modprobe rtw88_8821cs 2>/dev/null
+    # The card answers a moment after its power sequence is there.
+    i=0
+    while [ ! -e /sys/class/net/wlan0 ] && [ "$i" -lt 50 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
     rm -f /run/nuubos/wifi-probing
     modprobe hci_uart 2>/dev/null
 ) &
