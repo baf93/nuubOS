@@ -266,7 +266,7 @@ function tsStartFree() {
 /* A new element of the library (x = a TS_KINDS entry or a kind). */
 const TS_SIZES = {
   rect: [160, 100], image: [120, 120], cover: [150, 150], user: [200, 34], controllers: [110, 34], audio: [36, 34],
-  wifi: [36, 34], battery: [44, 34], battery_percent: [60, 34], hint: [150, 36],
+  wifi: [36, 34], battery: [96, 34], battery_percent: [60, 34], hint: [150, 36],
   actions: [420, 50], description: [380, 150], chips: [380, 30], caption: [420, 22],
 };
 function tsAdd(x, at) {
@@ -292,7 +292,7 @@ function tsAdd(x, at) {
       e.color = k.bind && k.bind !== 'game.name' ? 'text-secondary' : 'text';
       if (k.bind && k.bind.startsWith('game.')) e.size = [300, 32];
     }
-    if (kind === 'clock' || kind === 'battery') { e.font_size = 20; e.color = 'text'; }
+    if (kind === 'clock') { e.font_size = 20; e.color = 'text'; }
     if (kind === 'cover') e.radius = 12;
     if (kind === 'actions') e.font_size = 16;
     if (kind === 'description') { e.font_size = 14; e.color = 'text-secondary'; }
@@ -342,8 +342,9 @@ function tsCustomizeDoc(o, page) {
     top('controllers', -198, 110, { align: 'right' });
     top('audio', -160, 36, { align: 'right' });
     top('wifi', -122, 36, { align: 'right' });
-    top('battery_percent', -60, 60, { align: 'right' });
-    top('battery', -16, 44, { align: 'right' });
+    /* One battery: its icon and the percentage (show both), as nuubOS's bar. */
+    if (!has('battery_percent')) top('battery', -8, 90, { align: 'right', show: 'both' });
+    else top('battery', -16, 44, { align: 'right' });
     /* Hints in % of the width: four fit a square screen too. */
     const hints = {
       home: [['confirm', 1], ['details', 25.5], ['find', -25.5], ['settings', -1]],
@@ -583,7 +584,7 @@ function tsEngineContent(e, r, colors, k, u, o) {
         if (te.kind === 'text') {
           const txt = te.bind === 'item.title' ? TS_SAMPLE[i % TS_SAMPLE.length] : te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '';
           n2.style.display = 'flex'; n2.style.alignItems = { top: 'flex-start', bottom: 'flex-end' }[te.valign] || 'center';
-          n2.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * sy}px;font-weight:${te.weight || 700};text-align:${te.align || 'left'};width:100%;${te.uppercase ? 'text-transform:uppercase;' : ''}${te.font === 'title' ? 'font-family:Georgia,serif;' : ''}${tsWordsCss(te, colors, (Number(te.font_size) || 16) * sy, sy)}`, text: txt }));
+          n2.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * sy}px;font-weight:${te.weight || 700};text-align:${te.align || 'left'};width:100%;${te.uppercase ? 'text-transform:uppercase;' : ''}${tsFam(te.font)}${tsWordsCss(te, colors, (Number(te.font_size) || 16) * sy, sy)}`, text: txt }));
         }
         card.append(n2);
       }
@@ -652,11 +653,11 @@ function tsElementNode(o, e, r, colors, k, sample) {
       + (cbw ? `box-shadow:inset 0 0 0 ${cbw}px ${tsColor(e.border, colors) || colors.accent};` : '') }));
   } else if (e.kind === 'caption') {
     node.style.justifyContent = { center: 'center', right: 'flex-end' }[e.align] || 'flex-start';
-    node.append(h('span', { style: `color:${ink};font-size:${fs}px;font-weight:${e.weight || 400};${e.uppercase ? 'text-transform:uppercase;' : ''}${e.font === 'title' ? 'font-family:Georgia,serif;' : ''}${tsWordsCss(e, colors, fs, uk)}`, text: C(142, 'Play') }));
-  } else if (e.kind === 'text' || e.kind === 'clock' || e.kind === 'battery') {
+    node.append(h('span', { style: `color:${ink};font-size:${fs}px;font-weight:${e.weight || 400};${e.uppercase ? 'text-transform:uppercase;' : ''}${tsFam(e.font)}${tsWordsCss(e, colors, fs, uk)}`, text: C(142, 'Play') }));
+  } else if (e.kind === 'text' || e.kind === 'clock') {
     node.style.alignItems = { top: 'flex-start', bottom: 'flex-end' }[e.valign] || 'center';
     node.style.justifyContent = { center: 'center', right: 'flex-end' }[e.align] || 'flex-start';
-    node.append(h('span', { style: `color:${ink};font-size:${fs}px;${e.uppercase ? 'text-transform:uppercase;' : ''}${e.weight ? 'font-weight:' + e.weight + ';' : ''}${e.font === 'title' ? 'font-family:Georgia,serif;' : ''}${tsWordsCss(e, colors, fs, uk)}`, text: e.kind === 'clock' ? '12:34' : e.kind === 'battery' ? '87%' : e.bind === 'user.name' ? 'Player' : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
+    node.append(h('span', { style: `color:${ink};font-size:${fs}px;${e.uppercase ? 'text-transform:uppercase;' : ''}${e.weight ? 'font-weight:' + e.weight + ';' : ''}${tsFam(e.font)}${tsWordsCss(e, colors, fs, uk)}`, text: e.kind === 'clock' ? '12:34' : e.bind === 'user.name' ? 'Player' : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
   } else if (e.kind === 'list') {
     const engine = (TS.page === 'home' && e.bind && e.bind !== 'rows') || tsLibEngine(e);
     node.append(engine ? tsEngineContent(e, r, colors, k, TS_CLASSES[TS.cls][1] / 480, o)
@@ -706,20 +707,26 @@ function tsElementNode(o, e, r, colors, k, sample) {
     node.append(h('div', { class: 'ts-desc', style: `color:${tsColor(e.color, colors) || colors['text-secondary']};font-size:${fs2}px;line-height:1.35;`
       + `font-weight:${Number(e.weight) || 400};text-align:${e.align || 'left'};${tsFam(e.font)}${e.uppercase ? 'text-transform:uppercase;' : ''}`
       + `${Number(e.letter_spacing) ? `letter-spacing:${Number(e.letter_spacing) * (TS_CLASSES[TS.cls][1] / 480) * k}px;` : ''}`, text: T('ts_desc_sample') }));
-  } else if (e.kind === 'hint' || e.kind === 'user' || e.kind === 'battery_percent') {
+  } else if (e.kind === 'hint' || e.kind === 'user' || e.kind === 'battery_percent' || e.kind === 'battery') {
     /* A hint / the user's name / the battery: its words in the element's
      * style, else the bar's (bottom_bar / top_bar keys). */
     const bar = tlComp(o, e.kind === 'hint' ? 'bottom_bar' : 'top_bar').cur;
     const wc = tsColor(e.color, colors) || tsColor(bar.text, colors) || (e.kind === 'hint' ? colors['text-secondary'] : colors.text);
     const size = (Number(e.font_size) || Number(bar.size) || (e.kind === 'hint' ? 16 : 19)) * uk;
-    const st = `color:${wc};font-size:${size}px;font-weight:${e.weight || bar.weight || (e.kind === 'battery_percent' ? 700 : 500)};`
-      + `${e.uppercase || bar.uppercase ? 'text-transform:uppercase;' : ''}${(e.font || bar.font) === 'title' ? 'font-family:Georgia,serif;' : ''}white-space:nowrap`;
-    const show = e.kind === 'hint' ? (e.show || bar.show || 'both') : 'label';
+    const st = `color:${wc};font-size:${size}px;font-weight:${e.weight || bar.weight || (e.kind.startsWith('battery') ? 700 : 500)};`
+      + `${e.uppercase || bar.uppercase ? 'text-transform:uppercase;' : ''}${tsFam(e.font || bar.font)}white-space:nowrap`;
+    /* What it shows (show): a hint both by default, the battery its icon,
+     * the user picture and name (home.slint TopBarItem). */
+    const show = e.kind === 'hint' ? (e.show || bar.show || 'both') : e.kind === 'battery_percent' ? 'label'
+      : e.kind === 'battery' ? (e.show || 'icon') : (e.show || 'both');
+    const iconInk = tsColor(e.color, colors) || tsColor(bar.text, colors) || colors.text;
+    const own = e.icon ? h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.icon, 120), alt: '', draggable: 'false', style: `width:${28 * uk}px;height:${28 * uk}px;object-fit:contain` }) : null;
     node.classList.add('ts-words');
     node.style.justifyContent = { center: 'center', right: 'flex-end' }[e.align] || 'flex-start';
-    if (e.kind === 'user') node.append(h('i', { class: 'ts-avatar', style: `width:${28 * uk}px;height:${28 * uk}px;background:${colors.accent}` }));
+    if (e.kind === 'user' && show !== 'label') node.append(own || h('i', { class: 'ts-avatar', style: `width:${28 * uk}px;height:${28 * uk}px;background:${colors.accent}` }));
+    if (e.kind === 'battery' && show !== 'label') node.append(own || h('span', { style: `color:${iconInk};font-size:${22 * uk}px;display:grid` }, icon('battery-three-quarters')));
     if (e.kind === 'hint' && show !== 'label') node.append(h('i', { class: 'ts-face', style: `width:${22 * uk}px;height:${22 * uk}px;border-color:${colors['text-secondary']}` }));
-    if (show !== 'icon') node.append(h('span', { style: st, text: e.kind === 'user' ? 'Player' : e.kind === 'battery_percent' ? '87%' : tlWord(e.bind || 'confirm') }));
+    if (show !== 'icon') node.append(h('span', { style: st, text: e.kind === 'user' ? 'Player' : e.kind.startsWith('battery') ? '87%' : tlWord(e.bind || 'confirm') }));
   } else {
     /* Bar items, hints, the cover: drawn by the console, a labelled
      * placeholder here. */
@@ -729,7 +736,11 @@ function tsElementNode(o, e, r, colors, k, sample) {
     /* An icon of the bar in the element's colour, else the bar's
      * (home.slint TopBarItem icon-ink). */
     node.style.color = TS_BAR_KINDS.includes(e.kind) ? (tsColor(e.color, colors) || tsColor(tlComp(o, 'top_bar').cur.text, colors) || colors.text) : colors.text;
-    node.append(icon(x ? x.icon : 'layer-group'), h('span', { text: e.kind === 'hint' ? tlWord(e.bind || 'confirm') : x ? x.label() : e.kind }));
+    if (e.icon && TS_BAR_KINDS.includes(e.kind)) {
+      node.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.icon, 120), alt: '', draggable: 'false', style: `height:${26 * (TS_CLASSES[TS.cls][1] / 480) * k}px;object-fit:contain` }));
+    } else {
+      node.append(icon(x ? x.icon : 'layer-group'), h('span', { text: e.kind === 'hint' ? tlWord(e.bind || 'confirm') : x ? x.label() : e.kind }));
+    }
   }
   return node;
 }
@@ -960,8 +971,10 @@ function tsElementPanel(o, colors) {
   const kindLabel = e.kind === 'list' ? tsListName(e) : (tsKindOf(e) || { label: () => e.kind }).label();
   const nodes = [
     h('div', { class: 'ts-elhead' }, h('h3', { text: kindLabel }),
-      tsCanDelete(o, e0) ? h('button', { type: 'button', class: 'ts-icon danger', title: C(618, 'Delete') + ' (Canc)', data: { key: 'ts-del-top' },
-        on: { click: () => tsDelete() } }, icon('trash-can')) : null),
+      /* Always there: a part the page needs says why it stays (the
+       * user: "perché non posso togliere i giocati di recente?"). */
+      h('button', { type: 'button', class: 'ts-icon danger' + (tsCanDelete(o, e0) ? '' : ' off'), title: tsCanDelete(o, e0) ? C(618, 'Delete') + ' (Canc)' : T(tsWhyKept(o, e0)),
+        data: { key: 'ts-del-top' }, on: { click: () => (tsCanDelete(o, e0) ? tsDelete() : toast(T(tsWhyKept(o, e0)))) } }, icon('trash-can'))),
     h('div', { class: 'ts-grid2' },
       tsField('X', Math.round(r.x), geo('x')), tsField('Y', Math.round(r.y), geo('y')),
       tsField(T('ts_w'), Math.round(r.w), geo('w')), tsField(T('ts_h'), Math.round(r.h), geo('h'))),
@@ -1050,6 +1063,7 @@ function tsElementPanel(o, colors) {
       button(T('ts_duplicate'), () => tsDuplicate(), { icon: 'copy', key: 'ts-dup' }),
       lists > 1 ? button(C(618, 'Delete'), () => tsDelete(), { icon: 'trash-can', key: 'ts-del', cls: 'danger' }) : null));
   }
+  if (!tsCanDelete(o, e0)) nodes.push(h('p', { class: 'ts-hint', data: { key: 'ts-del-why' }, text: T(tsWhyKept(o, e0)) }));
   if (e.kind !== 'list') {
     nodes.push(tsSlider(T('ts_rotation'), Number(e0.rot) || 0, -180, 180, (v) => set((t) => { if (v) t.rot = v; else delete t.rot; })));
     nodes.push(h('div', { class: 'ts-row' },
@@ -1069,9 +1083,92 @@ function tsElementPanel(o, colors) {
 }
 
 /* A text's font (the theme's text or title font) and capitals. */
+/* The fonts a theme can pick (theming.md "Fonts"): the image's catalogue
+ * (nuubos-themes/src/fonts, /usr/share/nuubos/fonts) and its system fonts.
+ * A pick is copied into the theme's fonts/, so a shared theme carries it. */
+const TS_FONT_DIR = '/usr/share/nuubos/fonts/';
+const TS_FONTS = [
+  ['retro', [['PressStart2P-Regular.ttf', 'Press Start 2P'], ['VT323-Regular.ttf', 'VT323'], ['Silkscreen-Regular.ttf', 'Silkscreen'], ['ShareTechMono-Regular.ttf', 'Share Tech Mono']]],
+  ['fun', [['Bangers-Regular.ttf', 'Bangers'], ['LuckiestGuy-Regular.ttf', 'Luckiest Guy'], ['TitanOne-Regular.ttf', 'Titan One'], ['Shrikhand-Regular.ttf', 'Shrikhand'], ['Creepster-Regular.ttf', 'Creepster']]],
+  ['tech', [['Audiowide-Regular.ttf', 'Audiowide'], ['RussoOne-Regular.ttf', 'Russo One'], ['ChakraPetch-Bold.ttf', 'Chakra Petch'], ['Righteous-Regular.ttf', 'Righteous'], ['BlackOpsOne-Regular.ttf', 'Black Ops One'], ['Bungee-Regular.ttf', 'Bungee']]],
+  ['elegant', [['AbrilFatface-Regular.ttf', 'Abril Fatface'], ['PlayfairDisplaySC-Bold.ttf', 'Playfair Display SC'], ['Lobster-Regular.ttf', 'Lobster'], ['Pacifico-Regular.ttf', 'Pacifico']]],
+  ['hand', [['PatrickHand-Regular.ttf', 'Patrick Hand'], ['SpecialElite-Regular.ttf', 'Special Elite'], ['Kalam-Bold.ttf', 'Kalam']]],
+  ['display', [['BebasNeue-Regular.ttf', 'Bebas Neue'], ['Monoton-Regular.ttf', 'Monoton'], ['RubikMonoOne-Regular.ttf', 'Rubik Mono One']]],
+  ['plain', [['Lato-Regular.ttf', 'Lato'], ['Lato-Bold.ttf', 'Lato Bold'],
+    ['/usr/share/fonts/cantarell/Cantarell-Regular.otf', 'Cantarell'], ['/usr/share/fonts/cantarell/Cantarell-Bold.otf', 'Cantarell Bold'],
+    ['/usr/share/fonts/dejavu/DejaVuSans.ttf', 'DejaVu Sans'], ['/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf', 'DejaVu Sans Bold'],
+    ['/usr/share/fonts/dejavu/DejaVuSansCondensed-Bold.ttf', 'DejaVu Sans Condensed'], ['/usr/share/fonts/dejavu/DejaVuSerif.ttf', 'DejaVu Serif'],
+    ['/usr/share/fonts/dejavu/DejaVuSerif-Bold.ttf', 'DejaVu Serif Bold'], ['/usr/share/fonts/dejavu/DejaVuSansMono.ttf', 'DejaVu Sans Mono'],
+    ['/usr/share/fonts/dejavu/DejaVuSansMono-Bold.ttf', 'DejaVu Sans Mono Bold']]],
+];
+const tsFontSrc = (f) => (f.startsWith('/') ? f : TS_FONT_DIR + f);
+const tsFontBase = (p) => String(p || '').split('/').pop();
+const TS_FONT_SAMPLE = 'Small System. Big Adventures. 0123456789';
+
+/* A catalogue font into the theme folder: fonts/<file>. */
+async function tsCopyFont(src) {
+  const base = tsFontBase(src);
+  const name = 'fonts/' + base;
+  const r = await fetch('/api/download?' + new URLSearchParams({ p: src }), { credentials: 'same-origin' });
+  if (!r.ok) throw new ApiError('path', r.status);
+  const blob = await r.blob();
+  await upload(THEMES_EDIT + '/' + TS.id, new File([blob], base), { name, replace: true, mkdirs: true });
+  return name;
+}
+
+/* A font of the user's own (TTF/OTF) into fonts/. */
+function tsUploadFont(done) {
+  const input = h('input', { type: 'file', accept: '.ttf,.otf' });
+  input.addEventListener('change', async () => {
+    const f = input.files[0];
+    if (!f) return;
+    const name = 'fonts/' + f.name.toLowerCase().replace(/[^a-z0-9.]+/g, '-');
+    try { await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true }); } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
+    TS_FACES.delete(name);
+    done(name);
+  });
+  input.click();
+}
+
+/* The font picker: the theme's UI / title fonts (theme: true), or
+ * nuubOS's (none: true, for the theme's own font slots), the catalogue in
+ * groups, the theme's own files, upload. onPick gets the stored value
+ * ('ui', 'title', '' for none, or fonts/<file>); a sample line shows it. */
+function tsFontPick(label, cur, onPick, key, opts = {}) {
+  const own = new Set();
+  const doc = tsDoc() || {};
+  const scan = (v) => {
+    if (typeof v === 'string' && /^fonts\/.+\.(ttf|otf)$/i.test(v)) own.add(v);
+    else if (v && typeof v === 'object') for (const x of Object.values(v)) scan(x);
+  };
+  scan(doc);
+  const cat = new Set(TS_FONTS.flatMap(([, l]) => l.map(([f]) => tsFontBase(f))));
+  const sel = h('select', { class: 'ts-fontsel', data: { key: key + 'sel' } });
+  const opt = (v, text) => { const o = h('option', { text }); o.value = v; if (v === cur) o.selected = true; return o; };
+  const group = (text, items) => { const g = h('optgroup'); g.label = text; g.append(...items); return g; };
+  if (opts.none) sel.append(opt('', T('ts_font_none')));
+  if (opts.theme !== false) sel.append(group(T('ts_fg_theme'), [opt('ui', T('tl_font_ui')), opt('title', T('tl_font_title'))]));
+  for (const [g, list] of TS_FONTS) sel.append(group(T('ts_fg_' + g), list.map(([f, n]) => opt('fonts/' + tsFontBase(f), n))));
+  const mine = [...own].filter((v) => !cat.has(tsFontBase(v)));
+  if (cur && /^fonts\//.test(cur) && !cat.has(tsFontBase(cur)) && !mine.includes(cur)) mine.push(cur);
+  if (mine.length) sel.append(group(T('ts_fg_own'), mine.map((v) => opt(v, tsFontBase(v)))));
+  sel.append(opt('__upload', T('ts_font_upload')));
+  sel.addEventListener('change', async () => {
+    const v = sel.value;
+    if (v === '__upload') { tsUploadFont(onPick); sel.value = cur; return; }
+    const hit = TS_FONTS.flatMap(([, l]) => l).find(([f]) => 'fonts/' + tsFontBase(f) === v);
+    if (hit && !own.has(v)) {
+      try { await tsCopyFont(tsFontSrc(hit[0])); } catch (e) { toast(T('upload_failed', hit[1]), reason(e.code), true); sel.value = cur; return; }
+      TS_FACES.delete(v);
+    }
+    onPick(v);
+  });
+  const sample = h('div', { class: 'ts-fontsample', style: cur === '' ? '' : tsFam(cur), text: TS_FONT_SAMPLE });
+  return h('div', { class: 'ts-style ts-fontpick' }, h('span', { text: label }), sel, sample);
+}
+
 function tsTextFont(e0, set, key) {
-  return [tlSeg(T('tl_font'), [['ui', T('tl_font_ui')], ['title', T('tl_font_title')]], e0.font || 'ui',
-    (v) => set((t) => { if (v === 'title') t.font = v; else delete t.font; }), key + 'f-'),
+  return [tsFontPick(T('tl_font'), e0.font || 'ui', (v) => set((t) => { if (v && v !== 'ui') t.font = v; else delete t.font; }), key + 'f-'),
   tlSeg(T('tl_uppercase'), [[true, T('tl_on')], [false, T('tl_off')]], !!e0.uppercase,
     (v) => v !== undefined && set((t) => { if (v) t.uppercase = true; else delete t.uppercase; }), key + 'u-')];
 }
@@ -1348,7 +1445,7 @@ function tsCardEditor(e0, set, colors) {
     if (te.hidden) n.classList.add('ts-hidden');
     if (te.kind === 'cover') { n.classList.add('cover'); n.append(icon('image')); n.style.borderRadius = (Number(te.radius) || 0) * k + 'px'; }
     if (te.kind === 'image') n.append(te.image ? h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + te.image, 300), alt: '', draggable: 'false' }) : icon('image'));
-    if (te.kind === 'text') n.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * k}px;text-align:${te.align || 'left'};${te.uppercase ? 'text-transform:uppercase;' : ''}${te.font === 'title' ? 'font-family:Georgia,serif;' : ''}${tsWordsCss(te, colors, (Number(te.font_size) || 16) * k, k)}`, text: te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '' }));
+    if (te.kind === 'text') n.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * k}px;text-align:${te.align || 'left'};${te.uppercase ? 'text-transform:uppercase;' : ''}${tsFam(te.font)}${tsWordsCss(te, colors, (Number(te.font_size) || 16) * k, k)}`, text: te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '' }));
     if (te.visible_when) n.classList.add('when');
     /* drag to move, the corner to size; % of the card */
     const grip = h('i', { class: 'ts-cgrip' });
@@ -1449,6 +1546,12 @@ function tsCanDelete(o, e) {
   if (tsEssential(e) && els.filter(tsEssential).length < 2) return false;
   if (e.kind === 'list' && (TS.page !== 'home' || els.filter((x) => x.kind === 'list').length < 2)) return false;
   return true;
+}
+
+/* Why a part cannot be removed: Home's last list, or the part a page
+ * shows its content in. */
+function tsWhyKept(o, e) {
+  return e && e.kind === 'list' && TS.page === 'home' ? 'ts_del_last' : 'ts_del_needed';
 }
 
 function tsDelete() {

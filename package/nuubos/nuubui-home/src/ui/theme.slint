@@ -284,6 +284,9 @@ export global Look {
     in-out property <int> hint-show: 0;
     public pure function pick(c: color, fallback: color) -> color { c.alpha > 0 ? c : fallback }
     public pure function font(title: bool) -> string { title && root.font-title != "" ? root.font-title : root.font-ui }
+    /* An element's own font file (theme.json `font: "fonts/x.ttf"`, its
+     * family registered by themes.rs), else the UI or title font. */
+    public pure function fam(family: string, title: bool) -> string { family != "" ? family : root.font(title) }
     /* The focus colour of rows and buttons (focus.color, else Theme.primary). */
     public pure function focus-ink(primary: color) -> color { root.focus-color-set ? root.focus-color : primary }
 }

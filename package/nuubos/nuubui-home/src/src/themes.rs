@@ -409,7 +409,23 @@ fn el_prop(el: &mut ThemeEl, k: &str, v: &str, dir: &str, us: f32) {
         "shadow" => el.shadow = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 32.0) * us,
         "weight" => el.weight = v.parse::<i32>().unwrap_or(400).clamp(100, 900),
         "align" => el.align = match v { "center" => 1, "right" => 2, _ => 0 },
-        "font" => el.title_font = v == "title",
+        /* ui | title, or a font file of the theme (the Studio's catalogue
+         * copies its pick into the theme's fonts/). */
+        "font" => {
+            el.title_font = v == "title";
+            el.family = if v == "ui" || v == "title" {
+                Default::default()
+            } else {
+                let p = if v.starts_with('/') { v.to_owned() } else { format!("{dir}/{v}") };
+                font_family(&p).unwrap_or_default().into()
+            };
+        }
+        /* A bar piece's own icon in place of nuubOS's. */
+        "icon" => {
+            let p = if v.starts_with('/') { v.to_owned() } else { format!("{dir}/{v}") };
+            el.img = slint::Image::load_from_path(std::path::Path::new(&p)).unwrap_or_default();
+            el.icon_ok = el.img.size().width > 0;
+        }
         "uppercase" => el.upper = v == "true",
         /* In a card template: on the focused card only, or the others. */
         "visible_when" | "visible_when.0" => el.when = match v { "focused" | "selected" => 1, "unfocused" => 2, _ => el.when },
@@ -801,7 +817,11 @@ fn apply_background(ui: &HomeWindow, dir: &str) {
             let (conf, shown) = BACKGROUND.with(|b| b.borrow().clone());
             let rel = sys_rel.or_else(|| conf.lines().find_map(|l| l.strip_prefix(&format!("background.file.{class}=")).map(str::to_owned)));
             let path = rel.map(|r| format!("{dir}/{r}")).unwrap_or_default();
-            let key = format!("{path}|{gl}");
+            /* The file's time too: a theme updated in place (the store, a
+             * Studio save) keeps its path but not its picture. */
+            let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+            let key = format!("{path}|{gl}|{stamp}");
             if key == shown {
                 return;
             }

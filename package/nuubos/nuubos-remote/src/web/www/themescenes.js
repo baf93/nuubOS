@@ -145,7 +145,8 @@ function tsLibrary(o, free) {
     const item = { key: 'mode', mode: 'grid' };
     if (list) tiles.push(tsLibTile(item, tsListName(list), 'gamepad', tsModes(item, list.layout || 'grid')));
   }
-  const pieces = TS_KINDS.filter((x) => (!TS_CUSTOM.includes(x.kind) || x.bind) && x.kind !== 'list' && (!x.page || x.page === page)
+  /* The battery's percentage is one of its Show choices, not a piece. */
+  const pieces = TS_KINDS.filter((x) => (!TS_CUSTOM.includes(x.kind) || x.bind) && x.kind !== 'list' && x.kind !== 'battery_percent' && (!x.page || x.page === page)
     && !(page !== 'game_details' && x.page === 'game_details'));
   nodes.push(h('p', { class: 'ts-hint', text: T(page === 'home' ? 'ts_ready_hint' : 'ts_parts_hint') }),
     h('div', { class: 'ts-pres' }, ...tiles),
@@ -215,7 +216,29 @@ function tsTxt(text, size, color, weight, extra) {
 }
 
 /* The theme's title font has no web copy here: a serif stands in for it. */
-function tsFam(font) { return font === 'title' ? 'font-family:Georgia,serif;' : ''; }
+/* A text's font on the canvas as the console draws it: a font file of
+ * the theme (fonts/x.ttf: loaded from the theme folder, the canvas drawn
+ * again once it is there), the theme's title / UI font, else the page's. */
+const TS_FACES = new Map();
+function tsFace(path) {
+  const fam = 'tsf-' + path.replace(/[^A-Za-z0-9]+/g, '-');
+  if (!TS_FACES.has(path)) {
+    TS_FACES.set(path, 'loading');
+    const url = path.startsWith('/') ? path : THEMES_EDIT + '/' + TS.id + '/' + path;
+    try {
+      const f = new FontFace(fam, `url("/api/download?${new URLSearchParams({ p: url })}")`);
+      f.load().then((x) => { document.fonts.add(x); TS_FACES.set(path, 'ok'); tsRepaint(); }, () => TS_FACES.set(path, 'bad'));
+    } catch (e) { TS_FACES.set(path, 'bad'); }
+  }
+  return `font-family:'${fam}',sans-serif;`;
+}
+function tsFam(font) {
+  const fonts = { ...((TS.base && TS.base.fonts) || {}), ...((tsDoc() || {}).fonts || {}) };
+  const own = (o) => ((tsDoc() || {}).fonts || {})[o];
+  if (font && font !== 'ui' && font !== 'title') return tsFace(font);
+  if (font === 'title') return own('title') ? tsFace(own('title')) : fonts.title ? 'font-family:Georgia,serif;' : own('ui') ? tsFace(own('ui')) : '';
+  return own('ui') ? tsFace(own('ui')) : '';
+}
 
 function tsMockRow(o, colors, r, label, focused, right, onPanel) {
   const k = TS.mk;

@@ -643,22 +643,12 @@ function tlThemePanel(o, colors) {
   nodes.push(h('h3', { text: T('tl_all_colors') }), tlTokenChips(TL_ALL_TOKENS, colors));
   /* Fonts. */
   const fonts = { ...((TS.base && TS.base.fonts) || {}), ...(o.fonts || {}) };
-  const pickFont = (key) => {
-    const input = h('input', { type: 'file', accept: '.ttf,.otf' });
-    input.addEventListener('change', async () => {
-      const f = input.files[0];
-      if (!f) return;
-      const name = 'fonts/' + key + (/\.otf$/i.test(f.name) ? '.otf' : '.ttf');
-      try { await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true }); } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
-      tsEdit((x) => { x.fonts = x.fonts || {}; x.fonts[key] = name + ''; });
-    });
-    input.click();
-  };
+  /* The theme's UI and title fonts: the catalogue, the theme's own files
+   * or an upload (tsFontPick); nuubOS's font when none. */
+  const setFont = (key) => (v) => tsEdit((x) => { x.fonts = x.fonts || {}; if (v) x.fonts[key] = v; else delete x.fonts[key]; });
   nodes.push(h('h3', { text: T('tl_fonts') }),
-    h('div', { class: 'ts-row' },
-      button(T('tl_font_ui'), () => pickFont('ui'), { icon: 'upload', key: 'tl-font-ui', cls: o.fonts && o.fonts.ui ? 'primary' : '' }),
-      button(T('tl_font_title'), () => pickFont('title'), { icon: 'upload', key: 'tl-font-title', cls: o.fonts && o.fonts.title ? 'primary' : '' }),
-      o.fonts && (o.fonts.ui || o.fonts.title) ? button(T('tl_font_reset'), () => tsEdit((x) => { delete x.fonts.ui; delete x.fonts.title; }), { key: 'tl-font-reset' }) : null),
+    h('div', { data: { key: 'tl-font-ui' } }, tsFontPick(T('tl_font_ui'), (o.fonts && o.fonts.ui) || '', setFont('ui'), 'tl-font-ui-', { theme: false, none: true })),
+    h('div', { data: { key: 'tl-font-title' } }, tsFontPick(T('tl_font_title'), (o.fonts && o.fonts.title) || '', setFont('title'), 'tl-font-title-', { theme: false, none: true })),
     tsSlider(T('tl_text_scale'), Math.round((Number(fonts.scale) || 1) * 100), 80, 130, (v) => tsEdit((x) => { x.fonts = x.fonts || {}; x.fonts.scale = v / 100; })));
   /* Corners and lines. */
   const shape = { corners: { ...(((TS.base && TS.base.shape) || {}).corners || {}), ...(((o.shape || {}).corners) || {}) },
@@ -754,7 +744,37 @@ function tlElementPanel(o, colors) {
   }
   /* The words of a bar piece or a button hint: colour, size, weight,
    * font, capitals (the user: "cambiare il font ... delle scritte"). */
-  if (['user', 'battery_percent', 'hint'].includes(e0.kind)) {
+  /* What a bar piece shows: the battery its icon, the percentage or both
+   * (battery_percent = the percentage of the same piece), the user the
+   * picture, the name or both. */
+  if (e0.kind === 'battery' || e0.kind === 'battery_percent') {
+    const cur = e0.kind === 'battery_percent' ? 'label' : e0.show || 'icon';
+    extra.push(tlSeg(T('ts_hint_show'), [['icon', T('ts_hint_icon')], ['label', T('ts_show_pct')], ['both', T('ts_show_both_pct')]], cur,
+      (v) => v && set((t) => { t.kind = 'battery'; if (v === 'icon') delete t.show; else t.show = v; }), 'tl-bs-'));
+  }
+  if (e0.kind === 'user') {
+    extra.push(tlSeg(T('ts_hint_show'), [['both', T('ts_show_both_user')], ['icon', T('ts_show_pic')], ['label', T('ts_show_name')]], e0.show || 'both',
+      (v) => v && set((t) => { if (v === 'both') delete t.show; else t.show = v; }), 'tl-us-'));
+  }
+  /* A picture of the theme's own in place of nuubOS's icon. */
+  if (['battery', 'wifi', 'controllers', 'audio', 'user'].includes(e0.kind) && !(e0.kind === 'battery' && e0.show === 'label')) {
+    const pick = () => {
+      const input = h('input', { type: 'file', accept: '.png,.jpg,.jpeg' });
+      input.addEventListener('change', async () => {
+        const f = input.files[0];
+        if (!f) return;
+        const name = 'img/' + e0.id + '-icon.' + (/\.jpe?g$/i.test(f.name) ? 'jpg' : 'png');
+        try { await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true }); } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
+        set((t) => { t.icon = name; });
+      });
+      input.click();
+    };
+    extra.push(h('h3', { text: T('tl_glyph') }),
+      h('div', { class: 'ts-row' }, button(T('ts_icon_upload'), pick, { icon: 'upload', key: 'tl-icon-up', cls: e0.icon ? 'primary' : '' }),
+        e0.icon ? button(T('ts_icon_reset'), () => set((t) => { delete t.icon; }), { icon: 'rotate-left', key: 'tl-icon-reset' }) : null),
+      h('p', { class: 'ts-hint', text: T('ts_icon_hint') }));
+  }
+  if (['user', 'battery_percent', 'hint'].includes(e0.kind) || (e0.kind === 'battery' && e0.show && e0.show !== 'icon')) {
     extra.push(h('h3', { text: T('ts_words') }),
       tsSwatch(T('ts_bg_color'), e0.color, colors, (v) => set((t) => { if (v) t.color = v; else delete t.color; })),
       tsSlider(T('ts_size'), Number(e0.font_size) || (e0.kind === 'hint' ? 16 : 19), 10, 32, (v) => set((t) => { t.font_size = v; })),

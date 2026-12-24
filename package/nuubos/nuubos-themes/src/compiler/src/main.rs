@@ -499,6 +499,8 @@ enum Style {
     Bool,
 }
 const FONT_PICK: &[&str] = &["ui", "title"];
+/* Bar pieces that take a picture of their own (`icon`). */
+const BAR_ICON_KINDS: &[&str] = &["user", "controllers", "audio", "wifi", "battery"];
 fn style_keys(name: &str) -> &'static [(&'static str, Style)] {
     match name {
         "list_row" => &[
@@ -1183,8 +1185,24 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
             r.err("value", format!("{what}.align is left, center or right"));
         }
         /* A text in the theme's title font, in capitals. */
-        if e.get("font").is_some_and(|v| !v.as_str().is_some_and(|f| FONT_PICK.contains(&f))) {
-            r.err("value", format!("{what}.font is ui or title"));
+        /* ui, title or a font file of the theme (the Studio copies its
+         * catalogue's pick into fonts/, so a shared theme carries it). */
+        match e.get("font") {
+            None => {}
+            Some(Value::String(f)) if FONT_PICK.contains(&f.as_str()) => {}
+            Some(Value::String(f)) if f.contains('.') => {
+                assets.check(&format!("{what}.font"), f, &["ttf", "otf"], MAX_FONT, r);
+            }
+            Some(_) => r.err("value", format!("{what}.font is ui, title or a font file of the theme")),
+        }
+        /* A bar piece's own icon (a picture in place of nuubOS's). */
+        if let Some(v) = e.get("icon") {
+            match v.as_str() {
+                Some(s) if BAR_ICON_KINDS.contains(&kind) => {
+                    assets.check(&format!("{what}.icon"), s, &["png", "jpg", "jpeg"], MAX_PACKAGE, r);
+                }
+                _ => r.err("value", format!("{what}.icon is a picture of the theme, on {}", BAR_ICON_KINDS.join(", "))),
+            }
         }
         if e.get("uppercase").is_some_and(|v| !v.is_boolean()) {
             r.err("value", format!("{what}.uppercase is true or false"));

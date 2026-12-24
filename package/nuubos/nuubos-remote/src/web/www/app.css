@@ -617,6 +617,12 @@ body.studio #page { max-width: none; }
 .ts-pills > i { display: block; opacity: .9; }
 .ts-lines { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .ts-desc { position: absolute; inset: 0; overflow: hidden; pointer-events: none; white-space: normal; }
+/* Font picker: the catalogue in groups, a sample line in the pick. */
+.ts-fontpick { flex-wrap: wrap; }
+.ts-fontsel { flex: 1; min-width: 0; max-width: 100%; padding: 6px 8px; border-radius: 8px; background: var(--sc); color: var(--text); border: 1px solid var(--sc-high); }
+.ts-fontsample { flex-basis: 100%; margin-top: 6px; font-size: 18px; line-height: 1.3; color: var(--text); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A part the page keeps: the bin says why instead of deleting. */
+.ts-icon.danger.off { opacity: .45; }
 .ts-lines > i { display: block; opacity: .45; border-radius: 3px; }
 .ts-gcard { position: relative; flex: none; }
 .ts-gface { position: absolute; left: 0; top: 0; overflow: hidden; }
