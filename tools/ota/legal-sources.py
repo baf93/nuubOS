@@ -103,7 +103,10 @@ def armhf_sources():
         for line in f:
             p = line.rstrip("\n").split("|")
             if len(p) == 6 and p[0] == "src":
-                out.append(f"{p[5]}  {p[1]}-{p[2]}/{p[3]}")
+                # Folder without the Debian epoch ("1:1.3" -> "1.3"), as
+                # tools/armhf-runtime/build.sh publishes it: SourceForge
+                # refuses ":" in paths.
+                out.append(f"{p[5]}  {p[1]}-{p[2].split(':', 1)[-1]}/{p[3]}")
     return sorted(set(out))
 
 

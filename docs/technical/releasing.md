@@ -59,9 +59,11 @@ tools/ota/add-image.sh ~/nuubos-release
 
 ## 4. Publish
 
-SourceForge and GitHub Releases both serve every channel (GitHub for nightly
-and RC releases too since nightly 4, as pre-releases): one host down or late no
-longer holds a release back.
+Nightly and RC releases go to SourceForge only (`NUUBOS_PUBLISH_HOSTS=sf`);
+GitHub Releases carry the stable releases (maintainer decision, 2026-12-24;
+nightly 3 also went to GitHub only because SourceForge's upload server was down).
+Consoles keep asking every host of the manifest's signed `sources=` list and keep
+the newest manifest, so a host without the release does no harm.
 
 ```sh
 git push
