@@ -4,15 +4,12 @@ Subject: [PATCH] drm/sun4i: GAMMA_LUT on the LCD TCON
 The LCD TCON has a 256 entry gamma table (0x400, 0x00RRGGBB per entry)
 enabled by GCTL bit 30, which the driver never used. Expose it as the
 CRTC GAMMA_LUT so the compositor can tint the panel through
-wlr-gamma-control (nuubOS night light). The table is loaded with every
-modeset, since resume and panel off/on may reset the TCON, and stays on,
-neutral without a GAMMA_LUT: enabled for the first time in the middle of a
-picture it turned the rest of it white (one frame at every start with the
-night light on, seen in a video of the console, 2026-12-24).
+wlr-gamma-control (nuubOS night light). The table is reloaded after
+every modeset, since resume and panel off/on may reset the TCON.
 
-diff --color -ruN -x '*.orig' a/drivers/gpu/drm/sun4i/sun4i_crtc.c b/drivers/gpu/drm/sun4i/sun4i_crtc.c
---- a/drivers/gpu/drm/sun4i/sun4i_crtc.c	2026-12-24 21:37:34.995833420 +0100
-+++ b/drivers/gpu/drm/sun4i/sun4i_crtc.c	2026-12-24 21:37:34.997421897 +0100
+diff -ruN a/drivers/gpu/drm/sun4i/sun4i_crtc.c b/drivers/gpu/drm/sun4i/sun4i_crtc.c
+--- a/drivers/gpu/drm/sun4i/sun4i_crtc.c
++++ b/drivers/gpu/drm/sun4i/sun4i_crtc.c
 @@ -17,6 +17,7 @@
  
  #include <drm/drm_atomic.h>
@@ -21,7 +18,7 @@ diff --color -ruN -x '*.orig' a/drivers/gpu/drm/sun4i/sun4i_crtc.c b/drivers/gpu
  #include <drm/drm_crtc.h>
  #include <drm/drm_modes.h>
  #include <drm/drm_print.h>
-@@ -83,6 +84,33 @@
+@@ -83,6 +84,38 @@
  		engine->ops->atomic_begin(engine, old_state);
  }
  
@@ -29,24 +26,29 @@ diff --color -ruN -x '*.orig' a/drivers/gpu/drm/sun4i/sun4i_crtc.c b/drivers/gpu
 + * nuubOS: night light. The LCD TCON (channel 0) has a 256 entry gamma
 + * table at 0x400 (0x00RRGGBB per entry) enabled by GCTL bit 30. Expose it
 + * as GAMMA_LUT so the compositor can drive it (wlr-gamma-control).
-+ *
-+ * It is on from the moment the CRTC is, neutral without a GAMMA_LUT, before
-+ * the panel lights up: switched on in the middle of a picture for the first
-+ * time, the rest of that picture came out white.
 + */
 +static void sun4i_crtc_load_gamma(struct sun4i_crtc *scrtc)
 +{
-+	struct drm_property_blob *blob = scrtc->crtc.state->gamma_lut;
-+	struct drm_color_lut *lut = blob ? blob->data : NULL;
++	struct drm_crtc_state *cstate = scrtc->crtc.state;
 +	struct regmap *regs = scrtc->tcon->regs;
++	struct drm_color_lut *lut;
 +	int i;
 +
++	/* a modeset (resume, panel off/on) may have reset the TCON */
++	if (!cstate->color_mgmt_changed && !drm_atomic_crtc_needs_modeset(cstate))
++		return;
++
++	regmap_update_bits(regs, SUN4I_TCON_GCTL_REG,
++			   SUN4I_TCON_GCTL_GAMMA_ENABLE, 0);
++	if (!cstate->gamma_lut)
++		return;
++
++	lut = cstate->gamma_lut->data;
 +	for (i = 0; i < SUN4I_TCON_GAMMA_SIZE; i++)
-+		regmap_write(regs, SUN4I_TCON_GAMMA_TABLE_REG + 4 * i, lut ?
++		regmap_write(regs, SUN4I_TCON_GAMMA_TABLE_REG + 4 * i,
 +			     (drm_color_lut_extract(lut[i].red, 8) << 16) |
 +			     (drm_color_lut_extract(lut[i].green, 8) << 8) |
-+			     drm_color_lut_extract(lut[i].blue, 8) :
-+			     i * 0x010101);
++			     drm_color_lut_extract(lut[i].blue, 8));
 +	regmap_update_bits(regs, SUN4I_TCON_GCTL_REG,
 +			   SUN4I_TCON_GCTL_GAMMA_ENABLE,
 +			   SUN4I_TCON_GCTL_GAMMA_ENABLE);
@@ -55,31 +57,17 @@ diff --color -ruN -x '*.orig' a/drivers/gpu/drm/sun4i/sun4i_crtc.c b/drivers/gpu
  static void sun4i_crtc_atomic_flush(struct drm_crtc *crtc,
  				    struct drm_atomic_commit *state)
  {
-@@ -93,6 +121,12 @@
+@@ -93,6 +126,9 @@
  
  	sunxi_engine_commit(scrtc->engine, crtc, state);
  
-+	/* after a modeset: sun4i_crtc_atomic_enable() has done it */
-+	if (scrtc->tcon->quirks->has_channel_0 && crtc->state->active &&
-+	    crtc->state->color_mgmt_changed &&
-+	    !drm_atomic_crtc_needs_modeset(crtc->state))
++	if (scrtc->tcon->quirks->has_channel_0 && crtc->state->active)
 +		sun4i_crtc_load_gamma(scrtc);
 +
  	if (event) {
  		crtc->state->event = NULL;
  
-@@ -154,6 +188,10 @@
- 
- 	sun4i_tcon_set_status(scrtc->tcon, encoder, true);
- 
-+	/* the TCON may have been reset (resume, panel off and on) */
-+	if (scrtc->tcon->quirks->has_channel_0)
-+		sun4i_crtc_load_gamma(scrtc);
-+
- 	drm_crtc_vblank_on(crtc);
- }
- 
-@@ -257,6 +295,13 @@
+@@ -257,6 +293,13 @@
  
  	drm_crtc_helper_add(&scrtc->crtc, &sun4i_crtc_helper_funcs);
  
@@ -93,9 +81,9 @@ diff --color -ruN -x '*.orig' a/drivers/gpu/drm/sun4i/sun4i_crtc.c b/drivers/gpu
  	/* Set crtc.port to output port node of the tcon */
  	scrtc->crtc.port = of_graph_get_port_by_id(scrtc->tcon->dev->of_node,
  						   1);
-diff --color -ruN -x '*.orig' a/drivers/gpu/drm/sun4i/sun4i_tcon.h b/drivers/gpu/drm/sun4i/sun4i_tcon.h
---- a/drivers/gpu/drm/sun4i/sun4i_tcon.h	2026-12-24 21:37:34.995955616 +0100
-+++ b/drivers/gpu/drm/sun4i/sun4i_tcon.h	2026-12-24 21:37:34.997485926 +0100
+diff -ruN a/drivers/gpu/drm/sun4i/sun4i_tcon.h b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.h
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.h
 @@ -19,6 +19,7 @@
  
  #define SUN4I_TCON_GCTL_REG			0x0
