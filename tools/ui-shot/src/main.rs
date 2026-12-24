@@ -59,6 +59,13 @@ mod underlay {
     }
     pub fn set(_ui: &crate::HomeWindow, _bg: Background) {}
 }
+/* No kept start here. */
+mod warm {
+    pub fn load_theme(_user: &str) -> Option<(String, String)> { None }
+    pub fn save_theme(_user: &str, _tokens: &str, _name: &str) {}
+    pub fn reach(_path: &str) {}
+    pub fn after_home() {}
+}
 fn tr(ui: &HomeWindow, index: usize, fallback: &str) -> String {
     let t = s(ui, index);
     if t.is_empty() { fallback.to_owned() } else { t }

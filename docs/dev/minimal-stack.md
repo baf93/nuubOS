@@ -610,3 +610,28 @@ memory, x86_64 (armhf pointers are half as large; not measured on ARM):
   `wl_surface.preferred_buffer_scale` (wl_compositor 6). Without that event
   before the first configure it asks for a 0x0 window and dies of a protocol
   error. gamewl.c sends it (test: `screen.sh`, "the scale comes before the size").
+
+## Where we are (2026-12-24, evening): resume here
+
+The branch is merged into `beacon`; nightly 5 is this stack. On the CubeXX: the
+new Home (no labwc), kernel #15, light U-Boot, slot b. NOT on it yet, in this order:
+
+1. **Clock that stands still**: `patches/packages/i-slint-core/0004` (cause in
+   the patch). Shown on the PC with `package/nuubos/nuubui-home/tests/still-text`
+   (3 of 3 wrong before, right after), not built for the console yet. Any text
+   that stands still had it, not only the clock. Still to do: a runner so that
+   the host tests include it.
+2. **Strip between the fade and the bottom bar** (Jingle): `home-bar-y` in
+   `home.slint`; right in `ui-shot` at 640x480, 720x480, 720x720, 1280x720.
+3. Then one `nuubui-home-rebuild`, install, and look at both on the console: the
+   clock must follow the minutes after a start with no button pressed.
+4. The white frame when Home arrives is open again (platform.md): the first try
+   broke the picture. Every change there needs eyes on the panel.
+5. The merge's RetroArch patch 0020 and emud change are not built here yet:
+   `retroarch-rebuild nuubos-emulation-rebuild` (0020 by hand into the build
+   folder and `.applied_patches_list`).
+6. The device tests of the new stack for nightly 5 have not been started: MIN-1..4,
+   games, ports, keyboard, video, streaming, HDMI, casting, user picker, labwc
+   fallback. `screen.sh` can fail when many tests run beside it; alone it passes.
+7. Close `minimal-stack`: its worktree holds the build output in use, decide
+   first where to build from.

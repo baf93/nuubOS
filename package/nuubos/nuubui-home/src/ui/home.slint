@@ -4766,7 +4766,13 @@ export component HomeWindow inherits Window {
     /* Home content area; a theme's `list` bound to rows moves and sizes it
      * (theme-rows-*, window coordinates). The library keeps its own. */
     property <length> home-area-h: root.height - 102px - root.home-top-pad;
-    property <length> home-rows-h: root.theme-rows-set ? root.theme-rows-h : root.home-area-h;
+    /* A theme's rows that end about where the bottom bar begins end exactly
+     * there: its places are scaled, the bar is not, and a strip of the
+     * background showed between the fade and the bar. */
+    property <length> home-bar-y: root.height - 52px;
+    property <length> home-rows-h: !root.theme-rows-set ? root.home-area-h
+        : !root.theme-bars-now && abs(root.theme-rows-y + root.theme-rows-h - root.home-bar-y) <= 16px
+            ? root.home-bar-y - root.theme-rows-y : root.theme-rows-h;
     in-out property <bool> theme-rows-set: false;
     in-out property <length> theme-rows-x: 0;
     in-out property <length> theme-rows-y: 0;

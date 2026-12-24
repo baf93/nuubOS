@@ -101,6 +101,9 @@ on the wiki.
 - Miyoo Mini Flip support, with the systems its hardware can run well.
 - DraStic for Nintendo DS as an optional emulator that you add yourself; melonDS stays
   the default.
+- A game switcher: press the Menu button twice to see your most recent games, each with
+  its latest save, and jump straight into another one without closing the current game
+  and opening the new one yourself.
 
 ## Later
 

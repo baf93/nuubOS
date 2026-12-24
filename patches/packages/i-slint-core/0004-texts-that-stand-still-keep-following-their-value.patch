@@ -1,0 +1,105 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] texts that stand still keep following their value
+
+With more than 1024 laid out texts the cache dropped the entries not drawn in
+the last two frames. With partial rendering a text that stands still is one of
+them, and its item learns only through that entry that the text has changed:
+the clock of the top bar kept the time of the start until something else
+redrew the bar (CubeXX, 2026-12-24). The paragraphs are dropped, the entry and
+who depends on it stay.
+
+Signed-off-by: nuubOS
+---
+--- a/item_rendering.rs
++++ b/item_rendering.rs
+@@ -144,6 +144,25 @@
+         self.map.borrow().is_empty()
+     }
+ 
++    /// nuubOS: the data is made anew at the next use. Unlike [`Self::release`]
++    /// whoever depends on the entry keeps depending on it.
++    pub(crate) fn invalidate(&self, item_rc: &ItemRc) {
++        let component = &(**item_rc.item_tree()) as *const _;
++        if let Some(entry) =
++            self.map.borrow().get(&component).and_then(|sub| sub.get(&item_rc.index()))
++            && let Some(tracker) = &entry.dependency_tracker
++        {
++            tracker.as_ref().invalidate();
++        }
++    }
++
++    /// nuubOS: calls `f` for the data of every entry.
++    pub(crate) fn for_each_mut(&self, mut f: impl FnMut(&mut T)) {
++        for per_component in self.map.borrow_mut().values_mut() {
++            per_component.values_mut().for_each(|entry| f(&mut entry.data));
++        }
++    }
++
+     /// Keeps only the entries for which `f` returns true.
+     pub fn retain(&self, mut f: impl FnMut(&T) -> bool) {
+         self.map.borrow_mut().retain(|_, per_component| {
+--- a/properties.rs
++++ b/properties.rs
+@@ -1432,6 +1432,12 @@
+         r
+     }
+ 
++    /// nuubOS: evaluated again at the next use, without telling anyone: what it
++    /// read has not changed.
++    pub(crate) fn invalidate(self: Pin<&Self>) {
++        self.holder.dirty.set(true);
++    }
++
+     /// nuubOS: as [`Self::evaluate_as_dependency_root`]; true when the function
+     /// itself changed something it had already read.
+     pub(crate) fn evaluate_as_dependency_root_stale<R>(
+--- a/textlayout/sharedparley/cache.rs
++++ b/textlayout/sharedparley/cache.rs
+@@ -122,14 +122,21 @@
+         self.generation.set(self.generation.get().wrapping_add(1));
+     }
+ 
+-    /// Drops the entries that were not served in the current or the previous frame.
++    /// Drops the paragraphs that were not served in the current or the previous frame.
++    ///
++    /// nuubOS: not the entries. With partial rendering a text that stands still is not
++    /// served, and its item learns only through the entry that the text has changed: with
++    /// the entry gone it stayed as it was on screen (the clock of the top bar).
+     fn sweep(&self) {
+         let generation = self.generation.get();
+         let mut kept = 0;
+-        self.inner.retain(|entry| {
+-            let keep = generation.wrapping_sub(entry.last_used) <= 1;
+-            kept += keep as usize;
+-            keep
++        self.inner.for_each_mut(|entry| {
++            if generation.wrapping_sub(entry.last_used) <= 1 {
++                kept += entry.paragraphs.is_some() as usize;
++            } else {
++                entry.paragraphs = None;
++                entry.line_breaking = None;
++            }
+         });
+         self.entry_count_estimate.set(kept);
+         self.sweep_threshold.set(ENTRY_LIMIT.max(kept + ENTRY_LIMIT / 2));
+@@ -234,8 +241,8 @@
+     cache.clear_if_scale_factor_changed(window);
+ 
+     // Shaped geometry must never be mixed across wrap modes, and the entry only holds one mode
+-    // at a time. Drop a mismatching one up front so the shaping below happens in the regular
+-    // (vacant) path, inside a fresh dependency tracker and without the cache borrowed.
++    // at a time. A mismatching one is shaped again below, inside its dependency tracker and
++    // without the cache borrowed.
+     //
+     // Paragraphs that were never handed back can't be served either.
+     let stale = cache
+@@ -245,7 +252,8 @@
+         })
+         .is_some();
+     if stale {
+-        cache.inner.release(item_rc);
++        // nuubOS: in place, see sweep().
++        cache.inner.invalidate(item_rc);
+     }
+ 
+     // Sweep before this item's entry is checked out and blocks `retain`'s access.

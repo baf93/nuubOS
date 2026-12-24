@@ -1,0 +1,11 @@
+[package]
+name = "mini"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["std", "renderer-software", "compat-1-18", "unstable-fontique-011"] }
+[patch.crates-io]
+i-slint-core = { path = "/vendor/i-slint-core" }
+i-slint-renderer-software = { path = "/vendor/i-slint-renderer-software" }
+[profile.dev]
+debug = false
