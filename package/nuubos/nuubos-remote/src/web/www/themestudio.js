@@ -1418,7 +1418,7 @@ function tsListPanel(o, e0, set, colors) {
 /* The card's own design: a small canvas of one card where its pieces are
  * dragged and sized (stored in % of the card, so any card size keeps
  * them), and the selected piece's settings. */
-const TS_CARD = { sel: null };
+const TS_CARD = { sel: null, full: null, nudge: null };
 /* Ready-made card designs (the user: "non capisco cosa posso fare con il
  * design della scheda"): a click gives the list that design, then every
  * piece can be moved and styled. Pieces in % of the card; `item` = the
@@ -1488,21 +1488,64 @@ function tsCardEditor(e0, set, colors) {
   });
   const tile = (key, label, mini, on, fn) => h('button', { type: 'button', class: 'ts-design' + (on ? ' on' : ''), data: { key: 'ts-design-' + key }, on: { click: fn } },
     mini, h('span', { text: label }));
-  const nat = h('div', { class: 'ts-dmini native', style: 'width:44px;height:58px' }, icon('star'));
-  const tiles = [tile('native', T('tl_card_native'), nat, now === 'native', () => pick(null)),
-    ...TS_CARD_DESIGNS.map((d) => tile(d[0], T(d[1]), tsMiniCard(tsDesignOf('x', d), colors, d[2] ? 66 : 44, d[2] ? 26 : 58, true), now === d[0], () => pick(d)))];
-  if (own && !now) tiles.push(tile('own', T('tl_card_own'), tsMiniCard(e0.template, colors, 44, 58, true, e0.item), true, () => {}));
+  /* Fresh nodes each time: the side panel and the full editor both show them. */
+  const tiles = () => {
+    const nat = h('div', { class: 'ts-dmini native', style: 'width:44px;height:58px' }, icon('star'));
+    const l = [tile('native', T('tl_card_native'), nat, now === 'native', () => pick(null)),
+      ...TS_CARD_DESIGNS.map((d) => tile(d[0], T(d[1]), tsMiniCard(tsDesignOf('x', d), colors, d[2] ? 66 : 44, d[2] ? 26 : 58, true), now === d[0], () => pick(d)))];
+    if (own && !now) l.push(tile('own', T('tl_card_own'), tsMiniCard(e0.template, colors, 44, 58, true, e0.item), true, () => {}));
+    return l;
+  };
   const nodes = [h('h3', { text: T('tl_design') }), h('p', { class: 'ts-hint', text: T('tl_card_intro') }),
-    h('div', { class: 'ts-designs' }, ...tiles)];
-  if (!own) return nodes;
-  nodes.push(h('p', { class: 'ts-hint', text: T('tl_cd_edit') }));
+    h('div', { class: 'ts-designs' }, ...tiles()),
+    button(T('tl_cd_open'), () => tsCardOpen(e0.id), { icon: 'pen', key: 'ts-cd-open', cls: 'primary ts-cd-open' })];
+  if (own) {
+    const it = Array.isArray(e0.item) ? e0.item : [120, 160];
+    const wide = it[0] > it[1] * 1.5;
+    const mk = wide ? Math.min(110 / it[0], 50 / it[1]) : Math.min(60 / it[0], 80 / it[1]);
+    nodes.push(h('div', { class: 'ts-cardwrap' },
+      h('figure', {}, tsMiniCard(e0.template, colors, it[0] * mk, it[1] * mk, true, it), h('figcaption', { text: T('tl_cd_focused') })),
+      h('figure', {}, tsMiniCard(e0.template, colors, it[0] * mk, it[1] * mk, false, it), h('figcaption', { text: T('tl_cd_others') }))));
+  }
+  if (TS_CARD.full === e0.id) tsCardFull(e0, set, colors, tiles, own);
+  return nodes;
+}
+
+/* The card editor, full screen (the user 2026-12-24: "è quasi inusabile
+ * perchè è troppo piccola in un lato... bisogna avere un editor tutto
+ * schermo"): designs, new pieces and the list of pieces on the left, the
+ * card large in the middle with the cards as the console shows them
+ * below, the chosen piece's settings on the right. It is drawn again with
+ * the side panel after every change; Esc or Done closes it. */
+function tsCardPieceName(te) {
+  return te.kind === 'text' ? (te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || T('ts_text'))
+    : te.kind === 'cover' ? T('tl_cover') : te.kind === 'image' ? T('ts_image') : T('ts_rect');
+}
+function tsCardOpen(id) {
+  TS_CARD.full = id;
+  TS_CARD.sel = null;
+  tsPaint();
+}
+function tsCardClose() {
+  TS_CARD.full = null;
+  TS_CARD.sel = null;
+  const ov = document.getElementById('ts-cardfull');
+  if (ov) ov.remove();
+  document.body.classList.remove('ts-cf-open');
+}
+function tsCardFull(e0, set, colors, tiles, own) {
+  TS_CARD.seen = true;
   const it = Array.isArray(e0.item) ? e0.item : [120, 160];
-  const k = Math.min(160 / it[0], 220 / it[1]);
+  const left = [h('h3', { text: T('tl_design') }), h('div', { class: 'ts-designs' }, ...tiles())];
+  const right = [];
+  const center = [];
+  const cw = Math.max(260, window.innerWidth - 300 - 360 - 64), ch = Math.max(220, window.innerHeight - 64 - 210);
+  const k = Math.min(cw * 0.9 / it[0], ch * 0.92 / it[1], 6);
   const W = it[0] * k, H = it[1] * k;
   const pct = (v, full) => (typeof v === 'string' && /%$/.test(v) ? parseFloat(v) / 100 * full : Number(v || 0) * k);
   const box = h('div', { class: 'ts-card', style: `width:${W}px;height:${H}px` });
   const setEl = (id, fn) => set((t) => { const x = (t.template || []).find((y) => y.id === id); if (x) fn(x, t); });
-  for (const te of e0.template) {
+  for (const te of (e0.template || [])) {
     const r = { x: pct(te.pos && te.pos[0], W), y: pct(te.pos && te.pos[1], H), w: pct(te.size && te.size[0], W), h: pct(te.size && te.size[1], H) };
     const n = h('div', { class: 'ts-cel' + (TS_CARD.sel === te.id ? ' sel' : ''), style: `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px` });
     if (te.kind === 'rect') tsPaintRect(n, te, colors, k);
@@ -1537,14 +1580,17 @@ function tsCardEditor(e0, set, colors) {
     });
     box.append(n);
   }
-  /* The card being edited is the selected one; beside it the others,
-   * small, as the console draws them (visible_when). */
-  const it2 = Array.isArray(e0.item) ? e0.item : [120, 160];
-  const wide = it2[0] > it2[1] * 1.5;
-  const mk = wide ? Math.min(160 / it2[0], 60 / it2[1]) : Math.min(64 / it2[0], 86 / it2[1]);
-  nodes.push(h('div', { class: 'ts-cardwrap' },
-    h('figure', {}, box, h('figcaption', { text: T('tl_cd_focused') })),
-    h('figure', {}, tsMiniCard(e0.template, colors, it2[0] * mk, it2[1] * mk, false, it2), h('figcaption', { text: T('tl_cd_others') }))));
+  if (own) {
+    box.addEventListener('pointerdown', (ev) => { if (ev.target === box && TS_CARD.sel) { TS_CARD.sel = null; tsPaint(); } });
+    center.push(h('div', { class: 'ts-cf-stage' }, h('figure', {}, box, h('figcaption', { text: T('tl_cd_focused') }))));
+    /* The cards as the console lays them out: the focused one, then the others. */
+    const g = 12, k2 = Math.max(0.2, Math.min(1.4, (cw - 40 - 3 * g) / (4 * it[0]), 150 / it[1]));
+    center.push(h('div', { class: 'ts-cf-row' }, h('h3', { text: T('tl_cd_live') }),
+      h('div', { class: 'ts-cf-cards', style: `gap:${g}px` },
+        ...[true, false, false, false].map((f) => tsMiniCard(e0.template, colors, it[0] * k2, it[1] * k2, f, it)))));
+  } else {
+    center.push(h('div', { class: 'ts-cf-stage empty' }, h('p', { class: 'ts-hint', text: T('tl_cd_pick') })));
+  }
   const add = (kind, extra) => set((t) => {
     t.template = t.template || [];
     let i = 1;
@@ -1553,41 +1599,102 @@ function tsCardEditor(e0, set, colors) {
     t.template.push({ id, kind, pos: ['10%', '10%'], size: ['80%', kind === 'text' ? '15%' : '40%'], ...extra });
     TS_CARD.sel = id;
   });
-  nodes.push(h('div', { class: 'ts-add' },
-    ...[['cover', 'film', T('tl_cover'), { radius: 8 }], ['text', 'pen', T('tl_it_title'), { bind: 'item.title', color: 'text', font_size: 14 }],
-      ['rect', 'layer-group', T('ts_rect'), { fill: 'accent', radius: 6 }], ['image', 'image', T('ts_image'), {}]]
-      .map(([kind, ic, label, extra]) => h('button', { type: 'button', class: 'ts-addbtn', data: { key: 'ts-cadd-' + kind },
-        on: { click: () => add(kind, extra) } }, icon(ic), h('span', { text: label })))));
-  const te = e0.template.find((x) => x.id === TS_CARD.sel);
+  if (own) {
+    left.push(h('div', { class: 'ts-add' },
+      ...[['cover', 'film', T('tl_cover'), { radius: 8 }], ['text', 'pen', T('tl_it_title'), { bind: 'item.title', color: 'text', font_size: 14 }],
+        ['rect', 'layer-group', T('ts_rect'), { fill: 'accent', radius: 6 }], ['image', 'image', T('ts_image'), {}]]
+        .map(([kind, ic, label, extra]) => h('button', { type: 'button', class: 'ts-addbtn', data: { key: 'ts-cadd-' + kind },
+          on: { click: () => add(kind, extra) } }, icon(ic), h('span', { text: label })))));
+    /* The pieces, the front one on top: choose, show or hide, order. */
+    const tl = e0.template;
+    const name = tsCardPieceName;
+    const kic = { cover: 'film', text: 'pen', rect: 'layer-group', image: 'image' };
+    const move = (id, d) => set((t) => { const a = t.template; const i = a.findIndex((y) => y.id === id); const j = i + d; if (i < 0 || j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; });
+    left.push(h('h3', { text: T('tl_cd_pieces') }), h('div', { class: 'ts-layers' }, ...tl.map((te, i) => h('div', {
+      class: 'ts-layer' + (te.id === TS_CARD.sel ? ' on' : ''), data: { key: 'ts-cl-' + te.id },
+      on: { click: () => { TS_CARD.sel = te.id; tsPaint(); } },
+    }, icon(kic[te.kind] || 'layer-group'), h('span', { text: name(te) }),
+    h('button', { type: 'button', class: 'ts-mini ts-eye' + (te.hidden ? ' off' : ''), title: T('ts_visible'),
+      on: { click: (ev) => { ev.stopPropagation(); setEl(te.id, (x) => { if (x.hidden) delete x.hidden; else x.hidden = true; }); } } }, te.hidden ? '○' : '◉'),
+    h('button', { type: 'button', class: 'ts-mini', title: T('ts_forward'), disabled: i === tl.length - 1, on: { click: (ev) => { ev.stopPropagation(); move(te.id, 1); } } }, '▲'),
+    h('button', { type: 'button', class: 'ts-mini', title: T('ts_backward'), disabled: i === 0, on: { click: (ev) => { ev.stopPropagation(); move(te.id, -1); } } }, '▼'))).reverse()));
+  }
+  const te = (e0.template || []).find((x) => x.id === TS_CARD.sel);
   if (te) {
     const se = (fn) => setEl(te.id, fn);
     if (te.kind === 'text') {
-      nodes.push(tlSeg(T('tl_bind'), TS_ITEM_BINDS.map(([b, key]) => [b, T(key)]), te.bind || '', (v) => v !== undefined && se((x) => { if (v) x.bind = v; else { delete x.bind; x.text = x.text || T('ts_text'); } }), 'ts-cb-'));
-      if (!te.bind) nodes.push(tsField(T('ts_text'), te.text || '', (v) => se((x) => { x.text = v; }), { type: 'text' }));
-      nodes.push(tsSwatch(T('ts_bg_color'), te.color, colors, (v) => se((x) => { x.color = v; })),
+      right.push(tlSeg(T('tl_bind'), TS_ITEM_BINDS.map(([b, key]) => [b, T(key)]), te.bind || '', (v) => v !== undefined && se((x) => { if (v) x.bind = v; else { delete x.bind; x.text = x.text || T('ts_text'); } }), 'ts-cb-'));
+      if (!te.bind) right.push(tsField(T('ts_text'), te.text || '', (v) => se((x) => { x.text = v; }), { type: 'text' }));
+      right.push(tsSwatch(T('ts_bg_color'), te.color, colors, (v) => se((x) => { x.color = v; })),
         tsSlider(T('ts_size'), Number(te.font_size) || 16, 11, 72, (v) => se((x) => { x.font_size = v; })),
         tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], te.weight, (v) => se((x) => { x.weight = v; }), 'ts-cw-'),
         tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], te.align || 'left', (v) => se((x) => { x.align = v; }), 'ts-ca-'),
         ...tsTextFont(te, se, 'ts-cf-'));
     }
-    if (te.kind === 'text') nodes.push(...tsTextBox(te, se, colors, 'ts-ctb-'));
-    if (te.kind === 'rect') nodes.push(tsSwatch(T(te.shape === 'line' ? 'ts_line_color' : 'ts_fill'), te.fill, colors, (v) => se((x) => { x.fill = v; })));
-    if ((te.kind === 'rect' && (!te.shape || te.shape === 'rect')) || te.kind === 'cover' || te.kind === 'image') nodes.push(tsSlider(T('ts_radius'), Number(te.radius) || 0, 0, 60, (v) => se((x) => { if (v) x.radius = v; else delete x.radius; })));
-    if (te.kind === 'rect') nodes.push(...tsRectStyle(te, se, colors));
-    if (te.kind === 'cover') nodes.push(tsFitSeg(te, se, 'ts-ccv', 'cover'),
+    if (te.kind === 'text') right.push(...tsTextBox(te, se, colors, 'ts-ctb-'));
+    if (te.kind === 'rect') right.push(tsSwatch(T(te.shape === 'line' ? 'ts_line_color' : 'ts_fill'), te.fill, colors, (v) => se((x) => { x.fill = v; })));
+    if ((te.kind === 'rect' && (!te.shape || te.shape === 'rect')) || te.kind === 'cover' || te.kind === 'image') right.push(tsSlider(T('ts_radius'), Number(te.radius) || 0, 0, 60, (v) => se((x) => { if (v) x.radius = v; else delete x.radius; })));
+    if (te.kind === 'rect') right.push(...tsRectStyle(te, se, colors));
+    if (te.kind === 'cover') right.push(tsFitSeg(te, se, 'ts-ccv', 'cover'),
       tsSwatch(T('tl_border'), te.border, colors, (v) => se((x) => { x.border = v; if (!x.border_w) x.border_w = 2; })),
       tsSlider(T('tl_border_w'), Number(te.border_w) || 0, 0, 16, (v) => se((x) => { if (v) x.border_w = v; else { delete x.border_w; delete x.border; } })));
-    if (te.kind === 'image') nodes.push(tsFitSeg(te, se, 'ts-cim', 'contain'));
-    if (te.kind === 'image') nodes.push(button(T('ts_replace_image'), () => tsPickCardImage(e0.id, te.id), { icon: 'image', key: 'ts-cimg' }));
-    nodes.push(tsSlider(T('tl_opacity'), Math.round((te.opacity === undefined ? 1 : Number(te.opacity)) * 100), 5, 100, (v) => se((x) => { if (v >= 100) delete x.opacity; else x.opacity = v / 100; })),
+    if (te.kind === 'image') right.push(tsFitSeg(te, se, 'ts-cim', 'contain'));
+    if (te.kind === 'image') right.push(button(T('ts_replace_image'), () => tsPickCardImage(e0.id, te.id), { icon: 'image', key: 'ts-cimg' }));
+    right.push(tsSlider(T('tl_opacity'), Math.round((te.opacity === undefined ? 1 : Number(te.opacity)) * 100), 5, 100, (v) => se((x) => { if (v >= 100) delete x.opacity; else x.opacity = v / 100; })),
       tlSeg(T('ts_visible'), [[true, T('tl_on')], [false, T('tl_off')]], !te.hidden,
         (v) => v !== undefined && se((x) => { if (v) delete x.hidden; else x.hidden = true; }), 'ts-cvis-'),
       tlSeg(T('tl_when'), [['', T('tl_when_always')], ['focused', T('tl_when_focused')], ['unfocused', T('tl_when_others')]], te.visible_when || '',
         (v) => v !== undefined && se((x) => { if (v) x.visible_when = v; else delete x.visible_when; }), 'ts-cwhen-'),
       button(C(618, 'Delete'), () => set((t) => { t.template = t.template.filter((y) => y.id !== te.id); if (!t.template.length) delete t.template; TS_CARD.sel = null; }), { icon: 'trash-can', key: 'ts-cdel', cls: 'danger' }));
   }
-  nodes.push(h('p', { class: 'ts-hint', text: T('tl_card_hint') }));
-  return nodes;
+  if (!own || !e0.template.some((x) => x.id === TS_CARD.sel)) {
+    const setItem = (i, v) => set((t) => { const a = Array.isArray(t.item) ? [...t.item] : [120, 160]; a[i] = v; t.item = a; });
+    right.push(h('h3', { text: T('tl_card') }), h('p', { class: 'ts-hint', text: T(own ? 'tl_cd_none' : 'tl_cd_pick') }),
+      tsSlider(T('tl_card_w'), it[0], 20, 640, (v) => setItem(0, v)),
+      tsSlider(T('tl_card_h'), it[1], 20, 480, (v) => setItem(1, v)));
+  }
+  right.push(h('p', { class: 'ts-hint', text: T('tl_card_hint') }));
+  let ov = document.getElementById('ts-cardfull');
+  const keep = ov ? [...ov.querySelectorAll('.ts-cf-col')].map((c) => c.scrollTop) : [];
+  if (!ov) {
+    ov = h('div', { id: 'ts-cardfull', class: 'ts-cardfull', role: 'dialog', 'aria-modal': 'true', tabindex: '-1' });
+    ov.addEventListener('keydown', (ev) => {
+      const mod = ev.ctrlKey || ev.metaKey;
+      const tg = ev.target;
+      const typing = tg && (tg.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(tg.tagName));
+      /* The page's own keys (Esc = Back, arrows = move between controls)
+       * stay out while the editor is open. */
+      if (['Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Backspace', 'Delete'].includes(ev.key) && !typing) ev.stopPropagation();
+      if ((ev.key === 'Delete' || ev.key === 'Backspace') && !typing) {
+        ev.preventDefault();
+        if (TS_CARD.sel) tsEdit((x) => { const l = tsOwnEls(x, TS.page).find((y) => y.id === TS.sel); if (l && l.template) { l.template = l.template.filter((y) => y.id !== TS_CARD.sel); if (!l.template.length) delete l.template; } TS_CARD.sel = null; });
+        return;
+      }
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); tsCardClose(); tsPaint(); return; }
+      if (mod && ev.key.toLowerCase() === 'z' && !typing) { ev.preventDefault(); tsUndo(ev.shiftKey); return; }
+      if (mod && ev.key.toLowerCase() === 'y' && !typing) { ev.preventDefault(); tsUndo(true); return; }
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+      if (d && !typing && TS_CARD.sel && TS_CARD.nudge) { ev.preventDefault(); TS_CARD.nudge(d[0] * (ev.shiftKey ? 5 : 0.5), d[1] * (ev.shiftKey ? 5 : 0.5)); }
+    });
+    document.body.append(ov);
+  }
+  const sel = (e0.template || []).find((x) => x.id === TS_CARD.sel);
+  TS_CARD.nudge = sel ? (dx, dy) => setEl(sel.id, (x) => {
+    const pc = (v, full) => (typeof v === 'string' && /%$/.test(v) ? parseFloat(v) : Number(v || 0) / full * 100);
+    const r1 = (v) => Math.round(v * 10) / 10 + '%';
+    x.pos = [r1(pc(x.pos && x.pos[0], it[0]) + dx), r1(pc(x.pos && x.pos[1], it[1]) + dy)];
+    if (!x.size) x.size = ['50%', '50%'];
+  }) : null;
+  document.body.classList.add('ts-cf-open');
+  ov.replaceChildren(
+    h('div', { class: 'ts-cf-head' }, h('h2', { text: T('tl_cd_full') + ' · ' + tsListName(e0) }),
+      button(T('tl_cd_done'), () => { tsCardClose(); tsPaint(); }, { icon: 'check', key: 'ts-cd-done', cls: 'primary' })),
+    h('div', { class: 'ts-cf-body' },
+      h('aside', { class: 'ts-cf-col ts-cf-left' }, ...left),
+      h('div', { class: 'ts-cf-col ts-cf-center' }, ...center),
+      h('aside', { class: 'ts-cf-col ts-cf-right' }, ...(sel ? [h('h3', { text: tsCardPieceName(sel) })] : []), ...right)));
+  ov.querySelectorAll('.ts-cf-col').forEach((c, i) => { if (keep[i]) c.scrollTop = keep[i]; });
+  if (!ov.contains(document.activeElement)) ov.focus({ preventScroll: true });
 }
 
 /* A picture for a card piece, uploaded into the theme's img/. */
@@ -1756,6 +1863,11 @@ function tsPaintStatus() { if (tsStatusBox) tsStatusBox.paint(); }
 
 function tsPaint() {
   const root = TS.root;
+  /* The full card editor lives as long as its list's panel is drawn. */
+  if (TS_CARD.full) {
+    TS_CARD.seen = false;
+    setTimeout(() => { if (TS_CARD.full && !TS_CARD.seen) tsCardClose(); }, 0);
+  }
   if (!root || !root.isConnected) return;
   /* The console's own screen ("Try on the Console", themelive.js). */
   if (TL.mode === 'live') { tlPaint(); return; }
@@ -1848,6 +1960,7 @@ window.addEventListener('beforeunload', (ev) => { if (TE.pending) { ev.preventDe
 /* Leaving the Studio sends what waits (as it was held: the next page may
  * load another theme into TE). */
 window.addEventListener('hashchange', () => {
+  if (TS_CARD.full) tsCardClose();
   if (!TE.pending || !TE.held || location.hash.includes('/themes/' + TE.held.id)) return;
   const held = TE.held;
   TE.pending = false;
