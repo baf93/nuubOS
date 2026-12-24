@@ -25,6 +25,14 @@ define NUUBUI_HOME_VENDOR_SLINT
 endef
 NUUBUI_HOME_POST_RSYNC_HOOKS += NUUBUI_HOME_VENDOR_SLINT
 
+# The Quick Menu's source, part of nuubUI without labwc (Cargo.toml has it
+# beside this package, as in package/nuubos).
+define NUUBUI_HOME_COPY_QUICK_MENU
+	rsync -a --delete $(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/nuubos-quick-menu/src/ $(@D)/quick-menu/
+	$(SED) 's#path = "../nuubos-quick-menu"#path = "quick-menu"#' $(@D)/Cargo.toml
+endef
+NUUBUI_HOME_POST_RSYNC_HOOKS += NUUBUI_HOME_COPY_QUICK_MENU
+
 # csrc/ (the small compositor); mesa3d for its headers only.
 NUUBUI_HOME_DEPENDENCIES += host-python3 libdrm libxkbcommon mesa3d wayland
 define NUUBUI_HOME_INSTALL_NOTICES
