@@ -255,7 +255,8 @@
           "weight": 900,
           "color": "#0b0918",
           "align": "center",
-          "uppercase": true
+          "uppercase": true,
+          "wrap": true
         },
         {
           "id": "tag",
@@ -306,7 +307,7 @@
             80
           ],
           "item": [
-            72,
+            124,
             70
           ],
           "gap": 8,

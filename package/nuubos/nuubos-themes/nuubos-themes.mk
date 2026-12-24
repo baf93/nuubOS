@@ -7,7 +7,7 @@
 NUUBOS_THEMES_VERSION = 0.2.0
 NUUBOS_THEMES_SITE = $(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/nuubos-themes/src
 NUUBOS_THEMES_SITE_METHOD = local
-NUUBOS_THEMES_LICENSE = GPL-3.0+
+NUUBOS_THEMES_LICENSE = GPL-3.0+, OFL-1.1 and Apache-2.0 (fonts)
 NUUBOS_THEMES_LICENSE_FILES = LICENSE
 # The theme compiler (docs/dev/theming.md): on the console for installs,
 # on the host to compile the built-in themes into the image (a change to
@@ -36,6 +36,11 @@ define NUUBOS_THEMES_INSTALL_FILES
 	for t in $$(ls $(@D)/themes); do \
 		(cd $(@D)/themes/$$t && find . -type f ! -path './compiled/*' \
 			-exec $(INSTALL) -D -m 0644 {} $(NUUBOS_THEMES_SHARE)/$$t/{} \;) || exit 1; \
+	done
+	# The Theme Studio's font catalogue (theming.md "Fonts"): free fonts
+	# (SIL OFL / Apache), copied into a theme when it picks one.
+	for f in $$(ls $(@D)/fonts); do \
+		$(INSTALL) -D -m 0644 $(@D)/fonts/$$f $(TARGET_DIR)/usr/share/nuubos/fonts/$$f || exit 1; \
 	done
 	# The default theme of 1.0 was a theme.conf: theme.json replaces it.
 	rm -f $(NUUBOS_THEMES_SHARE)/nuubos/theme.conf

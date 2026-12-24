@@ -148,8 +148,18 @@ pub fn studio_shot(req: &mut Request, dir: &str) -> Option<Response> {
 }
 
 /* GET /api/download?p=ABS */
+/* Downloads also read the fonts of the image: the Theme Studio's font
+ * catalogue (previews, and the copy it puts into a theme). */
+fn download_roots() -> Vec<String> {
+    let r = crate::root();
+    let mut v = roots();
+    v.push(format!("{r}/usr/share/nuubos/fonts"));
+    v.push(format!("{r}/usr/share/fonts"));
+    v
+}
+
 pub fn download(req: &mut Request) -> Option<Response> {
-    let Some(p) = inside(req.q("p"), &roots(), false).filter(|p| p.is_file()) else {
+    let Some(p) = inside(req.q("p"), &download_roots(), false).filter(|p| p.is_file()) else {
         return Some(Response::error(404, "path"));
     };
     match send_file(req.stream(), &p, true) {
@@ -164,15 +174,26 @@ pub fn download(req: &mut Request) -> Option<Response> {
  * kept unless replace=1 (BIOS files are replaced on purpose). Returns the
  * final path. */
 pub fn upload(req: &mut Request) -> Result<String, Response> {
-    let dir = match inside(req.q("dir"), &roots(), false).filter(|d| d.is_dir()) {
-        Some(d) => d,
-        None if req.q("mkdirs") == "1" => make_dirs(req.q("dir")).ok_or_else(|| Response::error(400, "dir"))?,
-        None => return Err(Response::error(400, "dir")),
+    /* With mkdirs=1 the name may carry folders below dir (the Theme
+     * Studio's img/x.png, fonts/x.ttf, sfx/x.wav), each a valid name. */
+    let full = req.q("name").to_owned();
+    let (sub, name) = match full.rsplit_once('/') {
+        Some((s, n)) if req.q("mkdirs") == "1" && !s.is_empty() && s.split('/').all(valid_name) => (Some(s.to_owned()), n.to_owned()),
+        Some(_) => return Err(Response::error(400, "name")),
+        None => (None, full),
     };
-    let name = req.q("name").to_owned();
     if !valid_name(&name) {
         return Err(Response::error(400, "name"));
     }
+    let want = match &sub {
+        Some(s) => format!("{}/{}", req.q("dir").trim_end_matches('/'), s),
+        None => req.q("dir").to_owned(),
+    };
+    let dir = match inside(&want, &roots(), false).filter(|d| d.is_dir()) {
+        Some(d) => d,
+        None if req.q("mkdirs") == "1" => make_dirs(&want).ok_or_else(|| Response::error(400, "dir"))?,
+        None => return Err(Response::error(400, "dir")),
+    };
     let dest = dir.join(&name);
     let replace = req.q("replace") == "1";
     if dest.exists() && (!replace || !dest.is_file()) {

@@ -2453,6 +2453,20 @@ pub fn handle_home_action(ui: &HomeWindow, action: &str) {
         "menu_right" if grid && ui.get_library_list() => page_grid(ui, 1),
         "menu_left" => if grid { move_grid(ui, -1, true) } else { move_column(ui, -1) },
         "menu_right" => if grid { move_grid(ui, 1, true) } else { move_column(ui, 1) },
+        /* An engine Home: L1/R1 go from list to list, L2/R2 page the
+         * focused one (themelists.rs jump_list, page_list). */
+        "page_prev" | "page_next" if !grid && crate::themelists::active() => {
+            if crate::themelists::jump_list(ui, if action == "page_prev" { -1 } else { 1 }) {
+                play_ui_sound("menu_right");
+            }
+            return;
+        }
+        "tab_prev" | "tab_next" if !grid && crate::themelists::active() => {
+            if crate::themelists::page_list(ui, if action == "tab_prev" { -1 } else { 1 }) {
+                play_ui_sound("menu_down");
+            }
+            return;
+        }
         "page_prev" | "page_next" if grid => {
             if switch_grid(ui, if action == "page_prev" { -1 } else { 1 }) {
                 play_ui_sound("menu_right");

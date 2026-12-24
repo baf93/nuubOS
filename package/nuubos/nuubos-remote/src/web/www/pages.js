@@ -844,8 +844,20 @@ function teMood(o) {
 }
 
 /* Saved on the console 0.7 s after the last change. */
-function teSchedule(render) {
+function teSchedule(render, now) {
   clearTimeout(TE.timer);
+  /* The Theme Studio with its sync off (the user 2026-12-24: "non per
+   * forza lo voglio vedere live"): the change stays on this page until
+   * it is sent. */
+  if (!now && typeof tsHold === 'function' && tsHold()) {
+    TE.pending = true;
+    TE.render = render;
+    TE.held = { id: TE.id, json: TE.json };
+    if (typeof tsPaintSync === 'function') tsPaintSync();
+    return;
+  }
+  TE.pending = false;
+  if (typeof tsPaintSync === 'function') tsPaintSync();
   TE.timer = setTimeout(async () => {
     TE.busy = true;
     if (render) render();
@@ -861,7 +873,7 @@ function teSchedule(render) {
     if (render) render();
     /* The Theme Studio's live view takes the console's new picture. */
     if (TE.ok && typeof tsAfterSave === 'function') tsAfterSave();
-  }, 700);
+  }, now ? 0 : 700);
 }
 
 function teChange(fn, render) {

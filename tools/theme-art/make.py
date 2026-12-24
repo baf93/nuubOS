@@ -11,9 +11,9 @@ kapow-burst.png (decorations of the side panels), kapow-dots.png (the
 tiled matte), and the comic game cards' parts: kapow-halftone.png (a
 transparent dot tile over covers) and kapow-pow.png (the focused card's
 sticker, its word set in the theme's own Comic Neue); for Cartridge:
-cartridge.jpg (a dark console shelf with slots) and cartridge-shell.png
+cartridge.jpg (dark ribbed console plastic) and cartridge-shell.png
 (a generic cartridge shell, the cover goes on its label: game_card.window
-10/19/80/62 %); for Jingle's Home: jingle-garland.png, jingle-bow.png (the
+11/12/78/78 % on a card of aspect 0.75); for Jingle's Home: jingle-garland.png, jingle-bow.png (the
 focused card's sticker), jingle-snow.png (a flake tile over covers); for
 Kapow's Home: kapow-bubble.png (a speech balloon); for Lounge:
 lounge-<system>.jpg (one picture per system in its registry colour); for
@@ -114,36 +114,39 @@ def kapow_pow():
 
 
 def cartridge_shell():
-    """A generic game cartridge: grey shell, grip ridges, a label recess
-    (the cover is drawn into it), a notch at the bottom edge."""
-    w, h = 400, 500
-    body = ('M 22 0 H 378 Q 400 0 400 22 V 470 Q 400 500 370 500 H 260 V 486 H 140 V 500 H 30 Q 0 500 0 470 V 22 Q 0 0 22 0 Z')
-    ridges = "".join(f'<rect x="{60 + i * 24}" y="18" width="12" height="54" rx="4" fill="#5d6370"/>' for i in range(12))
-    return svg('<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">'
-               '<stop offset="0" stop-color="#9aa1ad"/><stop offset="1" stop-color="#6f7684"/></linearGradient></defs>'
-               f'<path d="{body}" fill="url(#g)" stroke="#2c3038" stroke-width="6"/>'
+    """A generic game cartridge, portrait like a box: grey shell with the
+    top-right corner cut, grip ridges, a label recess with the card's own
+    proportions (game_card.window 11/12/78/78 % on aspect 0.75: the cover
+    is cropped once, to the card), a notch at the bottom edge."""
+    w, h = 400, 533
+    body = ('M 20 0 H 330 L 400 70 V 503 Q 400 533 370 533 H 262 V 516 H 138 V 533 H 30 Q 0 533 0 503 V 20 Q 0 0 20 0 Z')
+    ridges = "".join(f'<rect x="{56 + i * 22}" y="14" width="10" height="36" rx="4" fill="#5b616e"/>' for i in range(11))
+    return svg('<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+               '<stop offset="0" stop-color="#a3aab6"/><stop offset="1" stop-color="#6a717f"/></linearGradient></defs>'
+               f'<path d="{body}" fill="url(#g)" stroke="#262a31" stroke-width="6" stroke-linejoin="round"/>'
                f'{ridges}'
-               '<rect x="40" y="95" width="320" height="310" rx="10" fill="#3b404b"/>'
-               '<rect x="36" y="91" width="328" height="318" rx="12" fill="none" stroke="#2c3038" stroke-width="4"/>'
-               '<rect x="150" y="430" width="100" height="20" rx="6" fill="#4b515c"/>',
+               '<rect x="40" y="60" width="320" height="424" rx="10" fill="none" stroke="#2a2e36" stroke-width="5"/>'
+               '<rect x="44" y="64" width="312" height="416" rx="8" fill="#353a44"/>'
+               '<rect x="160" y="494" width="80" height="12" rx="5" fill="#4b515c"/>',
                w=w, h=h)
 
 
 def cartridge():
-    """A console shelf: dark plastic with a row of slots and soft light."""
+    """Dark console plastic: fine horizontal ribs over the whole page (no
+    shelf band that a list would have to line up with), a soft sheen and a
+    vignette."""
     defs = ('<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
-            '<stop offset="0" stop-color="#1c1f26"/><stop offset="1" stop-color="#0d0f13"/></linearGradient>'
-            '<linearGradient id="slot" x1="0" y1="0" x2="0" y2="1">'
-            '<stop offset="0" stop-color="#050608"/><stop offset="1" stop-color="#15181e"/></linearGradient>')
+            '<stop offset="0" stop-color="#1d2028"/><stop offset="1" stop-color="#0c0e12"/></linearGradient>'
+            '<radialGradient id="sheen" cx="0.3" cy="0.15" r="0.9">'
+            '<stop offset="0" stop-color="#ffffff" stop-opacity="0.07"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>'
+            '<radialGradient id="vig" cx="0.5" cy="0.5" r="0.75">'
+            '<stop offset="0.6" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity="0.45"/></radialGradient>')
     b = [f'<rect width="{W}" height="{H}" fill="url(#bg)"/>']
-    for y in (300, 760):
-        b.append(f'<rect x="0" y="{y - 40}" width="{W}" height="120" fill="#22262e"/>')
-        b.append(f'<rect x="0" y="{y - 40}" width="{W}" height="3" fill="#3a3f4a"/>')
-        for i in range(9):
-            x = 60 + i * 210
-            b.append(f'<rect x="{x}" y="{y}" width="170" height="26" rx="8" fill="url(#slot)" stroke="#2f343e" stroke-width="3"/>')
-    for i in range(0, W, 6):
-        b.append(f'<rect x="{i}" y="0" width="1" height="{H}" fill="#ffffff" opacity="0.015"/>')
+    for y in range(0, H, 8):
+        b.append(f'<rect x="0" y="{y}" width="{W}" height="1" fill="#ffffff" opacity="0.025"/>')
+        b.append(f'<rect x="0" y="{y + 1}" width="{W}" height="1" fill="#000000" opacity="0.18"/>')
+    b.append(f'<rect width="{W}" height="{H}" fill="url(#sheen)"/>')
+    b.append(f'<rect width="{W}" height="{H}" fill="url(#vig)"/>')
     return svg("".join(b), defs)
 
 
@@ -201,7 +204,7 @@ def jingle():
 
 
 def kapow():
-    """Comic-book page: a burst of rays, halftone dots, a few starbursts."""
+    """Comic-book page: a burst of rays, halftone dots, speed lines."""
     r = random.Random(1938)
     cx, cy = W * 0.5, H * 0.46
     defs = ('<radialGradient id="glow" cx="0.5" cy="0.46" r="0.75">'
@@ -230,9 +233,9 @@ def kapow():
             pts.append(f"{x + rr * math.cos(a):.0f},{y + rr * math.sin(a):.0f}")
         return (f'<polygon points="{" ".join(pts)}" fill="#0b0918" transform="translate(9,9)"/>'
                 f'<polygon points="{" ".join(pts)}" fill="{col}" stroke="#0b0918" stroke-width="6"/>')
-    for x, y, R, col in ((150, 140, 110, "#ffd23f"), (1790, 960, 140, "#ff4d6d"), (1760, 130, 70, "#3ec7ff"),
-                         (120, 950, 80, "#ffd23f")):
-        b.append(burst(x, y, R, col))
+    # No starbursts on the page (2026-12-24): in the corners every screen
+    # shape covered them by half with cards and bars; the comic look is the
+    # balloon, the POW sticker and the halftone.
     # Speed lines along the edges.
     for _ in range(40):
         y = r.uniform(0, H)

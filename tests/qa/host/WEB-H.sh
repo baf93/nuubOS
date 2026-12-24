@@ -98,7 +98,7 @@ if [ -x "$tb" ]; then
       --dump-dom "http://127.0.0.1:$dport/probe.html#/themes/qa2" > "$dw/probe.html" 2>/dev/null
   kill "$dsrv" 2>/dev/null
   ilines=$(python3 -I -c 'import html,re,sys; m=re.search(r"<pre id=\"qa-out\">(.*?)</pre>", open(sys.argv[1]).read(), re.S); print(html.unescape(m.group(1)) if m else "BAD no result")' "$dw/interact.html")
-  if [ -n "$ilines" ] && ! printf '%s\n' "$ilines" | grep -q '^BAD'; then qa_ok "Studio by hand: $(printf '%s\n' "$ilines" | grep -c '^ok') steps (guide, section in, stored, undo, Settings switch, Overall Style)"
+  if [ -n "$ilines" ] && ! printf '%s\n' "$ilines" | grep -q '^BAD'; then qa_ok "Studio by hand: $(printf '%s\n' "$ilines" | grep -c '^ok') steps (guide, section in, stored, undo, card editor, Settings switch, Overall Style)"
   else qa_bad "Studio by hand: $(printf '%s\n' "$ilines" | grep '^BAD' | head -2 | tr '\n' ' ')"; fi
   # Every field of every scene changes its canvas (lib/studio/probe.js).
   plines=$(python3 -I -c 'import html,re,sys; m=re.search(r"<pre id=\"qa-out\">(.*?)</pre>", open(sys.argv[1]).read(), re.S); print(html.unescape(m.group(1)) if m else "BAD no result")' "$dw/probe.html")

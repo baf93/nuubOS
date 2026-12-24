@@ -166,7 +166,7 @@
         {
           "id": "h1",
           "kind": "text",
-          "bind": "user.name",
+          "bind": "section.title",
           "pos": [
             "3%",
             44
@@ -191,7 +191,7 @@
           ],
           "size": [
             "30%",
-            182
+            196
           ],
           "item": [
             140,
@@ -260,7 +260,7 @@
           "kind": "rect",
           "pos": [
             "3%",
-            254
+            268
           ],
           "size": [
             "30%",
@@ -275,11 +275,11 @@
           "layout": "list",
           "pos": [
             "3%",
-            260
+            274
           ],
           "size": [
             "30%",
-            70
+            60
           ],
           "item": [
             140,
@@ -348,7 +348,7 @@
           "kind": "rect",
           "pos": [
             "3%",
-            334
+            340
           ],
           "size": [
             "30%",
@@ -363,11 +363,11 @@
           "layout": "list",
           "pos": [
             "3%",
-            340
+            346
           ],
           "size": [
             "30%",
-            92
+            86
           ],
           "item": [
             140,
@@ -377,7 +377,7 @@
           "ring": false,
           "nav": {
             "up": "collections",
-            "right": "recent"
+            "right": "games"
           },
           "template": [
             {
@@ -458,7 +458,7 @@
           ],
           "size": [
             "61%",
-            266
+            366
           ],
           "item": [
             280,
@@ -468,8 +468,7 @@
           "ring": false,
           "scope": "follow:sys",
           "nav": {
-            "left": "sys",
-            "down": "recent"
+            "left": "sys"
           },
           "template": [
             {
@@ -495,7 +494,7 @@
                 "10%"
               ],
               "size": [
-                "62%",
+                "94%",
                 "80%"
               ],
               "font_size": 13,
@@ -512,133 +511,12 @@
                 "10%"
               ],
               "size": [
-                "62%",
+                "94%",
                 "80%"
               ],
               "font_size": 13,
               "color": "accent",
               "visible_when": "unfocused",
-              "font": "title"
-            },
-            {
-              "id": "gdt",
-              "kind": "text",
-              "bind": "item.detail",
-              "pos": [
-                "68%",
-                "10%"
-              ],
-              "size": [
-                "30%",
-                "80%"
-              ],
-              "font_size": 11,
-              "color": "text-secondary",
-              "align": "right",
-              "font": "title"
-            }
-          ]
-        },
-        {
-          "id": "div2",
-          "kind": "rect",
-          "pos": [
-            "36%",
-            336
-          ],
-          "size": [
-            "61%",
-            1
-          ],
-          "fill": "border"
-        },
-        {
-          "id": "recent",
-          "kind": "list",
-          "bind": "recent",
-          "layout": "list",
-          "pos": [
-            "36%",
-            342
-          ],
-          "size": [
-            "61%",
-            90
-          ],
-          "item": [
-            280,
-            22
-          ],
-          "gap": 2,
-          "ring": false,
-          "nav": {
-            "up": "games",
-            "left": "apps"
-          },
-          "template": [
-            {
-              "id": "rsel",
-              "kind": "rect",
-              "pos": [
-                0,
-                0
-              ],
-              "size": [
-                "100%",
-                "100%"
-              ],
-              "fill": "accent",
-              "visible_when": "focused"
-            },
-            {
-              "id": "ron",
-              "kind": "text",
-              "bind": "item.title",
-              "pos": [
-                6,
-                "10%"
-              ],
-              "size": [
-                "62%",
-                "80%"
-              ],
-              "font_size": 12,
-              "color": "#000000",
-              "visible_when": "focused",
-              "font": "title"
-            },
-            {
-              "id": "roff",
-              "kind": "text",
-              "bind": "item.title",
-              "pos": [
-                6,
-                "10%"
-              ],
-              "size": [
-                "62%",
-                "80%"
-              ],
-              "font_size": 12,
-              "color": "accent",
-              "visible_when": "unfocused",
-              "font": "title"
-            },
-            {
-              "id": "rdt",
-              "kind": "text",
-              "bind": "item.detail",
-              "pos": [
-                "68%",
-                "10%"
-              ],
-              "size": [
-                "30%",
-                "80%"
-              ],
-              "font_size": 11,
-              "color": "text-secondary",
-              "align": "right",
               "font": "title"
             }
           ]

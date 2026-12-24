@@ -1296,7 +1296,9 @@ export component QuickMenuWindow inherits Window {
         + (root.selected-index == 3 || root.selected-index == 5 || root.selected-index == 33 || root.selected-index == 34
             ? root.slider-row-height : root.row-height);
     property <length> viewport-top: root.header-height + 6px;
-    property <length> viewport-bottom: root.height - root.footer-height - 8px;
+    /* In the panel's coordinates: a sheet is 2 x sheet-m shorter (Jingle's
+     * last row went under the footer, the user 2026-12-24). */
+    property <length> viewport-bottom: root.height - 2 * root.sheet-m - root.footer-height - 8px;
     /* Keep the focused row inside the viewport; section header of the first
      * section stays visible when scrolled to the top. */
     property <length> scroll: min(

@@ -5,7 +5,10 @@ import json, os, shutil, struct, subprocess, sys, tempfile, zlib
 
 here = os.path.dirname(os.path.abspath(__file__))
 builtins = os.path.join(here, '..', 'src', 'themes')
-exe = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, '..', '..', '..', '..', '.cache', 'nuubos', 'themec-target', 'release', 'nuubos-theme-build')
+# The compiler of the last build (output/h700/host) when there is one: the
+# .cache tools build goes stale between builds.
+out = os.path.join(here, '..', '..', '..', '..', 'output', 'h700', 'host', 'bin', 'nuubos-theme-build')
+exe = sys.argv[1] if len(sys.argv) > 1 else out if os.access(out, os.X_OK) else os.path.join(here, '..', '..', '..', '..', '.cache', 'nuubos', 'themec-target', 'release', 'nuubos-theme-build')
 t = tempfile.mkdtemp()
 fails = 0
 
@@ -351,6 +354,19 @@ lay = open(os.path.join(tf, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 els
 check('text font and capitals as P rows', rc == 0 and 'WARN' not in out and 'P\thome\thl\tfont\ttitle' in lay and 'P\thome\thl\tuppercase\ttrue' in lay, out + lay)
 badtf = json.loads(json.dumps(TF)); badtf['home']['elements'][-1]['font'] = 'comic'
 refused('badtextfont', base(id='badtextfont', screens=badtf), 'value')
+# A font file of the theme on an element (the Studio's catalogue copies
+# its pick into fonts/), and a bar piece's own icon.
+FF = json.loads(json.dumps(TF)); FF['home']['elements'][-1]['font'] = 'fonts/Pick.ttf'
+FF['home']['elements'].append({'id': 'bat', 'kind': 'battery', 'pos': [300, 8], 'size': [90, 34], 'show': 'both', 'icon': 'img/bat.png'})
+ff = theme('elfont', base(id='elfont', screens=FF), ['fonts/Pick.ttf', 'img/bat.png'])
+rc, out = build(ff)
+lay = open(os.path.join(ff, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('element font file and bar icon as P rows', rc == 0 and 'WARN' not in out and 'P\thome\thl\tfont\tfonts/Pick.ttf' in lay and 'P\thome\tbat\ticon\timg/bat.png' in lay, out + lay)
+refused('elfontgone', base(id='elfontgone', screens=FF), 'asset', ['img/bat.png'])
+badfx = json.loads(json.dumps(FF)); badfx['home']['elements'][-2]['font'] = 'fonts/Pick.woff'
+refused('elfontext', base(id='elfontext', screens=badfx), 'asset', ['fonts/Pick.woff', 'img/bat.png'])
+badic = json.loads(json.dumps(FF)); badic['home']['elements'][-2]['icon'] = 'img/bat.png'
+refused('iconontext', base(id='iconontext', screens=badic), 'value', ['fonts/Pick.ttf', 'img/bat.png'])
 badup = json.loads(json.dumps(TF)); badup['home']['elements'][-1]['uppercase'] = 'yes'
 refused('baduppercase', base(id='baduppercase', screens=badup), 'value')
 # Game Details as parts (theming.md "Game Details parts"): no list, the

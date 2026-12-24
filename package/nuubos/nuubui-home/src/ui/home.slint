@@ -1015,6 +1015,7 @@ component ActionHint inherits HorizontalLayout {
     in property <length> text-size: -1px;
     in property <int> weight: 0;
     in property <bool> title-font: Look.hint-font-title;
+    in property <string> family: "";
     in property <bool> upper: Look.hint-upper;
     in property <int> show: Look.hint-show;
     spacing: 8px;
@@ -1035,7 +1036,7 @@ component ActionHint inherits HorizontalLayout {
         color: Look.pick(root.ink, Look.pick(Look.hint-text, Theme.text-secondary));
         font-size: (root.text-size > 0 ? root.text-size : Look.hint-size > 0 ? Look.hint-size : 16px) * Theme.text-scale;
         font-weight: root.weight > 0 ? root.weight : Look.hint-weight > 0 ? Look.hint-weight : 500;
-        font-family: Look.font(root.title-font);
+        font-family: Look.fam(root.family, root.title-font);
         vertical-alignment: center;
     }
 }
@@ -1502,7 +1503,7 @@ component HomeCardView inherits Rectangle {
     property <length> tag-size: max(10px, min(14px, root.height * 0.08));
     /* Tile icon/label colour: unselected rows recede without an extra
      * blended layer. */
-    property <color> ink: root.dimmed ? Theme.dimmed : root.focused ? Theme.on-secondary-container : #c9cdd3;
+    property <color> ink: root.dimmed ? Theme.dimmed : root.focused ? Theme.on-secondary-container : Theme.text.mix(Theme.text-secondary, 0.43);
 
     /* Comic panels (Look.card-*): the face leaves room for a hard shadow
      * in the ink, inside the card's bounds (its cached layer). */
@@ -2592,11 +2593,25 @@ component DetailChipView inherits Rectangle {
     accessible-id: "t:chip";
     in property <DetailChip> chip;
     in property <float> s: 1.0;
+    /* A theme's chips element (theming.md "Round 5"): fill, words'
+     * colour, outline, corner (negative = pill), weight, font, capitals;
+     * transparent / 0 = nuubOS's. A warning keeps its colour. */
+    in property <color> fill;
+    in property <color> words;
+    in property <color> line;
+    in property <length> line-w;
+    in property <length> corner: -1px;
+    in property <int> weight;
+    in property <bool> title-font;
+    in property <string> family: "";
+    in property <bool> upper;
 
-    property <color> ink: root.chip.warn ? Theme.warning : root.chip.icon == 1 ? Theme.notice : Theme.text-secondary;
+    property <color> ink: root.chip.warn ? Theme.warning : root.words.alpha > 0 ? root.words : root.chip.icon == 1 ? Theme.notice : Theme.text-secondary;
     height: 26px * root.s;
-    border-radius: self.height / 2;
-    background: root.chip.warn ? Theme.warning.transparentize(0.86) : Theme.surface-container-high.transparentize(0.35);
+    border-radius: root.corner >= 0 ? min(root.corner, self.height / 2) : self.height / 2;
+    border-width: root.line-w;
+    border-color: root.line;
+    background: root.chip.warn ? Theme.warning.transparentize(0.86) : Look.pick(root.fill, Theme.surface-container-high.transparentize(0.35));
     HorizontalLayout {
         padding-left: 10px * root.s; padding-right: 11px * root.s;
         spacing: 6px * root.s;
@@ -2608,10 +2623,11 @@ component DetailChipView inherits Rectangle {
         /* Elides when the row is too narrow (720x720, 640x480): the
          * layout shrinks the chips instead of cutting them at the edge. */
         Text {
-            text: root.chip.text;
-            color: root.chip.warn ? Theme.warning : Theme.text;
+            text: root.upper ? root.chip.text.to-uppercase() : root.chip.text;
+            color: root.chip.warn ? Theme.warning : Look.pick(root.words, Theme.text);
             font-size: (13px * root.s) * Theme.text-scale;
-            font-weight: 500;
+            font-weight: root.weight > 0 ? root.weight : 500;
+            font-family: Look.fam(root.family, root.title-font);
             vertical-alignment: center;
             overflow: elide;
             min-width: 24px * root.s;
@@ -2626,6 +2642,15 @@ component DetailChipView inherits Rectangle {
 component ChipFlow inherits Rectangle {
     in property <[DetailChip]> chips;
     in property <float> s: 1.0;
+    in property <color> fill;
+    in property <color> words;
+    in property <color> line;
+    in property <length> line-w;
+    in property <length> corner: -1px;
+    in property <int> weight;
+    in property <bool> title-font;
+    in property <string> family: "";
+    in property <bool> upper;
     property <length> gap: 6px * root.s;
     property <length> row-h: 26px * root.s;
     property <int> n: min(5, root.chips.length);
@@ -2653,6 +2678,8 @@ component ChipFlow inherits Rectangle {
     height: root.rows * root.row-h + max(0, root.rows - 1) * root.gap;
     c0 := DetailChipView {
         chip: root.n > 0 ? root.chips[0] : { icon: 0, text: "", warn: false };
+        fill: root.fill; words: root.words; line: root.line; line-w: root.line-w;
+        corner: root.corner; weight: root.weight; title-font: root.title-font; family: root.family; upper: root.upper;
         s: root.s;
         x: root.x0;
         y: root.r0 * (root.row-h + root.gap);
@@ -2661,6 +2688,8 @@ component ChipFlow inherits Rectangle {
     }
     c1 := DetailChipView {
         chip: root.n > 1 ? root.chips[1] : { icon: 0, text: "", warn: false };
+        fill: root.fill; words: root.words; line: root.line; line-w: root.line-w;
+        corner: root.corner; weight: root.weight; title-font: root.title-font; family: root.family; upper: root.upper;
         s: root.s;
         x: root.x1;
         y: root.r1 * (root.row-h + root.gap);
@@ -2669,6 +2698,8 @@ component ChipFlow inherits Rectangle {
     }
     c2 := DetailChipView {
         chip: root.n > 2 ? root.chips[2] : { icon: 0, text: "", warn: false };
+        fill: root.fill; words: root.words; line: root.line; line-w: root.line-w;
+        corner: root.corner; weight: root.weight; title-font: root.title-font; family: root.family; upper: root.upper;
         s: root.s;
         x: root.x2;
         y: root.r2 * (root.row-h + root.gap);
@@ -2677,6 +2708,8 @@ component ChipFlow inherits Rectangle {
     }
     c3 := DetailChipView {
         chip: root.n > 3 ? root.chips[3] : { icon: 0, text: "", warn: false };
+        fill: root.fill; words: root.words; line: root.line; line-w: root.line-w;
+        corner: root.corner; weight: root.weight; title-font: root.title-font; family: root.family; upper: root.upper;
         s: root.s;
         x: root.x3;
         y: root.r3 * (root.row-h + root.gap);
@@ -2685,6 +2718,8 @@ component ChipFlow inherits Rectangle {
     }
     c4 := DetailChipView {
         chip: root.n > 4 ? root.chips[4] : { icon: 0, text: "", warn: false };
+        fill: root.fill; words: root.words; line: root.line; line-w: root.line-w;
+        corner: root.corner; weight: root.weight; title-font: root.title-font; family: root.family; upper: root.upper;
         s: root.s;
         x: root.x4;
         y: root.r4 * (root.row-h + root.gap);
@@ -3504,6 +3539,10 @@ export struct ThemeEl {
     /* A text in the theme's title font, in capitals. */
     title-font: bool,
     upper: bool,
+    /* A font file of the theme (its family; "" = ui / title). */
+    family: string,
+    /* A bar piece's own icon (theme.json `icon`); icon-ok = it loaded. */
+    icon-ok: bool,
     /* The theme set a colour / a text size (bar pieces and hints keep
      * the bar's style otherwise). */
     inked: bool,
@@ -3528,6 +3567,9 @@ export struct ThemeEl {
     spacing: length,
     tshadow: color,
     shadow-color: color,
+    /* The theme set a radius (0 = square): Game Details' chips are
+     * pills otherwise. */
+    cornered: bool,
 }
 
 /* A list of the theme's Home engine (theming.md "Home engine"): any
@@ -3554,6 +3596,9 @@ export struct ThemeList {
     ring: bool,
     /* false: no cover art on nuubOS's cards (titles only). */
     covers: bool,
+    /* Another list follows this one: its chosen card stays marked
+     * while the focus is elsewhere; other lists show no focus then. */
+    led: bool,
     center: bool,
     vertical: bool,
     items: [HomeCard],
@@ -3745,8 +3790,9 @@ component ThemeGallery inherits Rectangle {
         visible: abs(i - root.index) <= 2;
         width: root.card-w * self.k;
         height: root.card-h * self.k;
-        x: (root.width - self.width) / 2 + (i - root.index) * root.step;
-        y: root.card-y + (root.card-h - self.height) / 2;
+        /* From the target size (an animated one restarts the move). */
+        x: (root.width - root.card-w * self.k) / 2 + (i - root.index) * root.step;
+        y: root.card-y + (root.card-h - root.card-h * self.k) / 2;
         opacity: self.on ? 1.0 : 0.45;
         animate x, width, height, opacity { duration: 180ms; easing: ease-out; }
         Rectangle {
@@ -3835,7 +3881,14 @@ component TopBarItem inherits Rectangle {
     in property <length> text-size: -1px;
     in property <int> weight: 0;
     in property <bool> title-font: Look.bar-font-title;
+    in property <string> family: "";
     in property <bool> upper: Look.bar-upper;
+    /* 0 the piece's own, 1 icon and words, 2 the icon only, 3 the words
+     * only (battery: the percentage; user: the name). */
+    in property <int> show: 0;
+    /* The theme's own icon in place of nuubOS's (bar pieces' `icon`). */
+    in property <image> icon;
+    in property <bool> icon-ok;
     property <color> word-ink: Look.pick(root.ink, Look.pick(Look.bar-text, Theme.text));
     /* Icons: tinted only when the theme or the element sets a colour. */
     property <color> icon-ink: Look.pick(root.ink, Look.bar-text);
@@ -3843,13 +3896,21 @@ component TopBarItem inherits Rectangle {
     property <int> word-weight: root.weight > 0 ? root.weight : Look.bar-weight > 0 ? Look.bar-weight : 500;
     property <bool> has-battery: root.battery-state != "absent";
     property <length> audio-w: (root.bt-audio ? 30px : 0px) + (root.muted ? 30px : 0px);
-    width: root.kind == "user" ? 38px + min(200px, name-measure.preferred-width)
+    /* What the piece shows (show): its icon, its words. */
+    property <bool> show-icon: root.show != 3;
+    property <bool> show-words: root.kind == "battery_percent" || root.show == 3
+        || (root.show == 1 && (root.kind == "battery" || root.kind == "user"))
+        || (root.show == 0 && root.kind == "user");
+    property <length> pct-w: max(48px, pct-measure.preferred-width + 4px);
+    property <bool> wifi-on: root.wifi == "connected";
+    width: root.kind == "user" ? (root.show-icon ? 38px : 0px) + (root.show-words ? min(200px, name-measure.preferred-width) : 0px)
         : root.kind == "clock" ? max(76px, clock-measure.preferred-width + 8px)
         : root.kind == "controllers" ? root.controllers.length * 34px
         : root.kind == "audio" ? max(0px, root.audio-w - 8px)
         : root.kind == "wifi" ? 25px
-        : root.kind == "battery" ? (root.has-battery ? 32px : 0px)
-        : root.kind == "battery_percent" ? (root.has-battery ? 48px : 0px)
+        : root.kind == "battery" || root.kind == "battery_percent"
+            ? (root.has-battery ? (root.kind == "battery" && root.show-icon ? 32px : 0px)
+                + (root.show-words ? root.pct-w + (root.kind == "battery" && root.show-icon ? 4px : 0px) : 0px) : 0px)
         : 0px;
     height: 50px;
     name-measure := Text {
@@ -3857,76 +3918,106 @@ component TopBarItem inherits Rectangle {
         text: root.upper ? root.user.to-uppercase() : root.user;
         font-size: root.word-size;
         font-weight: root.word-weight;
-        font-family: Look.font(root.title-font);
+        font-family: Look.fam(root.family, root.title-font);
     }
     clock-measure := Text {
         visible: false;
         text: root.clock;
         font-size: root.word-size;
         font-weight: root.word-weight;
-        font-family: Look.font(root.title-font);
+        font-family: Look.fam(root.family, root.title-font);
     }
-    if root.kind == "user": Rectangle {
+    pct-measure := Text {
+        visible: false;
+        text: root.battery-label;
+        font-size: root.text-size > 0 || Look.bar-size > 0 ? root.word-size - 1px : 18px;
+        font-weight: root.weight > 0 ? root.weight : Look.bar-weight > 0 ? Look.bar-weight : 700;
+        font-family: Look.fam(root.family, root.title-font);
+    }
+    if root.kind == "user" && root.show-icon: Rectangle {
         x: 0; y: 11px; width: 28px; height: 28px;
         border-radius: self.width * 0.22;
-        background: root.avatar-ok ? Theme.accent : Theme.border-soft;
+        background: root.avatar-ok ? Theme.accent : root.icon-ok ? transparent : Theme.border-soft;
         Rectangle {
             x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
             border-radius: self.width * 0.22;
-            background: Theme.avatar-fill;
+            background: root.icon-ok && !root.avatar-ok ? transparent : Theme.avatar-fill;
         }
         Image {
             x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
             source: root.avatar; image-fit: contain; visible: root.avatar-ok;
         }
+        /* Nobody's picture: the theme's icon, else nuubOS's in the bar colour. */
+        Image {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            source: root.icon; image-fit: contain; visible: !root.avatar-ok && root.icon-ok;
+        }
         Image {
             x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
-            source: @image-url("assets/icons/user.svg"); image-fit: contain; visible: !root.avatar-ok;
+            source: @image-url("assets/icons/user.svg"); image-fit: contain; visible: !root.avatar-ok && !root.icon-ok;
+            colorize: root.icon-ink;
         }
     }
-    if root.kind == "user": Text {
-        x: 38px; y: 0; width: parent.width - 38px; height: parent.height;
+    if root.kind == "user" && root.show-words: Text {
+        x: root.show-icon ? 38px : 0px; y: 0; width: parent.width - self.x; height: parent.height;
         vertical-alignment: center;
         text: root.upper ? root.user.to-uppercase() : root.user; color: root.word-ink;
-        font-size: root.word-size; font-weight: root.word-weight; font-family: Look.font(root.title-font); overflow: elide;
+        font-size: root.word-size; font-weight: root.word-weight; font-family: Look.fam(root.family, root.title-font); overflow: elide;
     }
     if root.kind == "clock": Text {
         x: 0; y: 0; width: parent.width; height: parent.height;
         horizontal-alignment: center; vertical-alignment: center;
         text: root.clock; color: root.word-ink;
-        font-size: root.word-size; font-weight: root.word-weight; font-family: Look.font(root.title-font);
+        font-size: root.word-size; font-weight: root.word-weight; font-family: Look.fam(root.family, root.title-font);
     }
-    if root.kind == "controllers": Rectangle {
+    if root.kind == "controllers" && !root.icon-ok: Rectangle {
         for c[i] in root.controllers: ControllerStatus {
             x: i * 34px; y: 0px;
             player: c.player; battery-percent: c.battery; ink: root.icon-ink;
         }
     }
+    /* The theme's icon once per controller. */
+    if root.kind == "controllers" && root.icon-ok: Rectangle {
+        for c[i] in root.controllers: Image {
+            x: i * 34px + 3px; y: 12px; width: 26px; height: 26px;
+            source: root.icon; image-fit: contain;
+        }
+    }
     if root.kind == "audio" && root.bt-audio: Image {
         x: 0; y: 14px; width: 22px; height: 22px;
-        source: @image-url("assets/icons/headphones.svg"); image-fit: contain;
-        colorize: root.icon-ink;
+        source: root.icon-ok ? root.icon : @image-url("assets/icons/headphones.svg"); image-fit: contain;
+        colorize: root.icon-ok ? transparent : root.icon-ink;
     }
     if root.kind == "audio" && root.muted: Image {
         x: root.bt-audio ? 30px : 0px; y: 14px; width: 22px; height: 22px;
         source: @image-url("assets/icons/volume-xmark.svg"); image-fit: contain;
         colorize: Look.pick(root.ink, Look.pick(Look.bar-text, #d9dce1));
     }
-    if root.kind == "wifi": WifiStatus { x: 0; y: 0px; state: root.wifi; ink: root.icon-ink; }
-    if root.kind == "battery" && root.has-battery: BatteryGlyph {
+    if root.kind == "wifi" && !root.icon-ok: WifiStatus { x: 0; y: 0px; state: root.wifi; ink: root.icon-ink; }
+    /* The theme's icon: faint while not connected. */
+    if root.kind == "wifi" && root.icon-ok: Image {
+        x: 0; y: 12px; width: 25px; height: 25px;
+        source: root.icon; image-fit: contain;
+        opacity: root.wifi-on ? 1 : 0.35;
+    }
+    if root.kind == "battery" && root.has-battery && root.show-icon && !root.icon-ok: BatteryGlyph {
         x: 0; y: 13px;
         percent: root.battery;
         charging: root.battery-state == "charging";
         battery-saver: root.saver;
         ink: root.icon-ink;
     }
-    if root.kind == "battery_percent" && root.has-battery: Text {
-        x: 0; y: 14px; width: 48px; height: 24px;
+    if root.kind == "battery" && root.has-battery && root.show-icon && root.icon-ok: Image {
+        x: 0; y: 11px; width: 30px; height: 28px;
+        source: root.icon; image-fit: contain;
+    }
+    if (root.kind == "battery_percent" || root.kind == "battery") && root.has-battery && root.show-words: Text {
+        x: parent.width - self.width; y: 14px; width: root.pct-w; height: 24px;
         horizontal-alignment: right; vertical-alignment: center;
         text: root.battery-label; color: Look.pick(root.ink, Look.pick(Look.bar-text, #e5e7eb));
         font-size: root.text-size > 0 || Look.bar-size > 0 ? root.word-size - 1px : 18px;
         font-weight: root.weight > 0 ? root.weight : Look.bar-weight > 0 ? Look.bar-weight : 700;
-        font-family: Look.font(root.title-font);
+        font-family: Look.fam(root.family, root.title-font);
     }
 }
 
@@ -3986,29 +4077,33 @@ component ThemeWords inherits Rectangle {
     in property <color> ink;
     in property <int> weight: 400;
     property <length> drop: max(1px, root.size * 0.07);
+    /* Several lines that do not fit: from the top, the last one elided
+     * (centred, the box showed a middle line, the user 2026-12-24). */
+    property <bool> tall: root.el.wrap && main.preferred-height > root.height;
+    property <TextVerticalAlignment> va: root.tall || root.el.valign == 1 ? TextVerticalAlignment.top : root.el.valign == 2 ? TextVerticalAlignment.bottom : TextVerticalAlignment.center;
     if root.el.tshadow.alpha > 0: Text {
         x: root.drop; y: root.drop; width: parent.width; height: parent.height;
         text: root.words;
         color: root.el.tshadow;
         font-size: root.size;
         font-weight: root.weight;
-        font-family: Look.font(root.el.title-font);
+        font-family: Look.fam(root.el.family, root.el.title-font);
         letter-spacing: root.el.spacing;
         horizontal-alignment: root.el.align == 1 ? center : root.el.align == 2 ? right : left;
-        vertical-alignment: root.el.valign == 1 ? top : root.el.valign == 2 ? bottom : center;
+        vertical-alignment: root.va;
         wrap: root.el.wrap ? word-wrap : no-wrap;
         overflow: elide;
     }
-    Text {
+    main := Text {
         width: parent.width; height: parent.height;
         text: root.words;
         color: root.ink;
         font-size: root.size;
         font-weight: root.weight;
-        font-family: Look.font(root.el.title-font);
+        font-family: Look.fam(root.el.family, root.el.title-font);
         letter-spacing: root.el.spacing;
         horizontal-alignment: root.el.align == 1 ? center : root.el.align == 2 ? right : left;
-        vertical-alignment: root.el.valign == 1 ? top : root.el.valign == 2 ? bottom : center;
+        vertical-alignment: root.va;
         wrap: root.el.wrap ? word-wrap : no-wrap;
         overflow: elide;
     }
@@ -4056,18 +4151,22 @@ component ThemeElView inherits Rectangle {
             text-size: root.el.sized ? root.el.size : -1px;
             weight: root.el.weight;
             title-font: root.el.title-font || Look.bar-font-title;
+            family: root.el.family;
             upper: root.el.upper || Look.bar-upper;
+            show: root.el.show;
+            icon: root.el.img;
+            icon-ok: root.el.icon-ok;
         }
         /* One button hint, shown when nuubOS would show it. */
         if root.el.kind == "hint": HorizontalLayout {
             width: parent.width; height: parent.height;
             alignment: root.el.align == 1 ? center : root.el.align == 2 ? end : start;
-            if root.el.bind == "confirm" && root.live.confirm-on: ActionHint { kind: "face"; face-position: root.live.select-face; label: root.live.confirm-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
-            if root.el.bind == "details" && root.live.details-on: ActionHint { kind: "face"; face-position: root.live.context-face; label: root.live.details-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
-            if root.el.bind == "back" && root.live.back-on: ActionHint { kind: "face"; face-position: root.live.back-face; label: root.live.back-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
-            if root.el.bind == "find": ActionHint { kind: "select"; label: root.live.find-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
-            if root.el.bind == "settings" && root.live.settings-on: ActionHint { kind: "start"; label: root.live.settings-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
-            if root.el.bind == "menu": ActionHint { kind: "menu"; label: root.live.menu-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
+            if root.el.bind == "confirm" && root.live.confirm-on: ActionHint { kind: "face"; face-position: root.live.select-face; label: root.live.confirm-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; family: root.el.family; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
+            if root.el.bind == "details" && root.live.details-on: ActionHint { kind: "face"; face-position: root.live.context-face; label: root.live.details-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; family: root.el.family; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
+            if root.el.bind == "back" && root.live.back-on: ActionHint { kind: "face"; face-position: root.live.back-face; label: root.live.back-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; family: root.el.family; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
+            if root.el.bind == "find": ActionHint { kind: "select"; label: root.live.find-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; family: root.el.family; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
+            if root.el.bind == "settings" && root.live.settings-on: ActionHint { kind: "start"; label: root.live.settings-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; family: root.el.family; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
+            if root.el.bind == "menu": ActionHint { kind: "menu"; label: root.live.menu-label; ink: root.el.inked ? root.el.ink : transparent; text-size: root.el.sized ? root.el.size : -1px; weight: root.el.weight; title-font: root.el.title-font || Look.hint-font-title; family: root.el.family; upper: root.el.upper || Look.hint-upper; show: root.el.show > 0 ? root.el.show - 1 : Look.hint-show; }
         }
         /* Game Details' parts. */
         if root.el.kind == "backdrop" && root.live.has-backdrop: Rectangle {
@@ -4083,6 +4182,15 @@ component ThemeElView inherits Rectangle {
             width: parent.width;
             chips: root.live.chips;
             s: root.el.size / 16px;
+            fill: root.el.fill;
+            words: root.el.inked ? root.el.ink : transparent;
+            line: root.el.border;
+            line-w: root.el.border-w;
+            corner: root.el.cornered ? root.el.radius : -1px;
+            weight: root.el.weight;
+            title-font: root.el.title-font;
+            family: root.el.family;
+            upper: root.el.upper;
         }
         if root.el.kind == "caption": MarqueeText {
             width: parent.width; height: parent.height;
@@ -4090,7 +4198,7 @@ component ThemeElView inherits Rectangle {
             text-color: root.live.caption-ink.alpha > 0 ? root.live.caption-ink : root.el.ink;
             text-size: root.el.size;
             text-weight: root.el.weight > 0 ? root.el.weight : 400;
-            text-font: Look.font(root.el.title-font);
+            text-font: Look.fam(root.el.family, root.el.title-font);
             text-letter-spacing: root.el.spacing;
             align-center: root.el.align == 1;
             align-right: root.el.align == 2;
@@ -4151,11 +4259,11 @@ component DetailsDescView inherits Rectangle {
         y: -min(root.step * root.step-px, max(0px, self.preferred-height - root.height));
         width: parent.width;
         height: self.preferred-height;
-        text: root.text;
+        text: root.el.upper ? root.text.to-uppercase() : root.text;
         color: root.el.ink;
         font-size: root.el.size * Theme.text-scale;
         font-weight: root.el.weight > 0 ? root.el.weight : 400;
-        font-family: Look.font(root.el.title-font);
+        font-family: Look.fam(root.el.family, root.el.title-font);
         letter-spacing: root.el.spacing;
         horizontal-alignment: root.el.align == 1 ? center : root.el.align == 2 ? right : left;
         wrap: word-wrap;
@@ -4382,6 +4490,7 @@ component ThemeTitleCard inherits Rectangle {
     }
 }
 
+
 component ThemeListView inherits Rectangle {
     in property <ThemeList> l;
     in property <string> unavailable-label;
@@ -4400,10 +4509,11 @@ component ThemeListView inherits Rectangle {
     property <length> run-y: (root.l.layout == 1 ? ceil(root.l.count / root.cols) : root.l.count) * root.sy - root.l.gap;
     /* Room for the focus ring and the scaled card at the list's edges. */
     property <length> pad: 8px + max(0px, (root.l.scale - 1) * max(root.l.iw, root.l.ih) / 2);
+    property <int> frow: root.l.layout == 1 ? floor(root.f / root.cols) : root.f;
     property <length> scroll-x: root.l.center ? root.f * root.sx - (root.width - root.l.iw) / 2
         : max(0px - root.pad, min(root.f * root.sx - root.lead-x, root.run-x - root.width + root.pad));
-    property <length> scroll-y: root.l.center ? (root.l.layout == 1 ? floor(root.f / root.cols) : root.f) * root.sy - (root.height - root.l.ih) / 2
-        : max(0px - root.pad, min((root.l.layout == 1 ? floor(root.f / root.cols) : root.f) * root.sy - root.lead-y, root.run-y - root.height + root.pad));
+    property <length> scroll-y: root.l.center ? root.frow * root.sy - (root.height - root.l.ih) / 2
+        : max(0px - root.pad, min(root.frow * root.sy - root.lead-y, root.run-y - root.height + root.pad));
     property <length> grid-x: max(0px, (root.width - (root.cols * root.sx - root.l.gap)) / 2);
     for card[j] in root.l.items: item := Rectangle {
         property <int> i: root.l.first + j;
@@ -4432,11 +4542,21 @@ component ThemeListView inherits Rectangle {
             : (root.height - root.l.ih) / 2;
         width: root.l.iw * self.sc;
         height: root.l.ih * self.sc;
-        /* Scaled around the card's centre; a shelf grows from its base. */
-        x: self.bx - (self.width - root.l.iw) / 2;
-        y: self.lay == 5 ? self.by - (self.height - root.l.ih) : self.by - (self.height - root.l.ih) / 2;
-        opacity: self.lay == 3 ? max(0, 1 - abs(self.d) * 0.2) : 1;
-        visible: self.lay == 3 ? abs(self.d) <= 5 : self.lay == 4 ? abs(self.d) <= 1 : true;
+        /* Scaled around the card's centre; a shelf grows from its base.
+         * From the target scale, not the animated size: reading it
+         * restarted the move every frame, so the cards that change size
+         * lagged and ran into their neighbours (the user 2026-12-24). */
+        x: self.bx - root.l.iw * (self.sc - 1) / 2;
+        y: self.lay == 5 ? self.by - root.l.ih * (self.sc - 1) : self.by - root.l.ih * (self.sc - 1) / 2;
+        /* A wheel fades out before the list's edge, never cut. */
+        property <length> edge: min(self.by, root.height - self.by - root.l.ih);
+        opacity: self.lay == 3 ? min(max(0, 1 - abs(self.d) * 0.2), clamp((self.edge + root.l.ih * 0.6) / (root.l.ih * 0.8), 0, 1)) : 1;
+        animate opacity { duration: 120ms * Motion.factor; }
+        /* Out of view by more than one row / card: not drawn at all (a
+         * system's 60 games of 4 pieces each animated off screen). */
+        visible: self.lay == 3 ? abs(self.d) <= 5 : self.lay == 4 ? abs(self.d) <= 1
+            : self.lay == 1 || self.down ? self.by > 0px - 2 * root.sy && self.by < root.height + root.sy
+            : self.bx > 0px - 2 * root.sx && self.bx < root.width + root.sx;
         animate x, y, width, height { duration: 170ms * Motion.factor; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
         if item.near && root.l.tmpl.length == 0 && item.down: ThemeRowCard {
             width: parent.width; height: parent.height;
@@ -4476,7 +4596,7 @@ component ThemeListView inherits Rectangle {
         /* The chosen card of a list the focus has left (a system whose
          * games another list shows): a quiet mark, so the choice stays
          * visible. */
-        if item.on && !root.l.active && root.l.items.length > 1: Rectangle {
+        if item.on && !root.l.active && root.l.led && root.l.items.length > 1: Rectangle {
             x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
             border-radius: 12px;
             border-width: 2px;
@@ -4484,6 +4604,7 @@ component ThemeListView inherits Rectangle {
         }
     }
 }
+
 
 export component HomeWindow inherits Window {
     /* Lifecycle splash (boot, restart, power off), drawn by src/splash.rs:
@@ -4660,7 +4781,16 @@ export component HomeWindow inherits Window {
     in-out property <bool> theme-library-on: false;
     in-out property <ThemeList> theme-library;
     in-out property <HomeCard> theme-focus-card;
+    /* The engine's last focused game / system: game.* and system.*
+     * elements keep showing them while the focus is on an app or a
+     * collection (Kapow's balloon went empty, the user 2026-12-24). */
+    in-out property <HomeCard> theme-game-card;
+    in-out property <bool> theme-game-ok;
+    in-out property <HomeCard> theme-sys-card;
+    in-out property <bool> theme-sys-ok;
     in-out property <bool> theme-focus-valid: false;
+    /* The source of the engine's focused list (section.title). */
+    in-out property <string> theme-active-bind;
     in-out property <bool> theme-rows-info: true;
     in-out property <bool> theme-rows-titles: true;
     in-out property <bool> theme-list-info: true;
@@ -4792,6 +4922,11 @@ export component HomeWindow inherits Window {
         : root.home-row == 1 ? root.home-systems.length > 0
         : root.home-row == 2 ? root.home-collections.length > 0
         : root.home-apps.length > 0;
+    property <bool> engine-home: root.theme-engine && !root.library-open && !root.find-open;
+    property <bool> g-keep: root.engine-home && root.theme-game-ok && !(root.home-focus-valid && root.home-focused.kind == 0);
+    property <HomeCard> g-card: root.g-keep ? root.theme-game-card : root.home-focused;
+    property <bool> s-keep: root.engine-home && root.theme-sys-ok
+        && !(root.home-focus-valid && (root.home-focused.kind == 0 || root.home-focused.kind == 3));
     /* The theme's live elements and its own bars (theming.md "Everything
      * is an element"). */
     property <ThemeLive> theme-live: {
@@ -4799,16 +4934,20 @@ export component HomeWindow inherits Window {
         clock: root.topbar-time, controllers: root.topbar-controllers, wifi: root.wifi-state,
         battery: root.battery-percent, battery-state: root.battery-state, battery-label: root.battery-label,
         saver: root.system-effective-profile == "battery-saver", bt-audio: root.audio-bluetooth-available, muted: root.audio-muted,
-        game-ok: root.home-focus-valid && root.home-focused.kind == 0,
-        sys-name: root.library-open ? root.library-title
+        game-ok: root.g-keep || (root.home-focus-valid && root.home-focused.kind == 0),
+        sys-name: root.library-open ? root.library-title : root.s-keep ? root.theme-sys-card.title
             : !root.home-focus-valid ? "" : root.home-focused.kind == 3 ? root.home-focused.title : root.home-focused.system-name,
-        sys-count: root.library-open ? root.library-detail : root.home-focus-valid && root.home-focused.kind == 3 ? root.home-focused.detail : "",
+        sys-count: root.library-open ? root.library-detail : root.s-keep ? root.theme-sys-card.detail
+            : root.home-focus-valid && root.home-focused.kind == 3 ? root.home-focused.detail : "",
         section: root.library-open ? root.library-title
+            : root.theme-engine ? (root.theme-active-bind == "recent" ? root.i18n-strings[0] : root.theme-active-bind == "systems" ? root.i18n-strings[840]
+                : root.theme-active-bind == "collections" ? root.i18n-strings[537] : root.theme-active-bind == "apps" ? root.i18n-strings[135]
+                : root.theme-active-bind == "games" ? root.i18n-strings[149] : "")
             : root.home-row == 0 ? root.i18n-strings[0] : root.home-row == 1 ? root.i18n-strings[840]
             : root.home-row == 2 ? root.i18n-strings[537] : root.i18n-strings[135],
-        game-name: root.home-focused.title, game-system: root.home-focused.system-name,
-        game-last: root.home-focused.last-played, game-time: root.home-focused.play-time,
-        cover: root.home-focused.cover, has-cover: root.home-focus-valid && root.home-focused.kind == 0 && root.home-focused.has-cover,
+        game-name: root.g-card.title, game-system: root.g-card.system-name,
+        game-last: root.g-card.last-played, game-time: root.g-card.play-time,
+        cover: root.g-card.cover, has-cover: root.g-keep ? root.g-card.has-cover : root.home-focus-valid && root.home-focused.kind == 0 && root.home-focused.has-cover,
         confirm-on: root.home-focus-valid,
         confirm-label: root.home-focused.kind == 0 ? root.i18n-strings[413] : root.i18n-strings[414],
         select-face: root.select-face-position,
@@ -4818,7 +4957,7 @@ export component HomeWindow inherits Window {
         back-on: root.library-open || root.home-apps-page, back-label: root.i18n-strings[186], back-face: root.back-face-position,
         find-label: root.i18n-strings[828], settings-on: !root.library-open, settings-label: root.i18n-strings[3],
         menu-label: root.i18n-strings[187],
-        game-meta: root.home-focused.detail,
+        game-meta: root.g-card.detail,
     };
     /* On Game Details the game is the one open there. */
     property <ThemeLive> theme-live-details: {
@@ -5973,6 +6112,8 @@ export component HomeWindow inherits Window {
                         source: @image-url("assets/icons/user.svg");
                         image-fit: contain;
                         visible: !root.current-user-avatar-available;
+                        /* The bar's colour (transparent = the icon's own). */
+                        colorize: Look.bar-text;
                     }
                 }
 

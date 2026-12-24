@@ -198,7 +198,9 @@
           ],
           "font_size": 28,
           "font": "title",
-          "color": "text"
+          "color": "text",
+          "wrap": true,
+          "valign": "top"
         },
         {
           "id": "byline",
@@ -229,7 +231,7 @@
             64
           ],
           "item": [
-            60,
+            130,
             56
           ],
           "gap": 8,

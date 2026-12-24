@@ -134,6 +134,9 @@ struct Engine {
     lists: Vec<Live>,
     active: usize,
     model: Option<Rc<VecModel<ThemeList>>>,
+    /* The games / systems list used last (game.* / system.* elements). */
+    last_games: Option<usize>,
+    last_systems: Option<usize>,
 }
 
 thread_local! {
@@ -189,6 +192,7 @@ pub fn configure(ui: &HomeWindow, specs: Vec<ListSpec>, u: f32) {
         e.model = None;
     });
     ui.set_theme_engine(on);
+    ENGINE.with(|e| { let mut e = e.borrow_mut(); e.last_games = None; e.last_systems = None; });
     if on {
         refresh(ui);
     } else {
@@ -312,11 +316,23 @@ fn publish(ui: &HomeWindow) {
     let rows: Vec<ThemeList> = ENGINE.with(|e| {
         let mut e = e.borrow_mut();
         let active = e.active;
+        /* Lists another one follows (scope "follow:<id>"): their chosen
+         * card stays marked while the focus is elsewhere. */
+        let led: Vec<String> = e.lists.iter().filter_map(|l| l.spec.scope.strip_prefix("follow:").map(str::to_owned)).collect();
         let mut rows = vec![];
         for (i, l) in e.lists.iter_mut().enumerate() {
             let len = l.cards.len();
-            let first = l.focus.saturating_sub(WINDOW_BEFORE);
-            let last = (l.focus + WINDOW_AFTER + 1).min(len);
+            /* The window moves only when the focus nears its ends (the
+             * user 2026-12-24, lists' animations): a step inside it keeps
+             * the cards in place, so they slide instead of being rebuilt
+             * at every press. */
+            let span = WINDOW_BEFORE + WINDOW_AFTER + 1;
+            let mut first = l.first.min(len);
+            let end = (first + span).min(len);
+            if l.focus < first || l.focus >= end || (first > 0 && l.focus < first + 8) || (end < len && l.focus + 8 >= end) {
+                first = l.focus.saturating_sub(WINDOW_BEFORE);
+            }
+            let last = (first + span).min(len);
             let games = l.spec.bind == "games";
             let window: Vec<HomeCard> = l.cards[first.min(len)..last]
                 .iter()
@@ -361,6 +377,7 @@ fn publish(ui: &HomeWindow) {
                 scale: l.spec.scale,
                 ring: l.spec.ring,
                 covers: l.spec.covers,
+                led: led.contains(&l.spec.id),
                 center,
                 vertical: l.spec.vertical,
                 items: ModelRc::from(l.items.clone()),
@@ -383,8 +400,29 @@ fn publish(ui: &HomeWindow) {
         }
     }
     crate::library::follow_background(ui);
+    let bind = ENGINE.with(|e| { let e = e.borrow(); e.lists.get(e.active).map(|l| l.spec.bind.clone()).unwrap_or_default() });
+    ui.set_theme_active_bind(bind.into());
     match focused(ui) {
         Some(c) => {
+            /* game.* / system.* while the focus is on an app or a
+             * collection: the chosen card of the games (recent) / systems
+             * list used last, else of the first one (the user 2026-12-24:
+             * Kapow's balloon went empty). */
+            let (g, sy) = ENGINE.with(|e| {
+                let mut e = e.borrow_mut();
+                let a = e.active;
+                let kind_of = |l: &Live| l.cards.get(l.focus).map(|c| c.kind);
+                if e.lists.get(a).and_then(kind_of) == Some(0) { e.last_games = Some(a); }
+                if e.lists.get(a).and_then(kind_of) == Some(3) { e.last_systems = Some(a); }
+                let pick = |last: Option<usize>, kind: i32| last.filter(|&i| e.lists.get(i).and_then(kind_of) == Some(kind))
+                    .or_else(|| e.lists.iter().position(|l| kind_of(l) == Some(kind)))
+                    .and_then(|i| e.lists[i].cards.get(e.lists[i].focus).cloned());
+                (pick(e.last_games, 0), pick(e.last_systems, 3))
+            });
+            ui.set_theme_game_ok(g.is_some());
+            if let Some(g) = g { ui.set_theme_game_card(g); }
+            ui.set_theme_sys_ok(sy.is_some());
+            if let Some(sy) = sy { ui.set_theme_sys_card(sy); }
             ui.set_theme_focus_card(c);
             ui.set_theme_focus_valid(true);
         }
@@ -495,6 +533,72 @@ pub fn move_focus(ui: &HomeWindow, action: &str) -> bool {
     moved
 }
 
+/* L1/R1 on an engine Home (2026-12-24, "reaching Moonlight or Steam Link
+ * is awful"): the previous or next list in reading order (top to bottom,
+ * then left to right), wrapping round, so every list is a press or two
+ * away whatever the theme's d-pad paths are. Empty lists are passed over. */
+pub fn jump_list(ui: &HomeWindow, delta: i32) -> bool {
+    let moved = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let mut order: Vec<usize> = (0..e.lists.len()).filter(|&i| !e.lists[i].cards.is_empty()).collect();
+        if order.len() < 2 {
+            return false;
+        }
+        /* Lists on about the same row (centres within a quarter of the
+         * shorter one) read left to right. */
+        order.sort_by(|&a, &b| {
+            let (la, lb) = (&e.lists[a].spec, &e.lists[b].spec);
+            let (ya, yb) = (la.y + la.h / 2.0, lb.y + lb.h / 2.0);
+            let tol = la.h.min(lb.h) / 4.0;
+            if (ya - yb).abs() <= tol {
+                la.x.total_cmp(&lb.x)
+            } else {
+                ya.total_cmp(&yb)
+            }
+        });
+        let at = order.iter().position(|&i| i == e.active).unwrap_or(0) as i32;
+        let next = order[(at + delta).rem_euclid(order.len() as i32) as usize];
+        if next == e.active {
+            return false;
+        }
+        e.active = next;
+        true
+    });
+    if moved {
+        refresh(ui);
+    }
+    moved
+}
+
+/* L2/R2: a screen of cards back or forward in the focused list, stopping
+ * at its first or last card (a long Recently Played no longer stands
+ * between the focus and the list beside it). */
+pub fn page_list(ui: &HomeWindow, delta: i32) -> bool {
+    let moved = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let a = e.active;
+        let Some(l) = e.lists.get_mut(a) else { return false };
+        let len = l.cards.len();
+        if len < 2 {
+            return false;
+        }
+        let across = l.spec.across();
+        let (span, item) = if across { (l.spec.w, l.iw + l.spec.gap) } else { (l.spec.h, l.ih + l.spec.gap) };
+        let cols = if l.spec.layout == GRID { l.cols.max(1) as usize } else { 1 };
+        let per = if item > 0.0 { (span / item).floor().max(1.0) as usize } else { 1 } * cols;
+        let next = if delta < 0 { l.focus.saturating_sub(per) } else { (l.focus + per).min(len - 1) };
+        if next == l.focus {
+            return false;
+        }
+        l.focus = next;
+        true
+    });
+    if moved {
+        refresh(ui);
+    }
+    moved
+}
+
 fn neighbour(lists: &[Live], from: usize, dir: usize) -> Option<usize> {
     let me = &lists[from];
     /* A named neighbour; an empty one (no collections yet) is passed
@@ -583,6 +687,7 @@ pub fn configure_library(ui: &HomeWindow, spec: Option<ListSpec>, u: f32) {
         scale: spec.scale,
         ring: spec.ring,
         covers: spec.covers,
+        led: false,
         center,
         vertical: spec.vertical,
         items: ModelRc::default(),

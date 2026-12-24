@@ -31,6 +31,16 @@ fi
 cid="$(web_curl '/api/get?t=controllers' | python3 -c 'import json,sys,re; d=json.load(sys.stdin); m=re.search(r"[0-9a-f]{4}:[0-9a-f]{4}[^\"]*|internal[^\"]*", json.dumps(d)); print(m.group(0) if m else "")' 2>/dev/null)"
 code="$(web_curl "/api/get?t=deadzones&id=${cid:-internal}" -o /dev/null -w '%{http_code}')"
 check "topic deadzones (${cid:-internal}) -> 200 (got $code)" test "$code" = 200
-ev="$(web_curl /api/events -N --max-time 4 2>/dev/null | head -c 2000)"
-check "live events stream sends data" grep -q '^data:' <<<"$ev"
+# The stream sends a line only when something changes (a charging battery
+# did, a full one does not, 2026-12-24): the display brightness set to the
+# value it has makes one, nothing on screen changes.
+evf="$QA_RUN/web-2.events"
+web_curl /api/events -N --max-time 5 > "$evf" 2>/dev/null &
+evp=$!
+sleep 1
+br="$(web_curl '/api/get?t=display' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(float(d.get("brightness") or 0)))' 2>/dev/null)"
+[ "${br:-0}" -ge 1 ] 2>/dev/null && web_curl /api/do -o /dev/null -H 'Content-Type: application/json' -H 'X-NuubOS: 1' -H "Origin: https://$(qa_host)" \
+    --data-binary "{\"op\":\"display.brightness\",\"v\":\"$br\"}"
+wait "$evp" 2>/dev/null
+check "live events stream sends data (brightness $br set again)" grep -q '^data:' "$evf"
 qa_done

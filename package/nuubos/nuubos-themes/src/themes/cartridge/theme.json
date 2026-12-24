@@ -44,8 +44,8 @@
   "components": {
     "game_card": {
       "variant": "cover", "radius": "tiny",
-      "frame": "img/shell.png", "window": [10, 19, 80, 62],
-      "aspect": 0.8, "lift": 14
+      "frame": "img/shell.png", "window": [11, 12, 78, 78],
+      "aspect": 0.75, "lift": 14
     },
     "focus": { "variant": "border", "color": "accent-light", "width": 3 },
     "background": { "variant": "image", "image": "img/background.jpg", "focus": [50, 40], "dim": 0.1 },
