@@ -180,7 +180,6 @@ gamewl.
 - God of War, slots 1-3 and its start: ~40 VPS with one frame skipped = 20 pictures/s, one every 3 refreshes; the cadence rightly stays off.
 - PipeWire runs PPSSPP's graph at 344 cycles/s (128 samples at 44.1 kHz), RetroArch's at 188/s. Audio threads, % of a core: PPSSPP 11.7 -> 4.8 (quantum 512) -> 3.2 (1024); GBA 3.9 -> 2.4 -> 1.5. fps unchanged. Price: ~8 ms more sound delay for PPSSPP at 512, ~5 ms for RetroArch.
 - `clock.min-quantum` 256 through pw-metadata does nothing live. PIPEWIRE_LATENCY in PPSSPP's launcher: nothing seen, but the bind mount of the changed launcher was not confirmed: repeat. Next: PPSSPP's AudioBufferSize.
-- Written, neither built nor tested: `gameinput.c` (keyboard, mouse, relative motion, locks), protocols viewporter, relative-pointer, pointer-constraints. Then: shared memory and subsurfaces in gamewl.c (terminal), a dma-buf subsurface straight on the plane (Moonlight's NV12), text input for the on-screen keyboard. The image has no web browser.
 
 ## Plan (agreed with the user, 2026-12-24; work resumes after nightly 4)
 Decisions: the UI is drawn without the GPU on every console, one code base; the
@@ -206,3 +205,26 @@ Mini Flip: SigmaStar SSD202D, 2x Cortex-A7, 128 MB, no sign of a 3D GPU, a 2D
 engine (MI_GFX: copy, scale, blend) that needs SigmaStar's kernel drivers.
 First question with the console in hand: their kernel or a newer one. Copying
 and scaling pictures should go through one place in the code.
+
+## Written on the host, not on the console yet (2026-12-24)
+`nuubos-quick-menu/tests/screen.sh` (QA HOST-1) runs csrc/ on a fake 60 Hz
+display with a real client, address and undefined behaviour checks, then
+Xwayland without GPU. Passing there:
+- Windows drawn by the CPU (`draw()`): copied into 3 buffers of ours at most,
+  subsurfaces blended, `wp_viewport` sizes. For the terminal and X11 ports.
+- A dma-buf in a subsurface goes straight on the plane, placed and scaled by the
+  display (`screen_show_at`), NV12 where the primary plane reads it. For
+  Moonlight.
+- `gametext.c`: text-input-v3 and input-method-v2, so `ime.rs` stays the same in
+  both stacks (it finds our socket by itself when WAYLAND_DISPLAY is missing).
+- `gamecurve.c`: wlr-gamma-control for nuubos-nightlight, on the CRTC's
+  GAMMA_LUT in the same atomic commits.
+- Keymap and focus of `gameinput.c`; NOT its devices (uinput needs root).
+- `late-frames` beside the socket: emud leaves RetroArch's auto frame delay off.
+  A fallback to labwc in the same boot must remove it.
+Trap: `wl_shm_buffer_begin_access` aborts when two pools are open at once.
+To check on the console: NV12 and scaling on plane 41, its colours against
+labwc, the terminal's speed (each picture is copied whole), devices, night light.
+Missing still: casting (needs the composed picture; reading the game's buffer
+with the CPU is slow, look at the display engine's writeback first), video
+(mpv) and ports untried, HDMI, rotation.

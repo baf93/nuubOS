@@ -1,6 +1,9 @@
 /* The game half of the small compositor (minimal stack prototype): a Wayland
  * server, a thread of nuubUI, for ONE full-screen client whose GPU buffers go
- * straight on the primary plane (screen.c), never composed.
+ * straight on the primary plane (screen.c), never composed. A video in a
+ * subsurface (Moonlight's NV12) goes there the same way, placed and scaled by
+ * the display. Windows drawn by the CPU (the terminal, X11 ports without GPU)
+ * are the exception: copied into a buffer of ours, subsurfaces included.
  *
  * When a game may start its next frame (its frame callback) decides both the
  * input delay and the speed. Each frame's cost is measured, from the callback
@@ -38,13 +41,21 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include "screen.h"
+#include "gamecurve.h"
+#include "gameinput.h"
+#include "gametext.h"
 #include "linux-dmabuf-v1.h"
+#include "viewporter.h"
 #include "xdg-shell.h"
 
+#ifndef RUNTIME	/* the tests have their own */
 #define RUNTIME "/run/nuubos/wayland-runtime"
+#define GPU "/dev/dri/renderD128"
+#endif
 #define SOCKET_NAME "wayland-0"
 #define MARGIN "/run/nuubos/gamewl-margin"	/* us, to compare */
 #define CADENCE "/run/nuubos/gamewl-cadence"	/* 1: on (off by default: +8 ms of input delay) */
+#define MARK RUNTIME "/late-frames"	/* emud: frames start late here already */
 #define SAY(...) do { fprintf(stderr, "gamewl: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 
 struct buf { /* a client's dma-buf on our DRM file */
@@ -54,6 +65,11 @@ struct buf { /* a client's dma-buf on our DRM file */
 	int fd; /* the dma-buf, for its fences */
 	int64_t start, commit, ready; /* its callback (0: unknown), its commit, the end of its GPU work (0: not yet) */
 	bool busy; /* on screen, on its way there, or waiting */
+	int x, y, w, h; /* where on screen; w 0: in the middle, as it is */
+	bool keep; /* ours (OWN): not freed when nobody uses it */
+	uint32_t handle, stride;
+	uint8_t *map;
+	size_t size;
 };
 
 struct surface {
@@ -63,9 +79,17 @@ struct surface {
 	struct wl_listener next_gone;
 	bool attached, configured;
 	struct wl_list pending, frames; /* frame callbacks: before, after commit */
+	struct surface *parent; /* a subsurface's */
+	struct wl_resource *sub, *view;
+	struct wl_list subs, sub_link; /* bottom to top, all above the parent */
+	int x, y, w, h; /* in the parent; the size wanted, 0: the buffer's */
+	struct wl_resource *shm; /* drawn by the CPU: read until the next one */
+	struct wl_listener shm_gone;
+	bool shm_window; /* its picture is the CPU's */
+	bool dirty; /* a window whose picture must be drawn again */
 };
 
-struct params { int fd, plane; uint32_t offset, stride; uint64_t modifier; bool used; };
+struct params { int fd[4]; uint32_t offset[4], stride[4]; uint64_t modifier; bool used, bad; };
 
 static struct wl_display *display;
 static struct wl_event_loop *loop;
@@ -79,6 +103,8 @@ static int clock_fd = -1;	/* when the next callback goes out */
 static struct buf *drawing;	/* the last committed, its GPU work watched */
 static struct buf *held;	/* off screen, given back with the next callback */
 static int64_t margin = 2000, period, vblank, called, ready_at, cost;
+#define OWN 3
+static struct buf *own[OWN];	/* what the CPU draws goes in these */
 static struct buf *old[4];	/* on screen until nuubUI's own picture is */
 static struct { int64_t since, prev, asked, lat, worst; int frames, missed, stay[4]; } st;
 
@@ -102,10 +128,14 @@ static int64_t now_us(void)
 
 static void buf_free(struct buf *b)
 {
-	if (!b || b->res || b->busy) return;
+	if (!b || b->res || b->busy || b->keep) return;
 	/* RMFB of a framebuffer on screen would turn the plane off. */
 	drmModeRmFB(card, b->fb);
-	close(b->fd);
+	if (b->fd >= 0) close(b->fd);
+	if (b->map) {
+		munmap(b->map, b->size);
+		drmModeDestroyDumbBuffer(card, b->handle);
+	}
 	free(b);
 }
 
@@ -254,6 +284,7 @@ static void watch(struct buf *b)
 }
 
 static void flip(void);
+static void draw(struct surface *root);
 
 /* The two files to compare with, read again every 2 s. */
 static void compare(void)
@@ -311,6 +342,7 @@ static int on_shown(int fd, uint32_t mask, void *data)
 	if (heavy()) send_frames();
 	else if (!waiting) call_at(t + period - cost - margin);
 	flip();
+	if (game && game->dirty && !waiting && !flying) draw(game);
 	return 0;
 }
 
@@ -327,7 +359,7 @@ static void flip(void)
 	}
 	waiting = NULL;
 	flying = b;
-	screen_show(SCREEN_GAME, b->fb, b->width, b->height);
+	screen_show_at(SCREEN_GAME, b->fb, b->width, b->height, b->x, b->y, b->w, b->h);
 	/* Not on screen just after the coming vblank: missed, the GPU is still at
 	 * it. The next frame starts meanwhile. */
 	if (!held_back) call_at(t + period - (t - vblank) % period + 700);
@@ -365,6 +397,12 @@ static void keep(struct buf *b)
 
 static void give_back(void)
 {
+	for (int i = 0; i < OWN; i++) {
+		if (!own[i]) continue;
+		own[i]->keep = false;
+		buf_free(own[i]); /* the others go when they leave the screen */
+		own[i] = NULL;
+	}
 	buf_release(held);
 	held = NULL;
 	if (waiting) buf_release(waiting);
@@ -380,6 +418,138 @@ static void give_back(void)
 	memset(&seen, 0, sizeof seen);
 	memset(&beat, 0, sizeof beat);
 	vblank = 0;
+}
+
+static struct surface *root_of(struct surface *s)
+{
+	for (int i = 0; s->parent && i < 16; i++) s = s->parent;
+	return s;
+}
+
+static void set_game(struct surface *s)
+{
+	struct wl_resource *window = s ? root_of(s)->res : NULL;
+	game = s;
+	input_focus(window);
+	text_focus(window);
+}
+
+/* ---- windows drawn by the CPU ---- */
+
+static void drop_shm(struct surface *s)
+{
+	struct wl_resource *b = s->shm;
+	if (!b) return;
+	s->shm = NULL;
+	wl_list_remove(&s->shm_gone.link);
+	wl_list_init(&s->shm_gone.link);
+	wl_buffer_send_release(b);
+}
+
+static void shm_gone(struct wl_listener *l, void *data)
+{
+	struct surface *s = wl_container_of(l, s, shm_gone);
+	(void)data;
+	s->shm = NULL;
+	wl_list_remove(&l->link);
+	wl_list_init(&l->link);
+}
+
+static void hold_shm(struct surface *s, struct wl_resource *b)
+{
+	if (s->shm == b) return;
+	s->shm = b;
+	wl_resource_add_destroy_listener(b, &s->shm_gone);
+}
+
+static struct buf *own_buf(void)
+{
+	for (int i = 0; i < OWN; i++) {
+		if (own[i]) { if (!own[i]->busy) return own[i]; continue; }
+		struct buf *b = calloc(1, sizeof *b);
+		uint64_t at, size;
+		if (!b) return NULL;
+		*b = (struct buf){ .fd = -1, .width = width, .height = height, .keep = true };
+		if (drmModeCreateDumbBuffer(card, (uint32_t)width, (uint32_t)height, 32, 0, &b->handle, &b->stride, &size)) { free(b); return NULL; }
+		b->size = size;
+		uint32_t handles[4] = { b->handle }, strides[4] = { b->stride }, offsets[4] = { 0 };
+		if (drmModeMapDumbBuffer(card, b->handle, &at) ||
+		    (b->map = mmap(NULL, b->size, PROT_READ | PROT_WRITE, MAP_SHARED, card, (off_t)at)) == MAP_FAILED ||
+		    drmModeAddFB2(card, (uint32_t)width, (uint32_t)height, DRM_FORMAT_XRGB8888, handles, strides, offsets, &b->fb, 0)) {
+			SAY("no buffer to draw in: %s", strerror(errno));
+			if (b->map && b->map != MAP_FAILED) munmap(b->map, b->size);
+			drmModeDestroyDumbBuffer(card, b->handle);
+			free(b);
+			return NULL;
+		}
+		return own[i] = b;
+	}
+	return NULL;
+}
+
+static void size_of(struct surface *s, struct wl_shm_buffer *b, int *w, int *h)
+{
+	*w = s->w ? s->w : wl_shm_buffer_get_width(b);
+	*h = s->h ? s->h : wl_shm_buffer_get_height(b);
+}
+
+/* Row y of the screen: this surface at (ox, oy), then the ones above it. */
+static void draw_row(struct surface *s, int ox, int oy, int y, uint32_t *line)
+{
+	struct surface *c;
+	struct wl_shm_buffer *b = s->shm ? wl_shm_buffer_get(s->shm) : NULL;
+	int w, h;
+	if (b) size_of(s, b, &w, &h);
+	if (b && y >= oy && y < oy + h) {
+		int bw = wl_shm_buffer_get_width(b), bh = wl_shm_buffer_get_height(b);
+		int x0 = ox < 0 ? 0 : ox, x1 = ox + w > width ? width : ox + w;
+		bool blend = wl_shm_buffer_get_format(b) == WL_SHM_FORMAT_ARGB8888;
+		/* A client that has cut its file short must not take nuubUI down:
+		 * libwayland turns the fault into that client's error. One pool at
+		 * a time, so not around the whole picture. */
+		wl_shm_buffer_begin_access(b);
+		const uint32_t *src = (const uint32_t *)((const uint8_t *)wl_shm_buffer_get_data(b) + (ptrdiff_t)((int64_t)(y - oy) * bh / h) * wl_shm_buffer_get_stride(b));
+		if (!blend && w == bw) { if (x1 > x0) memcpy(line + x0, src + (x0 - ox), (size_t)(x1 - x0) * 4); }
+		else for (int x = x0; x < x1; x++) {
+			uint32_t p = src[w == bw ? x - ox : (int)((int64_t)(x - ox) * bw / w)], a = blend ? p >> 24 : 255, d = line[x];
+			if (a == 255) { line[x] = p; continue; }
+			if (!p) continue;
+			/* Premultiplied: p + d * (1 - a), two channels at a time. */
+			uint32_t rb = (d & 0xff00ff) * (255 - a), g = (d >> 8 & 0xff) * (255 - a);
+			rb = (rb + 0x800080 + (rb >> 8 & 0xff00ff)) >> 8 & 0xff00ff;
+			g = (g + 0x80 + (g >> 8)) & 0xff00;
+			line[x] = p + rb + g;
+		}
+		wl_shm_buffer_end_access(b);
+	}
+	wl_list_for_each(c, &s->subs, sub_link) draw_row(c, ox + c->x, oy + c->y, y, line);
+}
+
+static void draw(struct surface *root)
+{
+	struct wl_shm_buffer *b = root->shm ? wl_shm_buffer_get(root->shm) : NULL;
+	int ox = 0, oy = 0, w, h;
+	root->dirty = true;
+	if (!b || waiting || flying) return; /* on_shown comes back */
+	struct buf *o = own_buf();
+	uint32_t *line = o ? malloc((size_t)width * 4) : NULL;
+	if (!line) return;
+	root->dirty = false;
+	size_of(root, b, &w, &h);
+	ox = (width - w) / 2;
+	oy = (height - h) / 2;
+	/* In normal memory first: the screen's is slow to read back. */
+	for (int y = 0; y < height; y++) {
+		memset(line, 0, (size_t)width * 4);
+		draw_row(root, ox, oy, y, line);
+		memcpy(o->map + (size_t)y * o->stride, line, (size_t)width * 4);
+	}
+	free(line);
+	if (game != root) set_game(root);
+	o->busy = true;
+	o->commit = o->ready = st.asked = now_us();
+	waiting = o;
+	flip();
 }
 
 /* ---- wl_surface ---- */
@@ -447,16 +617,37 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
 	wl_list_init(&s->next_gone.link);
 	struct wl_resource *next = s->next;
 	s->next = NULL;
-	if (!next) { if (s == game) { give_back(); game = NULL; } return; }
-	if (!s->top || !wl_resource_instance_of(next, &wl_buffer_interface, &buffer_impl)) {
-		/* Cursors and shared memory: not shown. */
-		if (s->top) SAY("a shared memory buffer: not shown");
-		wl_buffer_send_release(next);
+	struct surface *root = root_of(s);
+	bool ours = next && wl_resource_instance_of(next, &wl_buffer_interface, &buffer_impl);
+	if (next != s->shm) drop_shm(s);
+	if (!next) {
+		if (s == game) { give_back(); set_game(NULL); }
+		else if (root == game) draw(root);
+		return;
+	}
+	if (!root->top) { /* a cursor, or not a window yet */
+		if (ours || !s->parent) wl_buffer_send_release(next); else hold_shm(s, next);
 		wl_event_source_timer_update(idle, 16);
 		return;
 	}
-	game = s; /* the last one that draws */
+	if (!ours) {
+		if (!wl_shm_buffer_get(next)) { wl_buffer_send_release(next); return; }
+		hold_shm(s, next);
+		/* The black window behind a video is not drawn: nor is what lies
+		 * over a picture of the GPU. */
+		if (!game || game == s || root_of(game) != root || root->shm_window) { root->shm_window = root->shm != NULL; draw(root); }
+		if (s != game) wl_event_source_timer_update(idle, 16);
+		return;
+	}
+	root->shm_window = false;
+	if (game != s) set_game(s); /* the last one that draws */
 	struct buf *b = wl_resource_get_user_data(next);
+	b->x = b->y = b->w = b->h = 0;
+	if (s->parent || s->w) {
+		b->w = s->w ? s->w : b->width;
+		b->h = s->h ? s->h : b->height;
+		for (struct surface *p = s; p->parent; p = p->parent) { b->x += p->x; b->y += p->y; }
+	}
 	if (waiting && waiting != b) buf_release(waiting);
 	b->busy = true;
 	b->commit = st.asked = now_us();
@@ -483,7 +674,18 @@ static void surface_gone(struct wl_resource *r)
 {
 	struct surface *s = wl_resource_get_user_data(r);
 	struct wl_resource *cb, *tmp;
-	if (s == game) { give_back(); game = NULL; }
+	struct surface *p, *next, *root = root_of(s);
+	if (s == game) { give_back(); set_game(NULL); }
+	drop_shm(s);
+	wl_list_for_each_safe(p, next, &s->subs, sub_link) {
+		p->parent = NULL;
+		wl_list_remove(&p->sub_link);
+		wl_list_init(&p->sub_link);
+	}
+	wl_list_remove(&s->sub_link);
+	if (root != s && root == game) draw(root);
+	if (s->sub) wl_resource_set_user_data(s->sub, NULL);
+	if (s->view) wl_resource_set_user_data(s->view, NULL);
 	wl_list_insert_list(s->frames.prev, &s->pending);
 	wl_resource_for_each_safe(cb, tmp, &s->frames) {
 		wl_list_remove(wl_resource_get_link(cb));
@@ -509,6 +711,10 @@ static void create_surface(struct wl_client *c, struct wl_resource *r, uint32_t 
 	wl_list_init(&s->frames);
 	s->next_gone.notify = next_gone;
 	wl_list_init(&s->next_gone.link);
+	s->shm_gone.notify = shm_gone;
+	wl_list_init(&s->shm_gone.link);
+	wl_list_init(&s->subs);
+	wl_list_init(&s->sub_link);
 	wl_resource_set_implementation(s->res, &surface_impl, s, surface_gone);
 }
 
@@ -521,6 +727,99 @@ static void create_region(struct wl_client *c, struct wl_resource *r, uint32_t i
 }
 
 static const struct wl_compositor_interface compositor_impl = { .create_surface = create_surface, .create_region = create_region };
+
+/* ---- subsurfaces and their size. They act at once, not at the parent's
+ * commit: a picture between two of theirs is the worst that can be seen. ---- */
+
+static void window_changed(struct surface *s)
+{
+	struct surface *root = s ? root_of(s) : NULL;
+	if (root && root == game) draw(root);
+}
+
+static void sub_place(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+	(void)c;
+	if (!s || (s->x == x && s->y == y)) return;
+	s->x = x;
+	s->y = y;
+	window_changed(s);
+}
+
+static void sub_order(struct wl_resource *r, struct wl_resource *other, bool above)
+{
+	struct surface *s = wl_resource_get_user_data(r), *o = wl_resource_get_user_data(other);
+	if (!s || !s->parent || o == s || (o != s->parent && o->parent != s->parent)) return;
+	/* Next to the parent: the lowest of the ones above it. */
+	struct wl_list *at = o == s->parent ? &s->parent->subs : above ? &o->sub_link : o->sub_link.prev;
+	if (at == &s->sub_link) return;
+	wl_list_remove(&s->sub_link);
+	wl_list_insert(at, &s->sub_link);
+	window_changed(s);
+}
+static void sub_above(struct wl_client *c, struct wl_resource *r, struct wl_resource *o) { (void)c; sub_order(r, o, true); }
+static void sub_below(struct wl_client *c, struct wl_resource *r, struct wl_resource *o) { (void)c; sub_order(r, o, false); }
+static void sub_mode(struct wl_client *c, struct wl_resource *r) { (void)c; (void)r; }
+static const struct wl_subsurface_interface sub_impl = { destroy, sub_place, sub_above, sub_below, sub_mode, sub_mode };
+
+static void sub_gone(struct wl_resource *r)
+{
+	struct surface *s = wl_resource_get_user_data(r), *root;
+	if (!s) return;
+	root = root_of(s);
+	s->sub = NULL;
+	if (s == game) { give_back(); set_game(NULL); }
+	s->parent = NULL;
+	wl_list_remove(&s->sub_link);
+	wl_list_init(&s->sub_link);
+	if (root == game) draw(root);
+}
+
+static void get_sub(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface, struct wl_resource *parent)
+{
+	struct surface *s = wl_resource_get_user_data(surface), *p = wl_resource_get_user_data(parent);
+	if (s->parent || s->top || root_of(p) == s) { wl_resource_post_error(r, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "it has a role"); return; }
+	struct wl_resource *n = wl_resource_create(c, &wl_subsurface_interface, wl_resource_get_version(r), id);
+	if (!n) { wl_client_post_no_memory(c); return; }
+	wl_resource_set_implementation(n, &sub_impl, s, sub_gone);
+	s->sub = n;
+	s->parent = p;
+	s->x = s->y = 0;
+	wl_list_remove(&s->sub_link);
+	wl_list_insert(p->subs.prev, &s->sub_link);
+}
+static const struct wl_subcompositor_interface subs_impl = { destroy, get_sub };
+
+static void view_source(struct wl_client *c, struct wl_resource *r, wl_fixed_t x, wl_fixed_t y, wl_fixed_t w, wl_fixed_t h) { (void)c; (void)r; (void)x; (void)y; (void)w; (void)h; }
+static void view_size(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+	(void)c;
+	if (w == -1 && h == -1) w = h = 0;
+	else if (w <= 0 || h <= 0) { wl_resource_post_error(r, WP_VIEWPORT_ERROR_BAD_VALUE, "bad size"); return; }
+	if (!s) { wl_resource_post_error(r, WP_VIEWPORT_ERROR_NO_SURFACE, "no surface"); return; }
+	s->w = w;
+	s->h = h;
+}
+static const struct wp_viewport_interface view_impl = { destroy, view_source, view_size };
+
+static void view_gone(struct wl_resource *r)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+	if (s) { s->view = NULL; s->w = s->h = 0; }
+}
+
+static void get_view(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface)
+{
+	struct surface *s = wl_resource_get_user_data(surface);
+	if (s->view) { wl_resource_post_error(r, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS, "it has one"); return; }
+	struct wl_resource *n = wl_resource_create(c, &wp_viewport_interface, wl_resource_get_version(r), id);
+	if (!n) { wl_client_post_no_memory(c); return; }
+	wl_resource_set_implementation(n, &view_impl, s, view_gone);
+	s->view = n;
+}
+static const struct wp_viewporter_interface views_impl = { destroy, get_view };
 
 /* ---- xdg_shell ---- */
 
@@ -553,7 +852,7 @@ static void top_gone(struct wl_resource *r)
 	if (!s) return;
 	s->top = NULL;
 	s->configured = false;
-	if (s == game) { give_back(); game = NULL; }
+	if (game && root_of(game) == s) { give_back(); set_game(NULL); }
 }
 
 static void get_toplevel(struct wl_client *c, struct wl_resource *r, uint32_t id)
@@ -604,7 +903,8 @@ static const struct xdg_wm_base_interface wm_impl = { destroy, create_positioner
 
 /* ---- linux-dmabuf ---- */
 
-static const uint32_t formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
+static const uint32_t formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888, DRM_FORMAT_NV12 };
+static int nformats = 2; /* NV12 too where the plane reads it */
 static int table_fd = -1;
 static dev_t gpu;
 
@@ -620,31 +920,33 @@ static struct wl_resource *import(struct wl_client *c, struct wl_resource *r, ui
 {
 	struct params *p = wl_resource_get_user_data(r);
 	struct buf *b = calloc(1, sizeof *b);
-	uint32_t handle = 0;
+	uint32_t handles[4] = { 0 };
+	int planes = format == DRM_FORMAT_NV12 ? 2 : 1, rc = -1;
+	bool known = false;
 	if (p->used) { wl_resource_post_error(r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "used"); free(b); return NULL; }
 	p->used = true;
-	if (!b || p->fd < 0 || p->plane || (p->modifier != DRM_FORMAT_MOD_LINEAR && p->modifier != DRM_FORMAT_MOD_INVALID) ||
-	    drmPrimeFDToHandle(card, p->fd, &handle)) {
-		SAY("buffer refused: %dx%d format %.4s modifier %llx: %s", w, h, (char *)&format, (unsigned long long)p->modifier, strerror(errno));
-		free(b);
-		return NULL;
+	for (int i = 0; i < nformats; i++) known |= formats[i] == format;
+	for (int i = 0; i < 4; i++) if ((p->fd[i] >= 0) != (i < planes)) known = false;
+	if (b && known && !p->bad && (p->modifier == DRM_FORMAT_MOD_LINEAR || p->modifier == DRM_FORMAT_MOD_INVALID)) {
+		rc = 0;
+		for (int i = 0; i < planes && !rc; i++) rc = drmPrimeFDToHandle(card, p->fd[i], &handles[i]);
+		/* Opaque: nothing is below the game. */
+		if (!rc) rc = drmModeAddFB2(card, (uint32_t)w, (uint32_t)h, planes > 1 ? format : DRM_FORMAT_XRGB8888, handles, p->stride, p->offset, &b->fb, 0);
 	}
-	/* Opaque: nothing is below the game. */
-	uint32_t handles[4] = { handle }, strides[4] = { p->stride }, offsets[4] = { p->offset };
-	int rc = drmModeAddFB2(card, w, h, DRM_FORMAT_XRGB8888, handles, strides, offsets, &b->fb, 0);
-	drmCloseBufferHandle(card, handle); /* the framebuffer keeps the memory */
+	if (rc) SAY("buffer refused: %dx%d format %.4s modifier %llx: %s", w, h, (char *)&format, (unsigned long long)p->modifier, strerror(errno));
+	/* The framebuffer keeps the memory. Both planes are often one handle. */
+	for (int i = 0; i < planes; i++) if (handles[i] && (!i || handles[i] != handles[0])) drmCloseBufferHandle(card, handles[i]);
 	if (rc || !(b->res = wl_resource_create(c, &wl_buffer_interface, 1, id))) {
-		SAY("framebuffer %dx%d stride %u: %s", w, h, p->stride, strerror(errno));
 		if (!rc) drmModeRmFB(card, b->fb);
 		free(b);
 		return NULL;
 	}
-	b->fd = p->fd;
-	p->fd = -1;
+	b->fd = p->fd[0];
+	p->fd[0] = -1;
 	b->width = w;
 	b->height = h;
 	wl_resource_set_implementation(b->res, &buffer_impl, b, buffer_gone);
-	SAY("buffer %dx%d %.4s stride %u", w, h, (char *)&format, p->stride);
+	SAY("buffer %dx%d %.4s stride %u", w, h, (char *)&format, p->stride[0]);
 	return b->res;
 }
 
@@ -652,8 +954,11 @@ static void params_add(struct wl_client *c, struct wl_resource *r, int32_t fd, u
 {
 	struct params *p = wl_resource_get_user_data(r);
 	(void)c;
-	if (p->fd >= 0) { close(fd); p->plane = 1; return; } /* one plane only */
-	*p = (struct params){ .fd = fd, .plane = (int)n, .offset = offset, .stride = stride, .modifier = (uint64_t)hi << 32 | lo };
+	if (n > 3 || p->fd[n] >= 0) { close(fd); p->bad = true; return; }
+	p->fd[n] = fd;
+	p->offset[n] = offset;
+	p->stride[n] = stride;
+	p->modifier = (uint64_t)hi << 32 | lo;
 }
 static void params_create(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h, uint32_t format, uint32_t flags)
 {
@@ -671,7 +976,7 @@ static const struct zwp_linux_buffer_params_v1_interface params_impl = { .destro
 static void params_gone(struct wl_resource *r)
 {
 	struct params *p = wl_resource_get_user_data(r);
-	if (p->fd >= 0) close(p->fd);
+	for (int i = 0; i < 4; i++) if (p->fd[i] >= 0) close(p->fd[i]);
 	free(p);
 }
 
@@ -680,7 +985,7 @@ static void create_params(struct wl_client *c, struct wl_resource *r, uint32_t i
 	struct params *p = calloc(1, sizeof *p);
 	struct wl_resource *n = p ? wl_resource_create(c, &zwp_linux_buffer_params_v1_interface, wl_resource_get_version(r), id) : NULL;
 	if (!n) { free(p); wl_client_post_no_memory(c); return; }
-	p->fd = -1;
+	for (int i = 0; i < 4; i++) p->fd[i] = -1;
 	wl_resource_set_implementation(n, &params_impl, p, params_gone);
 }
 
@@ -692,11 +997,11 @@ static void feedback(struct wl_client *c, struct wl_resource *r, uint32_t id)
 {
 	struct wl_resource *f = wl_resource_create(c, &zwp_linux_dmabuf_feedback_v1_interface, wl_resource_get_version(r), id);
 	struct wl_array dev = { .size = sizeof gpu, .data = &gpu };
-	uint16_t index[] = { 0, 1 };
-	struct wl_array idx = { .size = sizeof index, .data = index };
+	uint16_t index[] = { 0, 1, 2 };
+	struct wl_array idx = { .size = (size_t)nformats * sizeof *index, .data = index };
 	if (!f) { wl_client_post_no_memory(c); return; }
 	wl_resource_set_implementation(f, &feedback_impl, NULL, NULL);
-	zwp_linux_dmabuf_feedback_v1_send_format_table(f, table_fd, 2 * sizeof(struct entry));
+	zwp_linux_dmabuf_feedback_v1_send_format_table(f, table_fd, (uint32_t)nformats * sizeof(struct entry));
 	zwp_linux_dmabuf_feedback_v1_send_main_device(f, &dev);
 	zwp_linux_dmabuf_feedback_v1_send_tranche_target_device(f, &dev);
 	zwp_linux_dmabuf_feedback_v1_send_tranche_flags(f, 0);
@@ -707,21 +1012,9 @@ static void feedback(struct wl_client *c, struct wl_resource *r, uint32_t id)
 static void surface_feedback(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *s) { (void)s; feedback(c, r, id); }
 static const struct zwp_linux_dmabuf_v1_interface dmabuf_impl = { destroy, create_params, feedback, surface_feedback };
 
-/* ---- seat and output: there, with nothing to say (input comes from inputd) ---- */
+/* ---- the output, the start ---- */
 
-static void seat_get(struct wl_client *c, struct wl_resource *r, uint32_t id) { (void)c; (void)id; wl_resource_post_error(r, WL_SEAT_ERROR_MISSING_CAPABILITY, "no such device"); }
-static const struct wl_seat_interface seat_impl = { seat_get, seat_get, seat_get, destroy };
 static const struct wl_output_interface output_impl = { destroy };
-
-static void bind_seat(struct wl_client *c, void *d, uint32_t v, uint32_t id)
-{
-	struct wl_resource *r = wl_resource_create(c, &wl_seat_interface, (int)v, id);
-	(void)d;
-	if (!r) { wl_client_post_no_memory(c); return; }
-	wl_resource_set_implementation(r, &seat_impl, NULL, NULL);
-	wl_seat_send_capabilities(r, 0);
-	if (v >= WL_SEAT_NAME_SINCE_VERSION) wl_seat_send_name(r, "seat0");
-}
 
 static void bind_output(struct wl_client *c, void *d, uint32_t v, uint32_t id)
 {
@@ -739,20 +1032,29 @@ static void bind_plain(struct wl_client *c, void *d, uint32_t v, uint32_t id)
 {
 	static const struct { const struct wl_interface *i; const void *impl; } all[] = {
 		{ &wl_compositor_interface, &compositor_impl }, { &xdg_wm_base_interface, &wm_impl }, { &zwp_linux_dmabuf_v1_interface, &dmabuf_impl },
+		{ &wl_subcompositor_interface, &subs_impl }, { &wp_viewporter_interface, &views_impl },
 	};
 	int n = (int)(intptr_t)d;
 	struct wl_resource *r = wl_resource_create(c, all[n].i, (int)v, id);
-	if (r) wl_resource_set_implementation(r, all[n].impl, NULL, NULL); else wl_client_post_no_memory(c);
+	if (!r) { wl_client_post_no_memory(c); return; }
+	wl_resource_set_implementation(r, all[n].impl, NULL, NULL);
+	/* Before version 4 the formats come as events (Moonlight binds 3). */
+	if (all[n].impl != &dmabuf_impl || v >= 4) return;
+	for (int i = 0; i < nformats; i++) {
+		zwp_linux_dmabuf_v1_send_format(r, formats[i]);
+		if (v == 3) zwp_linux_dmabuf_v1_send_modifier(r, formats[i], DRM_FORMAT_MOD_LINEAR >> 32, DRM_FORMAT_MOD_LINEAR & 0xffffffff);
+	}
 }
 
 static void *run(void *arg)
 {
-	struct entry table[2] = { { formats[0], 0, DRM_FORMAT_MOD_LINEAR }, { formats[1], 0, DRM_FORMAT_MOD_LINEAR } };
+	struct entry table[3] = { { formats[0], 0, DRM_FORMAT_MOD_LINEAR }, { formats[1], 0, DRM_FORMAT_MOD_LINEAR }, { formats[2], 0, DRM_FORMAT_MOD_LINEAR } };
 	struct stat s;
 	(void)arg;
 	pthread_setname_np(pthread_self(), "game screen");
 	screen_mode(&width, &height, &refresh_mhz);
-	if (stat("/dev/dri/renderD128", &s)) { SAY("no GPU"); return NULL; }
+	if (screen_takes(DRM_FORMAT_NV12)) nformats = 3;
+	if (stat(GPU, &s)) { SAY("no GPU"); return NULL; }
 	gpu = s.st_rdev;
 	table_fd = memfd_create("formats", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 	if (table_fd < 0 || write(table_fd, table, sizeof table) != sizeof table) return NULL;
@@ -773,7 +1075,11 @@ static void *run(void *arg)
 	wl_global_create(display, &xdg_wm_base_interface, 3, (void *)1, bind_plain);
 	wl_global_create(display, &zwp_linux_dmabuf_v1_interface, 4, (void *)2, bind_plain);
 	wl_global_create(display, &wl_output_interface, 3, NULL, bind_output);
-	wl_global_create(display, &wl_seat_interface, 5, NULL, bind_seat);
+	wl_global_create(display, &wl_subcompositor_interface, 1, (void *)3, bind_plain);
+	wl_global_create(display, &wp_viewporter_interface, 1, (void *)4, bind_plain);
+	input_start(display, width, height);
+	text_start(display);
+	curve_start(display);
 	/* An absolute path: the environment is not touched beside other threads. */
 	mkdir(RUNTIME, 0700);
 	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
@@ -783,6 +1089,8 @@ static void *run(void *arg)
 		SAY("socket: %s", strerror(errno));
 		return NULL;
 	}
+	fd = open(MARK, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	if (fd >= 0) close(fd);
 	SAY("ready");
 	wl_display_run(display);
 	return NULL;

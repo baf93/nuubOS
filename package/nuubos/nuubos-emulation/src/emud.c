@@ -6071,7 +6071,9 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 	 * (2026-12-08, CubeXX): probe 45.3 -> 33.8 ms, frame pacing of real
 	 * games unchanged (docs/dev/input.md "Input latency, heavy systems"). */
 	pref_key(fp, "video_frame_delay", "0", false);
-	pref_key(fp, "video_frame_delay_auto", "true", false);
+	/* nuubUI's own compositor (gamewl.c) already starts each frame as late
+	 * as it fits: two of them would fight, so not there. */
+	pref_key(fp, "video_frame_delay_auto", access(WAYLAND_RUNTIME "/late-frames", F_OK) == 0 ? "false" : "true", false);
 	/* The performance overlay line is drawn into the frame with the OSD
 	 * font (RetroArch notifications use widgets, not this font); the font
 	 * follows the user's UI language (osd_font). */

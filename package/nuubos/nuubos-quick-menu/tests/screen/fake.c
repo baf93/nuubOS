@@ -1,0 +1,120 @@
+/* A display that is not there: screen.c's functions and the few of libdrm
+ * that gamewl.c calls, 60 Hz, the last picture kept to look at. */
+#define _GNU_SOURCE
+#include "fake.h"
+#include "screen.h"
+#include <drm_fourcc.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <xf86drmMode.h>
+
+struct fake_state fake = { .home = true };
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static struct fb { uint32_t format; int w, h; uint64_t at; bool live; } fbs[256];
+static uint64_t dumb_at[256];
+static uint32_t nfb = 1, nhandle = 1, want, shown;
+static struct fake_shot wanted;
+static uint64_t end;
+static int card = -1, event = -1;
+
+static void *vblanks(void *a)
+{
+	(void)a;
+	for (;;) {
+		uint64_t one = 1;
+		usleep(16667);
+		pthread_mutex_lock(&lock);
+		if (want) {
+			struct fb *f = &fbs[want];
+			fake.shot = wanted;
+			fake.shot.format = f->format;
+			fake.shot.pictures++;
+			wanted.pictures = fake.shot.pictures;
+			if (f->at != UINT64_MAX && pread(card, fake.shot.px, sizeof fake.shot.px, (off_t)f->at) != sizeof fake.shot.px) abort();
+			shown = want;
+			want = 0;
+			if (write(event, &one, 8) != 8) abort();
+		}
+		pthread_mutex_unlock(&lock);
+	}
+	return NULL;
+}
+
+int fake_start(void)
+{
+	pthread_t t;
+	card = memfd_create("card", 0);
+	event = eventfd(0, EFD_NONBLOCK);
+	pthread_create(&t, NULL, vblanks, NULL);
+	return card;
+}
+
+struct fake_shot fake_look(void)
+{
+	pthread_mutex_lock(&lock);
+	struct fake_shot s = fake.shot;
+	pthread_mutex_unlock(&lock);
+	return s;
+}
+
+void screen_mode(int *w, int *h, int *mhz) { *w = FAKE_W; *h = FAKE_H; *mhz = 60000; }
+int screen_event(int who) { return who == SCREEN_GAME ? event : -1; }
+int screen_owner(void) { return fake.home ? SCREEN_HOME : SCREEN_GAME; }
+void screen_take(int who) { pthread_mutex_lock(&lock); fake.home = who == SCREEN_HOME; want = 0; pthread_mutex_unlock(&lock); }
+bool screen_takes(uint32_t f) { return f == DRM_FORMAT_XRGB8888 || f == DRM_FORMAT_NV12; }
+bool screen_busy(void) { pthread_mutex_lock(&lock); bool b = want; pthread_mutex_unlock(&lock); return b; }
+bool screen_idle(uint32_t fb) { pthread_mutex_lock(&lock); bool i = fake.home || (fb != want && fb != shown); pthread_mutex_unlock(&lock); return i; }
+int screen_curve_size(void) { return 256; }
+bool screen_curve(const uint16_t *rgb) { fake.curve = rgb ? rgb[255] : 0; fake.curves++; return true; }
+
+bool screen_show_at(int who, uint32_t fb, int w, int h, int x, int y, int dw, int dh)
+{
+	(void)who;
+	pthread_mutex_lock(&lock);
+	if (!fb || fb >= nfb || !fbs[fb].live) { fprintf(stderr, "FAIL: a dead framebuffer was shown\n"); exit(1); }
+	want = fb;
+	wanted.w = w; wanted.h = h; wanted.x = x; wanted.y = y; wanted.dw = dw; wanted.dh = dh;
+	pthread_mutex_unlock(&lock);
+	return true;
+}
+
+int drmModeCreateDumbBuffer(int fd, uint32_t w, uint32_t h, uint32_t bpp, uint32_t flags, uint32_t *handle, uint32_t *pitch, uint64_t *size)
+{
+	(void)bpp; (void)flags;
+	*pitch = w * 4;
+	*size = (uint64_t)*pitch * h;
+	*handle = nhandle++;
+	dumb_at[*handle] = end;
+	end += (*size + 4095) & ~4095ull;
+	fake.dumb++;
+	return ftruncate(fd, (off_t)end);
+}
+int drmModeMapDumbBuffer(int fd, uint32_t handle, uint64_t *at) { (void)fd; *at = dumb_at[handle]; return 0; }
+int drmModeDestroyDumbBuffer(int fd, uint32_t handle) { (void)fd; (void)handle; fake.dumb--; return 0; }
+int drmPrimeFDToHandle(int fd, int prime, uint32_t *handle) { (void)fd; (void)prime; *handle = 200; return 0; }
+int drmCloseBufferHandle(int fd, uint32_t handle) { (void)fd; (void)handle; return 0; }
+int drmModeAddFB2(int fd, uint32_t w, uint32_t h, uint32_t format, const uint32_t handles[4], const uint32_t pitches[4], const uint32_t offsets[4], uint32_t *id, uint32_t flags)
+{
+	(void)fd; (void)pitches; (void)offsets; (void)flags;
+	pthread_mutex_lock(&lock);
+	*id = nfb++;
+	fbs[*id] = (struct fb){ format, (int)w, (int)h, handles[0] == 200 ? UINT64_MAX : dumb_at[handles[0]], true };
+	pthread_mutex_unlock(&lock);
+	fake.fbs++;
+	return 0;
+}
+int drmModeRmFB(int fd, uint32_t id)
+{
+	(void)fd;
+	pthread_mutex_lock(&lock);
+	if (!fake.home && (id == shown || id == want)) { fprintf(stderr, "FAIL: a framebuffer on screen was removed\n"); exit(1); }
+	fbs[id].live = false;
+	pthread_mutex_unlock(&lock);
+	fake.fbs--;
+	return 0;
+}

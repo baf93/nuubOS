@@ -38,4 +38,6 @@ fi
 [ -n "$HOLD" ] && sleep "$HOLD"
 # The product's governor once Home is up.
 (sleep 5; echo schedutil > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor) </dev/null >/dev/null 2>&1 &
+# As labwc's autostart; it ends if the socket is not there yet.
+(sleep 6; XDG_RUNTIME_DIR=/run/nuubos/wayland-runtime WAYLAND_DISPLAY=wayland-0 exec /usr/bin/nuubos-nightlight) </dev/null >/dev/null 2>&1 &
 m go on

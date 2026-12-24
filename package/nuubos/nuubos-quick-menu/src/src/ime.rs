@@ -147,9 +147,21 @@ impl<E: From<ImeState> + Send + 'static> Dispatch<ZwpInputMethodV2, ()> for List
     }
 }
 
+/* Inside nuubUI's process (minimal stack) the compositor is a thread of ours
+ * (csrc/gamewl.c), perhaps still starting. */
+fn own_compositor() -> Option<Connection> {
+    for _ in 0..50 {
+        if let Ok(socket) = std::os::unix::net::UnixStream::connect("/run/nuubos/wayland-runtime/wayland-0") {
+            return Connection::from_socket(socket).ok();
+        }
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+    None
+}
+
 /* Registers the input method; None when the compositor has none. */
 pub fn start<E: From<ImeState> + Send + 'static>(tx: Sender<E>) -> Option<Arc<Ime>> {
-    let conn = Connection::connect_to_env().ok()?;
+    let conn = Connection::connect_to_env().ok().or_else(own_compositor)?;
     let mut queue = conn.new_event_queue::<Listener<E>>();
     let qh = queue.handle();
     let serial = Arc::new(AtomicU32::new(0));
