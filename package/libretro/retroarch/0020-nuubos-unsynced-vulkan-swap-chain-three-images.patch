@@ -1,0 +1,64 @@
+From: nuubOS <noreply@nuubos.invalid>
+Subject: [PATCH] vulkan: at least three swap chain images when unsynced
+
+nuubOS asks for two swap chain images for the lowest input latency. In
+fast-forward (or with vsync off) the swap chain is unsynced: on Linux
+the emulated mailbox keeps a FIFO swap chain with the same swap
+interval, so it was not even recreated, and with two images the
+compositor holds one and the shown frame the other: every acquire
+waited for a refresh and fast-forward stayed at the refresh rate (user
+report 2026-12-24, nightly 4). An unsynced swap chain now gets at least
+three images, and the synced depth comes back with the sync.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+---
+--- a/gfx/common/vulkan_common.c
++++ b/gfx/common/vulkan_common.c
+@@ -1935,6 +1935,8 @@
+    VkSwapchainCreateInfoKHR info;
+    VkSurfaceTransformFlagBitsKHR pre_transform;
+    uint32_t present_mode_count             = 0;
++   bool nuubos_unsynced;
++   unsigned nuubos_images;
+    VkPresentModeKHR swapchain_present_mode = VK_PRESENT_MODE_FIFO_KHR;
+    VkCompositeAlphaFlagBitsKHR composite   = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    settings_t                    *settings = config_get_ptr();
+@@ -1984,11 +1986,28 @@
+ 
+    vk->flags        |= VK_DATA_FLAG_CREATED_NEW_SWAPCHAIN;
+ 
++   /* nuubOS: two images keep the input latency low with vsync, but
++    * unsynced (fast-forward, vsync off: swap interval 0 or the emulated
++    * mailbox, which on Linux keeps a FIFO swap chain) the compositor
++    * holds one image and the one being shown the other, so each acquire
++    * waits for a refresh and fast-forward stays at the refresh rate.
++    * Unsynced swap chains get at least three, and the synced depth comes
++    * back when the sync does. */
++   nuubos_unsynced   = !swap_interval
++         || (vk->flags & VK_DATA_FLAG_EMULATING_MAILBOX);
++   nuubos_images     = settings->uints.video_max_swapchain_images;
++   if (nuubos_unsynced && nuubos_images < 3)
++      nuubos_images  = 3;
++
+    if (       (vk->swapchain != VK_NULL_HANDLE)
+          && (!(vk->context.flags & VK_CTX_FLAG_INVALID_SWAPCHAIN))
+          &&   (vk->context.swapchain_width  == width)
+          &&   (vk->context.swapchain_height == height)
+-         &&   (vk->context.swap_interval    == swap_interval))
++         &&   (vk->context.swap_interval    == swap_interval)
++         &&  !(nuubos_unsynced
++               && vk->context.num_swapchain_images < 3)
++         &&  !(!nuubos_unsynced
++               && vk->context.num_swapchain_images > nuubos_images))
+    {
+       /* Do not bother creating a swapchain redundantly. */
+ #ifdef VULKAN_DEBUG
+@@ -2249,7 +2268,7 @@
+     * We hard sync against the swapchain, so if we have 2 images,
+     * we would be unable to overlap CPU and GPU, which can get very slow
+     * for GPU-rendered cores. */
+-   desired_swapchain_images    = settings->uints.video_max_swapchain_images;
++   desired_swapchain_images    = nuubos_images;
+ 
+    /* We don't clamp the number of images requested to what is reported
+     * as supported by the implementation in surface_properties.minImageCount,
