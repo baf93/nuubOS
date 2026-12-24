@@ -22,7 +22,10 @@ Mini included, with today's functions. What counts: the time until Home is
   linux-dmabuf v4, wl_output, an empty seat). Its buffers go straight on the
   primary plane, never composed. RetroArch, PPSSPP and Pocket Native run
   unchanged, Vulkan and OpenGL.
-- Boot: last Home picture -> Home from cached service data -> live data.
+- Boot (user decision 2026-12-24): the still splash (wordmark and motto, no
+  animation), then Home as soon as it is complete and usable, from cached
+  service data, then live data. No picture of the last Home: it looks usable
+  before it is.
 
 ## Caches
 
@@ -32,15 +35,13 @@ broken only costs time, never a wrong or failed start.
 
 | What | State |
 |---|---|
-| Last Home picture (`home.qoi`, saved at shutdown, shown by `first.c`) | works |
 | Last block of libraryd, usersd, regionald, localizationd (`warm.rs`) | works |
 | Cover pack | already in the product |
 | nuubUI compressed, 24 -> 8.2 MB, unpacked in 0.37 s | works; EROFS would do it without the RAM copy |
 | Fonts (index, shaped glyphs), decoded avatar and icons, theme for this panel | idea, measure first |
 
-Rules for the picture and the cached user: never the Home of a user who still
-has to be chosen (more than one user and login mode `select`); no old clock or
-battery in it (to do: today the picture holds them).
+Rule for the cached user: never the Home of a user who still has to be chosen
+(more than one user and login mode `select`).
 
 ## Measured (CubeXX, seconds from the kernel's start, one boot each)
 
@@ -166,3 +167,42 @@ gamewl.
   keep it.
 - Tools: `proto/minimal/` (`build-home.sh`, `early.sh` = one test boot that
   restores the normal inittab first, `build-screen.sh` = csrc as a shared library in seconds, `shot.c`, `shotplanes.c`, `planes.c`, `floor.c`).
+
+## God of War, crowded scene: what limits it (2026-12-23, CubeXX, minimal stack, GL, 1416/600 MHz)
+- 34-40 VPS. EmuThread is runnable 98.5 % of the time (4644 samples at 33.8 VPS: blocked in 1.5 %) and has 90-93 % of a core; the other 6-8 % goes to other threads and interrupts (~900 preemptions/s). The machine as a whole is ~43 % idle. The compositor thread is at 1-2 %: not the limit.
+- Alternated live, 4 rounds each: EmuThread alone on cpu3 = no gain (39.6 vs 39.7 VPS); nice -15 + autogroup -15 = same CPU share (93 %), its VPS difference is inside the scene's own movement (the free runs alone span 37-56). No scheduling change adopted. A verdict within a few % needs a saved state of the scene.
+- Background load during the game: PipeWire + audio threads ~10-14 % of a core, GPU job interrupts and workers ~5 %.
+- The sleeps seen in EmuThread are PPSSPP's own pacing in the light moments, not lost time.
+
+## Cadence for 30 fps clients, audio wakeups (2026-12-23, CubeXX, QA)
+- `beat_*` in gamewl.c: a client that draws every 2nd refresh gets no picture shorter than two. Off by default, `echo 1 > /run/nuubos/gamewl-cadence` turns it on (read every 2 s). Only for clients that commit 30 times a second (PPSSPP standalone, ports, streams); RetroArch commits every refresh.
+- Need for Speed (PSP, 30 pictures/s): pictures of one refresh 0-5 every 2 s with it (the 5 in a load), 0-4 without; most windows are regular either way. Commit to screen ~18 ms with it, 7-12 without: not worth it yet. The trim that should give the refresh back (CALM pictures with > 4 ms to spare) did not bring it down: look there first.
+- God of War, slots 1-3 and its start: ~40 VPS with one frame skipped = 20 pictures/s, one every 3 refreshes; the cadence rightly stays off.
+- PipeWire runs PPSSPP's graph at 344 cycles/s (128 samples at 44.1 kHz), RetroArch's at 188/s. Audio threads, % of a core: PPSSPP 11.7 -> 4.8 (quantum 512) -> 3.2 (1024); GBA 3.9 -> 2.4 -> 1.5. fps unchanged. Price: ~8 ms more sound delay for PPSSPP at 512, ~5 ms for RetroArch.
+- `clock.min-quantum` 256 through pw-metadata does nothing live. PIPEWIRE_LATENCY in PPSSPP's launcher: nothing seen, but the bind mount of the changed launcher was not confirmed: repeat. Next: PPSSPP's AudioBufferSize.
+- Written, neither built nor tested: `gameinput.c` (keyboard, mouse, relative motion, locks), protocols viewporter, relative-pointer, pointer-constraints. Then: shared memory and subsurfaces in gamewl.c (terminal), a dma-buf subsurface straight on the plane (Moonlight's NV12), text input for the on-screen keyboard. The image has no web browser.
+
+## Plan (agreed with the user, 2026-12-24; work resumes after nightly 4)
+Decisions: the UI is drawn without the GPU on every console, one code base; the
+GPU is for games only (kept in reserve for the UI, e.g. HDMI, if the
+measurements ask for it). Splash still, as today, track included (it is also
+the divider). RetroArch: full on H700; on the Mini Flip RGUI and no GL/Vulkan.
+
+1. RAM: UI 87 -> 40-50 MB, only menu/volume/notifications kept during a game,
+   services on demand, a 128 MB limit simulated on the CubeXX.
+2. Home without the GPU: 60 fps and power against the GPU version, heaviest
+   themes, 720x720 and HDMI.
+3. Missing functions: keyboard and mouse (`gameinput.c`), shared memory and
+   subsurfaces, on-screen keyboard, video, ports (X11 too), streaming, night
+   light, casting and screenshots.
+4. Displays: HDMI (hotplug, modes), RG28XX rotated, 640x480, 720x480.
+5. Before anyone else gets it: normal boot with the card checks, automatic
+   fallback to labwc, HyperSleep in a game, crashes, user picker, updates, QA
+   tests, merge with beacon.
+6. Beside these: boot toward 2 s, RetroArch's auto frame delay off in emud, PSP
+   latency peaks, PPSSPP audio wakeups, cost of the always-on menu layer.
+
+Mini Flip: SigmaStar SSD202D, 2x Cortex-A7, 128 MB, no sign of a 3D GPU, a 2D
+engine (MI_GFX: copy, scale, blend) that needs SigmaStar's kernel drivers.
+First question with the console in hand: their kernel or a newer one. Copying
+and scaling pictures should go through one place in the code.

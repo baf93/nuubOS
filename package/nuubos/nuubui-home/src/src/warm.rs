@@ -30,6 +30,3 @@ pub fn save(name: &'static str, block: &str) {
 }
 
 pub fn load(name: &str) -> Option<String> { std::fs::read_to_string(folder()?.join(name)).ok() }
-
-/* Where the picture of Home for the next start is kept. */
-pub fn picture() -> Option<PathBuf> { Some(folder()?.join("home.qoi")) }

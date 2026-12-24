@@ -147,65 +147,12 @@ impl Output {
     }
 }
 
-/* No frame on screen until Home is complete (warm start): the last Home's picture is on
- * screen meanwhile (proto/minimal/first.c). */
+/* No frame on screen until Home is complete (warm start): the still splash is there. */
 static HOLD: AtomicBool = AtomicBool::new(false);
 
 pub fn hold(on: bool) { HOLD.store(on, Ordering::SeqCst); }
 
 thread_local! { static PLATFORM: RefCell<Option<Rc<RefCell<Output>>>> = const { RefCell::new(None) }; }
-
-/* What is on screen now, as a QOI picture (lossless, decoded in ~20 ms). */
-pub fn save_picture(path: &std::path::Path) -> bool {
-    PLATFORM.with(|p| {
-        let p = p.borrow();
-        let Some(Ok(o)) = p.as_ref().map(|o| o.try_borrow()) else { return false };
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, qoi(&o.pixels, o.width, o.height)).is_ok() && std::fs::rename(&tmp, path).is_ok()
-    })
-}
-
-/* https://qoiformat.org/qoi-specification.pdf, RGB. */
-fn qoi(px: &[Xrgb], w: usize, h: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(px.len());
-    out.extend_from_slice(b"qoif");
-    out.extend_from_slice(&(w as u32).to_be_bytes());
-    out.extend_from_slice(&(h as u32).to_be_bytes());
-    out.extend_from_slice(&[3, 0]);
-    let mut seen = [u32::MAX; 64];
-    let (mut prev, mut run) = (0u32, 0u8);
-    for p in px {
-        let c = p.0 & 0xff_ffff;
-        if c == prev {
-            run += 1;
-            if run == 62 { out.push(0xc0 | (run - 1)); run = 0; }
-            continue;
-        }
-        if run > 0 { out.push(0xc0 | (run - 1)); run = 0; }
-        let (r, g, b) = ((c >> 16) as u8, (c >> 8) as u8, c as u8);
-        let slot = ((r as usize) * 3 + (g as usize) * 5 + (b as usize) * 7 + 255 * 11) % 64;
-        if seen[slot] == c {
-            out.push(slot as u8);
-        } else {
-            seen[slot] = c;
-            let dr = r.wrapping_sub((prev >> 16) as u8) as i8;
-            let dg = g.wrapping_sub((prev >> 8) as u8) as i8;
-            let db = b.wrapping_sub(prev as u8) as i8;
-            let (rg, bg) = (dr.wrapping_sub(dg), db.wrapping_sub(dg));
-            if (-2..2).contains(&dr) && (-2..2).contains(&dg) && (-2..2).contains(&db) {
-                out.push(0x40 | ((dr + 2) as u8) << 4 | ((dg + 2) as u8) << 2 | (db + 2) as u8);
-            } else if (-32..32).contains(&dg) && (-8..8).contains(&rg) && (-8..8).contains(&bg) {
-                out.extend_from_slice(&[0x80 | (dg + 32) as u8, ((rg + 8) as u8) << 4 | (bg + 8) as u8]);
-            } else {
-                out.extend_from_slice(&[0xfe, r, g, b]);
-            }
-        }
-        prev = c;
-    }
-    if run > 0 { out.push(0xc0 | (run - 1)); }
-    out.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
-    out
-}
 
 type Job = Box<dyn FnOnce() + Send>;
 

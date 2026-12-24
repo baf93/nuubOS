@@ -6752,15 +6752,6 @@ fn start_shutdown_transition(ui: &HomeWindow, mode: String) {
     if ui.get_lifecycle_on() && ui.get_transition_mode() == kind {
         return;
     }
-    /* The next start shows this Home at once: only the plain Home page. */
-    if let Some(path) = warm::picture() {
-        if !(ui.get_lifecycle_on() || ui.get_settings_open() || ui.get_find_open() || ui.get_home_sheet_open() || ui.get_start_sheet_open()
-            || ui.get_library_open() || ui.get_user_picker_open() || ui.get_media_open() || ui.get_files_open() || ui.get_op_screen_open()
-            || ui.get_notes_open() || ui.get_safe_screen_open() || ui.get_atlas_open() || ui.get_oob_active())
-        {
-            kmsui::save_picture(&path);
-        }
-    }
     run_splash(ui, kind);
 }
 
@@ -6882,7 +6873,7 @@ fn main() -> Result<(), slint::PlatformError> {
     apply_language(&ui, "en");
     kmsui::mark("splash, language");
     let user_picker_active=Arc::new(AtomicBool::new(false));
-    kmsui::hold(warm::on() && warm::picture().map(|p| p.exists()).unwrap_or(false));
+    kmsui::hold(warm::on());
     if warm::on() { warm_start(&ui, &user_picker_active); }
     refresh_users(&ui,&user_picker_active); refresh_regional(&ui);
     /* Also with nobody signed in yet: the user picker wears the last
@@ -7008,8 +6999,15 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     if let Some(ui) = weak.upgrade() {
                         kmsui::mark("home shown");
-                        /* Warm: Home is complete, no animation to wait for. */
-                        if warm::on() { ui.set_lifecycle_on(false); kmsui::hold(false); return; }
+                        /* Warm: the still splash, then Home as soon as it is
+                         * complete, no animation. The splash program holds its
+                         * picture until ui-ready: not before Home's is there. */
+                        if warm::on() {
+                            ui.set_lifecycle_on(false);
+                            kmsui::hold(false);
+                            Timer::single_shot(Duration::from_millis(100), mark_ready);
+                            return;
+                        }
                         start_boot_transition(&ui);
                     }
                 });
@@ -7042,7 +7040,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     Timer::single_shot(Duration::from_millis(220), move || {
         if let Some(ui) = weak.upgrade() {
-            mark_ready();
+            if !warm::on() { mark_ready(); }
             /* nuubUI is up: an installed update is kept (EPIC-048). Never
              * from safe mode, which exists because nuubUI kept failing. */
             if std::env::var("NUUBOS_SAFE_MODE").as_deref() != Ok("1") {

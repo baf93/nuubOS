@@ -9,6 +9,8 @@ cp -p /etc/inittab.pre-floor /etc/inittab
 m() { read -r u _ < /proc/uptime; echo "early: $u $*" > /dev/kmsg; }
 m start
 mkdir -p /dev/pts /dev/shm; mount -a; mkdir -p /run/nuubos/user
+# The still splash (wordmark and motto): stays until Home is complete.
+/usr/bin/nuubos-splash --kms boot; m splash
 mkfifo -m 600 /run/nuubos/ui-control # labwc's session makes it in the product
 echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
 m mounts
@@ -18,7 +20,6 @@ mount --bind /root/stub /usr/bin/nuubos-splash
 D="$(. /usr/lib/nuubos/partitions.sh; nuubos_partition "$NUUBOS_PART_STATE")"
 e2fsck -p "$D" >/dev/null 2>&1; m fsck
 mount -t ext4 -o rw,noatime "$D" /state; m state
-[ -n "$FIRST" ] && /root/first /state/cache/ui-warm/home.qoi
 [ -n "$ACTIVE" ] && echo "$ACTIVE" > /run/nuubos/user/active
 # The UI waits for random numbers (hash maps): the saved seed first.
 /etc/init.d/S01seedrng start >/dev/null 2>&1

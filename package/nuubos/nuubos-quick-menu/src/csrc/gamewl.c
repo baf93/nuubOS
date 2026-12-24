@@ -12,6 +12,10 @@
  *  - it does not: the callback goes out at every vblank, so the CPU works on
  *    the next frame beside the GPU. One picture more waits, the price of the
  *    speed; it is gone as soon as the cost fits again.
+ *
+ * A client that steadily draws every second refresh (a 30 fps game) also gets
+ * a cadence: no picture stays less than two refreshes, or a little jitter in
+ * its timing would show as 1 + 3.
  */
 #define _GNU_SOURCE
 #include <drm_fourcc.h>
@@ -40,6 +44,7 @@
 #define RUNTIME "/run/nuubos/wayland-runtime"
 #define SOCKET_NAME "wayland-0"
 #define MARGIN "/run/nuubos/gamewl-margin"	/* us, to compare */
+#define CADENCE "/run/nuubos/gamewl-cadence"	/* 1: on (off by default: +8 ms of input delay) */
 #define SAY(...) do { fprintf(stderr, "gamewl: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 
 struct buf { /* a client's dma-buf on our DRM file */
@@ -47,7 +52,7 @@ struct buf { /* a client's dma-buf on our DRM file */
 	uint32_t fb;
 	int width, height;
 	int fd; /* the dma-buf, for its fences */
-	int64_t start, commit; /* its callback (0: unknown), its commit */
+	int64_t start, commit, ready; /* its callback (0: unknown), its commit, the end of its GPU work (0: not yet) */
 	bool busy; /* on screen, on its way there, or waiting */
 };
 
@@ -75,7 +80,18 @@ static struct buf *drawing;	/* the last committed, its GPU work watched */
 static struct buf *held;	/* off screen, given back with the next callback */
 static int64_t margin = 2000, period, vblank, called, ready_at, cost;
 static struct buf *old[4];	/* on screen until nuubUI's own picture is */
-static struct { int64_t since, prev, asked, lat, worst; int frames, missed; } st;
+static struct { int64_t since, prev, asked, lat, worst; int frames, missed, stay[4]; } st;
+
+
+/* The cadence of a 30 fps client: decided on its last STEPS commit intervals. */
+#define STEPS 32
+#define CALM 64
+static struct {
+	int64_t step[STEPS], last, spare;
+	int n, calm;	/* pictures in a row that could have been a refresh earlier */
+	bool off, two, holding;
+} beat;
+static int hold_fd = -1;
 
 static int64_t now_us(void)
 {
@@ -155,6 +171,57 @@ static void learn(int64_t c, int64_t gpu)
 	cost = top[skip];
 }
 
+/* A new picture came: does this client draw every second refresh? */
+static void beat_commit(int64_t t)
+{
+	int64_t sum = 0, d = t - beat.last;
+	int near = 0, quick = 0;
+	bool first = !beat.last;
+	beat.last = t;
+	if (first) return;
+	if (d > 6 * period) { beat.n = 0; beat.two = false; return; } /* a pause */
+	beat.step[beat.n++ % STEPS] = d;
+	for (int i = 1; i <= 4 && i <= beat.n; i++) if (beat.step[(beat.n - i) % STEPS] < period * 3 / 2) quick++;
+	if (quick == 4) { beat.two = false; beat.n = 0; return; } /* it draws faster now */
+	if (beat.n < STEPS) return;
+	for (int i = 0; i < STEPS; i++) {
+		sum += beat.step[i];
+		if (beat.step[i] > period * 5 / 4 && beat.step[i] < period * 11 / 4) near++;
+	}
+	sum = sum * 100 / STEPS / period;
+	if (beat.two) beat.two = sum >= 180 && sum <= 260;
+	else if (sum >= 192 && sum <= 212 && near >= STEPS * 3 / 4) { beat.two = true; beat.calm = 0; }
+}
+
+/* May the picture that waits not go yet? Then the hold clock brings it back
+ * just after the vblank before its own. */
+static bool beat_hold(struct buf *b, int64_t t)
+{
+	struct itimerspec i = { 0 };
+	int64_t next = vblank + period, at = next + 1000;
+	if (beat.off || !beat.two || !vblank || t >= next) {
+		if (!beat.holding) beat.calm = 0; /* no refresh to spare */
+		else {
+			int64_t spare = b->ready ? next - b->ready : 0;
+			if (!beat.calm || spare < beat.spare) beat.spare = spare;
+			beat.calm = spare > 0 ? beat.calm + 1 : 0;
+		}
+		beat.holding = false;
+		return false;
+	}
+	/* For CALM pictures each was ready a refresh early, with room: one goes
+	 * now, and the delay is a refresh shorter from here on. */
+	if (beat.calm >= CALM && beat.spare > 4000) { beat.calm = 0; beat.holding = false; return false; }
+	i.it_value.tv_sec = at / 1000000;
+	i.it_value.tv_nsec = at % 1000000 * 1000;
+	timerfd_settime(hold_fd, TFD_TIMER_ABSTIME, &i, NULL);
+	/* It may start its next one as if this one were not held: a client that
+	 * can do 60 shows it, and the cadence ends. */
+	if (!beat.holding) call_at(next + period - cost - margin);
+	beat.holding = true;
+	return true;
+}
+
 /* The GPU is done with the last committed picture. */
 static int on_ready(int fd, uint32_t mask, void *data)
 {
@@ -168,6 +235,7 @@ static int on_ready(int fd, uint32_t mask, void *data)
 	c = t - from + (drawing->start ? drawing->commit - drawing->start : 0);
 	int64_t drawing_gpu = t - from;
 	ready_at = t;
+	drawing->ready = t;
 	drawing = NULL;
 	if (c > 3 * period) return 0; /* a load or a pause, not a frame */
 	learn(c, drawing_gpu);
@@ -187,6 +255,26 @@ static void watch(struct buf *b)
 
 static void flip(void);
 
+/* The two files to compare with, read again every 2 s. */
+static void compare(void)
+{
+	long us, on;
+	FILE *f = fopen(MARGIN, "r");
+	margin = f && fscanf(f, "%ld", &us) == 1 ? us : 2000;
+	if (f) fclose(f);
+	f = fopen(CADENCE, "r");
+	beat.off = !f || fscanf(f, "%ld", &on) != 1 || !on;
+	if (f) fclose(f);
+}
+
+static int on_hold(int fd, uint32_t mask, void *data)
+{
+	uint64_t n;
+	(void)mask; (void)data;
+	if (read(fd, &n, sizeof n) == sizeof n) flip();
+	return 0;
+}
+
 static int on_shown(int fd, uint32_t mask, void *data)
 {
 	uint64_t n;
@@ -205,13 +293,16 @@ static int on_shown(int fd, uint32_t mask, void *data)
 	if (st.prev && t - st.prev > st.worst) st.worst = t - st.prev;
 	st.prev = t;
 	if (vblank && t - vblank > period * 3 / 2) st.missed++;
+	if (vblank) { int64_t k = (t - vblank + period / 2) / period; st.stay[k < 1 ? 0 : k > 4 ? 3 : k - 1]++; }
 	vblank = t;
 	if (!st.since) st.since = t;
 	if (t - st.since > 2000000) {
-		SAY("%.1f fps, commit to screen %.1f ms, longest frame %.1f ms, missed %d, cost %.1f ms (last %.1f, gpu %.1f)%s", st.frames * 1e6 / (t - st.since), st.lat / 1e3 / st.frames, st.worst / 1e3, st.missed, cost / 1e3, seen.n ? seen.c[(seen.n - 1) % RECENT] / 1e3 : 0, seen.count ? seen.sum_gpu / 1e3 / seen.count : 0, heavy() ? " (ahead)" : "");
+		SAY("%.1f fps, commit to screen %.1f ms, longest frame %.1f ms, missed %d, refreshes 1/2/3/4+: %d/%d/%d/%d, cost %.1f ms (last %.1f, gpu %.1f)%s%s", st.frames * 1e6 / (t - st.since), st.lat / 1e3 / st.frames, st.worst / 1e3, st.missed, st.stay[0], st.stay[1], st.stay[2], st.stay[3], cost / 1e3, seen.n ? seen.c[(seen.n - 1) % RECENT] / 1e3 : 0, seen.count ? seen.sum_gpu / 1e3 / seen.count : 0, heavy() ? " (ahead)" : "", beat.two ? beat.off ? " (30, cadence off)" : " (30, cadence)" : "");
+		compare();
 		st.since = t;
 		seen.sum_gpu = seen.count = 0;
 		st.frames = st.missed = 0;
+		memset(st.stay, 0, sizeof st.stay);
 		st.lat = st.worst = 0;
 	}
 	/* A picture that waits is shown at the next vblank. While heavy its
@@ -226,13 +317,12 @@ static int on_shown(int fd, uint32_t mask, void *data)
 static void flip(void)
 {
 	struct buf *b = waiting;
-	if (!b || flying) return;
+	bool held_back = beat.holding;
+	int64_t t = now_us();
+	if (!b || flying || beat_hold(b, t)) return;
 	if (screen_owner() != SCREEN_GAME) {
 		screen_take(SCREEN_GAME);
-		FILE *f = fopen(MARGIN, "r");
-		long us;
-		margin = f && fscanf(f, "%ld", &us) == 1 ? us : 2000;
-		if (f) fclose(f);
+		compare();
 		SAY("the screen is the game's, margin %d us", (int)margin);
 	}
 	waiting = NULL;
@@ -240,8 +330,7 @@ static void flip(void)
 	screen_show(SCREEN_GAME, b->fb, b->width, b->height);
 	/* Not on screen just after the coming vblank: missed, the GPU is still at
 	 * it. The next frame starts meanwhile. */
-	int64_t t = now_us();
-	call_at(t + period - (t - vblank) % period + 700);
+	if (!held_back) call_at(t + period - (t - vblank) % period + 700);
 }
 
 /* Everyone but a game whose picture is on its way: a client that commits
@@ -289,6 +378,8 @@ static void give_back(void)
 	drawing = NULL;
 	cost = called = ready_at = 0;
 	memset(&seen, 0, sizeof seen);
+	memset(&beat, 0, sizeof beat);
+	vblank = 0;
 }
 
 /* ---- wl_surface ---- */
@@ -370,6 +461,8 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
 	b->busy = true;
 	b->commit = st.asked = now_us();
 	b->start = called;
+	b->ready = 0;
+	beat_commit(b->commit);
 	called = 0;
 	waiting = b;
 	watch(b);
@@ -672,6 +765,8 @@ static void *run(void *arg)
 	period = 1000000000LL / refresh_mhz;
 	clock_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	wl_event_loop_add_fd(loop, clock_fd, WL_EVENT_READABLE, on_clock, NULL);
+	hold_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+	wl_event_loop_add_fd(loop, hold_fd, WL_EVENT_READABLE, on_hold, NULL);
 	drop = wl_event_loop_add_timer(loop, on_drop, NULL);
 	wl_display_init_shm(display);
 	wl_global_create(display, &wl_compositor_interface, 4, (void *)0, bind_plain);
