@@ -1,5 +1,6 @@
-# Kernel, first cut: what no H700 console has or uses. NOT enabled yet: to be
-# tried on the CubeXX (docs/dev/minimal-stack.md, "A smaller kernel").
+# Kernel, first cut: what no H700 console has or uses. NOT enabled: with it the
+# Wi-Fi hangs in 4 of 6 wakes (sdio read32 failed 0x1004c, 10-20 s each; none
+# without it, CubeXX 2026-12-24). Which option does it is not known yet.
 
 # 1 hardware the H700 does not have
 # CONFIG_NFS_FS is not set

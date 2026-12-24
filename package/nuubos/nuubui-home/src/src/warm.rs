@@ -32,7 +32,7 @@ fn keep(folder: &std::path::Path, name: &str, block: &str) -> bool {
 
 /* Who is signed in now (S03nuubos-state writes it before Home starts): the
  * kept blocks are of the last session, which may have been someone else's. */
-fn signed_in() -> String {
+pub fn signed_in() -> String {
     std::fs::read_to_string("/run/nuubos/user/active").unwrap_or_default().trim().to_owned()
 }
 
@@ -87,9 +87,14 @@ pub fn load(name: &str) -> Option<String> { std::fs::read_to_string(folder()?.jo
 
 /* The library is kept once for each user: who starts the console is often not
  * the last who used it, and Home without it waits for the live one. */
-fn library_of(user: &str) -> Option<String> {
-    (!user.is_empty() && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| format!("library-{user}"))
+fn library_of(user: &str) -> Option<String> { of_user("library", user) }
+
+fn of_user(what: &str, user: &str) -> Option<String> {
+    (!user.is_empty() && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| format!("{what}-{user}"))
 }
+
+/* The user's first covers (library.rs). */
+pub fn covers_file(user: &str) -> Option<PathBuf> { Some(folder()?.join(of_user("covers", user)?)) }
 
 pub fn load_library(user: &str) -> Option<String> { load(&library_of(user)?) }
 
@@ -107,6 +112,6 @@ pub fn forget_others(users: &[&str]) {
     for f in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = f.file_name();
         let name = name.to_string_lossy();
-        if name == "library" || name.strip_prefix("library-").is_some_and(|u| !users.contains(&u)) { let _ = std::fs::remove_file(f.path()); }
+        if name == "library" || name == "home.qoi" || name.strip_prefix("library-").or(name.strip_prefix("covers-")).is_some_and(|u| !users.contains(&u)) { let _ = std::fs::remove_file(f.path()); }
     }
 }

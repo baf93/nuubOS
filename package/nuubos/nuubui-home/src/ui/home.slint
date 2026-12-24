@@ -396,6 +396,7 @@ component SettingsSectionHeader inherits Rectangle {
     /* section_title.fill: the title in a caption box. */
     property <length> pad: Look.section-fill-set ? 6px : 0px;
     if Look.section-fill-set: Rectangle {
+        x: 0; y: 0;
         width: section-label.width + 2 * root.pad; height: parent.height;
         background: Look.section-fill;
         border-width: Look.card-ink-w > 0 ? 1.5px : 0px;
@@ -776,7 +777,7 @@ component SettingsSelectableRow inherits Rectangle {
             : max(0px, value-text.x - 20px);
         height: root.has-detail ? parent.height * 0.50 : parent.height;
         label: Look.row-upper ? root.title.to-uppercase() : root.title;
-        text-color: root.armed ? Theme.on-error-container : root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, #d0d3d8);
+        text-color: root.armed ? Theme.on-error-container : root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, Theme.row-text-default);
         text-size: Look.row-size;
         text-weight: Look.row-weight > 0 ? Look.row-weight : root.selected || root.emphasized ? 600 : 500;
         text-font: Look.font(Look.row-font-title);

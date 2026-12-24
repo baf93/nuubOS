@@ -44,8 +44,14 @@ NUUBUI_HOME_POST_INSTALL_TARGET_HOOKS += NUUBUI_HOME_INSTALL_NOTICES
 # Buildroot exports CARGO_PROFILE_RELEASE_LTO=false and CODEGEN_UNITS=16,
 # and the environment beats Cargo.toml. The binary is read from the card
 # at every boot (docs/dev/platform.md "Boot time").
+# The symbols stay in the build directory (Buildroot strips the installed
+# program): tools/fntrace needs them, and so does reading a crash.
+# order.ld: the functions of the first picture beside each other, in the
+# order they are called (docs/dev/minimal-stack.md "The link order").
 NUUBUI_HOME_CARGO_ENV = \
 	CARGO_PROFILE_RELEASE_LTO="true" \
-	CARGO_PROFILE_RELEASE_CODEGEN_UNITS="1"
+	CARGO_PROFILE_RELEASE_CODEGEN_UNITS="1" \
+	CARGO_PROFILE_RELEASE_STRIP="none" \
+	CARGO_TARGET_$(call UPPERCASE,$(RUSTC_TARGET_NAME))_RUSTFLAGS="-Clink-arg=-Wl,-z,pack-relative-relocs -Clink-arg=-Wl,--section-ordering-file=$(@D)/order.ld"
 
 $(eval $(cargo-package))

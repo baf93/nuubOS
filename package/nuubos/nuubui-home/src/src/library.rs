@@ -830,13 +830,154 @@ pub fn home_covers_settled() -> bool {
 /* Warm start: the covers one sees first are there (the first games of
  * Recently Played; the rows below and what is off screen come after). */
 pub fn first_covers_ready(ui: &HomeWindow) -> bool {
-    const FIRST: usize = 4;
     let target = cover_target(ui, false);
     SNAPSHOT_SEEN.load(Ordering::SeqCst)
         && STATE.with(|st| {
             let st = st.borrow();
-            st.snap.recent.iter().take(FIRST).all(|g| !matches!(st.covers.get(&cover_key(&g.cover, target)), Some(CoverState::Loading)))
+            st.snap.recent.iter().take(FIRST_COVERS).all(|g| !matches!(st.covers.get(&cover_key(&g.cover, target)), Some(CoverState::Loading)))
         })
+}
+
+/* ---- The first covers of Recently Played, ready to draw, beside the kept
+ * library (warm.rs): USERDATA is slow to answer at start (a big exFAT, its
+ * folders, the pack's index), these are one short read from STATE. ---- */
+
+const FIRST_COVERS: usize = 4;
+const KEPT_MAGIC: &[u8; 8] = b"nuubcov1";
+
+#[derive(Clone, PartialEq, Debug)]
+struct KeptCover { key: String, stamp: Option<CoverStamp>, aspect: f32, width: u32, height: u32, pixels: Vec<u8> }
+
+fn pack_kept(covers: &[KeptCover]) -> Vec<u8> {
+    let mut out = KEPT_MAGIC.to_vec();
+    for c in covers {
+        out.extend((c.key.len() as u32).to_le_bytes());
+        out.extend(c.key.as_bytes());
+        out.push(c.stamp.is_some() as u8);
+        let (size, s, ns) = c.stamp.unwrap_or_default();
+        out.extend(size.to_le_bytes());
+        out.extend(s.to_le_bytes());
+        out.extend(ns.to_le_bytes());
+        out.extend(c.aspect.to_le_bytes());
+        out.extend(c.width.to_le_bytes());
+        out.extend(c.height.to_le_bytes());
+        out.extend(&c.pixels);
+    }
+    out
+}
+
+/* Whole covers only: a file cut short or of another kind gives fewer or none. */
+fn unpack_kept(data: &[u8]) -> Vec<KeptCover> {
+    fn take<'a>(data: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        if n > data.len() { return None; }
+        let (a, b) = data.split_at(n);
+        *data = b;
+        Some(a)
+    }
+    fn one(d: &mut &[u8]) -> Option<KeptCover> {
+        let u = |d: &mut &[u8]| Some(u32::from_le_bytes(take(d, 4)?.try_into().ok()?));
+        let n = u(d)? as usize;
+        let key = String::from_utf8(take(d, n)?.to_vec()).ok()?;
+        let has = take(d, 1)?[0] != 0;
+        let size = u64::from_le_bytes(take(d, 8)?.try_into().ok()?);
+        let s = i64::from_le_bytes(take(d, 8)?.try_into().ok()?);
+        let ns = i64::from_le_bytes(take(d, 8)?.try_into().ok()?);
+        let aspect = f32::from_le_bytes(take(d, 4)?.try_into().ok()?);
+        let (width, height) = (u(d)?, u(d)?);
+        if width == 0 || height == 0 || width > 4096 || height > 4096 || !aspect.is_finite() { return None; }
+        let pixels = take(d, width as usize * height as usize * 4)?.to_vec();
+        Some(KeptCover { key, stamp: has.then_some((size, s, ns)), aspect, width, height, pixels })
+    }
+    let Some(mut rest) = data.strip_prefix(KEPT_MAGIC) else { return Vec::new() };
+    let mut out = Vec::new();
+    while let Some(c) = one(&mut rest) { out.push(c); }
+    out
+}
+
+type KeptReader = thread::JoinHandle<(String, Vec<KeptCover>)>;
+static KEPT_READER: Mutex<Option<KeptReader>> = Mutex::new(None);
+thread_local! {
+    /* What the file holds: (key, stamp), and the wait before it is written. */
+    static KEPT: RefCell<Vec<(String, Option<CoverStamp>)>> = const { RefCell::new(Vec::new()) };
+    static KEPT_TIMER: slint::Timer = slint::Timer::default();
+}
+const KEPT_WAIT_S: u64 = 8;
+
+/* First thing in main(): read while the display opens. */
+pub fn read_first_covers() {
+    let user = crate::warm::signed_in();
+    let Some(file) = crate::warm::covers_file(&user) else { return };
+    *KEPT_READER.lock().unwrap() = Some(thread::spawn(move || (user, unpack_kept(&std::fs::read(file).unwrap_or_default()))));
+}
+
+/* As if just decoded; the live library looks at their files (drop_changed_covers). */
+fn use_first_covers(user: &str) {
+    let Some(reader) = KEPT_READER.lock().unwrap().take() else { return };
+    let Ok((of, covers)) = reader.join() else { return };
+    if of != user { return; }
+    KEPT.with(|k| *k.borrow_mut() = covers.iter().map(|c| (c.key.clone(), c.stamp)).collect());
+    STATE.with(|st| {
+        let mut st = st.borrow_mut();
+        for c in covers {
+            let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&c.pixels, c.width, c.height);
+            st.lru.push_back(c.key.clone());
+            st.covers.insert(c.key, CoverState::Ready(Image::from_rgba8_premultiplied(pixels), c.aspect, c.stamp));
+        }
+    });
+}
+
+/* Written some seconds later, only when they are others than in the file. */
+fn keep_first_covers(ui: &HomeWindow) {
+    if !crate::warm::on() { return; }
+    KEPT_TIMER.with(|t| {
+        if t.running() { return; }
+        let weak = ui.as_weak();
+        t.start(slint::TimerMode::SingleShot, Duration::from_secs(KEPT_WAIT_S), move || {
+            if let Some(ui) = weak.upgrade() { write_first_covers(&ui); }
+        });
+    });
+}
+
+fn write_first_covers(ui: &HomeWindow) {
+    let target = cover_target(ui, false);
+    let covers: Vec<KeptCover> = STATE.with(|st| {
+        let st = st.borrow();
+        st.snap.recent.iter().take(FIRST_COVERS).filter_map(|g| {
+            let key = cover_key(&g.cover, target);
+            let Some(CoverState::Ready(img, aspect, stamp)) = st.covers.get(&key) else { return None };
+            let p = img.to_rgba8_premultiplied()?;
+            Some(KeptCover { key, stamp: *stamp, aspect: *aspect, width: p.width(), height: p.height(),
+                pixels: p.as_bytes().to_vec() })
+        }).collect()
+    });
+    let now: Vec<_> = covers.iter().map(|c| (c.key.clone(), c.stamp)).collect();
+    if covers.is_empty() || KEPT.with(|k| *k.borrow() == now) { return; }
+    let Some(file) = crate::warm::covers_file(ui.get_active_user_id().as_str()) else { return };
+    KEPT.with(|k| *k.borrow_mut() = now);
+    thread::spawn(move || {
+        let tmp = file.with_extension("tmp");
+        if std::fs::write(&tmp, pack_kept(&covers)).and_then(|_| std::fs::rename(&tmp, &file)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    });
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+    #[test]
+    fn kept_covers_come_back() {
+        let a = KeptCover { key: "/c/à.png@320r1".into(), stamp: Some((7, -1, 9)), aspect: 0.7, width: 2, height: 1, pixels: vec![1, 2, 3, 4, 5, 6, 7, 8] };
+        let b = KeptCover { stamp: None, key: "b".into(), ..a.clone() };
+        let file = pack_kept(&[a.clone(), b.clone()]);
+        assert_eq!(unpack_kept(&file), [a.clone(), b]);
+        assert_eq!(unpack_kept(&file[..file.len() - 1]), [a]); // cut short: the whole ones
+        assert!(unpack_kept(b"another file").is_empty());
+        assert!(unpack_kept(&[]).is_empty());
+        let mut huge = KEPT_MAGIC.to_vec();
+        huge.extend([0xff; 60]);
+        assert!(unpack_kept(&huge).is_empty());
+    }
 }
 
 pub fn start_cover_loader(ui: &HomeWindow) {
@@ -1406,25 +1547,49 @@ fn keep_visible_covers(ui: &HomeWindow) {
     trim_cover_cache(&keep);
 }
 
-/* A decoded cover arrived: refresh the cards that show it. Home rows are
- * rebuilt (their x-units depend on the cover shape); grid rows in place. */
+thread_local! {
+    /* Decoded covers no card shows yet, and the timer that will show them. */
+    static ARRIVED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static ARRIVED_TIMER: slint::Timer = slint::Timer::default();
+}
+const ARRIVED_MS: u64 = 40;
+
+/* A decoded cover arrived: the cards are refreshed for all that came within
+ * a moment. One by one, a Home with a hundred covers was rebuilt a hundred
+ * times at start, 2.5 s without a picture (CubeXX, 2026-12-24). */
 fn cover_arrived(ui: &HomeWindow, path: &str) {
-    crate::themelists::cover_arrived(ui, path);
+    ARRIVED.with(|a| a.borrow_mut().push(path.to_owned()));
+    ARRIVED_TIMER.with(|t| {
+        if t.running() { return; }
+        let weak = ui.as_weak();
+        t.start(slint::TimerMode::SingleShot, Duration::from_millis(ARRIVED_MS), move || {
+            if let Some(ui) = weak.upgrade() { show_arrived_covers(&ui); }
+        });
+    });
+}
+
+/* Home rows are rebuilt (their x-units depend on the cover shape); grid rows
+ * change in place. */
+pub fn show_arrived_covers(ui: &HomeWindow) {
+    let paths: HashSet<String> = ARRIVED.with(|a| a.borrow_mut().drain(..).collect());
+    if paths.is_empty() { return; }
+    crate::themelists::covers_arrived(ui, &paths);
     let in_home = [ui.get_home_recent(), ui.get_home_systems(), ui.get_home_collections(), ui.get_home_apps()]
         .iter()
-        .any(|m| (0..m.row_count()).any(|i| m.row_data(i).is_some_and(|c| c.cover_path == path)))
+        .any(|m| (0..m.row_count()).any(|i| m.row_data(i).is_some_and(|c| paths.contains(c.cover_path.as_str()))))
         || STATE.with(|st| {
             let st = st.borrow();
-            st.snap.systems.iter().any(|s| s.previews.iter().any(|p| p == path))
-                || st.snap.collections.iter().any(|c| c.previews.iter().any(|p| p == path))
+            st.snap.systems.iter().any(|s| s.previews.iter().any(|p| paths.contains(p)))
+                || st.snap.collections.iter().any(|c| c.previews.iter().any(|p| paths.contains(p)))
         });
     if in_home {
         build_home(ui);
+        keep_first_covers(ui);
     }
     if ui.get_library_open() {
         refresh_grid_window(ui);
     }
-    if ui.get_find_open() && STATE.with(|st| st.borrow().find.iter().any(|g| g.cover == path)) {
+    if ui.get_find_open() && STATE.with(|st| st.borrow().find.iter().any(|g| paths.contains(&g.cover))) {
         build_find(ui);
     }
 }
@@ -1477,7 +1642,8 @@ fn apply_snapshot(ui: &HomeWindow, snap: LibSnapshot) {
         st.snap = snap;
         changed
     });
-    drop_changed_covers();
+    /* The kept covers of a warm start are looked at with the live library. */
+    if SNAPSHOT_SEEN.load(Ordering::SeqCst) { drop_changed_covers(); }
     if user_changed {
         /* Another user's Home starts at the top, on Recently Played
          * even while it is empty (user request 2026-10-08); on the first
@@ -1495,6 +1661,7 @@ fn apply_snapshot(ui: &HomeWindow, snap: LibSnapshot) {
         pick_empty_variant(ui);
     }
     build_home(ui);
+    keep_first_covers(ui);
     crate::findui::library_changed(ui);
     crate::gameui::library_scan_state(ui, scan.0, scan.1);
     let scope = STATE.with(|st| st.borrow().grid_scope.clone());
@@ -1990,6 +2157,7 @@ pub fn warm_start(ui: &HomeWindow) {
     let snap = parse_snapshot(&block);
     /* The library of the last session's user, not of who is in now. */
     if ui.get_active_user_id().as_str() != snap.user { return; }
+    use_first_covers(&snap.user);
     apply_snapshot(ui, snap);
     SNAPSHOT_SEEN.store(true, Ordering::SeqCst);
     ui.set_library_known(true);

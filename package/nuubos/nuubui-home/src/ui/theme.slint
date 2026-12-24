@@ -12,6 +12,9 @@ export global Theme {
     in-out property <color> accent-text: #cfe2ff;
     in-out property <color> focus-fill: #18283c;
     in-out property <color> text: #f5f6f8;
+    /* Unselected rows: a soft white on dark themes; a theme with dark
+     * text (Gazette) uses that text, or its rows could not be read. */
+    out property <color> row-text-default: root.text.to-hsv().value < 0.5 ? root.text : #d0d3d8;
     in-out property <color> text-secondary: #a8adb5;
     in-out property <color> text-dim: #8e949d;
     in-out property <color> text-faint: #7f858e;

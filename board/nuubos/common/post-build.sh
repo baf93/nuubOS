@@ -13,11 +13,13 @@ if [ -f "$TARGET_DIR/boot/Image" ]; then
 fi
 
 # nuubUI compressed, for nuubos-ui-direct (docs/dev/minimal-stack.md "Boot
-# order"): 23 MB, most of it read at every boot, become ~9.
+# order"): 25 MB become ~10, of which a start reads ahead what it needs.
 if [ -f "$TARGET_DIR/usr/bin/nuubui-home" ]; then
     mkdir -p "$TARGET_DIR/usr/lib/nuubos"
-    "${HOST_DIR:?}/bin/mksquashfs" "$TARGET_DIR/usr/bin/nuubui-home" "$TARGET_DIR/usr/lib/nuubos/nuubui-home.sqfs" \
-        -noappend -quiet -no-progress -all-root -b 64K -comp zstd -Xcompression-level 19
+    EXTERNAL="${BR2_EXTERNAL_NUUBOS_PATH:?}"
+    "${HOST_DIR:?}/bin/python3" "$EXTERNAL/board/nuubos/common/home-image.py" "${HOST_DIR:?}/bin/mksquashfs" \
+        "$TARGET_DIR/usr/bin/nuubui-home" "$EXTERNAL/package/nuubos/nuubui-home/src/order.ld" \
+        "$TARGET_DIR/usr/lib/nuubos/nuubui-home.sqfs" "$TARGET_DIR/usr/lib/nuubos/nuubui-home.hot"
 fi
 INITTAB="$TARGET_DIR/etc/inittab"
 

@@ -474,24 +474,55 @@ add 1.58 before Linux with Fast Startup:
 
 Fast Startup becomes the default after nightly 4 (user decision, 2026-12-24).
 
-## A smaller boot loader (2026-12-24, Kconfig only: never built, never booted)
-`uboot-small.fragment`, not enabled: malloc area 64 -> 8 MiB (U-Boot writes zeros
-over all of it at every start), no stored environment (`uboot.env` was looked for
-and never there), no network, USB, EFI, bootstd, unused commands. 387 -> 310
-options `=y`. SPL, DRAM, power chip, watchdog, A/B slots (FAT write, env import /
-export, setexpr) stay as they are. Expected: some hundredths to 0.15 s (a guess).
+## A smaller boot loader (2026-12-24, on the CubeXX)
+`uboot-small.fragment`: malloc area 64 -> 8 MiB (U-Boot writes zeros over all of it
+at every start), no stored environment (`uboot.env` was looked for and never
+there), no network, USB, EFI, bootstd, unused commands. 387 -> 312 options `=y`,
+771 -> 541 KB. SPL, DRAM, power chip, watchdog, A/B slots (FAT write, env import /
+export, setexpr, sysboot) stay. Before Linux 1.46 -> 1.31 s with the small kernel.
 
-After the DRAM init there are 1.20 s, ~0.5 of them the read of the 11.3 MB
-kernel (22 MB/s): a smaller kernel pays more than this. To know where the rest
-goes: `uboot-timing.fragment` (U-Boot patch 0016, measuring build only) leaves
-U-Boot's times in `/proc/device-tree/bootstage`; what precedes its first mark is
-the SPL and TF-A.
+U-Boot's own times: add `uboot-timing.fragment` last (patch 0016, measuring build
+only), then `/proc/device-tree/bootstage`. Seconds since the SoC's reset:
 
-Order on the console: timing, small, timing again, then the kernel fragments one
-at a time. Keep an SD reader at hand: a boot loader that does not start cannot
-repair itself. Check then: cold start, Restart, HyperSleep, both slots, a trial
-slot that fails, `nuubos.cfg` with every DEVICE's tree. `pc-uboot-config.py` tells
-whether Kconfig takes a fragment.
+| | Before | Small |
+|---|---|---|
+| U-Boot proper begins (SPL, DRAM 0.32, TF-A before it) | 0.71 | 0.62 |
+| after relocation | 0.83 | 0.69 |
+| boot command begins | 0.93 | 0.76 |
+| kernel read (8.6 MB) | 1.31 | 1.16 |
+| kernel unpacked | 1.37 | 1.22 |
+
+By hand: read back what was written before restarting, keep the old 1016 KB from
+offset 8 KiB. Checked: restart, 6 RTC sleeps. To check: start from power off,
+HyperSleep, both slots, a trial slot that fails, every DEVICE's tree.
+`pc-uboot-config.py` tells whether Kconfig takes a fragment.
+
+## The link order (2026-12-24)
+Home read all of its 10.5 MB image at every start: the 4,800 functions of the
+first picture (of 29,000; 5 MB of 17.5) were spread over the whole program.
+`package/nuubos/nuubui-home/src/order.ld` puts them first, `home-image.py`
+(post-build) writes which bytes of the image a start needs (`nuubui-home.hot`,
+2.7 MB) and `nuubos-first` reads those ahead. Theme ready 2.31 -> 2.02 s.
+
+To write the order again (after large changes; an old one only costs some speed),
+with the build's own program, which keeps its symbols in the build directory:
+1. `order.py addresses NM PROGRAM > a.txt`, build `tools/fntrace/fntrace.c` static;
+2. on the console a script `exec fntrace a.txt OUT PROGRAM` as `NUUBOS_UI_BIN`, UI
+   restarted; one trace per theme, in the last one walk through Settings and the menu;
+3. `order.py order NM PROGRAM OUT... > order.ld`.
+
+## What else a start waited for (2026-12-24)
+- Covers: every decoded one rebuilt the whole Home. With 100 of them and nothing
+  else slowing the decoders the first picture came after 2.5 s. Now all that
+  arrive within 40 ms are shown together (also on labwc). The first four of
+  Recently Played are kept ready to draw on STATE (`covers-<user>`, 1.8 MB,
+  written only when they change): USERDATA answers late.
+- The kernel's text console lit the display before the root was mounted, 0.2 s:
+  `fbcon=map:1`. `nuubos-splash` lights it, beside Home's start.
+- fontconfig, 0.25 s in the display's opening: its files are read ahead.
+
+CubeXX, restarts, kernel seconds: init 0.37, Home's process 1.0, main 1.24,
+display 1.45, window 1.61, theme 1.82, shown 2.21-2.28; +1.44 before Linux = 3.7.
 
 ## Does it fit in 128 MB? (PC, real limits, 2026-12-24)
 `pc-mem.py`: nuubUI and RetroArch without a GPU in a cgroup, 752x560, cores of

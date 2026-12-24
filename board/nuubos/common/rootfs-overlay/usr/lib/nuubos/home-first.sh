@@ -6,8 +6,9 @@
 # covers (storage-early.sh). rcS waits for Home before its scripts, and
 # S03nuubos-state finds all this done.
 
-/usr/bin/nuubos-splash --kms boot >/run/nuubos/splash.log 2>&1
 : > /run/nuubos/booting
+# Lights the display (0.3 s): Home needs it only for its first picture.
+/usr/bin/nuubos-splash --kms boot >/run/nuubos/splash.log 2>&1 &
 # As S50nuubos-ui start_ui(): the lock and the process a second start looks at.
 mkdir /run/nuubos/labwc-start.lock
 /usr/bin/nuubos-ui-launch >/run/nuubos/ui-bootstrap.log 2>&1 &

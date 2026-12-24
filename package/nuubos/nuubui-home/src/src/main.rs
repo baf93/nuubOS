@@ -6883,6 +6883,7 @@ fn warm_start(ui: &HomeWindow, picker: &Arc<AtomicBool>) {
 
 fn main() -> Result<(), slint::PlatformError> {
     kmsui::mark("main");
+    if warm::on() { library::read_first_covers(); }
     select_renderer();
     kmsui::mark("display open");
     let ui = HomeWindow::new()?;
@@ -7028,6 +7029,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         gate.stop();
                     }
                     if let Some(ui) = weak.upgrade() {
+                        library::show_arrived_covers(&ui);
                         kmsui::mark("home shown");
                         /* Warm: the still splash, then Home as soon as it is
                          * complete, no animation. The splash program holds its

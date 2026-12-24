@@ -239,27 +239,60 @@ static void seed_random(void)
 	close(fd);
 }
 
+/* One request reads at most the device's window: piece by piece. */
+static void read_range(int fd, off_t from, off_t length)
+{
+	for (off_t end = from + length; from < end; from += 1 << 20)
+		posix_fadvise(fd, from, end - from < 1 << 20 ? end - from : 1 << 20, POSIX_FADV_WILLNEED);
+}
+
 /* What Home's start reads, in that order: the small files first, or they would
- * wait behind the 10 MB of the last one. */
+ * wait behind the last one. Of nuubUI's image only the parts its first picture
+ * needs (nuubui-home.hot, written with the image: "offset length" lines), 3 of
+ * 10 MB; without that list the whole of it. */
 static void read_ahead(void)
 {
 	static const char *const files[] = {
 		"/usr/lib/nuubos/home-first.sh", "/usr/bin/nuubos-splash", "/usr/lib/libdrm.so.2",
 		"/etc/init.d/S05nuubos-ui-first", "/etc/init.d/S50nuubos-ui", "/usr/bin/nuubos-ui-launch",
 		"/usr/bin/nuubos-ui-direct", "/usr/libexec/nuubos-ioprio", "/usr/bin/nuubos-ui-supervisor",
-		"/usr/lib/nuubos/nuubui-home.sqfs",
+		/* nuubUI's libraries and what fontconfig reads (0.25 s one by one). */
+		"/lib/libm.so.6", "/lib/libgcc_s.so.1", "/usr/lib/libwayland-server.so.0", "/usr/lib/libxkbcommon.so.0",
+		"/usr/lib/libfontconfig.so.1", "/usr/lib/libfreetype.so.6", "/usr/lib/libexpat.so.1", "/usr/lib/libffi.so.8",
+		"/usr/lib/libz.so.1", "/usr/lib/libbz2.so.1.0", "/usr/lib/libpng16.so.16", "/etc/fonts/fonts.conf",
+		"/etc/fonts/conf.d/*", "/var/lib/fontconfig/*-12",
 	};
+	long long from, length;
+	int fd, parts = 0;
+	FILE *hot;
 
 	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
-		int fd = open(at(files[i]), O_RDONLY | O_CLOEXEC);
-		off_t size = fd < 0 ? 0 : lseek(fd, 0, SEEK_END);
+		glob_t g;
 
-		/* One request reads at most the device's window: piece by piece. */
-		for (off_t from = 0; from < size; from += 1 << 20)
-			posix_fadvise(fd, from, 1 << 20, POSIX_FADV_WILLNEED);
-		if (fd >= 0)
-			close(fd);
+		if (glob(at(files[i]), 0, NULL, &g) == 0) {
+			for (size_t k = 0; k < g.gl_pathc; k++) {
+				fd = open(g.gl_pathv[k], O_RDONLY | O_CLOEXEC);
+				if (fd < 0)
+					continue;
+				read_range(fd, 0, lseek(fd, 0, SEEK_END));
+				close(fd);
+			}
+		}
+		globfree(&g);
 	}
+	hot = fopen(at("/usr/lib/nuubos/nuubui-home.hot"), "re");
+	fd = open(at("/usr/lib/nuubos/nuubui-home.sqfs"), O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		while (hot && fscanf(hot, "%lld %lld", &from, &length) == 2) {
+			read_range(fd, from, length);
+			parts++;
+		}
+		if (!parts)
+			read_range(fd, 0, lseek(fd, 0, SEEK_END));
+		close(fd);
+	}
+	if (hot)
+		fclose(hot);
 }
 
 /* Switched on by the charger? Then S08nuubos-charge may want the display:

@@ -279,10 +279,10 @@ fn games_arrived(ui: &HomeWindow, scope: String, cards: Vec<HomeCard>) {
     publish(ui);
 }
 
-/* A decoded cover: the games lists showing it take it. */
-pub fn cover_arrived(ui: &HomeWindow, path: &str) {
+/* Decoded covers: the games lists showing one of them take it. */
+pub fn covers_arrived(ui: &HomeWindow, paths: &std::collections::HashSet<String>) {
     let hit = ENGINE.with(|e| {
-        e.borrow().lists.iter().any(|l| l.spec.bind == "games" && l.cards.iter().any(|c| c.cover_path.as_str() == path))
+        e.borrow().lists.iter().any(|l| l.spec.bind == "games" && l.cards.iter().any(|c| paths.contains(c.cover_path.as_str())))
     });
     if hit {
         publish(ui);

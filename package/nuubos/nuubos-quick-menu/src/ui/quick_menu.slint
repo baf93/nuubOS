@@ -10,6 +10,11 @@ export global Theme {
     in-out property <color> accent-text: #cfe2ff;
     in-out property <color> focus-fill: #18283c;
     in-out property <color> text: #f5f6f8;
+    /* Unselected rows: a soft white on dark themes; a theme with dark
+     * text (Gazette) uses that text, or its rows could not be read. */
+    out property <color> row-text-default: root.light ? root.text : #d0d3d8;
+    /* Dark text on a light theme. */
+    out property <bool> light: root.text.to-hsv().value < 0.5;
     in-out property <color> text-secondary: #a8adb5;
     in-out property <color> text-dim: #8e949d;
     in-out property <color> text-faint: #7f858e;
@@ -68,6 +73,9 @@ export global Look {
     in-out property <bool> section-upper: false;
     in-out property <bool> section-color-set: false;
     in-out property <color> section-color;
+    /* section_title.fill: the title in a caption box. */
+    in-out property <bool> section-fill-set: false;
+    in-out property <color> section-fill;
     /* toggle: switch (round) or square; colour when on. slider: line
      * (M3 bar handle) or thin (round thumb); colour of the active part. */
     in-out property <bool> toggle-square: false;
@@ -251,11 +259,11 @@ component BatteryGlyph inherits Rectangle {
     height: 24px;
     background: #00000000;
 
-    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("assets/icons/battery-empty.svg"); image-fit: contain; colorize: root.battery-saver ? Theme.warning : #00000000; visible: root.percent >= 0 && root.percent <= 15; }
-    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("assets/icons/battery-quarter.svg"); image-fit: contain; colorize: root.battery-saver ? Theme.warning : #00000000; visible: root.percent > 15 && root.percent <= 35; }
-    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("assets/icons/battery-half.svg"); image-fit: contain; colorize: root.battery-saver ? Theme.warning : #00000000; visible: root.percent > 35 && root.percent <= 60; }
-    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("assets/icons/battery-three-quarters.svg"); image-fit: contain; colorize: root.battery-saver ? Theme.warning : #00000000; visible: root.percent > 60 && root.percent <= 85; }
-    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("assets/icons/battery-full.svg"); image-fit: contain; colorize: root.battery-saver ? Theme.warning : #00000000; visible: root.percent > 85; }
+    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("assets/icons/battery-empty.svg"); image-fit: contain; colorize: root.battery-saver ? Theme.warning : Theme.light ? Theme.text : #00000000; visible: root.percent >= 0 && root.percent <= 15; }
+    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("assets/icons/battery-quarter.svg"); image-fit: contain; colorize: root.battery-saver ? Theme.warning : Theme.light ? Theme.text : #00000000; visible: root.percent > 15 && root.percent <= 35; }
+    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("assets/icons/battery-half.svg"); image-fit: contain; colorize: root.battery-saver ? Theme.warning : Theme.light ? Theme.text : #00000000; visible: root.percent > 35 && root.percent <= 60; }
+    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("assets/icons/battery-three-quarters.svg"); image-fit: contain; colorize: root.battery-saver ? Theme.warning : Theme.light ? Theme.text : #00000000; visible: root.percent > 60 && root.percent <= 85; }
+    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("assets/icons/battery-full.svg"); image-fit: contain; colorize: root.battery-saver ? Theme.warning : Theme.light ? Theme.text : #00000000; visible: root.percent > 85; }
 
     Text {
         x: 0; y: 0; width: parent.width; height: parent.height;
@@ -529,7 +537,7 @@ component NotificationCard inherits Rectangle {
         horizontal-alignment: right;
         vertical-alignment: center;
         text: root.battery + "%";
-        color: #e5e7eb;
+        color: Look.pick(Look.toast-text, Theme.light ? Theme.text : #e5e7eb);
         font-size: (15px) * Theme.text-scale;
         font-weight: 700;
         visible: root.battery >= 0;
@@ -556,11 +564,18 @@ component QmSectionHeader inherits Rectangle {
     in property <string> label: "";
     height: 20px;
     background: #00000000;
+    /* section_title.fill: as in Settings (nuubui-home home.slint). */
+    property <length> pad: Look.section-fill-set ? 6px : 0px;
+    if Look.section-fill-set: Rectangle {
+        x: 4px; y: 0; height: parent.height;
+        width: min(parent.width - 4px, qm-sec-measure.preferred-width + 2 * root.pad);
+        background: Look.section-fill;
+    }
 
     Text {
-        x: 4px;
+        x: 4px + root.pad;
         y: 0;
-        width: parent.width - 4px;
+        width: parent.width - 4px - 2 * root.pad;
         height: parent.height;
         vertical-alignment: center;
         text: Look.section-upper ? root.label.to-uppercase() : root.label;
@@ -581,12 +596,12 @@ component QmSectionHeader inherits Rectangle {
     }
     /* section_title.decoration: a line after the words, or under them. */
     if Look.section-deco == 1: Rectangle {
-        x: min(parent.width, 4px + qm-sec-measure.preferred-width + 10px); y: (parent.height - 2px) / 2;
+        x: min(parent.width, 4px + qm-sec-measure.preferred-width + 2 * root.pad + 10px); y: (parent.height - 2px) / 2;
         width: max(0px, parent.width - self.x); height: 2px;
         background: Look.pick(Look.section-deco-color, Theme.outline-variant);
     }
     if Look.section-deco == 2: Rectangle {
-        x: 4px; y: parent.height - 2px; width: min(parent.width - 4px, qm-sec-measure.preferred-width); height: 2px;
+        x: 4px + root.pad; y: parent.height - 2px; width: min(parent.width - 4px - 2 * root.pad, qm-sec-measure.preferred-width); height: 2px;
         background: Look.pick(Look.section-deco-color, Look.section-color-set ? Look.section-color : Theme.primary);
     }
 }
@@ -731,7 +746,7 @@ component QmRow inherits Rectangle {
         width: root.shown-value == "" ? parent.width - 24px - (root.show-icon && !root.armed ? 26px : 0px) - (root.toggle ? Look.toggle-width() + 10px : 0px) : max(0px, value-text.x - 22px);
         height: root.armed ? parent.height * 0.52 : parent.height;
         label: Look.row-upper ? root.title.to-uppercase() : root.title;
-        text-color: root.armed ? Theme.on-error-container : root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, #d0d3d8);
+        text-color: root.armed ? Theme.on-error-container : root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, Theme.row-text-default);
         text-size: root.armed ? 16px : Look.row-size;
         text-weight: Look.row-weight > 0 ? Look.row-weight : root.selected ? 600 : 500;
         text-font: Look.font(Look.row-font-title);
@@ -846,7 +861,7 @@ component QmSliderRow inherits Rectangle {
         width: root.value == "" ? parent.width - 24px : max(0px, value-text.x - 22px);
         height: root.line-height;
         label: Look.row-upper ? root.title.to-uppercase() : root.title;
-        text-color: root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, #d0d3d8);
+        text-color: root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, Theme.row-text-default);
         text-size: Look.row-size;
         text-weight: Look.row-weight > 0 ? Look.row-weight : root.selected ? 600 : 500;
         text-font: Look.font(Look.row-font-title);
@@ -1866,7 +1881,7 @@ export component QuickMenuWindow inherits Window {
                 vertical-alignment: center;
                 text: root.battery-label;
                 visible: root.battery-state != "absent";
-                color: #e5e7eb;
+                color: Theme.light ? Theme.text : #e5e7eb;
                 /* Fixed: the status icons sit at fixed places (Text Size). */
                 font-size: 18px;
                 font-weight: 700;
@@ -1919,7 +1934,7 @@ export component QuickMenuWindow inherits Window {
                 Text {
                     vertical-alignment: center;
                     text: root.selected-adjustable ? root.i18n-strings[238] : root.i18n-strings[185];
-                    color: #b8bdc5; font-size: (15px) * Theme.text-scale; font-weight: 600;
+                    color: Theme.light ? Theme.text-secondary : #b8bdc5; font-size: (15px) * Theme.text-scale; font-weight: 600;
                 }
                 Rectangle { width: 6px; }
                 VerticalLayout {

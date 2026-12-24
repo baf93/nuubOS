@@ -2622,6 +2622,7 @@ macro_rules! apply_look {
             look.set_section_weight(look_px(c, "section_title.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(600));
             look.set_section_upper(look_get(c, "section_title.uppercase") == Some("true"));
             colour!("section_title.color", set_section_color, set_section_color_set);
+            colour!("section_title.fill", set_section_fill, set_section_fill_set);
             look.set_toggle_square(look_get(c, "toggle.variant") == Some("square"));
             colour!("toggle.color", set_toggle_color, set_toggle_color_set);
             look.set_slider_thin(look_get(c, "slider.variant") == Some("thin"));
