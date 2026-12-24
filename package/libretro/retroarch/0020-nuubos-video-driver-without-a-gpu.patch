@@ -1,0 +1,1074 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] nuubos: a video driver for consoles without a GPU
+
+"wayland_shm": the CPU draws the whole screen (bezel, picture, RGUI,
+messages) into shared memory. Scaling is the sharp bilinear preset's: every
+screen pixel is the average of what it covers. nuubos-emud chooses it when
+there is no render node. RetroArch now also builds without EGL.
+---
+diff --git a/Makefile.common b/Makefile.common
+index 57dabf5..dddce4b 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -1269,7 +1269,10 @@ ifeq ($(DINGUX), 1)
+ endif
+ 
+ ifeq ($(HAVE_WAYLAND), 1)
+- OBJ += gfx/drivers_context/wayland_ctx.o \
++ ifeq ($(HAVE_EGL), 1)
++   OBJ += gfx/drivers_context/wayland_ctx.o
++ endif
++ OBJ += gfx/drivers/wayland_shm_gfx.o \
+         input/common/wayland_common.o \
+         input/drivers/wayland_input.o \
+         gfx/common/wayland_common.o \
+diff --git a/gfx/common/wayland_common.c b/gfx/common/wayland_common.c
+index 237b8f1..8ff631b 100644
+--- a/gfx/common/wayland_common.c
++++ b/gfx/common/wayland_common.c
+@@ -26,6 +26,7 @@
+ #include <unistd.h>
+ 
+ #include "wayland_common.h"
++#include "../video_driver.h"
+ #include "../../frontend/frontend_driver.h"
+ #include "../../verbosity.h"
+ 
+diff --git a/gfx/drivers/wayland_shm_gfx.c b/gfx/drivers/wayland_shm_gfx.c
+new file mode 100644
+index 0000000..cf7c751
+--- /dev/null
++++ b/gfx/drivers/wayland_shm_gfx.c
+@@ -0,0 +1,945 @@
++/*  RetroArch - A frontend for libretro.
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ *
++ *  RetroArch is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ *  without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
++ *  PURPOSE.  See the GNU General Public License for more details.
++ *
++ *  You should have received a copy of the GNU General Public License along with RetroArch.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* nuubOS: video driver "wayland_shm", for consoles without a 3D GPU. The CPU
++ * draws the whole screen into shared memory: the bezel (nuubos_bezel.h), the
++ * game's picture, RGUI, messages. No shaders and no hardware rendered cores.
++ *
++ * Scaling is what the default sharp bilinear preset does: every screen pixel
++ * is the average of the part of the game's picture it covers, so nearly all
++ * are a plain copy and only the ones across an edge are mixed (none at whole
++ * factors). video_smooth: plain bilinear. */
++
++#include <stdlib.h>
++#include <string.h>
++#include <math.h>
++#include <poll.h>
++#include <errno.h>
++#include <unistd.h>
++#include <fcntl.h>
++#include <sys/mman.h>
++
++#include <features/features_cpu.h>
++#include <retro_miscellaneous.h>
++#include <string/stdstring.h>
++#include <encodings/utf.h>
++
++#ifdef HAVE_CONFIG_H
++#include "../../config.h"
++#endif
++
++#ifdef HAVE_MENU
++#include "../../menu/menu_driver.h"
++#endif
++
++#include "../font_driver.h"
++#include "../video_driver.h"
++#include "../common/wayland_common.h"
++#include "../../configuration.h"
++#include "../../frontend/frontend_driver.h"
++#include "../../input/input_driver.h"
++#include "../../verbosity.h"
++
++#include "nuubos_bezel.h"
++
++#define SHM_BUFFERS 3
++
++typedef struct
++{
++   struct wl_buffer *buffer;
++   uint32_t *data;
++   bool busy;
++   bool dirty;    /* something was drawn around the picture */
++   unsigned back; /* the background it was last filled with, 0 = none */
++} shm_picture_t;
++
++/* One output pixel: source pixel `at`, `mix`/256 of the one after it. */
++typedef struct
++{
++   int at;
++   int mix;
++} shm_step_t;
++
++typedef struct
++{
++   gfx_ctx_wayland_data_t *wl;
++   shm_picture_t pic[SHM_BUFFERS];
++   shm_picture_t *shown; /* the last one drawn */
++   uint32_t *back;       /* the screen without the picture: black or bezel */
++   uint32_t *src;        /* the game's last picture, upright */
++   uint32_t *row[2];     /* two source rows at screen width */
++   uint32_t *menu;
++   shm_step_t *sx, *sy;
++   struct wl_callback *callback;
++   struct video_viewport vp;
++   size_t src_size, menu_size;
++   unsigned width, height;
++   unsigned src_w, src_h, step_w, step_h;
++   unsigned menu_w, menu_h;
++   unsigned rotation;
++   unsigned back_serial;
++   float menu_alpha;
++   bool rgb32, smooth, step_smooth, keep_aspect;
++   bool nonblock, menu_on, menu_full;
++} shm_t;
++
++/* TEXT */
++
++typedef struct
++{
++   const font_renderer_driver_t *driver;
++   void *data;
++   shm_t *shm;
++} shm_font_t;
++
++static void *shm_font_init(void *data, const char *path, float size, bool threaded)
++{
++   shm_font_t *font = (shm_font_t*)calloc(1, sizeof(*font));
++   if (!font)
++      return NULL;
++   font->shm = (shm_t*)data;
++   if (!font_renderer_create_default(&font->driver, &font->data, path, size))
++   {
++      free(font);
++      return NULL;
++   }
++   return font;
++}
++
++static void shm_font_free(void *data, bool threaded)
++{
++   shm_font_t *font = (shm_font_t*)data;
++   if (!font)
++      return;
++   if (font->driver && font->data)
++      font->driver->free(font->data);
++   free(font);
++}
++
++static const struct font_glyph *shm_font_glyph(void *data, uint32_t code)
++{
++   shm_font_t *font = (shm_font_t*)data;
++   return font ? font->driver->get_glyph(font->data, code) : NULL;
++}
++
++static int shm_font_width(void *data, const char *msg, size_t len, float scale)
++{
++   const char *end = msg + len;
++   int width       = 0;
++   while (msg < end && *msg)
++   {
++      const struct font_glyph *glyph = shm_font_glyph(data, utf8_walk(&msg));
++      if (!glyph)
++         glyph = shm_font_glyph(data, '?');
++      if (glyph)
++         width += glyph->advance_x;
++   }
++   return width * scale;
++}
++
++static bool shm_font_metrics(void *data, struct font_line_metrics **metrics)
++{
++   shm_font_t *font = (shm_font_t*)data;
++   if (!font)
++      return false;
++   font->driver->get_line_metrics(font->data, metrics);
++   return true;
++}
++
++static INLINE uint32_t shm_blend(uint32_t under, uint32_t over, unsigned a)
++{
++   uint32_t rb, g;
++   a += a >> 7; /* 0..256 */
++   rb = ((under & 0xff00ff) * (256 - a) + (over & 0xff00ff) * a) >> 8;
++   g  = ((under & 0x00ff00) * (256 - a) + (over & 0x00ff00) * a) >> 8;
++   return (rb & 0xff00ff) | (g & 0x00ff00);
++}
++
++static void shm_font_line(shm_font_t *font, const char *msg, size_t len,
++      float x, float y, float scale, uint32_t color, unsigned alpha)
++{
++   shm_t *shm                     = font->shm;
++   const struct font_atlas *atlas = font->driver->get_atlas(font->data);
++   const char *end                = msg + len;
++   uint32_t *out                  = shm->shown->data;
++
++   while (msg < end && *msg)
++   {
++      int px, py, x0, y0, x1, y1;
++      const struct font_glyph *glyph = shm_font_glyph(font, utf8_walk(&msg));
++      if (!glyph)
++         glyph = shm_font_glyph(font, '?');
++      if (!glyph)
++         continue;
++      x0 = (int)roundf(x + glyph->draw_offset_x * scale);
++      y0 = (int)roundf(y + glyph->draw_offset_y * scale);
++      x1 = x0 + (int)ceilf(glyph->width * scale);
++      y1 = y0 + (int)ceilf(glyph->height * scale);
++      for (py = MAX(y0, 0); py < MIN(y1, (int)shm->height); py++)
++      {
++         /* The letter's pixels under this one, mixed. */
++         float v = (py - y0 + 0.5f) / scale - 0.5f;
++         int v0  = (int)floorf(v), fv = (int)((v - v0) * 256.0f);
++         for (px = MAX(x0, 0); px < MIN(x1, (int)shm->width); px++)
++         {
++            float u = (px - x0 + 0.5f) / scale - 0.5f;
++            int u0  = (int)floorf(u), fu = (int)((u - u0) * 256.0f);
++            int i, j;
++            unsigned a = 0;
++            for (j = 0; j < 2; j++)
++               for (i = 0; i < 2; i++)
++               {
++                  int gx = u0 + i, gy = v0 + j;
++                  if (gx < 0 || gy < 0 || gx >= (int)glyph->width || gy >= (int)glyph->height)
++                     continue;
++                  a += atlas->buffer[(glyph->atlas_offset_y + gy) * atlas->width
++                        + glyph->atlas_offset_x + gx]
++                        * (i ? fu : 256 - fu) * (j ? fv : 256 - fv) >> 8;
++               }
++            a = (a >> 8) * alpha / 255;
++            if (a)
++               out[py * shm->width + px] = shm_blend(out[py * shm->width + px], color, MIN(a, 255));
++         }
++      }
++      x += glyph->advance_x * scale;
++      y += glyph->advance_y * scale;
++   }
++}
++
++static void shm_font_render(void *userdata, void *data, const char *msg,
++      const struct font_params *params)
++{
++   struct font_line_metrics *metrics = NULL;
++   shm_font_t *font = (shm_font_t*)data;
++   shm_t *shm       = font ? font->shm : NULL;
++   settings_t *settings;
++   float x, y, scale = 1.0f, drop_mod = 0.3f, drop_alpha = 1.0f, height;
++   int drop_x = -2, drop_y = -2;
++   unsigned r, g, b, a = 255;
++   enum text_alignment align = TEXT_ALIGN_LEFT;
++
++   if (!shm || !shm->shown || string_is_empty(msg))
++      return;
++   if (params)
++   {
++      x          = params->x;
++      y          = params->y;
++      scale      = params->scale;
++      align      = params->text_align;
++      drop_x     = params->drop_x;
++      drop_y     = params->drop_y;
++      drop_mod   = params->drop_mod;
++      drop_alpha = params->drop_alpha;
++      r          = FONT_COLOR_GET_RED(params->color);
++      g          = FONT_COLOR_GET_GREEN(params->color);
++      b          = FONT_COLOR_GET_BLUE(params->color);
++      a          = FONT_COLOR_GET_ALPHA(params->color);
++   }
++   else
++   {
++      settings   = config_get_ptr();
++      x          = settings->floats.video_msg_pos_x;
++      y          = settings->floats.video_msg_pos_y;
++      r          = settings->floats.video_msg_color_r * 255;
++      g          = settings->floats.video_msg_color_g * 255;
++      b          = settings->floats.video_msg_color_b * 255;
++   }
++   shm->shown->dirty = true;
++   font->driver->get_line_metrics(font->data, &metrics);
++   height = metrics ? metrics->height * scale : 16.0f * scale;
++   x     *= shm->width;
++   y      = (1.0f - y) * shm->height;
++   for (;; msg++, y += height)
++   {
++      size_t len = strcspn(msg, "\n");
++      float at   = x;
++      if (align != TEXT_ALIGN_LEFT)
++      {
++         float width = shm_font_width(font, msg, len, scale);
++         at         -= align == TEXT_ALIGN_RIGHT ? width : width / 2;
++      }
++      /* Offsets count upwards, as in the other drivers. */
++      if (drop_x || drop_y)
++         shm_font_line(font, msg, len, at + drop_x * scale, y - drop_y * scale, scale,
++               (uint32_t)(r * drop_mod) << 16 | (uint32_t)(g * drop_mod) << 8 | (uint32_t)(b * drop_mod),
++               a * drop_alpha);
++      shm_font_line(font, msg, len, at, y, scale, r << 16 | g << 8 | b, a);
++      msg += len;
++      if (!*msg)
++         break;
++   }
++}
++
++font_renderer_t wayland_shm_font = {
++   shm_font_init,
++   shm_font_free,
++   shm_font_render,
++   "wayland_shm",
++   shm_font_glyph,
++   NULL, /* bind_block */
++   NULL, /* flush */
++   shm_font_width,
++   shm_font_metrics
++};
++
++/* WINDOW */
++
++static void shm_released(void *data, struct wl_buffer *buffer)
++{
++   ((shm_picture_t*)data)->busy = false;
++}
++
++static const struct wl_buffer_listener shm_listener = { shm_released };
++
++static void shm_drop_pictures(shm_t *shm)
++{
++   int i;
++   for (i = 0; i < SHM_BUFFERS; i++)
++   {
++      shm_picture_t *p = &shm->pic[i];
++      if (p->buffer)
++         wl_buffer_destroy(p->buffer);
++      if (p->data)
++         munmap(p->data, (size_t)shm->width * shm->height * 4);
++      memset(p, 0, sizeof(*p));
++   }
++   shm->shown = NULL;
++}
++
++/* A free one: two as a rule, a third while fast forwarding. */
++static shm_picture_t *shm_free_picture(shm_t *shm)
++{
++   int i;
++   for (i = 0; i < SHM_BUFFERS; i++)
++   {
++      struct wl_shm_pool *pool;
++      shm_picture_t *p = &shm->pic[i];
++      size_t size      = (size_t)shm->width * shm->height * 4;
++      int fd;
++      if (p->buffer)
++      {
++         if (!p->busy)
++            return p;
++         continue;
++      }
++      if ((fd = memfd_create("retroarch", MFD_CLOEXEC)) < 0)
++         return NULL;
++      if (     ftruncate(fd, size) < 0
++            || (p->data = (uint32_t*)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED)
++      {
++         RARCH_ERR("[Wayland SHM] No memory for a picture: %s.\n", strerror(errno));
++         p->data = NULL;
++         close(fd);
++         return NULL;
++      }
++      pool      = wl_shm_create_pool(shm->wl->shm, fd, size);
++      p->buffer = wl_shm_pool_create_buffer(pool, 0, shm->width, shm->height,
++            shm->width * 4, WL_SHM_FORMAT_XRGB8888);
++      wl_buffer_add_listener(p->buffer, &shm_listener, p);
++      wl_shm_pool_destroy(pool);
++      close(fd);
++      return p;
++   }
++   return NULL;
++}
++
++static void shm_configure(void *data, struct xdg_toplevel *toplevel,
++      int32_t width, int32_t height, struct wl_array *states)
++{
++   gfx_ctx_wayland_data_t *wl = (gfx_ctx_wayland_data_t*)data;
++   if (wl->ignore_configuration)
++      return;
++   xdg_toplevel_handle_configure_common(wl, toplevel, width, height, states);
++   wl->configured = false;
++}
++
++static const toplevel_listener_t shm_toplevel_listener = {
++   .xdg_toplevel_listener = { shm_configure, xdg_toplevel_handle_close },
++};
++
++/* The screen has another size (or its first one). */
++static bool shm_resize(shm_t *shm, unsigned width, unsigned height)
++{
++   gfx_ctx_wayland_data_t *wl = shm->wl;
++   shm_drop_pictures(shm);
++   free(shm->back);
++   free(shm->row[0]);
++   free(shm->row[1]);
++   free(shm->sx);
++   free(shm->sy);
++   shm->sy     = NULL;
++   shm->back   = (uint32_t*)calloc((size_t)width * height, 4);
++   shm->row[0] = (uint32_t*)malloc((size_t)width * 4);
++   shm->row[1] = (uint32_t*)malloc((size_t)width * 4);
++   shm->sx     = (shm_step_t*)malloc(width * sizeof(shm_step_t));
++   shm->sy     = (shm_step_t*)malloc(height * sizeof(shm_step_t));
++   shm->width  = width;
++   shm->height = height;
++   shm->step_w = 0;
++   memset(&shm->vp, 0, sizeof(shm->vp));
++   wl->last_buffer_scale         = wl->buffer_scale;
++   wl->last_fractional_scale_num = wl->fractional_scale_num;
++   wl->ignore_configuration      = false;
++   return shm->back && shm->row[0] && shm->row[1] && shm->sx && shm->sy;
++}
++
++/* PICTURE */
++
++static void shm_steps(shm_step_t *step, int out, int in, bool smooth)
++{
++   int i;
++   for (i = 0; i < out; i++)
++   {
++      int64_t from = (int64_t)i * in, to = from + in; /* in 1/out of a source pixel */
++      step[i].at  = from / out;
++      step[i].mix = 0;
++      if (smooth || in > out)
++      {
++         int64_t centre = (2 * from + in) * 128 / out - 128; /* 1/256 of a pixel */
++         if (centre < 0)
++            centre = 0;
++         step[i].at  = centre >> 8;
++         step[i].mix = centre & 255;
++      }
++      else if (to > (int64_t)(step[i].at + 1) * out)
++         step[i].mix = (to - (int64_t)(step[i].at + 1) * out) * 256 / in;
++      if (step[i].at >= in - 1)
++      {
++         step[i].at  = in - 1;
++         step[i].mix = 0;
++      }
++   }
++}
++
++static INLINE uint32_t shm_mix(uint32_t a, uint32_t b, unsigned k)
++{
++   uint32_t rb = ((a & 0xff00ff) * (256 - k) + (b & 0xff00ff) * k) >> 8;
++   uint32_t g  = ((a & 0x00ff00) * (256 - k) + (b & 0x00ff00) * k) >> 8;
++   return (rb & 0xff00ff) | (g & 0x00ff00);
++}
++
++/* Keeps the game's picture as XRGB8888, turned upright. */
++static void shm_keep(shm_t *shm, const void *frame, unsigned w, unsigned h, unsigned pitch)
++{
++   unsigned x, y;
++   bool side     = shm->rotation & 1;
++   size_t size   = (size_t)w * h;
++   ptrdiff_t dx  = 1, dy = w, first = 0;
++
++   if (size > shm->src_size)
++   {
++      uint32_t *src = (uint32_t*)realloc(shm->src, size * 4);
++      if (!src)
++         return;
++      shm->src      = src;
++      shm->src_size = size;
++   }
++   shm->src_w = side ? h : w;
++   shm->src_h = side ? w : h;
++   /* Quarter turns to the left. */
++   switch (shm->rotation)
++   {
++      case 1:
++         first = (ptrdiff_t)(w - 1) * h; dx = -(ptrdiff_t)h; dy = 1;
++         break;
++      case 2:
++         first = (ptrdiff_t)size - 1;    dx = -1;            dy = -(ptrdiff_t)w;
++         break;
++      case 3:
++         first = h - 1;                  dx = h;             dy = -1;
++         break;
++   }
++   for (y = 0; y < h; y++)
++   {
++      uint32_t *out = shm->src + first + dy * (ptrdiff_t)y;
++      if (shm->rgb32)
++      {
++         const uint32_t *in = (const uint32_t*)((const uint8_t*)frame + (size_t)y * pitch);
++         if (dx == 1)
++            memcpy(out, in, (size_t)w * 4);
++         else
++            for (x = 0; x < w; x++)
++               out[dx * (ptrdiff_t)x] = in[x];
++      }
++      else
++      {
++         const uint16_t *in = (const uint16_t*)((const uint8_t*)frame + (size_t)y * pitch);
++#define SHM_565(p) (((p) & 0xf800u) << 8 | ((p) & 0xe000u) << 3 | ((p) & 0x7e0u) << 5 | ((p) & 0x600u) >> 1 | ((p) & 0x1fu) << 3 | ((p) & 0x1cu) >> 2)
++         if (dx == 1) /* on its own: the compiler makes it a vector loop */
++            for (x = 0; x < w; x++)
++               out[x] = SHM_565((uint32_t)in[x]);
++         else
++            for (x = 0; x < w; x++)
++               out[dx * (ptrdiff_t)x] = SHM_565((uint32_t)in[x]);
++      }
++   }
++}
++
++static void shm_draw_row(const shm_t *shm, uint32_t *out, int y, int n)
++{
++   const uint32_t *in    = shm->src + (size_t)y * shm->src_w;
++   const shm_step_t *step = shm->sx;
++   int x;
++   for (x = 0; x < n; x++)
++      out[x] = step[x].mix ? shm_mix(in[step[x].at], in[step[x].at + 1], step[x].mix) : in[step[x].at];
++}
++
++static void shm_draw_picture(shm_t *shm, uint32_t *screen)
++{
++   int at[2]    = { -1, -1 }, y;
++   int left     = MAX(shm->vp.x, 0), top = MAX(shm->vp.y, 0);
++   int right    = MIN(shm->vp.x + (int)shm->vp.width, (int)shm->width);
++   int bottom   = MIN(shm->vp.y + (int)shm->vp.height, (int)shm->height);
++   int n        = right - left;
++   const uint32_t *last = NULL;
++   shm_step_t before    = { -1, 0 };
++
++   if (n <= 0 || !shm->src_w)
++      return;
++   for (y = top; y < bottom; y++)
++   {
++      shm_step_t s  = shm->sy[y];
++      uint32_t *out = screen + (size_t)y * shm->width + left;
++      if (last && s.at == before.at && s.mix == before.mix)
++         memcpy(out, last, (size_t)n * 4);
++      else
++      {
++         int i, x;
++         for (i = 0; i <= (s.mix ? 1 : 0); i++)
++         {
++            int want = s.at + i;
++            if (at[want & 1] != want)
++            {
++               shm_draw_row(shm, shm->row[want & 1], want, n);
++               at[want & 1] = want;
++            }
++         }
++         if (s.mix)
++         {
++            const uint32_t *a = shm->row[s.at & 1], *b = shm->row[(s.at + 1) & 1];
++            for (x = 0; x < n; x++)
++               out[x] = shm_mix(a[x], b[x], s.mix);
++         }
++         else
++            memcpy(out, shm->row[s.at & 1], (size_t)n * 4);
++      }
++      last   = out;
++      before = s;
++   }
++}
++
++/* Where the picture goes, what is around it, how it is scaled. */
++static void shm_layout(shm_t *shm)
++{
++   unsigned i;
++   struct video_viewport vp = { 0 };
++   vp.full_width  = shm->width;
++   vp.full_height = shm->height;
++   video_driver_update_viewport(&vp, false, shm->keep_aspect);
++
++   if (     vp.x != shm->vp.x || vp.y != shm->vp.y || !shm->vp.full_width
++         || vp.width != shm->vp.width || vp.height != shm->vp.height)
++   {
++      uint8_t *bezel = nuubos_bezel_buffer(shm->width, shm->height, vp.x, vp.y, vp.width, vp.height);
++      size_t n       = (size_t)shm->width * shm->height, p;
++      memset(shm->back, 0, n * 4);
++      if (bezel)
++         for (p = 0; p < n; p++)
++            if (bezel[p * 4 + 3])
++               shm->back[p] = (uint32_t)bezel[p * 4] << 16 | (uint32_t)bezel[p * 4 + 1] << 8 | bezel[p * 4 + 2];
++      free(bezel);
++      if (!++shm->back_serial)
++         shm->back_serial = 1;
++      shm->vp     = vp;
++      shm->step_w = 0;
++   }
++   if (shm->src_w && (shm->step_w != shm->src_w || shm->step_h != shm->src_h || shm->step_smooth != shm->smooth))
++   {
++      /* All of the picture, then the part that is on the screen. */
++      shm_step_t *all = (shm_step_t*)malloc(MAX(vp.width, vp.height) * sizeof(*all));
++      if (!all)
++         return;
++      shm_steps(all, vp.width, shm->src_w, shm->smooth);
++      for (i = 0; i < shm->width; i++)
++         if (i + MAX(-vp.x, 0) < vp.width)
++            shm->sx[i] = all[i + MAX(-vp.x, 0)];
++      shm_steps(all, vp.height, shm->src_h, shm->smooth);
++      for (i = 0; i < shm->height; i++)
++         if ((int)i >= vp.y && (int)i - vp.y < (int)vp.height)
++            shm->sy[i] = all[(int)i - vp.y];
++      free(all);
++      shm->step_w      = shm->src_w;
++      shm->step_h      = shm->src_h;
++      shm->step_smooth = shm->smooth;
++   }
++}
++
++#ifdef HAVE_MENU
++static void shm_draw_menu(shm_t *shm, uint32_t *screen)
++{
++   int x, y;
++   int left = shm->menu_full ? 0 : shm->vp.x, top = shm->menu_full ? 0 : shm->vp.y;
++   int w    = shm->menu_full ? shm->width : shm->vp.width;
++   int h    = shm->menu_full ? shm->height : shm->vp.height;
++   unsigned alpha = shm->menu_alpha * 256.0f;
++   for (y = MAX(top, 0); y < MIN(top + h, (int)shm->height); y++)
++   {
++      const uint32_t *in = shm->menu + (size_t)((int64_t)(y - top) * shm->menu_h / h) * shm->menu_w;
++      uint32_t *out      = screen + (size_t)y * shm->width;
++      for (x = MAX(left, 0); x < MIN(left + w, (int)shm->width); x++)
++      {
++         uint32_t p = in[(int64_t)(x - left) * shm->menu_w / w];
++         out[x]     = shm_blend(out[x], p, (p >> 24) * alpha >> 8);
++      }
++   }
++}
++#endif
++
++/* SHOW */
++
++static void shm_frame_done(void *data, struct wl_callback *callback, uint32_t time)
++{
++   shm_t *shm = (shm_t*)data;
++   wl_callback_destroy(callback);
++   shm->callback = NULL;
++}
++
++static const struct wl_callback_listener shm_frame_listener = { shm_frame_done };
++
++/* Until the last picture was on screen, 50 ms at most. */
++static void shm_wait(shm_t *shm)
++{
++   struct wl_display *dpy = shm->wl->input.dpy;
++   retro_time_t end       = cpu_features_get_time_usec() + 50000;
++   while (shm->callback)
++   {
++      struct pollfd p     = { shm->wl->input.fd, POLLIN, 0 };
++      retro_time_t left   = end - cpu_features_get_time_usec();
++      if (left <= 0)
++         return;
++      if (wl_display_prepare_read(dpy) < 0)
++      {
++         if (wl_display_dispatch_pending(dpy) < 0)
++            return;
++         continue;
++      }
++      wl_display_flush(dpy);
++      if (poll(&p, 1, (left + 999) / 1000) <= 0)
++      {
++         wl_display_cancel_read(dpy);
++         return;
++      }
++      if (wl_display_read_events(dpy) < 0 || wl_display_dispatch_pending(dpy) < 0)
++         return;
++   }
++}
++
++static bool shm_gfx_frame(void *data, const void *frame, unsigned width,
++      unsigned height, uint64_t frame_count, unsigned pitch,
++      const char *msg, video_frame_info_t *video_info)
++{
++   shm_t *shm = (shm_t*)data;
++   shm_picture_t *p;
++   unsigned y;
++   bool whole;
++#ifdef HAVE_MENU
++   bool menu  = (video_info->menu_st_flags & MENU_ST_FLAG_ALIVE) ? true : false;
++#endif
++
++   if (frame && frame != RETRO_HW_FRAME_BUFFER_VALID && width && height)
++      shm_keep(shm, frame, width, height, pitch);
++#ifdef HAVE_MENU
++   menu_driver_frame(menu, video_info);
++#endif
++   /* Fast forwarding: only what the screen can show is drawn. */
++   if (shm->nonblock && shm->callback)
++      return true;
++   if (!(p = shm_free_picture(shm)))
++   {
++      wl_display_roundtrip(shm->wl->input.dpy);
++      if (!(p = shm_free_picture(shm)))
++         return true;
++   }
++   shm_layout(shm);
++
++   whole = p->back != shm->back_serial || p->dirty || !shm->src_w;
++   for (y = 0; whole && y < shm->height; y++)
++   {
++      size_t row = (size_t)y * shm->width;
++      int right  = shm->vp.x + (int)shm->vp.width;
++      /* Around the picture only: it comes next. */
++      if (!shm->src_w || (int)y < shm->vp.y || (int)y >= shm->vp.y + (int)shm->vp.height)
++         memcpy(p->data + row, shm->back + row, (size_t)shm->width * 4);
++      else
++      {
++         if (shm->vp.x > 0)
++            memcpy(p->data + row, shm->back + row, (size_t)shm->vp.x * 4);
++         if (right < (int)shm->width)
++            memcpy(p->data + row + right, shm->back + row + right, (size_t)(shm->width - right) * 4);
++      }
++   }
++   p->back    = shm->back_serial;
++   p->dirty   = false;
++   shm->shown = p;
++   shm_draw_picture(shm, p->data);
++
++#ifdef HAVE_MENU
++   if (menu)
++   {
++      if (shm->menu_on && shm->menu && shm->menu_w)
++      {
++         shm_draw_menu(shm, p->data);
++         p->dirty = true;
++      }
++   }
++   else
++#endif
++   if (video_info->statistics_show)
++   {
++      /* A dark outline (nuubOS patch 0007), as in the other drivers. */
++      static const int outline[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
++      const struct font_params *params = (const struct font_params*)&video_info->osd_stat_params;
++      struct font_params dark        = *params;
++      int i;
++      dark.color  = COLOR_ABGR(0, 0, 0, 255);
++      dark.drop_x = dark.drop_y = 0;
++      for (i = 0; i < 4; i++)
++      {
++         dark.x = params->x + outline[i][0] / (float)shm->width;
++         dark.y = params->y + outline[i][1] / (float)shm->height;
++         font_driver_render_msg(shm, video_info->stat_text, &dark, NULL);
++      }
++      font_driver_render_msg(shm, video_info->stat_text, params, NULL);
++   }
++   if (!string_is_empty(msg))
++      font_driver_render_msg(shm, msg, NULL, NULL);
++
++   if (shm->callback)
++      wl_callback_destroy(shm->callback);
++   shm->callback = wl_surface_frame(shm->wl->surface);
++   wl_callback_add_listener(shm->callback, &shm_frame_listener, shm);
++   p->busy = true;
++   wl_surface_attach(shm->wl->surface, p->buffer, 0, 0);
++   if (wl_surface_get_version(shm->wl->surface) >= 4)
++      wl_surface_damage_buffer(shm->wl->surface, 0, 0, shm->width, shm->height);
++   else
++      wl_surface_damage(shm->wl->surface, 0, 0, shm->wl->width, shm->wl->height);
++   wl_surface_commit(shm->wl->surface);
++   wl_display_flush(shm->wl->input.dpy);
++   if (!shm->nonblock)
++      shm_wait(shm);
++   return true;
++}
++
++/* DRIVER */
++
++static void shm_gfx_free(void *data)
++{
++   shm_t *shm = (shm_t*)data;
++   if (!shm)
++      return;
++   font_driver_free_osd();
++   if (shm->callback)
++      wl_callback_destroy(shm->callback);
++   shm_drop_pictures(shm);
++   if (shm->wl)
++   {
++      gfx_ctx_wl_destroy_resources_common(shm->wl);
++      free(shm->wl);
++   }
++   free(shm->back);
++   free(shm->row[0]);
++   free(shm->row[1]);
++   free(shm->sx);
++   free(shm->sy);
++   free(shm->src);
++   free(shm->menu);
++   free(shm);
++}
++
++bool input_wl_init(void *data, const char *joypad_name);
++
++static void *shm_gfx_init(const video_info_t *video,
++      input_driver_t **input, void **input_data)
++{
++   unsigned width, height;
++   settings_t *settings = config_get_ptr();
++   shm_t *shm           = (shm_t*)calloc(1, sizeof(*shm));
++   if (!shm)
++      return NULL;
++   *input           = NULL;
++   *input_data      = NULL;
++   shm->rgb32       = video->rgb32;
++   shm->smooth      = video->smooth;
++   shm->keep_aspect = video->force_aspect;
++   shm->nonblock    = !video->vsync;
++   shm->menu_alpha  = 1.0f;
++   if (!gfx_ctx_wl_init_common(&shm_toplevel_listener, &shm->wl))
++      goto error;
++
++   width  = video->width;
++   height = video->height;
++   if (video->fullscreen && (!width || !height))
++      gfx_ctx_wl_get_video_size_common(shm->wl, &width, &height);
++   shm->wl->reported_display_size = true;
++   if (     !gfx_ctx_wl_set_video_mode_common_size(shm->wl, width, height, video->fullscreen)
++         || !gfx_ctx_wl_set_video_mode_common_fullscreen(shm->wl, video->fullscreen)
++         || !shm_resize(shm, shm->wl->buffer_width, shm->wl->buffer_height))
++      goto error;
++   video_driver_set_size(shm->width, shm->height);
++   RARCH_LOG("[Wayland SHM] Drawn by the CPU, %ux%u.\n", shm->width, shm->height);
++
++   if (input_wl_init(&shm->wl->input, settings->arrays.input_joypad_driver))
++   {
++      shm->wl->input.gfx = shm->wl;
++      *input             = &input_wayland;
++      *input_data        = &shm->wl->input;
++      input_driver_init_joypads();
++   }
++   if (video->font_enable)
++      font_driver_init_osd(shm, video, false, video->is_threaded, FONT_DRIVER_RENDER_WAYLAND_SHM);
++   return shm;
++
++error:
++   shm_gfx_free(shm);
++   return NULL;
++}
++
++static bool shm_gfx_alive(void *data)
++{
++   shm_t *shm      = (shm_t*)data;
++   bool quit       = false, resize = false;
++   unsigned width  = shm->width, height = shm->height;
++   gfx_ctx_wl_check_window_common(shm->wl, gfx_ctx_wl_get_video_size_common, &quit, &resize, &width, &height);
++   if (resize && width && height && (width != shm->width || height != shm->height))
++   {
++      if (!shm_resize(shm, width, height))
++         return false;
++      video_driver_set_size(width, height);
++   }
++   return !quit;
++}
++
++static void shm_gfx_set_nonblock_state(void *data, bool toggle, bool adaptive, unsigned interval)
++{
++   if (data)
++      ((shm_t*)data)->nonblock = toggle;
++}
++
++static bool shm_gfx_focus(void *data) { return gfx_ctx_wl_has_focus(((shm_t*)data)->wl); }
++static bool shm_gfx_suppress_screensaver(void *data, bool on) { return gfx_ctx_wl_suppress_screensaver(((shm_t*)data)->wl, on); }
++static bool shm_gfx_has_windowed(void *data) { return true; }
++static bool shm_gfx_set_shader(void *data, enum rarch_shader_type type, const char *path) { return false; }
++/* A core may ask before there is a driver; RetroArch says it again then. */
++static void shm_gfx_set_rotation(void *data, unsigned rotation)
++{
++   if (data)
++      ((shm_t*)data)->rotation = rotation & 3;
++}
++
++static void shm_gfx_viewport_info(void *data, struct video_viewport *vp)
++{
++   *vp = ((shm_t*)data)->vp;
++}
++
++static bool shm_gfx_read_viewport(void *data, uint8_t *buffer, bool is_idle)
++{
++   shm_t *shm = (shm_t*)data;
++   int x, y;
++   if (!shm->shown)
++      return false;
++   if (!is_idle)
++      video_driver_cached_frame();
++   for (y = shm->vp.height - 1; y >= 0; y--)
++      for (x = 0; x < (int)shm->vp.width; x++)
++      {
++         int sx     = x + shm->vp.x, sy = y + shm->vp.y;
++         uint32_t p = sx < 0 || sy < 0 || sx >= (int)shm->width || sy >= (int)shm->height
++            ? 0 : shm->shown->data[(size_t)sy * shm->width + sx];
++         *buffer++ = p;
++         *buffer++ = p >> 8;
++         *buffer++ = p >> 16;
++      }
++   return true;
++}
++
++static float shm_refresh_rate(void *data) { return gfx_ctx_wl_get_refresh_rate(((shm_t*)data)->wl); }
++static void shm_set_filtering(void *data, unsigned index, bool smooth, bool ctx_scaling) { ((shm_t*)data)->smooth = smooth; }
++static void shm_set_aspect_ratio(void *data, unsigned index) { ((shm_t*)data)->keep_aspect = true; }
++static void shm_apply_state_changes(void *data) { } /* looked at for every picture */
++
++static void shm_set_texture_frame(void *data, const void *frame, bool rgb32,
++      unsigned width, unsigned height, float alpha)
++{
++   shm_t *shm  = (shm_t*)data;
++   size_t size = (size_t)width * height, i;
++   if (size > shm->menu_size)
++   {
++      uint32_t *menu = (uint32_t*)realloc(shm->menu, size * 4);
++      if (!menu)
++         return;
++      shm->menu      = menu;
++      shm->menu_size = size;
++   }
++   shm->menu_w     = width;
++   shm->menu_h     = height;
++   shm->menu_alpha = alpha;
++   if (rgb32)
++      memcpy(shm->menu, frame, size * 4);
++   else
++      for (i = 0; i < size; i++)
++      {
++         uint32_t p   = ((const uint16_t*)frame)[i]; /* RGBA4444 */
++         shm->menu[i] = ((p & 0xf) << 24 | (p & 0xf000) << 4 | (p & 0xf00) | (p & 0xf0) >> 4) * 0x11;
++      }
++}
++
++static void shm_set_texture_enable(void *data, bool enable, bool full_screen)
++{
++   shm_t *shm     = (shm_t*)data;
++   shm->menu_on   = enable;
++   shm->menu_full = full_screen;
++}
++
++static void shm_show_mouse(void *data, bool state) { gfx_ctx_wl_show_mouse(((shm_t*)data)->wl, state); }
++
++static const video_poke_interface_t shm_poke_interface = {
++   .get_refresh_rate    = shm_refresh_rate,
++   .set_filtering       = shm_set_filtering,
++   .set_aspect_ratio    = shm_set_aspect_ratio,
++   .apply_state_changes = shm_apply_state_changes,
++   .set_texture_frame   = shm_set_texture_frame,
++   .set_texture_enable  = shm_set_texture_enable,
++   .set_osd_msg         = font_driver_render_msg,
++   .show_mouse          = shm_show_mouse,
++};
++
++static void shm_get_poke_interface(void *data, const video_poke_interface_t **iface) { *iface = &shm_poke_interface; }
++
++video_driver_t video_wayland_shm = {
++   .init                 = shm_gfx_init,
++   .frame                = shm_gfx_frame,
++   .set_nonblock_state   = shm_gfx_set_nonblock_state,
++   .alive                = shm_gfx_alive,
++   .focus                = shm_gfx_focus,
++   .suppress_screensaver = shm_gfx_suppress_screensaver,
++   .has_windowed         = shm_gfx_has_windowed,
++   .set_shader           = shm_gfx_set_shader,
++   .free                 = shm_gfx_free,
++   .ident                = "wayland_shm",
++   .set_rotation         = shm_gfx_set_rotation,
++   .viewport_info        = shm_gfx_viewport_info,
++   .read_viewport        = shm_gfx_read_viewport,
++   .poke_interface       = shm_get_poke_interface,
++};
+diff --git a/gfx/font_driver.c b/gfx/font_driver.c
+index c55f9fa..1b651ce 100644
+--- a/gfx/font_driver.c
++++ b/gfx/font_driver.c
+@@ -316,6 +316,21 @@ static bool font_init_first(
+          }
+          break;
+ #endif
++#ifdef HAVE_WAYLAND
++      case FONT_DRIVER_RENDER_WAYLAND_SHM:
++         {
++            void *data = wayland_shm_font.init(
++                  video_data, font_path, font_size,
++                  is_threaded);
++            if (data)
++            {
++               *font_driver = &wayland_shm_font;
++               *font_handle = data;
++               return true;
++            }
++         }
++         break;
++#endif
+ #ifdef HAVE_SIXEL
+       case FONT_DRIVER_RENDER_SIXEL:
+          {
+diff --git a/gfx/font_driver.h b/gfx/font_driver.h
+index ab849b0..7169243 100644
+--- a/gfx/font_driver.h
++++ b/gfx/font_driver.h
+@@ -157,6 +157,7 @@ extern font_renderer_t caca_font;
+ extern font_renderer_t gdi_font;
+ extern font_renderer_t vga_font;
+ extern font_renderer_t sixel_font;
++extern font_renderer_t wayland_shm_font;
+ extern font_renderer_t switch_font;
+ extern font_renderer_t rsx_font;
+ 
+diff --git a/gfx/video_defines.h b/gfx/video_defines.h
+index 34ebb43..63cc496 100644
+--- a/gfx/video_defines.h
++++ b/gfx/video_defines.h
+@@ -147,7 +147,8 @@ enum font_driver_render_api
+    FONT_DRIVER_RENDER_GDI,
+    FONT_DRIVER_RENDER_VGA,
+    FONT_DRIVER_RENDER_SWITCH,
+-   FONT_DRIVER_RENDER_RSX
++   FONT_DRIVER_RENDER_RSX,
++   FONT_DRIVER_RENDER_WAYLAND_SHM /* nuubOS */
+ };
+ 
+ enum text_alignment
+diff --git a/gfx/video_driver.c b/gfx/video_driver.c
+index 07a72b5..68ccde5 100644
+--- a/gfx/video_driver.c
++++ b/gfx/video_driver.c
+@@ -128,7 +128,7 @@ static const gfx_ctx_driver_t *gfx_ctx_gl_drivers[] = {
+ #if defined(__WINRT__) && defined(HAVE_OPENGLES)
+    &gfx_ctx_uwp,
+ #endif
+-#if defined(HAVE_WAYLAND)
++#if defined(HAVE_WAYLAND) && defined(HAVE_EGL)
+    &gfx_ctx_wayland,
+ #endif
+ #if defined(HAVE_X11) && !defined(HAVE_OPENGLES)
+@@ -455,6 +455,9 @@ const video_driver_t *video_drivers[] = {
+ #ifdef HAVE_FPGA
+    &video_fpga,
+ #endif
++#ifdef HAVE_WAYLAND
++   &video_wayland_shm,
++#endif
+ #ifdef HAVE_SIXEL
+    &video_sixel,
+ #endif
+diff --git a/gfx/video_driver.h b/gfx/video_driver.h
+index ceec7b6..96169e0 100644
+--- a/gfx/video_driver.h
++++ b/gfx/video_driver.h
+@@ -1370,6 +1370,7 @@ extern video_driver_t video_gdi;
+ extern video_driver_t video_vga;
+ extern video_driver_t video_fpga;
+ extern video_driver_t video_sixel;
++extern video_driver_t video_wayland_shm;
+ extern video_driver_t video_network;
+ extern video_driver_t video_oga;
+ extern video_driver_t video_null;

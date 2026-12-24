@@ -329,7 +329,20 @@ Two faults found by a made-up game (Xwayland) in `pc-run.py`, both fixed:
   Their shapes are kept, so no row slides when they come back.
 - Without a render node `gamewl.c` did not start at all: no game on a console
   without a 3D GPU. Now CPU windows, and dma-bufs through version 3 (no GPU named).
-  Still open there: RetroArch needs a video driver that draws without EGL.
+- CPU windows (terminal, X11 ports) ran at 30 fps: their cost was never learnt,
+  so each callback left 2 ms for the client's frame and our copy. `draw()` learns
+  it now: 57-60 fps in all runs.
+
+**RetroArch without a GPU** (its patch 0020, `video_driver = wayland_shm`, run on
+the PC): the CPU draws the bezel (shared `nuubos_bezel.h`), the picture as the
+sharp filter does (or Smooth), RGUI, messages, the performance line, save state
+pictures, all turns, a TV that comes and goes. 0.3-0.45 ms a frame on the PC at
+640x480, plus our copy to the display. emud uses it, with RGUI and no shader, when
+`/dev/dri/renderD128` is missing; RetroArch builds without EGL then.
+Missing there: the CRT and LCD Grid filters, the cores that draw with GL (N64,
+PSP, Dreamcast), touch overlays. The Video Driver row should be hidden.
+PC: `pc-build-ra.sh`, then `pc-ra.sh` from a `sh:` step of `pc-run.py`
+(`pc-core.c` is the made-up game).
 
 On the PC without the container (`proto/minimal/`): `pc-build.sh MAIN_TREE` builds
 nuubUI natively, `pc-run.py MAIN_TREE STEPS` runs it on a made-up H700 display

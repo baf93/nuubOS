@@ -9,7 +9,7 @@ RETROARCH_SITE = $(call github,libretro,RetroArch,v$(RETROARCH_VERSION))
 RETROARCH_LICENSE = GPL-3.0+
 RETROARCH_LICENSE_FILES = COPYING
 RETROARCH_DEPENDENCIES = \
-	host-pkgconf host-wayland alsa-lib freetype libegl libgles \
+	host-pkgconf host-wayland alsa-lib freetype \
 	libxkbcommon udev wayland wayland-protocols zlib
 
 # Only what nuubOS uses: Wayland/EGL/GLES on Panfrost, udev joypads (the
@@ -46,6 +46,14 @@ ifeq ($(BR2_PACKAGE_VULKAN_LOADER),y)
 RETROARCH_DEPENDENCIES += vulkan-loader
 RETROARCH_CONF_OPTS := $(filter-out --disable-vulkan --disable-slang --disable-glslang --disable-spirv_cross,$(RETROARCH_CONF_OPTS)) \
 	--enable-vulkan --disable-vulkan_display --enable-builtinglslang
+endif
+
+# No 3D GPU: only the CPU's video driver (patch 0020).
+ifeq ($(BR2_PACKAGE_HAS_LIBEGL),y)
+RETROARCH_DEPENDENCIES += libegl libgles
+else
+RETROARCH_CONF_OPTS := $(filter-out --enable-egl --enable-opengles%,$(RETROARCH_CONF_OPTS)) \
+	--disable-egl --disable-opengl --disable-opengles
 endif
 
 ifeq ($(BR2_PACKAGE_PIPEWIRE),y)

@@ -358,7 +358,7 @@ static int on_shown(int fd, uint32_t mask, void *data)
 	if (heavy()) send_frames();
 	else if (!waiting) call_at(t + period - cost - margin);
 	flip();
-	if (game && game->dirty && !waiting && !flying) draw(game);
+	if (game && game->dirty) draw(game);
 	return 0;
 }
 
@@ -573,7 +573,8 @@ static void draw(struct surface *root)
 	struct wl_shm_buffer *b = root->shm ? wl_shm_buffer_get(root->shm) : NULL;
 	int ox = 0, oy = 0, w, h;
 	root->dirty = true;
-	if (!b || waiting || flying) return; /* on_shown comes back */
+	/* on_shown comes back. A slow client's next one is drawn meanwhile. */
+	if (!b || waiting || (flying && !heavy())) return;
 	struct buf *o = own_buf();
 	int turn = screen_turn();
 	uint32_t *line = o ? malloc((size_t)width * 4) : NULL;
@@ -598,6 +599,10 @@ static void draw(struct surface *root)
 	if (game != root) set_game(root);
 	o->busy = true;
 	o->commit = o->ready = st.asked = now_us();
+	/* What it cost, our copy included: the next callback leaves room for it
+	 * (without, every CPU window ran at half the screen's rate). */
+	if (called && o->commit - called < 3 * period) learn(o->commit - called, 0);
+	called = 0;
 	waiting = o;
 	flip();
 }
@@ -673,7 +678,7 @@ static void follow(void)
 		if (wl_resource_get_version(r) >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(r);
 	}
 	wl_list_for_each(s, &surfaces, link) if (s->top && s->configured) configure(s);
-	if (game && game->shm) { game->dirty = true; if (!waiting && !flying) draw(game); }
+	if (game && game->shm) draw(game);
 }
 
 /* One of ours for the GPU to draw a turned picture in. */

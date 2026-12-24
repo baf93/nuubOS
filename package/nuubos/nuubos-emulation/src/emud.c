@@ -4706,6 +4706,8 @@ static int write_session_shader(const char *shader, float strength)
  * (RetroArch would switch for them anyway, driver_switch_enable, after
  * a first Vulkan context).
  */
+static bool has_gpu(void);
+
 static bool vulkan_core(const char *core)
 {
 	static const char *const gl_only[] = {
@@ -4715,7 +4717,15 @@ static bool vulkan_core(const char *core)
 	for (int i = 0; gl_only[i]; i++)
 		if (!strcmp(core, gl_only[i]))
 			return false;
-	return true;
+	return has_gpu();
+}
+
+/* A console without a 3D GPU (Mini Flip): RetroArch draws with the CPU
+ * (patch 0020, no shaders: its scaling is the sharp filter's) and RGUI is
+ * its menu, the others need a GPU. */
+static bool has_gpu(void)
+{
+	return access("/dev/dri/renderD128", F_OK) == 0;
 }
 
 /* nuubOS's presets for the core's driver: .glslp (GL), .slangp. */
@@ -5094,6 +5104,10 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 		/* LCD Grid: the sharp filter with a faint pixel grid (nightly 3). */
 		copy_text(shader, sizeof(shader), session.vulkan ? SHADER_DIR "/lcd-grid.slangp"
 								 : SHADER_DIR "/lcd-grid.glslp");
+	}
+	if (!has_gpu()) {
+		shader[0] = '\0';
+		crt = custom = false;
 	}
 	pref_key(fp, "video_shader_enable", shader[0] ? "true" : "false", o->filter[0] || crt || custom);
 	copy_text(session.picture_aspect, sizeof(session.picture_aspect), o->aspect[0] ? o->aspect : "core");
@@ -6036,7 +6050,7 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 		session.menu && !strcmp(session.settings.save_sort, "folder") ? "true" : "false",
 		session.menu && !strcmp(session.settings.state_sort, "folder") ? "true" : "false",
 		ra_dir, ra_dir, ra_dir, ra_dir,
-		ra_dir, ra_dir, ra_dir, session.vulkan ? "vulkan" : "gl",
+		ra_dir, ra_dir, ra_dir, !has_gpu() ? "wayland_shm" : session.vulkan ? "vulkan" : "gl",
 		ui_confirm_is_east() ? "false" : "true",
 		retroarch_language(session.user));
 	/* Vulkan swap chain depth (PanVK, FIFO on labwc; docs/dev/input.md
@@ -6047,6 +6061,8 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 	 * refresh or more keep four: with fewer the swap chain blocks and
 	 * the game locks at 40 or 30 fps (Crazy Taxi 52/40/24 fps,
 	 * Shenmue II 55/40/30 with 4/3/2 images). */
+	if (!has_gpu())
+		fprintf(fp, "menu_driver = \"rgui\"\n");
 	if (session.vulkan)
 		fprintf(fp, "video_max_swapchain_images = \"%s\"\n",
 			gpu_heavy_core(session.core) ? "4" : "2");
