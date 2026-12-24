@@ -1,0 +1,9 @@
+# Where U-Boot proper spends its time: a measuring build only, never released.
+# Not enabled: add it last to BR2_TARGET_UBOOT_CONFIG_FRAGMENT_FILES. Read it on
+# the console (microseconds of the counter that starts at power on):
+#   for d in /proc/device-tree/bootstage/*/; do tr '\0' ' ' < $d/name; hexdump -v -e '1/1 "%02x"' $d/mark $d/accum 2>/dev/null; echo; done
+CONFIG_BOOTSTAGE=y
+CONFIG_BOOTSTAGE_FDT=y
+CONFIG_BOOTSTAGE_RECORD_COUNT=50
+# CONFIG_SPL_BOOTSTAGE is not set
+# CONFIG_BOOTSTAGE_REPORT is not set

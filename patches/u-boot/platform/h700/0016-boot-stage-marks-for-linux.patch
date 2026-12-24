@@ -1,0 +1,55 @@
+From: nuubOS <noreply@nuubos.invalid>
+Subject: [PATCH] boot stage marks around the kernel's load, room for them in the device tree
+
+With CONFIG_BOOTSTAGE and CONFIG_BOOTSTAGE_FDT (uboot-timing.fragment, a
+measuring build only) U-Boot proper leaves its times in /bootstage of the
+kernel's device tree. The tree had been shrunk to its minimum just before, so
+the node did not fit: 4 KiB are kept free. Two marks more: the kernel's file
+is read (kernel_read), the kernel is unpacked (kernel_unpacked). Without the
+two options nothing changes.
+
+The idea of the free 4 KiB is PaperPlaneOS's (github.com/PaperPlaneOS/paperplane,
+chips/h700/loader/patches/2001-boot-stage-marks-from-spl-to-the-kernel.patch),
+GPL-2.0 like U-Boot.
+
+Upstream-Status: Inappropriate [nuubOS specific]
+---
+diff --color -ru a/boot/image-fdt.c b/boot/image-fdt.c
+--- a/boot/image-fdt.c
++++ b/boot/image-fdt.c
+@@ -736,7 +736,7 @@
+ 	if (CONFIG_IS_ENABLED(LMB) && lmb)
+ 		lmb_free(map_to_sysmem(blob), fdt_totalsize(blob), LMB_NONE);
+
+-	ret = fdt_shrink_to_minimum(blob, 0);
++	ret = fdt_shrink_to_minimum(blob, IS_ENABLED(CONFIG_BOOTSTAGE_FDT) ? 0x1000 : 0);
+ 	if (ret < 0)
+ 		goto err;
+ 	of_size = ret;
+diff --color -ru a/cmd/booti.c b/cmd/booti.c
+--- a/cmd/booti.c
++++ b/cmd/booti.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <bootm.h>
++#include <bootstage.h>
+ #include <command.h>
+ #include <env.h>
+ #include <image.h>
+@@ -35,6 +36,7 @@
+ 	unsigned long decomp_len;
+ 	int ctype;
+
++	bootstage_mark_name(BOOTSTAGE_ID_ALLOC, "kernel_read");
+ 	ret = bootm_run_states(bmi, BOOTM_STATE_START);
+
+ 	/* Setup Linux kernel Image entry point */
+@@ -76,6 +78,7 @@
+ 		 */
+ 		ld = dest;
+ 	}
++	bootstage_mark_name(BOOTSTAGE_ID_ALLOC, "kernel_unpacked");
+ 	unmap_sysmem((void *)ld);
+
+ 	ret = booti_setup(ld, &relocated_addr, &image_size, false);

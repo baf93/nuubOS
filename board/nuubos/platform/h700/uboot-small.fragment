@@ -1,0 +1,35 @@
+# A smaller U-Boot proper, for a faster start (docs/dev/minimal-stack.md, "A
+# smaller boot loader"). Not enabled: add it to
+# BR2_TARGET_UBOOT_CONFIG_FRAGMENT_FILES after uboot.fragment. Written on
+# 2026-12-24, never built, never booted. SPL and DRAM are not touched.
+
+# malloc() clears its whole area at start: 64 MiB by default on sunxi.
+CONFIG_SYS_MALLOC_LEN=0x800000
+
+# No stored environment (uboot.env was looked for at every start, nobody
+# writes it). nuubos.cfg and nuubos-slot.cfg use env import / export: kept.
+CONFIG_ENV_IS_NOWHERE=y
+# CONFIG_ENV_IS_IN_FAT is not set
+
+# Never used by the start: network, USB, EFI, the second boot framework.
+# What stays: FAT and ext4, LZ4, sysboot, distro_bootcmd (the last resort,
+# from the card), the power chip and the watchdog.
+CONFIG_NO_NET=y
+# CONFIG_USB is not set
+# CONFIG_EFI_LOADER is not set
+# CONFIG_BOOTSTD is not set
+# CONFIG_GENERATE_SMBIOS_TABLE is not set
+# CONFIG_CMD_ELF is not set
+# CONFIG_CMD_LOADB is not set
+# CONFIG_CMD_LOADS is not set
+# CONFIG_CMD_GPT is not set
+# CONFIG_CMD_RANDOM is not set
+# CONFIG_CMD_LZMADEC is not set
+# CONFIG_LZMA is not set
+# CONFIG_CMD_BIND is not set
+# CONFIG_CMD_DM is not set
+# CONFIG_CMD_PINMUX is not set
+# CONFIG_CMD_IMI is not set
+# CONFIG_CMD_XIMG is not set
+# CONFIG_CMD_UNZIP is not set
+# CONFIG_CMD_UNLZ4 is not set

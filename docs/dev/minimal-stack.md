@@ -384,6 +384,25 @@ line; sizes are the sums of the objects of the finished 7.4 build:
   BPF off: PortMaster and Pocket Native. Do not remove: COMPAT (32-bit ports), SCSI
   (USB storage), CGROUPS (portsd), DEBUG_FS (tests), `/dev/fb0` (S00/K11 splash).
 
+## A smaller boot loader (2026-12-24, Kconfig only: never built, never booted)
+`uboot-small.fragment`, not enabled: malloc area 64 -> 8 MiB (U-Boot writes zeros
+over all of it at every start), no stored environment (`uboot.env` was looked for
+and never there), no network, USB, EFI, bootstd, unused commands. 387 -> 310
+options `=y`. SPL, DRAM, power chip, watchdog, A/B slots (FAT write, env import /
+export, setexpr) stay as they are. Expected: some hundredths to 0.15 s (a guess).
+
+After the DRAM init there are 1.20 s, ~0.5 of them the read of the 11.3 MB
+kernel (22 MB/s): a smaller kernel pays more than this. To know where the rest
+goes: `uboot-timing.fragment` (U-Boot patch 0016, measuring build only) leaves
+U-Boot's times in `/proc/device-tree/bootstage`; what precedes its first mark is
+the SPL and TF-A.
+
+Order on the console: timing, small, timing again, then the kernel fragments one
+at a time. Keep an SD reader at hand: a boot loader that does not start cannot
+repair itself. Check then: cold start, Restart, HyperSleep, both slots, a trial
+slot that fails, `nuubos.cfg` with every DEVICE's tree. `pc-uboot-config.py` tells
+whether Kconfig takes a fragment.
+
 ## Does it fit in 128 MB? (PC, real limits, 2026-12-24)
 `pc-mem.py`: nuubUI and RetroArch without a GPU in a cgroup, 752x560, cores of
 `pc-cores.sh`. "Own" cannot be dropped; files can, but are read again.
