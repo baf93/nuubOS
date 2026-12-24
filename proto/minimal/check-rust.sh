@@ -9,7 +9,7 @@ MAIN="$(cd "$1" && pwd)"; PKG="${2:-nuubui-home}"; H="$MAIN/output/h700/host/bin
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; OUT="$ROOT/output/minimal"
 [ -d "$OUT/cargo-home" ] || cp -a --reflink=auto "$MAIN/dl/br-cargo-home" "$OUT/cargo-home"
 for p in nuubui-home nuubos-quick-menu; do rsync -a --delete --exclude vendor "$ROOT/package/nuubos/$p/src/" "$OUT/$p/"; done
-[ -d "$OUT/$PKG/vendor/i-slint-core" ] || { echo "run build-home.sh once first (patched i-slint-core)"; exit 1; }
+"$ROOT/proto/minimal/vendor.sh" "$OUT/cargo-home" "$OUT/nuubui-home/vendor"
 "$ROOT/proto/minimal/build-screen.sh" "$MAIN" >/dev/null
 cd "$OUT/$PKG"
 export CARGO_HOME="$OUT/cargo-home" CARGO_TARGET_DIR="$OUT/target-check" NUUBOS_SCREEN_LIB="$OUT/lib" PATH="$H:/usr/bin:/bin" \

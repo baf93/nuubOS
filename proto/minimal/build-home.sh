@@ -9,11 +9,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; OUT="$ROOT/output/minimal"
 [ -z "$(docker ps -q)" ] || { echo "another build is running"; exit 1; }
 mkdir -p "$OUT/$PKG" "$OUT/target"
 for p in nuubui-home nuubos-quick-menu; do rsync -a --delete --exclude vendor "$ROOT/package/nuubos/$p/src/" "$OUT/$p/"; done
-if [ ! -d "$OUT/$PKG/vendor/i-slint-core" ]; then
-    mkdir -p "$OUT/$PKG/vendor/i-slint-core"
-    tar -xzf "$MAIN"/dl/br-cargo-home/registry/cache/*/i-slint-core-1.18.1.crate -C "$OUT/$PKG/vendor/i-slint-core" --strip-components=1
-    for p in "$ROOT"/patches/packages/i-slint-core/*.patch; do patch -s -d "$OUT/$PKG/vendor/i-slint-core" -p1 <"$p"; done
-fi
+"$ROOT/proto/minimal/vendor.sh" "$MAIN/dl/br-cargo-home" "$OUT/nuubui-home/vendor"
 LTO=true CGU=1; [ "$MODE" = release ] || { LTO=off CGU=16; }
 [ "$MODE" = release ] || { "$ROOT/proto/minimal/build-screen.sh" "$MAIN"; DEV="-e NUUBOS_SCREEN_LIB=/proto/lib"; }
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp ${DEV:-} \

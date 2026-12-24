@@ -2,17 +2,16 @@
 /*
  * nuubos-screenshot: the picture on the screen as a PNG.
  *
- * Reads the framebuffer the first active CRTC scans out (what the panel or
- * the HDMI screen shows: labwc's composed output with every window and
- * overlay) through DRM_IOCTL_MODE_GETFB2 and a PRIME mmap, and writes it
- * as an RGB PNG into the active profile's screenshots folder (the folder
+ * Puts together what the planes of the first active CRTC scan out, as the
+ * panel or the HDMI screen shows it (with labwc one plane has it all; without,
+ * Home or the game, a video and the menu each have their own), read through
+ * DRM_IOCTL_MODE_GETFB2 and a PRIME mmap, and writes it as an RGB PNG into the active profile's screenshots folder (the folder
  * game screenshots use, synced the same way), or into DIR. Posts
  * game.screenshot.saved|failed: the same card, sound and light as a game
  * screenshot.
  *
  * nuubos-inputd runs it for the screenshot chord outside RetroArch (Home,
- * Quick Menu, ports, terminal, browser, streaming). A video on its own
- * overlay plane is not in the primary framebuffer and is not captured.
+ * Quick Menu, ports, terminal, browser, streaming).
  *
  * Usage: nuubos-screenshot [DIR]
  */
@@ -59,45 +58,50 @@ static int mkdir_p(const char *path)
 	return mkdir(tmp, 0755) != 0 && errno != EEXIST ? -1 : 0;
 }
 
-/* Converts one framebuffer row (32-bit or RGB565, linear) to RGB. */
-static void convert_row(const uint8_t *src, uint8_t *dst, uint32_t width, uint32_t format)
+/* One plane: the part src (16.16) of the framebuffer, scaled to dst. */
+struct layer {
+	uint32_t fb;
+	uint64_t z, alpha;
+	int64_t src[4], dst[4];
+};
+
+static uint8_t clip(int v)
 {
-	for (uint32_t x = 0; x < width; x++) {
-		uint8_t r, g, b;
-
-		if (format == DRM_FORMAT_RGB565) {
-			uint16_t p = (uint16_t)(src[2 * x] | src[2 * x + 1] << 8);
-
-			r = (uint8_t)((p >> 11 & 0x1f) * 255 / 31);
-			g = (uint8_t)((p >> 5 & 0x3f) * 255 / 63);
-			b = (uint8_t)((p & 0x1f) * 255 / 31);
-		} else {
-			uint32_t p;
-
-			memcpy(&p, src + 4 * x, 4);
-			if (format == DRM_FORMAT_XBGR8888 || format == DRM_FORMAT_ABGR8888) {
-				r = (uint8_t)p;
-				g = (uint8_t)(p >> 8);
-				b = (uint8_t)(p >> 16);
-			} else {
-				r = (uint8_t)(p >> 16);
-				g = (uint8_t)(p >> 8);
-				b = (uint8_t)p;
-			}
-		}
-		dst[3 * x] = r;
-		dst[3 * x + 1] = g;
-		dst[3 * x + 2] = b;
-	}
+	return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
 }
 
-static int read_fb(int fd, uint32_t fb_id, struct picture *pic)
+/* Pixel x of a row as 0xAARRGGBB, colours premultiplied. */
+static uint32_t pixel(const uint8_t *row, const uint8_t *uv, uint32_t x, uint32_t format)
 {
-	drmModeFB2Ptr fb = drmModeGetFB2(fd, fb_id);
+	uint32_t p;
+
+	if (format == DRM_FORMAT_NV12) { /* BT.709, limited range */
+		int y = 298 * (row[x] - 16), u = uv[x & ~1u] - 128, v = uv[x | 1u] - 128;
+
+		return 0xff000000u | (uint32_t)clip((y + 459 * v + 128) >> 8) << 16 |
+		       (uint32_t)clip((y - 55 * u - 136 * v + 128) >> 8) << 8 |
+		       clip((y + 541 * u + 128) >> 8);
+	}
+	if (format == DRM_FORMAT_RGB565) {
+		p = (uint32_t)(row[2 * x] | row[2 * x + 1] << 8);
+		return 0xff000000u | (p >> 11) * 255 / 31 << 16 | (p >> 5 & 0x3f) * 255 / 63 << 8 | (p & 0x1f) * 255 / 31;
+	}
+	memcpy(&p, row + 4 * x, 4);
+	if (format == DRM_FORMAT_XBGR8888 || format == DRM_FORMAT_ABGR8888)
+		p = (p & 0xff00ff00u) | (p & 0xff) << 16 | (p >> 16 & 0xff);
+	if (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_XBGR8888)
+		p |= 0xff000000u;
+	return p;
+}
+
+static int draw_layer(int fd, const struct layer *l, struct picture *pic)
+{
+	drmModeFB2Ptr fb = drmModeGetFB2(fd, l->fb);
 	struct dma_buf_sync sync = { 0 };
-	int dmafd = -1, rc = -1, bpp;
-	size_t size, stride;
+	int dmafd = -1, rc = -1;
+	size_t size = 0, stride = 1 + (size_t)pic->width * 3, len[2] = { 0 };
 	uint8_t *map = MAP_FAILED, *row = NULL;
+	int64_t last = -1;
 
 	if (!fb) {
 		fprintf(stderr, "nuubos-screenshot: GETFB2: %s\n", strerror(errno));
@@ -111,11 +115,18 @@ static int read_fb(int fd, uint32_t fb_id, struct picture *pic)
 	switch (fb->pixel_format) {
 	case DRM_FORMAT_XRGB8888: case DRM_FORMAT_ARGB8888:
 	case DRM_FORMAT_XBGR8888: case DRM_FORMAT_ABGR8888:
-		bpp = 4;
+		len[0] = (size_t)fb->width * 4;
 		break;
 	case DRM_FORMAT_RGB565:
-		bpp = 2;
+		len[0] = (size_t)fb->width * 2;
 		break;
+	case DRM_FORMAT_NV12:
+		if (fb->handles[0] == fb->handles[1]) {
+			len[0] = fb->width;
+			len[1] = (size_t)(fb->width + 1) & ~(size_t)1;
+			break;
+		}
+		/* fall through */
 	default:
 		fprintf(stderr, "nuubos-screenshot: format %.4s not supported\n",
 			(char *)&fb->pixel_format);
@@ -128,6 +139,8 @@ static int read_fb(int fd, uint32_t fb_id, struct picture *pic)
 		goto done;
 	}
 	size = (size_t)fb->pitches[0] * fb->height + fb->offsets[0];
+	if (len[1] && (size_t)fb->pitches[1] * ((fb->height + 1) / 2) + fb->offsets[1] > size)
+		size = (size_t)fb->pitches[1] * ((fb->height + 1) / 2) + fb->offsets[1];
 	map = mmap(NULL, size, PROT_READ, MAP_SHARED, dmafd, 0);
 	if (map == MAP_FAILED) {
 		fprintf(stderr, "nuubos-screenshot: mmap: %s\n", strerror(errno));
@@ -135,19 +148,36 @@ static int read_fb(int fd, uint32_t fb_id, struct picture *pic)
 	}
 	sync.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ;
 	(void)ioctl(dmafd, DMA_BUF_IOCTL_SYNC, &sync);
-
-	pic->width = fb->width;
-	pic->height = fb->height;
-	stride = 1 + (size_t)pic->width * 3;
-	pic->rows = malloc(stride * pic->height);
 	/* one plain copy per row out of the (write-combined) buffer first */
-	row = malloc((size_t)pic->width * (size_t)bpp);
-	if (!pic->rows || !row)
+	row = malloc(len[0] + len[1]);
+	if (!row)
 		goto done;
-	for (uint32_t y = 0; y < pic->height; y++) {
-		memcpy(row, map + fb->offsets[0] + (size_t)y * fb->pitches[0], (size_t)pic->width * (size_t)bpp);
-		pic->rows[y * stride] = 0;
-		convert_row(row, pic->rows + y * stride + 1, pic->width, fb->pixel_format);
+	for (int64_t y = l->dst[1] < 0 ? 0 : l->dst[1]; y < l->dst[1] + l->dst[3] && y < pic->height; y++) {
+		int64_t sy = (l->src[1] + (y - l->dst[1]) * l->src[3] / l->dst[3]) >> 16;
+		uint8_t *out = pic->rows + (size_t)y * stride + 1;
+
+		if (sy >= fb->height)
+			break;
+		if (sy != last) {
+			memcpy(row, map + fb->offsets[0] + (size_t)sy * fb->pitches[0], len[0]);
+			if (len[1])
+				memcpy(row + len[0], map + fb->offsets[1] + (size_t)(sy / 2) * fb->pitches[1], len[1]);
+			last = sy;
+		}
+		for (int64_t x = l->dst[0] < 0 ? 0 : l->dst[0]; x < l->dst[0] + l->dst[2] && x < pic->width; x++) {
+			int64_t sx = (l->src[0] + (x - l->dst[0]) * l->src[2] / l->dst[2]) >> 16;
+			uint32_t p, under;
+
+			if (sx >= fb->width)
+				break;
+			p = pixel(row, row + len[0], (uint32_t)sx, fb->pixel_format);
+			under = 65535 - (p >> 24) * 257 * (uint32_t)(l->alpha >> 8) / 255;
+			for (int c = 0; c < 3; c++) {
+				uint32_t v = (p >> (16 - 8 * c) & 0xff) * (uint32_t)(l->alpha >> 8) / 255;
+
+				out[3 * x + c] = clip((int)(v + (out[3 * x + c] * under + 32767) / 65535));
+			}
+		}
 	}
 	rc = 0;
 done:
@@ -163,6 +193,117 @@ done:
 	return rc;
 }
 
+/* The plane's place, from its properties. */
+static struct layer layer_of(int fd, const drmModePlane *p)
+{
+	static const char *const names[] = { "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H" };
+	struct layer l = { .fb = p->fb_id, .z = p->plane_id, .alpha = 0xffff };
+	drmModeObjectPropertiesPtr all = drmModeObjectGetProperties(fd, p->plane_id, DRM_MODE_OBJECT_PLANE);
+
+	for (uint32_t i = 0; all && i < all->count_props; i++) {
+		drmModePropertyPtr prop = drmModeGetProperty(fd, all->props[i]);
+
+		if (!prop)
+			continue;
+		for (int n = 0; n < 8; n++)
+			if (strcmp(prop->name, names[n]) == 0)
+				*(n < 4 ? &l.src[n] : &l.dst[n - 4]) = n == 4 || n == 5 ? (int32_t)all->prop_values[i] : (int64_t)all->prop_values[i];
+		if (strcmp(prop->name, "zpos") == 0)
+			l.z = all->prop_values[i];
+		if (strcmp(prop->name, "alpha") == 0)
+			l.alpha = all->prop_values[i];
+		drmModeFreeProperty(prop);
+	}
+	drmModeFreeObjectProperties(all);
+	return l;
+}
+
+static int by_z(const void *a, const void *b)
+{
+	uint64_t x = ((const struct layer *)a)->z, y = ((const struct layer *)b)->z;
+
+	return x < y ? -1 : x > y;
+}
+
+static int draw_crtc(int fd, const drmModeCrtc *crtc, struct picture *pic)
+{
+	struct layer l[16];
+	int n = 0, drawn = 0;
+	drmModePlaneResPtr planes = drmModeGetPlaneResources(fd);
+
+	for (uint32_t i = 0; planes && i < planes->count_planes && n < 16; i++) {
+		drmModePlanePtr p = drmModeGetPlane(fd, planes->planes[i]);
+
+		if (p && p->crtc_id == crtc->crtc_id && p->fb_id) {
+			l[n] = layer_of(fd, p);
+			if (l[n].src[2] > 0 && l[n].src[3] > 0 && l[n].dst[2] > 0 && l[n].dst[3] > 0)
+				n++;
+		}
+		drmModeFreePlane(p);
+	}
+	drmModeFreePlaneResources(planes);
+	if (!n && crtc->buffer_id) {
+		l[n++] = (struct layer){ .fb = crtc->buffer_id, .alpha = 0xffff,
+			.src = { 0, 0, (int64_t)crtc->mode.hdisplay << 16, (int64_t)crtc->mode.vdisplay << 16 },
+			.dst = { 0, 0, crtc->mode.hdisplay, crtc->mode.vdisplay } };
+	}
+	if (!n)
+		return -1;
+	qsort(l, (size_t)n, sizeof(l[0]), by_z);
+	pic->width = crtc->mode.hdisplay;
+	pic->height = crtc->mode.vdisplay;
+	pic->rows = calloc(1 + (size_t)pic->width * 3, pic->height); /* black, filter 0 */
+	for (int i = 0; pic->rows && i < n; i++)
+		drawn += draw_layer(fd, &l[i], pic) == 0;
+	if (drawn)
+		return 0;
+	free(pic->rows);
+	pic->rows = NULL;
+	return -1;
+}
+
+/* A panel mounted on its side or upside down: the picture upright. */
+static void upright(int fd, const drmModeRes *res, uint32_t crtc_id, struct picture *pic)
+{
+	int turn = 0; /* quarter turns, as a Wayland output transform */
+	uint32_t w = pic->width, h = pic->height, W, H;
+	uint8_t *rows;
+
+	for (int i = 0; i < res->count_connectors; i++) {
+		drmModeConnectorPtr c = drmModeGetConnectorCurrent(fd, res->connectors[i]);
+		drmModeEncoderPtr e = c && c->encoder_id ? drmModeGetEncoder(fd, c->encoder_id) : NULL;
+
+		for (int k = 0; e && e->crtc_id == crtc_id && k < c->count_props; k++) {
+			drmModePropertyPtr p = drmModeGetProperty(fd, c->props[k]);
+
+			for (int v = 0; p && strcmp(p->name, "panel orientation") == 0 && v < p->count_enums; v++)
+				if (p->enums[v].value == c->prop_values[k])
+					turn = strcmp(p->enums[v].name, "Left Side Up") == 0 ? 1 :
+					       strcmp(p->enums[v].name, "Upside Down") == 0 ? 2 :
+					       strcmp(p->enums[v].name, "Right Side Up") == 0 ? 3 : 0;
+			drmModeFreeProperty(p);
+		}
+		drmModeFreeEncoder(e);
+		drmModeFreeConnector(c);
+	}
+	if (!turn)
+		return;
+	W = turn & 1 ? h : w;
+	H = turn & 1 ? w : h;
+	rows = calloc(1 + (size_t)W * 3, H);
+	if (!rows)
+		return;
+	for (uint32_t y = 0; y < H; y++)
+		for (uint32_t x = 0; x < W; x++) {
+			uint32_t px = turn == 1 ? y : turn == 2 ? W - 1 - x : H - 1 - y;
+			uint32_t py = turn == 1 ? W - 1 - x : turn == 2 ? H - 1 - y : x;
+
+			memcpy(rows + y * (1 + (size_t)W * 3) + 1 + 3 * x, pic->rows + py * (1 + (size_t)w * 3) + 1 + 3 * px, 3);
+		}
+	free(pic->rows);
+	*pic = (struct picture){ W, H, rows };
+}
+
 /* The first card with an active CRTC. */
 static int capture(struct picture *pic)
 {
@@ -175,12 +316,17 @@ static int capture(struct picture *pic)
 		fd = open(path, O_RDWR | O_CLOEXEC);
 		if (fd < 0)
 			continue;
+		/* All planes, with where they are; only asked, nothing is set. */
+		drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
+		drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1);
 		res = drmModeGetResources(fd);
 		for (int i = 0; res && rc != 0 && i < res->count_crtcs; i++) {
 			drmModeCrtcPtr crtc = drmModeGetCrtc(fd, res->crtcs[i]);
 
-			if (crtc && crtc->buffer_id && crtc->mode_valid)
-				rc = read_fb(fd, crtc->buffer_id, pic);
+			if (crtc && crtc->mode_valid)
+				rc = draw_crtc(fd, crtc, pic);
+			if (rc == 0)
+				upright(fd, res, crtc->crtc_id, pic);
 			drmModeFreeCrtc(crtc);
 		}
 		drmModeFreeResources(res);

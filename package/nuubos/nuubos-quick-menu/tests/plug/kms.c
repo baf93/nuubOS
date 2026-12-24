@@ -11,6 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
@@ -27,10 +30,28 @@ static struct plane { uint32_t id; int pipe; bool vi, primary; uint64_t v[NPROP]
 };
 #define NP 6
 static struct { drmModeModeInfo mode; bool on; } crtcs[2];	/* ids 30, 31 */
+#ifndef PC
 static struct { int w, h; bool live; } fbs[300];
 static uint32_t nfb = 1;
+static bool fb_size(uint32_t id, int *w, int *h) { *w = fbs[id].w; *h = fbs[id].h; return fbs[id].live; }
+#else
+/* Buffers and framebuffers are real ones of this PC's GPU (nobody shows them);
+ * only the displays are made up. */
+static int real_card = -1;
+static bool fb_size(uint32_t id, int *w, int *h)
+{
+	drmModeFB *f = drmModeGetFB(real_card, id);
+	if (!f) return false;
+	*w = (int)f->width; *h = (int)f->height;
+	drmModeFreeFB(f);
+	return true;
+}
+#endif
 static bool tv, bad_link, master = true, side;
-static int plug_fd[2], commits, dumbs;
+static int plug_fd[2], commits;
+#ifndef PC
+static int dumbs;
+#endif
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 #define MODE(n, w, h, hz, t, f) { .name = n, .hdisplay = w, .vdisplay = h, .htotal = w + 100, .vtotal = h + 20, .clock = (uint32_t)((w + 100) * (h + 20) / 1000 * hz), .type = t, .flags = f }
@@ -49,7 +70,32 @@ static void event_now(void)
 	if (write(plug_fd[1], other, sizeof other) < 0 || write(plug_fd[1], drm, sizeof drm) < 0) DIE("socket");
 }
 
+#ifdef PC
+static void *control(void *arg);
+int drmSetClientCap(int fd, uint64_t c, uint64_t v)
+{
+	pthread_t t;
+	(void)c; (void)v;
+	real_card = fd;
+	if (getenv("PC_PANEL")) { int w = 0, h = 0; sscanf(getenv("PC_PANEL"), "%dx%d", &w, &h); panel_modes[0] = (drmModeModeInfo)MODE("panel", w, h, 60, DRM_MODE_TYPE_PREFERRED, 0); }
+	crtcs[0].on = true; crtcs[0].mode = panel_modes[0];
+	pthread_create(&t, NULL, control, NULL);
+	return 0;
+}
+/* A vblank every 1/60 s; PC_FAST: at once, to profile. */
+static void to_vblank(void)
+{
+	if (getenv("PC_FAST")) return;
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	int64_t now = t.tv_sec * 1000000000LL + t.tv_nsec, next = (now / 16666667 + 1) * 16666667;
+	t.tv_sec = next / 1000000000; t.tv_nsec = next % 1000000000;
+	clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL);
+}
+#else
+static void to_vblank(void) { usleep(8000); }
 int drmSetClientCap(int fd, uint64_t c, uint64_t v) { (void)fd; (void)c; (void)v; return 0; }
+#endif
 int drmDropMaster(int fd) { (void)fd; master = false; return 0; }
 drmModeResPtr drmModeGetResources(int fd)
 {
@@ -98,7 +144,8 @@ int drmModeSetCrtc(int fd, uint32_t id, uint32_t fb, uint32_t x, uint32_t y, uin
 		crtcs[pipe].mode = *mode;
 		if (n != 1 || (*conn == 11 && !tv)) DIE("lit a display that is not there");
 		if (*conn == 11) bad_link = false;
-		if (!fb || !fbs[fb].live || fbs[fb].w != mode->hdisplay || fbs[fb].h != mode->vdisplay) DIE("a picture that does not fit the mode");
+		int fw, fh;
+		if (!fb || !fb_size(fb, &fw, &fh) || fw != mode->hdisplay || fh != mode->vdisplay) DIE("a picture that does not fit the mode");
 	}
 	for (int i = 0; i < NP; i++) if (planes[i].pipe == pipe) { planes[i].v[FB_ID] = mode && planes[i].primary ? fb : 0; planes[i].v[CRTC_ID] = mode && planes[i].primary ? id : 0; }
 	pthread_mutex_unlock(&lock);
@@ -166,7 +213,7 @@ int drmModeAtomicAddProperty(drmModeAtomicReqPtr q, uint32_t obj, uint32_t prop,
 	q->a[q->n].obj = obj; q->a[q->n].prop = prop; q->a[q->n].v = v;
 	return ++q->n;
 }
-static void *vblank(void *fd) { uint64_t one = 1; usleep(8000); if (write((int)(intptr_t)fd, &one, 8) < 0) DIE("fence"); close((int)(intptr_t)fd); return NULL; }
+static void *vblank(void *fd) { uint64_t one = 1; to_vblank(); if (write((int)(intptr_t)fd, &one, 8) < 0) DIE("fence"); close((int)(intptr_t)fd); return NULL; }
 int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr q, uint32_t flags, void *user)
 {
 	struct plane want[NP];
@@ -185,7 +232,9 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr q, uint32_t flags, voi
 		struct plane *p = &want[i];
 		if (!p->v[FB_ID] || !p->v[CRTC_ID]) continue;
 		if (p->v[CRTC_ID] != 30u + (uint32_t)p->pipe || !crtcs[p->pipe].on) DIE("plane %u on a display that is off or not its own", p->id);
-		if (!fbs[p->v[FB_ID]].live) DIE("a dead framebuffer");
+		int fw, fh;
+		if (!fb_size((uint32_t)p->v[FB_ID], &fw, &fh)) DIE("a dead framebuffer");
+		if ((p->v[SX] >> 16) + (p->v[SW] >> 16) > (uint64_t)fw || (p->v[SY] >> 16) + (p->v[SH] >> 16) > (uint64_t)fh) DIE("more than the picture has");
 		if (p->v[SW] && !p->vi && (p->v[SW] >> 16 != p->v[CW] || p->v[SH] >> 16 != p->v[CH])) {
 			if (!test) DIE("plane %u cannot scale", p->id);
 			pthread_mutex_unlock(&lock);
@@ -200,6 +249,7 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr q, uint32_t flags, voi
 	pthread_mutex_unlock(&lock);
 	return 0;
 }
+#ifndef PC
 static uint32_t new_fb(int w, int h)
 {
 	pthread_mutex_lock(&lock);
@@ -328,6 +378,13 @@ int main(int argc, char **argv)
 	screen_menu(menu, 720, 720, true);
 	screen_look(&v);
 	CK("casting: an empty menu is not read", !v.menu.fb);
+	screen_menu_rest();
+	for (int i = 0; i < 100 && planes[2].v[FB_ID]; i++) usleep(1000);
+	CK("an empty menu rests: its plane is off", !planes[2].v[FB_ID] && !planes[2].v[CRTC_ID]);
+	CK("and comes back", screen_menu(menu, 720, 720, false) && shows(45, menu, 0, 0, 720, 720));
+	screen_menu_rest();
+	usleep(50000);
+	CK("one with something in it does not", shows(45, menu, 0, 0, 720, 720));
 	screen_show(SCREEN_GAME, big = new_fb(720, 720), 720, 720);
 	if (!rung(SCREEN_GAME)) DIE("no picture");
 	CK("unplugged: the curve is back", screen_curve_size() == 256);
@@ -338,3 +395,74 @@ int main(int argc, char **argv)
 	CK("power off: the display is let go, its picture stays", !rung(SCREEN_GAME) && !master && commits == before && shows(41, big, 0, 0, 720, 720));
 	return 0;
 }
+#else
+/* PC_CONTROL, a pipe: "tv", "panel" (unplugged), "stat" (commits so far),
+ * "shot FILE" (what is on screen, as PPM). */
+static void shot(const char *file)
+{
+	int W = crtcs[tv].mode.hdisplay, H = crtcs[tv].mode.vdisplay;
+	uint8_t *out = calloc((size_t)W * (size_t)H, 3);
+	struct plane now[NP];
+	pthread_mutex_lock(&lock);
+	memcpy(now, planes, sizeof now);
+	pthread_mutex_unlock(&lock);
+	for (int z = 0; z < 3; z++) for (int i = 0; i < NP; i++) {
+		struct plane *p = &now[i];
+		drmModeFB *f;
+		if ((int)p->v[ZPOS] != z || p->pipe != tv || !p->v[FB_ID] || !(f = drmModeGetFB(real_card, (uint32_t)p->v[FB_ID]))) continue;
+		/* Without being root the handle is not told: the n-th buffer of this
+		 * size has the n-th framebuffer of this size. */
+		uint32_t nth = 0;
+		for (uint32_t id = 1; id < p->v[FB_ID]; id++) { drmModeFB *g = drmModeGetFB(real_card, id); if (g) { nth += g->width == f->width && g->height == f->height; drmModeFreeFB(g); } }
+		for (uint32_t h = 1; h < 64; h++) {
+			struct drm_mode_map_dumb m = { .handle = h };
+			if (drmIoctl(real_card, DRM_IOCTL_MODE_MAP_DUMB, &m)) continue;
+			size_t size = (size_t)f->pitch * f->height;
+			uint8_t *px = mmap(NULL, size, PROT_READ, MAP_SHARED, real_card, (off_t)m.offset);
+			if (px == MAP_FAILED) continue;
+			/* A bigger one: a page more can be mapped too. */
+			size_t more = ((size + 4095) & ~4095ul) + 4096;
+			void *next = mmap(NULL, more, PROT_READ, MAP_SHARED, real_card, (off_t)m.offset);
+			if (next != MAP_FAILED) munmap(next, more);
+			if (next != MAP_FAILED || nth--) { munmap(px, size); continue; }
+			/* Not cached: read once, in order. */
+			uint8_t *fast = malloc(size);
+			memcpy(fast, px, size);
+			munmap(px, size);
+			px = fast;
+			for (int y = 0; y < (int)p->v[CH] && y + (int)p->v[CY] < H; y++) for (int x = 0; x < (int)p->v[CW] && x + (int)p->v[CX] < W; x++) {
+				uint32_t sw = (uint32_t)(p->v[SW] >> 16), sh = (uint32_t)(p->v[SH] >> 16);
+				const uint8_t *c = px + ((p->v[SY] >> 16) + (uint64_t)y * sh / p->v[CH]) * f->pitch + ((p->v[SX] >> 16) + (uint64_t)x * sw / p->v[CW]) * 4;
+				int a = z == 2 ? c[3] : 255;
+				uint8_t *o = out + ((size_t)(y + (int)p->v[CY]) * (size_t)W + (size_t)(x + (int)p->v[CX])) * 3;
+				for (int k = 0; k < 3; k++) { int v = c[2 - k] + o[k] * (255 - a) / 255; o[k] = (uint8_t)(v > 255 ? 255 : v); }
+			}
+			free(fast);
+			break;
+		}
+		drmModeFreeFB(f);
+	}
+	char part[256];
+	snprintf(part, sizeof part, "%s.part", file);
+	FILE *o = fopen(part, "w");
+	if (o) { fprintf(o, "P6\n%d %d\n255\n", W, H); fwrite(out, 3, (size_t)W * (size_t)H, o); fclose(o); rename(part, file); }
+	free(out);
+}
+static void *control(void *arg)
+{
+	char line[256], name[200];
+	const char *path = getenv("PC_CONTROL");
+	(void)arg;
+	for (;;) {
+		FILE *f = path ? fopen(path, "r") : NULL;
+		if (!f) return NULL;
+		while (fgets(line, sizeof line, f)) {
+			if (!strncmp(line, "tv", 2)) { tv = true; event_now(); }
+			if (!strncmp(line, "panel", 5)) { tv = false; event_now(); }
+			if (!strncmp(line, "stat", 4)) fprintf(stderr, "pc: commits %d\n", commits);
+			if (sscanf(line, "shot %199s", name) == 1) shot(name);
+		}
+		fclose(f);
+	}
+}
+#endif

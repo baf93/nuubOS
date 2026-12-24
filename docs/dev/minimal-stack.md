@@ -224,7 +224,7 @@ Trap: `wl_shm_buffer_begin_access` aborts when two pools are open at once.
 To check on the console: NV12 and scaling on plane 41, its colours against
 labwc, the terminal's speed (each picture is copied whole), devices, night light.
 
-**Memory given back during a game** (type-checked, not built). When the game's first picture is on screen, `kmsui.rs` frees Home's
+**Memory given back during a game** (run on the PC). When the game's first picture is on screen, `kmsui.rs` frees Home's
 picture and its two display buffers (~6 MB at 720x720) and `library::lend_covers`
 drops the decoded covers (up to 64 of ~460 KB); the cards keep their places.
 Covers are asked for again when the game is closing (`home_window_shown`), the
@@ -289,7 +289,54 @@ Nothing is copied while the screen does not change. To measure on the console:
 the time of a copy (display buffers are not cached) and what a game loses.
 
 With this every Wayland interface our programs ask labwc for is there.
-nuubos-screenshot cannot take a picture that is on the second plane.
+
+**Screenshots** (`nuubos-input/src/screenshot.c`): all planes of the display are
+put together (place, scale, alpha, NV12, `zpos`), upright on a turned panel.
+Reading only the primary plane, it missed the Quick Menu, and so did Theme
+Studio's live view. Test: `nuubos-input/tests/screenshot.sh`.
+
+**The menu's plane rests** (`screen_menu_rest`, `kms.rs`): 3 s after the menu and
+notifications are gone its plane is turned off and one of its two buffers freed.
+To check on the console: no flash when it goes and comes back, the gain in power.
+
+## Slint, lighter (2026-12-24, measured on the PC only)
+Two patches in `patches/packages/`, applied by `nuubui-home.mk` (the hook has not
+run in Buildroot yet):
+- `i-slint-renderer-software` 0001: a large region is recorded once and drawn in
+  horizontal bands by up to 4 threads (2 over a game, small regions by one;
+  `NUUBOS_UI_THREADS=n` to compare); pictures are blended 8 pixels at a time.
+- `i-slint-core` 0003: the walk over every `if`/`for` of the window, at each
+  frame, is skipped while nothing it read has changed (29 % -> 4.5 % of a
+  frame's time); dependency nodes are reused.
+
+`kmsui.rs`: a picture slower than 11 ms is begun while the last one is on its
+way (else it misses every second refresh); no pixel is copied twice; free memory
+goes back to the system after 300 pictures and 3 s of quiet. Decoded covers are
+kept up to 1/64 of the RAM (6-16 MB). The splash's picture is dropped after boot.
+
+Trap: a Slint `Image` that is only `visible: false` keeps its last picture, also
+after its `source` has changed (a hidden binding is not evaluated). Use `if`.
+
+Results on the PC, nothing tried on the console yet: a scrolling frame 1.55 ->
+0.65 ms with 4 threads (1.2 with one); nuubUI's own memory 33.7 -> 26.7 MB at
+Home, 44.5 -> 28.3 on a TV, 14.4 in a game (25.2 before the fix below); 2 wakeups
+a second at rest. Same pixels as before at 640x480, 720x480, 720x720 and on a
+TV that comes and goes, with the 11 ms path forced too.
+
+Two faults found by a made-up game (Xwayland) in `pc-run.py`, both fixed:
+- Covers given back for a game stayed in memory: Slint lets go of what the last
+  picture used only when it draws again. Home is drawn once more, not shown.
+  Their shapes are kept, so no row slides when they come back.
+- Without a render node `gamewl.c` did not start at all: no game on a console
+  without a 3D GPU. Now CPU windows, and dma-bufs through version 3 (no GPU named).
+  Still open there: RetroArch needs a video driver that draws without EGL.
+
+On the PC without the container (`proto/minimal/`): `pc-build.sh MAIN_TREE` builds
+nuubUI natively, `pc-run.py MAIN_TREE STEPS` runs it on a made-up H700 display
+with made-up services and presses buttons, measures and takes pictures (`tv`,
+`panel`: the TV comes and goes); `pc-heap.*` says who holds the memory,
+`pc-prof.*` where the time goes. `slint-patch.sh sw|core` makes the patches again
+from the working copies. One pc-run at a time. An A53 is 5-6 times slower.
 
 Tool: `proto/minimal/check-rust.sh MAIN_TREE` type-checks Home and the Quick Menu
 on the PC in 3 minutes the first time, without the container (it only runs the

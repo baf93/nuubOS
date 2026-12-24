@@ -1,0 +1,707 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] draw large regions with several threads
+
+A full redraw of nuubOS Home took 30-45 ms on one Cortex-A53, so scrolling and
+transitions ran at 20-30 fps. Large regions are now recorded once and drawn in
+horizontal bands by the threads set with set_draw_threads() (one, the default:
+as before), and pictures and glyphs are read in blocks of eight pixels, whose
+opaque and empty ones need no blending. The picture is the same bit for bit.
+
+Signed-off-by: nuubOS
+---
+diff -ruN -x '*.orig' a/bands.rs b/bands.rs
+--- a/bands.rs
++++ b/bands.rs
+@@ -0,0 +1,250 @@
++// SPDX-License-Identifier: GPL-3.0-only
++//! nuubOS: a large redraw drawn by several cores. The items are walked once
++//! and their drawing kept as a list; the list is then replayed for each
++//! horizontal band of the picture, the bands on different threads. Every pixel
++//! gets the same operations in the same order as with one thread.
++#![allow(unsafe_code)]
++
++use super::*;
++use alloc::boxed::Box;
++use core::sync::atomic::{AtomicUsize, Ordering};
++use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
++
++/// Smaller redraws are done before the other threads are awake.
++const MIN_PIXELS: usize = 48 * 1024;
++const MIN_ROWS: i16 = 16;
++const BANDS_PER_THREAD: i16 = 3;
++
++static THREADS: AtomicUsize = AtomicUsize::new(1);
++
++/// How many threads draw a large region, the calling one included. 1 (the
++/// default): as upstream. Can change between two pictures.
++pub fn set_draw_threads(n: usize) {
++    THREADS.store(n.clamp(1, 8), Ordering::Relaxed);
++}
++
++pub(super) fn worth_it(region: &PhysicalRegion) -> bool {
++    THREADS.load(Ordering::Relaxed) > 1
++        && region
++            .iter_box()
++            .map(|r| r.width().max(0) as usize * r.height().max(0) as usize)
++            .sum::<usize>()
++            >= MIN_PIXELS
++}
++
++pub(super) enum Command<P> {
++    Fill(PhysicalRect, P),
++    Texture(PhysicalRect, SceneTexture<'static>),
++    Shared(PhysicalRect, SharedBufferCommand),
++    Rectangle(PhysicalRect, PremultipliedRgbaColor),
++    Rounded(PhysicalRect, RoundedRectangle),
++    Linear(PhysicalRect, LinearGradientCommand),
++    Radial(PhysicalRect, RadialGradientCommand),
++    Conic(PhysicalRect, ConicGradientCommand),
++    #[cfg(feature = "path")]
++    Path(PhysicalRect, PhysicalRect, Box<dyn Fn(&PhysicalRect, &mut Rows<P>)>),
++}
++
++/// All the rows of a buffer; each thread touches only those of its band.
++pub(super) struct Rows<P> {
++    data: *mut P,
++    stride: usize,
++    lines: usize,
++}
++
++impl<P: TargetPixel> target_pixel_buffer::TargetPixelBuffer for Rows<P> {
++    type TargetPixel = P;
++    fn line_slice(&mut self, line: usize) -> &mut [P] {
++        assert!(line < self.lines);
++        // Inside the buffer lent to replay(), and in this thread's band only.
++        unsafe { core::slice::from_raw_parts_mut(self.data.add(line * self.stride), self.stride) }
++    }
++    fn num_lines(&self) -> usize {
++        self.lines
++    }
++}
++
++/// Shared with the threads while the caller waits for them: they only read it,
++/// and the reference counts in it are not touched.
++struct Shared<T>(T);
++unsafe impl<T> Sync for Shared<T> {}
++impl<T> Shared<T> {
++    fn get(&self) -> &T {
++        &self.0
++    }
++}
++
++pub(super) fn replay<B: target_pixel_buffer::TargetPixelBuffer>(
++    buffer: &mut B,
++    region: &PhysicalRegion,
++    scale_factor: ScaleFactor,
++    commands: Vec<Command<B::TargetPixel>>,
++) {
++    let lines = buffer.num_lines();
++    let bounds = region.bounding_rect();
++    let (top, bottom) = (bounds.min_y().max(0), bounds.max_y().min(lines as i16));
++    if top >= bottom {
++        return;
++    }
++    let first = buffer.line_slice(0);
++    let (data, stride) = (first.as_mut_ptr(), first.len());
++    // The rows are one block, as in every buffer render() is given.
++    if lines > 1 {
++        assert!(buffer.line_slice(1).as_mut_ptr() == unsafe { data.add(stride) });
++    }
++    let threads = THREADS.load(Ordering::Relaxed);
++    let bands = ((bottom - top) / MIN_ROWS).clamp(1, threads as i16 * BANDS_PER_THREAD);
++    let job = Shared((data, commands, region));
++    let job = &job;
++    run(threads, bands as usize, &move |band| {
++        let (data, commands, region) = job.get();
++        let edge = |n: usize| top + ((bottom - top) as i32 * n as i32 / bands as i32) as i16;
++        let (y0, y1) = (edge(band), edge(band + 1));
++        let rows = PhysicalRect::new(
++            PhysicalPoint::new(bounds.min_x(), y0),
++            PhysicalSize::new(bounds.width(), y1 - y0),
++        );
++        let mut buffer = Rows { data: *data, stride, lines };
++        let mut to = RenderToBuffer {
++            buffer: &mut buffer,
++            dirty_range_cache: Vec::new(),
++            dirty_region: region.intersection(&rows),
++            scale_factor,
++            commands: None,
++        };
++        for c in commands {
++            to.replay(c, &rows);
++        }
++    });
++}
++
++impl<P: TargetPixel> RenderToBuffer<'_, Rows<P>> {
++    fn replay(&mut self, command: &Command<P>, band: &PhysicalRect) {
++        match command {
++            Command::Fill(g, p) => self.foreach_ranges(g, |_, to, _, _| to.fill(*p)),
++            Command::Texture(g, t) => {
++                self.process_texture_impl(*g, SceneTexture { extra: t.extra, ..*t })
++            },
++            Command::Shared(g, t) => {
++                if g.intersects(band) {
++                    self.process_texture_impl(*g, t.as_texture())
++                }
++            }
++            Command::Rectangle(g, c) => self.process_simple_rectangle(*g, *c),
++            Command::Rounded(g, r) => self.rounded_rectangle(g, r),
++            Command::Linear(g, c) => self.linear_gradient(g, c),
++            Command::Radial(g, c) => self.radial_gradient(g, c),
++            Command::Conic(g, c) => self.conic_gradient(g, c),
++            #[cfg(feature = "path")]
++            Command::Path(_, clip, draw) => {
++                if let Some(clip) = clip.intersection(band) {
++                    draw(&clip, self.buffer)
++                }
++            }
++        }
++    }
++}
++
++/* The threads: asleep until a job comes, one job at a time. */
++
++#[derive(Clone, Copy)]
++struct Job {
++    draw: *const (dyn Fn(usize) + Sync),
++    bands: usize,
++}
++unsafe impl Send for Job {}
++
++#[derive(Default)]
++struct State {
++    job: Option<Job>,
++    round: usize,
++    next: usize,
++    busy: usize,
++    /// How many more threads may join, and how many there are.
++    seats: usize,
++    started: usize,
++}
++
++struct Pool {
++    state: Mutex<State>,
++    wake: Condvar,
++    done: Condvar,
++    one: Mutex<()>,
++}
++
++fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
++    m.lock().unwrap_or_else(|e| e.into_inner())
++}
++
++fn work<'a>(pool: &'a Pool, mut state: MutexGuard<'a, State>, job: Job) {
++    while state.next < job.bands {
++        let band = state.next;
++        state.next += 1;
++        state.busy += 1;
++        drop(state);
++        unsafe { (*job.draw)(band) };
++        state = locked(&pool.state);
++        state.busy -= 1;
++    }
++    if state.busy == 0 {
++        pool.done.notify_all();
++    }
++}
++
++fn help(pool: &'static Pool) {
++    let mut seen = 0;
++    let mut state = locked(&pool.state);
++    loop {
++        match state.job {
++            Some(job) if state.round != seen && state.seats > 0 => {
++                seen = state.round;
++                state.seats -= 1;
++                work(pool, state, job);
++                state = locked(&pool.state);
++            }
++            _ => state = pool.wake.wait(state).unwrap_or_else(|e| e.into_inner()),
++        }
++    }
++}
++
++/// Calls draw(0..bands) from this thread and the others; returns when all are done.
++fn run(threads: usize, bands: usize, draw: &(dyn Fn(usize) + Sync)) {
++    static POOL: OnceLock<Pool> = OnceLock::new();
++    let pool = POOL.get_or_init(|| Pool {
++        state: Default::default(),
++        wake: Condvar::new(),
++        done: Condvar::new(),
++        one: Mutex::new(()),
++    });
++    // The threads are at work for another window: this one is drawn alone.
++    let Ok(_one) = pool.one.try_lock() else {
++        (0..bands).for_each(draw);
++        return;
++    };
++    let mut state = locked(&pool.state);
++    while state.started + 1 < threads {
++        let started = std::thread::Builder::new()
++            .name("draw".into())
++            .stack_size(256 * 1024)
++            .spawn(move || help(pool));
++        if started.is_err() {
++            break;
++        }
++        state.started += 1;
++    }
++    // Lent only until the wait below is over.
++    let job = Job { draw: unsafe { core::mem::transmute::<_, &'static (dyn Fn(usize) + Sync)>(draw) }, bands };
++    state.job = Some(job);
++    state.round = state.round.wrapping_add(1);
++    state.next = 0;
++    state.seats = threads - 1;
++    for _ in 1..threads.min(bands) {
++        pool.wake.notify_one();
++    }
++    work(pool, state, job);
++    let mut state = locked(&pool.state);
++    while state.busy > 0 {
++        state = pool.done.wait(state).unwrap_or_else(|e| e.into_inner());
++    }
++    state.job = None;
++}
+diff -ruN -x '*.orig' a/draw_functions.rs b/draw_functions.rs
+--- a/draw_functions.rs
++++ b/draw_functions.rs
+@@ -90,6 +90,7 @@
+                 alpha,
+                 colorize,
+                 (pixel_stride as usize, dy),
++                delta == Fixed::from_integer(1),
+                 #[inline(always)]
+                 |bpp| {
+                     let p = ((row_offset + pos.truncate() as usize) * bpp, pos.fract(), row_fract);
+@@ -155,6 +156,7 @@
+                 alpha,
+                 colorize,
+                 (stride, dy),
++                false,
+                 #[inline(always)]
+                 |_| {
+                     let pos = (row.truncate() as usize * stride + col, col_fract, row.fract());
+@@ -189,8 +191,95 @@
+         alpha: u8,
+         color: Color,
+         (stride, delta): (usize, Fixed<i32, 8>),
++        // The pixels are next to each other in the texture.
++        unscaled: bool,
+         mut pos: impl FnMut(usize) -> (usize, u8, u8),
+     ) {
++        // nuubOS: most of a picture is opaque or empty. Eight pixels are read
++        // at a time, and only the ones at an edge are blended one by one.
++        const BLOCK: usize = 8;
++        let premultiplied = format == TexturePixelFormat::RgbaPremultiplied;
++        if alpha == 0xff
++            && color.alpha() == 0
++            && (premultiplied || format == TexturePixelFormat::Rgba)
++        {
++            for block in line_buffer.chunks_mut(BLOCK) {
++                let n = block.len();
++                let mut texels = [[0u8; 4]; BLOCK];
++                if unscaled {
++                    let from = pos(4).0;
++                    for _ in 1..n {
++                        pos(4);
++                    }
++                    for (t, p) in texels.iter_mut().zip(data[from..from + n * 4].chunks_exact(4)) {
++                        *t = [p[0], p[1], p[2], p[3]];
++                    }
++                } else {
++                    for t in &mut texels[..n] {
++                        let from = pos(4).0;
++                        let p = &data[from..from + 4];
++                        *t = [p[0], p[1], p[2], p[3]];
++                    }
++                }
++                let texels = &texels[..n];
++                if texels.iter().fold(0xff, |a, t| a & t[3]) == 0xff {
++                    for (pix, t) in block.iter_mut().zip(texels) {
++                        *pix = TargetPixel::from_rgb(t[0], t[1], t[2]);
++                    }
++                } else if premultiplied {
++                    if texels.iter().fold(0, |a, t| a | u32::from_ne_bytes(*t)) != 0 {
++                        for (pix, t) in block.iter_mut().zip(texels) {
++                            pix.blend(PremultipliedRgbaColor {
++                                alpha: t[3],
++                                red: t[0],
++                                green: t[1],
++                                blue: t[2],
++                            });
++                        }
++                    }
++                } else {
++                    for (pix, t) in block.iter_mut().zip(texels) {
++                        match t[3] {
++                            0 => {}
++                            0xff => *pix = TargetPixel::from_rgb(t[0], t[1], t[2]),
++                            a => pix.blend(PremultipliedRgbaColor::premultiply(
++                                Color::from_argb_u8(a, t[0], t[1], t[2]),
++                            )),
++                        }
++                    }
++                }
++            }
++            return;
++        }
++        if unscaled && format == TexturePixelFormat::AlphaMap {
++            let from = pos(1).0;
++            let n = line_buffer.len();
++            let solid =
++                PremultipliedRgbaColor::premultiply(Color::from_argb_u8(
++                    0xff,
++                    color.red(),
++                    color.green(),
++                    color.blue(),
++                ));
++            for (block, map) in line_buffer.chunks_mut(BLOCK).zip(data[from..from + n].chunks(BLOCK)) {
++                if map.iter().fold(0, |a, m| a | m) == 0 {
++                    continue;
++                }
++                if alpha == 0xff && map.iter().fold(0xff, |a, m| a & m) == 0xff {
++                    TargetPixel::blend_slice(block, solid);
++                    continue;
++                }
++                for (pix, m) in block.iter_mut().zip(map) {
++                    pix.blend(PremultipliedRgbaColor::premultiply(Color::from_argb_u8(
++                        ((*m as u16 * alpha as u16) / 255) as u8,
++                        color.red(),
++                        color.green(),
++                        color.blue(),
++                    )));
++                }
++            }
++            return;
++        }
+         match format {
+             TexturePixelFormat::Rgb => {
+                 for pix in line_buffer {
+diff -ruN -x '*.orig' a/lib.rs b/lib.rs
+--- a/lib.rs
++++ b/lib.rs
+@@ -15,6 +15,10 @@
+ #[cfg(feature = "std")]
+ extern crate std;
+ 
++#[cfg(feature = "std")]
++mod bands;
++#[cfg(feature = "std")]
++pub use bands::set_draw_threads;
+ mod draw_functions;
+ mod fixed;
+ mod fonts;
+@@ -612,6 +616,8 @@
+                 dirty_range_cache: Vec::new(),
+                 dirty_region: Default::default(),
+                 scale_factor: factor,
++                #[cfg(feature = "std")]
++                commands: None,
+             },
+             rotation,
+             #[cfg(feature = "systemfonts")]
+@@ -667,6 +673,10 @@
+                 drop(i);
+ 
+                 renderer.actual_renderer.processor.dirty_region = dirty_region.clone();
++                #[cfg(feature = "std")]
++                if bands::worth_it(&dirty_region) {
++                    renderer.actual_renderer.processor.commands = Some(Vec::new());
++                }
+                 if !renderer
+                     .actual_renderer
+                     .processor
+@@ -676,12 +686,7 @@
+                     let mut bg = TargetPixel::background();
+                     // TODO: gradient background
+                     TargetPixel::blend(&mut bg, background.color().into());
+-                    renderer.actual_renderer.processor.foreach_ranges(
+-                        &dirty_region.bounding_rect(),
+-                        |_, buffer, _, _| {
+-                            buffer.fill(bg);
+-                        },
+-                    );
++                    renderer.actual_renderer.processor.fill(dirty_region.bounding_rect(), bg);
+                 }
+ 
+                 let partial = self.repaint_buffer_type.get() != RepaintBufferType::NewBuffer;
+@@ -704,6 +709,14 @@
+ 
+                 self.measure_frame_rendered(&mut renderer);
+ 
++                #[cfg(feature = "std")]
++                {
++                    let processor = &mut renderer.actual_renderer.processor;
++                    if let Some(commands) = processor.commands.take() {
++                        bands::replay(processor.buffer, &dirty_region, factor, commands);
++                    }
++                }
++
+                 dirty_region
+             })
+             .unwrap_or_default()
+@@ -1836,14 +1849,32 @@
+     }
+ }
+ 
+-struct RenderToBuffer<'a, TargetPixelBuffer> {
++struct RenderToBuffer<'a, TargetPixelBuffer: target_pixel_buffer::TargetPixelBuffer> {
+     buffer: &'a mut TargetPixelBuffer,
+     dirty_range_cache: Vec<core::ops::Range<i16>>,
+     dirty_region: PhysicalRegion,
+     scale_factor: ScaleFactor,
++    /// Some: kept for bands::replay() instead of drawn at once.
++    #[cfg(feature = "std")]
++    commands: Option<Vec<bands::Command<TargetPixelBuffer::TargetPixel>>>,
++}
++
++macro_rules! later {
++    ($self:ident, $command:expr) => {
++        #[cfg(feature = "std")]
++        if let Some(commands) = &mut $self.commands {
++            commands.push($command);
++            return;
++        }
++    };
+ }
+ 
+ impl<B: target_pixel_buffer::TargetPixelBuffer> RenderToBuffer<'_, B> {
++    fn fill(&mut self, geometry: PhysicalRect, pixel: B::TargetPixel) {
++        later!(self, bands::Command::Fill(geometry, pixel));
++        self.foreach_ranges(&geometry, |_, buffer, _, _| buffer.fill(pixel));
++    }
++
+     fn foreach_ranges(
+         &mut self,
+         geometry: &PhysicalRect,
+@@ -1900,10 +1931,62 @@
+             );
+         });
+     }
++
++    fn rounded_rectangle(&mut self, geometry: &PhysicalRect, rr: &RoundedRectangle) {
++        self.foreach_ranges(geometry, |line, buffer, extra_left_clip, extra_right_clip| {
++            draw_functions::draw_rounded_rectangle_line(
++                geometry,
++                PhysicalLength::new(line),
++                rr,
++                buffer,
++                extra_left_clip,
++                extra_right_clip,
++            );
++        });
++    }
++
++    fn linear_gradient(&mut self, geometry: &PhysicalRect, g: &LinearGradientCommand) {
++        self.foreach_ranges(geometry, |line, buffer, extra_left_clip, _extra_right_clip| {
++            draw_functions::draw_linear_gradient(
++                geometry,
++                PhysicalLength::new(line),
++                g,
++                buffer,
++                extra_left_clip,
++            );
++        });
++    }
++
++    fn radial_gradient(&mut self, geometry: &PhysicalRect, g: &RadialGradientCommand) {
++        self.foreach_ranges(geometry, |line, buffer, extra_left_clip, extra_right_clip| {
++            draw_functions::draw_radial_gradient(
++                geometry,
++                PhysicalLength::new(line),
++                g,
++                buffer,
++                extra_left_clip,
++                extra_right_clip,
++            );
++        });
++    }
++
++    fn conic_gradient(&mut self, geometry: &PhysicalRect, g: &ConicGradientCommand) {
++        self.foreach_ranges(geometry, |line, buffer, extra_left_clip, extra_right_clip| {
++            draw_functions::draw_conic_gradient(
++                geometry,
++                PhysicalLength::new(line),
++                g,
++                buffer,
++                extra_left_clip,
++                extra_right_clip,
++            );
++        });
++    }
+ }
+ 
+ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<'_, B> {
+     fn process_scene_texture(&mut self, geometry: PhysicalRect, texture: SceneTexture<'static>) {
++        later!(self, bands::Command::Texture(geometry, texture));
+         self.process_texture_impl(geometry, texture);
+     }
+ 
+@@ -1916,6 +1999,37 @@
+             return;
+         }
+ 
++        #[cfg(feature = "std")]
++        if let (
++            Some(commands),
++            target_pixel_buffer::TextureDataContainer::Shared { buffer, source_rect },
++        ) = (&mut self.commands, &texture.data)
++        {
++            if let Some((extra, geometry)) = SceneTextureExtra::from_target_texture(texture, &clip)
++            {
++                let shared =
++                    SharedBufferCommand { buffer: buffer.clone(), source_rect: *source_rect, extra };
++                commands.push(bands::Command::Shared(geometry, shared));
++            }
++            return;
++        }
++        #[cfg(feature = "std")]
++        if let (Some(commands), target_pixel_buffer::TextureDataContainer::Static(data)) =
++            (&mut self.commands, &texture.data)
++        {
++            if let Some((extra, geometry)) = SceneTextureExtra::from_target_texture(texture, &clip)
++            {
++                let texture = SceneTexture {
++                    data: data.data,
++                    pixel_stride: (data.byte_stride / data.pixel_format.bpp()) as u16,
++                    format: data.pixel_format,
++                    extra,
++                };
++                commands.push(bands::Command::Texture(geometry, texture));
++            }
++            return;
++        }
++
+         let Some((texture, geometry)) = SceneTexture::from_target_texture(texture, &clip) else {
+             return;
+         };
+@@ -1937,58 +2051,28 @@
+     }
+ 
+     fn process_rounded_rectangle(&mut self, geometry: PhysicalRect, rr: RoundedRectangle) {
+-        self.foreach_ranges(&geometry, |line, buffer, extra_left_clip, extra_right_clip| {
+-            draw_functions::draw_rounded_rectangle_line(
+-                &geometry,
+-                PhysicalLength::new(line),
+-                &rr,
+-                buffer,
+-                extra_left_clip,
+-                extra_right_clip,
+-            );
+-        });
++        later!(self, bands::Command::Rounded(geometry, rr));
++        self.rounded_rectangle(&geometry, &rr);
+     }
+ 
+     fn process_simple_rectangle(&mut self, geometry: PhysicalRect, color: PremultipliedRgbaColor) {
++        later!(self, bands::Command::Rectangle(geometry, color));
+         self.foreach_ranges(&geometry, |_line, buffer, _extra_left_clip, _extra_right_clip| {
+             <B::TargetPixel>::blend_slice(buffer, color)
+         });
+     }
+ 
+     fn process_linear_gradient(&mut self, geometry: PhysicalRect, g: LinearGradientCommand) {
+-        self.foreach_ranges(&geometry, |line, buffer, extra_left_clip, _extra_right_clip| {
+-            draw_functions::draw_linear_gradient(
+-                &geometry,
+-                PhysicalLength::new(line),
+-                &g,
+-                buffer,
+-                extra_left_clip,
+-            );
+-        });
++        later!(self, bands::Command::Linear(geometry, g));
++        self.linear_gradient(&geometry, &g);
+     }
+     fn process_radial_gradient(&mut self, geometry: PhysicalRect, g: RadialGradientCommand) {
+-        self.foreach_ranges(&geometry, |line, buffer, extra_left_clip, extra_right_clip| {
+-            draw_functions::draw_radial_gradient(
+-                &geometry,
+-                PhysicalLength::new(line),
+-                &g,
+-                buffer,
+-                extra_left_clip,
+-                extra_right_clip,
+-            );
+-        });
++        later!(self, bands::Command::Radial(geometry, g));
++        self.radial_gradient(&geometry, &g);
+     }
+     fn process_conic_gradient(&mut self, geometry: PhysicalRect, g: ConicGradientCommand) {
+-        self.foreach_ranges(&geometry, |line, buffer, extra_left_clip, extra_right_clip| {
+-            draw_functions::draw_conic_gradient(
+-                &geometry,
+-                PhysicalLength::new(line),
+-                &g,
+-                buffer,
+-                extra_left_clip,
+-                extra_right_clip,
+-            );
+-        });
++        later!(self, bands::Command::Conic(geometry, g));
++        self.conic_gradient(&geometry, &g);
+     }
+ 
+     #[cfg(feature = "path")]
+@@ -1999,6 +2083,16 @@
+         commands: alloc::vec::Vec<path::Command>,
+         color: PremultipliedRgbaColor,
+     ) {
++        later!(
++            self,
++            bands::Command::Path(
++                path_geometry,
++                clip_geometry,
++                alloc::boxed::Box::new(move |clip, buffer| {
++                    path::render_filled_path(&commands, &path_geometry, clip, color, buffer)
++                })
++            )
++        );
+         path::render_filled_path(&commands, &path_geometry, &clip_geometry, color, self.buffer);
+     }
+ 
+@@ -2014,6 +2108,26 @@
+         stroke_line_join: i_slint_core::items::LineJoin,
+         stroke_miter_limit: f32,
+     ) {
++        later!(
++            self,
++            bands::Command::Path(
++                path_geometry,
++                clip_geometry,
++                alloc::boxed::Box::new(move |clip, buffer| {
++                    path::render_stroked_path(
++                        &commands,
++                        &path_geometry,
++                        clip,
++                        color,
++                        stroke_width,
++                        stroke_line_cap,
++                        stroke_line_join,
++                        stroke_miter_limit,
++                        buffer,
++                    )
++                })
++            )
++        );
+         path::render_stroked_path(
+             &commands,
+             &path_geometry,
+diff -ruN -x '*.orig' a/path.rs b/path.rs
+--- a/path.rs
++++ b/path.rs
+@@ -87,8 +87,12 @@
+     // clip_geometry is relative to screen, path_geometry is also relative to screen
+     let clip_x_start = clip_geometry.origin.x.max(0) as usize;
+     let clip_y_start = clip_geometry.origin.y.max(0) as usize;
+-    let clip_x_end = (clip_geometry.max_x().max(0) as usize).min(buffer.line_slice(0).len());
+     let clip_y_end = (clip_geometry.max_y().max(0) as usize).min(buffer.num_lines());
++    if clip_y_start >= clip_y_end {
++        return;
++    }
++    let clip_x_end =
++        (clip_geometry.max_x().max(0) as usize).min(buffer.line_slice(clip_y_start).len());
+ 
+     let path_x_start = path_geometry.origin.x as isize;
+     let path_y_start = path_geometry.origin.y as isize;

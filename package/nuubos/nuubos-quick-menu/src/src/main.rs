@@ -7043,10 +7043,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut brightness_dirty = false;
     /* Press Power to Sleep: when a held power key opens the Power OSD. */
     let mut power_hold: Option<Instant> = None;
+    /* Nothing on the menu's layer since: it rests (kms.rs). */
+    let mut rest: Option<Instant> = Some(Instant::now() + Duration::from_secs(3));
 
     loop {
         platform::update_timers_and_animations();
-        let wake = [osd_deadline, notifier.toasts.deadline, animation_deadline, power_hold]
+        let wake = [osd_deadline, notifier.toasts.deadline, animation_deadline, power_hold, rest]
             .into_iter()
             .flatten()
             .min();
@@ -7520,6 +7522,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             game.overlay && !game.paused && !mapped && !ui.get_lifecycle_active(),
             &perf_line,
         );
+
+        if let Some(screen) = &screen {
+            if mapped || passive.is_some() || notifier.mapped || hud.mapped {
+                rest = Some(now + Duration::from_secs(3));
+            } else if rest.is_some_and(|at| now >= at) {
+                rest = None;
+                screen.rest();
+            }
+        }
 
         /* Keep producing frames only while an animation (marquee) runs. */
         if animation_deadline.is_none()

@@ -35,6 +35,10 @@ bool screen_idle(uint32_t fb);		/* not on screen, not on its way */
 /* The menu's full-screen ARGB layer; returns once it is on screen. empty: it
  * is all transparent. */
 bool screen_menu(uint32_t fb, int width, int height, bool empty);
+/* Nothing in it for a while: the display stops reading it at every refresh.
+ * To be shown again the empty picture comes first, then the new one: on/off
+ * acts at once, and until the vblank the plane reads what it read last. */
+void screen_menu_rest(void);
 
 /* A panel mounted on its side (RG28XX) or upside down: the planes cannot turn
  * a picture, so every framebuffer given here is already the panel's way, its

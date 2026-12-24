@@ -6740,12 +6740,18 @@ fn run_splash(ui: &HomeWindow, kind: &str) {
             apply_splash_frame(&ui, &f);
             if f.done {
                 if kind == "boot" {
-                    ui.set_lifecycle_on(false);
+                    splash_over(&ui);
                 }
                 SPLASH_TIMER.with(|t| t.stop());
             }
         });
     });
+}
+
+/* Home is there; the splash's picture (2 to 8 MB) is made again to leave. */
+fn splash_over(ui: &HomeWindow) {
+    ui.set_lifecycle_on(false);
+    ui.set_splash_image(slint::Image::default());
 }
 
 /* nuubos-systemd and lifecycle-finalize both announce the mode: the
@@ -7014,7 +7020,7 @@ fn main() -> Result<(), slint::PlatformError> {
                          * complete, no animation. The splash program holds its
                          * picture until ui-ready: not before Home's is there. */
                         if warm::on() {
-                            ui.set_lifecycle_on(false);
+                            splash_over(&ui);
                             kmsui::hold(false);
                             Timer::single_shot(Duration::from_millis(100), mark_ready);
                             return;

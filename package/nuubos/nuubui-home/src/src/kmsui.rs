@@ -51,6 +51,12 @@ impl TargetPixel for Xrgb {
     }
 }
 
+type Rect = (i32, i32, i32, i32);
+
+fn rects(r: &PhysicalRegion) -> Vec<Rect> {
+    r.iter().map(|(p, s)| (p.x, p.y, s.width as i32, s.height as i32)).collect()
+}
+
 struct Target {
     fb: framebuffer::Handle,
     dumb: DumbBuffer,
@@ -59,8 +65,16 @@ struct Target {
     /* False until its first picture, which is copied whole; then `stale` is
      * what the frame shown after it changed. */
     used: bool,
-    stale: Option<PhysicalRegion>,
+    stale: Vec<Rect>,
 }
+
+/* Free memory goes back to the system after this many pictures, once nothing
+ * has happened for this long. */
+const TRIM_FRAMES: u32 = 300;
+const QUIET: Duration = Duration::from_secs(3);
+
+/* Drawing and copying, of the 16.7 ms there are. */
+const SLOW: Duration = Duration::from_millis(11);
 
 struct Output {
     card: Card,
@@ -87,7 +101,7 @@ fn targets(card: &Card, at: Turn) -> Result<Vec<Target>, String> {
         let mut mapping = card.map_dumb_buffer(&mut dumb).map_err(|e| err("map", e))?;
         let map = mapping.as_mut_ptr() as *mut u32;
         std::mem::forget(mapping);
-        targets.push(Target { fb, dumb, map, stride, used: false, stale: None });
+        targets.push(Target { fb, dumb, map, stride, used: false, stale: Vec::new() });
     }
     Ok(targets)
 }
@@ -110,7 +124,7 @@ impl Output {
     /* A game has the screen: the picture and the display's buffers go back to
      * the system, once none of them is on screen any more. */
     fn give_away(&mut self) {
-        if self.targets.is_empty() || !idle(&self.targets) { return; }
+        if self.pixels.is_empty() || !idle(&self.targets) { return; }
         for t in std::mem::take(&mut self.targets) { self.free(t); }
         self.pixels = Vec::new();
         unsafe { malloc_trim(0) };
@@ -150,38 +164,26 @@ impl Output {
             pixels: vec![Xrgb::default(); at.width * at.height], at })
     }
 
-    fn copy(&self, t: &Target, region: Option<&PhysicalRegion>) {
-        let rows = |x: usize, y: usize, w: usize, h: usize| {
-            let (w, h) = (w.min(self.at.width.saturating_sub(x)), h.min(self.at.height.saturating_sub(y)));
-            for line in y..y + h {
-                let src = &self.pixels[line * self.at.width + x..][..w];
-                unsafe { self.at.row(src.as_ptr() as *const u32, w, x, line, t.map, t.stride) }
-            }
-        };
-        match region {
-            None => rows(0, 0, self.at.width, self.at.height),
-            Some(r) => for (p, s) in r.iter() {
-                rows(p.x.max(0) as usize, p.y.max(0) as usize, s.width as usize, s.height as usize);
-            },
-        }
+    fn copy(&self, t: &Target, rects: &[Rect]) {
+        screen::runs(rects, self.at.width, self.at.height, |x, y, len| {
+            let src = &self.pixels[y * self.at.width + x..][..len];
+            unsafe { self.at.row(src.as_ptr() as *const u32, len, x, y, t.map, t.stride) }
+        });
     }
 
     /* Copies the frame just drawn (plus what this buffer missed) and shows it. */
     fn present(&mut self, drawn: PhysicalRegion) -> std::io::Result<()> {
         let n = self.next;
         let (w, h) = self.at.buffer();
+        let drawn = rects(&drawn);
+        let whole = [(0, 0, self.at.width as i32, self.at.height as i32)];
         if self.lit {
             let t = &self.targets[n];
-            if t.used {
-                self.copy(t, t.stale.as_ref());
-                self.copy(t, Some(&drawn));
-            } else {
-                self.copy(t, None);
-            }
+            if t.used { self.copy(t, &[&t.stale[..], &drawn].concat()); } else { self.copy(t, &whole); }
             /* False: a game has just taken the screen. */
             self.flipping = unsafe { screen::screen_show(screen::HOME, t.fb.into(), w as i32, h as i32) };
         } else {
-            self.copy(&self.targets[n], None);
+            self.copy(&self.targets[n], &whole);
             let fb = self.targets[n].fb.into();
             if !unsafe { screen::screen_start(fb, w as i32, h as i32) } { return Err(std::io::Error::other("not lit")); }
             self.lit = true;
@@ -190,16 +192,27 @@ impl Output {
         }
         self.targets[n].used = true;
         self.next = 1 - n;
-        self.targets[1 - n].stale = Some(drawn);
+        self.targets[1 - n].stale = drawn;
         Ok(())
     }
+}
+
+/* A large redraw takes 30-45 ms on one core: Home's on all of them, the
+ * menu's over a game on two. NUUBOS_UI_THREADS: to compare. */
+fn draw_threads(game: bool) {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
+    let n = std::env::var("NUUBOS_UI_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(if game { cores.min(2) } else { cores });
+    slint::platform::software_renderer::set_draw_threads(n);
 }
 
 /* What else to free while a game has the screen (true), or to load again. */
 type Lend = Box<dyn Fn(bool)>;
 thread_local! { static ON_LEND: RefCell<Option<Lend>> = const { RefCell::new(None) }; }
 pub fn on_lend(f: impl Fn(bool) + 'static) { ON_LEND.with(|l| *l.borrow_mut() = Some(Box::new(f))); }
-fn lend(game: bool) { ON_LEND.with(|l| if let Some(f) = l.borrow().as_ref() { f(game) }); }
+fn lend(game: bool) {
+    draw_threads(game);
+    ON_LEND.with(|l| if let Some(f) = l.borrow().as_ref() { f(game) });
+}
 
 /* No frame on screen until Home is complete (warm start): the still splash is there. */
 static HOLD: AtomicBool = AtomicBool::new(false);
@@ -270,6 +283,14 @@ impl Platform for Kms {
         let mut first = true;
         let mut lent = false;
         let mut redraw = false;
+        /* A picture that takes most of a refresh is begun while the last one
+         * is still on its way, and copied when that is on screen: started
+         * only then it would miss every second refresh. Quick ones wait, so
+         * that they show the latest input. */
+        let mut slow = false;
+        /* Pictures since free memory was last given back. */
+        let mut untrimmed = TRIM_FRAMES;
+        let mut ahead: Option<PhysicalRegion> = None;
         loop {
             loop {
                 let job = {
@@ -284,7 +305,7 @@ impl Platform for Kms {
 
             let mut out = self.output.borrow_mut();
             /* Lent: nothing is drawn, the CPU is the game's. */
-            if !out.flipping && !lent {
+            if !lent && (!out.flipping || (slow && ahead.is_none())) {
                 let mut failed = None;
                 let shown = self.window.draw_if_needed(|r| {
                     let t0 = Instant::now();
@@ -299,7 +320,9 @@ impl Platform for Kms {
                     area += region.iter().map(|(_, s)| s.width as u64 * s.height as u64).sum::<u64>();
                     /* Held: drawn (that is what asks for the covers), not shown;
                      * the first picture shown is copied whole. */
-                    if !HOLD.load(Ordering::SeqCst) {
+                    if out.flipping {
+                        ahead = Some(region);
+                    } else if !HOLD.load(Ordering::SeqCst) {
                         if let Err(e) = out.present(region) { failed = Some(e); }
                     }
                     let share = r_area(&out, area - before);
@@ -307,7 +330,9 @@ impl Platform for Kms {
                         eprintln!("nuubui-home: kms: frame up {} area {share}% draw {:.1} ms", uptime(), (t1 - t0).as_secs_f32() * 1e3);
                     }
                     frames += 1;
+                    untrimmed += 1;
                     draw += t1 - t0; show += t1.elapsed(); worst = worst.max(t0.elapsed());
+                    slow = t0.elapsed() > SLOW;
                 });
                 if let Some(e) = failed { return Err(PlatformError::Other(format!("display: {e}"))); }
                 if shown && first && out.lit {
@@ -327,11 +352,16 @@ impl Platform for Kms {
 
             /* While a flip is on its way its event wakes the loop: one frame per refresh. */
             let mut wait = slint::platform::duration_until_next_timer_update();
-            if self.window.has_active_animations() && !out.flipping && !lent { wait = Some(Duration::ZERO); }
+            if self.window.has_active_animations() && !lent && (!out.flipping || (slow && ahead.is_none())) { wait = Some(Duration::ZERO); }
+            let trim = untrimmed >= TRIM_FRAMES && out.lit && !lent && wait.is_none_or(|w| w > QUIET);
+            if trim { wait = Some(QUIET); }
             let ms = wait.map_or(-1, |d| d.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32);
             let shown = if out.lit { unsafe { screen::screen_event(screen::HOME) } } else { -1 };
             let mut fds = [PollFd { fd: shown, events: 1, revents: 0 }, PollFd { fd: self.woken.as_raw_fd(), events: 1, revents: 0 }];
-            unsafe { poll(fds.as_mut_ptr(), 2, ms) };
+            if unsafe { poll(fds.as_mut_ptr(), 2, ms) } == 0 && trim {
+                untrimmed = 0;
+                unsafe { malloc_trim(0) };
+            }
             if fds[0].revents != 0 {
                 let mut n = [0u8; 8];
                 unsafe { read(shown, n.as_mut_ptr(), 8) };
@@ -350,7 +380,11 @@ impl Platform for Kms {
                 let changed = lent != game;
                 lent = game;
                 out.flipping = !game && unsafe { screen::screen_busy() };
-                if lent { out.give_away(); }
+                /* Both copy or draw it all again. */
+                if lent || resized { ahead = None; }
+                if !out.flipping { if let Some(drawn) = ahead.take() {
+                    out.present(drawn).map_err(|e| PlatformError::Other(format!("display: {e}")))?;
+                } }
                 let size = PhysicalSize::new(out.at.width as u32, out.at.height as u32);
                 drop(out);
                 if resized {
@@ -359,6 +393,18 @@ impl Platform for Kms {
                     self.window.set_size(size);
                 }
                 if changed { lend(game); }
+                if lent {
+                    let mut out = self.output.borrow_mut();
+                    /* Drawn once more, not shown: what the last picture used
+                     * (covers) is let go only by drawing without it. */
+                    if changed {
+                        let (width, n) = (out.at.width, out.at.width * out.at.height);
+                        out.pixels.resize(n, Xrgb::default());
+                        self.window.request_redraw();
+                        self.window.draw_if_needed(|r| { r.render(&mut out.pixels, width); });
+                    }
+                    out.give_away();
+                }
             }
             if fds[1].revents != 0 { let _ = (&self.woken).read(&mut [0u8; 256]); }
         }
@@ -381,17 +427,21 @@ extern "C" {
 
 /* Less memory for the whole process, before its threads start: no 2 MB pages
  * (they stay whole for a few used KB; games keep them) and two heaps instead
- * of one per thread. NUUBOS_UI_LEAN=0: without, to compare. */
+ * of one per thread. A picture is a block of its own, the system's again when
+ * freed: glibc would move them into the heaps after the first one, and those
+ * stayed a third empty. NUUBOS_UI_LEAN=0: without, to compare. */
 fn lean() {
     const PR_SET_THP_DISABLE: i32 = 41;
     const M_ARENA_MAX: i32 = -8;
+    const M_MMAP_THRESHOLD: i32 = -3;
     if std::env::var("NUUBOS_UI_LEAN").as_deref() == Ok("0") { return; }
-    unsafe { prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0); mallopt(M_ARENA_MAX, 2); }
+    unsafe { prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0); mallopt(M_ARENA_MAX, 2); mallopt(M_MMAP_THRESHOLD, 128 << 10); }
 }
 
 /* True when nuubUI now draws straight to the panel. */
 pub fn install() -> bool {
     lean();
+    draw_threads(false);
     let output = match Output::open() {
         Ok(o) => o,
         Err(e) => { eprintln!("nuubui-home: kms: {e}"); return false; }

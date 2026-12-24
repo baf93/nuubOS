@@ -58,6 +58,7 @@ static int card = -1, fence = -1, wake = -1, event[2] = { -1, -1 }, owner = SCRE
 static uint32_t crtc, p_out, p_curve, curve, old_curve;
 static int curve_size;
 static bool curve_want;
+static bool menu_off, menu_leaving;	/* wanted, on its way */
 static uint32_t formats[64];
 static int nformats;
 static int width, height, refresh;	/* of the pictures; the planes scale them to the mode */
@@ -155,11 +156,15 @@ static void kick(void)
 {
 	int64_t t = now_us();
 	int out = -1;
-	if (leaving || moving || fence >= 0 || (!base.want && !menu.want && !curve_want) || t < retry_at) return;
+	if (leaving || moving || fence >= 0 || (!base.want && !menu.want && !curve_want && !menu_off) || t < retry_at) return;
 	if (!base.want && menu.want && t - base_at < MOVING_US && t - menu.asked < SHARE_US) return;
 	drmModeAtomicReq *q = drmModeAtomicAlloc();
 	if (base.want) put(q, &base);
 	if (menu.want) put(q, &menu);
+	else if (menu_off) {
+		drmModeAtomicAddProperty(q, menu.plane, menu.p_fb, 0);
+		drmModeAtomicAddProperty(q, menu.plane, menu.p_crtc, 0);
+	}
 	if (curve_want) drmModeAtomicAddProperty(q, crtc, p_curve, curve);
 	drmModeAtomicAddProperty(q, crtc, p_out, (uint64_t)(uintptr_t)&out);
 	int rc = drmModeAtomicCommit(card, q, DRM_MODE_ATOMIC_NONBLOCK, NULL);
@@ -168,13 +173,15 @@ static void kick(void)
 	if (rc) {
 		SAY("commit (base %u, menu %u): %s", base.want, menu.want, strerror(-rc));
 		base.want = menu.want = 0;
-		curve_want = false;
+		curve_want = menu_off = false;
 		ring(event[owner]);
 		pthread_cond_broadcast(&done);
 		return;
 	}
 	if (base.want) { base.sent = pic(&base); on_spare = to_spare; base.flying = base.want; base.want = 0; base_at = t; handing = taken; taken = false; }
 	if (menu.want) { menu.sent = pic(&menu); menu.flying = menu.want; menu.want = 0; }
+	else menu_leaving = menu_off;
+	menu_off = false;
 	if (curve_want) {
 		if (old_curve) drmModeDestroyPropertyBlob(card, old_curve);
 		old_curve = 0;
@@ -205,7 +212,7 @@ static void *run(void *arg)
 			drmDropMaster(card);
 			SAY("the display is free, its picture stays");
 		}
-		if (!leaving && fence < 0 && (base.want || menu.want || curve_want)) {
+		if (!leaving && fence < 0 && (base.want || menu.want || curve_want || menu_off)) {
 			until = retry_at > t ? retry_at : menu.want ? menu.asked + SHARE_US : t + 1000;
 			if (until <= t) until = t + 1000;
 		}
@@ -222,6 +229,7 @@ static void *run(void *arg)
 			if (base.flying || menu.flying) changes++;
 			if (base.flying) { base.on = base.sent; base.shown = base.flying; base.flying = 0; }
 			if (menu.flying) { menu.on = menu.sent; menu.shown = menu.flying; menu.flying = 0; }
+			if (menu_leaving) { menu.shown = 0; menu_leaving = false; }
 			if (watching) ring(watch_fd);
 			if (moved) drop_black();
 			/* The other one only when its last picture has just left the
@@ -782,12 +790,22 @@ bool screen_idle(uint32_t fb)
 	return i;
 }
 
+void screen_menu_rest(void)
+{
+	pthread_mutex_lock(&lock);
+	menu_off = menu.shown && !menu.want && !menu.flying && menu.on.empty;
+	kick();
+	ring(wake);
+	pthread_mutex_unlock(&lock);
+}
+
 bool screen_menu(uint32_t fb, int w, int h, bool empty)
 {
 	struct timespec limit;
 	clock_gettime(CLOCK_MONOTONIC, &limit);
 	limit.tv_sec += 1;
 	pthread_mutex_lock(&lock);
+	menu_off = false;
 	menu.want = fb;
 	menu.format = DRM_FORMAT_ARGB8888;
 	menu.empty = empty;

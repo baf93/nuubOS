@@ -1,0 +1,231 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] less work per frame
+
+Two thirds of a frame that scrolls nuubOS Home were not drawing:
+- the walk over every `if` and `for` of the window, skipped now while nothing
+  it read has changed;
+- the nodes of the dependencies, thousands allocated and freed per frame, now
+  kept for the next frame.
+
+Signed-off-by: nuubOS
+---
+diff -ruN -x '*.orig' a/properties.rs b/properties.rs
+--- a/properties.rs
++++ b/properties.rs
+@@ -34,6 +34,72 @@
+         }
+     }
+ 
++    /// nuubOS: the dependencies of what is drawn, thousands of nodes, are
++    /// dropped and made again at every frame. Freed nodes are kept for the
++    /// next ones instead of going through the allocator.
++    #[cfg(feature = "std")]
++    mod pool {
++        use core::alloc::Layout;
++        use core::cell::Cell;
++        use core::ptr::null_mut;
++
++        type Slot = [usize; 4];
++        const CHUNK: usize = 126;
++        std::thread_local! { static FREE: Cell<*mut Slot> = const { Cell::new(null_mut()) }; }
++
++        pub fn fits(l: Layout) -> bool {
++            l.size() <= size_of::<Slot>() && l.align() <= align_of::<Slot>()
++        }
++
++        /// Null when there is no memory.
++        pub fn alloc() -> *mut u8 {
++            FREE.with(|free| {
++                let mut slot = free.get();
++                // Safety: the first word of a free slot is the next one.
++                unsafe {
++                    if slot.is_null() {
++                        slot = alloc::alloc::alloc(Layout::new::<[Slot; CHUNK]>()) as *mut Slot;
++                        if slot.is_null() {
++                            return null_mut();
++                        }
++                        for i in 1..CHUNK {
++                            let next = if i + 1 < CHUNK { slot.add(i + 1) } else { null_mut() };
++                            *(slot.add(i) as *mut *mut Slot) = next;
++                        }
++                        free.set(slot.add(1));
++                    } else {
++                        free.set(*(slot as *mut *mut Slot));
++                    }
++                }
++                slot as *mut u8
++            })
++        }
++
++        /// Safety: p comes from alloc() and nothing uses it any more.
++        pub unsafe fn dealloc(p: *mut u8) {
++            FREE.with(|free| unsafe {
++                *(p as *mut *mut Slot) = free.get();
++                free.set(p as *mut Slot);
++            })
++        }
++    }
++
++    unsafe fn alloc_node(layout: core::alloc::Layout) -> *mut u8 {
++        #[cfg(feature = "std")]
++        if pool::fits(layout) {
++            return pool::alloc();
++        }
++        unsafe { alloc::alloc::alloc(layout) }
++    }
++
++    unsafe fn dealloc_node(p: *mut u8, layout: core::alloc::Layout) {
++        #[cfg(feature = "std")]
++        if pool::fits(layout) {
++            return unsafe { pool::dealloc(p) };
++        }
++        unsafe { alloc::alloc::dealloc(p, layout) }
++    }
++
+     impl<T> Drop for SingleLinkedListPinHead<T> {
+         fn drop(&mut self) {
+             // Iterative drop to avoid stack overflow on long lists.
+@@ -44,7 +110,7 @@
+                 unsafe {
+                     cur = (*node.as_ptr()).next;
+                     core::ptr::drop_in_place(&raw mut (*node.as_ptr()).value);
+-                    alloc::alloc::dealloc(
++                    dealloc_node(
+                         node.as_ptr().cast(),
+                         core::alloc::Layout::new::<SingleLinkedListPinNode<T>>(),
+                     );
+@@ -59,7 +125,7 @@
+             // Safety: raw allocation, written once and never moved
+             let ptr = unsafe {
+                 let layout = core::alloc::Layout::new::<SingleLinkedListPinNode<T>>();
+-                let mem = alloc::alloc::alloc(layout) as *mut SingleLinkedListPinNode<T>;
++                let mem = alloc_node(layout) as *mut SingleLinkedListPinNode<T>;
+                 assert!(!mem.is_null(), "allocation failed");
+                 core::ptr::write(mem, node);
+                 NonNull::new_unchecked(mem)
+@@ -1366,6 +1432,19 @@
+         r
+     }
+ 
++    /// nuubOS: as [`Self::evaluate_as_dependency_root`]; true when the function
++    /// itself changed something it had already read.
++    pub(crate) fn evaluate_as_dependency_root_stale<R>(
++        self: Pin<&Self>,
++        f: impl FnOnce() -> R,
++    ) -> (R, bool) {
++        unsafe { *self.holder.dep_nodes.get() = Default::default() };
++        self.holder.dirty.set(false);
++        let holder_ptr = &raw const self.holder as *const BindingHolder;
++        let r = current_binding_storage::set(Some(holder_ptr), f);
++        (r, self.holder.dirty.replace(false))
++    }
++
+     /// Call [`Self::evaluate`] if and only if it is dirty.
+     /// But register a dependency in any case.
+     pub fn evaluate_if_dirty<R>(self: Pin<&Self>, f: impl FnOnce() -> R) -> Option<R> {
+diff -ruN -x '*.orig' a/window.rs b/window.rs
+--- a/window.rs
++++ b/window.rs
+@@ -556,6 +556,15 @@
+     }
+ }
+ 
++/// nuubOS: see WindowInner::ensure_component_instantiated().
++#[derive(Clone, Copy, Default)]
++enum Instantiation {
++    #[default]
++    Unknown,
++    Walking,
++    Complete,
++}
++
+ #[pin_project::pin_project]
+ struct WindowPinnedFields {
+     #[pin]
+@@ -571,6 +580,9 @@
+     text_input_focused: Property<bool>,
+     #[pin]
+     menubar_shortcuts: Property<SharedVector<MenuEntry>>,
++    /// nuubOS: what the last walk of ensure_tree_instantiated() read.
++    #[pin]
++    instantiation_tracker: PropertyTracker,
+ }
+ 
+ /// The outcome of dispatching a [`MouseEvent`] through [`WindowInner::process_mouse_input`].
+@@ -644,6 +656,7 @@
+ pub struct WindowInner {
+     window_adapter_weak: Weak<dyn WindowAdapter>,
+     component: RefCell<ItemTreeWeak>,
++    instantiation: Cell<Instantiation>,
+     /// When the window is visible, keep a strong reference
+     strong_component_ref: RefCell<Option<ItemTreeRc>>,
+     mouse_input_state: Cell<MouseInputState>,
+@@ -712,6 +725,7 @@
+         Self {
+             window_adapter_weak,
+             component: Default::default(),
++            instantiation: Default::default(),
+             strong_component_ref: Default::default(),
+             mouse_input_state: Default::default(),
+             touch_state: Default::default(),
+@@ -728,6 +742,7 @@
+                     SharedVector::default(),
+                     "i_slint_core::Window::menubar_shortcuts",
+                 ),
++                instantiation_tracker: Default::default(),
+             }),
+             focus_item: Default::default(),
+             focus_item_visibility_tracker: Default::default(),
+@@ -756,6 +771,7 @@
+         self.mouse_input_state.replace(Default::default());
+         self.touch_state.replace(Default::default());
+         self.component.replace(ItemTreeRc::downgrade(component));
++        self.instantiation.set(Instantiation::Unknown);
+         self.pinned_fields.window_properties_tracker.set_dirty(); // component changed, layout constraints for sure must be re-calculated
+         let window_adapter = self.window_adapter();
+         window_adapter.renderer().set_window_adapter(&window_adapter);
+@@ -797,7 +813,7 @@
+         for _ in 0..10 {
+             let mut changed = false;
+             if let Some(component) = self.try_component() {
+-                changed |= crate::item_tree::ensure_item_tree_instantiated(&component);
++                changed |= self.ensure_component_instantiated(&component);
+             }
+             for popup in self.active_popups.borrow().iter() {
+                 changed |= crate::item_tree::ensure_item_tree_instantiated(&popup.component);
+@@ -810,6 +826,35 @@
+         crate::debug_log!("Slint: long callback/instantiation chain detected");
+     }
+ 
++    /// nuubOS: the walk over every `if` and `for` of the window, several times
++    /// per frame, took a quarter of the time of a frame that scrolls. It is
++    /// skipped while nothing the last one read (conditions, models, rows) has
++    /// changed and that one had nothing left to create or remove.
++    fn ensure_component_instantiated(&self, component: &ItemTreeRc) -> bool {
++        let tracker = self.pinned_fields.as_ref().project_ref().instantiation_tracker;
++        match self.instantiation.get() {
++            Instantiation::Complete if !tracker.is_dirty() => return false,
++            // From an init callback: the outer walk is not over.
++            Instantiation::Walking => {
++                return crate::item_tree::ensure_item_tree_instantiated(component);
++            }
++            _ => (),
++        }
++        self.instantiation.set(Instantiation::Walking);
++        let (changed, stale) = tracker.evaluate_as_dependency_root_stale(|| {
++            crate::item_tree::ensure_item_tree_instantiated(component)
++        });
++        // set_component() may have been called meanwhile.
++        if matches!(self.instantiation.get(), Instantiation::Walking) {
++            self.instantiation.set(if changed || stale {
++                Instantiation::Unknown
++            } else {
++                Instantiation::Complete
++            });
++        }
++        changed
++    }
++
+     /// Returns a slice of the active popups.
+     pub fn active_popups(&self) -> core::cell::Ref<'_, [PopupWindow]> {
+         core::cell::Ref::map(self.active_popups.borrow(), |v| v.as_slice())

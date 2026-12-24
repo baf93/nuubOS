@@ -1181,8 +1181,10 @@ static void *run(void *arg)
 	pthread_setname_np(pthread_self(), "game screen");
 	screen_mode(&width, &height, &refresh_mhz);
 	if (screen_takes(DRM_FORMAT_NV12)) nformats = 3;
-	if (stat(GPU, &s)) { SAY("no GPU"); return NULL; }
-	gpu = s.st_rdev;
+	/* None (Mini Flip): windows drawn by the CPU, and dma-bufs of a video
+	 * decoder through version 3, which names no GPU to draw with. */
+	bool draws = !stat(GPU, &s);
+	if (draws) gpu = s.st_rdev; else SAY("no GPU");
 	table_fd = memfd_create("formats", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 	if (table_fd < 0 || write(table_fd, table, sizeof table) != sizeof table) return NULL;
 	fcntl(table_fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL);
@@ -1201,7 +1203,7 @@ static void *run(void *arg)
 	wl_display_init_shm(display);
 	wl_global_create(display, &wl_compositor_interface, 4, (void *)0, bind_plain);
 	wl_global_create(display, &xdg_wm_base_interface, 3, (void *)1, bind_plain);
-	wl_global_create(display, &zwp_linux_dmabuf_v1_interface, 4, (void *)2, bind_plain);
+	wl_global_create(display, &zwp_linux_dmabuf_v1_interface, draws ? 4 : 3, (void *)2, bind_plain);
 	wl_global_create(display, &wl_output_interface, 3, NULL, bind_output);
 	wl_global_create(display, &wl_subcompositor_interface, 1, (void *)3, bind_plain);
 	wl_global_create(display, &wp_viewporter_interface, 1, (void *)4, bind_plain);

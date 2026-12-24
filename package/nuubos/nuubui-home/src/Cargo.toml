@@ -28,7 +28,8 @@ lto = true
 codegen-units = 1
 strip = true
 
-# i-slint-core with the nuubOS patches, unpacked here by the package's
-# POST_RSYNC hook (patches/packages/i-slint-core).
+# With the nuubOS patches, unpacked here by the package's POST_RSYNC hook
+# (patches/packages/<crate>).
 [patch.crates-io]
 i-slint-core = { path = "vendor/i-slint-core" }
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }

@@ -9794,8 +9794,9 @@ export component HomeWindow inherits Window {
 
     /* Lifecycle splash layer (src/splash.rs drives every frame), above
      * every full-screen view (user picker z 180, OOB 150/190, safe mode
-     * 185/186): without it the boot animation was hidden by the picker. */
-    Image {
+     * 185/186): without it the boot animation was hidden by the picker. `if`, not only `visible`: a
+     * hidden Image keeps its last picture (2 MB) in memory. */
+    if root.lifecycle-on: Image {
         x: 0;
         y: 0;
         width: root.width;
@@ -9804,10 +9805,10 @@ export component HomeWindow inherits Window {
         image-fit: fill;
         z: 1000;
         opacity: root.splash-base-alpha;
-        visible: root.lifecycle-on && root.splash-base-alpha > 0;
+        visible: root.splash-base-alpha > 0;
     }
 
-    Image {
+    if root.lifecycle-on: Image {
         x: 0;
         y: 0;
         width: root.width;
@@ -9816,7 +9817,7 @@ export component HomeWindow inherits Window {
         image-fit: fill;
         z: 1001;
         opacity: root.splash-top-alpha;
-        visible: root.lifecycle-on && root.splash-top-alpha > 0;
+        visible: root.splash-top-alpha > 0;
     }
 
     Rectangle {

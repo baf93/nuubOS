@@ -46,7 +46,8 @@ pub static CARD: std::sync::OnceLock<OwnedFd> = std::sync::OnceLock::new();
  *
  * DE33 latches only a layer's address at the vblank; its size, place and
  * on/off act at once, in the middle of the picture (a flash). So the layer is
- * always the whole screen and always on, transparent when empty. */
+ * always the whole screen, transparent when empty; empty for a while, it is
+ * turned off and one of its two buffers is given back (rest()). */
 pub struct Screen {
     card: Card,
     /* Of the pictures; a TV plugged in or out changes it, see fit(). */
@@ -54,6 +55,7 @@ pub struct Screen {
     layers: RefCell<Vec<Layer>>,
     targets: RefCell<Vec<Target>>,
     next: Cell<usize>,
+    resting: Cell<bool>,
 }
 
 type Rect = (i32, i32, i32, i32);
@@ -70,17 +72,17 @@ impl Screen {
         let err = |e: std::io::Error| e.to_string();
         let card = Card(CARD.get().ok_or("no display")?.try_clone().map_err(err)?);
         let at = Turn::now();
-        let targets = Self::targets(&card, at)?;
-        let screen = Rc::new(Self { card, at: Cell::new(at), layers: Default::default(), targets: RefCell::new(targets), next: Cell::new(1) });
+        let targets = Self::targets(&card, at, 2)?;
+        let screen = Rc::new(Self { card, at: Cell::new(at), layers: Default::default(), targets: RefCell::new(targets), next: Cell::new(1), resting: Cell::new(false) });
         screen.show(0)?;
         Ok(screen)
     }
 
-    fn targets(card: &Card, at: Turn) -> Result<Vec<Target>, String> {
+    fn targets(card: &Card, at: Turn, n: usize) -> Result<Vec<Target>, String> {
         let (w, h) = at.buffer();
         let err = |e: std::io::Error| e.to_string();
         let mut targets = Vec::new();
-        for _ in 0..2 {
+        for _ in 0..n {
             let mut dumb = card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Argb8888, 32).map_err(err)?;
             let fb = card.add_planar_framebuffer(&Argb(&dumb), drm::control::FbCmd2Flags::empty()).map_err(err)?;
             let stride = dumb.pitch() as usize / 4;
@@ -98,22 +100,45 @@ impl Screen {
     fn fit(&self) {
         let at = Turn::now();
         if at == self.at.get() || !self.layers.borrow().is_empty() { return; }
-        let new = match Self::targets(&self.card, at) {
+        let new = match Self::targets(&self.card, at, 2) {
             Ok(t) => t,
             Err(e) => { eprintln!("quick-menu: kms: {e}"); return; }
         };
         let old = self.targets.replace(new);
+        self.resting.set(false);
         self.at.set(at);
         self.next.set(1);
         if let Err(e) = self.show(0) { eprintln!("quick-menu: kms: {e}"); }
-        for t in old {
-            /* Still there after show()'s second: better leaked than taken
-             * off a live screen. */
-            if !unsafe { crate::screen::screen_idle(t.fb.into()) } { continue; }
-            unsafe { munmap(t.map as *mut std::ffi::c_void, t.stride * 4 * t.dumb.size().1 as usize) };
-            let _ = self.card.destroy_framebuffer(t.fb);
-            let _ = self.card.destroy_dumb_buffer(t.dumb);
-        }
+        for t in old { self.free(t); }
+    }
+
+    fn free(&self, t: Target) {
+        /* Still there after show()'s second: better leaked than taken off a
+         * live screen. */
+        if !unsafe { crate::screen::screen_idle(t.fb.into()) } { return; }
+        unsafe { munmap(t.map as *mut std::ffi::c_void, t.stride * 4 * t.dumb.size().1 as usize) };
+        let _ = self.card.destroy_framebuffer(t.fb);
+        let _ = self.card.destroy_dumb_buffer(t.dumb);
+    }
+
+    /* Empty for a while: the last picture shown, all transparent, stays in
+     * memory, because the plane reads it again for a moment when it is on. */
+    pub fn rest(&self) {
+        if self.resting.get() || !self.layers.borrow().is_empty() { return; }
+        unsafe { crate::screen::screen_menu_rest() };
+        let spare = self.targets.borrow_mut().remove(self.next.get());
+        self.free(spare);
+        self.next.set(1);
+        self.resting.set(true);
+    }
+
+    /* Ready for a picture: the empty one first. */
+    fn wake(&self) -> Result<(), String> {
+        if !self.resting.get() { return Ok(()); }
+        let new = Self::targets(&self.card, self.at.get(), 1)?;
+        self.targets.borrow_mut().extend(new);
+        self.resting.set(false);
+        self.show(0)
     }
 
     /* Returns once the picture is on screen. */
@@ -131,7 +156,8 @@ impl Screen {
             let mut targets = self.targets.borrow_mut();
             let stale = std::mem::take(&mut targets[n].stale);
             let layers = self.layers.borrow();
-            for r in stale.iter().chain(&dirty) { self.compose(&targets[n], &layers, *r); }
+            let all: Vec<Rect> = stale.iter().chain(&dirty).copied().collect();
+            self.compose(&targets[n], &layers, &all);
             targets[1 - n].stale = dirty;
         }
         self.show(n)?;
@@ -139,13 +165,21 @@ impl Screen {
         Ok(())
     }
 
-    fn compose(&self, t: &Target, layers: &[Layer], (x, y, w, h): Rect) {
+    fn compose(&self, t: &Target, layers: &[Layer], rects: &[Rect]) {
         let at = self.at.get();
-        let (width, height) = (at.width as i32, at.height as i32);
-        let (x0, y0) = (x.clamp(0, width), y.clamp(0, height));
-        let (x1, y1) = ((x + w).clamp(x0, width), (y + h).clamp(y0, height));
-        let mut line = vec![BgraPixel::default(); (x1 - x0) as usize];
-        for row in y0..y1 {
+        let mut whole = vec![BgraPixel::default(); at.width];
+        crate::screen::runs(rects, at.width, at.height, |x, y, len| {
+            let (x0, x1, row) = (x as i32, (x + len) as i32, y as i32);
+            /* One layer over all of it, as the menu mostly is: straight there. */
+            let mut here = layers.iter().filter(|l| l.drawn && row >= l.y && row < l.y + l.height && l.x < x1 && l.x + l.width > x0);
+            if let (Some(l), None) = (here.next(), here.next()) {
+                if l.x <= x0 && l.x + l.width >= x1 {
+                    let src = &l.pixels[((row - l.y) * l.width + x0 - l.x) as usize..][..len];
+                    unsafe { at.row(src.as_ptr() as *const u32, len, x, y, t.map, t.stride) }
+                    return;
+                }
+            }
+            let line = &mut whole[..len];
             line.fill(BgraPixel::default());
             let mut empty = true;
             for l in layers.iter().filter(|l| l.drawn && row >= l.y && row < l.y + l.height) {
@@ -157,8 +191,8 @@ impl Screen {
                 if empty { dst.copy_from_slice(src); } else { for (d, s) in dst.iter_mut().zip(src) { d.over(*s); } }
                 empty = false;
             }
-            unsafe { at.row(line.as_ptr() as *const u32, line.len(), x0 as usize, row as usize, t.map, t.stride) }
-        }
+            unsafe { at.row(line.as_ptr() as *const u32, len, x, y, t.map, t.stride) }
+        });
     }
 }
 
@@ -175,6 +209,7 @@ impl Overlay {
     pub fn create(&mut self, kind: SurfaceKind) -> (u32, u32) {
         self.destroy();
         let s = self.scale120();
+        if let Err(e) = self.screen.wake() { eprintln!("quick-menu: kms: {e}"); }
         let logical = |px: u32| px * 120 / s;
         let physical = |l: u32| (l * s + 60) / 120;
         let (sw, sh) = (self.screen.at.get().width as u32, self.screen.at.get().height as u32);
@@ -235,9 +270,11 @@ impl Overlay {
             l.drawn = true;
             let region = region.ok_or("nothing drawn")?;
             if first { vec![(l.x, l.y, l.width, l.height)] } else {
-                region.iter().map(|(p, s)| (l.x + p.x, l.y + p.y, s.width as i32, s.height as i32)).collect()
+                region.iter().map(|(p, s)| (l.x + p.x, l.y + p.y, s.width as i32, s.height as i32)).collect::<Vec<_>>()
             }
         };
+        /* An event that changed nothing to see: no picture, no wait for it. */
+        if dirty.iter().all(|r| r.2 <= 0 || r.3 <= 0) { return Ok(()); }
         Ok(self.screen.present(dirty)?)
     }
 }

@@ -51,6 +51,15 @@ static SPLORE_AVAILABLE: AtomicBool = AtomicBool::new(false);
 const SPLORE_GAME_ID: &str = "__pico8_splore";
 /* Decoded covers kept in memory (LRU). */
 const COVER_CACHE_LIMIT: usize = 64;
+/* And at most this much of them: 1/64 of the memory, 6 to 16 MB. */
+fn cover_cache_bytes() -> usize {
+    static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        let kb = info.split_whitespace().nth(1).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1 << 20);
+        (kb * 1024 / 64).clamp(6 << 20, 16 << 20)
+    })
+}
 /* Grid rows above/below the visible ones whose covers are loaded. */
 const GRID_COVER_MARGIN_ROWS: i32 = 1;
 const SHELF_ASPECT: f32 = 1.6;
@@ -183,6 +192,9 @@ struct LibraryState {
     find_more: String,
     covers: HashMap<String, CoverState>,
     lru: VecDeque<String>,
+    /* Shapes of the covers dropped for a game: the cards keep their widths
+     * until the pictures are back, no row slides. */
+    lent_shapes: HashMap<String, f32>,
     notice_serial: u64,
 }
 
@@ -203,7 +215,8 @@ pub(crate) fn lend_covers(ui: &HomeWindow, lent: bool) {
         STATE.with(|st| {
             let mut st = st.borrow_mut();
             for key in st.covers.keys() { cover_wanted(key, false); }
-            st.covers.clear();
+            let covers = std::mem::take(&mut st.covers);
+            st.lent_shapes = covers.into_iter().filter_map(|(k, c)| if let CoverState::Ready(_, a, _) = c { Some((k, a)) } else { None }).collect();
             st.lru.clear();
         });
     }
@@ -227,6 +240,14 @@ pub(crate) fn lend_covers(ui: &HomeWindow, lent: bool) {
         build_find(ui);
     }
     crate::themelists::covers_changed(ui);
+}
+
+fn lent_shape(ui: &HomeWindow, path: &str) -> Option<f32> {
+    STATE.with(|st| {
+        let st = st.borrow();
+        if st.lent_shapes.is_empty() { return None; }
+        st.lent_shapes.get(&cover_key(path, cover_target(ui, false))).copied()
+    })
 }
 
 static COVER_QUEUE: OnceLock<Mutex<mpsc::Sender<(String, u32, f32)>>> = OnceLock::new();
@@ -919,13 +940,19 @@ fn trim_cover_cache(keep: &HashSet<String>) {
     STATE.with(|st| {
         let mut st = st.borrow_mut();
         let mut scan = st.lru.len();
-        while st.lru.len() > COVER_CACHE_LIMIT && scan > 0 {
+        let size = |c: Option<&CoverState>| match c {
+            Some(CoverState::Ready(img, ..)) => (img.size().width * img.size().height * 4) as usize,
+            _ => 0,
+        };
+        let mut bytes: usize = st.covers.values().map(|c| size(Some(c))).sum();
+        while (st.lru.len() > COVER_CACHE_LIMIT || bytes > cover_cache_bytes()) && scan > 0 {
             scan -= 1;
             let Some(key) = st.lru.pop_front() else { break };
             if keep.contains(&key) {
                 st.lru.push_back(key);
                 continue;
             }
+            bytes -= size(st.covers.get(&key));
             st.covers.remove(&key);
         }
     });
@@ -970,7 +997,7 @@ fn game_card(ui: &HomeWindow, snap: &LibSnapshot, g: &LibGame, load: bool) -> Ho
     let cover = if load { request_cover(ui, &g.cover, false) } else { None };
     let aspect = match &cover {
         Some((_, a)) => a.clamp(0.5, 1.8),
-        None => if g.aspect > 0.0 { g.aspect } else { system_aspect },
+        None => if let Some(a) = lent_shape(ui, &g.cover) { a.clamp(0.5, 1.8) } else if g.aspect > 0.0 { g.aspect } else { system_aspect },
     };
     /* A theme may give every game card one shape (game_card.aspect). */
     let aspect = crate::themes::card_aspect().unwrap_or(aspect);
