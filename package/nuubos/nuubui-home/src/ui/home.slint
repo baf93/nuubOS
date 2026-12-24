@@ -3783,8 +3783,9 @@ component ThemeGallery inherits Rectangle {
         visible: abs(i - root.index) <= 2;
         width: root.card-w * self.k;
         height: root.card-h * self.k;
-        x: (root.width - self.width) / 2 + (i - root.index) * root.step;
-        y: root.card-y + (root.card-h - self.height) / 2;
+        /* From the target size (an animated one restarts the move). */
+        x: (root.width - root.card-w * self.k) / 2 + (i - root.index) * root.step;
+        y: root.card-y + (root.card-h - root.card-h * self.k) / 2;
         opacity: self.on ? 1.0 : 0.45;
         animate x, width, height, opacity { duration: 180ms; easing: ease-out; }
         Rectangle {
@@ -4485,9 +4486,12 @@ component ThemeListView inherits Rectangle {
             : (root.height - root.l.ih) / 2;
         width: root.l.iw * self.sc;
         height: root.l.ih * self.sc;
-        /* Scaled around the card's centre; a shelf grows from its base. */
-        x: self.bx - (self.width - root.l.iw) / 2;
-        y: self.lay == 5 ? self.by - (self.height - root.l.ih) : self.by - (self.height - root.l.ih) / 2;
+        /* Scaled around the card's centre; a shelf grows from its base.
+         * From the target scale, not the animated size: reading it
+         * restarted the move every frame, so the cards that change size
+         * lagged and ran into their neighbours (the user 2026-12-24). */
+        x: self.bx - root.l.iw * (self.sc - 1) / 2;
+        y: self.lay == 5 ? self.by - root.l.ih * (self.sc - 1) : self.by - root.l.ih * (self.sc - 1) / 2;
         /* A wheel fades out before the list's edge, never cut. */
         property <length> edge: min(self.by, root.height - self.by - root.l.ih);
         opacity: self.lay == 3 ? min(max(0, 1 - abs(self.d) * 0.2), clamp((self.edge + root.l.ih * 0.6) / (root.l.ih * 0.8), 0, 1)) : 1;

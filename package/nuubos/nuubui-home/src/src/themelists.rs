@@ -526,6 +526,72 @@ pub fn move_focus(ui: &HomeWindow, action: &str) -> bool {
     moved
 }
 
+/* L1/R1 on an engine Home (2026-12-24, "reaching Moonlight or Steam Link
+ * is awful"): the previous or next list in reading order (top to bottom,
+ * then left to right), wrapping round, so every list is a press or two
+ * away whatever the theme's d-pad paths are. Empty lists are passed over. */
+pub fn jump_list(ui: &HomeWindow, delta: i32) -> bool {
+    let moved = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let mut order: Vec<usize> = (0..e.lists.len()).filter(|&i| !e.lists[i].cards.is_empty()).collect();
+        if order.len() < 2 {
+            return false;
+        }
+        /* Lists on about the same row (centres within a quarter of the
+         * shorter one) read left to right. */
+        order.sort_by(|&a, &b| {
+            let (la, lb) = (&e.lists[a].spec, &e.lists[b].spec);
+            let (ya, yb) = (la.y + la.h / 2.0, lb.y + lb.h / 2.0);
+            let tol = la.h.min(lb.h) / 4.0;
+            if (ya - yb).abs() <= tol {
+                la.x.total_cmp(&lb.x)
+            } else {
+                ya.total_cmp(&yb)
+            }
+        });
+        let at = order.iter().position(|&i| i == e.active).unwrap_or(0) as i32;
+        let next = order[(at + delta).rem_euclid(order.len() as i32) as usize];
+        if next == e.active {
+            return false;
+        }
+        e.active = next;
+        true
+    });
+    if moved {
+        refresh(ui);
+    }
+    moved
+}
+
+/* L2/R2: a screen of cards back or forward in the focused list, stopping
+ * at its first or last card (a long Recently Played no longer stands
+ * between the focus and the list beside it). */
+pub fn page_list(ui: &HomeWindow, delta: i32) -> bool {
+    let moved = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let a = e.active;
+        let Some(l) = e.lists.get_mut(a) else { return false };
+        let len = l.cards.len();
+        if len < 2 {
+            return false;
+        }
+        let across = l.spec.across();
+        let (span, item) = if across { (l.spec.w, l.iw + l.spec.gap) } else { (l.spec.h, l.ih + l.spec.gap) };
+        let cols = if l.spec.layout == GRID { l.cols.max(1) as usize } else { 1 };
+        let per = if item > 0.0 { (span / item).floor().max(1.0) as usize } else { 1 } * cols;
+        let next = if delta < 0 { l.focus.saturating_sub(per) } else { (l.focus + per).min(len - 1) };
+        if next == l.focus {
+            return false;
+        }
+        l.focus = next;
+        true
+    });
+    if moved {
+        refresh(ui);
+    }
+    moved
+}
+
 fn neighbour(lists: &[Live], from: usize, dir: usize) -> Option<usize> {
     let me = &lists[from];
     /* A named neighbour; an empty one (no collections yet) is passed

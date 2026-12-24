@@ -327,6 +327,9 @@ Everything above ships in nightly 4 (no nightly 5): a big nightly, then RCs to f
   - Quick Menu as a sheet (`quick_menu.variant: sheet`): the scroll's viewport now counts the sheet's 12 px margins (the last row went under the footer).
   - Studio "Sync with Console" (`ts-sync`, localStorage `nuubos.studio.sync`): off, `teSchedule` holds the change on the page (`TE.pending`, `TE.held`) until "Send to Console", the live view, or leaving the Studio sends it; a page close asks first.
   - Probe: 429 fields (all element kinds, a Home list's options, card template pieces via `template.N.key`); by hand: 18 steps incl. sync off/Send.
+- Round 7 (2026-12-24, the user: "l'animazione si compenetra"; "usabilità pessima se devo andare su Moonlight e Steam Link"):
+  - A card's `x`/`y` in ThemeListView come from its target scale (`sc`), never from its animated `width`/`height`: reading the animated size restarted the move at every frame and the growing card ran into its neighbours. Same in the theme gallery (`k`).
+  - Engine Home, for every theme: L1/R1 go to the previous/next list in reading order (rows by centre, then left to right; empty lists skipped; wraps), L2/R2 page the focused list by a screen of cards (themelists.rs `jump_list`, `page_list`). A theme's d-pad paths stay as they are; before, Kapow's and Gazette's apps were reachable only past the last Recently Played game.
 
 - system_list (2026-12-23): nuubOS has no systems page of its own (systems are a list of Home, which the engine lays out freely); a theme's `system_list` screen warns instead of being silently ignored.
 
