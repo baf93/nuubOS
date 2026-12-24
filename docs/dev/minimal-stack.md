@@ -319,6 +319,11 @@ run in Buildroot yet):
 - `i-slint-core` 0003: the walk over every `if`/`for` of the window, at each
   frame, is skipped while nothing it read has changed (29 % -> 4.5 % of a
   frame's time); dependency nodes are reused.
+- `i-slint-renderer-software` 0002: `clip` with round corners (the corners' pixels
+  are kept and put back around the curve). 0003: `transform-rotation` and
+  `transform-scale` (what is inside is drawn on a layer, then placed turned) and
+  linear gradients from one table (diagonal ones had a line in them).
+  Regenerate the last one with `proto/minimal/slint-patch.sh sw`.
 
 `kmsui.rs`: a picture slower than 11 ms is begun while the last one is on its
 way (else it misses every second refresh); no pixel is copied twice; free memory
@@ -398,6 +403,9 @@ add 1.58 before Linux with Fast Startup:
 | The rest of rcS waits for Home (S05nuubos-ui-first) | 4.51 | 6.1 |
 | Home started from S03, before USERDATA; Wi-Fi modules after Home | 3.76 | 5.35 |
 | Full speed and read-ahead from rcS, USERDATA beside S03 (storage-early.sh) | 3.52-3.60 | 5.1-5.2 |
+| The same with the default theme and the library of who signs in | 3.33 | 4.9 |
+| Home before every script (nuubos-first), panel, Wi-Fi card and USB hosts out of the kernel's way | 3.04 | 4.6 |
+| Program read ahead, charger asked through the power chip only | 2.70-2.82 | 4.3-4.4 |
 
 - Alone, cold caches, Home takes 1.7 from its start; beside the services 4.3. The
   price: the services come up about a second later than in nightly 4 (libraryd 6.7-7.4).
@@ -408,6 +416,36 @@ add 1.58 before Linux with Fast Startup:
 - RAM (PSS): Home + Quick Menu + compositor 79-83 MB against 221; available
   666-692 MB against 441. Heap and anonymous 57 MB of it.
 - `ui-direct.log` is a link to /dev/null: read `/proc/<nuubui-home>/fd/2`.
+
+## Home before every script (2026-12-24, second round on the CubeXX)
+- `nuubos-first` (nuubos-recovery `first.c`, first line of /etc/inittab, put there
+  by post-build.sh) mounts /proc, /sys, /run, /tmp and STATE, decides who is
+  signed in as S03 does, gives the kernel the seed of S01seedrng and runs
+  `home-first.sh`: splash, `nuubos-ui-launch`, then USERDATA. rcS calls
+  `S05nuubos-ui-first start` before its first script and waits for ui-ready (3 s at
+  most). Not in order = nothing started, the usual way: STATE not closed or with
+  errors (superblock), update on trial, rollback, reset, initial setup, safe mode,
+  diagnostic mode, two failed starts, switched on by the charger, labwc. Test:
+  `nuubos-recovery/tests/first.sh`.
+- Without the seed Home waited 1.6 s for the kernel's random numbers (ready at
+  3.3 s): S01 used to run before it.
+- Small files behind 10 MB of read-ahead wait for all of it: 0.5 s for
+  `nuubos-charge --check`. Read ahead the small ones first.
+- Kernel: panel power-on 0.28 s inside the DRM probe -> work queue (patch 0122);
+  `PWRSEQ_SIMPLE`, EHCI and OHCI modules, loaded by S02nuubos-probe. The Wi-Fi card
+  exists only after `modprobe pwrseq_simple`, and `wifi-probing` stays until
+  wlan0 is there: without either there is no Wi-Fi (seen once, saved through ADB).
+- The kept library is one per user (`library-<id>`): with another user's, Home
+  waited the whole 1.5 s for covers. Looks like a slow theme; it is not.
+- What is left inside Home is reading: from its first line to the theme 0.77 s at
+  boot, 0.26 with the files in memory. Its first screen touches 10 of 25 MB
+  (code 8.3 of 17.5, constants 0.6 of 4.9), scattered: 70 % of the 64 KiB blocks.
+  Built for size (`SMALL=1 build-home.sh`): 26.1 -> 19.3 MB, 10.5 -> 8.4
+  compressed, 0.1 s earlier but slower drawing, no gain in all: the drawing
+  code would have to stay at full optimization.
+- By hand on a console: the kernel is `lz4 -9 --content-size` (not `-l`: U-Boot
+  refuses it and starts the other slot), new modules need a new `modules.dep`, and a
+  new `nuubui-home.sqfs` is used after a restart only (the old one stays mounted).
 
 ## Boot order (2026-12-24, with `nuubos-ui-direct on`)
 - `S05nuubos-ui-first`: Home starts as soon as STATE and USERDATA are mounted,
@@ -428,7 +466,6 @@ add 1.58 before Linux with Fast Startup:
   the copy unpacked to RAM of the prototype its pages can be dropped. A plain
   `/usr/bin/nuubui-home` newer than it (a deploy) wins. Kernel: SQUASHFS_ZSTD,
   FILE_DIRECT, one decompressor per CPU.
-- Random numbers: S01seedrng already runs before all this, nothing to do.
 - Tests: `nuubos-recovery/tests/ui-first.sh`, `ui-direct.sh`, warm.rs. On the PC
   (`pc-run.py -w DIR -l SECONDS -u USER`): Home complete with no service up.
 - To check on the console: times (rcS writes each script's, diagnostic mode),
