@@ -635,3 +635,18 @@ new Home (no labwc), kernel #15, light U-Boot, slot b. NOT on it yet, in this or
    fallback. `screen.sh` can fail when many tests run beside it; alone it passes.
 7. Close `minimal-stack`: its worktree holds the build output in use, decide
    first where to build from.
+
+Seen by the maintainer while playing on the CubeXX (2026-12-24, evening), to fix
+for nightly 5. Causes below are read from the code, not checked yet:
+
+1. **HDMI plugged in with a game open: the game freezes until the cable is out**,
+   then goes on. On Home HDMI is found and works. Look at `move_to()`/`again()`
+   in `screen.c` and `output size -> configure()` in `gamewl.c` (does the game
+   still get its frame callbacks and buffer releases on the TV?).
+2. **RetroArch's notifications are huge.** Which ones is to be asked (ours are
+   drawn by nuubOS, RetroAchievements' are RetroArch widgets). To check:
+   `wl_output` in `gamewl.c` says 0x0 mm and scale 1; `video_font_size` is 32.
+3. **The volume bar goes on for ~1 s after the button is let go.** Suspect: every
+   key repeat is one `VOLUME KEY`, and `audiod` rewrites `nuubos.conf` with an
+   fsync at each step (`update_config`), so the repeats queue up. Idea: apply at
+   once, save once when the button is let go, drop repeats that are waiting.
