@@ -70,6 +70,14 @@ afterwards. A still 2 MB picture drawn by the first program: 1.08.
   bootloader 0.1.
 - PaperPlane's video, counted from the LED: logo ~1.7, full menu ~2.0; the
   button is held about a second before the LED.
+- PaperPlane's newer video (2026-12-24, clamshell, 30 fps, two starts), from the
+  red LED: LED no longer red 0.60-0.63, first picture 0.80-0.83, menu
+  0.87-0.90. The button is held ~2 s before the LED in the first start. Their
+  public sources (0.1.0, 2026-12-21) say "under 2 seconds" and show no change
+  that explains it: probably not published yet.
+- Their U-Boot options we do not have: `SYS_MALLOC_LEN` 4 MiB, no stored
+  environment, no network, USB, bootstd, no AXP regulator driver. Ours needs
+  fatload/fatwrite, `env import/export` and setexpr for the A/B slots.
 - `/dev/random` is ready only at ~1.8 s and nuubUI's hash maps wait for it:
   the saved seed has to be loaded first.
 - Kernel, still to cut: Wi-Fi SDIO probe 150 ms, framebuffer console 60-80 ms.
