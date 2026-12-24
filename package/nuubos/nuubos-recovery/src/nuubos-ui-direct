@@ -97,7 +97,8 @@ run()
             break
         fi
         sleep 0.2
-        I=$((I + 1))
+        # Home waits for the card, whose check may take long.
+        [ -e "$RUN/booting" ] && [ ! -e "$RUN/storage/ready" ] || I=$((I + 1))
     done
 
     KEEPER=""

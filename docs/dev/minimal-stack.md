@@ -387,7 +387,29 @@ line; sizes are the sums of the objects of the finished 7.4 build:
   BPF off: PortMaster and Pocket Native. Do not remove: COMPAT (32-bit ports), SCSI
   (USB storage), CGROUPS (portsd), DEBUG_FS (tests), `/dev/fb0` (S00/K11 splash).
 
-## Boot order (2026-12-24, PC only; with `nuubos-ui-direct on`)
+## First run on the console (CubeXX, 2026-12-24, nightly 4 + this branch, kernel with squashfs zstd)
+Seconds from the kernel's start to Home on screen (one or two starts each, +-0.1);
+add 1.58 before Linux with Fast Startup:
+
+| | Home | + 1.58 |
+|---|---|---|
+| Nightly 4 (labwc, ui-ready) | 7.53 | 9.1 |
+| Home first, everything else beside it | 7.12 | 8.7 |
+| The rest of rcS waits for Home (S05nuubos-ui-first) | 4.51 | 6.1 |
+| Home started from S03, before USERDATA; Wi-Fi modules after Home | 3.76 | 5.35 |
+| Full speed and read-ahead from rcS, USERDATA beside S03 (storage-early.sh) | 3.52-3.60 | 5.1-5.2 |
+
+- Alone, cold caches, Home takes 1.7 from its start; beside the services 4.3. The
+  price: the services come up about a second later than in nightly 4 (libraryd 6.7-7.4).
+- Next limit: the card. SD1 runs at 50 MHz without UHS (at most ~25 MB/s), so
+  every MB before Home costs ~0.04 s: kernel 11 MB, nuubui-home.sqfs 10 MB.
+- Kernel, start to the first script 1.06: SDIO card 0.145, text console 0.05, SD card
+  init 0.04, init's own steps (inittab) ~0.3.
+- RAM (PSS): Home + Quick Menu + compositor 79-83 MB against 221; available
+  666-692 MB against 441. Heap and anonymous 57 MB of it.
+- `ui-direct.log` is a link to /dev/null: read `/proc/<nuubui-home>/fd/2`.
+
+## Boot order (2026-12-24, with `nuubos-ui-direct on`)
 - `S05nuubos-ui-first`: Home starts as soon as STATE and USERDATA are mounted,
   before udev, the modules and every service, from the cached blocks; inputd and
   statusd start with it (buttons, clock, battery: they need only /dev and /sys,

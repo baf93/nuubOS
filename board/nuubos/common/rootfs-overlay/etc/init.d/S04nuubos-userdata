@@ -3,6 +3,7 @@
 . /usr/lib/nuubos/exfat-health.sh
 . /usr/lib/nuubos/partitions.sh
 . /usr/lib/nuubos/userdata.sh
+. /usr/lib/nuubos/storage-early.sh
 
 MOUNT_DIR=/userdata
 USERDATA_LABEL=NUUBOS_DATA
@@ -270,7 +271,8 @@ prepare_layout()
     #
     nuubos_userdata_prepare_users "$MOUNT_DIR" || return 1
 
-    sync
+    # On the card, without holding up Home.
+    sync &
 }
 
 start_userdata()
@@ -325,6 +327,9 @@ start_userdata()
 
 case "${1:-}" in
     start)
+        nuubos_storage_early_result S04nuubos-userdata
+        RC=$?
+        [ "$RC" -eq 100 ] || exit "$RC"
         start_userdata
         ;;
     stop)

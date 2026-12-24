@@ -6894,7 +6894,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         kmsui::on_lend(move |game| if let Some(ui) = weak.upgrade() { library::lend_covers(&ui, game); });
     }
-    if warm::on() { warm_start(&ui, &user_picker_active); }
+    if warm::on() {
+        warm::storage();
+        kmsui::mark("storage");
+        warm_start(&ui, &user_picker_active);
+    }
     refresh_users(&ui,&user_picker_active); refresh_regional(&ui);
     /* Also with nobody signed in yet: the user picker wears the last
      * user's Mood (themes::apply_active). */

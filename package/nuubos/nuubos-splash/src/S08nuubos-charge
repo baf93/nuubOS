@@ -6,6 +6,12 @@
 
 case "${1:-}" in
     start)
+        # Not at full speed (rcS) for as long as the battery charges.
+        B=/run/nuubos/boot-governor
+        if [ -e "$B" ] && ! /usr/bin/nuubos-charge --check >/dev/null 2>&1; then
+            cat "$B" > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+            rm -f "$B"
+        fi
         /usr/bin/nuubos-charge >/run/nuubos/charge.log 2>&1
         ;;
     stop|restart)

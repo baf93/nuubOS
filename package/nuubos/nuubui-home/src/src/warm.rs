@@ -55,6 +55,14 @@ pub fn wait_for(socket: &str) {
     }
 }
 
+/* Home starts while USERDATA is still being checked and mounted: to be
+ * called before anything of it is read (themes, covers, avatars). Until S50
+ * at most: without the card Home comes up as it can. */
+pub fn storage() {
+    let there = |f: &str| std::path::Path::new("/run/nuubos").join(f).exists();
+    while there("booting") && !there("storage/ready") { std::thread::sleep(std::time::Duration::from_millis(5)); }
+}
+
 #[cfg(test)]
 mod tests {
     use super::user_of;

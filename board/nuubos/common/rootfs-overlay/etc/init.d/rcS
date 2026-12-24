@@ -15,6 +15,16 @@ for q in /sys/block/mmcblk*/queue/scheduler; do
 	[ -w "$q" ] && echo bfq > "$q" 2>/dev/null &&
 		echo "${q%/queue/scheduler}" >> /run/boot-bfq
 done
+# Full speed until Home is there (S50nuubos-ui, or S08nuubos-charge for the
+# charge screen, puts the governor back), and nuubUI read ahead from the card
+# while the first scripts run (docs/dev/minimal-stack.md "Boot order").
+G=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+if [ -w "$G" ]; then
+	mkdir -p /run/nuubos
+	cat "$G" > /run/nuubos/boot-governor
+	echo performance > "$G"
+fi
+cat /usr/lib/nuubos/nuubui-home.sqfs > /dev/null 2>&1 &
 for i in /etc/init.d/S??*; do
 
 	# Ignore dangling symlinks (if any).

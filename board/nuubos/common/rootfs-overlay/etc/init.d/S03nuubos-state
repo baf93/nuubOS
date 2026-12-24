@@ -715,6 +715,20 @@ prepare_ssh()
     migrate_ssh_root || return 1
 }
 
+# Without labwc (S05nuubos-ui-first) Home starts here, and USERDATA beside it
+# and beside the rest of this script: Home waits only for that. S04 and S05
+# find it done, or wait for it (storage-early.sh).
+home_first()
+{
+    /etc/init.d/S05nuubos-ui-first early
+    [ -e /run/nuubos/ui-first ] || return 0
+    . /usr/lib/nuubos/storage-early.sh
+    mkdir -p "$NUUBOS_EARLY"
+    : > "$NUUBOS_EARLY/S04nuubos-userdata"
+    : > "$NUUBOS_EARLY/S05nuubos-storage"
+    nuubos_storage_early </dev/null &
+}
+
 start_state()
 {
     mount_state || return 1
@@ -730,6 +744,8 @@ start_state()
     prepare_layout || return 1
     init_config || return 1
     init_users || return 1
+    # Home itself needs nothing of what follows.
+    [ "${1:-}" != boot ] || home_first
     migrate_network || return 1
     prepare_runtime_dns || return 1
     migrate_bluetooth || return 1
@@ -740,7 +756,7 @@ start_state()
 
 case "${1:-}" in
     start)
-        start_state
+        start_state boot
         ;;
     stop)
         ;;

@@ -19,6 +19,17 @@ done
 mkdir -p /run/nuubos
 : > /run/nuubos/wifi-probing
 (
+    # Without labwc Home comes first: it is known at S03 (ui-first).
+    I=0
+    while [ ! -e /run/nuubos/ui-first ] && [ ! -e /run/nuubos/storage/ready ] && [ "$I" -lt 40 ]; do
+        sleep 0.1
+        I=$((I + 1))
+    done
+    I=0
+    while [ -e /run/nuubos/ui-first ] && [ ! -e /run/nuubos/ui-ready ] && [ "$I" -lt 50 ]; do
+        sleep 0.1
+        I=$((I + 1))
+    done
     modprobe rtw88_8821cs 2>/dev/null
     rm -f /run/nuubos/wifi-probing
     modprobe hci_uart 2>/dev/null

@@ -3,6 +3,7 @@
 . /usr/lib/nuubos/exfat-health.sh
 . /usr/lib/nuubos/partitions.sh
 . /usr/lib/nuubos/userdata.sh
+. /usr/lib/nuubos/storage-early.sh
 
 STATUS_DIR=/run/nuubos/storage
 STATUS_FILE="$STATUS_DIR/storage.status"
@@ -356,6 +357,9 @@ start_storage()
 
 case "${1:-}" in
     start)
+        nuubos_storage_early_result S05nuubos-storage
+        RC=$?
+        [ "$RC" -eq 100 ] || exit "$RC"
         start_storage
         ;;
     restart)
