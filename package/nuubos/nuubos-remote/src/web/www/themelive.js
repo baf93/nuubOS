@@ -11,31 +11,67 @@
  * four screen shapes stays as the "All Shapes" mode (themestudio.js). */
 
 const TL = {
-  mode: 'live', map: null, stamp: 0, busy: false, offline: false, part: null, idx: -1, hover: null,
+  mode: 'shapes', map: null, stamp: 0, busy: false, offline: false, part: null, idx: -1, hover: null,
   timer: null, queued: false, cls: null, drag: null,
 };
 
 /* What a component of theme.json offers (the compiler's checks). */
+/* Fields that change nothing in the part's current setup, left out of
+ * its panel (a pill toast has round ends, a frame's stacking needs a
+ * frame, ...). */
+const TL_HIDE = {
+  toast: { radius: (c) => (c.variant || 'pill') === 'pill' },
+  osd: { radius: (c) => c.variant === 'pill' || c.variant === 'bar', border: (c) => c.variant === 'bar', border_w: (c) => c.variant === 'bar' },
+  game_card: { frame_on_top: (c) => !c.frame, window: (c) => !c.frame, ink_width: (c) => !c.ink, offset: (c) => !c.ink || !!c.frame,
+    caption_fill: (c) => !c.caption, caption_ink: (c) => !c.caption, tilt: (c) => !c.caption && !c.sticker },
+  list_row: { radius: (c) => c.variant === 'pill' || c.variant === 'flat' },
+  section_title: { decoration_color: (c) => !c.decoration || c.decoration === 'none' },
+  toggle: { knob_size: (c) => c.variant === 'checkbox' || c.variant === 'radio', knob_off_size: (c) => c.variant === 'checkbox' || c.variant === 'radio',
+    width: (c) => c.variant === 'checkbox' || c.variant === 'radio' },
+  slider: { knob: (c) => c.knob_shape === 'none', knob_size: (c) => c.knob_shape === 'none', knob_border: (c) => c.knob_shape === 'none', knob_border_w: (c) => c.knob_shape === 'none' },
+};
 const TL_SCHEMA = {
   game_card: [['radius', 'corner'], ['ink', 'color'], ['ink_width', 'num', 0, 8, 1], ['offset', 'num', 0, 12, 1],
     ['texture', 'image'], ['caption', 'bool'], ['caption_fill', 'color'], ['caption_ink', 'color'], ['sticker', 'image'],
     ['tilt', 'num', -6, 6, 1], ['frame', 'image'], ['window', 'window'], ['frame_on_top', 'bool'], ['lift', 'num', -24, 24, 1],
     ['aspect', 'aspect']],
   focus: [['variant', 'enum', ['ring', 'border']], ['color', 'color'], ['width', 'num', 1, 8, 1]],
-  list_row: [['variant', 'enum', ['card', 'flat', 'pill']], ['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color']],
-  chevron: [['variant', 'enum', ['arrow', 'triangle', 'plus', 'none']], ['color', 'color']],
-  section_title: [['size', 'num', 11, 20, 1], ['weight', 'num', 300, 900, 100], ['uppercase', 'bool'], ['color', 'color'], ['fill', 'color']],
-  button: [['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color']],
-  toggle: [['variant', 'enum', ['switch', 'square']], ['color', 'color']],
-  slider: [['variant', 'enum', ['line', 'thin']], ['color', 'color']],
-  popup: [['radius', 'corner'], ['fill', 'color']],
-  toast: [['variant', 'enum', ['pill', 'card']], ['radius', 'corner'], ['fill', 'color'],
-    ['icon', 'enum', ['round', 'square', 'none']], ['position', 'enum', ['top_left', 'top_center', 'top_right']]],
-  quick_menu: [['radius', 'corner'], ['fill', 'color']],
+  list_row: [['variant', 'enum', ['card', 'flat', 'pill']], ['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color'],
+    ['text', 'color'], ['focus_text', 'color'], ['detail', 'color'], ['value', 'color'], ['border', 'color'],
+    ['border_w', 'num', 0, 6, 1], ['size', 'num', 12, 24, 1, 17], ['weight', 'num', 300, 900, 100, 400], ['font', 'enum', ['ui', 'title']],
+    ['separator', 'color'], ['uppercase', 'bool']],
+  chevron: [['variant', 'enum', ['arrow', 'triangle', 'plus', 'none']], ['color', 'color'], ['size', 'num', 12, 32, 1, 22]],
+  section_title: [['size', 'num', 11, 20, 1], ['weight', 'num', 300, 900, 100], ['uppercase', 'bool'], ['color', 'color'], ['fill', 'color'],
+    ['font', 'enum', ['ui', 'title']], ['decoration', 'enum', ['none', 'line', 'underline']], ['decoration_color', 'color'],
+    ['letter_spacing', 'num', 0, 4, 1, 0]],
+  button: [['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color'], ['text', 'color'], ['focus_text', 'color'],
+    ['border', 'color'], ['border_w', 'num', 0, 6, 1], ['weight', 'num', 300, 900, 100, 600], ['font', 'enum', ['ui', 'title']],
+    ['size', 'num', 12, 22, 1, 16], ['uppercase', 'bool'], ['shadow', 'num', 0, 12, 1, 0]],
+  toggle: [['variant', 'enum', ['switch', 'square', 'checkbox', 'radio']], ['color', 'color'], ['off', 'color'], ['knob', 'color'], ['knob_off', 'color'],
+    ['width', 'num', 28, 80, 1, 44], ['height', 'num', 14, 40, 1, 24], ['knob_size', 'num', 4, 36, 1, 18], ['knob_off_size', 'num', 4, 36, 1, 12],
+    ['border', 'color'], ['border_w', 'num', 0, 4, 1, 2], ['icon', 'enum', ['none', 'check', 'dot']], ['shadow', 'num', 0, 8, 1, 0]],
+  slider: [['variant', 'enum', ['line', 'thin']], ['color', 'color'], ['track', 'color'], ['knob', 'color'],
+    ['knob_shape', 'enum', ['bar', 'round', 'square', 'none']], ['thickness', 'num', 2, 14, 1, 4],
+    ['knob_size', 'num', 6, 32, 1, 14], ['radius', 'num', 0, 12, 1, 4], ['knob_border', 'color'], ['knob_border_w', 'num', 0, 4, 1, 0]],
+  popup: [['radius', 'corner'], ['fill', 'color'], ['border', 'color'], ['border_w', 'num', 0, 6, 1]],
+  toast: [['variant', 'enum', ['pill', 'card']], ['radius', 'corner'], ['fill', 'color'], ['text', 'color'],
+    ['border', 'color'], ['border_w', 'num', 0, 6, 1],
+    ['icon', 'enum', ['round', 'square', 'none']],
+    ['position', 'enum', ['top_left', 'top_center', 'top_right', 'bottom_left', 'bottom_center', 'bottom_right']]],
+  quick_menu: [['variant', 'enum', ['panel', 'sheet']], ['side', 'enum', ['left', 'right']], ['radius', 'corner'], ['fill', 'color'], ['border', 'color'], ['border_w', 'num', 0, 6, 1]],
+  settings_menu: [['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color'], ['text', 'color'], ['focus_text', 'color'],
+    ['font', 'enum', ['ui', 'title']]],
+  page_title: [['color', 'color'], ['size', 'num', 18, 36, 1, 26], ['weight', 'num', 300, 900, 100, 700], ['font', 'enum', ['ui', 'title']]],
+  app_page: [['variant', 'enum', ['gradient', 'solid', 'none']], ['color', 'color']],
+  osd: [['variant', 'enum', ['card', 'pill', 'bar']], ['position', 'enum', ['bottom', 'top', 'center']], ['radius', 'corner'],
+    ['fill', 'color'], ['text', 'color'], ['border', 'color'], ['border_w', 'num', 0, 6, 1]],
+  keyboard: [['radius', 'corner'], ['fill', 'color'], ['key', 'color'], ['key_focus', 'color'], ['text', 'color']],
   user_picker: [['variant', 'enum', ['carousel', 'list', 'grid']], ['avatar', 'enum', ['rounded', 'circle', 'square']],
     ['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color']],
-  top_bar: [['variant', 'enum', ['default', 'minimal']], ['zones', 'zones']],
-  bottom_bar: [['variant', 'enum', ['default', 'minimal']], ['zones', 'zones']],
+  top_bar: [['variant', 'enum', ['default', 'minimal']], ['zones', 'zones'], ['text', 'color'], ['size', 'num', 12, 28, 1, 19],
+    ['weight', 'num', 300, 900, 100, 500], ['font', 'enum', ['ui', 'title']], ['uppercase', 'bool']],
+  bottom_bar: [['variant', 'enum', ['default', 'minimal']], ['zones', 'zones'], ['text', 'color'], ['size', 'num', 11, 24, 1, 16],
+    ['weight', 'num', 300, 900, 100, 500], ['font', 'enum', ['ui', 'title']], ['uppercase', 'bool'], ['show', 'enum', ['both', 'icon', 'label']]],
 };
 /* The colours each part is drawn with (Mood tokens). */
 const TL_TOKENS = {
@@ -46,6 +82,8 @@ const TL_TOKENS = {
   user_picker: ['surface', 'text', 'avatar-fill'], top_bar: ['text', 'text-secondary', 'success', 'danger'],
   bottom_bar: ['text-secondary', 'accent'], panel: ['surface', 'text', 'text-secondary'],
   chip: ['accent-muted', 'accent-text', 'border-soft', 'notice'],
+  settings_menu: ['surface', 'text-secondary', 'focus-fill'], page_title: ['text'], app_page: ['accent'],
+  osd: ['surface', 'text', 'accent'], keyboard: ['surface', 'text', 'accent'],
 };
 const TL_ALL_TOKENS = ['accent', 'accent-light', 'accent-muted', 'accent-text', 'focus-fill', 'text', 'text-secondary',
   'text-dim', 'text-faint', 'text-disabled', 'background', 'surface', 'border', 'border-soft', 'warning', 'success',
@@ -75,6 +113,11 @@ const TL_WORDS = {
   texture: 'tl_texture', caption: 'tl_caption', caption_fill: 'tl_caption_fill', caption_ink: 'tl_caption_ink',
   sticker: 'tl_sticker', tilt: 'tl_tilt', frame: 'tl_frame', window: 'tl_window', frame_on_top: 'tl_frame_top',
   lift: 'tl_lift', aspect: 'tl_aspect',
+  text: 'te_text', focus_text: 'tl_focus_text', detail: 'tl_detail_ink', value: 'tl_value_ink', border_w: 'tl_border_w',
+  font: 'tl_font', ui: 'tl_font_ui', title: 'tl_font_title', off: 'tl_off_color', knob: 'tl_knob',
+  side: 'tl_side', panel: 'tl_panel', sheet: 'tl_sheet', glyph: 'tl_glyph', image: 'tl_image', bottom_left: 'tl_bottom_left', bottom_center: 'tl_bottom_center', bottom_right: 'tl_bottom_right',
+  gradient: 'tl_gradient', solid: 'tl_solid', bottom: 'tl_bottom', top: 'tl_top', key: 'tl_key', key_focus: 'tl_key_focus',
+  knob_off: 'tl_knob_off', track: 'tl_track', knob_shape: 'tl_knob_shape', bar: 'tl_knob_bar', thickness: 'tl_thickness',
   user: 'tl_i_user', clock: 'ts_clock', controllers: 'tl_i_controllers', audio: 'tl_i_audio', wifi: 'tl_i_wifi',
   battery: 'ts_battery', battery_percent: 'tl_i_battery_percent', confirm: 'tl_i_confirm', details: 'tl_i_details',
   back: 'tl_i_back', find: 'tl_i_find', settings: 'tl_i_settings', menu: 'tl_i_menu',
@@ -82,6 +125,10 @@ const TL_WORDS = {
   tiny: 'tl_c_tiny', small: 'tl_c_small', medium: 'tl_c_medium', large: 'tl_c_large', huge: 'tl_c_huge',
   navigation: 'tl_s_navigation', select: 'tl_s_select', error: 'tl_s_error', launch: 'tl_s_launch',
   'quick-settings': 'tl_s_quick', screenshot: 'tl_s_screenshot',
+  height: 'ts_h', knob_size: 'tl_knob_size', knob_off_size: 'tl_knob_off_size', checkbox: 'tl_checkbox', radio: 'tl_radio',
+  check: 'tl_check', dot: 'tl_dot', shadow: 'tl_shadow', knob_border: 'tl_knob_border', knob_border_w: 'tl_knob_border_w',
+  separator: 'tl_separator', decoration: 'tl_decoration', underline: 'tl_underline', decoration_color: 'tl_decoration_color',
+  letter_spacing: 'tl_letter_spacing', show: 'ts_hint_show', both: 'ts_hint_both', label: 'ts_hint_label',
 };
 const tlWord = (w) => T(TL_WORDS[w] || w);
 const tlPartName = (p) => (p.startsWith('el:') ? T('tl_p_el') : T('tl_p_' + p));
@@ -191,7 +238,7 @@ function tlSelect(part, idx, paint = true) {
   } else {
     TS.sel = null;
   }
-  if (paint) tlPaint();
+  if (paint) tsRepaint();
 }
 
 function tlStage(view) {
@@ -424,20 +471,27 @@ function tlPartPanel(o, colors) {
   const same = tlParts().filter((p) => p.p === part).length;
   if (same > 1) nodes.push(h('p', { class: 'ts-hint', text: T('tl_all_same', same) }));
   if (part === 'background') {
-    nodes.push(...tsBackgroundPanel(o, colors));
+    nodes.push(...tsBackgroundPanel(o, colors), ...tlSystemArt('background'));
     nodes.push(h('h3', { text: T('tl_colors_here') }), tlTokenChips(TL_TOKENS.background, colors));
     return nodes;
   }
   const schema = TL_SCHEMA[part];
   if (schema) {
     const comp = tlComp(o, part);
-    for (const [key, type, a, b, step] of schema) {
+    /* The bar's look and zones only shape nuubOS's own bar: when every
+     * page draws the theme's bars they would change nothing. */
+    const barParts = ['top_bar', 'bottom_bar'];
+    const native = TS_PAGES.some((pg) => !(o.screens && o.screens[pg.id] && o.screens[pg.id].bars === 'theme'));
+    if (barParts.includes(part) && !native) nodes.push(h('p', { class: 'ts-hint', text: T('ts_bar_words_only') }));
+    for (const [key, type, a, b, step, def] of schema) {
+      if (barParts.includes(part) && !native && (key === 'variant' || key === 'zones')) continue;
+      if (TL_HIDE[part] && TL_HIDE[part][key] && TL_HIDE[part][key](comp.cur, o)) continue;
       const cur = comp.cur[key];
       const set = (v) => tlSetComp(part, (c) => { c[key] = v; });
       if (type === 'enum') nodes.push(tlSeg(tlWord(key), a.map((v) => [v, tlWord(v)]), cur, set, 'tl-' + part + key));
       else if (type === 'color') nodes.push(tsSwatch(tlWord(key), cur, colors, set));
       else if (type === 'corner') nodes.push(tlCornerField(tlWord(key), cur, set));
-      else if (type === 'num') nodes.push(tsSlider(tlWord(key), cur === undefined || cur === '' ? Math.max(a, 0) : Number(cur), a, b, set));
+      else if (type === 'num') nodes.push(tsSlider(tlWord(key), cur === undefined || cur === '' ? (def !== undefined ? def : Math.max(a, 0)) : Number(cur), a, b, set));
       else if (type === 'image') nodes.push(tlImageField(part, key, cur, set));
       else if (type === 'window') nodes.push(...tlWindowField(cur, set));
       else if (type === 'aspect') {
@@ -448,6 +502,7 @@ function tlPartPanel(o, colors) {
       else if (type === 'bool') nodes.push(tlSeg(tlWord(key), [[true, T('tl_on')], [false, T('tl_off')]], cur, set, 'tl-' + part + key));
       else if (type === 'zones') nodes.push(...tlZones(part, comp, colors));
     }
+    if (part === 'game_card') nodes.push(...tlSystemArt('logo'));
     if (Object.keys(comp.own).length) {
       nodes.push(button(T('tl_reset_part'), () => tsEdit((x) => { if (x.components) delete x.components[part]; }), { icon: 'rotate-left', key: 'tl-reset-' + part }));
     }
@@ -483,6 +538,66 @@ function tlImageField(part, key, cur, set) {
   return h('div', { class: 'tl-zone' }, h('span', { text: tlWord(key) }),
     button(cur ? T('tl_replace') : T('tl_upload'), pick, { icon: 'image', key: 'tl-img-' + part + key }),
     cur ? button(T('tl_none'), () => set(undefined), { key: 'tl-img-x-' + part + key }) : null);
+}
+
+/* A picture for the system on the console's screen (theming.md
+ * "Per-system art"): its background (background.systems) or its logo
+ * on the system cards (system_logo.images). Without a system on screen,
+ * a hint says how to get one. */
+function tlSystemArt(kind) {
+  const o = tsDoc();
+  /* The system: the one picked here, else the one on the console. */
+  const sys = TS.sys || (TL.map && TL.map.system) || '';
+  const comp = kind === 'background' ? 'background' : 'system_logo';
+  const key = kind === 'background' ? 'systems' : 'images';
+  const map = ((o.components || {})[comp] || {})[key] || {};
+  const nodes = [h('h3', { text: T(kind === 'background' ? 'tl_sys_bg' : 'tl_sys_logo') })];
+  const count = Object.keys(map).length;
+  if (count) nodes.push(h('p', { class: 'ts-hint', text: T('tl_sys_count', count) }));
+  if (!TS.systems) {
+    TS.systems = [];
+    get('library').then((l) => { TS.systems = rows(l.system).map((r) => [r[0], r[1]]); tsRepaint(); }).catch(() => {});
+  }
+  const pickSys = h('select', { class: 'input ts-sys', 'aria-label': T('tl_sys_pick'), data: { key: 'tl-sys-pick-' + kind } },
+    h('option', { value: '', text: T('tl_sys_pick') }),
+    ...TS.systems.map(([id, name]) => h('option', { value: id, text: (map[id] ? '● ' : '') + name, selected: id === sys ? true : null })));
+  pickSys.addEventListener('change', () => { TS.sys = pickSys.value; tsRepaint(); });
+  nodes.push(pickSys);
+  if (!sys) {
+    nodes.push(h('p', { class: 'ts-hint', text: T('tl_sys_hint2') }));
+    return nodes;
+  }
+  const set = (v) => tsEdit((x) => {
+    x.components = x.components || {};
+    const c = x.components[comp] = x.components[comp] || {};
+    c[key] = c[key] || {};
+    if (v) c[key][sys] = v; else delete c[key][sys];
+    if (!Object.keys(c[key]).length) delete c[key];
+    if (comp === 'system_logo') { if (c.images && !c.variant) c.variant = 'image'; else if (!c.images && c.variant === 'image') delete c.variant; }
+  });
+  if (comp === 'system_logo') {
+    const v = ((o.components || {}).system_logo || {}).variant;
+    nodes.push(tlSeg(T('tl_sys_logo_kind'), [['glyph', tlWord('glyph')], ['text', tlWord('text')], ['image', tlWord('image')]], v,
+      (nv) => tsEdit((x) => { x.components = x.components || {}; const c = x.components.system_logo = x.components.system_logo || {}; if (nv) c.variant = nv; else delete c.variant; }), 'tl-sys-logo-'));
+  }
+  const pick = () => {
+    const input = h('input', { type: 'file', accept: '.png,.jpg,.jpeg' });
+    input.addEventListener('change', async () => {
+      const f = input.files[0];
+      if (!f) return;
+      const ext = /\.jpe?g$/i.test(f.name) ? '.jpg' : '.png';
+      const name = (kind === 'background' ? 'img/bg-' : 'img/logo-') + sys + ext;
+      try { await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true }); } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
+      set(name);
+    });
+    input.click();
+  };
+  const cur = map[sys];
+  const sysName = (TS.systems.find(([id]) => id === sys) || [])[1] || (TL.map && TL.map.system === sys && TL.map.system_name) || sys;
+  nodes.push(h('div', { class: 'tl-zone' }, h('span', { text: sysName }),
+    button(cur ? T('tl_replace') : T('tl_upload'), pick, { icon: 'image', key: 'tl-sys-' + kind }),
+    cur ? button(T('tl_none'), () => set(undefined), { key: 'tl-sys-x-' + kind }) : null));
+  return nodes;
 }
 
 /* Where the art sits inside a card's frame: x, y, width, height in % of
@@ -610,22 +725,53 @@ function tlElementPanel(o, colors) {
   const set = (fn) => tsEdit((x) => { const t = tsOwnEls(x, TS.page).find((y) => y.id === TS.sel); if (t) fn(t, x); });
   /* The list is drawn by nuubOS's rows / grid / pages: no look of its own. */
   if (e0.kind === 'list') return base;
-  const extra = [h('h3', { text: T('tl_look') }),
-    tsSlider(T('tl_opacity'), Math.round((e0.opacity === undefined ? 1 : Number(e0.opacity)) * 100), 5, 100, (v) => set((t) => { if (v >= 100) delete t.opacity; else t.opacity = v / 100; }))];
-  if (e0.kind === 'rect') {
-    extra.push(tsSwatch(T('tl_border'), e0.border, colors, (v) => set((t) => { t.border = v; if (!t.border_w) t.border_w = 2; })),
-      tsSlider(T('tl_border_w'), Number(e0.border_w) || 0, 0, 16, (v) => set((t) => { if (v) t.border_w = v; else { delete t.border_w; delete t.border; } })),
-      tsSlider(T('tl_shadow'), Number(e0.shadow) || 0, 0, 32, (v) => set((t) => { if (v) t.shadow = v; else delete t.shadow; })));
+  const extra = [h('h3', { text: T('tl_look') })];
+  /* Shown or hidden (the eye of the layers too): kept in the theme. */
+  if (tsCanDelete(o, e0)) {
+    extra.push(tlSeg(T('ts_visible'), [[true, T('tl_on')], [false, T('tl_off')]], !e0.hidden,
+      (v) => v !== undefined && set((t) => { if (v) delete t.hidden; else t.hidden = true; }), 'tl-vis-'));
   }
+  extra.push(tsSlider(T('tl_opacity'), Math.round((e0.opacity === undefined ? 1 : Number(e0.opacity)) * 100), 5, 100, (v) => set((t) => { if (v >= 100) delete t.opacity; else t.opacity = v / 100; })));
+  if (e0.kind === 'rect') extra.push(...tsRectStyle(e0, set, colors));
   if (['text', 'clock'].includes(e0.kind)) {
     extra.push(tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], e0.weight, (v) => set((t) => { if (v) t.weight = v; else delete t.weight; }), 'tl-w'),
       tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align, (v) => set((t) => { if (v) t.align = v; else delete t.align; }), 'tl-al'));
+  }
+  if (['text', 'clock'].includes(e0.kind)) extra.push(...tsTextFont(e0, set, 'tl-tf-'), ...tsTextBox(e0, set, colors, 'tl-tb-', { wrap: e0.kind === 'text' }));
+  if (['caption', 'description'].includes(e0.kind)) {
+    extra.push(...tsTextFont(e0, set, 'tl-cf-'), ...tsTextBox(e0, set, colors, 'tl-cb-', { valign: false, wrap: false }).slice(0, 1));
+  }
+  /* Pictures: how they fill the box, corners, an outline. */
+  if (e0.kind === 'image' || e0.kind === 'logo') {
+    extra.push(tsFitSeg(e0, set, 'tl-im', 'contain'),
+      tsSlider(T('ts_radius'), Number(e0.radius) || 0, 0, 60, (v) => set((t) => { if (v) t.radius = v; else delete t.radius; })));
+  }
+  if (e0.kind === 'cover') extra.push(tsFitSeg(e0, set, 'tl-cv', 'contain'));
+  if (e0.kind === 'backdrop') extra.push(tsFitSeg(e0, set, 'tl-bd', 'cover'));
+  if (e0.kind === 'cover') {
+    extra.push(tsSwatch(T('tl_border'), e0.border, colors, (v) => set((t) => { t.border = v; if (!t.border_w) t.border_w = 2; })),
+      tsSlider(T('tl_border_w'), Number(e0.border_w) || 0, 0, 16, (v) => set((t) => { if (v) t.border_w = v; else { delete t.border_w; delete t.border; } })));
+  }
+  /* The words of a bar piece or a button hint: colour, size, weight,
+   * font, capitals (the user: "cambiare il font ... delle scritte"). */
+  if (['user', 'battery_percent', 'hint'].includes(e0.kind)) {
+    extra.push(h('h3', { text: T('ts_words') }),
+      tsSwatch(T('ts_bg_color'), e0.color, colors, (v) => set((t) => { if (v) t.color = v; else delete t.color; })),
+      tsSlider(T('ts_size'), Number(e0.font_size) || (e0.kind === 'hint' ? 16 : 19), 10, 32, (v) => set((t) => { t.font_size = v; })),
+      tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], e0.weight, (v) => set((t) => { if (v) t.weight = v; else delete t.weight; }), 'tl-ww'),
+      ...tsTextFont(e0, set, 'tl-wf-'));
+  }
+  if (e0.kind === 'hint') {
+    extra.push(tlSeg(T('ts_hint_show'), [['both', T('ts_hint_both')], ['icon', T('ts_hint_icon')], ['label', T('ts_hint_label')]], e0.show || 'both',
+      (v) => v && set((t) => { if (v === 'both') delete t.show; else t.show = v; }), 'tl-hs-'),
+    h('p', { class: 'ts-hint', text: T('ts_hint_ctx_' + (e0.bind || 'confirm')) }));
   }
   if (e0.kind === 'text') {
     extra.push(h('div', { class: 'ts-style' }, h('span', { text: T('tl_bind') }),
       h('div', { class: 'ts-seg' }, ...TS_TEXT_BINDS.map(([v, key]) => h('button', {
         type: 'button', class: (e0.bind || '') === v ? 'on' : '', text: T(key), data: { key: 'tl-bind-' + v },
         on: { click: () => set((x) => { if (v) x.bind = v; else delete x.bind; if (!v && !x.text) x.text = T('ts_text'); }) } })))));
+    if (['game.year', 'game.genre', 'game.players'].includes(e0.bind)) extra.push(h('p', { class: 'ts-hint', text: T('ts_b_details_only') }));
   }
   const at = base.findIndex((n) => n && n.classList && n.classList.contains('ts-row'));
   if (at >= 0) base.splice(at, 0, ...extra); else base.push(...extra);
@@ -659,7 +805,7 @@ function tlPartsList() {
   for (const [i, p] of tlParts().entries()) if (!seen.some((s) => s.p === p.p)) seen.push({ p: p.p, i });
   if (!seen.find((s) => s.p === 'background')) seen.unshift({ p: 'background', i: -1 });
   /* Drawn by the Quick Menu's own process: not in nuubUI's map. */
-  for (const p of ['quick_menu', 'toast']) if (!seen.find((s) => s.p === p)) seen.push({ p, i: -1 });
+  for (const p of ['quick_menu', 'toast', 'osd', 'keyboard']) if (!seen.find((s) => s.p === p)) seen.push({ p, i: -1 });
   return [h('h3', { text: T('tl_parts') }), h('div', { class: 'ts-layers' }, ...seen.map((s) => h('div', {
     class: 'ts-layer' + (TL.part === s.p ? ' on' : ''), data: { key: 'tl-pl-' + s.p },
     on: { click: () => tlSelect(s.p, s.i) } }, icon(s.p.startsWith('el:') ? 'layer-group' : 'palette'), h('span', { text: tlPartName(s.p) }))))];
@@ -712,9 +858,15 @@ function tlAdd(x) {
   tlPaint();
 }
 
+/* "Try on the Console": the console's own screen, opened on the scene
+ * being edited when a button reaches it; back to the canvas. */
 function tlMode(mode) {
   TL.mode = mode;
-  TS.root.querySelectorAll('.tl-mode button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
   TS.root.classList.toggle('tl-live', mode === 'live');
-  if (mode === 'live') { tlPaint(); tlRefresh(0); } else tsPaint();
+  TL.part = null;
+  if (mode === 'live') {
+    tlPaint();
+    const key = { settings: 'settings', quick_menu: 'quick_menu' }[TS.scene];
+    if (key) tlKey(key); else tlRefresh(0);
+  } else tsPaint();
 }

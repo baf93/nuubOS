@@ -1264,6 +1264,16 @@ fn render_details(ui: &HomeWindow) {
         ui.set_details_chips(m);
     }
     ui.set_details_meta(meta.into());
+    /* A theme's texts game.year / game.genre / game.players. */
+    let (year, genre, players) = STATE.with(|st| {
+        let st = st.borrow();
+        let d = &st.details;
+        let y: String = d.meta("release").chars().take(4).collect();
+        (if y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) { y } else { String::new() }, d.meta("genre").to_owned(), d.meta("players").to_owned())
+    });
+    ui.set_details_year(year.into());
+    ui.set_details_genre(genre.into());
+    ui.set_details_players(players.into());
     ui.set_details_caption(caption.into());
     ui.set_details_caption_armed(armed);
     ui.set_gen_index(index);

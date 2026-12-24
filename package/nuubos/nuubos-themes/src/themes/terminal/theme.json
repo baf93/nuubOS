@@ -1,0 +1,784 @@
+{
+  "format": 2,
+  "id": "terminal",
+  "name": "Terminal",
+  "author": "nuubOS",
+  "version": "1.0",
+  "license": "GPL-3.0-or-later (fonts: DejaVu, Bitstream Vera licence)",
+  "min_nuubos": "1.1",
+  "extends": "nuubos",
+  "description": "A retro terminal: lists instead of covers, a glowing monospace font.",
+  "moods": {
+    "phosphor": {
+      "name": "Phosphor",
+      "colors": {
+        "text-secondary": "#1f9e4a",
+        "background": "#000000",
+        "surface": "#04140a",
+        "border": "#0d4a24",
+        "border-soft": "#082c16",
+        "avatar-fill": "#031008",
+        "text": "#33ff66",
+        "accent": "#33ff66",
+        "accent-light": "#8dffad",
+        "accent-muted": "#1f9e4a",
+        "accent-text": "#ccffd9",
+        "focus-fill": "#0b3a1c"
+      }
+    },
+    "amber": {
+      "name": "Amber",
+      "colors": {
+        "text-secondary": "#b37b00",
+        "background": "#000000",
+        "surface": "#140d00",
+        "border": "#4a3300",
+        "border-soft": "#2c1e00",
+        "avatar-fill": "#100a00",
+        "text": "#ffb000",
+        "accent": "#ffb000",
+        "accent-light": "#ffd066",
+        "accent-muted": "#b37b00",
+        "accent-text": "#ffe6b0",
+        "focus-fill": "#3a2800"
+      }
+    }
+  },
+  "fonts": {
+    "title": "fonts/DejaVuSansMono-Bold.ttf"
+  },
+  "shape": {
+    "corners": {
+      "tiny": 0,
+      "small": 0,
+      "medium": 0,
+      "large": 0,
+      "huge": 0
+    },
+    "border": 1
+  },
+  "components": {
+    "background": {
+      "variant": "solid"
+    },
+    "game_card": {
+      "variant": "cover",
+      "radius": 0,
+      "texture": "img/card-scan.png",
+      "ink": "accent-muted",
+      "ink_width": 1
+    },
+    "focus": {
+      "variant": "border",
+      "color": "accent",
+      "width": 2
+    },
+    "top_bar": {
+      "variant": "minimal",
+      "text": "accent"
+    },
+    "bottom_bar": {
+      "variant": "minimal"
+    },
+    "list_row": {
+      "variant": "flat",
+      "font": "title",
+      "border": "border",
+      "border_w": 1
+    },
+    "chevron": {
+      "variant": "triangle"
+    },
+    "section_title": {
+      "uppercase": true,
+      "weight": 700,
+      "font": "title"
+    },
+    "page_title": {
+      "font": "title"
+    },
+    "button": {
+      "radius": 0,
+      "border": "accent",
+      "border_w": 1,
+      "font": "title"
+    },
+    "toggle": {
+      "variant": "square",
+      "off": "#082c16",
+      "knob": "#000000",
+      "knob_off": "accent-muted"
+    },
+    "slider": {
+      "variant": "thin",
+      "knob_shape": "square",
+      "thickness": 4
+    },
+    "settings_menu": {
+      "radius": 0,
+      "font": "title"
+    },
+    "keyboard": {
+      "radius": 0,
+      "fill": "#000000",
+      "key": "#04140a",
+      "key_focus": "accent",
+      "text": "accent"
+    },
+    "quick_menu": {
+      "variant": "sheet",
+      "radius": 0,
+      "fill": "#000000",
+      "border": "accent",
+      "border_w": 1
+    },
+    "toast": {
+      "variant": "card",
+      "position": "bottom_left",
+      "radius": 0,
+      "fill": "#000000",
+      "border": "accent",
+      "border_w": 1
+    },
+    "osd": {
+      "variant": "bar",
+      "position": "bottom",
+      "radius": 0,
+      "fill": "#000000",
+      "border": "accent",
+      "border_w": 1
+    },
+    "popup": {
+      "radius": 0,
+      "fill": "#000000",
+      "border": "accent",
+      "border_w": 1
+    },
+    "user_picker": {
+      "variant": "list",
+      "avatar": "square",
+      "radius": 0
+    }
+  },
+  "screens": {
+    "home": {
+      "elements": [
+        {
+          "id": "h1",
+          "kind": "text",
+          "bind": "user.name",
+          "pos": [
+            "3%",
+            44
+          ],
+          "size": [
+            "30%",
+            20
+          ],
+          "font_size": 12,
+          "color": "text-secondary",
+          "uppercase": true,
+          "font": "title"
+        },
+        {
+          "id": "sys",
+          "kind": "list",
+          "bind": "systems",
+          "layout": "list",
+          "pos": [
+            "3%",
+            66
+          ],
+          "size": [
+            "30%",
+            182
+          ],
+          "item": [
+            140,
+            24
+          ],
+          "gap": 2,
+          "wrap": true,
+          "ring": false,
+          "nav": {
+            "right": "games",
+            "down": "collections"
+          },
+          "template": [
+            {
+              "id": "ssel",
+              "kind": "rect",
+              "pos": [
+                0,
+                0
+              ],
+              "size": [
+                "100%",
+                "100%"
+              ],
+              "fill": "accent",
+              "visible_when": "focused"
+            },
+            {
+              "id": "son",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "94%",
+                "80%"
+              ],
+              "font_size": 13,
+              "color": "#000000",
+              "visible_when": "focused",
+              "font": "title"
+            },
+            {
+              "id": "soff",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "94%",
+                "80%"
+              ],
+              "font_size": 13,
+              "color": "accent",
+              "visible_when": "unfocused",
+              "font": "title"
+            }
+          ]
+        },
+        {
+          "id": "div",
+          "kind": "rect",
+          "pos": [
+            "3%",
+            254
+          ],
+          "size": [
+            "30%",
+            1
+          ],
+          "fill": "border"
+        },
+        {
+          "id": "collections",
+          "kind": "list",
+          "bind": "collections",
+          "layout": "list",
+          "pos": [
+            "3%",
+            260
+          ],
+          "size": [
+            "30%",
+            70
+          ],
+          "item": [
+            140,
+            22
+          ],
+          "gap": 2,
+          "ring": false,
+          "nav": {
+            "up": "sys",
+            "down": "apps",
+            "right": "games"
+          },
+          "template": [
+            {
+              "id": "csel",
+              "kind": "rect",
+              "pos": [
+                0,
+                0
+              ],
+              "size": [
+                "100%",
+                "100%"
+              ],
+              "fill": "accent",
+              "visible_when": "focused"
+            },
+            {
+              "id": "con",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "94%",
+                "80%"
+              ],
+              "font_size": 12,
+              "color": "#000000",
+              "visible_when": "focused",
+              "font": "title"
+            },
+            {
+              "id": "coff",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "94%",
+                "80%"
+              ],
+              "font_size": 12,
+              "color": "accent",
+              "visible_when": "unfocused",
+              "font": "title"
+            }
+          ]
+        },
+        {
+          "id": "div3",
+          "kind": "rect",
+          "pos": [
+            "3%",
+            334
+          ],
+          "size": [
+            "30%",
+            1
+          ],
+          "fill": "border"
+        },
+        {
+          "id": "apps",
+          "kind": "list",
+          "bind": "apps",
+          "layout": "list",
+          "pos": [
+            "3%",
+            340
+          ],
+          "size": [
+            "30%",
+            92
+          ],
+          "item": [
+            140,
+            22
+          ],
+          "gap": 2,
+          "ring": false,
+          "nav": {
+            "up": "collections",
+            "right": "recent"
+          },
+          "template": [
+            {
+              "id": "asel",
+              "kind": "rect",
+              "pos": [
+                0,
+                0
+              ],
+              "size": [
+                "100%",
+                "100%"
+              ],
+              "fill": "accent",
+              "visible_when": "focused"
+            },
+            {
+              "id": "aon",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "94%",
+                "80%"
+              ],
+              "font_size": 12,
+              "color": "#000000",
+              "visible_when": "focused",
+              "font": "title"
+            },
+            {
+              "id": "aoff",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "94%",
+                "80%"
+              ],
+              "font_size": 12,
+              "color": "accent",
+              "visible_when": "unfocused",
+              "font": "title"
+            }
+          ]
+        },
+        {
+          "id": "h2",
+          "kind": "text",
+          "bind": "system.name",
+          "pos": [
+            "36%",
+            44
+          ],
+          "size": [
+            "61%",
+            20
+          ],
+          "font_size": 12,
+          "color": "text-secondary",
+          "uppercase": true,
+          "font": "title"
+        },
+        {
+          "id": "games",
+          "kind": "list",
+          "bind": "games",
+          "layout": "list",
+          "pos": [
+            "36%",
+            66
+          ],
+          "size": [
+            "61%",
+            266
+          ],
+          "item": [
+            280,
+            24
+          ],
+          "gap": 2,
+          "ring": false,
+          "scope": "follow:sys",
+          "nav": {
+            "left": "sys",
+            "down": "recent"
+          },
+          "template": [
+            {
+              "id": "gsel",
+              "kind": "rect",
+              "pos": [
+                0,
+                0
+              ],
+              "size": [
+                "100%",
+                "100%"
+              ],
+              "fill": "accent",
+              "visible_when": "focused"
+            },
+            {
+              "id": "gon",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "62%",
+                "80%"
+              ],
+              "font_size": 13,
+              "color": "#000000",
+              "visible_when": "focused",
+              "font": "title"
+            },
+            {
+              "id": "goff",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "62%",
+                "80%"
+              ],
+              "font_size": 13,
+              "color": "accent",
+              "visible_when": "unfocused",
+              "font": "title"
+            },
+            {
+              "id": "gdt",
+              "kind": "text",
+              "bind": "item.detail",
+              "pos": [
+                "68%",
+                "10%"
+              ],
+              "size": [
+                "30%",
+                "80%"
+              ],
+              "font_size": 11,
+              "color": "text-secondary",
+              "align": "right",
+              "font": "title"
+            }
+          ]
+        },
+        {
+          "id": "div2",
+          "kind": "rect",
+          "pos": [
+            "36%",
+            336
+          ],
+          "size": [
+            "61%",
+            1
+          ],
+          "fill": "border"
+        },
+        {
+          "id": "recent",
+          "kind": "list",
+          "bind": "recent",
+          "layout": "list",
+          "pos": [
+            "36%",
+            342
+          ],
+          "size": [
+            "61%",
+            90
+          ],
+          "item": [
+            280,
+            22
+          ],
+          "gap": 2,
+          "ring": false,
+          "nav": {
+            "up": "games",
+            "left": "apps"
+          },
+          "template": [
+            {
+              "id": "rsel",
+              "kind": "rect",
+              "pos": [
+                0,
+                0
+              ],
+              "size": [
+                "100%",
+                "100%"
+              ],
+              "fill": "accent",
+              "visible_when": "focused"
+            },
+            {
+              "id": "ron",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "62%",
+                "80%"
+              ],
+              "font_size": 12,
+              "color": "#000000",
+              "visible_when": "focused",
+              "font": "title"
+            },
+            {
+              "id": "roff",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "62%",
+                "80%"
+              ],
+              "font_size": 12,
+              "color": "accent",
+              "visible_when": "unfocused",
+              "font": "title"
+            },
+            {
+              "id": "rdt",
+              "kind": "text",
+              "bind": "item.detail",
+              "pos": [
+                "68%",
+                "10%"
+              ],
+              "size": [
+                "30%",
+                "80%"
+              ],
+              "font_size": 11,
+              "color": "text-secondary",
+              "align": "right",
+              "font": "title"
+            }
+          ]
+        }
+      ]
+    },
+    "game_list": {
+      "elements": [
+        {
+          "id": "games",
+          "kind": "list",
+          "bind": "games",
+          "layout": "list",
+          "pos": [
+            "3%",
+            50
+          ],
+          "size": [
+            "56%",
+            380
+          ],
+          "item": [
+            260,
+            26
+          ],
+          "gap": 2,
+          "ring": false,
+          "template": [
+            {
+              "id": "lsel",
+              "kind": "rect",
+              "pos": [
+                0,
+                0
+              ],
+              "size": [
+                "100%",
+                "100%"
+              ],
+              "fill": "accent",
+              "visible_when": "focused"
+            },
+            {
+              "id": "lon",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "62%",
+                "80%"
+              ],
+              "font_size": 14,
+              "color": "#000000",
+              "visible_when": "focused",
+              "font": "title"
+            },
+            {
+              "id": "loff",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                6,
+                "10%"
+              ],
+              "size": [
+                "62%",
+                "80%"
+              ],
+              "font_size": 14,
+              "color": "accent",
+              "visible_when": "unfocused",
+              "font": "title"
+            },
+            {
+              "id": "ldt",
+              "kind": "text",
+              "bind": "item.detail",
+              "pos": [
+                "68%",
+                "10%"
+              ],
+              "size": [
+                "30%",
+                "80%"
+              ],
+              "font_size": 11,
+              "color": "text-secondary",
+              "align": "right",
+              "font": "title"
+            }
+          ]
+        },
+        {
+          "id": "cover",
+          "kind": "cover",
+          "pos": [
+            "62%",
+            54
+          ],
+          "size": [
+            "35%",
+            220
+          ]
+        },
+        {
+          "id": "name",
+          "kind": "text",
+          "bind": "game.name",
+          "pos": [
+            "62%",
+            284
+          ],
+          "size": [
+            "35%",
+            50
+          ],
+          "font_size": 15,
+          "font": "title",
+          "color": "accent"
+        },
+        {
+          "id": "meta",
+          "kind": "text",
+          "bind": "game.meta",
+          "pos": [
+            "62%",
+            338
+          ],
+          "size": [
+            "35%",
+            60
+          ],
+          "font_size": 11,
+          "color": "text-secondary",
+          "font": "title"
+        }
+      ]
+    }
+  }
+}

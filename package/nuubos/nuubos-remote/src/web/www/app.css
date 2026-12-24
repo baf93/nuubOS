@@ -454,6 +454,27 @@ body.studio #page { max-width: none; }
 .ts-mini:hover:not(:disabled) { background: var(--sc-high); color: var(--text); }
 .ts-mini:disabled { opacity: .25; cursor: default; }
 .ts-hint { font-size: 12px; color: var(--text-dim); line-height: 1.4; }
+.ts-shape { width: 100%; height: 100%; display: block; overflow: visible; }
+.ts-pre-head .ts-shape { width: 16px; height: 16px; flex: none; color: var(--primary); }
+.ts-el .ts-line { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); border-radius: 99px; }
+.ts-shapes button { width: 34px; height: 30px; padding: 6px; display: grid; place-items: center; }
+.ts-shapes .ts-shape { width: 18px; height: 18px; }
+.ts-el.ts-words { display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.ts-el .ts-avatar { border-radius: 22%; flex: none; }
+.ts-el .ts-face { border-radius: 50%; border: 2px solid; flex: none; box-sizing: border-box; }
+.ts-band { position: absolute; left: 0; right: 0; border: 1px dashed color-mix(in srgb, var(--primary) 70%, transparent); background: color-mix(in srgb, var(--primary) 7%, transparent); pointer-events: none; z-index: 1; }
+.ts-band span { position: absolute; right: 4px; top: 2px; font-size: 10px; color: var(--primary); opacity: .85; text-transform: uppercase; letter-spacing: .04em; }
+.ts-elhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ts-elhead h3 { margin: 0; }
+.ts-icon.danger { color: var(--danger, #ff6b6b); }
+.ts-guide { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: rgb(0 0 0 / .55); padding: 16px; }
+.ts-guide-card { max-width: 460px; width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; }
+.ts-guide-card h3 { margin: 0; font-size: 18px; }
+.ts-guide-card ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.ts-guide-card li { display: grid; grid-template-columns: 26px 20px 1fr; gap: 10px; align-items: center; line-height: 1.4; }
+.ts-guide-card .icon { width: 18px; height: 18px; color: var(--primary); }
+.ts-guide-n { width: 26px; height: 26px; border-radius: 13px; display: grid; place-items: center; background: var(--primary-container); color: var(--on-primary-container); font-weight: 700; font-size: 13px; }
+.ts-guide-acts { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .ts-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .ts-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .ts-field input { width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--sm); background: var(--sc); color: var(--text); font-size: 14px; min-width: 0; }
@@ -465,9 +486,35 @@ body.studio #page { max-width: none; }
 
 /* Theme Studio, live (themelive.js): the console's own screen, its parts
  * outlined under the pointer, the remote on the left. */
-.ts.tl-live .ts-pages, .ts.tl-live .ts-classes { display: none; }
-.ts-seg.tl-mode { display: inline-flex; }
-.ts-seg.tl-mode button { flex: none; height: 32px; padding: 0 16px; white-space: nowrap; }
+.ts.tl-live .ts-pages, .ts.tl-live .ts-classes, .ts.tl-live .ts-try, .ts:not(.tl-live) .ts-back { display: none; }
+.ts-classes[hidden] { display: none; }
+/* Scenes (themescenes.js): the overall style apart from the screens. */
+.ts-page.general { margin-left: 8px; box-shadow: inset 0 0 0 1px var(--border); }
+.ts-stage.drop { box-shadow: 0 0 0 3px var(--primary), 0 10px 40px rgba(0, 0, 0, .45); }
+.ts-pres { display: flex; flex-direction: column; gap: 6px; }
+.ts-pre { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--md); background: var(--sc); cursor: grab; font-size: 13px; font-weight: 600; }
+.ts-add .ts-pre { align-items: center; text-align: center; padding: 10px 4px; font-size: 12px; }
+.ts-pre:hover { background: var(--secondary-container); color: var(--on-secondary-container); }
+.ts-pre:active { cursor: grabbing; }
+.ts-pre-head { display: flex; align-items: center; gap: 8px; }
+.ts-add .ts-pre-head { flex-direction: column; gap: 6px; }
+.ts-pre-head .icon { width: 16px; height: 16px; opacity: .85; }
+.ts-pre-modes { display: flex; flex-wrap: wrap; gap: 4px; }
+.ts-pre-modes button { height: 24px; padding: 0 8px; border-radius: 12px; font-size: 11px; font-weight: 600; background: var(--sc-high); color: var(--text-secondary); }
+.ts-pre-modes button:hover { color: var(--text); background: var(--primary); color: var(--on-primary, #fff); }
+.ts-pre-modes button.on { background: var(--primary); color: var(--on-primary, #fff); }
+.ts-mock { cursor: default; }
+.ts-mp { position: absolute; box-sizing: border-box; display: flex; align-items: center; cursor: pointer; }
+.ts-mp:hover { outline: 1px dashed rgba(255, 255, 255, .6); outline-offset: 1px; }
+.ts-mp.on { outline: 2px solid var(--primary); outline-offset: 2px; z-index: 2; }
+.ts-mp-free { position: absolute; pointer-events: none; }
+.ts-mt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; pointer-events: none; }
+.ts-mi { display: flex; align-items: center; }
+.ts-mkrow { display: flex; justify-content: center; }
+.ts-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .55); }
+.ts-overall { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; justify-items: center; width: 100%; }
+.ts-ov-shot { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+.ts-sys { width: 100%; }
 .tl-stage { position: relative; overflow: hidden; border-radius: 10px; box-shadow: 0 0 0 1px var(--border), 0 10px 40px rgba(0, 0, 0, .45);
   touch-action: none; user-select: none; outline: none; flex: none; cursor: pointer; background: #000; }
 .tl-stage:focus-visible { box-shadow: 0 0 0 2px var(--primary), 0 10px 40px rgba(0, 0, 0, .45); }
@@ -570,3 +617,15 @@ body.studio #page { max-width: none; }
 .ts-pills > i { display: block; opacity: .9; }
 .ts-lines { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .ts-lines > i { display: block; opacity: .45; border-radius: 3px; }
+.ts-gcard { position: relative; flex: none; }
+.ts-gface { position: absolute; left: 0; top: 0; overflow: hidden; }
+.ts-gframe { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+.ts-gtex { position: absolute; inset: 0; background-repeat: repeat; pointer-events: none; }
+.ts-gcap { position: absolute; left: 6%; bottom: 6%; max-width: 86%; padding: .15em .45em; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform-origin: left bottom; z-index: 3; }
+.ts-gsticker { position: absolute; right: 4%; top: 4%; width: 34%; pointer-events: none; z-index: 3; }
+.ts-rowtitle { display: flex; align-items: center; flex: none; }
+.ts-el.ts-hidden { opacity: .28 !important; outline: 1px dashed rgba(255, 255, 255, .6); }
+.ts-mini.ts-eye.off { opacity: .55; }
+.ts-sample { flex: none; display: block; }
+.ts-cel.ts-hidden { opacity: .28; }
+.ts-epiece > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

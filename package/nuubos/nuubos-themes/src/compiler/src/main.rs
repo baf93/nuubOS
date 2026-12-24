@@ -86,7 +86,7 @@ const EASINGS: &[&str] = &["ease", "ease-in", "ease-out", "ease-in-out", "linear
 
 /* Components and their variants (what nuubUI draws natively). */
 const COMPONENTS: &[(&str, &[&str])] = &[
-    ("game_card", &["cover", "tile", "plain"]),
+    ("game_card", &["cover"]),
     ("focus", &["ring", "border"]),
     ("system_logo", &["glyph", "text", "image"]),
     ("list_row", &["card", "flat", "pill"]),
@@ -94,17 +94,21 @@ const COMPONENTS: &[(&str, &[&str])] = &[
     ("section_title", &["default"]),
     ("button", &["default"]),
     ("background", &["solid", "gradient", "image", "per_system"]),
-    ("top_bar", &["default", "minimal", "hidden"]),
+    ("top_bar", &["default", "minimal"]),
     ("bottom_bar", &["default", "minimal"]),
     ("quick_menu", &["panel", "sheet"]),
-    ("popup", &["card", "sheet"]),
+    ("popup", &["card"]),
     ("toast", &["pill", "card"]),
     ("user_picker", &["carousel", "list", "grid"]),
-    ("toggle", &["switch", "square"]),
+    ("toggle", &["switch", "square", "checkbox", "radio"]),
     ("slider", &["line", "thin"]),
-    ("keyboard", &["default", "compact"]),
-    ("splash", &["default", "image"]),
-    ("icons", &["default", "outline"]),
+    ("keyboard", &["default"]),
+    /* Settings' category menu and page titles, an app's page header, the
+     * volume / brightness indicator (theming.md "Controls style"). */
+    ("settings_menu", &["default"]),
+    ("page_title", &["default"]),
+    ("app_page", &["gradient", "solid", "none"]),
+    ("osd", &["card", "pill", "bar"]),
 ];
 /* Top bar items and their smallest width (logical px; the user's name
  * elides, controllers turn compact). */
@@ -120,7 +124,6 @@ const BOTTOM_BAR_ITEMS: &[(&str, f64)] = &[
 ];
 const BOTTOM_BAR_GAP: f64 = 20.0;
 const BAR_W: f64 = 640.0;
-const STATES: &[&str] = &["normal", "focused", "disabled", "selected"];
 
 const SCREENS: &[&str] =
     &["home", "system_list", "game_list", "game_details", "start_game", "quick_menu"];
@@ -134,6 +137,9 @@ const KINDS: &[&str] = &[
     /* Game Details as base parts the theme places and styles itself
      * (theming.md "Game Details parts", the user 2026-12-23). */
     "actions", "chips", "description", "caption", "backdrop",
+    /* Start Game's large preview of the chosen save (theming.md "Start
+     * Game parts"): the `saves` list then holds only the save cards. */
+    "save_preview",
 ];
 const DETAIL_PARTS: &[&str] = &["actions", "chips", "description", "caption", "backdrop"];
 /* The button hints a `hint` element can show (bind). */
@@ -485,6 +491,73 @@ fn contrast(a: [u8; 4], b: [u8; 4]) -> f64 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
+/* The extra style keys of a component (theming.md "Controls style"). */
+enum Style {
+    Color,
+    Num(f64, f64),
+    Words(&'static [&'static str]),
+    Bool,
+}
+const FONT_PICK: &[&str] = &["ui", "title"];
+fn style_keys(name: &str) -> &'static [(&'static str, Style)] {
+    match name {
+        "list_row" => &[
+            ("text", Style::Color), ("focus_text", Style::Color), ("detail", Style::Color), ("value", Style::Color),
+            ("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)), ("size", Style::Num(12.0, 24.0)),
+            ("weight", Style::Num(300.0, 900.0)), ("font", Style::Words(FONT_PICK)),
+            ("separator", Style::Color), ("uppercase", Style::Bool),
+        ],
+        "button" => &[
+            ("text", Style::Color), ("focus_text", Style::Color), ("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)),
+            ("weight", Style::Num(300.0, 900.0)), ("font", Style::Words(FONT_PICK)),
+            ("size", Style::Num(12.0, 22.0)), ("uppercase", Style::Bool), ("shadow", Style::Num(0.0, 12.0)),
+        ],
+        "section_title" => &[
+            ("font", Style::Words(FONT_PICK)), ("decoration", Style::Words(&["none", "line", "underline"])),
+            ("decoration_color", Style::Color), ("letter_spacing", Style::Num(0.0, 4.0)),
+        ],
+        "top_bar" => &[
+            ("text", Style::Color), ("size", Style::Num(12.0, 28.0)), ("weight", Style::Num(300.0, 900.0)),
+            ("font", Style::Words(FONT_PICK)), ("uppercase", Style::Bool),
+        ],
+        "bottom_bar" => &[
+            ("text", Style::Color), ("size", Style::Num(11.0, 24.0)), ("weight", Style::Num(300.0, 900.0)),
+            ("font", Style::Words(FONT_PICK)), ("uppercase", Style::Bool), ("show", Style::Words(&["both", "icon", "label"])),
+        ],
+        "chevron" => &[("size", Style::Num(12.0, 32.0))],
+        "toggle" => &[
+            ("off", Style::Color), ("knob", Style::Color), ("knob_off", Style::Color),
+            ("width", Style::Num(28.0, 80.0)), ("height", Style::Num(14.0, 40.0)), ("knob_size", Style::Num(4.0, 36.0)),
+            ("knob_off_size", Style::Num(4.0, 36.0)), ("border", Style::Color), ("border_w", Style::Num(0.0, 4.0)),
+            ("icon", Style::Words(&["none", "check", "dot"])), ("shadow", Style::Num(0.0, 8.0)),
+        ],
+        "slider" => &[
+            ("track", Style::Color), ("knob", Style::Color),
+            ("knob_shape", Style::Words(&["bar", "round", "square", "none"])), ("thickness", Style::Num(2.0, 14.0)),
+            ("knob_size", Style::Num(6.0, 32.0)), ("radius", Style::Num(0.0, 12.0)),
+            ("knob_border", Style::Color), ("knob_border_w", Style::Num(0.0, 4.0)),
+        ],
+        "popup" => &[("border", Style::Color), ("border_w", Style::Num(0.0, 6.0))],
+        "quick_menu" => &[("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)), ("side", Style::Words(&["left", "right"]))],
+        "settings_menu" => &[
+            ("fill", Style::Color), ("focus_fill", Style::Color), ("text", Style::Color), ("focus_text", Style::Color),
+            ("font", Style::Words(FONT_PICK)),
+        ],
+        "page_title" => &[
+            ("color", Style::Color), ("size", Style::Num(18.0, 36.0)), ("weight", Style::Num(300.0, 900.0)),
+            ("font", Style::Words(FONT_PICK)),
+        ],
+        "app_page" => &[("color", Style::Color)],
+        "keyboard" => &[("fill", Style::Color), ("key", Style::Color), ("key_focus", Style::Color), ("text", Style::Color)],
+        "osd" => &[
+            ("fill", Style::Color), ("text", Style::Color), ("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)),
+            ("position", Style::Words(&["bottom", "top", "center"])),
+        ],
+        "toast" => &[("text", Style::Color), ("border", Style::Color), ("border_w", Style::Num(0.0, 6.0))],
+        _ => &[],
+    }
+}
+
 fn num(v: &Value) -> Option<f64> {
     v.as_f64()
 }
@@ -770,6 +843,81 @@ struct LayoutCtx<'a> {
     lists: Vec<String>,
     tsv: String,
     z: usize,
+    /* Home's engine lists for the d-pad check (nav_reach). */
+    navs: Vec<NavList>,
+}
+
+/* A Home list as the d-pad sees it (themelists.rs move_focus/neighbour). */
+struct NavList {
+    id: String,
+    rect: Rect,
+    /* up, down, left, right: a named list, "" = the nearest one. */
+    nav: [String; 4],
+    /* Wraps round along its axis (wheel by default, or wrap: true). */
+    wrap: bool,
+    /* Moves along left/right (carousel, hero, shelf unless vertical). */
+    across: bool,
+    grid: bool,
+}
+
+/* Every Home list must be reachable from the first one with the d-pad:
+ * at its edge a list goes to the list named in that direction or the
+ * nearest one that way; a list that wraps round with nothing named
+ * along its axis never leaves it that way. Same rules as themelists.rs. */
+fn nav_reach(lists: &[NavList]) -> Vec<String> {
+    if lists.len() < 2 {
+        return vec![];
+    }
+    let exits = |i: usize| -> Vec<usize> {
+        let me = &lists[i];
+        let mut out = vec![];
+        for dir in 0..4 {
+            let along = if me.grid { false } else if me.across { dir >= 2 } else { dir < 2 };
+            if along && me.wrap && me.nav[dir].is_empty() {
+                continue;
+            }
+            if !me.nav[dir].is_empty() {
+                if let Some(j) = lists.iter().position(|l| l.id == me.nav[dir]) {
+                    out.push(j);
+                }
+                continue;
+            }
+            let c = |r: &Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            let (mx, my) = c(&me.rect);
+            let mut best: Option<(f64, usize)> = None;
+            for (j, l) in lists.iter().enumerate() {
+                if j == i {
+                    continue;
+                }
+                let (x, y) = c(&l.rect);
+                let (dx, dy) = (x - mx, y - my);
+                let (al, side) = match dir { 0 => (-dy, dx.abs()), 1 => (dy, dx.abs()), 2 => (-dx, dy.abs()), _ => (dx, dy.abs()) };
+                if al <= 1.0 {
+                    continue;
+                }
+                let score = al + side * 2.0;
+                if best.is_none_or(|(s, _)| score < s) {
+                    best = Some((score, j));
+                }
+            }
+            if let Some((_, j)) = best {
+                out.push(j);
+            }
+        }
+        out
+    };
+    let mut seen = vec![false; lists.len()];
+    let mut todo = vec![0];
+    seen[0] = true;
+    while let Some(i) = todo.pop() {
+        for j in exits(i) {
+            if !seen[j] {
+                seen[j] = true;
+                todo.push(j);
+            }
+        }
+    }
+    lists.iter().zip(seen).filter(|(_, s)| !s).map(|(l, _)| l.id.clone()).collect()
 }
 
 fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id: &str, screen_rect: Rect, assets: &mut Assets, r: &mut Report) {
@@ -802,6 +950,13 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
         if !KINDS.contains(&kind) {
             r.err("layout", format!("{what}: unknown kind {kind:?}"));
             continue;
+        }
+        /* Hidden (the Studio's eye, also per screen shape through the
+         * overrides): kept in theme.json, not laid out. */
+        match e.get("hidden") {
+            Some(Value::Bool(true)) => continue,
+            Some(Value::Bool(false)) | None => {}
+            Some(_) => r.err("value", format!("{what}.hidden is true or false")),
         }
         let Some(a) = anchor(&e, "anchor", (0.0, 0.0)) else {
             r.err("layout", format!("{what}: bad anchor"));
@@ -880,6 +1035,11 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                 }
                 None => r.err("layout", format!("{what}: an image needs \"image\"")),
             },
+            "save_preview" => {
+                if ctx.screen != "start_game" {
+                    r.err("layout", format!("{what}: save_preview is a part of Start Game (start_game only)"));
+                }
+            }
             k if DETAIL_PARTS.contains(&k) => {
                 if ctx.screen != "game_details" {
                     r.err("layout", format!("{what}: {k} is a part of Game Details (game_details only)"));
@@ -935,7 +1095,7 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                         r.err("value", format!("{what}.{k} is {lo} to {hi}"));
                     }
                 }
-                for k in ["ring", "center", "wrap"] {
+                for k in ["ring", "center", "wrap", "covers"] {
                     if e.get(k).is_some_and(|x| !x.is_boolean()) {
                         r.err("value", format!("{what}.{k} is true or false"));
                     }
@@ -963,8 +1123,22 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                 if e.get("columns").is_some_and(|x| !x.as_i64().is_some_and(|c| (2..=6).contains(&c))) {
                     r.err("value", format!("{what}.columns is 2 to 6"));
                 }
-                if !page && !LIST_LAYOUTS.contains(&lay) {
+                /* No layout: nuubOS's (Home's carousel, the system's grid). */
+                if !page && !lay.is_empty() && !LIST_LAYOUTS.contains(&lay) {
                     r.err("layout", format!("{what}: list layout is one of {}", LIST_LAYOUTS.join(", ")));
+                }
+                if ctx.screen == "home" && parent_id.is_empty() && e.get("bind").and_then(Value::as_str).is_some_and(|b| b != "rows") {
+                    let nav = |d: &str| e.get("nav").and_then(|n| n.get(d)).and_then(Value::as_str).unwrap_or("").to_owned();
+                    let vertical = e.get("direction").and_then(Value::as_str) == Some("vertical");
+                    let wrap = e.get("wrap").and_then(Value::as_bool).unwrap_or(lay == "wheel");
+                    ctx.navs.push(NavList {
+                        id: id.clone(),
+                        rect,
+                        nav: [nav("up"), nav("down"), nav("left"), nav("right")],
+                        wrap,
+                        across: matches!(lay, "carousel" | "hero" | "shelf" | "") && !vertical,
+                        grid: lay == "grid",
+                    });
                 }
                 match e.get("bind").and_then(Value::as_str) {
                     Some(b) if LIST_BINDS.contains(&b) => ctx.lists.push(b.to_owned()),
@@ -989,14 +1163,8 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                 }
             }
         }
-        if let Some(Value::Object(st)) = e.get("states") {
-            for (k, v) in st {
-                if !STATES.contains(&k.as_str()) {
-                    r.warn(format!("{what}: state {k} ignored"));
-                } else if let Value::Object(m) = v {
-                    check_params(&format!("{what}.{k}"), m, &[], ctx.colors, assets, r);
-                }
-            }
+        if e.contains_key("states") {
+            r.warn(format!("{what}.states ignored: use visible_when focused / unfocused"));
         }
         for k in ["color", "fill", "border"] {
             if let Some(s) = e.get(k).and_then(Value::as_str) {
@@ -1014,6 +1182,36 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
         if e.get("align").is_some_and(|v| !matches!(v.as_str(), Some("left" | "center" | "right"))) {
             r.err("value", format!("{what}.align is left, center or right"));
         }
+        /* A text in the theme's title font, in capitals. */
+        if e.get("font").is_some_and(|v| !v.as_str().is_some_and(|f| FONT_PICK.contains(&f))) {
+            r.err("value", format!("{what}.font is ui or title"));
+        }
+        if e.get("uppercase").is_some_and(|v| !v.is_boolean()) {
+            r.err("value", format!("{what}.uppercase is true or false"));
+        }
+        /* Shapes (theming.md "Shapes"): a rect drawn as one of these. */
+        for (k, words) in [
+            ("shape", &["rect", "ellipse", "line", "triangle", "diamond", "arrow", "star", "chevron", "hexagon"][..]),
+            ("gradient", &["none", "down", "across", "diagonal"][..]),
+            ("show", &["both", "icon", "label"][..]),
+            ("fit", &["contain", "cover", "stretch"][..]),
+            ("valign", &["top", "center", "bottom"][..]),
+        ] {
+            if e.get(k).is_some_and(|v| !v.as_str().is_some_and(|x| words.contains(&x))) {
+                r.err("value", format!("{what}.{k} is one of {}", words.join(", ")));
+            }
+        }
+        for k in ["fill2", "text_shadow", "shadow_color"] {
+            if e.get(k).is_some_and(|v| !v.as_str().is_some_and(|s| color_value(s, ctx.colors).is_some() || s.len() == 9 && s.starts_with('#'))) {
+                r.err("value", format!("{what}.{k} is a colour or a colour token"));
+            }
+        }
+        if e.get("wrap").is_some_and(|v| !v.is_boolean()) && kind != "list" {
+            r.err("value", format!("{what}.wrap is true or false"));
+        }
+        if e.get("letter_spacing").is_some_and(|v| !num(v).is_some_and(|v| (0.0..=8.0).contains(&v))) {
+            r.err("value", format!("{what}.letter_spacing is 0..8"));
+        }
         ctx.z += 1;
         let _ = writeln!(
             ctx.tsv,
@@ -1028,7 +1226,7 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
         }
         for (k, v) in props {
             let v = match ctx.colors.get(&v) {
-                Some(c) if matches!(k.as_str(), "color" | "fill" | "border") => c.clone(),
+                Some(c) if matches!(k.as_str(), "color" | "fill" | "border" | "fill2" | "text_shadow" | "shadow_color") => c.clone(),
                 _ => v,
             };
             let _ = writeln!(ctx.tsv, "P\t{}\t{}\t{}\t{}", ctx.screen, id, k, v);
@@ -1313,55 +1511,94 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 r.err("component", format!("{name}.variant is one of {}", variants.join(", ")));
             }
         }
-        check_params(name, m, &["variant", "states", "left", "center", "right"], &first_colors, &mut assets, r);
-        if let Some(Value::Object(st)) = m.get("states") {
-            for (k, sv) in st {
-                if !STATES.contains(&k.as_str()) {
-                    r.warn(format!("{name}: state {k} ignored"));
-                } else if let Value::Object(sm) = sv {
-                    check_params(&format!("{name}.{k}"), sm, &[], &first_colors, &mut assets, r);
-                    if let Some(sc) = sm.get("scale").and_then(num) {
-                        if !(0.5..=1.5).contains(&sc) {
-                            r.err("value", format!("{name}.{k}.scale is 0.5..1.5"));
-                        }
-                    }
-                    if sm.contains_key("opacity") {
-                        /* Costly on the H700 (offscreen layers, PoC: 7 ->
-                         * 26 ms a frame): the engine draws a state's
-                         * opacity as a scrim over the item instead. */
-                        r.warn(format!("{name}.{k}.opacity is drawn as an overlay, not as transparency"));
-                    }
-                }
-            }
+        check_params(name, m, &["variant", "states", "left", "center", "right", "systems", "images"], &first_colors, &mut assets, r);
+        /* States were never drawn: the focused look is the component's
+         * own keys (focus_fill, focus_text, focus.*). */
+        if m.contains_key("states") {
+            r.warn(format!("{name}.states ignored: use {name}'s focus keys (focus_fill, focus_text)"));
         }
         let mut f = vec![];
         flatten(name, v, &mut f);
         comp_lines.extend(f);
     }
 
-    /* What nuubUI draws of the components (theming.md "Components"):
-     * game_card radius + focus, background solid/gradient/image,
-     * top_bar default/minimal. The rest is validated and kept for later
-     * engines; a warning says it is drawn as nuubOS's for now. */
+    /* The components (theming.md "Components"): every variant and key
+     * the format names is drawn by nuubUI or the Quick Menu, so these
+     * checks only refuse values out of range. */
     let comps = obj("components");
     let mut images: Vec<(String, Vec<u8>)> = vec![];
     let color_ok = |v: &Value| v.as_str().is_some_and(|s| color_value(s, &first_colors).is_some());
     for (name, v) in &comps {
         let Some(m) = v.as_object() else { continue };
         let variant = m.get("variant").and_then(Value::as_str).unwrap_or("");
+        /* The full style of Settings' and the Quick Menu's controls (the
+         * user 2026-12-23: "solo stile ma devo poter cambiare il font, il
+         * colore, come è renderizzata la riga, il toggle e così via"):
+         * colours, sizes and the font, checked here; taste is the
+         * author's, so only values out of range are refused. */
+        for (k, kind) in style_keys(name) {
+            let Some(x) = m.get(*k) else { continue };
+            let ok = match kind {
+                Style::Color => color_ok(x),
+                Style::Num(lo, hi) => num(x).is_some_and(|n| (*lo..=*hi).contains(&n)),
+                Style::Words(w) => x.as_str().is_some_and(|s| w.contains(&s)),
+                Style::Bool => x.is_boolean(),
+            };
+            if !ok {
+                let what = match kind {
+                    Style::Color => "a colour or a colour token".to_owned(),
+                    Style::Num(lo, hi) => format!("{lo}..{hi}"),
+                    Style::Words(w) => format!("one of {}", w.join(", ")),
+                    Style::Bool => "true or false".to_owned(),
+                };
+                r.err("value", format!("{name}.{k} is {what}"));
+            }
+        }
+        /* A picture per system (theming.md "Per-system art"): the game
+         * list of that system and its card on Home show it, every other
+         * screen the theme's own background. */
+        if name == "background" {
+            if let Some(sys) = m.get("systems") {
+                match sys.as_object() {
+                    Some(map) if map.len() <= 64 => {
+                        let dim = m.get("dim").and_then(num).filter(|d| (0.0..=0.9).contains(d)).unwrap_or(0.0);
+                        for (id, p) in map {
+                            let Some(p) = p.as_str().filter(|_| valid_id(id)) else {
+                                r.err("value", format!("background.systems.{id}: a system id and a picture path"));
+                                continue;
+                            };
+                            if assets.check(&format!("background.systems.{id}"), p, &["png", "jpg", "jpeg"], MAX_PACKAGE, r).is_none() {
+                                continue;
+                            }
+                            let Some(full) = assets.last.clone() else { continue };
+                            match background_images(&full, (0.5, 0.5), dim) {
+                                Some((files, mean)) => {
+                                    if let Some(t) = first_colors.get("text").and_then(|t| parse_hex(t)) {
+                                        let c = contrast(mean, t);
+                                        if c < 4.5 && src.format == 2 {
+                                            r.warn(format!("contrast: background.systems.{id}: text contrast {c:.1} on its average colour (raise dim)"));
+                                        }
+                                    }
+                                    for (class, _) in &files {
+                                        comp_lines.push((format!("background.system.{id}.{class}"), format!("compiled/background-{class}-{id}.jpg")));
+                                    }
+                                    images.extend(files.into_iter().map(|(c, b)| (format!("background-{c}-{id}.jpg"), b)));
+                                }
+                                None => r.err("asset", format!("background.systems.{id} is not a readable image")),
+                            }
+                        }
+                    }
+                    _ => r.err("value", "background.systems maps system ids to pictures (at most 64)"),
+                }
+            }
+        }
         match name.as_str() {
             "game_card" => {
-                if !matches!(variant, "" | "cover") {
-                    r.warn(format!("game_card.variant {variant} is drawn as cover for now"));
-                }
                 if let Some(rv) = m.get("radius") {
                     match corner_px(rv, &base) {
                         Some(px) => comp_lines.push(("game_card.radius.px".into(), px.to_string())),
                         None => r.err("value", "game_card.radius is a corner (tiny, small, medium, large, huge) or 0..48"),
                     }
-                }
-                if m.contains_key("states") {
-                    r.warn("game_card.states are not drawn yet (use focus)");
                 }
                 /* Comic panels and the like (theming.md "Game card
                  * styling"): ink outline, hard offset shadow, a texture
@@ -1424,7 +1661,11 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 }
             }
             "background" => match variant {
-                "" | "solid" => {}
+                "" | "solid" | "per_system" => {
+                    if variant == "per_system" && !m.contains_key("systems") {
+                        r.warn("background.variant per_system without systems: drawn as solid");
+                    }
+                }
                 "gradient" => {
                     for k in ["from", "to"] {
                         if !m.get(k).is_some_and(color_ok) {
@@ -1492,7 +1733,7 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                         None => r.err("asset", "background.image is not a readable image"),
                     }
                 }
-                other => r.warn(format!("background.variant {other} is drawn as solid for now")),
+                _ => {}
             },
             "list_row" | "chevron" | "section_title" | "button" => {
                 /* A colour of the component and what is read on it. */
@@ -1552,9 +1793,6 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 }
             }
             "top_bar" | "bottom_bar" => {
-                if !matches!(variant, "" | "default" | "minimal") {
-                    r.warn(format!("{name}.variant {variant} is drawn as default for now"));
-                }
                 let (items, gap) = if name == "top_bar" { (TOP_BAR_ITEMS, TOP_BAR_GAP) } else { (BOTTOM_BAR_ITEMS, BOTTOM_BAR_GAP) };
                 bar_zones(name, m, items, gap, &mut comp_lines, r);
             }
@@ -1595,12 +1833,6 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 }
             }
             "quick_menu" | "toast" | "popup" => {
-                if name == "quick_menu" && !matches!(variant, "" | "panel") {
-                    r.warn(format!("quick_menu.variant {variant} is drawn as panel for now"));
-                }
-                if name == "popup" && !matches!(variant, "" | "card") {
-                    r.warn(format!("popup.variant {variant} is drawn as card for now"));
-                }
                 if let Some(v) = m.get("fill") {
                     let c = v.as_str().and_then(|x| color_value(x, &first_colors)).and_then(|x| parse_hex(&x));
                     match (c, first_colors.get("text").and_then(|x| parse_hex(x))) {
@@ -1621,12 +1853,40 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                     if m.get("icon").is_some_and(|x| !matches!(x.as_str(), Some("round" | "square" | "none"))) {
                         r.err("value", "toast.icon is round, square or none");
                     }
-                    if m.get("position").is_some_and(|x| !matches!(x.as_str(), Some("top_right" | "top_left" | "top_center"))) {
-                        r.err("value", "toast.position is top_right, top_left or top_center");
+                    if m.get("position").is_some_and(|x| !matches!(x.as_str(), Some("top_right" | "top_left" | "top_center" | "bottom_left" | "bottom_center" | "bottom_right"))) {
+                        r.err("value", "toast.position is top_right, top_left, top_center, bottom_left, bottom_center or bottom_right");
                     }
                 }
             }
-            other => r.warn(format!("{other} is drawn as nuubOS's for now")),
+            /* A system's logo (theming.md "Per-system art"): the platform
+             * glyph, the name only, or the theme's own pictures. */
+            "system_logo" => {
+                match m.get("images") {
+                    Some(Value::Object(map)) if map.len() <= 64 => {
+                        for (id, p) in map {
+                            match p.as_str() {
+                                Some(p) if valid_id(id) => {
+                                    assets.check(&format!("system_logo.images.{id}"), p, &["png", "jpg", "jpeg"], MAX_PACKAGE, r);
+                                }
+                                _ => r.err("value", format!("system_logo.images.{id}: a system id and a picture path")),
+                            }
+                        }
+                    }
+                    Some(_) => r.err("value", "system_logo.images maps system ids to pictures (at most 64)"),
+                    None if variant == "image" => r.warn("system_logo.variant image without images: the glyph stays"),
+                    None => {}
+                }
+            }
+            "settings_menu" | "page_title" | "app_page" | "keyboard" | "osd" => {
+                if let Some(rv) = m.get("radius") {
+                    match corner_px(rv, &base) {
+                        Some(px) if name != "page_title" && name != "app_page" => comp_lines.push((format!("{name}.radius.px"), px.to_string())),
+                        Some(_) => r.warn(format!("{name}.radius ignored (no corners)")),
+                        None => r.err("value", format!("{name}.radius is a corner (tiny, small, medium, large, huge) or 0..48")),
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1651,6 +1911,11 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
             r.err("screen", format!("{name}: not an object"));
             continue;
         };
+        /* nuubOS has no page of its own for the systems: they are a list
+         * of Home, which the theme lays out as it likes (Home engine). */
+        if name == "system_list" {
+            r.warn("system_list is not drawn: systems are shown on Home (place a list bound to systems there)");
+        }
         /* Home's rows: which of today's sections it shows, in its order.
          * Systems is essential; applications left out become one tile in
          * Systems that opens their page (user 2026-12-22). */
@@ -1736,6 +2001,7 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                         lists: vec![],
                         tsv: String::new(),
                         z: 0,
+                        navs: vec![],
                     };
                     let screen = Rect { x: 0.0, y: 0.0, w: *w, h: *h };
                     /* Errors once, at the first class that shows them. */
@@ -1765,6 +2031,12 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                         let t = format!("{name} needs a list bound to {}", need.join(" or "));
                         if !r.errors.iter().any(|(_, x)| x == &t) {
                             r.err("essential", t);
+                        }
+                    }
+                    for id in nav_reach(&ctx.navs) {
+                        let t = format!("{name}/{id}: the d-pad never reaches this list at {class} (name it in a list's nav, or turn off its neighbour's wrap)");
+                        if !r.warnings.contains(&t) {
+                            r.warnings.push(t);
                         }
                     }
                     all_ids.extend(ctx.ids.iter().cloned());

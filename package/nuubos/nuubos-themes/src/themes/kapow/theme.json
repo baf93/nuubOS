@@ -3,7 +3,7 @@
   "id": "kapow",
   "name": "Kapow!",
   "author": "nuubOS",
-  "version": "1.0",
+  "version": "1.1",
   "license": "GPL-3.0-or-later (font: Comic Neue, SIL OFL 1.1)",
   "min_nuubos": "1.1",
   "extends": "nuubos",
@@ -44,41 +44,453 @@
       }
     }
   },
-  "fonts": { "ui": "fonts/ComicNeue-Bold.ttf", "scale": 1.0 },
+  "fonts": {
+    "ui": "fonts/ComicNeue-Bold.ttf",
+    "scale": 1.0
+  },
   "shape": {
-    "corners": { "tiny": 2, "small": 4, "medium": 6, "large": 8, "huge": 12 },
+    "corners": {
+      "tiny": 2,
+      "small": 4,
+      "medium": 6,
+      "large": 8,
+      "huge": 12
+    },
     "border": 2
   },
   "components": {
     "game_card": {
-      "variant": "cover", "radius": "tiny",
-      "ink": "#0b0918", "ink_width": 4, "offset": 7,
+      "variant": "cover",
+      "radius": "tiny",
+      "ink": "#0b0918",
+      "ink_width": 4,
+      "offset": 7,
       "texture": "img/card-halftone.png",
-      "caption": true, "caption_fill": "accent", "caption_ink": "#0b0918",
-      "sticker": "img/card-pow.png", "tilt": -2
+      "caption": true,
+      "caption_fill": "accent",
+      "caption_ink": "#0b0918",
+      "sticker": "img/card-pow.png",
+      "tilt": -2
     },
-    "focus": { "variant": "border", "color": "accent-light", "width": 4 },
-    "background": { "variant": "image", "image": "img/background.jpg", "focus": [50, 46], "dim": 0.15 },
-    "list_row": { "variant": "card", "radius": "small" },
-    "chevron": { "variant": "triangle" },
-    "section_title": { "uppercase": true, "weight": 900, "size": 14, "color": "#0b0918", "fill": "accent" },
-    "button": { "radius": "small" },
-    "toggle": { "variant": "square" },
-    "quick_menu": { "radius": 0 },
-    "toast": { "variant": "card", "radius": "small", "icon": "square" },
-    "popup": { "radius": "small" },
-    "user_picker": { "variant": "grid", "avatar": "square", "radius": "small" }
+    "focus": {
+      "variant": "border",
+      "color": "accent-light",
+      "width": 4
+    },
+    "background": {
+      "variant": "image",
+      "image": "img/background.jpg",
+      "focus": [
+        50,
+        46
+      ],
+      "dim": 0.15
+    },
+    "list_row": {
+      "variant": "card",
+      "radius": "small",
+      "border": "#0b0918",
+      "border_w": 3,
+      "weight": 800
+    },
+    "chevron": {
+      "variant": "triangle"
+    },
+    "section_title": {
+      "uppercase": true,
+      "weight": 900,
+      "size": 14,
+      "color": "#0b0918",
+      "fill": "accent"
+    },
+    "button": {
+      "radius": "small",
+      "border": "#0b0918",
+      "border_w": 3,
+      "weight": 900
+    },
+    "toggle": {
+      "variant": "square",
+      "off": "#241d4a",
+      "knob": "#0b0918",
+      "knob_off": "#cfc8f0"
+    },
+    "quick_menu": {
+      "variant": "sheet",
+      "radius": "small",
+      "border": "#0b0918",
+      "border_w": 4
+    },
+    "toast": {
+      "variant": "card",
+      "radius": "small",
+      "icon": "square",
+      "position": "top_left",
+      "border": "#0b0918",
+      "border_w": 3
+    },
+    "popup": {
+      "radius": "small",
+      "border": "#0b0918",
+      "border_w": 3
+    },
+    "user_picker": {
+      "variant": "grid",
+      "avatar": "square",
+      "radius": "small"
+    },
+    "slider": {
+      "variant": "line",
+      "track": "#0b0918",
+      "knob": "accent",
+      "knob_shape": "square",
+      "thickness": 6
+    },
+    "osd": {
+      "variant": "card",
+      "position": "center",
+      "radius": "small",
+      "border": "#0b0918",
+      "border_w": 3
+    },
+    "page_title": {
+      "color": "accent",
+      "weight": 900
+    }
   },
   "games": {
     "default": {
       "bezel": {
-        "matte": { "texture": "img/bezel-dots.png" },
-        "frame": { "image": "img/bezel-frame.png", "slice": [14, 14, 14, 14] },
+        "matte": {
+          "texture": "img/bezel-dots.png"
+        },
+        "frame": {
+          "image": "img/bezel-frame.png",
+          "slice": [
+            14,
+            14,
+            14,
+            14
+          ]
+        },
         "decor": [
-          { "at": "left", "image": "img/bezel-burst.png", "min_gap": 50 },
-          { "at": "right", "logo": true, "min_gap": 60, "alt": "img/bezel-burst.png" }
+          {
+            "at": "left",
+            "image": "img/bezel-burst.png",
+            "min_gap": 50
+          },
+          {
+            "at": "right",
+            "logo": true,
+            "min_gap": 60,
+            "alt": "img/bezel-burst.png"
+          }
         ]
       }
+    }
+  },
+  "screens": {
+    "home": {
+      "elements": [
+        {
+          "id": "panel",
+          "kind": "rect",
+          "pos": [
+            "3%",
+            44
+          ],
+          "size": [
+            "46%",
+            240
+          ],
+          "fill": "surface",
+          "border": "#0b0918",
+          "border_w": 4,
+          "rot": -1.5
+        },
+        {
+          "id": "recent",
+          "kind": "list",
+          "bind": "recent",
+          "layout": "hero",
+          "pos": [
+            "4%",
+            50
+          ],
+          "size": [
+            "44%",
+            228
+          ],
+          "nav": {
+            "right": "apps",
+            "down": "systems"
+          }
+        },
+        {
+          "id": "bubble",
+          "kind": "image",
+          "image": "img/bubble.png",
+          "pos": [
+            "51%",
+            46
+          ],
+          "size": [
+            "46%",
+            110
+          ]
+        },
+        {
+          "id": "name",
+          "kind": "text",
+          "bind": "game.name",
+          "pos": [
+            "55%",
+            62
+          ],
+          "size": [
+            "38%",
+            64
+          ],
+          "font_size": 20,
+          "weight": 900,
+          "color": "#0b0918",
+          "align": "center",
+          "uppercase": true
+        },
+        {
+          "id": "tag",
+          "kind": "rect",
+          "pos": [
+            "53%",
+            162
+          ],
+          "size": [
+            "40%",
+            26
+          ],
+          "fill": "accent",
+          "border": "#0b0918",
+          "border_w": 3,
+          "rot": 2
+        },
+        {
+          "id": "meta",
+          "kind": "text",
+          "bind": "game.system",
+          "pos": [
+            "55%",
+            165
+          ],
+          "size": [
+            "36%",
+            20
+          ],
+          "font_size": 13,
+          "weight": 900,
+          "color": "#0b0918",
+          "align": "center",
+          "uppercase": true,
+          "rot": 2
+        },
+        {
+          "id": "apps",
+          "kind": "list",
+          "bind": "apps",
+          "layout": "carousel",
+          "pos": [
+            "52%",
+            200
+          ],
+          "size": [
+            "45%",
+            80
+          ],
+          "item": [
+            72,
+            70
+          ],
+          "gap": 8,
+          "nav": {
+            "left": "recent",
+            "down": "systems"
+          }
+        },
+        {
+          "id": "systems",
+          "kind": "list",
+          "bind": "systems",
+          "layout": "carousel",
+          "pos": [
+            "3%",
+            296
+          ],
+          "size": [
+            "94%",
+            72
+          ],
+          "item": [
+            120,
+            58
+          ],
+          "gap": 10,
+          "nav": {
+            "up": "recent",
+            "down": "collections"
+          }
+        },
+        {
+          "id": "collections",
+          "kind": "list",
+          "bind": "collections",
+          "layout": "carousel",
+          "pos": [
+            "3%",
+            374
+          ],
+          "size": [
+            "94%",
+            60
+          ],
+          "item": [
+            120,
+            50
+          ],
+          "gap": 10,
+          "nav": {
+            "up": "systems"
+          }
+        }
+      ]
+    },
+    "game_details": {
+      "elements": [
+        {
+          "id": "bg",
+          "kind": "backdrop",
+          "pos": [
+            0,
+            0
+          ],
+          "size": [
+            "100%",
+            "100%"
+          ],
+          "opacity": 0.35
+        },
+        {
+          "id": "coverpanel",
+          "kind": "rect",
+          "pos": [
+            "4%",
+            54
+          ],
+          "size": [
+            "32%",
+            280
+          ],
+          "fill": "surface",
+          "border": "#0b0918",
+          "border_w": 4,
+          "rot": -2
+        },
+        {
+          "id": "cover",
+          "kind": "cover",
+          "pos": [
+            "5%",
+            60
+          ],
+          "size": [
+            "30%",
+            268
+          ],
+          "radius": 2,
+          "rot": -2
+        },
+        {
+          "id": "bubble",
+          "kind": "image",
+          "image": "img/bubble.png",
+          "pos": [
+            "39%",
+            48
+          ],
+          "size": [
+            "57%",
+            110
+          ]
+        },
+        {
+          "id": "title",
+          "kind": "text",
+          "bind": "game.name",
+          "pos": [
+            "43%",
+            66
+          ],
+          "size": [
+            "48%",
+            60
+          ],
+          "font_size": 22,
+          "weight": 900,
+          "color": "#0b0918",
+          "align": "center",
+          "uppercase": true
+        },
+        {
+          "id": "chips",
+          "kind": "chips",
+          "pos": [
+            "40%",
+            164
+          ],
+          "size": [
+            "56%",
+            30
+          ]
+        },
+        {
+          "id": "desc",
+          "kind": "description",
+          "pos": [
+            "40%",
+            200
+          ],
+          "size": [
+            "56%",
+            150
+          ],
+          "font_size": 13
+        },
+        {
+          "id": "acts",
+          "kind": "actions",
+          "pos": [
+            "4%",
+            352
+          ],
+          "size": [
+            "92%",
+            50
+          ],
+          "gap": 10,
+          "labels": true
+        },
+        {
+          "id": "cap",
+          "kind": "caption",
+          "pos": [
+            "4%",
+            410
+          ],
+          "size": [
+            "92%",
+            22
+          ],
+          "font_size": 12
+        }
+      ]
     }
   }
 }

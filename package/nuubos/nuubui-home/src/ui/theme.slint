@@ -185,6 +185,105 @@ export global Look {
     public pure function avatar-radius(w: length) -> length {
         root.picker-avatar == 1 ? w / 2 : root.picker-avatar == 2 ? 0px : w * 0.22
     }
+    /* Controls style (theming.md "Controls style"): a colour with alpha 0
+     * = nuubOS's own; a length < 0 = nuubOS's own. */
+    in-out property <string> font-ui: "Cantarell";
+    in-out property <string> font-title: "";
+    in-out property <color> row-text: transparent;
+    in-out property <color> row-focus-text: transparent;
+    in-out property <color> row-detail: transparent;
+    in-out property <color> row-value: transparent;
+    in-out property <color> row-border: transparent;
+    in-out property <length> row-border-w: -1px;
+    in-out property <length> row-size: 17px;
+    in-out property <int> row-weight: 0;
+    in-out property <bool> row-font-title: false;
+    in-out property <color> row-separator: transparent;
+    in-out property <bool> row-upper: false;
+    in-out property <color> button-text: transparent;
+    in-out property <color> button-focus-text: transparent;
+    in-out property <color> button-border: transparent;
+    in-out property <length> button-border-w: 0px;
+    in-out property <int> button-weight: 600;
+    in-out property <bool> button-font-title: false;
+    in-out property <length> button-size: -1px;
+    in-out property <bool> button-upper: false;
+    in-out property <length> button-shadow: 0px;
+    in-out property <bool> section-font-title: true;
+    /* 0 none, 1 a line after the words, 2 underlined. */
+    in-out property <int> section-deco: 0;
+    in-out property <color> section-deco-color: transparent;
+    in-out property <length> section-spacing: 0px;
+    in-out property <length> chevron-size: 22px;
+    in-out property <color> toggle-off: transparent;
+    in-out property <color> toggle-knob: transparent;
+    in-out property <color> toggle-knob-off: transparent;
+    /* toggle: 0 by toggle-square, 1 square, 2 checkbox, 3 radio; sizes
+     * < 0 = nuubOS's; icon 0 none, 1 tick, 2 dot. */
+    in-out property <int> toggle-variant: 0;
+    in-out property <length> toggle-w: -1px;
+    in-out property <length> toggle-h: -1px;
+    in-out property <length> toggle-knob-size: -1px;
+    in-out property <length> toggle-knob-off-size: -1px;
+    in-out property <color> toggle-border: transparent;
+    in-out property <length> toggle-border-w: -1px;
+    in-out property <int> toggle-icon: 0;
+    in-out property <length> toggle-shadow: 0px;
+    /* The switch's width (rows keep room for it). */
+    public pure function toggle-width() -> length {
+        root.toggle-variant >= 2 ? (root.toggle-h > 0 ? root.toggle-h : 24px) : root.toggle-w > 0 ? root.toggle-w : 44px
+    }
+    in-out property <color> slider-track: transparent;
+    in-out property <color> slider-knob: transparent;
+    /* 0 by the variant, 1 bar, 2 round, 3 square, 4 none. */
+    in-out property <int> slider-knob-shape: 0;
+    in-out property <length> slider-thickness: -1px;
+    in-out property <length> slider-knob-size: -1px;
+    in-out property <length> slider-radius: -1px;
+    in-out property <color> slider-knob-border: transparent;
+    in-out property <length> slider-knob-border-w: 0px;
+    in-out property <color> popup-border: transparent;
+    in-out property <length> popup-border-w: 0px;
+    /* settings_menu: the category rail of Settings. */
+    in-out property <color> menu-fill: transparent;
+    in-out property <color> menu-focus-fill: transparent;
+    in-out property <color> menu-text: transparent;
+    in-out property <color> menu-focus-text: transparent;
+    in-out property <length> menu-radius: -1px;
+    in-out property <bool> menu-font-title: false;
+    /* page_title: the title of a Settings page. */
+    in-out property <color> title-color: transparent;
+    in-out property <length> title-size: 26px;
+    in-out property <int> title-weight: 700;
+    in-out property <bool> title-font-title: true;
+    /* app_page: the header of an app's page (0 gradient, 1 solid, 2 none). */
+    in-out property <int> app-header: 0;
+    in-out property <color> app-color: transparent;
+    /* system_logo: 0 the platform glyph, 1 the name only, 2 the theme's
+     * pictures (cards without one keep the glyph). */
+    in-out property <int> system-logo: 0;
+    /* keyboard: the on-screen keyboard. */
+    in-out property <color> kb-fill: transparent;
+    in-out property <color> kb-key: transparent;
+    in-out property <color> kb-key-focus: transparent;
+    in-out property <color> kb-text: transparent;
+    in-out property <length> kb-radius: -1px;
+    /* top_bar / bottom_bar text (theming.md "Elements styled"): the
+     * bar's words; colour alpha 0 / size < 0 / weight 0 = nuubOS's. */
+    in-out property <color> bar-text: transparent;
+    in-out property <length> bar-size: -1px;
+    in-out property <int> bar-weight: 0;
+    in-out property <bool> bar-font-title: false;
+    in-out property <bool> bar-upper: false;
+    in-out property <color> hint-text: transparent;
+    in-out property <length> hint-size: -1px;
+    in-out property <int> hint-weight: 0;
+    in-out property <bool> hint-font-title: false;
+    in-out property <bool> hint-upper: false;
+    /* 0 button and word, 1 the button only, 2 the word only. */
+    in-out property <int> hint-show: 0;
+    public pure function pick(c: color, fallback: color) -> color { c.alpha > 0 ? c : fallback }
+    public pure function font(title: bool) -> string { title && root.font-title != "" ? root.font-title : root.font-ui }
     /* The focus colour of rows and buttons (focus.color, else Theme.primary). */
     public pure function focus-ink(primary: color) -> color { root.focus-color-set ? root.focus-color : primary }
 }

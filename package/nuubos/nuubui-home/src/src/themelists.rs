@@ -45,6 +45,8 @@ pub struct ListSpec {
     pub cols: i32,
     pub scale: f32,
     pub ring: bool,
+    /* false: nuubOS's cards without cover art (list key covers). */
+    pub covers: bool,
     pub center: Option<bool>,
     pub vertical: bool,
     pub wrap: Option<bool>,
@@ -358,6 +360,7 @@ fn publish(ui: &HomeWindow) {
                 active: i == active,
                 scale: l.spec.scale,
                 ring: l.spec.ring,
+                covers: l.spec.covers,
                 center,
                 vertical: l.spec.vertical,
                 items: ModelRc::from(l.items.clone()),
@@ -379,6 +382,7 @@ fn publish(ui: &HomeWindow) {
             ui.set_theme_lists(ModelRc::from(m));
         }
     }
+    crate::library::follow_background(ui);
     match focused(ui) {
         Some(c) => {
             ui.set_theme_focus_card(c);
@@ -399,6 +403,22 @@ pub fn focused(_ui: &HomeWindow) -> Option<HomeCard> {
     ENGINE.with(|e| {
         let e = e.borrow();
         let l = e.lists.get(e.active)?;
+        l.cards.get(l.focus).cloned()
+    })
+}
+
+/* The card whose system is on screen: the focused one, or in a list
+ * that follows another (scope follow:<id>) the card it follows, so a
+ * system's background stays while its games are browsed. */
+pub fn focused_owner(_ui: &HomeWindow) -> Option<HomeCard> {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        let l = e.lists.get(e.active)?;
+        if let Some(src) = l.spec.scope.strip_prefix("follow:") {
+            if let Some(f) = e.lists.iter().find(|x| x.spec.id == src) {
+                return f.cards.get(f.focus).cloned();
+            }
+        }
         l.cards.get(l.focus).cloned()
     })
 }
@@ -442,7 +462,10 @@ pub fn move_focus(ui: &HomeWindow, action: &str) -> bool {
             }
         };
         if let Some(s) = step {
-            let wrap = l.spec.wrap.unwrap_or(l.spec.layout == WHEEL);
+            /* A list that leads somewhere in this direction goes there at
+             * its edge instead of wrapping round (Terminal's systems used
+             * to trap the focus). */
+            let wrap = l.spec.wrap.unwrap_or(l.spec.layout == WHEEL) && l.spec.nav[dir].is_empty();
             let next = l.focus as i64 + s;
             let next = if (0..len as i64).contains(&next) {
                 Some(next as usize)
@@ -474,9 +497,20 @@ pub fn move_focus(ui: &HomeWindow, action: &str) -> bool {
 
 fn neighbour(lists: &[Live], from: usize, dir: usize) -> Option<usize> {
     let me = &lists[from];
-    let named = &me.spec.nav[dir];
-    if !named.is_empty() {
-        return lists.iter().position(|l| &l.spec.id == named);
+    /* A named neighbour; an empty one (no collections yet) is passed
+     * over in the same direction, so the focus never lands on nothing. */
+    let mut named = me.spec.nav[dir].clone();
+    let mut hops = 0;
+    while !named.is_empty() && hops < lists.len() {
+        let Some(i) = lists.iter().position(|l| l.spec.id == named) else { break };
+        if !lists[i].cards.is_empty() {
+            return Some(i);
+        }
+        named = lists[i].spec.nav[dir].clone();
+        hops += 1;
+    }
+    if !me.spec.nav[dir].is_empty() && named.is_empty() {
+        return None;
     }
     let c = |l: &Live| (l.spec.x + l.spec.w / 2.0, l.spec.y + l.spec.h / 2.0);
     let (mx, my) = c(me);
@@ -503,4 +537,104 @@ fn neighbour(lists: &[Live], from: usize, dir: usize) -> Option<usize> {
         }
     }
     best.map(|(_, i)| i)
+}
+
+/* ------------------------------------------------------------------ */
+/* A system's games by the engine (theming.md "Game list engine")     */
+/* ------------------------------------------------------------------ */
+
+/* The game list keeps library.rs's state (library-games, library-index:
+ * Confirm, Details, covers and L1/R1 work unchanged); the engine gives
+ * its layout, its card and how the d-pad moves through it. */
+thread_local! {
+    static LIBRARY: RefCell<Option<(ListSpec, i32)>> = const { RefCell::new(None) };
+}
+
+pub fn library_active() -> bool {
+    LIBRARY.with(|l| l.borrow().is_some())
+}
+
+pub fn configure_library(ui: &HomeWindow, spec: Option<ListSpec>, u: f32) {
+    let Some(spec) = spec else {
+        LIBRARY.with(|l| *l.borrow_mut() = None);
+        ui.set_theme_library_on(false);
+        return;
+    };
+    let (iw, ih, cols) = spec.card(u);
+    let f = if spec.iw > 0.0 { iw / spec.iw } else { 1.0 };
+    let tmpl: Vec<ThemeEl> = spec.tmpl.iter().map(|e| {
+        let mut e = e.clone();
+        if f != 1.0 {
+            e.x *= f; e.y *= f; e.w *= f; e.h *= f;
+            e.size *= f; e.radius *= f; e.border_w *= f; e.shadow *= f;
+        }
+        e
+    }).collect();
+    let center = spec.center.unwrap_or(matches!(spec.layout, WHEEL | HERO));
+    ui.set_theme_library(ThemeList {
+        id: spec.id.clone().into(),
+        x: spec.x, y: spec.y, w: spec.w, h: spec.h,
+        layout: spec.layout,
+        iw, ih,
+        gap: spec.gap,
+        cols,
+        focus: 0, first: 0, count: 0,
+        active: true,
+        scale: spec.scale,
+        ring: spec.ring,
+        covers: spec.covers,
+        center,
+        vertical: spec.vertical,
+        items: ModelRc::default(),
+        tmpl: ModelRc::new(VecModel::from(tmpl)),
+    });
+    ui.set_theme_library_on(true);
+    LIBRARY.with(|l| *l.borrow_mut() = Some((spec, cols)));
+}
+
+/* The index the d-pad goes to in the game list (None: it stays). */
+pub fn library_step(action: &str, focus: i32, len: i32) -> Option<i32> {
+    LIBRARY.with(|l| {
+        let l = l.borrow();
+        let (spec, cols) = l.as_ref()?;
+        if len <= 0 {
+            return None;
+        }
+        let dir = match action {
+            "menu_up" => 0,
+            "menu_down" => 1,
+            "menu_left" => 2,
+            "menu_right" => 3,
+            _ => return None,
+        };
+        let step = if spec.layout == GRID {
+            let c = (*cols).max(1);
+            match dir {
+                0 => -c,
+                1 if focus + c < len => c,
+                1 if focus / c < (len - 1) / c => len - 1 - focus,
+                1 => return None,
+                2 if focus % c > 0 => -1,
+                3 if focus % c < c - 1 => 1,
+                _ => return None,
+            }
+        } else {
+            let along = if spec.across() { [2, 3] } else { [0, 1] };
+            if dir == along[0] { -1 } else if dir == along[1] { 1 } else { return None }
+        };
+        let next = focus + step;
+        if (0..len).contains(&next) {
+            Some(next)
+        } else if spec.wrap.unwrap_or(spec.layout == WHEEL) && step.abs() == 1 {
+            Some(next.rem_euclid(len))
+        } else {
+            None
+        }
+    })
+}
+
+/* The covers to decode around the focus (library.rs grid_window). */
+pub fn library_window(focus: i32) -> (usize, usize) {
+    let lo = (focus.max(0) as usize).saturating_sub(COVER_AROUND);
+    (lo, focus.max(0) as usize + COVER_AROUND + 1)
 }

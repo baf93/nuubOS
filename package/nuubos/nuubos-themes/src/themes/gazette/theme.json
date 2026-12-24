@@ -1,0 +1,414 @@
+{
+  "format": 2,
+  "id": "gazette",
+  "name": "Gazette",
+  "author": "nuubOS",
+  "version": "1.0",
+  "license": "GPL-3.0-or-later (fonts: DejaVu, Bitstream Vera licence)",
+  "min_nuubos": "1.1",
+  "extends": "nuubos",
+  "description": "A magazine page: the cover story on top, shelves below, serif headlines.",
+  "moods": {
+    "paper": {
+      "name": "Paper",
+      "colors": {
+        "text": "#1d1a16",
+        "text-secondary": "#5c554b",
+        "text-dim": "#665e52",
+        "notice": "#8a5a00",
+        "danger": "#a3221b",
+        "success": "#2b6e2f",
+        "background": "#f3eee4",
+        "surface": "#fffdf8",
+        "border": "#cfc5b4",
+        "border-soft": "#e2dacb",
+        "avatar-fill": "#e8e0d2",
+        "accent": "#b3261e",
+        "accent-light": "#d9534a",
+        "accent-muted": "#8f3a33",
+        "accent-text": "#5e1510",
+        "focus-fill": "#efd8d2"
+      }
+    },
+    "ink": {
+      "name": "Ink",
+      "colors": {
+        "text": "#1d1a16",
+        "text-secondary": "#5c554b",
+        "text-dim": "#665e52",
+        "notice": "#8a5a00",
+        "danger": "#a3221b",
+        "success": "#2b6e2f",
+        "background": "#f3eee4",
+        "surface": "#fffdf8",
+        "border": "#cfc5b4",
+        "border-soft": "#e2dacb",
+        "avatar-fill": "#e8e0d2",
+        "accent": "#1f4e8c",
+        "accent-light": "#3f74bd",
+        "accent-muted": "#3d5a80",
+        "accent-text": "#13305a",
+        "focus-fill": "#d6e0ee"
+      }
+    }
+  },
+  "fonts": {
+    "title": "fonts/DejaVuSerif-Bold.ttf"
+  },
+  "shape": {
+    "corners": {
+      "tiny": 0,
+      "small": 2,
+      "medium": 3,
+      "large": 4,
+      "huge": 6
+    },
+    "border": 1
+  },
+  "components": {
+    "background": {
+      "variant": "solid"
+    },
+    "game_card": {
+      "variant": "cover",
+      "radius": "tiny",
+      "ink": "#1d1a16",
+      "ink_width": 1,
+      "caption": true,
+      "caption_fill": "surface",
+      "caption_ink": "#1d1a16"
+    },
+    "focus": {
+      "variant": "border",
+      "color": "accent",
+      "width": 3
+    },
+    "top_bar": {
+      "variant": "minimal",
+      "text": "text"
+    },
+    "bottom_bar": {
+      "variant": "minimal"
+    },
+    "list_row": {
+      "variant": "flat",
+      "font": "title",
+      "border": "border-soft",
+      "border_w": 1
+    },
+    "section_title": {
+      "uppercase": true,
+      "weight": 800,
+      "color": "accent",
+      "font": "title"
+    },
+    "page_title": {
+      "font": "title"
+    },
+    "button": {
+      "radius": "tiny",
+      "border": "#1d1a16",
+      "border_w": 1,
+      "font": "title"
+    },
+    "toggle": {
+      "variant": "square"
+    },
+    "slider": {
+      "variant": "thin",
+      "knob_shape": "bar"
+    },
+    "quick_menu": {
+      "variant": "panel",
+      "radius": 0,
+      "border": "#1d1a16",
+      "border_w": 1
+    },
+    "toast": {
+      "variant": "card",
+      "position": "top_right",
+      "radius": "tiny",
+      "border": "#1d1a16",
+      "border_w": 1
+    },
+    "osd": {
+      "variant": "bar",
+      "position": "top"
+    },
+    "popup": {
+      "radius": "tiny",
+      "border": "#1d1a16",
+      "border_w": 1
+    },
+    "user_picker": {
+      "variant": "list",
+      "avatar": "square",
+      "radius": "tiny"
+    }
+  },
+  "screens": {
+    "home": {
+      "elements": [
+        {
+          "id": "recent",
+          "kind": "list",
+          "bind": "recent",
+          "layout": "hero",
+          "pos": [
+            "4%",
+            46
+          ],
+          "size": [
+            "44%",
+            226
+          ],
+          "nav": {
+            "right": "apps",
+            "down": "systems"
+          }
+        },
+        {
+          "id": "kicker",
+          "kind": "text",
+          "bind": "game.system",
+          "pos": [
+            "52%",
+            52
+          ],
+          "size": [
+            "44%",
+            18
+          ],
+          "font_size": 12,
+          "weight": 800,
+          "color": "accent",
+          "uppercase": true
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "bind": "game.name",
+          "pos": [
+            "52%",
+            72
+          ],
+          "size": [
+            "44%",
+            84
+          ],
+          "font_size": 28,
+          "font": "title",
+          "color": "text"
+        },
+        {
+          "id": "byline",
+          "kind": "text",
+          "bind": "game.meta",
+          "pos": [
+            "52%",
+            160
+          ],
+          "size": [
+            "44%",
+            40
+          ],
+          "font_size": 12,
+          "color": "text-secondary"
+        },
+        {
+          "id": "apps",
+          "kind": "list",
+          "bind": "apps",
+          "layout": "carousel",
+          "pos": [
+            "52%",
+            208
+          ],
+          "size": [
+            "44%",
+            64
+          ],
+          "item": [
+            60,
+            56
+          ],
+          "gap": 8,
+          "nav": {
+            "left": "recent",
+            "down": "systems"
+          }
+        },
+        {
+          "id": "rule",
+          "kind": "rect",
+          "pos": [
+            "4%",
+            280
+          ],
+          "size": [
+            "92%",
+            3
+          ],
+          "fill": "text"
+        },
+        {
+          "id": "systems",
+          "kind": "list",
+          "bind": "systems",
+          "layout": "carousel",
+          "pos": [
+            "4%",
+            290
+          ],
+          "size": [
+            "92%",
+            70
+          ],
+          "item": [
+            132,
+            62
+          ],
+          "gap": 10,
+          "nav": {
+            "up": "recent",
+            "down": "collections"
+          }
+        },
+        {
+          "id": "rule2",
+          "kind": "rect",
+          "pos": [
+            "4%",
+            364
+          ],
+          "size": [
+            "92%",
+            1
+          ],
+          "fill": "border"
+        },
+        {
+          "id": "collections",
+          "kind": "list",
+          "bind": "collections",
+          "layout": "carousel",
+          "pos": [
+            "4%",
+            370
+          ],
+          "size": [
+            "92%",
+            62
+          ],
+          "item": [
+            132,
+            56
+          ],
+          "gap": 10,
+          "nav": {
+            "up": "systems"
+          }
+        }
+      ]
+    },
+    "game_list": {
+      "elements": [
+        {
+          "id": "games",
+          "kind": "list",
+          "bind": "games",
+          "layout": "list",
+          "pos": [
+            "4%",
+            50
+          ],
+          "size": [
+            "46%",
+            380
+          ],
+          "item": [
+            210,
+            34
+          ],
+          "gap": 2,
+          "template": [
+            {
+              "id": "sel",
+              "kind": "rect",
+              "pos": [
+                0,
+                "88%"
+              ],
+              "size": [
+                "100%",
+                "12%"
+              ],
+              "fill": "accent",
+              "visible_when": "focused"
+            },
+            {
+              "id": "t",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                4,
+                "12%"
+              ],
+              "size": [
+                "96%",
+                "76%"
+              ],
+              "font_size": 15,
+              "font": "title",
+              "color": "text"
+            }
+          ]
+        },
+        {
+          "id": "cover",
+          "kind": "cover",
+          "pos": [
+            "54%",
+            54
+          ],
+          "size": [
+            "42%",
+            250
+          ],
+          "radius": 2
+        },
+        {
+          "id": "name",
+          "kind": "text",
+          "bind": "game.name",
+          "pos": [
+            "54%",
+            312
+          ],
+          "size": [
+            "42%",
+            64
+          ],
+          "font_size": 22,
+          "font": "title",
+          "color": "text"
+        },
+        {
+          "id": "meta",
+          "kind": "text",
+          "bind": "game.meta",
+          "pos": [
+            "54%",
+            380
+          ],
+          "size": [
+            "42%",
+            40
+          ],
+          "font_size": 12,
+          "color": "text-secondary"
+        }
+      ]
+    }
+  }
+}

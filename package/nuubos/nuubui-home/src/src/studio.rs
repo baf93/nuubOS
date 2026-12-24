@@ -92,13 +92,17 @@ pub fn write_map(ui: &HomeWindow) {
         n += 1;
         ControlFlow::Continue(())
     });
+    /* The system on screen: the Studio offers its own pictures for it. */
+    let (sys, sys_name) = crate::library::system_on_screen(ui);
     let json = format!(
-        "{{\"w\":{},\"h\":{},\"scale\":{:.3},\"screen\":\"{}\",\"page\":\"{}\",\"parts\":[{}]}}\n",
+        "{{\"w\":{},\"h\":{},\"scale\":{:.3},\"screen\":\"{}\",\"page\":\"{}\",\"system\":\"{}\",\"system_name\":\"{}\",\"parts\":[{}]}}\n",
         size.width,
         size.height,
         scale,
         screen(ui),
         page(ui),
+        escape(&sys),
+        escape(&sys_name),
         parts
     );
     let _ = std::fs::create_dir_all(DIR);

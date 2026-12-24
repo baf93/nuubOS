@@ -73,7 +73,13 @@ pub fn load(file: &str) -> Vec<(String, String)> {
         .find_map(|l| l.strip_prefix("font.ui="))
         .map(|f| if f.starts_with('/') { f.to_owned() } else { format!("{dir}/{f}") })
         .unwrap_or_default();
+    let title = text
+        .lines()
+        .find_map(|l| l.strip_prefix("font.title="))
+        .map(|f| if f.starts_with('/') { f.to_owned() } else { format!("{dir}/{f}") })
+        .unwrap_or_default();
     std::iter::once(("font.ui".to_owned(), font))
+        .chain(std::iter::once(("font.title".to_owned(), title)))
         .chain(std::iter::once(("dir".to_owned(), dir.clone())))
         .chain(DEFAULTS
         .iter()
@@ -157,12 +163,44 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
      * the list; rectangles relative to the card). */
     let mut home_lists: Vec<(String, (f32, f32, f32, f32), Vec<(String, String)>)> = vec![];
     let mut tmpl: Vec<(String, String, ThemeEl)> = vec![];
+    /* A system's games (game_list) drawn by the engine too: its list,
+     * props and card template (theming.md "Game list engine"). */
+    let mut lib_list: Option<(String, (f32, f32, f32, f32), Vec<(String, String)>)> = None;
+    let mut lib_tmpl: Vec<ThemeEl> = vec![];
     for line in text.lines() {
         let f: Vec<&str> = line.split('\t').collect();
         let page = f.get(1).and_then(|p| PAGES.iter().position(|x| x == p));
         if f.len() >= 11 && f[0] == "E" && f[1] == "home" && f[3].is_empty() && f[4] == "list" {
             let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
             home_lists.push((f[2].to_owned(), (n(5) * sx, n(6) * sy, n(7) * sx, n(8) * sy), vec![]));
+        }
+        if f.len() >= 11 && f[0] == "E" && f[1] == "game_list" && f[3].is_empty() && f[4] == "list" && lib_list.is_none() {
+            let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+            lib_list = Some((f[2].to_owned(), (n(5) * sx, n(6) * sy, n(7) * sx, n(8) * sy), vec![]));
+        }
+        if f.len() >= 11 && f[0] == "E" && f[1] == "game_list" && !f[3].is_empty() && lib_list.as_ref().is_some_and(|(id, ..)| id == f[3]) {
+            let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+            lib_tmpl.push(ThemeEl {
+                kind: f[4].into(),
+                page: f[1].into(),
+                x: n(5) * sx, y: n(6) * sy, w: n(7) * sx, h: n(8) * sy,
+                rot: n(9),
+                ink: parse_color(DEFAULTS[5].1).unwrap_or_default(),
+                size: 16.0 * u * sy,
+                id: f[2].into(),
+                ..Default::default()
+            });
+            continue;
+        }
+        if f.len() >= 5 && f[0] == "P" && f[1] == "game_list" {
+            if let Some((id, _, props)) = lib_list.as_mut() {
+                if id == f[2] {
+                    props.push((f[3].to_owned(), f[4].to_owned()));
+                } else if let Some(el) = lib_tmpl.iter_mut().find(|e| e.id.as_str() == f[2]) {
+                    el_prop(el, f[3], f[4], dir, u * sy);
+                    continue;
+                }
+            }
         }
         if f.len() >= 11 && f[0] == "E" && f[1] == "home" && !f[3].is_empty() && home_lists.iter().any(|(id, ..)| id == f[3]) {
             let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
@@ -228,37 +266,27 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
     let us = u * sy;
     let specs: Vec<crate::themelists::ListSpec> = home_lists
         .iter()
-        .filter_map(|(id, (x, y, w, h), props)| {
+        .filter_map(|(id, rect, props)| {
             let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
-            let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok());
-            let bind = get("bind").unwrap_or("rows");
-            if bind == "rows" {
+            if get("bind").unwrap_or("rows") == "rows" {
                 return None;
             }
-            let layout = crate::themelists::ListSpec::layout_of(get("layout").unwrap_or("carousel"));
-            let flag = |k: &str| get(k).map(|v| v == "true");
-            Some(crate::themelists::ListSpec {
-                id: id.clone(),
-                bind: bind.to_owned(),
-                scope: get("scope").unwrap_or("").to_owned(),
-                layout,
-                x: *x, y: *y, w: *w, h: *h,
-                iw: num("item.0").or_else(|| num("params.item.0")).unwrap_or(0.0) * us,
-                ih: num("item.1").or_else(|| num("params.item.1")).unwrap_or(0.0) * us,
-                gap: num("gap").unwrap_or(12.0).clamp(0.0, 200.0) * us,
-                cols: num("columns").map(|c| c as i32).unwrap_or(0),
-                scale: num("focus_scale").unwrap_or(if matches!(layout, 0 | 5) { 1.06 } else { 1.0 }).clamp(0.5, 1.6),
-                ring: flag("ring").unwrap_or(true),
-                center: flag("center"),
-                vertical: get("direction") == Some("vertical"),
-                wrap: flag("wrap"),
-                nav: ["up", "down", "left", "right"].map(|d| get(&format!("nav.{d}")).unwrap_or("").to_owned()),
-                tmpl: tmpl.iter().filter(|(p, ..)| p == id).map(|(.., e)| e.clone()).collect(),
-            })
+            Some(list_spec(id, *rect, props, tmpl.iter().filter(|(p, ..)| p == id).map(|(.., e)| e.clone()).collect(), us))
         })
         .collect();
     let engine = !specs.is_empty();
     crate::themelists::configure(ui, specs, us);
+    /* The game list by the engine: any layout but nuubOS's grid, or the
+     * grid with the theme's own card (a template or a card size). */
+    let lib = lib_list.and_then(|(id, rect, props)| {
+        let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
+        let own = get("layout").is_some_and(|l| l != "grid") || !lib_tmpl.is_empty() || get("item.0").is_some();
+        own.then(|| list_spec(&id, rect, &props, lib_tmpl, us))
+    });
+    if lib.is_some() {
+        rects[1] = None;
+    }
+    crate::themelists::configure_library(ui, lib, us);
     if engine {
         rects[0] = None;
         list_ids[0].clear();
@@ -283,6 +311,12 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
         rects[2] = None;
         list_ids[2].clear();
     }
+    /* Start Game as parts: its large preview placed by the theme; the
+     * `saves` list then holds only the save cards. */
+    let preview = els.iter().position(|(p, _, e)| p == "start_game" && e.kind == "save_preview").map(|i| els.remove(i).2);
+    els.retain(|(p, _, e)| !(p == "start_game" && e.kind == "save_preview"));
+    ui.set_theme_start_parts(preview.is_some() && rects[3].is_some());
+    ui.set_theme_start_preview(preview.unwrap_or_default());
     let (home, pages): (Vec<_>, Vec<_>) = els.into_iter().map(|(p, _, e)| (p, e)).partition(|(p, _)| p == "home");
     ui.set_theme_home(slint::ModelRc::new(VecModel::from(home.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
     ui.set_theme_pages(slint::ModelRc::new(VecModel::from(pages.into_iter().map(|(_, e)| e).collect::<Vec<_>>())));
@@ -308,14 +342,61 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
     ui.set_theme_start(r(3));
 }
 
+/* An engine list from its layout rows (theming.md "Home engine"). */
+fn list_spec(id: &str, (x, y, w, h): (f32, f32, f32, f32), props: &[(String, String)], tmpl: Vec<ThemeEl>, us: f32) -> crate::themelists::ListSpec {
+    let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
+    let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok());
+    let layout = crate::themelists::ListSpec::layout_of(get("layout").unwrap_or("carousel"));
+    let flag = |k: &str| get(k).map(|v| v == "true");
+    crate::themelists::ListSpec {
+        id: id.to_owned(),
+        bind: get("bind").unwrap_or("games").to_owned(),
+        scope: get("scope").unwrap_or("").to_owned(),
+        layout,
+        x, y, w, h,
+        iw: num("item.0").or_else(|| num("params.item.0")).unwrap_or(0.0) * us,
+        ih: num("item.1").or_else(|| num("params.item.1")).unwrap_or(0.0) * us,
+        gap: num("gap").unwrap_or(12.0).clamp(0.0, 200.0) * us,
+        cols: num("columns").map(|c| c as i32).unwrap_or(0),
+        scale: num("focus_scale").unwrap_or(if matches!(layout, 0 | 5) { 1.06 } else { 1.0 }).clamp(0.5, 1.6),
+        ring: flag("ring").unwrap_or(true),
+        covers: flag("covers").unwrap_or(true),
+        center: flag("center"),
+        vertical: get("direction") == Some("vertical"),
+        wrap: flag("wrap"),
+        nav: ["up", "down", "left", "right"].map(|d| get(&format!("nav.{d}")).unwrap_or("").to_owned()),
+        tmpl,
+    }
+}
+
 /* One property of a theme element (layout P row); lengths in u. */
 fn el_prop(el: &mut ThemeEl, k: &str, v: &str, dir: &str, us: f32) {
     match k {
         "fill" => el.fill = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
-        "color" => el.ink = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or(el.ink),
+        "color" => {
+            el.ink = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or(el.ink);
+            el.inked = true;
+        }
+        "show" => el.show = match v { "icon" => 2, "label" => 3, _ => 1 },
+        "shape" => el.shape = match v {
+            "ellipse" => 1, "line" => 2, "triangle" => 3, "diamond" => 4, "arrow" => 5, "star" => 6, "chevron" => 7, "hexagon" => 8,
+            _ => 0,
+        },
+        "fill2" => el.fill2 = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
+        /* Round 4 (theming.md): image fit, text box, shadows' colours. */
+        "fit" => el.fit = match v { "cover" => 1, "stretch" => 2, "contain" => 3, _ => 0 },
+        "valign" => el.valign = match v { "top" => 1, "bottom" => 2, _ => 0 },
+        "wrap" => el.wrap = v == "true",
+        "letter_spacing" => el.spacing = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 8.0) * us,
+        "text_shadow" => el.tshadow = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
+        "shadow_color" => el.shadow_color = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
+        "gradient" => el.grad = match v { "down" => 1, "across" => 2, "diagonal" => 3, _ => 0 },
         "text" => el.text = v.into(),
         "bind" => el.bind = v.into(),
-        "font_size" => el.size = v.parse::<f32>().unwrap_or(16.0) * us,
+        "font_size" => {
+            el.size = v.parse::<f32>().unwrap_or(16.0) * us;
+            el.sized = true;
+        }
         "radius" => el.radius = v.parse::<f32>().unwrap_or(0.0) * us,
         /* Theme Studio's basics: opacity 0.05..1, a border, a
          * shadow (u), text weight and alignment. */
@@ -325,6 +406,8 @@ fn el_prop(el: &mut ThemeEl, k: &str, v: &str, dir: &str, us: f32) {
         "shadow" => el.shadow = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 32.0) * us,
         "weight" => el.weight = v.parse::<i32>().unwrap_or(400).clamp(100, 900),
         "align" => el.align = match v { "center" => 1, "right" => 2, _ => 0 },
+        "font" => el.title_font = v == "title",
+        "uppercase" => el.upper = v == "true",
         /* In a card template: on the focused card only, or the others. */
         "visible_when" | "visible_when.0" => el.when = match v { "focused" | "selected" => 1, "unfocused" => 2, _ => el.when },
         /* Game Details' actions part. */
@@ -457,7 +540,8 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
         _ => 0,
     };
     look.set_background_kind(kind);
-    BACKGROUND.with(|b| *b.borrow_mut() = (if kind == 2 { text.clone() } else { String::new() }, String::new()));
+    BG_BASE.with(|b| b.set(kind));
+    BACKGROUND.with(|b| *b.borrow_mut() = (text.clone(), String::new()));
     apply_background(ui, dir);
     look.set_top_bar_minimal(get("top_bar.variant") == Some("minimal"));
     /* Zones: top_bar.<zone>.<n>=item, in order. */
@@ -506,6 +590,88 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     set_color(color("toggle.color"), &|c| look.set_toggle_color(c), &|b| look.set_toggle_color_set(b));
     look.set_slider_thin(get("slider.variant") == Some("thin"));
     set_color(color("slider.color"), &|c| look.set_slider_color(c), &|b| look.set_slider_color_set(b));
+    /* Controls style (theming.md "Controls style"): unset = nuubOS's. */
+    let none = Color::from_argb_u8(0, 0, 0, 0);
+    let ink = |k: &str| color(k).unwrap_or(none);
+    look.set_row_text(ink("list_row.text"));
+    look.set_row_focus_text(ink("list_row.focus_text"));
+    look.set_row_detail(ink("list_row.detail"));
+    look.set_row_value(ink("list_row.value"));
+    look.set_row_border(ink("list_row.border"));
+    look.set_row_border_w(px("list_row.border_w", 0.0, 6.0).unwrap_or(-1.0));
+    look.set_row_size(px("list_row.size", 12.0, 24.0).unwrap_or(17.0));
+    look.set_row_weight(px("list_row.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(0));
+    look.set_row_font_title(get("list_row.font") == Some("title"));
+    look.set_button_text(ink("button.text"));
+    look.set_button_focus_text(ink("button.focus_text"));
+    look.set_button_border(ink("button.border"));
+    look.set_button_border_w(px("button.border_w", 0.0, 6.0).unwrap_or(0.0));
+    look.set_button_weight(px("button.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(600));
+    look.set_button_font_title(get("button.font") == Some("title"));
+    look.set_section_font_title(get("section_title.font") != Some("ui"));
+    look.set_chevron_size(px("chevron.size", 12.0, 32.0).unwrap_or(22.0));
+    look.set_toggle_off(ink("toggle.off"));
+    look.set_toggle_knob(ink("toggle.knob"));
+    look.set_toggle_knob_off(ink("toggle.knob_off"));
+    look.set_slider_track(ink("slider.track"));
+    look.set_slider_knob(ink("slider.knob"));
+    look.set_slider_knob_shape(match get("slider.knob_shape") { Some("bar") => 1, Some("round") => 2, Some("square") => 3, Some("none") => 4, _ => 0 });
+    look.set_slider_thickness(px("slider.thickness", 2.0, 14.0).unwrap_or(-1.0));
+    /* More control options (theming.md "Controls style", round 3). */
+    look.set_toggle_variant(match get("toggle.variant") { Some("square") => 1, Some("checkbox") => 2, Some("radio") => 3, _ => 0 });
+    look.set_toggle_w(px("toggle.width", 28.0, 80.0).unwrap_or(-1.0));
+    look.set_toggle_h(px("toggle.height", 14.0, 40.0).unwrap_or(-1.0));
+    look.set_toggle_knob_size(px("toggle.knob_size", 4.0, 36.0).unwrap_or(-1.0));
+    look.set_toggle_knob_off_size(px("toggle.knob_off_size", 4.0, 36.0).unwrap_or(-1.0));
+    look.set_toggle_border(ink("toggle.border"));
+    look.set_toggle_border_w(px("toggle.border_w", 0.0, 4.0).unwrap_or(-1.0));
+    look.set_toggle_icon(match get("toggle.icon") { Some("check") => 1, Some("dot") => 2, _ => 0 });
+    look.set_toggle_shadow(px("toggle.shadow", 0.0, 8.0).unwrap_or(0.0));
+    look.set_slider_knob_size(px("slider.knob_size", 6.0, 32.0).unwrap_or(-1.0));
+    look.set_slider_radius(px("slider.radius", 0.0, 12.0).unwrap_or(-1.0));
+    look.set_slider_knob_border(ink("slider.knob_border"));
+    look.set_slider_knob_border_w(px("slider.knob_border_w", 0.0, 4.0).unwrap_or(0.0));
+    look.set_row_separator(ink("list_row.separator"));
+    look.set_row_upper(get("list_row.uppercase") == Some("true"));
+    look.set_section_deco(match get("section_title.decoration") { Some("line") => 1, Some("underline") => 2, _ => 0 });
+    look.set_section_deco_color(ink("section_title.decoration_color"));
+    look.set_section_spacing(px("section_title.letter_spacing", 0.0, 4.0).unwrap_or(0.0));
+    look.set_button_size(px("button.size", 12.0, 22.0).unwrap_or(-1.0));
+    look.set_button_upper(get("button.uppercase") == Some("true"));
+    look.set_button_shadow(px("button.shadow", 0.0, 12.0).unwrap_or(0.0));
+    look.set_popup_border(ink("popup.border"));
+    look.set_popup_border_w(px("popup.border_w", 0.0, 6.0).unwrap_or(0.0));
+    /* Settings' category menu and page titles, an app page's header, the
+     * on-screen keyboard (theming.md "Controls style"). */
+    look.set_menu_fill(ink("settings_menu.fill"));
+    look.set_menu_focus_fill(ink("settings_menu.focus_fill"));
+    look.set_menu_text(ink("settings_menu.text"));
+    look.set_menu_focus_text(ink("settings_menu.focus_text"));
+    look.set_menu_radius(px("settings_menu.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+    look.set_menu_font_title(get("settings_menu.font") == Some("title"));
+    look.set_title_color(ink("page_title.color"));
+    look.set_title_size(px("page_title.size", 18.0, 36.0).unwrap_or(26.0));
+    look.set_title_weight(px("page_title.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(700));
+    look.set_title_font_title(get("page_title.font") != Some("ui"));
+    look.set_app_header(match get("app_page.variant") { Some("solid") => 1, Some("none") => 2, _ => 0 });
+    look.set_app_color(ink("app_page.color"));
+    look.set_kb_fill(ink("keyboard.fill"));
+    look.set_kb_key(ink("keyboard.key"));
+    look.set_kb_key_focus(ink("keyboard.key_focus"));
+    look.set_kb_text(ink("keyboard.text"));
+    look.set_kb_radius(px("keyboard.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+    /* The bars' words (theming.md "Elements styled"). */
+    look.set_bar_text(ink("top_bar.text"));
+    look.set_bar_size(px("top_bar.size", 12.0, 28.0).unwrap_or(-1.0));
+    look.set_bar_weight(px("top_bar.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(0));
+    look.set_bar_font_title(get("top_bar.font") == Some("title"));
+    look.set_bar_upper(get("top_bar.uppercase") == Some("true"));
+    look.set_hint_text(ink("bottom_bar.text"));
+    look.set_hint_size(px("bottom_bar.size", 11.0, 24.0).unwrap_or(-1.0));
+    look.set_hint_weight(px("bottom_bar.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(0));
+    look.set_hint_font_title(get("bottom_bar.font") == Some("title"));
+    look.set_hint_upper(get("bottom_bar.uppercase") == Some("true"));
+    look.set_hint_show(match get("bottom_bar.show") { Some("icon") => 1, Some("label") => 2, _ => 0 });
     look.set_popup_radius(px("popup.radius.px", 0.0, 48.0).unwrap_or(-1.0));
     set_color(color("popup.fill"), &|c| look.set_popup_fill(c), &|b| look.set_popup_fill_set(b));
     /* user_picker: the login screen. */
@@ -514,9 +680,40 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     look.set_picker_radius(px("user_picker.radius.px", 0.0, 48.0).unwrap_or(-1.0));
     set_color(color("user_picker.fill"), &|c| look.set_picker_fill(c), &|b| look.set_picker_fill_set(b));
     set_color(color("user_picker.focus_fill"), &|c| look.set_picker_focus(c), &|b| look.set_picker_focus_set(b));
-    if cover_radius_tag() != before {
+    /* system_logo: the glyph, the name only, or the theme's pictures
+     * (system_logo.images.<system id>=path, relative to the theme). */
+    look.set_system_logo(match get("system_logo.variant") { Some("text") => 1, Some("image") => 2, _ => 0 });
+    let logos: Vec<(String, String)> = if get("system_logo.variant") == Some("image") {
+        text.lines()
+            .filter_map(|l| l.strip_prefix("system_logo.images."))
+            .filter_map(|l| l.split_once('='))
+            .filter(|(_, p)| !p.contains(".."))
+            .map(|(id, p)| (id.to_owned(), format!("{dir}/{}", p.trim())))
+            .collect()
+    } else {
+        vec![]
+    };
+    let logos_changed = LOGOS.with(|l| {
+        let mut l = l.borrow_mut();
+        let same = l.len() == logos.len() && l.iter().zip(&logos).all(|((a, _), b)| a == &b.0);
+        if !same {
+            *l = logos.iter().map(|(id, p)| (id.clone(), slint::Image::load_from_path(std::path::Path::new(p)).ok())).collect();
+        }
+        !same
+    });
+    if cover_radius_tag() != before || logos_changed {
         crate::library::relocalize(ui);
     }
+}
+
+thread_local! {
+    /* The theme's system logos, decoded once per theme. */
+    static LOGOS: std::cell::RefCell<Vec<(String, Option<slint::Image>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/* A system's logo from the theme (system_logo image). */
+pub fn system_logo(id: &str) -> Option<slint::Image> {
+    LOGOS.with(|l| l.borrow().iter().find(|(k, _)| k == id).and_then(|(_, i)| i.clone()))
 }
 
 thread_local! {
@@ -524,6 +721,24 @@ thread_local! {
      * (picture path + how it is drawn), so a re-apply or a resize within
      * the class reloads nothing. */
     static BACKGROUND: std::cell::RefCell<(String, String)> = const { std::cell::RefCell::new((String::new(), String::new())) };
+    /* The theme's own background kind, and the system on screen whose
+     * picture replaces it (background.systems). */
+    static BG_BASE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+    static BG_SYSTEM: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/* The system on screen changed (library.rs follow_background): its own
+ * picture when the theme has one, else the theme's background. */
+pub fn background_system(ui: &HomeWindow, sys: &str) {
+    if BG_SYSTEM.with(|s| s.borrow().as_str() == sys) {
+        return;
+    }
+    BG_SYSTEM.with(|s| *s.borrow_mut() = sys.to_owned());
+    let has = BACKGROUND.with(|b| b.borrow().0.contains("background.system."));
+    if has {
+        let dir = LAYOUT_DIR.with(|d| d.borrow().clone());
+        apply_background(ui, &dir);
+    }
 }
 
 /* Home's rows of the theme (screens.home.rows: recent, systems,
@@ -564,17 +779,24 @@ fn apply_background(ui: &HomeWindow, dir: &str) {
     let look = ui.global::<Look>();
     let gl = underlay::available();
     look.set_background_underlay(gl);
-    match look.get_background_kind() {
+    let (class, ..) = class(ui);
+    let sys = BG_SYSTEM.with(|s| s.borrow().clone());
+    let sys_rel = if sys.is_empty() { None } else {
+        BACKGROUND.with(|b| b.borrow().0.lines().find_map(|l| l.strip_prefix(&format!("background.system.{sys}.{class}=")).map(str::to_owned)))
+    };
+    let kind = if sys_rel.is_some() { 2 } else { BG_BASE.with(|b| b.get()) };
+    look.set_background_kind(kind);
+    match kind {
         1 => {
             let rgb = |c: Color| [c.red() as f32 / 255.0, c.green() as f32 / 255.0, c.blue() as f32 / 255.0];
             if gl {
                 underlay::set(ui, Background::Gradient(rgb(look.get_background_from()), rgb(look.get_background_to()), look.get_background_angle()));
             }
+            BACKGROUND.with(|b| b.borrow_mut().1.clear());
         }
         2 => {
-            let (class, ..) = class(ui);
             let (conf, shown) = BACKGROUND.with(|b| b.borrow().clone());
-            let rel = conf.lines().find_map(|l| l.strip_prefix(&format!("background.file.{class}=")).map(str::to_owned));
+            let rel = sys_rel.or_else(|| conf.lines().find_map(|l| l.strip_prefix(&format!("background.file.{class}=")).map(str::to_owned)));
             let path = rel.map(|r| format!("{dir}/{r}")).unwrap_or_default();
             let key = format!("{path}|{gl}");
             if key == shown {
@@ -610,7 +832,10 @@ fn apply_background(ui: &HomeWindow, dir: &str) {
             }
             BACKGROUND.with(|b| b.borrow_mut().1 = key);
         }
-        _ => underlay::set(ui, Background::None),
+        _ => {
+            underlay::set(ui, Background::None);
+            BACKGROUND.with(|b| b.borrow_mut().1.clear());
+        }
     }
 }
 
@@ -639,7 +864,14 @@ pub fn apply(ui: &HomeWindow, tokens: &[(String, String)]) {
         match k.as_str() {
             "font.ui" => {
                 let family = font_family(v).unwrap_or_else(|| "Cantarell".to_owned());
+                ui.global::<Look>().set_font_ui(family.as_str().into());
                 ui.set_theme_font_family(family.into());
+                continue;
+            }
+            /* fonts.title: section titles, and rows / buttons that ask
+             * for it ("" = the UI's font). */
+            "font.title" => {
+                ui.global::<Look>().set_font_title(font_family(v).unwrap_or_default().into());
                 continue;
             }
             "motion.speed" => {

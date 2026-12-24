@@ -1,0 +1,387 @@
+{
+  "format": 2,
+  "id": "lounge",
+  "name": "Lounge",
+  "author": "nuubOS",
+  "version": "1.0",
+  "license": "GPL-3.0-or-later",
+  "min_nuubos": "1.1",
+  "extends": "nuubos",
+  "description": "A living-room console: a big wheel of systems, each with its own light.",
+  "moods": {
+    "evening": {
+      "name": "Evening",
+      "colors": {
+        "accent": "#f2c36b",
+        "accent-light": "#ffe0a3",
+        "accent-muted": "#b8955a",
+        "accent-text": "#fff2d6",
+        "focus-fill": "#3a2c14",
+        "text": "#ffffff",
+        "text-secondary": "#c9c3d6",
+        "background": "#0c0a12",
+        "surface": "#1c1826",
+        "border": "#2e2838",
+        "border-soft": "#241f2e",
+        "avatar-fill": "#15121c"
+      }
+    },
+    "midnight": {
+      "name": "Midnight",
+      "colors": {
+        "accent": "#7cc4ff",
+        "accent-light": "#b5ddff",
+        "accent-muted": "#5a8fbd",
+        "accent-text": "#e1f1ff",
+        "focus-fill": "#122a40",
+        "text": "#ffffff",
+        "text-secondary": "#c3cad8",
+        "background": "#070a12",
+        "surface": "#151b28",
+        "border": "#263042",
+        "border-soft": "#1d2534",
+        "avatar-fill": "#0e131d"
+      }
+    }
+  },
+  "shape": {
+    "corners": {
+      "tiny": 6,
+      "small": 10,
+      "medium": 14,
+      "large": 18,
+      "huge": 28
+    },
+    "border": 1
+  },
+  "components": {
+    "background": {
+      "variant": "gradient",
+      "from": "#1a1424",
+      "to": "#06050a",
+      "angle": 160,
+      "dim": 0.3,
+      "systems": {
+        "arcade": "img/arcade.jpg",
+        "dreamcast": "img/dreamcast.jpg",
+        "gamegear": "img/gamegear.jpg",
+        "gb": "img/gb.jpg",
+        "gba": "img/gba.jpg",
+        "gbc": "img/gbc.jpg",
+        "mastersystem": "img/mastersystem.jpg",
+        "megadrive": "img/megadrive.jpg",
+        "n64": "img/n64.jpg",
+        "nds": "img/nds.jpg",
+        "neogeo": "img/neogeo.jpg",
+        "nes": "img/nes.jpg",
+        "pcengine": "img/pcengine.jpg",
+        "pico8": "img/pico8.jpg",
+        "ports": "img/ports.jpg",
+        "psp": "img/psp.jpg",
+        "psx": "img/psx.jpg",
+        "saturn": "img/saturn.jpg",
+        "snes": "img/snes.jpg"
+      }
+    },
+    "game_card": {
+      "variant": "cover",
+      "radius": "medium",
+      "lift": 6
+    },
+    "focus": {
+      "variant": "ring",
+      "color": "accent",
+      "width": 3
+    },
+    "system_logo": {
+      "variant": "text"
+    },
+    "top_bar": {
+      "variant": "minimal"
+    },
+    "bottom_bar": {
+      "variant": "minimal"
+    },
+    "list_row": {
+      "variant": "pill"
+    },
+    "section_title": {
+      "weight": 700,
+      "color": "accent"
+    },
+    "button": {
+      "radius": "huge"
+    },
+    "slider": {
+      "variant": "thin",
+      "knob_shape": "round"
+    },
+    "quick_menu": {
+      "variant": "sheet",
+      "radius": "huge",
+      "fill": "#15121c",
+      "border": "#2e2838",
+      "border_w": 1
+    },
+    "toast": {
+      "variant": "pill",
+      "position": "top_center",
+      "fill": "#1c1826"
+    },
+    "osd": {
+      "variant": "pill",
+      "position": "top"
+    },
+    "popup": {
+      "radius": "huge"
+    },
+    "user_picker": {
+      "variant": "carousel",
+      "avatar": "circle"
+    }
+  },
+  "screens": {
+    "home": {
+      "elements": [
+        {
+          "id": "sys",
+          "kind": "list",
+          "bind": "systems",
+          "layout": "wheel",
+          "pos": [
+            "3%",
+            46
+          ],
+          "size": [
+            "34%",
+            388
+          ],
+          "item": [
+            150,
+            54
+          ],
+          "focus_scale": 1.15,
+          "wrap": true,
+          "ring": false,
+          "nav": {
+            "right": "games"
+          },
+          "template": [
+            {
+              "id": "sel",
+              "kind": "rect",
+              "pos": [
+                0,
+                0
+              ],
+              "size": [
+                "100%",
+                "100%"
+              ],
+              "fill": "surface",
+              "radius": 27,
+              "border": "accent",
+              "border_w": 2,
+              "visible_when": "focused"
+            },
+            {
+              "id": "sn",
+              "kind": "text",
+              "bind": "item.title",
+              "pos": [
+                "10%",
+                "14%"
+              ],
+              "size": [
+                "84%",
+                "48%"
+              ],
+              "font_size": 17,
+              "weight": 700
+            },
+            {
+              "id": "sd",
+              "kind": "text",
+              "bind": "item.detail",
+              "pos": [
+                "10%",
+                "60%"
+              ],
+              "size": [
+                "84%",
+                "30%"
+              ],
+              "font_size": 11,
+              "color": "text-secondary"
+            }
+          ]
+        },
+        {
+          "id": "title",
+          "kind": "text",
+          "bind": "system.name",
+          "pos": [
+            "41%",
+            56
+          ],
+          "size": [
+            "56%",
+            52
+          ],
+          "font_size": 38,
+          "weight": 800
+        },
+        {
+          "id": "count",
+          "kind": "text",
+          "bind": "system.count",
+          "pos": [
+            "41%",
+            110
+          ],
+          "size": [
+            "56%",
+            24
+          ],
+          "font_size": 15,
+          "color": "accent-light"
+        },
+        {
+          "id": "games",
+          "kind": "list",
+          "bind": "games",
+          "layout": "shelf",
+          "pos": [
+            "40%",
+            146
+          ],
+          "size": [
+            "58%",
+            186
+          ],
+          "scope": "follow:sys",
+          "item": [
+            118,
+            160
+          ],
+          "gap": 12,
+          "nav": {
+            "left": "sys",
+            "down": "collections"
+          }
+        },
+        {
+          "id": "collections",
+          "kind": "list",
+          "bind": "collections",
+          "layout": "carousel",
+          "pos": [
+            "40%",
+            342
+          ],
+          "size": [
+            "28%",
+            90
+          ],
+          "item": [
+            120,
+            80
+          ],
+          "gap": 8,
+          "nav": {
+            "up": "games",
+            "left": "sys",
+            "right": "apps"
+          }
+        },
+        {
+          "id": "apps",
+          "kind": "list",
+          "bind": "apps",
+          "layout": "carousel",
+          "pos": [
+            "70%",
+            342
+          ],
+          "size": [
+            "28%",
+            90
+          ],
+          "item": [
+            80,
+            80
+          ],
+          "gap": 8,
+          "nav": {
+            "up": "games",
+            "left": "collections"
+          }
+        }
+      ]
+    },
+    "game_list": {
+      "elements": [
+        {
+          "id": "games",
+          "kind": "list",
+          "bind": "games",
+          "layout": "carousel",
+          "pos": [
+            0,
+            64
+          ],
+          "size": [
+            "100%",
+            290
+          ],
+          "item": [
+            190,
+            260
+          ],
+          "focus_scale": 1.1,
+          "gap": 18,
+          "center": true
+        },
+        {
+          "id": "name",
+          "kind": "text",
+          "bind": "game.name",
+          "pos": [
+            "6%",
+            364
+          ],
+          "size": [
+            "88%",
+            36
+          ],
+          "font_size": 26,
+          "weight": 800,
+          "align": "center"
+        },
+        {
+          "id": "meta",
+          "kind": "text",
+          "bind": "game.meta",
+          "pos": [
+            "6%",
+            400
+          ],
+          "size": [
+            "88%",
+            22
+          ],
+          "font_size": 13,
+          "color": "text-secondary",
+          "align": "center"
+        }
+      ]
+    }
+  },
+  "overrides": {
+    "1:1": {
+      "title": {
+        "font_size": 30
+      }
+    }
+  }
+}

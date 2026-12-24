@@ -919,10 +919,12 @@ page('themes', 'manage', () => T('te_title'), async (path) => {
   const all = rows(themes.list);
   const builtin = (t) => t[4] === '1';
   if (path[0]) {
-    /* #/themes/<id>/shapes opens the schematic editor of every shape. */
-    if (path[1] === 'shapes') TL.mode = 'shapes';
-    /* Another theme opened from the gallery starts on the live view. */
-    else if (TE.id !== path[0]) TL.mode = 'live';
+    /* #/themes/<id>/live opens the console's own screen; another theme
+     * opened from the gallery starts on its scenes' canvas. */
+    if (path[1] === 'live') TL.mode = 'live';
+    else if (path[1] === 'shapes' || path[1] === 'scene' || TE.id !== path[0]) TL.mode = 'shapes';
+    /* #/themes/<id>/scene/<scene> opens on that scene. */
+    if (path[1] === 'scene' && path[2]) TS.wantScene = path[2];
     if (TE.id !== path[0]) {
       const src = await get('theme_source', { id: path[0] }, true);
       Object.assign(TE, { id: path[0], json: src.json, tab: 'quick', lines: [], ok: true });

@@ -13,14 +13,14 @@ OUT = os.path.join(ROOT, 'package/nuubos/nuubos-themes/src/themes')
 
 # id, name, description, accent
 MOODS = [
-    ('sakura',   'Sakura',   'Soft cherry-blossom pink',   '#ff6fae'),
-    ('amethyst', 'Amethyst', 'Deep violet accents',        '#a77bff'),
-    ('lagoon',   'Lagoon',   'Clear tropical teal',        '#1fc2d6'),
-    ('crimson',  'Crimson',  'Bold arcade red',            '#ff4d5e'),
-    ('matcha',   'Matcha',   'Fresh green tea',            '#95cf4a'),
-    ('gold',     'Gold',     'Warm golden highlights',     '#f2b33d'),
-    ('indigo',   'Indigo',   'Night-sky indigo',           '#6f7dff'),
-    ('coral',    'Coral',    'Sunset coral',               '#ff8a6b'),
+    ('sakura',   'nuubOS Sakura',   'Soft cherry-blossom pink',   '#ff6fae'),
+    ('amethyst', 'nuubOS Amethyst', 'Deep violet accents',        '#a77bff'),
+    ('lagoon',   'nuubOS Lagoon',   'Clear tropical teal',        '#1fc2d6'),
+    ('crimson',  'nuubOS Crimson',  'Bold arcade red',            '#ff4d5e'),
+    ('matcha',   'nuubOS Matcha',   'Fresh green tea',            '#95cf4a'),
+    ('gold',     'nuubOS Gold',     'Warm golden highlights',     '#f2b33d'),
+    ('indigo',   'nuubOS Indigo',   'Night-sky indigo',           '#6f7dff'),
+    ('coral',    'nuubOS Coral',    'Sunset coral',               '#ff8a6b'),
 ]
 
 # Base neutrals (built-in nuubOS look): value of each grey, 0..1.

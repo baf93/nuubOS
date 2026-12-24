@@ -182,6 +182,41 @@ refused('badvariant', base(id='badvariant', components={'game_card': {'variant':
 refused('badradius', base(id='badradius', components={'game_card': {'radius': 'giant'}}), 'value')
 refused('badfocus', base(id='badfocus', components={'focus': {'variant': 'sparkle'}}), 'component')
 refused('widefocus', base(id='widefocus', components={'focus': {'width': 20}}), 'value')
+# Controls style (theming.md "Controls style").
+STYLE = {'list_row': {'text': 'text', 'focus_text': '#ffffff', 'detail': 'text-dim', 'value': 'accent', 'border': 'border',
+                      'border_w': 2, 'size': 19, 'weight': 700, 'font': 'title'},
+         'button': {'text': 'text', 'focus_text': '#000000', 'border': 'accent', 'border_w': 1, 'weight': 800, 'font': 'ui'},
+         'section_title': {'font': 'ui'}, 'chevron': {'size': 26},
+         'toggle': {'off': 'border', 'knob': '#ffffff', 'knob_off': 'text-dim'},
+         'slider': {'track': 'border', 'knob': 'accent', 'knob_shape': 'square', 'thickness': 8},
+         'popup': {'border': 'accent', 'border_w': 2}, 'quick_menu': {'border': 'border', 'border_w': 1},
+         'toast': {'text': 'text', 'border': 'accent', 'border_w': 2}}
+st = theme('style', base(id='style', components=STYLE))
+rc, out = build(st)
+sc = open(os.path.join(st, 'compiled', 'components.conf')).read() if rc == 0 else ''
+check('controls style compiles clean', rc == 0 and 'WARN' not in out, out)
+check('controls style in components.conf', 'list_row.font=title' in sc and 'slider.knob_shape=square' in sc and 'toast.border_w=2' in sc, sc)
+for n, comp in [('badrowsize', {'list_row': {'size': 40}}), ('badrowfont', {'list_row': {'font': 'comic'}}),
+                ('badknob', {'slider': {'knob_shape': 'star'}}), ('badborderw', {'popup': {'border_w': 9}}),
+                ('badtoggleoff', {'toggle': {'off': 'notacolor'}})]:
+    refused(n, base(id=n, components=comp), 'value')
+# Settings menu, page titles, app pages, the indicator and the keyboard.
+MORE = {'settings_menu': {'fill': 'surface', 'focus_fill': 'accent', 'text': 'text', 'focus_text': '#000000', 'radius': 'small', 'font': 'title'},
+        'page_title': {'color': 'accent', 'size': 30, 'weight': 800, 'font': 'ui'},
+        'app_page': {'variant': 'solid', 'color': 'accent'},
+        'osd': {'variant': 'pill', 'position': 'top', 'fill': 'surface', 'text': 'text', 'border': 'accent', 'border_w': 2, 'radius': 'large'},
+        'keyboard': {'fill': 'surface', 'key': 'background', 'key_focus': 'accent', 'text': 'text', 'radius': 'tiny'},
+        'quick_menu': {'side': 'right'}, 'toast': {'position': 'bottom_center'}}
+mo = theme('more', base(id='more', components=MORE))
+rc, out = build(mo)
+mc = open(os.path.join(mo, 'compiled', 'components.conf')).read() if rc == 0 else ''
+check('menu, title, app page, osd, keyboard compile clean', rc == 0 and 'WARN' not in out, out)
+check('their keys in components.conf', 'osd.position=top' in mc and 'osd.radius.px=' in mc and 'quick_menu.side=right' in mc
+      and 'keyboard.radius.px=' in mc and 'settings_menu.radius.px=' in mc, mc)
+for n, comp in [('badosdpos', {'osd': {'position': 'left'}}), ('badtitlesize', {'page_title': {'size': 60}}),
+                ('badside', {'quick_menu': {'side': 'top'}}), ('badtoastpos', {'toast': {'position': 'middle'}}),
+                ('badosdvar', {'osd': {'variant': 'ring'}})]:
+    refused(n, base(id=n, components=comp), 'value' if n not in ('badosdvar',) else 'component')
 warned('hiddenfocus', base(id='hiddenfocus', components={'focus': {'color': '#16181c'}}), 'contrast')
 refused('halfgradient', base(id='halfgradient', components={'background': {'variant': 'gradient', 'from': '#000000'}}), 'component')
 warned('palegradient', base(id='palegradient', components={'background': {'variant': 'gradient', 'from': '#000000', 'to': '#e0e0e0'}}), 'contrast')
@@ -308,6 +343,16 @@ lay = open(os.path.join(eg, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 els
 check('Home engine compiles clean', rc == 0 and 'WARN' not in out, out)
 check('engine list properties as P rows', 'P\thome\tgames\tscope\tfollow:sys' in lay and 'P\thome\tsys\tnav.right\tgames' in lay and 'P\thome\tgames\titem.0\t110' in lay, lay)
 check('card template inside the card', 'E\thome\tt\tgames\ttext\t4.00\t130.00' in lay, lay)
+# A text in the theme's title font, in capitals (Gazette's headline).
+TF = json.loads(json.dumps(ENGINE)); TF['home']['elements'].append({'id': 'hl', 'kind': 'text', 'bind': 'game.name', 'pos': [0, 0], 'size': [200, 30], 'font': 'title', 'uppercase': True})
+tf = theme('textfont', base(id='textfont', screens=TF))
+rc, out = build(tf)
+lay = open(os.path.join(tf, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('text font and capitals as P rows', rc == 0 and 'WARN' not in out and 'P\thome\thl\tfont\ttitle' in lay and 'P\thome\thl\tuppercase\ttrue' in lay, out + lay)
+badtf = json.loads(json.dumps(TF)); badtf['home']['elements'][-1]['font'] = 'comic'
+refused('badtextfont', base(id='badtextfont', screens=badtf), 'value')
+badup = json.loads(json.dumps(TF)); badup['home']['elements'][-1]['uppercase'] = 'yes'
+refused('baduppercase', base(id='baduppercase', screens=badup), 'value')
 # Game Details as parts (theming.md "Game Details parts"): no list, the
 # actions are the essential piece; the parts belong to game_details only.
 PARTS = {'game_details': {'elements': [
@@ -328,6 +373,28 @@ noacts = json.loads(json.dumps(PARTS)); noacts['game_details']['elements'] = [x 
 refused('noactions', base(id='noactions', screens=noacts), 'essential')
 badadir = json.loads(json.dumps(PARTS)); badadir['game_details']['elements'][6]['direction'] = 'diagonal'
 refused('badactdir', base(id='badactdir', screens=badadir), 'value')
+# A system's games by the engine: a wheel with the theme's card; a list
+# without layout is nuubOS's grid.
+LIB = {'game_list': {'elements': [{'id': 'games', 'kind': 'list', 'bind': 'games', 'layout': 'wheel', 'pos': ['3%', 60], 'size': ['94%', 360],
+    'item': [300, 60], 'template': [{'id': 'nm', 'kind': 'text', 'bind': 'item.title', 'pos': ['5%', '20%'], 'size': ['90%', '60%'], 'font_size': 18}]}]}}
+lb = theme('libengine', base(id='libengine', screens=LIB))
+rc, out = build(lb)
+ll = open(os.path.join(lb, 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('game list engine compiles clean', rc == 0 and 'WARN' not in out, out)
+check('game list engine rows', 'P\tgame_list\tgames\tlayout\twheel' in ll and 'E\tgame_list\tnm\tgames\ttext' in ll, ll)
+nolay = theme('nolayout', base(id='nolayout', screens={'game_list': {'elements': [{'id': 'content', 'kind': 'list', 'bind': 'games', 'pos': [0, 50], 'size': ['100%', 380]}]}}))
+rc, out = build(nolay, '--check')
+check('a list without layout is nuubOS\'s', rc == 0, out)
+# Start Game as parts.
+SG = {'start_game': {'elements': [{'id': 'saves', 'kind': 'list', 'bind': 'saves', 'pos': [0, 330], 'size': ['100%', 140]},
+    {'id': 'pv', 'kind': 'save_preview', 'pos': ['20%', 60], 'size': ['60%', 250], 'radius': 16},
+    {'id': 'nm', 'kind': 'text', 'bind': 'game.name', 'pos': [20, 14], 'size': [400, 36], 'font_size': 24}]}}
+sg = theme('sgparts', base(id='sgparts', screens=SG))
+rc, out = build(sg)
+check('Start Game parts compile clean', rc == 0 and 'WARN' not in out, out)
+pvhome = json.loads(json.dumps(ENGINE)); pvhome['home']['elements'].append({'id': 'pv', 'kind': 'save_preview', 'pos': [0, 0], 'size': [100, 40]})
+refused('previewonhome', base(id='previewonhome', screens=pvhome), 'layout')
+warned('systemlist', base(id='systemlist', screens={'system_list': {'elements': [{'id': 's', 'kind': 'list', 'bind': 'systems', 'pos': [0, 50], 'size': ['100%', 380]}]}}), 'system_list')
 onhome = json.loads(json.dumps(ENGINE)); onhome['home']['elements'].append({'id': 'a', 'kind': 'actions', 'pos': [0, 0], 'size': [100, 40]})
 refused('actionsonhome', base(id='actionsonhome', screens=onhome), 'layout')
 noscope = json.loads(json.dumps(ENGINE)); del noscope['home']['elements'][1]['scope']
@@ -340,6 +407,67 @@ badscale = json.loads(json.dumps(ENGINE)); badscale['home']['elements'][0]['focu
 refused('badscale', base(id='badscale', screens=badscale), 'value')
 badnav = json.loads(json.dumps(ENGINE)); badnav['home']['elements'][0]['nav'] = {'north': 'games'}
 refused('badnav', base(id='badnav', screens=badnav), 'value')
+# Round 3 (2026-12-24): the d-pad reaches every list (Terminal's systems
+# wheel wrapped down forever, collections and apps never got the focus).
+TRAP = {'home': {'bars': 'theme', 'elements': [
+    {'id': 'a', 'kind': 'list', 'bind': 'systems', 'layout': 'list', 'wrap': True, 'pos': [0, 40], 'size': ['100%', 200]},
+    {'id': 'b', 'kind': 'list', 'bind': 'apps', 'layout': 'carousel', 'pos': [0, 300], 'size': ['100%', 120]}]}}
+warned('dpadtrap', base(id='dpadtrap', screens=TRAP), 'home/b: the d-pad never reaches this list')
+FREE = json.loads(json.dumps(TRAP)); FREE['home']['elements'][0]['nav'] = {'down': 'b'}
+rc, out = build(theme('dpadnamed', base(id='dpadnamed', screens=FREE)), '--check')
+check('a nav naming the list frees it', rc == 0 and 'never reaches' not in out, out)
+# Covers on or off per list.
+CV = json.loads(json.dumps(FREE)); CV['home']['elements'][1]['covers'] = False
+rc, out = build(theme('covers', base(id='covers', screens=CV)))
+lay = open(os.path.join(t, 'covers', 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('covers false as a P row', rc == 0 and 'WARN' not in out and 'P\thome\tb\tcovers\tfalse' in lay, out + lay)
+badcv = json.loads(json.dumps(CV)); badcv['home']['elements'][1]['covers'] = 'no'
+refused('badcovers', base(id='badcovers', screens=badcv), 'value')
+# Shapes like a slide editor's: a star with a gradient, a hint as icon only.
+SH = json.loads(json.dumps(FREE)); SH['home']['elements'] += [
+    {'id': 'st', 'kind': 'rect', 'shape': 'star', 'fill': 'accent', 'fill2': 'surface', 'gradient': 'diagonal', 'border': 'text', 'border_w': 2, 'pos': [300, 10], 'size': [40, 40]},
+    {'id': 'ln', 'kind': 'rect', 'shape': 'line', 'fill': 'text', 'border_w': 3, 'pos': [0, 260], 'size': ['100%', 12]},
+    {'id': 'hc', 'kind': 'hint', 'bind': 'confirm', 'show': 'icon', 'color': 'accent', 'font_size': 18, 'pos': [10, 440], 'size': [120, 30]}]
+rc, out = build(theme('shapes', base(id='shapes', screens=SH)))
+lay = open(os.path.join(t, 'shapes', 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('shapes, gradient and hint style compile clean', rc == 0 and 'WARN' not in out and 'P\thome\tst\tshape\tstar' in lay and 'P\thome\thc\tshow\ticon' in lay, out + lay)
+for k, v in (('shape', 'blob'), ('gradient', 'radial'), ('fill2', 'nocolour')):
+    bad = json.loads(json.dumps(SH)); bad['home']['elements'][2][k] = v
+    refused('badshape-' + k, base(id='badshape-' + k, screens=bad), 'value')
+badshow = json.loads(json.dumps(SH)); badshow['home']['elements'][4]['show'] = 'text'
+refused('badshow', base(id='badshow', screens=badshow), 'value')
+# Controls round 3: checkbox toggles, knobs, separators, decorations.
+rc, out = build(theme('controls3', base(id='controls3', components={
+    'toggle': {'variant': 'checkbox', 'width': 50, 'height': 26, 'knob_size': 20, 'knob_off_size': 14, 'border': 'text', 'border_w': 2, 'icon': 'check', 'shadow': 4},
+    'slider': {'knob_size': 20, 'radius': 0, 'knob_border': 'accent', 'knob_border_w': 2},
+    'list_row': {'separator': 'surface', 'uppercase': True},
+    'section_title': {'decoration': 'line', 'decoration_color': 'accent', 'letter_spacing': 2, 'font': 'ui'},
+    'button': {'size': 18, 'uppercase': True, 'shadow': 6},
+    'top_bar': {'text': 'accent', 'size': 20, 'weight': 700, 'uppercase': True},
+    'bottom_bar': {'show': 'label', 'size': 14}})), '--check')
+check('controls round 3 compile clean', rc == 0 and 'WARN' not in out, out)
+for name, comp in (('togglewide', {'toggle': {'width': 200}}), ('toggleicon', {'toggle': {'icon': 'x'}}),
+                   ('barshow', {'bottom_bar': {'show': 'x'}}), ('rowupper', {'list_row': {'uppercase': 'yes'}})):
+    rc, out = build(theme(name, base(id=name, components=comp)), '--check')
+    check(f'not accepted: {name}', 'ERR' in out or 'WARN' in out, out)
+# Round 4 (2026-12-24, element by element): hidden elements, picture fit,
+# a text's box, the shadows' colours, shapes inside a card.
+R4 = json.loads(json.dumps(FREE)); R4['home']['elements'] += [
+    {'id': 'gone', 'kind': 'text', 'text': 'x', 'hidden': True, 'pos': [0, 0], 'size': [100, 20]},
+    {'id': 'tx', 'kind': 'text', 'text': 'Long words', 'wrap': True, 'valign': 'top', 'letter_spacing': 2, 'text_shadow': 'background', 'pos': [0, 250], 'size': [200, 40]},
+    {'id': 'pic', 'kind': 'rect', 'shape': 'hexagon', 'gradient': 'down', 'fill2': 'surface', 'shadow': 6, 'shadow_color': '#ff000080', 'pos': [300, 250], 'size': [40, 40]}]
+R4['home']['elements'][1]['item'] = [100, 100]
+R4['home']['elements'][1]['template'] = [{'id': 'cc', 'kind': 'cover', 'fit': 'stretch', 'border': 'accent', 'border_w': 2, 'pos': [0, 0], 'size': ['100%', '100%']},
+                                         {'id': 'cs', 'kind': 'rect', 'shape': 'star', 'fill': 'accent', 'pos': [0, 0], 'size': [20, 20], 'hidden': True}]
+rc, out = build(theme('round4', base(id='round4', screens=R4)))
+lay = open(os.path.join(t, 'round4', 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('round 4 options compile clean', rc == 0 and 'WARN' not in out, out)
+check('hidden elements are not laid out', '\tgone\t' not in lay and '\tcs\t' not in lay and '\ttx\t' in lay, lay)
+check('round 4 options as P rows', 'P\thome\ttx\tvalign\ttop' in lay and 'P\thome\tcc\tfit\tstretch' in lay and 'P\thome\tpic\tshadow_color\t#ff000080' in lay
+      and 'P\thome\ttx\ttext_shadow\t#0d0e10' in lay, lay)
+for k, v in (('fit', 'zoom'), ('valign', 'middle'), ('wrap', 'yes'), ('letter_spacing', 20), ('text_shadow', 'nocolour'), ('hidden', 'no')):
+    bad = json.loads(json.dumps(R4)); bad['home']['elements'][3][k] = v
+    refused('bad4-' + k, base(id='bad4-' + k, screens=bad), 'value')
 big = theme('bigimg', base(id='bigimg', preview='p.png'))
 png(os.path.join(big, 'p.png'), 5000, 2)
 rc, out = build(big, '--check')
@@ -353,10 +481,32 @@ rc, out = build(fake, '--check')
 check('refused: not a font', rc != 0 and 'not a single font' in out, out)
 
 # 4. Warnings, not errors.
-rc, out = build(theme('warn', base(id='warn', futurefield=1, components={'game_card': {'variant': 'tile', 'states': {'focused': {'opacity': 0.7}}}, 'keyboard': {'variant': 'compact'}})), '--check')
-check('unknown field and opacity warn only', rc == 0 and 'WARN unknown field futurefield' in out and 'overlay' in out, out)
-check('what is not drawn yet says so', 'drawn as cover for now' in out and "keyboard is drawn as nuubOS's for now" in out and 'states are not drawn yet' in out, out)
+rc, out = build(theme('warn', base(id='warn', futurefield=1, components={'game_card': {'states': {'focused': {'opacity': 0.7}}}})), '--check')
+check('unknown field and states warn only', rc == 0 and 'WARN unknown field futurefield' in out and 'game_card.states ignored' in out, out)
 check('--check writes nothing', not os.path.exists(os.path.join(t, 'warn', 'compiled')))
+# The format promises only what the console draws: what it does not is refused.
+refused('tilecard', base(id='tilecard', components={'game_card': {'variant': 'tile'}}), 'component')
+refused('compactkb', base(id='compactkb', components={'keyboard': {'variant': 'compact'}}), 'component')
+refused('hiddenbar', base(id='hiddenbar', components={'top_bar': {'variant': 'hidden'}}), 'component')
+refused('sheetpopup', base(id='sheetpopup', components={'popup': {'variant': 'sheet'}}), 'component')
+warned('splash', base(id='splash', components={'splash': {'variant': 'default'}}), 'component splash ignored')
+rc, out = build(theme('qmsheet', base(id='qmsheet', components={'quick_menu': {'variant': 'sheet', 'border': 'accent', 'border_w': 2}})), '--check')
+check('quick menu sheet is clean', rc == 0 and 'WARN' not in out, out)
+
+# 4b. Per-system art: a background and a logo for one system.
+sa = theme('sysart', base(id='sysart', components={
+    'background': {'variant': 'gradient', 'from': '#101830', 'to': 'background', 'systems': {'snes': 'img/bg-snes.png'}},
+    'system_logo': {'variant': 'image', 'images': {'snes': 'img/logo-snes.png'}}}), files=['img/bg-snes.png', 'img/logo-snes.png'])
+rc, out = build(sa)
+sc = os.path.join(sa, 'compiled')
+comp = open(os.path.join(sc, 'components.conf')).read() if rc == 0 else ''
+check('per-system background compiles per class', rc == 0 and 'background.system.snes.' in comp
+      and any(f.startswith('background-') and f.endswith('-snes.jpg') for f in os.listdir(sc)), out)
+check('system logo images are kept', 'system_logo.images.snes=' in comp, comp or out)
+refused('sysbad', base(id='sysbad', components={'background': {'systems': {'snes': 'img/none.png'}}}), 'asset')
+refused('sysid', base(id='sysid', components={'background': {'systems': {'../x': 'img/a.png'}}}), 'value', files=['img/a.png'])
+warned('logonoimg', base(id='logonoimg', components={'system_logo': {'variant': 'image'}}), 'system_logo.variant image')
+warned('persys', base(id='persys', components={'background': {'variant': 'per_system'}}), 'background.variant per_system')
 
 # 5. A failed build keeps the previous compiled theme.
 bad = base(fonts={'ui': 'fonts/gone.ttf'})

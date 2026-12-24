@@ -475,8 +475,18 @@ impl WaylandState {
                 /* The volume OSD needs only its own card: a small surface keeps
                  * each volume step to a few KB of rendering and compositing. */
                 layer_surface.set_size(OSD_SURFACE_WIDTH, OSD_SURFACE_HEIGHT);
-                layer_surface.set_anchor(Anchor::Bottom);
-                layer_surface.set_margin(0, 0, OSD_SURFACE_MARGIN_BOTTOM, 0);
+                match OSD_POSITION.load(std::sync::atomic::Ordering::Relaxed) {
+                    1 => {
+                        layer_surface.set_anchor(Anchor::Top);
+                        layer_surface.set_margin(OSD_SURFACE_MARGIN_BOTTOM, 0, 0, 0);
+                    }
+                    /* No anchor: the compositor centres the surface. */
+                    2 => {}
+                    _ => {
+                        layer_surface.set_anchor(Anchor::Bottom);
+                        layer_surface.set_margin(0, 0, OSD_SURFACE_MARGIN_BOTTOM, 0);
+                    }
+                }
             }
             SurfaceKind::Toast => {
                 layer_surface.set_size(TOAST_SURFACE_WIDTH, TOAST_SURFACE_HEIGHT);
@@ -488,6 +498,18 @@ impl WaylandState {
                     2 => {
                         layer_surface.set_anchor(Anchor::Top);
                         layer_surface.set_margin(TOAST_SURFACE_MARGIN, 0, 0, 0);
+                    }
+                    3 => {
+                        layer_surface.set_anchor(Anchor::Bottom | Anchor::Left);
+                        layer_surface.set_margin(0, 0, TOAST_SURFACE_MARGIN, TOAST_SURFACE_MARGIN);
+                    }
+                    4 => {
+                        layer_surface.set_anchor(Anchor::Bottom);
+                        layer_surface.set_margin(0, 0, TOAST_SURFACE_MARGIN, 0);
+                    }
+                    5 => {
+                        layer_surface.set_anchor(Anchor::Bottom | Anchor::Right);
+                        layer_surface.set_margin(0, 0, TOAST_SURFACE_MARGIN, TOAST_SURFACE_MARGIN);
                     }
                     _ => {
                         layer_surface.set_anchor(Anchor::Top | Anchor::Right);
@@ -2526,11 +2548,31 @@ thread_local! {
     static THEME_TOKENS: RefCell<Vec<(String, slint::Color)>> = const { RefCell::new(Vec::new()) };
     /* components.conf of the selected theme and its tokens text. */
     static THEME_LOOK: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
+    /* The selected theme's folder, and the fonts registered so far. */
+    static THEME_DIR: RefCell<String> = const { RefCell::new(String::new()) };
+    static FONTS: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+/* The family name of a theme font, registered on first use (as Home's
+ * themes.rs); None when it does not load (Cantarell stays). */
+fn font_family(path: &str) -> Option<String> {
+    if let Some(f) = FONTS.with(|c| c.borrow().iter().find(|(p, _)| p == path).map(|(_, f)| f.clone())) {
+        return Some(f);
+    }
+    let data = fs::read(path).ok()?;
+    use slint::fontique_011::fontique;
+    let mut collection = slint::fontique_011::shared_collection();
+    let fonts = collection.register_fonts(fontique::Blob::new(std::sync::Arc::new(data)), None);
+    let family = fonts.first().and_then(|(id, _)| collection.family_name(*id)).map(str::to_owned)?;
+    FONTS.with(|c| c.borrow_mut().push((path.to_owned(), family.clone())));
+    Some(family)
 }
 
 /* toast.position of the theme: 0 top right, 1 top left, 2 top centre
  * (the notification surface is anchored when it is mapped). */
 static TOAST_POSITION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/* osd.position: 0 bottom, 1 top, 2 centre (the OSD-only surface). */
+static OSD_POSITION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /* One value of components.conf; a colour may name a token. */
 fn look_get<'a>(comps: &'a str, k: &str) -> Option<&'a str> {
@@ -2585,9 +2627,86 @@ macro_rules! apply_look {
             look.set_toast_radius(look_px(c, "toast.radius.px", 0.0, 48.0).unwrap_or(-1.0));
             colour!("toast.fill", set_toast_fill, set_toast_fill_set);
             look.set_toast_icon(match look_get(c, "toast.icon") { Some("square") => 1, Some("none") => 2, _ => 0 });
-            let pos = match look_get(c, "toast.position") { Some("top_left") => 1, Some("top_center") => 2, _ => 0 };
+            let pos = match look_get(c, "toast.position") {
+                Some("top_left") => 1, Some("top_center") => 2, Some("bottom_left") => 3,
+                Some("bottom_center") => 4, Some("bottom_right") => 5, _ => 0,
+            };
             look.set_toast_position(pos);
             TOAST_POSITION.store(pos as u8, std::sync::atomic::Ordering::Relaxed);
+            /* Controls style (theming.md "Controls style"): unset colours
+             * are transparent, the Slint side keeps its own then. */
+            let ink = |k: &str| look_color(c, t, k).unwrap_or(slint::Color::from_argb_u8(0, 0, 0, 0));
+            look.set_row_text(ink("list_row.text"));
+            look.set_row_focus_text(ink("list_row.focus_text"));
+            look.set_row_value(ink("list_row.value"));
+            look.set_row_border(ink("list_row.border"));
+            look.set_row_border_w(look_px(c, "list_row.border_w", 0.0, 6.0).unwrap_or(-1.0));
+            look.set_row_size(look_px(c, "list_row.size", 12.0, 24.0).unwrap_or(17.0));
+            look.set_row_weight(look_px(c, "list_row.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(0));
+            look.set_row_font_title(look_get(c, "list_row.font") == Some("title"));
+            look.set_section_font_title(look_get(c, "section_title.font") != Some("ui"));
+            look.set_toggle_off(ink("toggle.off"));
+            look.set_toggle_knob(ink("toggle.knob"));
+            look.set_toggle_knob_off(ink("toggle.knob_off"));
+            look.set_slider_track(ink("slider.track"));
+            look.set_slider_knob(ink("slider.knob"));
+            look.set_slider_knob_shape(match look_get(c, "slider.knob_shape") {
+                Some("bar") => 1, Some("round") => 2, Some("square") => 3, Some("none") => 4, _ => 0,
+            });
+            look.set_slider_thickness(look_px(c, "slider.thickness", 2.0, 14.0).unwrap_or(-1.0));
+            /* More control options (theming.md "Controls style", round 3). */
+            look.set_toggle_variant(match look_get(c, "toggle.variant") { Some("square") => 1, Some("checkbox") => 2, Some("radio") => 3, _ => 0 });
+            look.set_toggle_w(look_px(c, "toggle.width", 28.0, 80.0).unwrap_or(-1.0));
+            look.set_toggle_h(look_px(c, "toggle.height", 14.0, 40.0).unwrap_or(-1.0));
+            look.set_toggle_knob_size(look_px(c, "toggle.knob_size", 4.0, 36.0).unwrap_or(-1.0));
+            look.set_toggle_knob_off_size(look_px(c, "toggle.knob_off_size", 4.0, 36.0).unwrap_or(-1.0));
+            look.set_toggle_border(ink("toggle.border"));
+            look.set_toggle_border_w(look_px(c, "toggle.border_w", 0.0, 4.0).unwrap_or(-1.0));
+            look.set_toggle_icon(match look_get(c, "toggle.icon") { Some("check") => 1, Some("dot") => 2, _ => 0 });
+            look.set_toggle_shadow(look_px(c, "toggle.shadow", 0.0, 8.0).unwrap_or(0.0));
+            look.set_slider_knob_size(look_px(c, "slider.knob_size", 6.0, 32.0).unwrap_or(-1.0));
+            look.set_slider_radius(look_px(c, "slider.radius", 0.0, 12.0).unwrap_or(-1.0));
+            look.set_slider_knob_border(ink("slider.knob_border"));
+            look.set_slider_knob_border_w(look_px(c, "slider.knob_border_w", 0.0, 4.0).unwrap_or(0.0));
+            look.set_row_separator(ink("list_row.separator"));
+            look.set_row_upper(look_get(c, "list_row.uppercase") == Some("true"));
+            look.set_section_deco(match look_get(c, "section_title.decoration") { Some("line") => 1, Some("underline") => 2, _ => 0 });
+            look.set_section_deco_color(ink("section_title.decoration_color"));
+            look.set_section_spacing(look_px(c, "section_title.letter_spacing", 0.0, 4.0).unwrap_or(0.0));
+            look.set_popup_border(ink("popup.border"));
+            look.set_popup_border_w(look_px(c, "popup.border_w", 0.0, 6.0).unwrap_or(0.0));
+            look.set_panel_border(ink("quick_menu.border"));
+            look.set_panel_border_w(look_px(c, "quick_menu.border_w", 0.0, 6.0).unwrap_or(0.0));
+            look.set_toast_text(ink("toast.text"));
+            look.set_toast_border(ink("toast.border"));
+            look.set_toast_border_w(look_px(c, "toast.border_w", 0.0, 6.0).unwrap_or(0.0));
+            look.set_panel_right(look_get(c, "quick_menu.side") == Some("right"));
+            look.set_panel_sheet(look_get(c, "quick_menu.variant") == Some("sheet"));
+            /* The volume OSD (theming.md "Indicators"). */
+            look.set_osd_variant(match look_get(c, "osd.variant") { Some("pill") => 1, Some("bar") => 2, _ => 0 });
+            let osd_pos = match look_get(c, "osd.position") { Some("top") => 1, Some("center") => 2, _ => 0 };
+            look.set_osd_position(osd_pos);
+            OSD_POSITION.store(osd_pos as u8, std::sync::atomic::Ordering::Relaxed);
+            look.set_osd_fill(ink("osd.fill"));
+            look.set_osd_text(ink("osd.text"));
+            look.set_osd_border(ink("osd.border"));
+            look.set_osd_border_w(look_px(c, "osd.border_w", 0.0, 6.0).unwrap_or(-1.0));
+            look.set_osd_radius(look_px(c, "osd.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+            look.set_kb_fill(ink("keyboard.fill"));
+            look.set_kb_key(ink("keyboard.key"));
+            look.set_kb_key_focus(ink("keyboard.key_focus"));
+            look.set_kb_text(ink("keyboard.text"));
+            look.set_kb_radius(look_px(c, "keyboard.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+            /* The theme's fonts, the paths as Home reads them (relative
+             * to the theme folder). */
+            let font = |k: &str| {
+                let v = look_get(t, k).unwrap_or("");
+                if v.is_empty() { return None; }
+                let dir = THEME_DIR.with(|d| d.borrow().clone());
+                font_family(&if v.starts_with('/') { v.to_owned() } else { format!("{dir}/{v}") })
+            };
+            look.set_font_ui(font("font.ui").unwrap_or_else(|| "Cantarell".to_owned()).into());
+            look.set_font_title(font("font.title").unwrap_or_default().into());
         });
     }};
 }
@@ -2615,6 +2734,7 @@ fn read_theme_tokens() -> Vec<(String, slint::Color)> {
      * the notification card draw of them, as Home's Settings. */
     let comps = if dir.is_empty() { String::new() } else { fs::read_to_string(format!("{dir}/compiled/components.conf")).unwrap_or_default() };
     THEME_LOOK.with(|l| *l.borrow_mut() = (comps, text.clone()));
+    THEME_DIR.with(|d| *d.borrow_mut() = dir.clone());
     THEME_DEFAULTS
         .iter()
         .map(|(k, d)| {
