@@ -1419,21 +1419,85 @@ function tsListPanel(o, e0, set, colors) {
  * dragged and sized (stored in % of the card, so any card size keeps
  * them), and the selected piece's settings. */
 const TS_CARD = { sel: null };
+/* Ready-made card designs (the user: "non capisco cosa posso fare con il
+ * design della scheda"): a click gives the list that design, then every
+ * piece can be moved and styled. Pieces in % of the card; `item` = the
+ * card size a design needs (a row is wide). */
+const TS_CARD_DESIGNS = [
+  ['cover', 'tl_cd_cover', null, [{ k: 'cover', kind: 'cover', pos: [0, 0], size: ['100%', '100%'], radius: 10 }]],
+  ['band', 'tl_cd_band', null, [
+    { k: 'cover', kind: 'cover', pos: [0, 0], size: ['100%', '100%'], radius: 10 },
+    { k: 'band', kind: 'rect', fill: '#000000aa', pos: [0, '78%'], size: ['100%', '22%'] },
+    { k: 'title', kind: 'text', bind: 'item.title', color: 'text', font_size: 13, pos: ['5%', '78%'], size: ['90%', '22%'] }]],
+  ['below', 'tl_cd_below', null, [
+    { k: 'cover', kind: 'cover', pos: [0, 0], size: ['100%', '78%'], radius: 8 },
+    { k: 'title', kind: 'text', bind: 'item.title', color: 'text', font_size: 13, align: 'center', pos: [0, '80%'], size: ['100%', '20%'] }]],
+  ['row', 'tl_cd_row', [300, 72], [
+    { k: 'cover', kind: 'cover', pos: ['2%', '8%'], size: ['22%', '84%'], radius: 6 },
+    { k: 'title', kind: 'text', bind: 'item.title', color: 'text', font_size: 16, weight: 700, pos: ['28%', '8%'], size: ['70%', '46%'] },
+    { k: 'detail', kind: 'text', bind: 'item.system', color: 'text-secondary', font_size: 12, pos: ['28%', '54%'], size: ['70%', '38%'] }]],
+  ['poster', 'tl_cd_poster', null, [
+    { k: 'cover', kind: 'cover', pos: [0, 0], size: ['100%', '100%'], radius: 4 },
+    { k: 'band', kind: 'rect', fill: 'accent', pos: [0, '80%'], size: ['100%', '20%'], visible_when: 'focused' },
+    { k: 'title', kind: 'text', bind: 'item.title', color: 'accent-text', font_size: 13, weight: 700, align: 'center', pos: ['4%', '80%'], size: ['92%', '20%'], visible_when: 'focused' }]],
+  ['tile', 'tl_cd_tile', null, [
+    { k: 'bg', kind: 'rect', fill: 'surface', pos: [0, 0], size: ['100%', '100%'], radius: 12 },
+    { k: 'title', kind: 'text', bind: 'item.title', color: 'text', font_size: 16, weight: 700, align: 'center', wrap: true, pos: ['8%', '22%'], size: ['84%', '44%'] },
+    { k: 'detail', kind: 'text', bind: 'item.system', color: 'text-secondary', font_size: 12, align: 'center', pos: ['8%', '70%'], size: ['84%', '18%'] }]],
+];
+const tsDesignOf = (id, d) => d[3].map(({ k, ...x }) => ({ id: id + '-' + k, ...x }));
+/* Which ready design the template is (unchanged), else ''. */
+function tsDesignNow(e0) {
+  if (!Array.isArray(e0.template) || !e0.template.length) return 'native';
+  const cur = JSON.stringify(e0.template);
+  const d = TS_CARD_DESIGNS.find((x) => JSON.stringify(tsDesignOf(e0.id, x)) === cur);
+  return d ? d[0] : '';
+}
+/* A card's pieces drawn small (the design tiles and the "others" view):
+ * the cover as a sample picture, texts as lines, rects in their colour. */
+function tsMiniCard(pieces, colors, w, hh, focused, item) {
+  const box = h('div', { class: 'ts-dmini', style: `width:${w}px;height:${hh}px` });
+  const [iw, ih] = Array.isArray(item) ? item : [120, 160];
+  const len = (v, full) => (typeof v === 'string' && /%$/.test(v) ? parseFloat(v) / 100 * full : Number(v || 0) * full / (full === w ? iw : ih));
+  for (const te of pieces) {
+    if (te.hidden) continue;
+    if (te.visible_when === 'focused' && !focused) continue;
+    if (te.visible_when === 'unfocused' && focused) continue;
+    const r = { x: len(te.pos && te.pos[0], w), y: len(te.pos && te.pos[1], hh), w: len(te.size && te.size[0], w), h: len(te.size && te.size[1], hh) };
+    const st = `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;border-radius:${Math.min(r.w, r.h) * (Number(te.radius) || 0) / 60}px;`;
+    if (te.kind === 'cover' || te.kind === 'image') box.append(h('i', { style: st + `background:radial-gradient(circle ${Math.min(r.w, r.h) * 0.2}px at 50% 40%, ${colors.text}cc 98%, transparent 100%), linear-gradient(160deg, ${colors.accent}, ${colors.surface} 70%)` }));
+    else if (te.kind === 'rect') box.append(h('i', { style: st + `background:${tsColor(te.fill, colors) || colors.accent}` }));
+    else if (te.kind === 'text') {
+      const lh = Math.max(2, Math.min(r.h * 0.4, (Number(te.font_size) || 14) / 5));
+      const x = te.align === 'center' ? r.x + r.w * 0.2 : te.align === 'right' ? r.x + r.w * 0.4 : r.x;
+      box.append(h('i', { style: `left:${x}px;top:${r.y + (r.h - lh) / 2}px;width:${r.w * 0.6}px;height:${lh}px;border-radius:${lh}px;background:${tsColor(te.color, colors) || colors.text}` }));
+    }
+  }
+  if (focused) box.classList.add('lit');
+  return box;
+}
+
 function tsCardEditor(e0, set, colors) {
   const own = Array.isArray(e0.template) && e0.template.length > 0;
-  const nodes = [h('h3', { text: T('tl_design') }),
-    tlSeg('', [[false, T('tl_card_native')], [true, T('tl_card_own')]], own, (v) => v !== undefined && set((t) => {
-      if (!v) { delete t.template; return; }
-      if (!Array.isArray(t.item)) t.item = [120, 160];
-      t.template = [
-        { id: t.id + '-cover', kind: 'cover', pos: [0, 0], size: ['100%', '100%'], radius: 10 },
-        { id: t.id + '-band', kind: 'rect', fill: '#000000aa', pos: [0, '80%'], size: ['100%', '20%'] },
-        { id: t.id + '-title', kind: 'text', bind: 'item.title', color: 'text', font_size: 13, pos: ['5%', '80%'], size: ['90%', '20%'] },
-      ];
-    }), 'ts-own-')];
+  const now = tsDesignNow(e0);
+  const pick = (d) => set((t) => {
+    if (!d) { delete t.template; return; }
+    if (d[2]) t.item = d[2].slice(); else if (!Array.isArray(t.item)) t.item = [120, 160];
+    t.template = tsDesignOf(t.id, d);
+    TS_CARD.sel = null;
+  });
+  const tile = (key, label, mini, on, fn) => h('button', { type: 'button', class: 'ts-design' + (on ? ' on' : ''), data: { key: 'ts-design-' + key }, on: { click: fn } },
+    mini, h('span', { text: label }));
+  const nat = h('div', { class: 'ts-dmini native', style: 'width:44px;height:58px' }, icon('star'));
+  const tiles = [tile('native', T('tl_card_native'), nat, now === 'native', () => pick(null)),
+    ...TS_CARD_DESIGNS.map((d) => tile(d[0], T(d[1]), tsMiniCard(tsDesignOf('x', d), colors, d[2] ? 66 : 44, d[2] ? 26 : 58, true), now === d[0], () => pick(d)))];
+  if (own && !now) tiles.push(tile('own', T('tl_card_own'), tsMiniCard(e0.template, colors, 44, 58, true, e0.item), true, () => {}));
+  const nodes = [h('h3', { text: T('tl_design') }), h('p', { class: 'ts-hint', text: T('tl_card_intro') }),
+    h('div', { class: 'ts-designs' }, ...tiles)];
   if (!own) return nodes;
+  nodes.push(h('p', { class: 'ts-hint', text: T('tl_cd_edit') }));
   const it = Array.isArray(e0.item) ? e0.item : [120, 160];
-  const k = Math.min(260 / it[0], 260 / it[1]);
+  const k = Math.min(160 / it[0], 220 / it[1]);
   const W = it[0] * k, H = it[1] * k;
   const pct = (v, full) => (typeof v === 'string' && /%$/.test(v) ? parseFloat(v) / 100 * full : Number(v || 0) * k);
   const box = h('div', { class: 'ts-card', style: `width:${W}px;height:${H}px` });
@@ -1473,7 +1537,14 @@ function tsCardEditor(e0, set, colors) {
     });
     box.append(n);
   }
-  nodes.push(h('div', { class: 'ts-cardwrap' }, box));
+  /* The card being edited is the selected one; beside it the others,
+   * small, as the console draws them (visible_when). */
+  const it2 = Array.isArray(e0.item) ? e0.item : [120, 160];
+  const wide = it2[0] > it2[1] * 1.5;
+  const mk = wide ? Math.min(160 / it2[0], 60 / it2[1]) : Math.min(64 / it2[0], 86 / it2[1]);
+  nodes.push(h('div', { class: 'ts-cardwrap' },
+    h('figure', {}, box, h('figcaption', { text: T('tl_cd_focused') })),
+    h('figure', {}, tsMiniCard(e0.template, colors, it2[0] * mk, it2[1] * mk, false, it2), h('figcaption', { text: T('tl_cd_others') }))));
   const add = (kind, extra) => set((t) => {
     t.template = t.template || [];
     let i = 1;

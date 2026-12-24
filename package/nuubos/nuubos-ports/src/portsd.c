@@ -1449,6 +1449,25 @@ args_done:
 		setenv("SDL_GAMECONTROLLERCONFIG", NUUBOS_GAMEPAD_MAPPING, 1);
 		if (app_run.books)
 			setenv("NUUBOS_BOOKS", "/books", 1);
+		/* The profile's Confirm button (Settings > Controls, the setup's
+		 * Buttons step): "east" when A and B are swapped, so an app that
+		 * reads the pad itself (KOReader) can follow it. */
+		{
+			char path[PATH_MAX], line[128];
+			FILE *fp;
+			const char *confirm = "south";
+
+			snprintf(path, sizeof(path), "/state/users/%s/nuubos-input.conf", app_run.user);
+			if (app_run.user[0] && (fp = fopen(path, "r")) != NULL) {
+				while (fgets(line, sizeof(line), fp)) {
+					trim(line);
+					if (!strcmp(line, "menu_confirm=305"))
+						confirm = "east";
+				}
+				fclose(fp);
+			}
+			setenv("NUUBOS_CONFIRM", confirm, 1);
+		}
 		if (app_run.config) {
 			char path[PATH_MAX], line[128];
 			FILE *fp;

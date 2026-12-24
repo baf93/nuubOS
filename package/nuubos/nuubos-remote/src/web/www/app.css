@@ -597,7 +597,7 @@ body.studio #page { max-width: none; }
 .tg-new:hover { border-color: var(--primary); }
 
 /* Theme Studio: a list's own card design (one card, its pieces dragged). */
-.ts-cardwrap { display: flex; justify-content: center; padding: 12px; background: repeating-conic-gradient(#ffffff10 0 25%, transparent 0 50%) 0 0 / 16px 16px; border-radius: 12px; }
+.ts-cardwrap { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 12px; padding: 12px; background: repeating-conic-gradient(#ffffff10 0 25%, transparent 0 50%) 0 0 / 16px 16px; border-radius: 12px; }
 .ts-card { position: relative; background: #00000040; outline: 1px dashed rgba(255, 255, 255, .4); touch-action: none; }
 .ts-cel { position: absolute; display: flex; align-items: center; overflow: hidden; cursor: move; outline: 1px dashed rgba(255, 255, 255, .25); }
 .ts-cel.sel { outline: 2px solid var(--primary); overflow: visible; z-index: 2; }
@@ -617,6 +617,17 @@ body.studio #page { max-width: none; }
 .ts-pills > i { display: block; opacity: .9; }
 .ts-lines { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .ts-desc { position: absolute; inset: 0; overflow: hidden; pointer-events: none; white-space: normal; }
+/* Card designs: ready-made tiles with a small picture of each. */
+.ts-designs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 6px 0 10px; }
+.ts-design { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px; min-width: 0; justify-content: flex-end; text-align: center; border-radius: 10px; background: var(--sc); color: var(--text); border: 2px solid transparent; font-size: 12px; }
+.ts-design:hover { background: var(--sc-high); }
+.ts-design.on { border-color: var(--accent, #7aa2ff); }
+.ts-dmini { position: relative; border-radius: 6px; background: rgba(255,255,255,.06); overflow: hidden; flex: none; }
+.ts-dmini > i { position: absolute; display: block; }
+.ts-dmini.native { display: grid; place-items: center; color: var(--text-dim, #aaa); }
+.ts-dmini.lit { box-shadow: 0 0 0 2px var(--accent, #7aa2ff); }
+.ts-cardwrap figure { margin: 0; display: inline-flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.ts-cardwrap figcaption { font-size: 12px; color: var(--text-dim, #aaa); }
 /* Font picker: the catalogue in groups, a sample line in the pick. */
 .ts-fontpick { flex-wrap: wrap; }
 .ts-fontsel { flex: 1; min-width: 0; max-width: 100%; padding: 6px 8px; border-radius: 8px; background: var(--sc); color: var(--text); border: 1px solid var(--sc-high); }

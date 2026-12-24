@@ -9,6 +9,19 @@ song. Written at every page, removed when the book closes. Outside nuubOS
 
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 
+-- The profile's Confirm button (portsd NUUBOS_CONFIRM): with A and B
+-- swapped in nuubOS, East presses and South goes back here too. Done when
+-- KOReader loads its plugins (the file browser as well as the reader).
+if os.getenv("NUUBOS_CONFIRM") == "east" then
+    local ok, Gamepad = pcall(require, "device/sdl/gamepad")
+    if ok and type(Gamepad) == "table" and type(Gamepad.button_key_names) == "table"
+        and not Gamepad.nuubos_swapped then
+        local names = Gamepad.button_key_names
+        names[0], names[1] = names[1], names[0]
+        Gamepad.nuubos_swapped = true
+    end
+end
+
 local status_dir = os.getenv("NUUBOS_STATUS")
 
 local NuubOS = WidgetContainer:extend{
