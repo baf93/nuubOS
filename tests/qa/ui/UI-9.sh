@@ -10,7 +10,7 @@ export -f dctl state wstate
 if ! remote 'nuubos-displayctl temperature-supported' </dev/null; then
     qa_skip "no gamma ramp on this screen (HDMI, or an old kernel)"
 fi
-check "nuubos-nightlight runs in the labwc session" remote 'pidof nuubos-nightlight'
+check "nuubos-nightlight runs" remote 'pidof nuubos-nightlight'
 t0="$(dctl temperature)"
 n0="$(dctl night-light)"
 m0="$(echo "$n0" | kv mode)"; s0="$(echo "$n0" | kv strength)"; a0="$(echo "$n0" | kv start)"; e0="$(echo "$n0" | kv end)"

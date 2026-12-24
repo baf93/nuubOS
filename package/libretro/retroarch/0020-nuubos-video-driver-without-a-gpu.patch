@@ -36,10 +36,10 @@ index 237b8f1..8ff631b 100644
  
 diff --git a/gfx/drivers/wayland_shm_gfx.c b/gfx/drivers/wayland_shm_gfx.c
 new file mode 100644
-index 0000000..cf7c751
+index 0000000..1c56316
 --- /dev/null
 +++ b/gfx/drivers/wayland_shm_gfx.c
-@@ -0,0 +1,945 @@
+@@ -0,0 +1,1096 @@
 +/*  RetroArch - A frontend for libretro.
 + *
 + *  RetroArch is free software: you can redistribute it and/or modify it under the terms
@@ -61,7 +61,9 @@ index 0000000..cf7c751
 + * Scaling is what the default sharp bilinear preset does: every screen pixel
 + * is the average of the part of the game's picture it covers, so nearly all
 + * are a plain copy and only the ones across an edge are mixed (none at whole
-+ * factors). video_smooth: plain bilinear. */
++ * factors). video_smooth: plain bilinear. NUUBOS_RA_FILTER="crt [STRENGTH]"
++ * or "grid": the looks of nuubOS's crt.glsl and lcd-grid.glsl, their
++ * formulas worked out in tables. */
 +
 +#include <stdlib.h>
 +#include <string.h>
@@ -113,6 +115,10 @@ index 0000000..cf7c751
 +   int mix;
 +} shm_step_t;
 +
++enum shm_filter { SHM_SHARP, SHM_CRT, SHM_GRID };
++#define SHM_BEAMS 256 /* places in a scanline */
++#define SHM_LUMS  64
++
 +typedef struct
 +{
 +   gfx_ctx_wayland_data_t *wl;
@@ -123,6 +129,10 @@ index 0000000..cf7c751
 +   uint32_t *row[2];     /* two source rows at screen width */
 +   uint32_t *menu;
 +   shm_step_t *sx, *sy;
++   uint8_t *fx, *fy;     /* the filter, by column and row: the place in the
++                          * scanline (CRT), how dark the grid is (GRID) */
++   uint16_t (*beam)[SHM_LUMS]; /* CRT: light by place and brightness, 1 = 256 */
++   enum shm_filter filter;
 +   struct wl_callback *callback;
 +   struct video_viewport vp;
 +   size_t src_size, menu_size;
@@ -420,7 +430,10 @@ index 0000000..cf7c751
 +   free(shm->row[1]);
 +   free(shm->sx);
 +   free(shm->sy);
-+   shm->sy     = NULL;
++   free(shm->fx);
++   free(shm->fy);
++   shm->fx     = (uint8_t*)calloc(width, 1);
++   shm->fy     = (uint8_t*)calloc(height, 1);
 +   shm->back   = (uint32_t*)calloc((size_t)width * height, 4);
 +   shm->row[0] = (uint32_t*)malloc((size_t)width * 4);
 +   shm->row[1] = (uint32_t*)malloc((size_t)width * 4);
@@ -433,7 +446,7 @@ index 0000000..cf7c751
 +   wl->last_buffer_scale         = wl->buffer_scale;
 +   wl->last_fractional_scale_num = wl->fractional_scale_num;
 +   wl->ignore_configuration      = false;
-+   return shm->back && shm->row[0] && shm->row[1] && shm->sx && shm->sy;
++   return shm->back && shm->row[0] && shm->row[1] && shm->sx && shm->sy && shm->fx && shm->fy;
 +}
 +
 +/* PICTURE */
@@ -461,6 +474,99 @@ index 0000000..cf7c751
 +         step[i].at  = in - 1;
 +         step[i].mix = 0;
 +      }
++   }
++}
++
++/* crt.glsl's CRT_BLEND 0.30: each pixel melts into the neighbour on its near
++ * side, in its outer part, half way at most. */
++static void shm_melt_steps(shm_step_t *step, int out, int in)
++{
++   int i;
++   for (i = 0; i < out; i++)
++   {
++      float at = (i + 0.5f) * in / out, t = at - floorf(at) - 0.5f;
++      float m  = nb_smooth(0.2f, 0.5f, fabsf(t)) * 128.0f;
++      step[i].at  = (int)at;
++      step[i].mix = (int)(m + 0.5f);
++      if (t < 0.0f && step[i].mix)
++      {
++         step[i].at--;
++         step[i].mix = 256 - step[i].mix;
++      }
++      if (step[i].at < 0 || step[i].at >= in - 1)
++      {
++         step[i].at  = MAX(MIN(step[i].at, in - 1), 0);
++         step[i].mix = 0;
++      }
++   }
++}
++
++/* Where each of OUT rows is in the scanlines of IN lines: 0..255,
++ * 0 where there is no room for them (below 2x). */
++static void shm_beam_places(uint8_t *place, shm_step_t *step, int out, int in)
++{
++   int i, k = (in - 1) / 288 + 1;
++   float s  = (float)out * k / in;
++   bool whole = fabsf(s - floorf(s + 0.5f)) < 0.01f;
++   for (i = 0; i < out; i++)
++   {
++      float at = (i + 0.5f) * in / out, f = at / k - floorf(at / k);
++      float d  = whole ? (floorf(f * s + 0.001f) + 0.5f) / s - (0.5f - 0.5f / s) : f - 0.5f;
++      step[i].at  = MIN((int)at, in - 1);
++      step[i].mix = 0;
++      /* The beam is the same on both sides; 0 = no scanlines. */
++      place[i]    = s < 1.99f ? 0 : 1 + (int)(MIN(fabsf(d), 1.0f) * (SHM_BEAMS - 2) + 0.5f);
++   }
++}
++
++static void shm_beam_light(shm_t *shm, float strength)
++{
++   int i, l;
++   for (i = 0; i < SHM_BEAMS; i++)
++      for (l = 0; l < SHM_LUMS; l++)
++      {
++         float d     = (float)(i - 1) / (SHM_BEAMS - 2);
++         float width = 0.20f + 0.14f * (l + 0.5f) / SHM_LUMS;
++         float beam  = expf(-(d * d) / (2.0f * width * width));
++         shm->beam[i][l] = i ? (1.0f - strength * (1.0f - beam)) * (1.0f + 0.55f * strength) * 256.0f + 0.5f : 256;
++      }
++}
++
++/* lcd-grid.glsl: a line one screen pixel wide before each edge of the game's
++ * pixels, a quarter darker (64 of 256), by the share it covers. */
++static void shm_grid_lines(uint8_t *dark, int out, int in)
++{
++   int i;
++   float size = (float)in / out;
++   for (i = 0; i < out; i++)
++   {
++      float from = i * size, next = ceilf(from - 0.0005f);
++      float line = (MIN(from + size, next) - MAX(from, next - size)) / size;
++      dark[i]    = nb_clamp(line, 0.0f, 1.0f) * 64.0f + 0.5f;
++   }
++}
++
++/* The filter on a row already scaled; `by_row`: scanlines lie flat. */
++static void shm_filter_row(const shm_t *shm, uint32_t *out, const uint8_t *fx, unsigned fy, int n, bool by_row)
++{
++   int x;
++   if (shm->filter == SHM_GRID)
++   {
++      for (x = 0; x < n; x++)
++      {
++         uint32_t p = out[x], k = 256 - MAX(fx[x], fy);
++         out[x]     = (((p & 0xff00ff) * k >> 8) & 0xff00ff) | (((p & 0x00ff00) * k >> 8) & 0x00ff00);
++      }
++      return;
++   }
++   for (x = 0; x < n; x++)
++   {
++      uint32_t p = out[x], r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
++      uint32_t k = shm->beam[by_row ? fy : fx[x]][(77 * r + 150 * g + 29 * b) >> 10];
++      r = r * k >> 8;
++      g = g * k >> 8;
++      b = b * k >> 8;
++      out[x] = MIN(r, 255) << 16 | MIN(g, 255) << 8 | MIN(b, 255);
 +   }
 +}
 +
@@ -546,6 +652,8 @@ index 0000000..cf7c751
 +   int n        = right - left;
 +   const uint32_t *last = NULL;
 +   shm_step_t before    = { -1, 0 };
++   bool by_row          = !(shm->rotation & 1); /* the game's lines, not the screen's */
++   unsigned key         = 0;
 +
 +   if (n <= 0 || !shm->src_w)
 +      return;
@@ -553,7 +661,7 @@ index 0000000..cf7c751
 +   {
 +      shm_step_t s  = shm->sy[y];
 +      uint32_t *out = screen + (size_t)y * shm->width + left;
-+      if (last && s.at == before.at && s.mix == before.mix)
++      if (last && s.at == before.at && s.mix == before.mix && shm->fy[y] == key)
 +         memcpy(out, last, (size_t)n * 4);
 +      else
 +      {
@@ -575,16 +683,53 @@ index 0000000..cf7c751
 +         }
 +         else
 +            memcpy(out, shm->row[s.at & 1], (size_t)n * 4);
++         if (shm->filter != SHM_SHARP)
++            shm_filter_row(shm, out, shm->fx, shm->fy[y], n, by_row);
 +      }
 +      last   = out;
 +      before = s;
++      key    = shm->fy[y];
 +   }
++}
++
++/* The scaling along one side: worked out for the whole picture, kept for the
++ * part on the screen. `along`: this side runs along the game's lines. */
++static bool shm_axis(shm_t *shm, int at, int size, int screen, int in,
++      shm_step_t *step, uint8_t *filter, bool along)
++{
++   int i;
++   shm_step_t *all = (shm_step_t*)malloc(size * sizeof(*all));
++   uint8_t *look   = (uint8_t*)calloc(size, 1);
++   bool ok         = all && look;
++   if (ok)
++   {
++      if (shm->filter == SHM_CRT && along)
++         shm_melt_steps(all, size, in);
++      else if (shm->filter == SHM_CRT)
++         shm_beam_places(look, all, size, in);
++      else
++         shm_steps(all, size, in, shm->smooth && shm->filter == SHM_SHARP);
++      if (shm->filter == SHM_GRID)
++         shm_grid_lines(look, size, in);
++      for (i = 0; i < screen; i++)
++      {
++         /* Columns count from the first one seen, rows from the screen's top. */
++         int from = step == shm->sx ? i + MAX(-at, 0) : i - at;
++         if (from >= 0 && from < size)
++         {
++            step[i]   = all[from];
++            filter[i] = look[from];
++         }
++      }
++   }
++   free(all);
++   free(look);
++   return ok;
 +}
 +
 +/* Where the picture goes, what is around it, how it is scaled. */
 +static void shm_layout(shm_t *shm)
 +{
-+   unsigned i;
 +   struct video_viewport vp = { 0 };
 +   vp.full_width  = shm->width;
 +   vp.full_height = shm->height;
@@ -608,19 +753,9 @@ index 0000000..cf7c751
 +   }
 +   if (shm->src_w && (shm->step_w != shm->src_w || shm->step_h != shm->src_h || shm->step_smooth != shm->smooth))
 +   {
-+      /* All of the picture, then the part that is on the screen. */
-+      shm_step_t *all = (shm_step_t*)malloc(MAX(vp.width, vp.height) * sizeof(*all));
-+      if (!all)
++      if (!shm_axis(shm, vp.x, vp.width, shm->width, shm->src_w, shm->sx, shm->fx, !(shm->rotation & 1))
++            || !shm_axis(shm, vp.y, vp.height, shm->height, shm->src_h, shm->sy, shm->fy, shm->rotation & 1))
 +         return;
-+      shm_steps(all, vp.width, shm->src_w, shm->smooth);
-+      for (i = 0; i < shm->width; i++)
-+         if (i + MAX(-vp.x, 0) < vp.width)
-+            shm->sx[i] = all[i + MAX(-vp.x, 0)];
-+      shm_steps(all, vp.height, shm->src_h, shm->smooth);
-+      for (i = 0; i < shm->height; i++)
-+         if ((int)i >= vp.y && (int)i - vp.y < (int)vp.height)
-+            shm->sy[i] = all[(int)i - vp.y];
-+      free(all);
 +      shm->step_w      = shm->src_w;
 +      shm->step_h      = shm->src_h;
 +      shm->step_smooth = shm->smooth;
@@ -805,6 +940,9 @@ index 0000000..cf7c751
 +   free(shm->row[1]);
 +   free(shm->sx);
 +   free(shm->sy);
++   free(shm->fx);
++   free(shm->fy);
++   free(shm->beam);
 +   free(shm->src);
 +   free(shm->menu);
 +   free(shm);
@@ -816,6 +954,7 @@ index 0000000..cf7c751
 +      input_driver_t **input, void **input_data)
 +{
 +   unsigned width, height;
++   const char *look;
 +   settings_t *settings = config_get_ptr();
 +   shm_t *shm           = (shm_t*)calloc(1, sizeof(*shm));
 +   if (!shm)
@@ -827,6 +966,18 @@ index 0000000..cf7c751
 +   shm->keep_aspect = video->force_aspect;
 +   shm->nonblock    = !video->vsync;
 +   shm->menu_alpha  = 1.0f;
++   if ((look = getenv("NUUBOS_RA_FILTER")))
++   {
++      float strength = 0.25f;
++      if (!strncmp(look, "grid", 4))
++         shm->filter = SHM_GRID;
++      else if (!strncmp(look, "crt", 3) && (shm->beam = malloc(SHM_BEAMS * sizeof(*shm->beam))))
++      {
++         sscanf(look + 3, "%f", &strength);
++         shm->filter = SHM_CRT;
++         shm_beam_light(shm, nb_clamp(strength, 0.0f, 1.0f));
++      }
++   }
 +   if (!gfx_ctx_wl_init_common(&shm_toplevel_listener, &shm->wl))
 +      goto error;
 +

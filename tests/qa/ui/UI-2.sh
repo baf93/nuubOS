@@ -12,7 +12,7 @@ for _ in $(seq 1 10); do [ "$(ui_ctx)" = home ] && break; sleep 1; done
 [ "$(ui_ctx)" = home ] || qa_skip "Home is not on screen (context $(ui_ctx))"
 menu() { qsock inputd STATUS | sed -n 's/^menu_open=//p'; }
 wmenu() { for _ in $(seq 1 "$2"); do [ "$(menu)" = "$1" ] && return 0; sleep 0.5; done; return 1; }
-qm0="$(remote 'pidof nuubos-quick-menu')"; home0="$(ui_pid)"
+qm0="$(qm_pid)"; home0="$(ui_pid)"
 check "Quick Menu closed at the start" test "$(menu)" = 0
 ui_pad_start
 qa_restore 'pkill -f "uinput-nav [@]"; pkill -f "sleep 10000[0]"; rm -f /tmp/qa-nav; true'
@@ -35,6 +35,6 @@ ui_press M; check "opens again" wmenu 1 6
 ui_press M; check "Menu key closes it" wmenu 0 6
 ui_pad_stop
 check "back on Home" test "$(ui_ctx)" = home
-check "Quick Menu process unchanged ($qm0)" test "$(remote 'pidof nuubos-quick-menu')" = "$qm0"
+check "Quick Menu process unchanged ($qm0)" test "$(qm_pid)" = "$qm0"
 check "Home process unchanged ($home0)" test "$(ui_pid)" = "$home0"
 qa_done

@@ -25,7 +25,7 @@ menu() { qsock inputd STATUS | sed -n 's/^menu_open=//p'; }
 wmenu() { for _ in $(seq 1 "$2"); do [ "$(menu)" = "$1" ] && return 0; sleep 0.5; done; return 1; }
 wpow() { for _ in $(seq 1 20); do [ "$(powered)" = "$1" ] && return 0; sleep 0.5; done; return 1; }
 focus() { remote 'cat /run/nuubos/quick-menu-focus 2>/dev/null' </dev/null; }
-qm0="$(remote 'pidof nuubos-quick-menu')"; home0="$(ui_pid)"
+qm0="$(qm_pid)"; home0="$(ui_pid)"
 ui_pad_start
 qa_restore 'pkill -f "uinput-nav [@]"; pkill -f "sleep 10000[0]"; rm -f /tmp/qa-nav; true'
 qa_restore "dbus-send --system --print-reply --dest=org.nuubOS.Bluetooth /org/nuubOS/Bluetooth org.nuubOS.Bluetooth1.SetEnabled boolean:$p0 >/dev/null; true"
@@ -47,6 +47,6 @@ fi
 ui_press B
 check "B closes the Quick Menu" wmenu 0 6
 ui_pad_stop
-check "Quick Menu process unchanged ($qm0)" test "$(remote 'pidof nuubos-quick-menu')" = "$qm0"
+check "Quick Menu process unchanged ($qm0)" test "$(qm_pid)" = "$qm0"
 check "Home process unchanged ($home0)" test "$(ui_pid)" = "$home0"
 qa_done

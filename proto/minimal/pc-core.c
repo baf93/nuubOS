@@ -29,13 +29,14 @@ void retro_set_controller_port_device(unsigned a, unsigned b) { (void)a; (void)b
 void retro_reset(void) {}
 void retro_run(void)
 {
+	static int still = -1; if (still < 0) still = getenv("PC_STILL") != NULL;
 	poll_input(); t++;
 	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
 		uint32_t c = (uint32_t)(x * 255 / W) << 16 | (uint32_t)(y * 255 / H) << 8 | 0x60;
 		if (x < 48 && y < 48) c = (x + y) & 1 ? 0xffffff : 0;
 		if (x >= W / 2 && x < W / 2 + 30 && y >= 60 && y < 110 && (x < W / 2 + 8 || y < 68 || (y >= 80 && y < 88 && x < W / 2 + 22))) c = 0xffffff;
 		if (!x || !y || x == W - 1 || y == H - 1) c = 0xff0000;
-		if (!getenv("PC_STILL") && y >= H - 20 && y < H - 10 && x >= t % W && x < t % W + 10) c = 0xffff00;
+		if (!still && y >= H - 20 && y < H - 10 && x >= t % W && x < t % W + 10) c = 0xffff00;
 		px[y * W + x] = c; px16[y * W + x] = (uint16_t)((c >> 8 & 0xf800) | (c >> 5 & 0x7e0) | (c >> 3 & 0x1f));
 	}
 	video(deep ? (void *)px : (void *)px16, (unsigned)W, (unsigned)H, (size_t)W * (deep ? 4 : 2));

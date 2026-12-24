@@ -28,7 +28,7 @@ auto_mode="$(crtc_mode)"
 qa_log "Auto: $auto_mode"
 check "Auto is a progressive mode" bash -c "test -n '$auto_mode' && ! echo '$auto_mode' | grep -q 'i\$'"
 check "480i: the CRTC runs 720x480i" bash -c "dctl tv-signal 480i && wmode 720x480i"
-check "480i: labwc keeps running" remote 'pidof labwc'
+check "480i: the compositor keeps running" ui_compositor
 if [ "$(echo "$s0" | kv 576i)" = 1 ]; then
     check "576i: the CRTC runs 720x576i" bash -c "dctl tv-signal 576i && wmode 720x576i"
 fi

@@ -118,8 +118,8 @@ os.makedirs(sa_dir)
 os.makedirs(emu_share + '/standalone')
 open(emu_share + '/standalone/ppsspp_standalone.info', 'w').write('corename = "PPSSPP-nuubOS"\nnuubos_video_driver = "vulkan"\nnuubos_video_setting = "ppsspp.ini GraphicsBackend"\n')
 open(sa_dir + '/ppsspp_standalone', 'w').write(r'''#!/bin/sh
-env | grep -E '^(NUUBOS_|SDL_GAMECONTROLLERCONFIG=)' | sort > "%s/sa-env"
-echo "$*" > "%s/sa-args"
+env | grep -E '^(NUUBOS_|SDL_GAMECONTROLLERCONFIG=)' | sort > "%s/sa-env.part"
+T="%s"; echo "$*" > "$T/sa-args"; mv "$T/sa-env.part" "$T/sa-env" # whole or not there
 while read -r line; do
   case "$line" in
     SAVE_STATE_SLOT*) n=${line#SAVE_STATE_SLOT }; f="$NUUBOS_STATE_BASE.state$n"
@@ -135,7 +135,7 @@ os.chmod(sa_dir + '/ppsspp_standalone', 0o755)
 
 fake = t + '/retroarch'
 open(fake, 'w').write(r'''#!/bin/sh
-echo "$*" > "%s/args"
+T="%s"; echo "$*" > "$T/args.part"
 cfg=""; app=""; core=""
 for a in "$@"; do base=$a; done
 base=${base##*/}; base=${base%%.*}
@@ -143,12 +143,14 @@ while [ $# -gt 0 ]; do
   case "$1" in --config) cfg="$2"; shift;; --appendconfig) app="$2"; shift;; -L) core="$2"; shift;; esac
   shift
 done
-echo "$core" > "%s/launched-core"
+T="%s"; echo "$core" > "$T/launched-core.part"; mv "$T/launched-core.part" "$T/launched-core"
 echo "${NUUBOS_RA_RENDER_HEIGHT:-}" > "%s/render-height"
 echo "${NUUBOS_RA_BEZEL:-}" > "%s/bezel"
 if [ -n "${NUUBOS_RA_THEME_BEZEL:-}" ]; then cp "$NUUBOS_RA_THEME_BEZEL" "%s/theme-bezel"; else rm -f "%s/theme-bezel"; fi
 echo "${NUUBOS_RA_PIXEL_CROP:-}" > "%s/pixel-crop"
-cp "$app" "%s/last-session.cfg"
+echo "${NUUBOS_RA_FILTER:-}" > "%s/ra-filter"
+T="%s"; cp "$app" "$T/last-session.cfg.part"; mv "$T/last-session.cfg.part" "$T/last-session.cfg"
+mv "$T/args.part" "$T/args" # whole, and the last one: when it is there, all are
 grep -q -- '--host' "%s/args" && { echo "NETPLAY hosting"; echo "NETPLAY joined bob"; }
 shots=$(sed -n 's/^screenshot_directory = "\(.*\)"/\1/p' "$app")
 states=$(sed -n 's/^savestate_directory = "\(.*\)"/\1/p' "$app")
@@ -170,7 +172,7 @@ awk -F' = ' 'NR==FNR{v[$1]=$0; next} ($1 in v){print v[$1]; delete v[$1]; next} 
 u="%s/ra-user-change"
 [ -f "$u" ] && awk -F' = ' 'NR==FNR{v[$1]=$0; next} ($1 in v){print v[$1]; delete v[$1]; next} {print} END{for(k in v) print v[k]}' "$u" "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
 exit 0
-''' % (t, t, t, t, t, t, t, t, t, t, t))
+''' % (t, t, t, t, t, t, t, t, t, t, t, t))
 os.chmod(fake, 0o755)
 
 common = ['-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
@@ -181,9 +183,10 @@ subprocess.check_call(['gcc'] + common + ['-DUSERDATA="%s"' % ud, '-DSTATE_USERS
                        '-DSHARE_DIR="%s"' % emu_share, '-DBUNDLED_CORES="%s"' % cores,
                        '-DCORE_INFO_DIR="%s"' % info, '-DSTANDALONE_DIR="%s"' % sa_dir,
                        '-DRETROARCH_BIN="%s"' % fake, '-DHDMI_ENABLED="%s/hdmi-enabled"' % t,
-                       '-DTHEMES_BUILTIN="%s/builtin-themes"' % t,
+                       '-DTHEMES_BUILTIN="%s/builtin-themes"' % t, '-DRENDER_NODE="%s/render-node"' % t,
                        pkg + '/emud.c', '-o', t + '/emud', '-lz'])
 
+open(t + '/render-node', 'w').close()
 notes = []
 ns = socket.socket(socket.AF_UNIX); ns.bind(run + '/notifyd.sock'); ns.listen(16)
 def notifyd():
@@ -1296,10 +1299,12 @@ try:
                and 'QA.jar' in open(t + '/args').read()))
     check('j2me resolution session core option',
           'freej2me_resolution = "360x640"\n' in open(copts).read())
+    j2dir = 'system_directory = "%s/freej2me"' % emu_share
+    wait(lambda: j2dir in open(t + '/last-session.cfg').read())
     sess = open(t + '/last-session.cfg').read()
     check('j2me runtime jar in its own system directory',
           os.path.exists(emu_share + '/freej2me/freej2me_plus-lr.jar')
-          and ('system_directory = "%s/freej2me"' % emu_share) in sess)
+          and j2dir in sess)
     check('j2me saves in the system save folder',
           ('savefile_directory = "%s/users/%s/saves/j2me"' % (ud, user)) in sess)
     check('j2me no save states: quit writes none and returns idle',
@@ -1604,6 +1609,23 @@ sys.exit(0)
     check('splore second stop', cmd('emud.sock', 'QUIT').startswith('OK')
           and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS')))
     p8_srv.close()
+    # A console without a 3D GPU (minimal stack): the CPU driver, RGUI, no
+    # shaders, the CRT and LCD Grid looks by name, no Video Driver row.
+    def no_gpu(name):
+        cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\t%s' % (game, name))
+        ok = launch('new'); r = session(), args(), open(t + '/ra-filter').read().strip()
+        cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+        return r if ok else ('', '', 'not launched')
+    check('with a GPU no CPU filter', no_gpu('crt')[2] == '')
+    os.remove(t + '/render-node')
+    sess, a, look = no_gpu('crt')
+    check('no GPU: the CPU draws', 'video_driver = "wayland_shm"' in sess and 'menu_driver = "rgui"' in sess and '--set-shader  -L' in a)
+    check('no GPU: CRT by the CPU', look == 'crt 0.25' or print(look))
+    check('no GPU: LCD Grid by the CPU', no_gpu('grid')[2] == 'grid')
+    check('no GPU: the sharp filter is the driver itself', no_gpu('sharp')[2] == '')
+    check('no GPU: no Video Driver row', 'video_supported=0' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\t' % game)
+    open(t + '/render-node', 'w').close()
     os.unlink(run + '/inputd.sock')
     cmd('emud.sock', 'SET\tretroarch_menu\t0')
 finally:

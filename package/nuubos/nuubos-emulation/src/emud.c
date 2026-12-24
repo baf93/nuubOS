@@ -522,6 +522,8 @@ struct session {
 	char core_options[PATH_MAX];
 	/* NUUBOS_RA_BEZEL for RetroArch (patch 0010), "" = no bezel. */
 	char bezel_env[1024];
+	/* NUUBOS_RA_FILTER: the CPU's CRT or LCD Grid look (patch 0020). */
+	char filter_env[16];
 	/* SESSION_BEZEL holds the theme's bezel parts (NUUBOS_RA_THEME_BEZEL). */
 	bool bezel_theme;
 	/* The picture for a standalone emulator (write_presentation): shape
@@ -830,6 +832,28 @@ static void handle_sigchld(int sig)
 		/* Pipe full: a wakeup is already pending. */
 	}
 	errno = saved;
+}
+
+/* fork() for a program to start: until its exec the child would have emud's
+ * own handlers, and a SIGTERM sent in that moment (a game closed as soon as
+ * it was opened) was lost: a wait of QUIT_TIMEOUT_MS instead. Held back
+ * around the fork, it ends the child. */
+static pid_t fork_child(void)
+{
+	sigset_t block, old;
+	pid_t pid;
+
+	sigemptyset(&block);
+	sigaddset(&block, SIGTERM);
+	sigaddset(&block, SIGINT);
+	sigprocmask(SIG_BLOCK, &block, &old);
+	pid = fork();
+	if (pid == 0) {
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+	}
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	return pid;
 }
 
 static void copy_text(char *dst, size_t size, const char *src)
@@ -1335,7 +1359,7 @@ static pid_t seed_pid = -1;
 
 static void start_system_seed(void)
 {
-	pid_t pid = fork();
+	pid_t pid = fork_child();
 
 	if (pid == 0) {
 		if (nice(19) == -1) {
@@ -2291,7 +2315,7 @@ static void game_cpu_apply(int khz)
 		unlink(GAME_CPU_FILE);
 	}
 	/* Reaped by the main loop like any other child. */
-	pid = fork();
+	pid = fork_child();
 	if (pid == 0) {
 		int null = open("/dev/null", O_RDWR | O_CLOEXEC);
 
@@ -2310,7 +2334,7 @@ static void game_cpu_apply(int khz)
 static void place_bios(const char *system)
 {
 	int status;
-	pid_t pid = fork();
+	pid_t pid = fork_child();
 
 	if (pid == 0) {
 		int null = open("/dev/null", O_RDWR | O_CLOEXEC);
@@ -4405,7 +4429,7 @@ static bool raproxy_ensure(const char *user, const struct achievements *a)
 			    "\"usage_report_url\": \"\", \"usage_stats_consent\": false}\n", RAPROXY_PORT, RAPROXY_CFG);
 		fclose(fp);
 	}
-	pid = fork();
+	pid = fork_child();
 	if (pid == 0) {
 		int null = open("/dev/null", O_RDWR);
 
@@ -4723,9 +4747,12 @@ static bool vulkan_core(const char *core)
 /* A console without a 3D GPU (Mini Flip): RetroArch draws with the CPU
  * (patch 0020, no shaders: its scaling is the sharp filter's) and RGUI is
  * its menu, the others need a GPU. */
+#ifndef RENDER_NODE /* the test's own */
+#define RENDER_NODE "/dev/dri/renderD128"
+#endif
 static bool has_gpu(void)
 {
-	return access("/dev/dri/renderD128", F_OK) == 0;
+	return access(RENDER_NODE, F_OK) == 0;
 }
 
 /* nuubOS's presets for the core's driver: .glslp (GL), .slangp. */
@@ -4892,7 +4919,7 @@ static bool video_supported(const char *core)
 {
 	char path[PATH_MAX];
 
-	if (native_core(core))
+	if (native_core(core) || !has_gpu())
 		return false;
 	if (!strncmp(core, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX)) || standalone_core(core, path, sizeof(path))) {
 		core_info_value(core, "nuubos_video_driver", path, sizeof(path));
@@ -5061,6 +5088,7 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 
 	shader[0] = '\0';
 	session.bezel_env[0] = '\0';
+	session.filter_env[0] = '\0';
 	session.bezel_theme = false;
 	(void)unlink(SESSION_BEZEL);
 	if (bezel) {
@@ -5107,7 +5135,12 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	}
 	if (!has_gpu()) {
 		shader[0] = '\0';
-		crt = custom = false;
+		custom = false;
+		if (crt)
+			snprintf(session.filter_env, sizeof(session.filter_env), "crt %.2f",
+				 theme_filter[0] && theme_strength >= 0.0f && theme_strength <= 1.0f ? theme_strength : 0.25f);
+		else if (!strcmp(filter, "grid"))
+			copy_text(session.filter_env, sizeof(session.filter_env), "grid");
 	}
 	pref_key(fp, "video_shader_enable", shader[0] ? "true" : "false", o->filter[0] || crt || custom);
 	copy_text(session.picture_aspect, sizeof(session.picture_aspect), o->aspect[0] ? o->aspect : "core");
@@ -5738,7 +5771,7 @@ static void extract_cheats(const char *const *paths, int n)
 	argv[argc] = NULL;
 	if (argc == 6 || !file_exists(CHEATS_ARCHIVE))
 		return;
-	pid = fork();
+	pid = fork_child();
 	if (pid == 0) {
 		int null = open("/dev/null", O_RDWR | O_CLOEXEC);
 
@@ -6322,6 +6355,8 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 		snprintf(lines, sizeof(lines), "%d", render_height);
 		setenv("NUUBOS_RA_RENDER_HEIGHT", lines, 1);
 	}
+	if (session.filter_env[0])
+		setenv("NUUBOS_RA_FILTER", session.filter_env, 1);
 	if (session.bezel_env[0])
 		setenv("NUUBOS_RA_BEZEL", session.bezel_env, 1);
 	if (session.bezel_theme)
@@ -6571,7 +6606,7 @@ static const char *launch_native(bool splore, const char *content)
 		log_msg("emud: inputd game gamepads unavailable");
 	send_hotkeys();
 
-	pid = fork();
+	pid = fork_child();
 	if (pid < 0)
 		return "spawn";
 	if (pid == 0)
@@ -7074,7 +7109,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 
 	render_height = game_render_height(session.system);
 	overscan = tv_overscan(session.system, &overrides);
-	pid = fork();
+	pid = fork_child();
 	if (pid < 0) {
 		close(in_pipe[0]);
 		close(in_pipe[1]);
@@ -7264,7 +7299,7 @@ static const char *launch_menu(void)
 		reset_session();
 		return "spawn";
 	}
-	pid = fork();
+	pid = fork_child();
 	if (pid < 0) {
 		close(in_pipe[0]);
 		close(in_pipe[1]);
@@ -7337,7 +7372,7 @@ static void reset_retroarch(struct client *c)
 		}
 	}
 	snprintf(path, sizeof(path), USERS_DIR "/%s/appdata/retroarch/config", user);
-	pid = fork();
+	pid = fork_child();
 	if (pid == 0) {
 		/* With the settings of the standalone emulators (appdata/<id>,
 		 * seeded again at their next start). */
@@ -7467,7 +7502,7 @@ static void finish_power_wait(void)
  * helper only submits a job; it is reaped like any child. */
 static void trigger_backup(void)
 {
-	pid_t pid = fork();
+	pid_t pid = fork_child();
 
 	if (pid == 0) {
 		int null = open("/dev/null", O_RDWR | O_CLOEXEC);

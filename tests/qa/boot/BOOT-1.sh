@@ -4,6 +4,7 @@
 # timeout: 60
 # covers: service:*
 ps_list="$(remote 'ps -o comm=' | sort -u)"
+ui_direct && QA_PROCS="$(tr " " "\n" <<<"$QA_PROCS" | grep -vxE "labwc|nuubos-quick-me")"
 for p in $QA_PROCS; do
     check "process $p" grep -qx "$p" <<<"$ps_list"
 done

@@ -11,7 +11,7 @@ qa_require_idle
 qa_in_qa_profile || { qa_bad "not in the QA profile"; qa_done; }
 for _ in $(seq 1 10); do [ "$(ui_ctx)" = home ] && break; sleep 1; done
 check "Home on screen in the QA profile" test "$(ui_ctx)" = home
-home0="$(ui_pid)"; qm0="$(remote 'pidof nuubos-quick-menu')"
+home0="$(ui_pid)"; qm0="$(qm_pid)"
 size0="$(remote 'nuubos-systemctl status' | kv text_size)"
 view0="$(remote 'nuubos-libraryctl status' | kv game_view)"
 qa_restore "nuubos-systemctl set-text-size ${size0:-0} >/dev/null; nuubos-libraryctl game-view ${view0:-0} >/dev/null; true"
@@ -58,5 +58,5 @@ ui_pad_stop
 check "back on Home" test "$(ui_ctx)" = home
 check "idle (nothing started)" qa_idle
 check "Home process unchanged ($home0)" test "$(ui_pid)" = "$home0"
-check "Quick Menu process unchanged ($qm0)" test "$(remote 'pidof nuubos-quick-menu')" = "$qm0"
+check "Quick Menu process unchanged ($qm0)" test "$(qm_pid)" = "$qm0"
 qa_done

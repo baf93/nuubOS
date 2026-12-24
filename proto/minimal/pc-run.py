@@ -73,7 +73,9 @@ env = {'PATH': '/usr/bin', 'LD_LIBRARY_PATH': OUT + '/pc', 'NUUBOS_UI_OUTPUT': '
 env.update(e.split('=', 1) for e in o.e)
 for k, v in env.items(): box += ['--setenv', k, v]
 open(o.o + '/log', 'w').close(); log = open(o.o + '/log', 'a')
-p = subprocess.Popen(box + env.get('PC_WRAP', '').split() + [exe], stdout=log, stderr=log)
+def join(): # pc-mem.py: its limit counts nuubUI and the game, not these services
+    if os.environ.get('PC_CGROUP'): open(os.environ['PC_CGROUP'] + '/cgroup.procs', 'w').write(str(os.getpid()))
+p = subprocess.Popen(box + env.get('PC_WRAP', '').split() + [exe], stdout=log, stderr=log, preexec_fn=join)
 def find():
     for d in glob.glob('/proc/[0-9]*'):
         try:

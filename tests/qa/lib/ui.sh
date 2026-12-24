@@ -5,6 +5,11 @@
 
 ui_ctx() { remote 'cat /run/nuubos/ui-context 2>/dev/null' </dev/null; }
 ui_pid() { remote 'pidof nuubui-home' </dev/null; }
+# Minimal stack (docs/dev/minimal-stack.md): nuubUI straight on the display, the
+# Quick Menu is a thread of it and there is no labwc.
+ui_direct() { remote 'nuubos-ui-direct running 2>/dev/null' </dev/null; }
+qm_pid() { if ui_direct; then ui_pid; else remote 'pidof nuubos-quick-menu' </dev/null; fi; }
+ui_compositor() { ui_direct || remote 'pidof labwc >/dev/null' </dev/null; }
 
 ui_pad_start() {
     remote 'rm -f /tmp/qa-nav; mkfifo /tmp/qa-nav; (sleep 100000 > /tmp/qa-nav &) ; (/tmp/uinput-nav @ < /tmp/qa-nav > /tmp/qa-nav.log 2>&1 &)' </dev/null
@@ -18,9 +23,27 @@ ui_pad_stop() {
 ui_wait_ctx() {  # ui_wait_ctx CONTEXT SECONDS
     for _ in $(seq 1 "$2"); do [ "$(ui_ctx)" = "$1" ] && return 0; sleep 1; done; return 1
 }
+# nuubos-screenshot's PNG (8-bit RGB, no filter) -> PPM
+ui_png2ppm() {
+    python3 -c '
+import struct, sys, zlib
+d = sys.stdin.buffer.read(); at = 8; z = b""; w = h = 0
+while at + 8 <= len(d):
+    n, kind = struct.unpack(">I4s", d[at:at + 8]); body = d[at + 8:at + 8 + n]; at += n + 12
+    if kind == b"IHDR": w, h = struct.unpack(">II", body[:8])
+    if kind == b"IDAT": z += body
+if w:
+    raw = zlib.decompress(z); s = w * 3 + 1
+    if any(raw[y * s] for y in range(h)): sys.exit("filtered PNG")
+    sys.stdout.buffer.write(b"P6\n%d %d\n255\n" % (w, h) + b"".join(raw[y * s + 1:(y + 1) * s] for y in range(h)))'
+}
 # ui_shot NAME: what is on the screen -> $QA_RUN/shots/NAME.ppm
 ui_shot() {
     mkdir -p "$QA_RUN/shots"
+    if ui_direct; then # the menu is on a plane of its own: the console's tool puts the planes together
+        remote "nuubos-screenshot --quiet /tmp/qa-shot-$1-d >/dev/null 2>&1; cat /tmp/qa-shot-$1-d/*.png; rm -rf /tmp/qa-shot-$1-d" </dev/null | ui_png2ppm > "$QA_RUN/shots/$1.ppm"
+        [ -s "$QA_RUN/shots/$1.ppm" ]; return
+    fi
     remote "/tmp/drm-grab /dev/dri/card0 /tmp/qa-shot-$1 >/dev/null 2>&1; cat /tmp/qa-shot-$1-crtc0.ppm; rm -f /tmp/qa-shot-$1-*" </dev/null > "$QA_RUN/shots/$1.ppm"
     [ -s "$QA_RUN/shots/$1.ppm" ]
 }

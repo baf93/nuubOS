@@ -339,8 +339,11 @@ sharp filter does (or Smooth), RGUI, messages, the performance line, save state
 pictures, all turns, a TV that comes and goes. 0.3-0.45 ms a frame on the PC at
 640x480, plus our copy to the display. emud uses it, with RGUI and no shader, when
 `/dev/dri/renderD128` is missing; RetroArch builds without EGL then.
-Missing there: the CRT and LCD Grid filters, the cores that draw with GL (N64,
-PSP, Dreamcast), touch overlays. The Video Driver row should be hidden.
+CRT and LCD Grid are drawn by the CPU too (`NUUBOS_RA_FILTER`, set by emud, theme
+strength included): at most 3 of 255 levels away from the shaders' formulas on
+five pictures (`pc-filter.py`, needs numpy); CRT takes about twice the sharp
+filter's time. The Video Driver row is hidden. Missing there: the cores that draw
+with GL (N64, PSP, Dreamcast), touch overlays.
 PC: `pc-build-ra.sh`, then `pc-ra.sh` from a `sh:` step of `pc-run.py`
 (`pc-core.c` is the made-up game).
 
@@ -350,6 +353,47 @@ with made-up services and presses buttons, measures and takes pictures (`tv`,
 `panel`: the TV comes and goes); `pc-heap.*` says who holds the memory,
 `pc-prof.*` where the time goes. `slint-patch.sh sw|core` makes the patches again
 from the working copies. One pc-run at a time. An A53 is 5-6 times slower.
+
+## A smaller kernel (worked out on 2026-12-24, never built)
+`board/nuubos/platform/h700/linux-small-1.fragment` and `-2.fragment`, not enabled
+(`BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES`). Kconfig was run on 7.4 and accepts every
+line; sizes are the sums of the objects of the finished 7.4 build:
+
+| | Built-in objects | Options `=y` | Start functions |
+|---|---|---|---|
+| Today | 18.1 MB (`Image` 21.0) | 1671 | 774 |
+| 1: hardware the H700 has not (NAND, NFS, SMMU, TPM, other SoCs), features the A53 has not, workarounds for other cores, server memory | 14.7 | 1288 | 613 |
+| 1 + 2: gamepad, video and USB storage drivers as modules, no BPF programs, no text console | 12.8 | 1224 | 549 |
+
+- Expected: `Image` ~6 MB smaller, so ~0.3 s less to load (0.045 s per MB,
+  platform.md) and ~5 MB more free RAM. What the fewer start functions save is not
+  known: `initcall_debug` on the console first.
+- `linux.config` still lists ACPI, KVM, Xen lines: leftovers, Kconfig drops them.
+- `PWRSEQ_SIMPLE=m`: the Wi-Fi card's controller waits for that module, so its
+  150 ms can go after Home. Something must load it then (S44), or no Wi-Fi.
+- Try 1 alone, then 2. To check: Wi-Fi, Bluetooth, every gamepad family, USB
+  storage and audio, SMB, video, ports (squashfs, loop), sleep, HDMI, TV Signal.
+  BPF off: PortMaster and Pocket Native. Do not remove: COMPAT (32-bit ports), SCSI
+  (USB storage), CGROUPS (portsd), DEBUG_FS (tests), `/dev/fb0` (S00/K11 splash).
+
+## Does it fit in 128 MB? (PC, real limits, 2026-12-24)
+`pc-mem.py`: nuubUI and RetroArch without a GPU in a cgroup, 752x560, cores of
+`pc-cores.sh`. "Own" cannot be dropped; files can, but are read again.
+
+| | Own, MB |
+|---|---|
+| Home | 29 |
+| Game (nuubUI + RetroArch): Game Boy Color / NES / PS1 test disc / Mega Drive / GBA 7 MB / SNES 6 MB | 35 / 38 / 43 / 53 / 54 / 56 |
+| Our 20 C services, together | 11 |
+
+- Limit 64 MB: Home, the made-up game and PS1 run without reading anything again;
+  the large SNES and GBA games are killed. At 72 the SNES one runs but reads 1 GB/s again.
+- With 48 MB of swap both run in 56 MB, nothing read again (on the console swap is
+  zram, which itself takes a third to a half of what it holds, not counted here): zram is a must there. Without it, 48 MB is too little for any game.
+- Room on the Mini, estimated, not measured: 128 - kernel ~15 - our services 11 -
+  sound, Wi-Fi, D-Bus, udev ~15 = ~85 MB, less what SigmaStar's drivers reserve.
+  So 8 and 16 bit, GBA and PS1 should fit. Not together with a game: Syncthing (~50 MB), Tailscale, ZeroTier.
+- x86-64 figures; 32-bit ARM needs a little less. Speed says nothing here.
 
 Tool: `proto/minimal/check-rust.sh MAIN_TREE` type-checks Home and the Quick Menu
 on the PC in 3 minutes the first time, without the container (it only runs the
