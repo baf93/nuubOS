@@ -188,6 +188,9 @@ of gamewl.
 - `clock.min-quantum` 256 through pw-metadata does nothing live. PIPEWIRE_LATENCY in PPSSPP's launcher: nothing seen, but the bind mount of the changed launcher was not confirmed: repeat. Next: PPSSPP's AudioBufferSize.
 
 ## Plan (agreed with the user, 2026-12-24; work resumes after nightly 4)
+Target: nightly 5 (user, 2026-12-24; replaces "no nightly 5" in open-items.md).
+DraStic and the Mini Flip's emulators wait for 1.2.
+
 Decisions: the UI is drawn without the GPU on every console, one code base; the
 GPU is for games only (kept in reserve for the UI, e.g. HDMI, if the
 measurements ask for it). Splash still, as today, track included (it is also
