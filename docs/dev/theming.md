@@ -315,6 +315,11 @@ Everything above ships in nightly 4 (no nightly 5): a big nightly, then RCs to f
   - Bar colour on icons: `top_bar.text` now tints the Wi-Fi, battery (not the nearly empty one), controller and audio icons and the battery percentage, in the zones bar, the theme's bar elements and nuubOS's hand-placed bar (which also takes the bar's size, weight, font and capitals). Before, Gazette's icons were white on paper.
   - Built-in fixes from the previews: Gazette `top_bar.text: text`; Terminal `top_bar.text: accent`, title/system columns no longer overlap (62 % / 68-98 %); Lounge's system title at 30 on 1:1 (`overrides`).
   - WEB-H probe also adds a text, a rect, a star, a cover and a caption and checks each option changes the canvas (329 fields with the scenes').
+- Round 5 (2026-12-24, the user: "sistema tutto"):
+  - Whole cards only (home.slint `ThemeListView`, mirrored by `tsEngineContent`): a non-centred list that does not fit shows as many whole rows (list, grid, vertical carousel) or cards (carousel, shelf) as its size holds after the ring's `pad`, scrolls by one keeping one ahead of the focus, the rest fade out; a list that fits sits in its room. A wheel fades out before its edges instead of being cut.
+  - Unfocused tile ink (system/collection/app cards) = `text.mix(text-secondary, 0.43)` instead of a fixed light grey: readable on light themes, same look on dark ones. The placeholder avatar takes the bar colour (`top_bar.text`).
+  - Game Details' `chips` take `fill`, `color`, `border`/`border_w`, `radius` (any set radius, 0 = square; none = pills, `ThemeEl.cornered`), `weight`, `font`, `uppercase`. `description` takes `uppercase`; the Studio draws a sample text (`ts_desc_sample`) in its style instead of grey bars.
+  - Built-ins: Lounge's wheel ends above the bottom bar, collections and apps are two full-width rows; Gazette's apps 82 wide; Terminal's collections/apps boxes hold whole rows. Probe: 343 fields.
 
 - system_list (2026-12-23): nuubOS has no systems page of its own (systems are a list of Home, which the engine lays out freely); a theme's `system_list` screen warns instead of being silently ignored.
 

@@ -56,6 +56,9 @@
         ['home', 'rect', { shape: 'star' }, [['gradient', 'across', { fill2: '#00ff00' }], ['border', '#ff00ff', { border_w: 3 }], ['fill', '#ff00ff']]],
         ['game_details', 'cover', {}, [['fit', 'cover'], ['fit', 'stretch'], ['radius', 20], ['border', '#ff00ff', { border_w: 4 }]]],
         ['game_details', 'caption', {}, [['font', 'title'], ['uppercase', true], ['letter_spacing', 4], ['text_shadow', '#ff00ff'], ['align', 'center']]],
+        ['game_details', 'chips', {}, [['fill', '#ff00ff'], ['color', '#ff00ff'], ['border', '#ff00ff', { border_w: 2 }], ['radius', 0], ['weight', 900], ['font', 'title'],
+          ['uppercase', true], ['font_size', 24]]],
+        ['game_details', 'description', {}, [['font', 'title'], ['uppercase', true], ['letter_spacing', 4], ['align', 'center'], ['color', '#ff00ff'], ['font_size', 24]]],
       ];
       for (const [page, kind, init, props] of ELS) {
         tsScene(page); await wait(60);

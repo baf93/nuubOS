@@ -397,7 +397,10 @@ fn el_prop(el: &mut ThemeEl, k: &str, v: &str, dir: &str, us: f32) {
             el.size = v.parse::<f32>().unwrap_or(16.0) * us;
             el.sized = true;
         }
-        "radius" => el.radius = v.parse::<f32>().unwrap_or(0.0) * us,
+        "radius" => {
+            el.radius = v.parse::<f32>().unwrap_or(0.0) * us;
+            el.cornered = true;
+        }
         /* Theme Studio's basics: opacity 0.05..1, a border, a
          * shadow (u), text weight and alignment. */
         "opacity" => el.fade = 1.0 - v.parse::<f32>().unwrap_or(1.0).clamp(0.05, 1.0),

@@ -1502,7 +1502,7 @@ component HomeCardView inherits Rectangle {
     property <length> tag-size: max(10px, min(14px, root.height * 0.08));
     /* Tile icon/label colour: unselected rows recede without an extra
      * blended layer. */
-    property <color> ink: root.dimmed ? Theme.dimmed : root.focused ? Theme.on-secondary-container : #c9cdd3;
+    property <color> ink: root.dimmed ? Theme.dimmed : root.focused ? Theme.on-secondary-container : Theme.text.mix(Theme.text-secondary, 0.43);
 
     /* Comic panels (Look.card-*): the face leaves room for a hard shadow
      * in the ink, inside the card's bounds (its cached layer). */
@@ -2592,11 +2592,24 @@ component DetailChipView inherits Rectangle {
     accessible-id: "t:chip";
     in property <DetailChip> chip;
     in property <float> s: 1.0;
+    /* A theme's chips element (theming.md "Round 5"): fill, words'
+     * colour, outline, corner (negative = pill), weight, font, capitals;
+     * transparent / 0 = nuubOS's. A warning keeps its colour. */
+    in property <color> fill;
+    in property <color> words;
+    in property <color> line;
+    in property <length> line-w;
+    in property <length> corner: -1px;
+    in property <int> weight;
+    in property <bool> title-font;
+    in property <bool> upper;
 
-    property <color> ink: root.chip.warn ? Theme.warning : root.chip.icon == 1 ? Theme.notice : Theme.text-secondary;
+    property <color> ink: root.chip.warn ? Theme.warning : root.words.alpha > 0 ? root.words : root.chip.icon == 1 ? Theme.notice : Theme.text-secondary;
     height: 26px * root.s;
-    border-radius: self.height / 2;
-    background: root.chip.warn ? Theme.warning.transparentize(0.86) : Theme.surface-container-high.transparentize(0.35);
+    border-radius: root.corner >= 0 ? min(root.corner, self.height / 2) : self.height / 2;
+    border-width: root.line-w;
+    border-color: root.line;
+    background: root.chip.warn ? Theme.warning.transparentize(0.86) : Look.pick(root.fill, Theme.surface-container-high.transparentize(0.35));
     HorizontalLayout {
         padding-left: 10px * root.s; padding-right: 11px * root.s;
         spacing: 6px * root.s;
@@ -2608,10 +2621,11 @@ component DetailChipView inherits Rectangle {
         /* Elides when the row is too narrow (720x720, 640x480): the
          * layout shrinks the chips instead of cutting them at the edge. */
         Text {
-            text: root.chip.text;
-            color: root.chip.warn ? Theme.warning : Theme.text;
+            text: root.upper ? root.chip.text.to-uppercase() : root.chip.text;
+            color: root.chip.warn ? Theme.warning : Look.pick(root.words, Theme.text);
             font-size: (13px * root.s) * Theme.text-scale;
-            font-weight: 500;
+            font-weight: root.weight > 0 ? root.weight : 500;
+            font-family: Look.font(root.title-font);
             vertical-alignment: center;
             overflow: elide;
             min-width: 24px * root.s;
@@ -2626,6 +2640,14 @@ component DetailChipView inherits Rectangle {
 component ChipFlow inherits Rectangle {
     in property <[DetailChip]> chips;
     in property <float> s: 1.0;
+    in property <color> fill;
+    in property <color> words;
+    in property <color> line;
+    in property <length> line-w;
+    in property <length> corner: -1px;
+    in property <int> weight;
+    in property <bool> title-font;
+    in property <bool> upper;
     property <length> gap: 6px * root.s;
     property <length> row-h: 26px * root.s;
     property <int> n: min(5, root.chips.length);
@@ -2653,6 +2675,8 @@ component ChipFlow inherits Rectangle {
     height: root.rows * root.row-h + max(0, root.rows - 1) * root.gap;
     c0 := DetailChipView {
         chip: root.n > 0 ? root.chips[0] : { icon: 0, text: "", warn: false };
+        fill: root.fill; words: root.words; line: root.line; line-w: root.line-w;
+        corner: root.corner; weight: root.weight; title-font: root.title-font; upper: root.upper;
         s: root.s;
         x: root.x0;
         y: root.r0 * (root.row-h + root.gap);
@@ -2661,6 +2685,8 @@ component ChipFlow inherits Rectangle {
     }
     c1 := DetailChipView {
         chip: root.n > 1 ? root.chips[1] : { icon: 0, text: "", warn: false };
+        fill: root.fill; words: root.words; line: root.line; line-w: root.line-w;
+        corner: root.corner; weight: root.weight; title-font: root.title-font; upper: root.upper;
         s: root.s;
         x: root.x1;
         y: root.r1 * (root.row-h + root.gap);
@@ -2669,6 +2695,8 @@ component ChipFlow inherits Rectangle {
     }
     c2 := DetailChipView {
         chip: root.n > 2 ? root.chips[2] : { icon: 0, text: "", warn: false };
+        fill: root.fill; words: root.words; line: root.line; line-w: root.line-w;
+        corner: root.corner; weight: root.weight; title-font: root.title-font; upper: root.upper;
         s: root.s;
         x: root.x2;
         y: root.r2 * (root.row-h + root.gap);
@@ -2677,6 +2705,8 @@ component ChipFlow inherits Rectangle {
     }
     c3 := DetailChipView {
         chip: root.n > 3 ? root.chips[3] : { icon: 0, text: "", warn: false };
+        fill: root.fill; words: root.words; line: root.line; line-w: root.line-w;
+        corner: root.corner; weight: root.weight; title-font: root.title-font; upper: root.upper;
         s: root.s;
         x: root.x3;
         y: root.r3 * (root.row-h + root.gap);
@@ -2685,6 +2715,8 @@ component ChipFlow inherits Rectangle {
     }
     c4 := DetailChipView {
         chip: root.n > 4 ? root.chips[4] : { icon: 0, text: "", warn: false };
+        fill: root.fill; words: root.words; line: root.line; line-w: root.line-w;
+        corner: root.corner; weight: root.weight; title-font: root.title-font; upper: root.upper;
         s: root.s;
         x: root.x4;
         y: root.r4 * (root.row-h + root.gap);
@@ -3528,6 +3560,9 @@ export struct ThemeEl {
     spacing: length,
     tshadow: color,
     shadow-color: color,
+    /* The theme set a radius (0 = square): Game Details' chips are
+     * pills otherwise. */
+    cornered: bool,
 }
 
 /* A list of the theme's Home engine (theming.md "Home engine"): any
@@ -3882,6 +3917,7 @@ component TopBarItem inherits Rectangle {
         Image {
             x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
             source: @image-url("assets/icons/user.svg"); image-fit: contain; visible: !root.avatar-ok;
+            colorize: root.icon-ink;
         }
     }
     if root.kind == "user": Text {
@@ -4083,6 +4119,14 @@ component ThemeElView inherits Rectangle {
             width: parent.width;
             chips: root.live.chips;
             s: root.el.size / 16px;
+            fill: root.el.fill;
+            words: root.el.inked ? root.el.ink : transparent;
+            line: root.el.border;
+            line-w: root.el.border-w;
+            corner: root.el.cornered ? root.el.radius : -1px;
+            weight: root.el.weight;
+            title-font: root.el.title-font;
+            upper: root.el.upper;
         }
         if root.el.kind == "caption": MarqueeText {
             width: parent.width; height: parent.height;
@@ -4151,7 +4195,7 @@ component DetailsDescView inherits Rectangle {
         y: -min(root.step * root.step-px, max(0px, self.preferred-height - root.height));
         width: parent.width;
         height: self.preferred-height;
-        text: root.text;
+        text: root.el.upper ? root.text.to-uppercase() : root.text;
         color: root.el.ink;
         font-size: root.el.size * Theme.text-scale;
         font-weight: root.el.weight > 0 ? root.el.weight : 400;
@@ -4400,10 +4444,26 @@ component ThemeListView inherits Rectangle {
     property <length> run-y: (root.l.layout == 1 ? ceil(root.l.count / root.cols) : root.l.count) * root.sy - root.l.gap;
     /* Room for the focus ring and the scaled card at the list's edges. */
     property <length> pad: 8px + max(0px, (root.l.scale - 1) * max(root.l.iw, root.l.ih) / 2);
+    /* Whole cards only (the user 2026-12-24, rows cut by the list's
+     * edge): a list that does not fit shows as many whole rows / cards
+     * as its size holds and scrolls by one, keeping one ahead of the
+     * focus; the others fade out. A list that fits sits in its room. */
+    property <int> rows-n: root.l.layout == 1 ? ceil(root.l.count / root.cols) : root.l.count;
+    property <int> frow: root.l.layout == 1 ? floor(root.f / root.cols) : root.f;
+    property <bool> fit-y: root.run-y <= root.height;
+    property <int> nvis-y: max(1, floor((root.height + root.l.gap - 2 * root.pad) / root.sy));
+    property <int> top-row: root.fit-y ? 0 : clamp(root.frow - max(0, root.nvis-y - 2), 0, max(0, root.rows-n - root.nvis-y));
+    property <length> pv: root.fit-y ? min(root.pad, (root.height - root.run-y) / 2)
+        : min(root.pad, max(0px, (root.height - (root.nvis-y * root.sy - root.l.gap)) / 2));
+    property <bool> fit-x: root.run-x <= root.width;
+    property <int> nvis-x: max(1, floor((root.width + root.l.gap - 2 * root.pad) / root.sx));
+    property <int> left-i: root.fit-x ? 0 : clamp(root.f - max(0, root.nvis-x - 2), 0, max(0, root.l.count - root.nvis-x));
+    property <length> ph: root.fit-x ? min(root.pad, (root.width - root.run-x) / 2)
+        : min(root.pad, max(0px, (root.width - (root.nvis-x * root.sx - root.l.gap)) / 2));
     property <length> scroll-x: root.l.center ? root.f * root.sx - (root.width - root.l.iw) / 2
-        : max(0px - root.pad, min(root.f * root.sx - root.lead-x, root.run-x - root.width + root.pad));
-    property <length> scroll-y: root.l.center ? (root.l.layout == 1 ? floor(root.f / root.cols) : root.f) * root.sy - (root.height - root.l.ih) / 2
-        : max(0px - root.pad, min((root.l.layout == 1 ? floor(root.f / root.cols) : root.f) * root.sy - root.lead-y, root.run-y - root.height + root.pad));
+        : root.left-i * root.sx - root.ph;
+    property <length> scroll-y: root.l.center ? root.frow * root.sy - (root.height - root.l.ih) / 2
+        : root.top-row * root.sy - root.pv;
     property <length> grid-x: max(0px, (root.width - (root.cols * root.sx - root.l.gap)) / 2);
     for card[j] in root.l.items: item := Rectangle {
         property <int> i: root.l.first + j;
@@ -4435,7 +4495,14 @@ component ThemeListView inherits Rectangle {
         /* Scaled around the card's centre; a shelf grows from its base. */
         x: self.bx - (self.width - root.l.iw) / 2;
         y: self.lay == 5 ? self.by - (self.height - root.l.ih) : self.by - (self.height - root.l.ih) / 2;
-        opacity: self.lay == 3 ? max(0, 1 - abs(self.d) * 0.2) : 1;
+        /* A wheel fades out before the list's edge, never cut. */
+        property <length> edge: min(self.by, root.height - self.by - root.l.ih);
+        property <bool> shown: root.l.center || self.lay == 4 ? true
+            : self.lay == 1 || self.down ? (root.fit-y || (floor(self.lay == 1 ? self.i / root.cols : self.i) >= root.top-row && floor(self.lay == 1 ? self.i / root.cols : self.i) < root.top-row + root.nvis-y))
+            : (root.fit-x || (self.i >= root.left-i && self.i < root.left-i + root.nvis-x));
+        opacity: self.lay == 3 ? min(max(0, 1 - abs(self.d) * 0.2), clamp((self.edge + root.l.ih * 0.6) / (root.l.ih * 0.8), 0, 1))
+            : self.shown ? 1 : 0;
+        animate opacity { duration: 120ms * Motion.factor; }
         visible: self.lay == 3 ? abs(self.d) <= 5 : self.lay == 4 ? abs(self.d) <= 1 : true;
         animate x, y, width, height { duration: 170ms * Motion.factor; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
         if item.near && root.l.tmpl.length == 0 && item.down: ThemeRowCard {
@@ -5973,6 +6040,8 @@ export component HomeWindow inherits Window {
                         source: @image-url("assets/icons/user.svg");
                         image-fit: contain;
                         visible: !root.current-user-avatar-available;
+                        /* The bar's colour (transparent = the icon's own). */
+                        colorize: Look.bar-text;
                     }
                 }
 

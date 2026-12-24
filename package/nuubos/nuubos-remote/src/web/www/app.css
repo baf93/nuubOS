@@ -616,6 +616,7 @@ body.studio #page { max-width: none; }
 .ts-pills { position: absolute; inset: 0; display: flex; align-items: flex-start; overflow: hidden; pointer-events: none; }
 .ts-pills > i { display: block; opacity: .9; }
 .ts-lines { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.ts-desc { position: absolute; inset: 0; overflow: hidden; pointer-events: none; white-space: normal; }
 .ts-lines > i { display: block; opacity: .45; border-radius: 3px; }
 .ts-gcard { position: relative; flex: none; }
 .ts-gface { position: absolute; left: 0; top: 0; overflow: hidden; }

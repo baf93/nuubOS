@@ -2732,7 +2732,9 @@ fn main() {
         let mut title = el("game_details", "text", 196.0, 40.0, 420.0, 44.0, (0, 0, 0), false);
         title.bind = "game.name".into(); title.size = 28.0; title.weight = 900; title.ink = slint::Color::from_rgb_u8(0xff, 0xd2, 0x3f);
         let mut meta = el("game_details", "text", 196.0, 84.0, 420.0, 22.0, (0, 0, 0), false); meta.bind = "game.meta".into(); meta.size = 14.0;
-        let chips = el("game_details", "chips", 196.0, 112.0, 420.0, 30.0, (0, 0, 0), false);
+        let mut chips = el("game_details", "chips", 196.0, 112.0, 420.0, 30.0, (0, 0, 0), false);
+        /* No fill of its own: nuubOS's chips (a set fill styles them). */
+        chips.fill = slint::Color::from_argb_u8(0, 0, 0, 0);
         let mut desc = el("game_details", "description", 212.0, 162.0, 390.0, 156.0, (0, 0, 0), false);
         desc.size = 14.0; desc.ink = slint::Color::from_rgb_u8(0x3a, 0x22, 0x10); desc.id = "desc".into();
         let mut acts = el("game_details", "actions", 24.0, 262.0, 160.0, 166.0, (0, 0, 0), false);

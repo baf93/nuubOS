@@ -514,16 +514,34 @@ function tsEngineContent(e, r, colors, k, u, o) {
   const cols = lay === 'grid' ? (Number(e.columns) || Math.max(1, Math.floor((W + gap) / (cw + gap)))) : 1;
   const focus = center ? 2 : 0;
   const n = lay === 'grid' ? cols * Math.ceil(H / (ch + gap) + 1) : 14;
+  /* Whole cards only, as the console (home.slint ThemeListView): as many
+   * whole rows / cards as the list holds, the ring's room at the edge. */
+  const pad = 8 * u + Math.max(0, (zoom - 1) * Math.max(cw, ch) / 2);
+  const nvY = Math.max(1, Math.floor((H + gap - 2 * pad) / (ch + gap)));
+  const nvX = Math.max(1, Math.floor((W + gap - 2 * pad) / (cw + gap)));
+  const pY = Math.min(pad, Math.max(0, (H - (nvY * (ch + gap) - gap)) / 2));
+  const pX = Math.min(pad, Math.max(0, (W - (nvX * (cw + gap) - gap)) / 2));
+  const gx = Math.max(0, (W - (cols * (cw + gap) - gap)) / 2);
   for (let i = 0; i < n; i++) {
     const d = i - focus;
     let x, y, op = 1;
-    if (lay === 'grid') { x = (i % cols) * (cw + gap); y = Math.floor(i / cols) * (ch + gap); }
-    else if (lay === 'wheel') {
+    if (lay === 'grid') {
+      if (!center && Math.floor(i / cols) >= nvY) continue;
+      x = gx + (i % cols) * (cw + gap); y = (center ? 0 : pY) + Math.floor(i / cols) * (ch + gap);
+    } else if (lay === 'wheel') {
       const a = Math.max(-6, Math.min(6, d)) * 13 * Math.PI / 180;
-      x = (W - cw) / 2 + (1 - Math.cos(a)) * W * 0.55; y = H / 2 - ch / 2 + d * (ch * 0.92 + gap); op = Math.max(0, 1 - Math.abs(d) * 0.2);
+      x = (W - cw) / 2 + (1 - Math.cos(a)) * W * 0.55; y = H / 2 - ch / 2 + d * (ch * 0.92 + gap);
+      /* It fades out before the list's edge, never cut. */
+      const edge = Math.min(y, H - y - ch);
+      op = Math.min(Math.max(0, 1 - Math.abs(d) * 0.2), Math.max(0, Math.min(1, (edge + ch * 0.6) / (ch * 0.8))));
     } else if (lay === 'hero') { x = (W - cw) / 2 + d * W; y = (H - ch) / 2; }
-    else if (lay === 'list' || vertical) { x = (W - cw) / 2; y = (center ? H / 2 - ch / 2 : 0) + d * (ch + gap); }
-    else { x = (center ? W / 2 - cw / 2 : 8 * u) + d * (cw + gap); y = lay === 'shelf' ? H - ch : (H - ch) / 2; }
+    else if (lay === 'list' || vertical) {
+      if (!center && i >= nvY) continue;
+      x = (W - cw) / 2; y = (center ? H / 2 - ch / 2 : pY) + d * (ch + gap);
+    } else {
+      if (!center && i >= nvX) continue;
+      x = (center ? W / 2 - cw / 2 : pX) + d * (cw + gap); y = lay === 'shelf' ? H - ch : (H - ch) / 2;
+    }
     if (x > W + cw || y > H + ch || x + cw < -cw || y + ch < -ch) continue;
     const lit = i === focus, z = lit ? zoom : lay === 'wheel' ? Math.max(0.55, 1 - Math.abs(d) * 0.12) : lay === 'shelf' ? 0.86 : 1;
     if (lay === 'wheel' && Math.abs(d) > 5) continue;
@@ -664,31 +682,37 @@ function tsElementNode(o, e, r, colors, k, sample) {
      * one in focus_fill and the focus ring; chips the chip component. */
     const b = tlComp(o, 'button').cur;
     const f = tlComp(o, 'focus').cur;
-    const ch = tlComp(o, 'chip').cur || {};
+    /* Chips: the element's own fill, words, outline, corners (none =
+     * pills), weight, font (home.slint DetailChipView). */
+    const uk0 = (TS_CLASSES[TS.cls][1] / 480) * k;
     for (let i = 0; i < n; i++) {
       const hh = (e.kind === 'actions' ? 42 : 26) * u;
       const wide = e.kind === 'chips' || i === 0 || e.labels;
       const act = e.kind === 'actions', lit = act && i === 0;
-      const rad = act ? (b.radius === undefined ? hh / 2 : tsCornerPx(b.radius, o, hh / 2 / u) * u) : hh / 2;
-      const fill = act ? (lit ? (tsColor(b.focus_fill, colors) || colors.accent) : (tsColor(b.fill, colors) || colors.surface)) : (tsColor(ch.fill, colors) || colors.surface);
-      const ink = act ? (lit ? (tsColor(b.focus_text, colors) || colors['accent-text'] || '#000') : (tsColor(b.text, colors) || colors.text)) : (tsColor(ch.text, colors) || colors.text);
+      const rad = act ? (b.radius === undefined ? hh / 2 : tsCornerPx(b.radius, o, hh / 2 / u) * u) : e.radius === undefined ? hh / 2 : Math.min(hh / 2, Number(e.radius) * uk0);
+      const fill = act ? (lit ? (tsColor(b.focus_fill, colors) || colors.accent) : (tsColor(b.fill, colors) || colors.surface)) : (tsColor(e.fill, colors) || colors.surface);
+      const ink = act ? (lit ? (tsColor(b.focus_text, colors) || colors['accent-text'] || '#000') : (tsColor(b.text, colors) || colors.text)) : (tsColor(e.color, colors) || colors.text);
       const bw = act ? Number(b.border_w) || 0 : 0;
+      const chipCss = act ? '' : `font-size:${13 * u}px;font-weight:${Number(e.weight) || 500};${tsFam(e.font)}${e.uppercase ? 'text-transform:uppercase;' : ''}`
+        + (Number(e.border_w) ? `box-shadow:inset 0 0 0 ${Number(e.border_w) * uk0}px ${tsColor(e.border, colors) || colors.accent};` : '');
       const sh = act ? Number(b.shadow) || 0 : 0;
       const fw = (Number(f.width) || 3) * u;
       const ring = lit && (f.color || f.width || f.variant) ? `outline:${fw}px solid ${tsColor(f.color, colors) || colors['accent-light'] || colors.accent};outline-offset:${f.variant === 'border' ? -fw : 0}px;` : '';
-      const word = wide && act ? (i === 0 ? C(142, 'Play') : T('tl_p_button')) : '';
+      const word = wide && act ? (i === 0 ? C(142, 'Play') : T('tl_p_button')) : act ? '' : ['1998', '1–4'][i];
       wrap.append(h('i', { style: `height:${hh}px;flex:none;display:grid;place-items:center;font-style:normal;overflow:hidden;white-space:nowrap;`
-        + `width:${down && e.labels ? '100%' : (wide ? hh * (e.kind === 'chips' ? 4 : 3) : hh) + 'px'};border-radius:${rad}px;background:${fill};color:${ink};`
+        + `width:${down && e.labels ? '100%' : act ? (wide ? hh * 3 : hh) + 'px' : 'auto;padding:0 ' + 11 * u + 'px'};border-radius:${rad}px;background:${fill};color:${ink};`
         + `font-size:${(Number(b.size) || 16) * u * 0.85}px;font-weight:${Number(b.weight) || 600};${act ? tsFam(b.font) : ''}${b.uppercase && act ? 'text-transform:uppercase;' : ''}`
-        + (bw ? `box-shadow:inset 0 0 0 ${bw * u}px ${tsColor(b.border, colors) || colors.accent}${sh ? `, 0 ${sh / 2 * u}px ${sh * u}px rgba(0,0,0,.5)` : ''};` : sh ? `box-shadow:0 ${sh / 2 * u}px ${sh * u}px rgba(0,0,0,.5);` : '') + ring,
+        + (bw ? `box-shadow:inset 0 0 0 ${bw * u}px ${tsColor(b.border, colors) || colors.accent}${sh ? `, 0 ${sh / 2 * u}px ${sh * u}px rgba(0,0,0,.5)` : ''};` : sh ? `box-shadow:0 ${sh / 2 * u}px ${sh * u}px rgba(0,0,0,.5);` : '') + ring + chipCss,
       text: word }));
     }
     node.append(wrap);
   } else if (e.kind === 'description') {
     const fs2 = (Number(e.font_size) || 14) * (TS_CLASSES[TS.cls][1] / 480) * k;
-    const lines = h('div', { class: 'ts-lines' });
-    for (let i = 0; i < Math.max(1, Math.floor(r.h * k / (fs2 * 1.4))); i++) lines.append(h('i', { style: `height:${fs2 * 0.55}px;margin-bottom:${fs2 * 0.85}px;width:${i % 4 === 3 ? 60 : 96}%;background:${tsColor(e.color, colors) || colors.text}` }));
-    node.append(lines);
+    /* A sample text in the element's colour, size, font, spacing and
+     * alignment (home.slint's description). */
+    node.append(h('div', { class: 'ts-desc', style: `color:${tsColor(e.color, colors) || colors['text-secondary']};font-size:${fs2}px;line-height:1.35;`
+      + `font-weight:${Number(e.weight) || 400};text-align:${e.align || 'left'};${tsFam(e.font)}${e.uppercase ? 'text-transform:uppercase;' : ''}`
+      + `${Number(e.letter_spacing) ? `letter-spacing:${Number(e.letter_spacing) * (TS_CLASSES[TS.cls][1] / 480) * k}px;` : ''}`, text: T('ts_desc_sample') }));
   } else if (e.kind === 'hint' || e.kind === 'user' || e.kind === 'battery_percent') {
     /* A hint / the user's name / the battery: its words in the element's
      * style, else the bar's (bottom_bar / top_bar keys). */
@@ -980,7 +1004,17 @@ function tsElementPanel(o, colors) {
     h('p', { class: 'ts-hint', text: T('tl_p_actions_hint') }));
   }
   if (e.kind === 'chips') {
-    nodes.push(tsSlider(T('ts_size'), Number(e0.font_size) || 16, 11, 40, (v) => set((t) => { t.font_size = v; })));
+    const corner = e0.radius === undefined ? 'pill' : Number(e0.radius) === 0 ? 'square' : 'rounded';
+    nodes.push(tsSlider(T('ts_size'), Number(e0.font_size) || 16, 11, 40, (v) => set((t) => { t.font_size = v; })),
+      tsSwatch(tlWord('fill'), e0.fill, colors, (v) => set((t) => { if (v) t.fill = v; else delete t.fill; })),
+      tsSwatch(tlWord('text'), e0.color, colors, (v) => set((t) => { if (v) t.color = v; else delete t.color; })),
+      tsSwatch(T('tl_border'), e0.border, colors, (v) => set((t) => { t.border = v; if (!t.border_w) t.border_w = 1; })),
+      tsSlider(T('tl_border_w'), Number(e0.border_w) || 0, 0, 6, (v) => set((t) => { if (v) t.border_w = v; else { delete t.border_w; delete t.border; } })),
+      tlSeg(T('ts_radius'), [['pill', tlWord('pill')], ['rounded', tlWord('rounded')], ['square', tlWord('square')]], corner,
+        (v) => v && set((t) => { if (v === 'pill') delete t.radius; else t.radius = v === 'square' ? 0 : 6; }), 'ts-chr-'),
+      tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], e0.weight,
+        (v) => set((t) => { if (v) t.weight = v; else delete t.weight; }), 'ts-chw-'),
+      ...tsTextFont(e0, set, 'ts-chf-'));
   }
   if (e.kind === 'description' || e.kind === 'caption') {
     nodes.push(tsSwatch(T('ts_bg_color'), e0.color, colors, (v) => set((t) => { t.color = v; })),

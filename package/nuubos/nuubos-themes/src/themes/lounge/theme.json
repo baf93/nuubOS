@@ -150,11 +150,11 @@
           "layout": "wheel",
           "pos": [
             "3%",
-            46
+            50
           ],
           "size": [
             "34%",
-            388
+            376
           ],
           "item": [
             150,
@@ -253,16 +253,16 @@
           "layout": "shelf",
           "pos": [
             "40%",
-            146
+            140
           ],
           "size": [
             "58%",
-            186
+            160
           ],
           "scope": "follow:sys",
           "item": [
-            118,
-            160
+            104,
+            140
           ],
           "gap": 12,
           "nav": {
@@ -277,21 +277,21 @@
           "layout": "carousel",
           "pos": [
             "40%",
-            342
+            306
           ],
           "size": [
-            "28%",
-            90
+            "58%",
+            60
           ],
           "item": [
-            120,
-            80
+            112,
+            56
           ],
           "gap": 8,
           "nav": {
             "up": "games",
-            "left": "sys",
-            "right": "apps"
+            "down": "apps",
+            "left": "sys"
           }
         },
         {
@@ -300,21 +300,21 @@
           "bind": "apps",
           "layout": "carousel",
           "pos": [
-            "70%",
-            342
+            "40%",
+            370
           ],
           "size": [
-            "28%",
-            90
+            "58%",
+            60
           ],
           "item": [
-            80,
-            80
+            112,
+            56
           ],
           "gap": 8,
           "nav": {
-            "up": "games",
-            "left": "collections"
+            "up": "collections",
+            "left": "sys"
           }
         }
       ]
