@@ -120,7 +120,7 @@ function tsLibTile(item, label, ic, extra) {
       dragstart: (ev) => { TS.dragItem = item; ev.dataTransfer.setData('text/plain', item.key); ev.dataTransfer.effectAllowed = 'copy'; },
       dragend: () => { TS.dragItem = null; },
     },
-  }, h('div', { class: 'ts-pre-head' }, icon(ic), h('span', { text: label })), extra || null);
+  }, h('div', { class: 'ts-pre-head' }, item.entry && item.entry.shape ? tsShapeSvg(item.entry.shape) : icon(ic), h('span', { text: label })), extra || null);
   return tile;
 }
 
@@ -145,21 +145,32 @@ function tsLibrary(o, free) {
     const item = { key: 'mode', mode: 'grid' };
     if (list) tiles.push(tsLibTile(item, tsListName(list), 'gamepad', tsModes(item, list.layout || 'grid')));
   }
-  const pieces = TS_KINDS.filter((x) => !TS_CUSTOM.includes(x.kind) && x.kind !== 'list' && (!x.page || x.page === page)
+  const pieces = TS_KINDS.filter((x) => (!TS_CUSTOM.includes(x.kind) || x.bind) && x.kind !== 'list' && (!x.page || x.page === page)
     && !(page !== 'game_details' && x.page === 'game_details'));
   nodes.push(h('p', { class: 'ts-hint', text: T(page === 'home' ? 'ts_ready_hint' : 'ts_parts_hint') }),
     h('div', { class: 'ts-pres' }, ...tiles),
     h('div', { class: 'ts-add' }, ...pieces.map((x) => tsLibTile({ key: x.key || x.kind, entry: x }, x.label(), x.icon))));
   nodes.push(h('h3', { text: T('ts_custom') }),
-    h('div', { class: 'ts-add' }, ...TS_KINDS.filter((x) => TS_CUSTOM.includes(x.kind)).map((x) => tsLibTile({ key: x.kind, entry: x }, x.label(), x.icon))),
+    h('div', { class: 'ts-add' }, ...TS_KINDS.filter((x) => TS_CUSTOM.includes(x.kind) && !x.bind).map((x) => tsLibTile({ key: x.key || x.kind, entry: x }, x.label(), x.icon))),
     h('p', { class: 'ts-hint', text: T('ts_drag_hint') }));
   return nodes;
 }
 
 /* The parts of a scene whose style is set here (left of a style scene,
  * right of a layout scene with nothing selected). */
+/* Home's section titles are nuubOS's rows' titles: a Home without those
+ * rows has none to style (Settings and the Quick Menu still do). */
+function tsScenePartsNow(sc) {
+  if (sc.id !== 'home' && sc.id !== 'style') return sc.parts;
+  const saved = TS.page;
+  TS.page = 'home';
+  const els = tsScreen(tsVDoc(), 'home').els;
+  TS.page = saved;
+  const rows = !els.some(tsEssential) || els.some((e) => e.kind === 'list' && (e.bind || 'rows') === 'rows');
+  return sc.parts.filter((p) => p !== 'section_title' || rows);
+}
 function tsPartList(sc) {
-  return h('div', { class: 'ts-layers' }, ...sc.parts.map((p) => h('div', {
+  return h('div', { class: 'ts-layers' }, ...tsScenePartsNow(sc).map((p) => h('div', {
     class: 'ts-layer' + (TL.part === p || (p === 'theme' && !TL.part) ? ' on' : ''), data: { key: 'ts-part-' + p },
     on: { click: () => { TL.part = p === 'theme' ? null : p; TL.idx = -1; TS.sel = null; tsPaint(); } },
   }, icon(p === 'theme' ? 'palette' : 'sliders'), h('span', { text: p === 'theme' ? T('ts_sc_theme') : tlPartName(p) }))));
@@ -203,6 +214,9 @@ function tsTxt(text, size, color, weight, extra) {
   return h('span', { class: 'ts-mt', text, style: `font-size:${size * TS.mk}px;color:${color};font-weight:${weight || 400};${extra || ''}` });
 }
 
+/* The theme's title font has no web copy here: a serif stands in for it. */
+function tsFam(font) { return font === 'title' ? 'font-family:Georgia,serif;' : ''; }
+
 function tsMockRow(o, colors, r, label, focused, right, onPanel) {
   const k = TS.mk;
   const row = tlComp(o, 'list_row').cur;
@@ -214,10 +228,19 @@ function tsMockRow(o, colors, r, label, focused, right, onPanel) {
   const fill = focused ? (tsColor(row.focus_fill, colors) || colors['focus-fill']) : v === 'flat' ? 'transparent' : (tsColor(row.fill, colors) || plain);
   const ink = focused ? (tsColor(row.focus_text, colors) || colors.text) : (tsColor(row.text, colors) || colors.text);
   const bw = Number(row.border_w) || 0;
-  const ring = focused ? `box-shadow:0 0 0 ${(Number(foc.width) || 3) * k}px ${tsColor(foc.color, colors) || colors['accent-light'] || colors.accent};` : '';
+  const fw = Number(foc.width) || 3;
+  const fc = tsColor(foc.color, colors) || colors['accent-light'] || colors.accent;
+  /* A ring sits outside the row, a border inside it. */
+  const ring = focused ? (foc.variant === 'border' ? `box-shadow:inset 0 0 0 ${fw * k}px ${fc};` : `box-shadow:0 0 0 ${fw * k}px ${fc};`) : '';
+  const sep = tsColor(row.separator, colors);
+  const words = h('span', { style: 'display:flex;flex-direction:column;min-width:0' },
+    tsTxt(row.uppercase ? label.toUpperCase() : label, Number(row.size) || 17, ink, Number(row.weight) || 400, tsFam(row.font)),
+    right !== undefined ? null : tsTxt(T('tl_detail_ink'), 12, tsColor(row.detail, colors) || colors['text-secondary'], 400, tsFam(row.font)));
+  const val = right !== undefined ? null : tsTxt(T('tl_value_ink'), 14, tsColor(row.value, colors) || colors['text-secondary'], 500, tsFam(row.font));
   return tsMp('list_row', r, `background:${fill};border-radius:${rad * k}px;padding:0 ${14 * k}px;justify-content:space-between;`
-    + (bw ? `border:${bw * k}px solid ${tsColor(row.border, colors) || colors.accent};` : '') + ring,
-  tsTxt(label, Number(row.size) || 17, ink, Number(row.weight) || 400), right || null);
+    + (bw ? `border:${bw * k}px solid ${tsColor(row.border, colors) || colors.accent};` : '') + ring
+    + (sep ? `border-bottom:${Math.max(1, bw) * k}px solid ${sep};` : ''),
+  words, right || val);
 }
 
 function tsMockChevron(o, colors) {
@@ -226,15 +249,40 @@ function tsMockChevron(o, colors) {
   return tsMp('chevron', null, 'position:static;', tsTxt(glyph, Number(c.size) || 22, tsColor(c.color, colors) || colors['text-secondary'], 700));
 }
 
+/* Mirrors the console's toggle: a switch, a square switch, a checkbox or a
+ * radio, with the knob sizes, outline, mark and shadow the theme sets. */
 function tsMockToggle(o, colors, on) {
   const k = TS.mk;
   const t = tlComp(o, 'toggle').cur;
-  const sq = t.variant === 'square';
-  const w = 44, hh = 24;
-  const track = on ? (tsColor(t.color, colors) || colors.accent) : (tsColor(t.off, colors) || colors['accent-muted'] || '#3a3f47');
+  const v = t.variant || 'switch';
+  const box = v === 'checkbox' || v === 'radio';
+  const hh = Number(t.height) || 24;
+  const w = box ? hh : (Number(t.width) || 44);
+  const accent = tsColor(t.color, colors) || colors.accent;
+  const track = on ? accent : (tsColor(t.off, colors) || colors['accent-muted'] || '#3a3f47');
   const knob = on ? (tsColor(t.knob, colors) || '#fff') : (tsColor(t.knob_off, colors) || colors['text-secondary']);
-  return tsMp('toggle', null, `position:relative;flex:none;width:${w * k}px;height:${hh * k}px;border-radius:${(sq ? 4 : hh / 2) * k}px;background:${track};`,
-    h('i', { style: `position:absolute;top:${3 * k}px;${on ? 'right' : 'left'}:${3 * k}px;width:${18 * k}px;height:${18 * k}px;border-radius:${(sq ? 3 : 9) * k}px;background:${knob}` }));
+  const bw = t.border_w === undefined ? (box ? 2 : 0) : Number(t.border_w);
+  const bc = tsColor(t.border, colors) || (box ? colors['text-secondary'] : accent);
+  const outline = bw && (!on || box) ? `box-shadow:inset 0 0 0 ${bw * k}px ${bc};` : '';
+  const shadow = Number(t.shadow) ? `box-shadow:0 ${Number(t.shadow) / 2 * k}px ${Number(t.shadow) * k}px rgba(0,0,0,.45);` : '';
+  const rad = v === 'radio' ? hh / 2 : v === 'checkbox' ? 4 : v === 'square' ? 4 : hh / 2;
+  const kids = [];
+  if (box) {
+    if (on) {
+      const mark = t.icon === 'dot' || (v === 'radio' && t.icon !== 'check') ? 'dot' : 'check';
+      kids.push(mark === 'dot'
+        ? h('i', { style: `position:absolute;left:50%;top:50%;width:${hh * .42 * k}px;height:${hh * .42 * k}px;margin:${-hh * .21 * k}px;border-radius:50%;background:${knob};${shadow}` })
+        : h('i', { class: 'ts-tick', style: `position:absolute;inset:${hh * .18 * k}px;color:${knob}`, text: '✓' }));
+    }
+  } else {
+    const ks = Math.min(hh, on ? (Number(t.knob_size) || 18) : (Number(t.knob_off_size) || Number(t.knob_size) || 18));
+    const pad = (hh - ks) / 2;
+    const kr = v === 'square' ? Math.min(3, ks / 2) : ks / 2;
+    kids.push(h('i', { style: `position:absolute;top:${pad * k}px;${on ? 'right' : 'left'}:${Math.max(pad, 2) * k}px;width:${ks * k}px;height:${ks * k}px;border-radius:${kr * k}px;background:${knob};${shadow}` },
+      on && t.icon === 'check' ? h('b', { class: 'ts-tick', style: `color:${accent}`, text: '✓' }) : null,
+      on && t.icon === 'dot' ? h('b', { style: `position:absolute;left:35%;top:35%;width:30%;height:30%;border-radius:50%;background:${accent}` }) : null));
+  }
+  return tsMp('toggle', null, `position:relative;flex:none;width:${w * k}px;height:${hh * k}px;border-radius:${rad * k}px;background:${box && !on ? 'transparent' : track};${outline}`, ...kids);
 }
 
 function tsMockSlider(o, colors, r) {
@@ -245,19 +293,27 @@ function tsMockSlider(o, colors, r) {
   const track = tsColor(s.track, colors) || colors['accent-muted'] || '#3a3f47';
   const knob = tsColor(s.knob, colors) || '#fff';
   const shape = s.knob_shape || 'round';
-  const kw = shape === 'bar' ? 6 : 16, kh = 16;
+  const ks = Number(s.knob_size) || 16;
+  const kw = shape === 'bar' ? Math.max(4, ks * .4) : ks, kh = ks;
+  const tr = s.radius === undefined ? th : Number(s.radius);
+  const kb = Number(s.knob_border_w) ? `box-shadow:inset 0 0 0 ${Number(s.knob_border_w) * k}px ${tsColor(s.knob_border, colors) || fill};` : '';
   return tsMp('slider', r, '',
-    h('i', { style: `position:absolute;left:0;right:0;top:${(r[3] - th) / 2 * k}px;height:${th * k}px;border-radius:${th * k}px;background:${track}` }),
-    h('i', { style: `position:absolute;left:0;width:64%;top:${(r[3] - th) / 2 * k}px;height:${th * k}px;border-radius:${th * k}px;background:${fill}` }),
-    shape === 'none' ? null : h('i', { style: `position:absolute;left:calc(64% - ${kw / 2 * k}px);top:${(r[3] - kh) / 2 * k}px;width:${kw * k}px;height:${kh * k}px;border-radius:${(shape === 'square' ? 3 : shape === 'bar' ? 3 : 8) * k}px;background:${knob}` }));
+    h('i', { style: `position:absolute;left:0;right:0;top:${(r[3] - th) / 2 * k}px;height:${th * k}px;border-radius:${tr * k}px;background:${track}` }),
+    h('i', { style: `position:absolute;left:0;width:64%;top:${(r[3] - th) / 2 * k}px;height:${th * k}px;border-radius:${tr * k}px;background:${fill}` }),
+    shape === 'none' ? null : h('i', { style: `position:absolute;left:calc(64% - ${kw / 2 * k}px);top:${(r[3] - kh) / 2 * k}px;width:${kw * k}px;height:${kh * k}px;border-radius:${(shape === 'round' ? kh / 2 : 3) * k}px;background:${knob};${kb}` }));
 }
 
 function tsMockSection(o, colors, r, text) {
   const k = TS.mk;
   const s = tlComp(o, 'section_title').cur;
   const fill = tsColor(s.fill, colors);
-  return tsMp('section_title', r, fill ? `background:${fill};border-radius:${4 * k}px;padding:0 ${6 * k}px;width:auto;` : '',
-    tsTxt(s.uppercase ? text.toUpperCase() : text, Number(s.size) || 13, tsColor(s.color, colors) || colors.accent, Number(s.weight) || 700));
+  const ink = tsColor(s.color, colors) || colors.accent;
+  const dc = tsColor(s.decoration_color, colors) || ink;
+  const ls = Number(s.letter_spacing) ? `letter-spacing:${Number(s.letter_spacing) * k}px;` : '';
+  const word = tsTxt(s.uppercase ? text.toUpperCase() : text, Number(s.size) || 13, ink, Number(s.weight) || 700,
+    tsFam(s.font) + ls + (s.decoration === 'underline' ? `text-decoration:underline;text-decoration-color:${dc};text-underline-offset:${3 * k}px;` : ''));
+  return tsMp('section_title', r, (fill ? `background:${fill};border-radius:${4 * k}px;padding:0 ${6 * k}px;` : '') + `gap:${8 * k}px;`,
+    word, s.decoration === 'line' ? h('i', { style: `flex:1;height:${Math.max(1, k)}px;background:${dc}` }) : null);
 }
 
 function tsMockButton(o, colors, r, text, focused) {
@@ -267,8 +323,10 @@ function tsMockButton(o, colors, r, text, focused) {
   const fill = focused ? (tsColor(b.focus_fill, colors) || colors.accent) : (tsColor(b.fill, colors) || colors.surface);
   const ink = focused ? (tsColor(b.focus_text, colors) || colors['accent-text'] || '#000') : (tsColor(b.text, colors) || colors.text);
   const bw = Number(b.border_w) || 0;
-  return tsMp('button', r, `justify-content:center;background:${fill};border-radius:${rad * k}px;` + (bw ? `border:${bw * k}px solid ${tsColor(b.border, colors) || colors.accent};` : ''),
-    tsTxt(text, 15, ink, Number(b.weight) || 600));
+  const sh = Number(b.shadow) || 0;
+  return tsMp('button', r, `justify-content:center;background:${fill};border-radius:${rad * k}px;` + (bw ? `border:${bw * k}px solid ${tsColor(b.border, colors) || colors.accent};` : '')
+    + (sh ? `box-shadow:0 ${sh / 2 * k}px ${sh * k}px rgba(0,0,0,.5);` : ''),
+  tsTxt(b.uppercase ? text.toUpperCase() : text, Number(b.size) || 15, ink, Number(b.weight) || 600, tsFam(b.font)));
 }
 
 function tsMockPopup(o, colors, r, ...kids) {
@@ -300,10 +358,10 @@ function tsMock(sc, o, colors, k) {
     const rail = tsMp('settings_menu', [12, 12, 160, 456], `flex-direction:column;align-items:stretch;gap:${4 * k}px;padding:${8 * k}px;background:${tsColor(m.fill, colors) || 'transparent'};border-radius:${tsCornerPx(m.radius, o, 16) * k}px;`);
     [T('tl_i_wifi'), T('tl_i_audio'), T('tl_i_controllers'), T('ts_battery')].forEach((t, i) => rail.append(h('div', {
       class: 'ts-mi', style: `height:${36 * k}px;padding:0 ${10 * k}px;border-radius:${tsCornerPx(m.radius, o, 12) * k}px;background:${i === 1 ? (tsColor(m.focus_fill, colors) || colors['focus-fill']) : 'transparent'}` },
-    tsTxt(t, 15, i === 1 ? (tsColor(m.focus_text, colors) || colors.text) : (tsColor(m.text, colors) || colors['text-secondary']), 600))));
+    tsTxt(t, 15, i === 1 ? (tsColor(m.focus_text, colors) || colors.text) : (tsColor(m.text, colors) || colors['text-secondary']), 600, tsFam(m.font)))));
     const pt = tlComp(o, 'page_title').cur;
     add(rail,
-      tsMp('page_title', [190, 14, 430, 40], '', tsTxt(T('tl_k_settings'), Number(pt.size) || 26, tsColor(pt.color, colors) || colors.text, Number(pt.weight) || 700)),
+      tsMp('page_title', [190, 14, 430, 40], '', tsTxt(T('tl_k_settings'), Number(pt.size) || 26, tsColor(pt.color, colors) || colors.text, Number(pt.weight) || 700, tsFam(pt.font))),
       tsMockSection(o, colors, [190, 64, 430, 20], T('tl_p_section_title')),
       tsMockRow(o, colors, [190, 90, 430, 48], T('tl_p_list_row'), false, tsMockChevron(o, colors)),
       tsMockRow(o, colors, [190, 146, 430, 48], T('tl_p_toggle'), true, tsMockToggle(o, colors, true)),
@@ -392,10 +450,11 @@ function tsMock(sc, o, colors, k) {
     const pt = tlComp(o, 'page_title').cur;
     add(tsMp('app_page', [0, 0, 640, 150], `background:${bg};flex-direction:column;align-items:flex-start;justify-content:flex-end;padding:0 ${24 * k}px ${16 * k}px;gap:${4 * k}px`,
       tsTxt(T('tl_r_apps'), 12, tint, 700, 'text-transform:uppercase;letter-spacing:.08em')),
-    tsMp('page_title', [24, 100, 400, 40], '', tsTxt(T('tl_p_app_page'), Number(pt.size) || 26, tsColor(pt.color, colors) || colors.text, Number(pt.weight) || 700)),
+    tsMp('page_title', [24, 100, 400, 40], '', tsTxt(T('tl_p_app_page'), Number(pt.size) || 26, tsColor(pt.color, colors) || colors.text, Number(pt.weight) || 700, tsFam(pt.font))),
     tsMockRow(o, colors, [24, 170, 592, 48], T('tl_p_list_row'), true),
     tsMockRow(o, colors, [24, 226, 592, 48], T('tl_p_list_row'), false),
-    tsMockButton(o, colors, [24, 300, 160, 44], T('tl_p_button'), false));
+    tsMockButton(o, colors, [24, 300, 160, 44], T('tl_p_button'), true),
+    tsMockButton(o, colors, [196, 300, 160, 44], T('tl_p_button'), false));
   }
   stage.addEventListener('click', (ev) => {
     const p = ev.target.closest('[data-part]');

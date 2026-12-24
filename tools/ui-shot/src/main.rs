@@ -1823,7 +1823,7 @@ fn main() {
     }
     fn spec(id: &str, bind: &str, layout: i32, r: (f32, f32, f32, f32)) -> themelists::ListSpec {
         themelists::ListSpec { id: id.into(), bind: bind.into(), layout, x: r.0, y: r.1, w: r.2, h: r.3,
-                               gap: 12.0, scale: 1.0, ring: true, ..Default::default() }
+                               gap: 12.0, scale: 1.0, ring: true, covers: true, ..Default::default() }
     }
     scenes.push(("home_engine_wheel", Box::new(|ui| {
         ui.set_theme_home(ModelRc::default()); ui.set_theme_bars_home(false);

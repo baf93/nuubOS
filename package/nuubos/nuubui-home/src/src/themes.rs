@@ -360,6 +360,7 @@ fn list_spec(id: &str, (x, y, w, h): (f32, f32, f32, f32), props: &[(String, Str
         cols: num("columns").map(|c| c as i32).unwrap_or(0),
         scale: num("focus_scale").unwrap_or(if matches!(layout, 0 | 5) { 1.06 } else { 1.0 }).clamp(0.5, 1.6),
         ring: flag("ring").unwrap_or(true),
+        covers: flag("covers").unwrap_or(true),
         center: flag("center"),
         vertical: get("direction") == Some("vertical"),
         wrap: flag("wrap"),
@@ -372,10 +373,23 @@ fn list_spec(id: &str, (x, y, w, h): (f32, f32, f32, f32), props: &[(String, Str
 fn el_prop(el: &mut ThemeEl, k: &str, v: &str, dir: &str, us: f32) {
     match k {
         "fill" => el.fill = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
-        "color" => el.ink = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or(el.ink),
+        "color" => {
+            el.ink = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or(el.ink);
+            el.inked = true;
+        }
+        "show" => el.show = match v { "icon" => 2, "label" => 3, _ => 1 },
+        "shape" => el.shape = match v {
+            "ellipse" => 1, "line" => 2, "triangle" => 3, "diamond" => 4, "arrow" => 5, "star" => 6, "chevron" => 7, "hexagon" => 8,
+            _ => 0,
+        },
+        "fill2" => el.fill2 = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
+        "gradient" => el.grad = match v { "down" => 1, "across" => 2, "diagonal" => 3, _ => 0 },
         "text" => el.text = v.into(),
         "bind" => el.bind = v.into(),
-        "font_size" => el.size = v.parse::<f32>().unwrap_or(16.0) * us,
+        "font_size" => {
+            el.size = v.parse::<f32>().unwrap_or(16.0) * us;
+            el.sized = true;
+        }
         "radius" => el.radius = v.parse::<f32>().unwrap_or(0.0) * us,
         /* Theme Studio's basics: opacity 0.05..1, a border, a
          * shadow (u), text weight and alignment. */
@@ -596,6 +610,28 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     look.set_slider_knob(ink("slider.knob"));
     look.set_slider_knob_shape(match get("slider.knob_shape") { Some("bar") => 1, Some("round") => 2, Some("square") => 3, Some("none") => 4, _ => 0 });
     look.set_slider_thickness(px("slider.thickness", 2.0, 14.0).unwrap_or(-1.0));
+    /* More control options (theming.md "Controls style", round 3). */
+    look.set_toggle_variant(match get("toggle.variant") { Some("square") => 1, Some("checkbox") => 2, Some("radio") => 3, _ => 0 });
+    look.set_toggle_w(px("toggle.width", 28.0, 80.0).unwrap_or(-1.0));
+    look.set_toggle_h(px("toggle.height", 14.0, 40.0).unwrap_or(-1.0));
+    look.set_toggle_knob_size(px("toggle.knob_size", 4.0, 36.0).unwrap_or(-1.0));
+    look.set_toggle_knob_off_size(px("toggle.knob_off_size", 4.0, 36.0).unwrap_or(-1.0));
+    look.set_toggle_border(ink("toggle.border"));
+    look.set_toggle_border_w(px("toggle.border_w", 0.0, 4.0).unwrap_or(-1.0));
+    look.set_toggle_icon(match get("toggle.icon") { Some("check") => 1, Some("dot") => 2, _ => 0 });
+    look.set_toggle_shadow(px("toggle.shadow", 0.0, 8.0).unwrap_or(0.0));
+    look.set_slider_knob_size(px("slider.knob_size", 6.0, 32.0).unwrap_or(-1.0));
+    look.set_slider_radius(px("slider.radius", 0.0, 12.0).unwrap_or(-1.0));
+    look.set_slider_knob_border(ink("slider.knob_border"));
+    look.set_slider_knob_border_w(px("slider.knob_border_w", 0.0, 4.0).unwrap_or(0.0));
+    look.set_row_separator(ink("list_row.separator"));
+    look.set_row_upper(get("list_row.uppercase") == Some("true"));
+    look.set_section_deco(match get("section_title.decoration") { Some("line") => 1, Some("underline") => 2, _ => 0 });
+    look.set_section_deco_color(ink("section_title.decoration_color"));
+    look.set_section_spacing(px("section_title.letter_spacing", 0.0, 4.0).unwrap_or(0.0));
+    look.set_button_size(px("button.size", 12.0, 22.0).unwrap_or(-1.0));
+    look.set_button_upper(get("button.uppercase") == Some("true"));
+    look.set_button_shadow(px("button.shadow", 0.0, 12.0).unwrap_or(0.0));
     look.set_popup_border(ink("popup.border"));
     look.set_popup_border_w(px("popup.border_w", 0.0, 6.0).unwrap_or(0.0));
     /* Settings' category menu and page titles, an app page's header, the
@@ -617,6 +653,18 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
     look.set_kb_key_focus(ink("keyboard.key_focus"));
     look.set_kb_text(ink("keyboard.text"));
     look.set_kb_radius(px("keyboard.radius.px", 0.0, 48.0).unwrap_or(-1.0));
+    /* The bars' words (theming.md "Elements styled"). */
+    look.set_bar_text(ink("top_bar.text"));
+    look.set_bar_size(px("top_bar.size", 12.0, 28.0).unwrap_or(-1.0));
+    look.set_bar_weight(px("top_bar.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(0));
+    look.set_bar_font_title(get("top_bar.font") == Some("title"));
+    look.set_bar_upper(get("top_bar.uppercase") == Some("true"));
+    look.set_hint_text(ink("bottom_bar.text"));
+    look.set_hint_size(px("bottom_bar.size", 11.0, 24.0).unwrap_or(-1.0));
+    look.set_hint_weight(px("bottom_bar.weight", 300.0, 900.0).map(|w| w as i32).unwrap_or(0));
+    look.set_hint_font_title(get("bottom_bar.font") == Some("title"));
+    look.set_hint_upper(get("bottom_bar.uppercase") == Some("true"));
+    look.set_hint_show(match get("bottom_bar.show") { Some("icon") => 1, Some("label") => 2, _ => 0 });
     look.set_popup_radius(px("popup.radius.px", 0.0, 48.0).unwrap_or(-1.0));
     set_color(color("popup.fill"), &|c| look.set_popup_fill(c), &|b| look.set_popup_fill_set(b));
     /* user_picker: the login screen. */

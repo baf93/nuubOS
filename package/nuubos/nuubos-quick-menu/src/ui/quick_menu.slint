@@ -104,14 +104,39 @@ export global Look {
     in-out property <length> row-size: 17px;
     in-out property <int> row-weight: 0;
     in-out property <bool> row-font-title: false;
+    in-out property <color> row-separator: transparent;
+    in-out property <bool> row-upper: false;
     in-out property <bool> section-font-title: true;
+    /* 0 none, 1 a line after the words, 2 underlined. */
+    in-out property <int> section-deco: 0;
+    in-out property <color> section-deco-color: transparent;
+    in-out property <length> section-spacing: 0px;
     in-out property <color> toggle-off: transparent;
     in-out property <color> toggle-knob: transparent;
     in-out property <color> toggle-knob-off: transparent;
+    /* toggle: 0 by toggle-square, 1 square, 2 checkbox, 3 radio; sizes
+     * < 0 = nuubOS's; icon 0 none, 1 tick, 2 dot. */
+    in-out property <int> toggle-variant: 0;
+    in-out property <length> toggle-w: -1px;
+    in-out property <length> toggle-h: -1px;
+    in-out property <length> toggle-knob-size: -1px;
+    in-out property <length> toggle-knob-off-size: -1px;
+    in-out property <color> toggle-border: transparent;
+    in-out property <length> toggle-border-w: -1px;
+    in-out property <int> toggle-icon: 0;
+    in-out property <length> toggle-shadow: 0px;
+    /* The switch's width (rows keep room for it). */
+    public pure function toggle-width() -> length {
+        root.toggle-variant >= 2 ? (root.toggle-h > 0 ? root.toggle-h : 24px) : root.toggle-w > 0 ? root.toggle-w : 44px
+    }
     in-out property <color> slider-track: transparent;
     in-out property <color> slider-knob: transparent;
     in-out property <int> slider-knob-shape: 0;
     in-out property <length> slider-thickness: -1px;
+    in-out property <length> slider-knob-size: -1px;
+    in-out property <length> slider-radius: -1px;
+    in-out property <color> slider-knob-border: transparent;
+    in-out property <length> slider-knob-border-w: 0px;
     in-out property <color> popup-border: transparent;
     in-out property <length> popup-border-w: 0px;
     in-out property <color> panel-border: transparent;
@@ -377,7 +402,7 @@ component MaterialSlider inherits Rectangle {
         y: (parent.height - root.track-h) / 2;
         width: max(0px, root.handle-x - root.gap);
         height: root.track-h;
-        border-radius: root.track-h / 2;
+        border-radius: Look.slider-radius >= 0 ? min(Look.slider-radius, root.track-h / 2) : root.track-h / 2;
         background: root.ink;
         visible: self.width > 0px;
     }
@@ -386,19 +411,28 @@ component MaterialSlider inherits Rectangle {
         y: (parent.height - root.track-h) / 2;
         width: max(0px, parent.width - self.x);
         height: root.track-h;
-        border-radius: root.track-h / 2;
+        border-radius: Look.slider-radius >= 0 ? min(Look.slider-radius, root.track-h / 2) : root.track-h / 2;
         background: Look.pick(Look.slider-track, Theme.surface-container-highest);
         visible: self.width > 0px;
     }
 
+    /* The knob: its size (slider.knob_size) and outline. */
+    property <length> ks: Look.slider-knob-size > 0 ? Look.slider-knob-size : 14px;
     Rectangle {
-        x: root.knob == 1 ? root.handle-x : root.handle-x - 5px;
-        y: root.knob == 1 ? 0px : 2px;
-        width: root.knob == 1 ? 4px : 14px;
-        height: root.knob == 1 ? parent.height : 14px;
-        border-radius: root.knob == 1 ? 2px : root.knob == 3 ? 3px : 7px;
-        background: Look.pick(Look.slider-knob, root.ink);
+        x: root.knob == 1 ? root.handle-x : root.handle-x + 2px - root.ks / 2;
+        y: root.knob == 1 ? 0px : (parent.height - root.ks) / 2;
+        width: root.knob == 1 ? 4px : root.ks;
+        height: root.knob == 1 ? parent.height : root.ks;
+        border-radius: root.knob == 1 ? 2px : root.knob == 3 ? 3px : root.ks / 2;
+        background: Look.pick(Look.slider-knob-border, Look.pick(Look.slider-knob, root.ink));
         visible: root.knob != 4;
+        Rectangle {
+            x: Look.slider-knob-border-w; y: Look.slider-knob-border-w;
+            width: parent.width - 2 * Look.slider-knob-border-w; height: parent.height - 2 * Look.slider-knob-border-w;
+            border-radius: max(0px, parent.border-radius - Look.slider-knob-border-w);
+            background: Look.pick(Look.slider-knob, root.ink);
+            visible: Look.slider-knob-border-w > 0;
+        }
     }
 }
 
@@ -534,29 +568,94 @@ component QmSectionHeader inherits Rectangle {
         font-size: Look.section-size * Theme.text-scale;
         font-weight: Look.section-weight;
         font-family: Look.font(Look.section-font-title);
+        letter-spacing: Look.section-spacing;
         overflow: elide;
+    }
+    qm-sec-measure := Text {
+        visible: false;
+        text: Look.section-upper ? root.label.to-uppercase() : root.label;
+        font-size: Look.section-size * Theme.text-scale;
+        font-weight: Look.section-weight;
+        font-family: Look.font(Look.section-font-title);
+        letter-spacing: Look.section-spacing;
+    }
+    /* section_title.decoration: a line after the words, or under them. */
+    if Look.section-deco == 1: Rectangle {
+        x: min(parent.width, 4px + qm-sec-measure.preferred-width + 10px); y: (parent.height - 2px) / 2;
+        width: max(0px, parent.width - self.x); height: 2px;
+        background: Look.pick(Look.section-deco-color, Theme.outline-variant);
+    }
+    if Look.section-deco == 2: Rectangle {
+        x: 4px; y: parent.height - 2px; width: min(parent.width - 4px, qm-sec-measure.preferred-width); height: 2px;
+        background: Look.pick(Look.section-deco-color, Look.section-color-set ? Look.section-color : Theme.primary);
     }
 }
 
-/* M3 switch, identical to nuubUI's SettingsToggle. */
+/* The switch, identical to nuubUI's SettingsToggle. */
 component QmSwitch inherits Rectangle {
     in property <bool> checked: false;
+    /* toggle (theming.md "Controls style"): switch, square, checkbox or
+     * radio; its size, knob sizes, outline, a mark on the knob, a knob
+     * shadow. Plain rectangles and one path: the software renderer draws
+     * them the same. Outline = the fill under an inset one (FemtoVG
+     * strokes take three stencil passes). */
+    property <int> v: Look.toggle-variant > 0 ? Look.toggle-variant : Look.toggle-square ? 1 : 0;
+    property <bool> boxy: root.v >= 2;
+    property <color> on-ink: Look.toggle-color-set ? Look.toggle-color : Theme.primary;
+    property <color> off-ink: Look.pick(Look.toggle-off, Theme.surface-container-highest);
+    property <color> knob-on: Look.pick(Look.toggle-knob, Theme.on-primary);
+    property <color> knob-off: Look.pick(Look.toggle-knob-off, Theme.outline);
+    property <length> bw: Look.toggle-border-w >= 0 ? Look.toggle-border-w : 2px;
+    property <length> stroke: root.checked && !root.boxy && Look.toggle-border-w < 0 ? 0px : root.bw;
+    property <length> r: root.v == 1 ? 5px : root.v == 2 ? 4px : self.height / 2;
 
-    width: 44px;
-    height: 24px;
-    border-radius: Look.toggle-square ? 5px : self.height / 2;
-    background: root.checked ? (Look.toggle-color-set ? Look.toggle-color : Theme.primary) : Look.pick(Look.toggle-off, Theme.surface-container-highest);
-    border-width: root.checked ? 0px : 2px;
-    border-color: Look.pick(Look.toggle-off, Theme.outline);
-
+    height: Look.toggle-h > 0 ? Look.toggle-h : 24px;
+    width: root.boxy ? self.height : Look.toggle-w > 0 ? Look.toggle-w : 44px;
+    border-radius: root.r;
+    background: root.checked ? Look.pick(Look.toggle-border, root.on-ink) : Look.pick(Look.toggle-border, Look.pick(Look.toggle-off, Theme.outline));
     Rectangle {
-        property <length> size: root.checked ? 18px : 12px;
-        x: root.checked ? parent.width - self.size - 3px : 6px;
-        y: (parent.height - self.size) / 2;
+        x: root.stroke; y: root.stroke; width: parent.width - 2 * root.stroke; height: parent.height - 2 * root.stroke;
+        border-radius: max(0px, root.r - root.stroke);
+        background: root.checked ? root.on-ink : root.off-ink;
+    }
+    /* Switch / square: the knob, larger when on. */
+    if !root.boxy: Rectangle {
+        property <length> size: root.checked ? (Look.toggle-knob-size > 0 ? Look.toggle-knob-size : root.height - 6px)
+            : (Look.toggle-knob-off-size > 0 ? Look.toggle-knob-off-size : root.height / 2);
+        x: root.checked ? root.width - self.size - (root.height - self.size) / 2 : (root.height - self.size) / 2;
+        y: (root.height - self.size) / 2;
         width: self.size;
         height: self.size;
-        border-radius: Look.toggle-square ? 3px : self.size / 2;
-        background: root.checked ? Look.pick(Look.toggle-knob, Theme.on-primary) : Look.pick(Look.toggle-knob-off, Theme.outline);
+        border-radius: root.v == 1 ? 3px : self.size / 2;
+        background: root.checked ? root.knob-on : root.knob-off;
+        drop-shadow-blur: Look.toggle-shadow;
+        drop-shadow-offset-y: Look.toggle-shadow / 3;
+        drop-shadow-color: Look.toggle-shadow > 0 ? #00000066 : transparent;
+        if root.checked && Look.toggle-icon == 1: Path {
+            width: parent.width; height: parent.height;
+            viewbox-width: 24; viewbox-height: 24;
+            commands: "M 6 12.5 L 10.5 17 L 18 8";
+            stroke: root.on-ink; stroke-width: 2.5px; fill: transparent;
+        }
+        if root.checked && Look.toggle-icon == 2: Rectangle {
+            x: parent.width * 0.3; y: parent.height * 0.3; width: parent.width * 0.4; height: parent.height * 0.4;
+            border-radius: self.width / 2;
+            background: root.on-ink;
+        }
+    }
+    /* Checkbox: a tick; radio: a dot. */
+    if root.v == 2 && root.checked: Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: "M 6 12.5 L 10.5 17 L 18 8";
+        stroke: root.knob-on; stroke-width: 3px; fill: transparent;
+    }
+    if root.v == 3 && root.checked: Rectangle {
+        property <length> size: Look.toggle-knob-size > 0 ? min(Look.toggle-knob-size, root.height - 4px) : root.height * 0.45;
+        x: (root.width - self.size) / 2; y: (root.height - self.size) / 2;
+        width: self.size; height: self.size;
+        border-radius: self.size / 2;
+        background: root.knob-on;
     }
 }
 
@@ -586,6 +685,12 @@ component QmRow inherits Rectangle {
         : root.selected ? (Look.row-focus-set ? Look.row-focus : Theme.secondary-container) : root.face;
     border-width: root.selected || root.armed ? max(2px, Look.row-border-w) : Look.row-border-w >= 0 ? Look.row-border-w : 1px;
     border-color: root.bare ? root.face.transparentize(1.0) : root.armed ? Theme.error : root.selected ? Look.focus-ink(Theme.primary) : Look.pick(Look.row-border, root.face);
+
+    /* list_row.separator: a line under the rows that are not chosen. */
+    if Look.row-separator.alpha > 0 && !root.selected: Rectangle {
+        x: 12px; y: parent.height - 1px; width: parent.width - 24px; height: 1px;
+        background: Look.row-separator;
+    }
 
     QmSwitch {
         x: parent.width - 12px - self.width;
@@ -623,9 +728,9 @@ component QmRow inherits Rectangle {
     MarqueeText {
         x: 12px;
         y: root.armed ? parent.height * 0.06 : 0px;
-        width: root.shown-value == "" ? parent.width - 24px - (root.show-icon && !root.armed ? 26px : 0px) - (root.toggle ? 54px : 0px) : max(0px, value-text.x - 22px);
+        width: root.shown-value == "" ? parent.width - 24px - (root.show-icon && !root.armed ? 26px : 0px) - (root.toggle ? Look.toggle-width() + 10px : 0px) : max(0px, value-text.x - 22px);
         height: root.armed ? parent.height * 0.52 : parent.height;
-        label: root.title;
+        label: Look.row-upper ? root.title.to-uppercase() : root.title;
         text-color: root.armed ? Theme.on-error-container : root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, #d0d3d8);
         text-size: root.armed ? 16px : Look.row-size;
         text-weight: Look.row-weight > 0 ? Look.row-weight : root.selected ? 600 : 500;
@@ -740,7 +845,7 @@ component QmSliderRow inherits Rectangle {
         y: root.show-slider ? 4px : 0px;
         width: root.value == "" ? parent.width - 24px : max(0px, value-text.x - 22px);
         height: root.line-height;
-        label: root.title;
+        label: Look.row-upper ? root.title.to-uppercase() : root.title;
         text-color: root.selected ? Look.pick(Look.row-focus-text, Theme.text) : Look.pick(Look.row-text, #d0d3d8);
         text-size: Look.row-size;
         text-weight: Look.row-weight > 0 ? Look.row-weight : root.selected ? 600 : 500;

@@ -16,6 +16,20 @@ const TL = {
 };
 
 /* What a component of theme.json offers (the compiler's checks). */
+/* Fields that change nothing in the part's current setup, left out of
+ * its panel (a pill toast has round ends, a frame's stacking needs a
+ * frame, ...). */
+const TL_HIDE = {
+  toast: { radius: (c) => (c.variant || 'pill') === 'pill' },
+  osd: { radius: (c) => c.variant === 'pill' || c.variant === 'bar', border: (c) => c.variant === 'bar', border_w: (c) => c.variant === 'bar' },
+  game_card: { frame_on_top: (c) => !c.frame, window: (c) => !c.frame, ink_width: (c) => !c.ink, offset: (c) => !c.ink || !!c.frame,
+    caption_fill: (c) => !c.caption, caption_ink: (c) => !c.caption, tilt: (c) => !c.caption && !c.sticker },
+  list_row: { radius: (c) => c.variant === 'pill' || c.variant === 'flat' },
+  section_title: { decoration_color: (c) => !c.decoration || c.decoration === 'none' },
+  toggle: { knob_size: (c) => c.variant === 'checkbox' || c.variant === 'radio', knob_off_size: (c) => c.variant === 'checkbox' || c.variant === 'radio',
+    width: (c) => c.variant === 'checkbox' || c.variant === 'radio' },
+  slider: { knob: (c) => c.knob_shape === 'none', knob_size: (c) => c.knob_shape === 'none', knob_border: (c) => c.knob_shape === 'none', knob_border_w: (c) => c.knob_shape === 'none' },
+};
 const TL_SCHEMA = {
   game_card: [['radius', 'corner'], ['ink', 'color'], ['ink_width', 'num', 0, 8, 1], ['offset', 'num', 0, 12, 1],
     ['texture', 'image'], ['caption', 'bool'], ['caption_fill', 'color'], ['caption_ink', 'color'], ['sticker', 'image'],
@@ -24,15 +38,21 @@ const TL_SCHEMA = {
   focus: [['variant', 'enum', ['ring', 'border']], ['color', 'color'], ['width', 'num', 1, 8, 1]],
   list_row: [['variant', 'enum', ['card', 'flat', 'pill']], ['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color'],
     ['text', 'color'], ['focus_text', 'color'], ['detail', 'color'], ['value', 'color'], ['border', 'color'],
-    ['border_w', 'num', 0, 6, 1], ['size', 'num', 12, 24, 1, 17], ['weight', 'num', 300, 900, 100, 400], ['font', 'enum', ['ui', 'title']]],
+    ['border_w', 'num', 0, 6, 1], ['size', 'num', 12, 24, 1, 17], ['weight', 'num', 300, 900, 100, 400], ['font', 'enum', ['ui', 'title']],
+    ['separator', 'color'], ['uppercase', 'bool']],
   chevron: [['variant', 'enum', ['arrow', 'triangle', 'plus', 'none']], ['color', 'color'], ['size', 'num', 12, 32, 1, 22]],
   section_title: [['size', 'num', 11, 20, 1], ['weight', 'num', 300, 900, 100], ['uppercase', 'bool'], ['color', 'color'], ['fill', 'color'],
-    ['font', 'enum', ['ui', 'title']]],
+    ['font', 'enum', ['ui', 'title']], ['decoration', 'enum', ['none', 'line', 'underline']], ['decoration_color', 'color'],
+    ['letter_spacing', 'num', 0, 4, 1, 0]],
   button: [['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color'], ['text', 'color'], ['focus_text', 'color'],
-    ['border', 'color'], ['border_w', 'num', 0, 6, 1], ['weight', 'num', 300, 900, 100, 600], ['font', 'enum', ['ui', 'title']]],
-  toggle: [['variant', 'enum', ['switch', 'square']], ['color', 'color'], ['off', 'color'], ['knob', 'color'], ['knob_off', 'color']],
+    ['border', 'color'], ['border_w', 'num', 0, 6, 1], ['weight', 'num', 300, 900, 100, 600], ['font', 'enum', ['ui', 'title']],
+    ['size', 'num', 12, 22, 1, 16], ['uppercase', 'bool'], ['shadow', 'num', 0, 12, 1, 0]],
+  toggle: [['variant', 'enum', ['switch', 'square', 'checkbox', 'radio']], ['color', 'color'], ['off', 'color'], ['knob', 'color'], ['knob_off', 'color'],
+    ['width', 'num', 28, 80, 1, 44], ['height', 'num', 14, 40, 1, 24], ['knob_size', 'num', 4, 36, 1, 18], ['knob_off_size', 'num', 4, 36, 1, 12],
+    ['border', 'color'], ['border_w', 'num', 0, 4, 1, 2], ['icon', 'enum', ['none', 'check', 'dot']], ['shadow', 'num', 0, 8, 1, 0]],
   slider: [['variant', 'enum', ['line', 'thin']], ['color', 'color'], ['track', 'color'], ['knob', 'color'],
-    ['knob_shape', 'enum', ['bar', 'round', 'square', 'none']], ['thickness', 'num', 2, 14, 1, 4]],
+    ['knob_shape', 'enum', ['bar', 'round', 'square', 'none']], ['thickness', 'num', 2, 14, 1, 4],
+    ['knob_size', 'num', 6, 32, 1, 14], ['radius', 'num', 0, 12, 1, 4], ['knob_border', 'color'], ['knob_border_w', 'num', 0, 4, 1, 0]],
   popup: [['radius', 'corner'], ['fill', 'color'], ['border', 'color'], ['border_w', 'num', 0, 6, 1]],
   toast: [['variant', 'enum', ['pill', 'card']], ['radius', 'corner'], ['fill', 'color'], ['text', 'color'],
     ['border', 'color'], ['border_w', 'num', 0, 6, 1],
@@ -48,8 +68,10 @@ const TL_SCHEMA = {
   keyboard: [['radius', 'corner'], ['fill', 'color'], ['key', 'color'], ['key_focus', 'color'], ['text', 'color']],
   user_picker: [['variant', 'enum', ['carousel', 'list', 'grid']], ['avatar', 'enum', ['rounded', 'circle', 'square']],
     ['radius', 'corner'], ['fill', 'color'], ['focus_fill', 'color']],
-  top_bar: [['variant', 'enum', ['default', 'minimal']], ['zones', 'zones']],
-  bottom_bar: [['variant', 'enum', ['default', 'minimal']], ['zones', 'zones']],
+  top_bar: [['variant', 'enum', ['default', 'minimal']], ['zones', 'zones'], ['text', 'color'], ['size', 'num', 12, 28, 1, 19],
+    ['weight', 'num', 300, 900, 100, 500], ['font', 'enum', ['ui', 'title']], ['uppercase', 'bool']],
+  bottom_bar: [['variant', 'enum', ['default', 'minimal']], ['zones', 'zones'], ['text', 'color'], ['size', 'num', 11, 24, 1, 16],
+    ['weight', 'num', 300, 900, 100, 500], ['font', 'enum', ['ui', 'title']], ['uppercase', 'bool'], ['show', 'enum', ['both', 'icon', 'label']]],
 };
 /* The colours each part is drawn with (Mood tokens). */
 const TL_TOKENS = {
@@ -103,6 +125,10 @@ const TL_WORDS = {
   tiny: 'tl_c_tiny', small: 'tl_c_small', medium: 'tl_c_medium', large: 'tl_c_large', huge: 'tl_c_huge',
   navigation: 'tl_s_navigation', select: 'tl_s_select', error: 'tl_s_error', launch: 'tl_s_launch',
   'quick-settings': 'tl_s_quick', screenshot: 'tl_s_screenshot',
+  height: 'ts_h', knob_size: 'tl_knob_size', knob_off_size: 'tl_knob_off_size', checkbox: 'tl_checkbox', radio: 'tl_radio',
+  check: 'tl_check', dot: 'tl_dot', shadow: 'tl_shadow', knob_border: 'tl_knob_border', knob_border_w: 'tl_knob_border_w',
+  separator: 'tl_separator', decoration: 'tl_decoration', underline: 'tl_underline', decoration_color: 'tl_decoration_color',
+  letter_spacing: 'tl_letter_spacing', show: 'ts_hint_show', both: 'ts_hint_both', label: 'ts_hint_label',
 };
 const tlWord = (w) => T(TL_WORDS[w] || w);
 const tlPartName = (p) => (p.startsWith('el:') ? T('tl_p_el') : T('tl_p_' + p));
@@ -452,7 +478,14 @@ function tlPartPanel(o, colors) {
   const schema = TL_SCHEMA[part];
   if (schema) {
     const comp = tlComp(o, part);
+    /* The bar's look and zones only shape nuubOS's own bar: when every
+     * page draws the theme's bars they would change nothing. */
+    const barParts = ['top_bar', 'bottom_bar'];
+    const native = TS_PAGES.some((pg) => !(o.screens && o.screens[pg.id] && o.screens[pg.id].bars === 'theme'));
+    if (barParts.includes(part) && !native) nodes.push(h('p', { class: 'ts-hint', text: T('ts_bar_words_only') }));
     for (const [key, type, a, b, step, def] of schema) {
+      if (barParts.includes(part) && !native && (key === 'variant' || key === 'zones')) continue;
+      if (TL_HIDE[part] && TL_HIDE[part][key] && TL_HIDE[part][key](comp.cur, o)) continue;
       const cur = comp.cur[key];
       const set = (v) => tlSetComp(part, (c) => { c[key] = v; });
       if (type === 'enum') nodes.push(tlSeg(tlWord(key), a.map((v) => [v, tlWord(v)]), cur, set, 'tl-' + part + key));
@@ -695,20 +728,46 @@ function tlElementPanel(o, colors) {
   const extra = [h('h3', { text: T('tl_look') }),
     tsSlider(T('tl_opacity'), Math.round((e0.opacity === undefined ? 1 : Number(e0.opacity)) * 100), 5, 100, (v) => set((t) => { if (v >= 100) delete t.opacity; else t.opacity = v / 100; }))];
   if (e0.kind === 'rect') {
+    const shapes = ['rect', 'line', 'ellipse', 'triangle', 'diamond', 'arrow', 'star', 'chevron', 'hexagon'];
+    extra.push(h('div', { class: 'ts-style' }, h('span', { text: T('ts_shape_kind') }),
+      h('div', { class: 'ts-seg ts-shapes' }, ...shapes.map((sh) => h('button', {
+        type: 'button', class: (e0.shape || 'rect') === sh ? 'on' : '', title: T(sh === 'rect' ? 'ts_rect' : 'ts_sh_' + sh), data: { key: 'tl-shape-' + sh },
+        on: { click: () => set((t) => { if (sh === 'rect') delete t.shape; else t.shape = sh; if (sh === 'line' && !t.border_w) t.border_w = 3; }) } },
+        tsShapeSvg(sh === 'rect' ? '' : sh, sh === 'line' ? 'none' : undefined, sh === 'line' ? 'currentColor' : '', sh === 'line' ? 3 : 0))))));
+    if (!e0.shape || e0.shape === 'rect' || e0.shape === 'line') {
+      extra.push(tlSeg(T('ts_gradient'), [['none', T('tl_none')], ['down', T('ts_grad_down')], ['across', T('ts_grad_across')], ['diagonal', T('ts_grad_diag')]], e0.gradient || 'none',
+        (v) => v && set((t) => { if (v === 'none') { delete t.gradient; delete t.fill2; } else { t.gradient = v; if (!t.fill2) t.fill2 = 'accent-muted'; } }), 'tl-grad-'));
+      if (e0.gradient) extra.push(tsSwatch(T('ts_fill2'), e0.fill2, colors, (v) => set((t) => { t.fill2 = v; })));
+    }
     extra.push(tsSwatch(T('tl_border'), e0.border, colors, (v) => set((t) => { t.border = v; if (!t.border_w) t.border_w = 2; })),
-      tsSlider(T('tl_border_w'), Number(e0.border_w) || 0, 0, 16, (v) => set((t) => { if (v) t.border_w = v; else { delete t.border_w; delete t.border; } })),
+      tsSlider(T(e0.shape === 'line' ? 'tl_thickness' : 'tl_border_w'), Number(e0.border_w) || 0, 0, 16, (v) => set((t) => { if (v) t.border_w = v; else { delete t.border_w; delete t.border; } })),
       tsSlider(T('tl_shadow'), Number(e0.shadow) || 0, 0, 32, (v) => set((t) => { if (v) t.shadow = v; else delete t.shadow; })));
   }
   if (['text', 'clock'].includes(e0.kind)) {
     extra.push(tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], e0.weight, (v) => set((t) => { if (v) t.weight = v; else delete t.weight; }), 'tl-w'),
       tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align, (v) => set((t) => { if (v) t.align = v; else delete t.align; }), 'tl-al'));
   }
-  if (e0.kind === 'text') extra.push(...tsTextFont(e0, set, 'tl-tf-'));
+  if (['text', 'clock'].includes(e0.kind)) extra.push(...tsTextFont(e0, set, 'tl-tf-'));
+  /* The words of a bar piece or a button hint: colour, size, weight,
+   * font, capitals (the user: "cambiare il font ... delle scritte"). */
+  if (['user', 'battery_percent', 'hint'].includes(e0.kind)) {
+    extra.push(h('h3', { text: T('ts_words') }),
+      tsSwatch(T('ts_bg_color'), e0.color, colors, (v) => set((t) => { if (v) t.color = v; else delete t.color; })),
+      tsSlider(T('ts_size'), Number(e0.font_size) || (e0.kind === 'hint' ? 16 : 19), 10, 32, (v) => set((t) => { t.font_size = v; })),
+      tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], e0.weight, (v) => set((t) => { if (v) t.weight = v; else delete t.weight; }), 'tl-ww'),
+      ...tsTextFont(e0, set, 'tl-wf-'));
+  }
+  if (e0.kind === 'hint') {
+    extra.push(tlSeg(T('ts_hint_show'), [['both', T('ts_hint_both')], ['icon', T('ts_hint_icon')], ['label', T('ts_hint_label')]], e0.show || 'both',
+      (v) => v && set((t) => { if (v === 'both') delete t.show; else t.show = v; }), 'tl-hs-'),
+    h('p', { class: 'ts-hint', text: T('ts_hint_ctx_' + (e0.bind || 'confirm')) }));
+  }
   if (e0.kind === 'text') {
     extra.push(h('div', { class: 'ts-style' }, h('span', { text: T('tl_bind') }),
       h('div', { class: 'ts-seg' }, ...TS_TEXT_BINDS.map(([v, key]) => h('button', {
         type: 'button', class: (e0.bind || '') === v ? 'on' : '', text: T(key), data: { key: 'tl-bind-' + v },
         on: { click: () => set((x) => { if (v) x.bind = v; else delete x.bind; if (!v && !x.text) x.text = T('ts_text'); }) } })))));
+    if (['game.year', 'game.genre', 'game.players'].includes(e0.bind)) extra.push(h('p', { class: 'ts-hint', text: T('ts_b_details_only') }));
   }
   const at = base.findIndex((n) => n && n.classList && n.classList.contains('ts-row'));
   if (at >= 0) base.splice(at, 0, ...extra); else base.push(...extra);

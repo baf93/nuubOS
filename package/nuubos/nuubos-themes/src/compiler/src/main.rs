@@ -100,7 +100,7 @@ const COMPONENTS: &[(&str, &[&str])] = &[
     ("popup", &["card"]),
     ("toast", &["pill", "card"]),
     ("user_picker", &["carousel", "list", "grid"]),
-    ("toggle", &["switch", "square"]),
+    ("toggle", &["switch", "square", "checkbox", "radio"]),
     ("slider", &["line", "thin"]),
     ("keyboard", &["default"]),
     /* Settings' category menu and page titles, an app's page header, the
@@ -496,6 +496,7 @@ enum Style {
     Color,
     Num(f64, f64),
     Words(&'static [&'static str]),
+    Bool,
 }
 const FONT_PICK: &[&str] = &["ui", "title"];
 fn style_keys(name: &str) -> &'static [(&'static str, Style)] {
@@ -504,17 +505,37 @@ fn style_keys(name: &str) -> &'static [(&'static str, Style)] {
             ("text", Style::Color), ("focus_text", Style::Color), ("detail", Style::Color), ("value", Style::Color),
             ("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)), ("size", Style::Num(12.0, 24.0)),
             ("weight", Style::Num(300.0, 900.0)), ("font", Style::Words(FONT_PICK)),
+            ("separator", Style::Color), ("uppercase", Style::Bool),
         ],
         "button" => &[
             ("text", Style::Color), ("focus_text", Style::Color), ("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)),
             ("weight", Style::Num(300.0, 900.0)), ("font", Style::Words(FONT_PICK)),
+            ("size", Style::Num(12.0, 22.0)), ("uppercase", Style::Bool), ("shadow", Style::Num(0.0, 12.0)),
         ],
-        "section_title" => &[("font", Style::Words(FONT_PICK))],
+        "section_title" => &[
+            ("font", Style::Words(FONT_PICK)), ("decoration", Style::Words(&["none", "line", "underline"])),
+            ("decoration_color", Style::Color), ("letter_spacing", Style::Num(0.0, 4.0)),
+        ],
+        "top_bar" => &[
+            ("text", Style::Color), ("size", Style::Num(12.0, 28.0)), ("weight", Style::Num(300.0, 900.0)),
+            ("font", Style::Words(FONT_PICK)), ("uppercase", Style::Bool),
+        ],
+        "bottom_bar" => &[
+            ("text", Style::Color), ("size", Style::Num(11.0, 24.0)), ("weight", Style::Num(300.0, 900.0)),
+            ("font", Style::Words(FONT_PICK)), ("uppercase", Style::Bool), ("show", Style::Words(&["both", "icon", "label"])),
+        ],
         "chevron" => &[("size", Style::Num(12.0, 32.0))],
-        "toggle" => &[("off", Style::Color), ("knob", Style::Color), ("knob_off", Style::Color)],
+        "toggle" => &[
+            ("off", Style::Color), ("knob", Style::Color), ("knob_off", Style::Color),
+            ("width", Style::Num(28.0, 80.0)), ("height", Style::Num(14.0, 40.0)), ("knob_size", Style::Num(4.0, 36.0)),
+            ("knob_off_size", Style::Num(4.0, 36.0)), ("border", Style::Color), ("border_w", Style::Num(0.0, 4.0)),
+            ("icon", Style::Words(&["none", "check", "dot"])), ("shadow", Style::Num(0.0, 8.0)),
+        ],
         "slider" => &[
             ("track", Style::Color), ("knob", Style::Color),
             ("knob_shape", Style::Words(&["bar", "round", "square", "none"])), ("thickness", Style::Num(2.0, 14.0)),
+            ("knob_size", Style::Num(6.0, 32.0)), ("radius", Style::Num(0.0, 12.0)),
+            ("knob_border", Style::Color), ("knob_border_w", Style::Num(0.0, 4.0)),
         ],
         "popup" => &[("border", Style::Color), ("border_w", Style::Num(0.0, 6.0))],
         "quick_menu" => &[("border", Style::Color), ("border_w", Style::Num(0.0, 6.0)), ("side", Style::Words(&["left", "right"]))],
@@ -822,6 +843,81 @@ struct LayoutCtx<'a> {
     lists: Vec<String>,
     tsv: String,
     z: usize,
+    /* Home's engine lists for the d-pad check (nav_reach). */
+    navs: Vec<NavList>,
+}
+
+/* A Home list as the d-pad sees it (themelists.rs move_focus/neighbour). */
+struct NavList {
+    id: String,
+    rect: Rect,
+    /* up, down, left, right: a named list, "" = the nearest one. */
+    nav: [String; 4],
+    /* Wraps round along its axis (wheel by default, or wrap: true). */
+    wrap: bool,
+    /* Moves along left/right (carousel, hero, shelf unless vertical). */
+    across: bool,
+    grid: bool,
+}
+
+/* Every Home list must be reachable from the first one with the d-pad:
+ * at its edge a list goes to the list named in that direction or the
+ * nearest one that way; a list that wraps round with nothing named
+ * along its axis never leaves it that way. Same rules as themelists.rs. */
+fn nav_reach(lists: &[NavList]) -> Vec<String> {
+    if lists.len() < 2 {
+        return vec![];
+    }
+    let exits = |i: usize| -> Vec<usize> {
+        let me = &lists[i];
+        let mut out = vec![];
+        for dir in 0..4 {
+            let along = if me.grid { false } else if me.across { dir >= 2 } else { dir < 2 };
+            if along && me.wrap && me.nav[dir].is_empty() {
+                continue;
+            }
+            if !me.nav[dir].is_empty() {
+                if let Some(j) = lists.iter().position(|l| l.id == me.nav[dir]) {
+                    out.push(j);
+                }
+                continue;
+            }
+            let c = |r: &Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            let (mx, my) = c(&me.rect);
+            let mut best: Option<(f64, usize)> = None;
+            for (j, l) in lists.iter().enumerate() {
+                if j == i {
+                    continue;
+                }
+                let (x, y) = c(&l.rect);
+                let (dx, dy) = (x - mx, y - my);
+                let (al, side) = match dir { 0 => (-dy, dx.abs()), 1 => (dy, dx.abs()), 2 => (-dx, dy.abs()), _ => (dx, dy.abs()) };
+                if al <= 1.0 {
+                    continue;
+                }
+                let score = al + side * 2.0;
+                if best.is_none_or(|(s, _)| score < s) {
+                    best = Some((score, j));
+                }
+            }
+            if let Some((_, j)) = best {
+                out.push(j);
+            }
+        }
+        out
+    };
+    let mut seen = vec![false; lists.len()];
+    let mut todo = vec![0];
+    seen[0] = true;
+    while let Some(i) = todo.pop() {
+        for j in exits(i) {
+            if !seen[j] {
+                seen[j] = true;
+                todo.push(j);
+            }
+        }
+    }
+    lists.iter().zip(seen).filter(|(_, s)| !s).map(|(l, _)| l.id.clone()).collect()
 }
 
 fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id: &str, screen_rect: Rect, assets: &mut Assets, r: &mut Report) {
@@ -992,7 +1088,7 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                         r.err("value", format!("{what}.{k} is {lo} to {hi}"));
                     }
                 }
-                for k in ["ring", "center", "wrap"] {
+                for k in ["ring", "center", "wrap", "covers"] {
                     if e.get(k).is_some_and(|x| !x.is_boolean()) {
                         r.err("value", format!("{what}.{k} is true or false"));
                     }
@@ -1023,6 +1119,19 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
                 /* No layout: nuubOS's (Home's carousel, the system's grid). */
                 if !page && !lay.is_empty() && !LIST_LAYOUTS.contains(&lay) {
                     r.err("layout", format!("{what}: list layout is one of {}", LIST_LAYOUTS.join(", ")));
+                }
+                if ctx.screen == "home" && parent_id.is_empty() && e.get("bind").and_then(Value::as_str).is_some_and(|b| b != "rows") {
+                    let nav = |d: &str| e.get("nav").and_then(|n| n.get(d)).and_then(Value::as_str).unwrap_or("").to_owned();
+                    let vertical = e.get("direction").and_then(Value::as_str) == Some("vertical");
+                    let wrap = e.get("wrap").and_then(Value::as_bool).unwrap_or(lay == "wheel");
+                    ctx.navs.push(NavList {
+                        id: id.clone(),
+                        rect,
+                        nav: [nav("up"), nav("down"), nav("left"), nav("right")],
+                        wrap,
+                        across: matches!(lay, "carousel" | "hero" | "shelf" | "") && !vertical,
+                        grid: lay == "grid",
+                    });
                 }
                 match e.get("bind").and_then(Value::as_str) {
                     Some(b) if LIST_BINDS.contains(&b) => ctx.lists.push(b.to_owned()),
@@ -1073,6 +1182,19 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
         if e.get("uppercase").is_some_and(|v| !v.is_boolean()) {
             r.err("value", format!("{what}.uppercase is true or false"));
         }
+        /* Shapes (theming.md "Shapes"): a rect drawn as one of these. */
+        for (k, words) in [
+            ("shape", &["rect", "ellipse", "line", "triangle", "diamond", "arrow", "star", "chevron", "hexagon"][..]),
+            ("gradient", &["none", "down", "across", "diagonal"][..]),
+            ("show", &["both", "icon", "label"][..]),
+        ] {
+            if e.get(k).is_some_and(|v| !v.as_str().is_some_and(|x| words.contains(&x))) {
+                r.err("value", format!("{what}.{k} is one of {}", words.join(", ")));
+            }
+        }
+        if e.get("fill2").is_some_and(|v| !v.as_str().is_some_and(|s| color_value(s, ctx.colors).is_some() || s.len() == 9 && s.starts_with('#'))) {
+            r.err("value", format!("{what}.fill2 is a colour or a colour token"));
+        }
         ctx.z += 1;
         let _ = writeln!(
             ctx.tsv,
@@ -1087,7 +1209,7 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
         }
         for (k, v) in props {
             let v = match ctx.colors.get(&v) {
-                Some(c) if matches!(k.as_str(), "color" | "fill" | "border") => c.clone(),
+                Some(c) if matches!(k.as_str(), "color" | "fill" | "border" | "fill2") => c.clone(),
                 _ => v,
             };
             let _ = writeln!(ctx.tsv, "P\t{}\t{}\t{}\t{}", ctx.screen, id, k, v);
@@ -1403,12 +1525,14 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                 Style::Color => color_ok(x),
                 Style::Num(lo, hi) => num(x).is_some_and(|n| (*lo..=*hi).contains(&n)),
                 Style::Words(w) => x.as_str().is_some_and(|s| w.contains(&s)),
+                Style::Bool => x.is_boolean(),
             };
             if !ok {
                 let what = match kind {
                     Style::Color => "a colour or a colour token".to_owned(),
                     Style::Num(lo, hi) => format!("{lo}..{hi}"),
                     Style::Words(w) => format!("one of {}", w.join(", ")),
+                    Style::Bool => "true or false".to_owned(),
                 };
                 r.err("value", format!("{name}.{k} is {what}"));
             }
@@ -1860,6 +1984,7 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                         lists: vec![],
                         tsv: String::new(),
                         z: 0,
+                        navs: vec![],
                     };
                     let screen = Rect { x: 0.0, y: 0.0, w: *w, h: *h };
                     /* Errors once, at the first class that shows them. */
@@ -1889,6 +2014,12 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                         let t = format!("{name} needs a list bound to {}", need.join(" or "));
                         if !r.errors.iter().any(|(_, x)| x == &t) {
                             r.err("essential", t);
+                        }
+                    }
+                    for id in nav_reach(&ctx.navs) {
+                        let t = format!("{name}/{id}: the d-pad never reaches this list at {class} (name it in a list's nav, or turn off its neighbour's wrap)");
+                        if !r.warnings.contains(&t) {
+                            r.warnings.push(t);
                         }
                     }
                     all_ids.extend(ctx.ids.iter().cloned());

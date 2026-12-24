@@ -2617,6 +2617,25 @@ macro_rules! apply_look {
                 Some("bar") => 1, Some("round") => 2, Some("square") => 3, Some("none") => 4, _ => 0,
             });
             look.set_slider_thickness(look_px(c, "slider.thickness", 2.0, 14.0).unwrap_or(-1.0));
+            /* More control options (theming.md "Controls style", round 3). */
+            look.set_toggle_variant(match look_get(c, "toggle.variant") { Some("square") => 1, Some("checkbox") => 2, Some("radio") => 3, _ => 0 });
+            look.set_toggle_w(look_px(c, "toggle.width", 28.0, 80.0).unwrap_or(-1.0));
+            look.set_toggle_h(look_px(c, "toggle.height", 14.0, 40.0).unwrap_or(-1.0));
+            look.set_toggle_knob_size(look_px(c, "toggle.knob_size", 4.0, 36.0).unwrap_or(-1.0));
+            look.set_toggle_knob_off_size(look_px(c, "toggle.knob_off_size", 4.0, 36.0).unwrap_or(-1.0));
+            look.set_toggle_border(ink("toggle.border"));
+            look.set_toggle_border_w(look_px(c, "toggle.border_w", 0.0, 4.0).unwrap_or(-1.0));
+            look.set_toggle_icon(match look_get(c, "toggle.icon") { Some("check") => 1, Some("dot") => 2, _ => 0 });
+            look.set_toggle_shadow(look_px(c, "toggle.shadow", 0.0, 8.0).unwrap_or(0.0));
+            look.set_slider_knob_size(look_px(c, "slider.knob_size", 6.0, 32.0).unwrap_or(-1.0));
+            look.set_slider_radius(look_px(c, "slider.radius", 0.0, 12.0).unwrap_or(-1.0));
+            look.set_slider_knob_border(ink("slider.knob_border"));
+            look.set_slider_knob_border_w(look_px(c, "slider.knob_border_w", 0.0, 4.0).unwrap_or(0.0));
+            look.set_row_separator(ink("list_row.separator"));
+            look.set_row_upper(look_get(c, "list_row.uppercase") == Some("true"));
+            look.set_section_deco(match look_get(c, "section_title.decoration") { Some("line") => 1, Some("underline") => 2, _ => 0 });
+            look.set_section_deco_color(ink("section_title.decoration_color"));
+            look.set_section_spacing(look_px(c, "section_title.letter_spacing", 0.0, 4.0).unwrap_or(0.0));
             look.set_popup_border(ink("popup.border"));
             look.set_popup_border_w(look_px(c, "popup.border_w", 0.0, 6.0).unwrap_or(0.0));
             look.set_panel_border(ink("quick_menu.border"));

@@ -45,6 +45,8 @@ pub struct ListSpec {
     pub cols: i32,
     pub scale: f32,
     pub ring: bool,
+    /* false: nuubOS's cards without cover art (list key covers). */
+    pub covers: bool,
     pub center: Option<bool>,
     pub vertical: bool,
     pub wrap: Option<bool>,
@@ -351,6 +353,7 @@ fn publish(ui: &HomeWindow) {
                 active: i == active,
                 scale: l.spec.scale,
                 ring: l.spec.ring,
+                covers: l.spec.covers,
                 center,
                 vertical: l.spec.vertical,
                 items: ModelRc::from(l.items.clone()),
@@ -452,7 +455,10 @@ pub fn move_focus(ui: &HomeWindow, action: &str) -> bool {
             }
         };
         if let Some(s) = step {
-            let wrap = l.spec.wrap.unwrap_or(l.spec.layout == WHEEL);
+            /* A list that leads somewhere in this direction goes there at
+             * its edge instead of wrapping round (Terminal's systems used
+             * to trap the focus). */
+            let wrap = l.spec.wrap.unwrap_or(l.spec.layout == WHEEL) && l.spec.nav[dir].is_empty();
             let next = l.focus as i64 + s;
             let next = if (0..len as i64).contains(&next) {
                 Some(next as usize)
@@ -484,9 +490,20 @@ pub fn move_focus(ui: &HomeWindow, action: &str) -> bool {
 
 fn neighbour(lists: &[Live], from: usize, dir: usize) -> Option<usize> {
     let me = &lists[from];
-    let named = &me.spec.nav[dir];
-    if !named.is_empty() {
-        return lists.iter().position(|l| &l.spec.id == named);
+    /* A named neighbour; an empty one (no collections yet) is passed
+     * over in the same direction, so the focus never lands on nothing. */
+    let mut named = me.spec.nav[dir].clone();
+    let mut hops = 0;
+    while !named.is_empty() && hops < lists.len() {
+        let Some(i) = lists.iter().position(|l| l.spec.id == named) else { break };
+        if !lists[i].cards.is_empty() {
+            return Some(i);
+        }
+        named = lists[i].spec.nav[dir].clone();
+        hops += 1;
+    }
+    if !me.spec.nav[dir].is_empty() && named.is_empty() {
+        return None;
     }
     let c = |l: &Live| (l.spec.x + l.spec.w / 2.0, l.spec.y + l.spec.h / 2.0);
     let (mx, my) = c(me);
@@ -558,6 +575,7 @@ pub fn configure_library(ui: &HomeWindow, spec: Option<ListSpec>, u: f32) {
         active: true,
         scale: spec.scale,
         ring: spec.ring,
+        covers: spec.covers,
         center,
         vertical: spec.vertical,
         items: ModelRc::default(),

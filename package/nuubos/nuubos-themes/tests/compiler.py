@@ -407,6 +407,49 @@ badscale = json.loads(json.dumps(ENGINE)); badscale['home']['elements'][0]['focu
 refused('badscale', base(id='badscale', screens=badscale), 'value')
 badnav = json.loads(json.dumps(ENGINE)); badnav['home']['elements'][0]['nav'] = {'north': 'games'}
 refused('badnav', base(id='badnav', screens=badnav), 'value')
+# Round 3 (2026-12-24): the d-pad reaches every list (Terminal's systems
+# wheel wrapped down forever, collections and apps never got the focus).
+TRAP = {'home': {'bars': 'theme', 'elements': [
+    {'id': 'a', 'kind': 'list', 'bind': 'systems', 'layout': 'list', 'wrap': True, 'pos': [0, 40], 'size': ['100%', 200]},
+    {'id': 'b', 'kind': 'list', 'bind': 'apps', 'layout': 'carousel', 'pos': [0, 300], 'size': ['100%', 120]}]}}
+warned('dpadtrap', base(id='dpadtrap', screens=TRAP), 'home/b: the d-pad never reaches this list')
+FREE = json.loads(json.dumps(TRAP)); FREE['home']['elements'][0]['nav'] = {'down': 'b'}
+rc, out = build(theme('dpadnamed', base(id='dpadnamed', screens=FREE)), '--check')
+check('a nav naming the list frees it', rc == 0 and 'never reaches' not in out, out)
+# Covers on or off per list.
+CV = json.loads(json.dumps(FREE)); CV['home']['elements'][1]['covers'] = False
+rc, out = build(theme('covers', base(id='covers', screens=CV)))
+lay = open(os.path.join(t, 'covers', 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('covers false as a P row', rc == 0 and 'WARN' not in out and 'P\thome\tb\tcovers\tfalse' in lay, out + lay)
+badcv = json.loads(json.dumps(CV)); badcv['home']['elements'][1]['covers'] = 'no'
+refused('badcovers', base(id='badcovers', screens=badcv), 'value')
+# Shapes like a slide editor's: a star with a gradient, a hint as icon only.
+SH = json.loads(json.dumps(FREE)); SH['home']['elements'] += [
+    {'id': 'st', 'kind': 'rect', 'shape': 'star', 'fill': 'accent', 'fill2': 'surface', 'gradient': 'diagonal', 'border': 'text', 'border_w': 2, 'pos': [300, 10], 'size': [40, 40]},
+    {'id': 'ln', 'kind': 'rect', 'shape': 'line', 'fill': 'text', 'border_w': 3, 'pos': [0, 260], 'size': ['100%', 12]},
+    {'id': 'hc', 'kind': 'hint', 'bind': 'confirm', 'show': 'icon', 'color': 'accent', 'font_size': 18, 'pos': [10, 440], 'size': [120, 30]}]
+rc, out = build(theme('shapes', base(id='shapes', screens=SH)))
+lay = open(os.path.join(t, 'shapes', 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('shapes, gradient and hint style compile clean', rc == 0 and 'WARN' not in out and 'P\thome\tst\tshape\tstar' in lay and 'P\thome\thc\tshow\ticon' in lay, out + lay)
+for k, v in (('shape', 'blob'), ('gradient', 'radial'), ('fill2', 'nocolour')):
+    bad = json.loads(json.dumps(SH)); bad['home']['elements'][2][k] = v
+    refused('badshape-' + k, base(id='badshape-' + k, screens=bad), 'value')
+badshow = json.loads(json.dumps(SH)); badshow['home']['elements'][4]['show'] = 'text'
+refused('badshow', base(id='badshow', screens=badshow), 'value')
+# Controls round 3: checkbox toggles, knobs, separators, decorations.
+rc, out = build(theme('controls3', base(id='controls3', components={
+    'toggle': {'variant': 'checkbox', 'width': 50, 'height': 26, 'knob_size': 20, 'knob_off_size': 14, 'border': 'text', 'border_w': 2, 'icon': 'check', 'shadow': 4},
+    'slider': {'knob_size': 20, 'radius': 0, 'knob_border': 'accent', 'knob_border_w': 2},
+    'list_row': {'separator': 'surface', 'uppercase': True},
+    'section_title': {'decoration': 'line', 'decoration_color': 'accent', 'letter_spacing': 2, 'font': 'ui'},
+    'button': {'size': 18, 'uppercase': True, 'shadow': 6},
+    'top_bar': {'text': 'accent', 'size': 20, 'weight': 700, 'uppercase': True},
+    'bottom_bar': {'show': 'label', 'size': 14}})), '--check')
+check('controls round 3 compile clean', rc == 0 and 'WARN' not in out, out)
+for name, comp in (('togglewide', {'toggle': {'width': 200}}), ('toggleicon', {'toggle': {'icon': 'x'}}),
+                   ('barshow', {'bottom_bar': {'show': 'x'}}), ('rowupper', {'list_row': {'uppercase': 'yes'}})):
+    rc, out = build(theme(name, base(id=name, components=comp)), '--check')
+    check(f'not accepted: {name}', 'ERR' in out or 'WARN' in out, out)
 big = theme('bigimg', base(id='bigimg', preview='p.png'))
 png(os.path.join(big, 'p.png'), 5000, 2)
 rc, out = build(big, '--check')

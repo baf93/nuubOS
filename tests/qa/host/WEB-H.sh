@@ -84,8 +84,9 @@ done
 tb="$QA_ROOT/../../output/h700/host/bin/nuubos-theme-build"
 if [ -x "$tb" ]; then
   dw="$QA_RUN/web-h-decompose"; rm -rf "$dw"; mkdir -p "$dw/www" "$dw/webh"
-  cp -r "$www/." "$dw/www/"; cp "$QA_ROOT/lib/studio/decompose.html" "$QA_ROOT/lib/studio/decompose.js" "$QA_ROOT/lib/studio/interact.js" "$dw/www/"
+  cp -r "$www/." "$dw/www/"; cp "$QA_ROOT/lib/studio/decompose.html" "$QA_ROOT/lib/studio/decompose.js" "$QA_ROOT/lib/studio/interact.js" "$QA_ROOT/lib/studio/probe.js" "$dw/www/"
   sed 's|</body>|<script src="interact.js"></script></body>|' "$www/index.html" > "$dw/www/interact.html"
+  sed 's|</body>|<script src="probe.js"></script></body>|' "$www/index.html" > "$dw/www/probe.html"
   dport=$(( port + 1 ))
   python3 -I "$QA_ROOT/lib/fake_web.py" "$dw/www" "$dport" & dsrv=$!
   sleep 1
@@ -93,10 +94,16 @@ if [ -x "$tb" ]; then
       --dump-dom "http://127.0.0.1:$dport/decompose.html" > "$dw/out.html" 2>/dev/null
   timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=6000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile" \
       --dump-dom "http://127.0.0.1:$dport/interact.html#/themes/qa2" > "$dw/interact.html" 2>/dev/null
+  timeout 120 "$ch" --no-sandbox --headless --virtual-time-budget=60000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile" \
+      --dump-dom "http://127.0.0.1:$dport/probe.html#/themes/qa2" > "$dw/probe.html" 2>/dev/null
   kill "$dsrv" 2>/dev/null
   ilines=$(python3 -I -c 'import html,re,sys; m=re.search(r"<pre id=\"qa-out\">(.*?)</pre>", open(sys.argv[1]).read(), re.S); print(html.unescape(m.group(1)) if m else "BAD no result")' "$dw/interact.html")
   if [ -n "$ilines" ] && ! printf '%s\n' "$ilines" | grep -q '^BAD'; then qa_ok "Studio by hand: $(printf '%s\n' "$ilines" | grep -c '^ok') steps (guide, section in, stored, undo, Settings switch, Overall Style)"
   else qa_bad "Studio by hand: $(printf '%s\n' "$ilines" | grep '^BAD' | head -2 | tr '\n' ' ')"; fi
+  # Every field of every scene changes its canvas (lib/studio/probe.js).
+  plines=$(python3 -I -c 'import html,re,sys; m=re.search(r"<pre id=\"qa-out\">(.*?)</pre>", open(sys.argv[1]).read(), re.S); print(html.unescape(m.group(1)) if m else "BAD no result")' "$dw/probe.html")
+  if printf '%s\n' "$plines" | grep -q '^ok'; then qa_ok "Studio fields: $(printf '%s' "$plines" | sed 's/^ok //')"
+  else qa_bad "Studio fields that change nothing: $(printf '%s\n' "$plines" | head -4 | tr '\n\t' '  ')"; fi
   if python3 -I - "$dw/out.html" "$dw/webh/theme.json" <<'PY'
 import html, json, re, sys
 m = re.search(r'<div id="out">(.*?)</div>', open(sys.argv[1]).read(), re.S)
