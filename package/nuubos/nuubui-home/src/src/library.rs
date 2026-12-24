@@ -994,6 +994,7 @@ fn spawn_cover_decoder(ui: &HomeWindow, rx: std::sync::Arc<Mutex<mpsc::Receiver<
     thread::spawn(move || {
         loop {
             let Ok((path, target, radius)) = rx.lock().unwrap().recv() else { break };
+            crate::warm::storage();
             let key = cover_key(&path, target);
             if !cover_still_wanted(&key) {
                 continue;

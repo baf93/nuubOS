@@ -22,7 +22,7 @@ define NUUBOS_RECOVERY_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
 		-Wall -Wextra -Werror $(@D)/ioprio.c -o $(@D)/nuubos-ioprio
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
-		-Wall -Wextra -Werror $(@D)/first.c -o $(@D)/nuubos-first
+		-static -Wall -Wextra -Werror $(@D)/first.c -o $(@D)/nuubos-first
 endef
 
 define NUUBOS_RECOVERY_INSTALL_TARGET_CMDS

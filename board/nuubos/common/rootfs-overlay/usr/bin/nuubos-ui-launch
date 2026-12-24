@@ -6,7 +6,11 @@ PIDFILE=/run/nuubos/labwc.pid
 
 mkdir -p /run/nuubos "$RUNTIME_DIR"
 chmod 700 "$RUNTIME_DIR"
-rm -f /run/nuubos/ui-ready
+# At boot Home may run already (nuubos-first).
+[ -e /run/nuubos/ui-early.pid ] || {
+    rm -f /run/nuubos/ui-ready
+    : > /run/nuubos/ui-direct.log
+}
 
 if pidof labwc >/dev/null 2>&1; then
     exit 0
@@ -20,7 +24,7 @@ IOPRIO=""
 
 # Without labwc, if enabled; labwc below when that does not work.
 if /usr/bin/nuubos-ui-direct wanted; then
-    $IOPRIO /usr/bin/nuubos-ui-direct run >/run/nuubos/ui-direct.log 2>&1 && exit 0
+    $IOPRIO /usr/bin/nuubos-ui-direct run >>/run/nuubos/ui-direct.log 2>&1 && exit 0
     # Started before udev (S05nuubos-ui-first): labwc needs it.
     I=0
     while [ -e /run/nuubos/ui-first ] && [ "$I" -lt 150 ]; do

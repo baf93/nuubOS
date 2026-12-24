@@ -1148,20 +1148,13 @@ export component QuickMenuWindow inherits Window {
     in-out property <int> power-osd-index: 0;
     in-out property <bool> power-osd-confirm: false;
     in-out property <string> lifecycle-mode: "";
-    /* Lifecycle splash (src/splash.rs drives every frame; same layer as
-     * nuubUI's): boot/reboot raster, power-off raster, accent pill. */
+    /* Restart, Power Off (src/splash.rs; same layer as nuubUI's). */
     in-out property <image> splash-image;
-    in-out property <image> splash-base;
     in-out property <float> splash-top-alpha: 0.0;
-    in-out property <float> splash-base-alpha: 0.0;
-    in-out property <float> splash-fill-from: 0.0;
-    in-out property <float> splash-fill-to: 0.0;
-    in-out property <float> splash-fill-alpha: 0.0;
-    in-out property <length> splash-track-x;
-    in-out property <length> splash-track-y;
-    in-out property <length> splash-track-w;
-    in-out property <length> splash-track-h;
-    in-out property <color> splash-accent: #3a86ff;
+    /* Restart, Power Off: what is going on, under the name. */
+    in-out property <length> splash-caption-y;
+    in-out property <length> splash-caption-h;
+    in-out property <color> splash-caption-color;
 
     /* Quick Menu grid. Same visual grammar as Settings (row colors, section
      * headers, metrics); geometry is derived from the configured surface
@@ -2535,32 +2528,23 @@ export component QuickMenuWindow inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-        source: root.splash-base;
-        image-fit: fill;
-        opacity: root.splash-base-alpha;
-        visible: root.lifecycle-active && root.splash-base-alpha > 0;
-    }
-
-    Image {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
         source: root.splash-image;
         image-fit: fill;
         opacity: root.splash-top-alpha;
         visible: root.lifecycle-active && root.splash-top-alpha > 0;
-    }
-
-    Rectangle {
-        x: root.splash-track-x + root.splash-track-w * root.splash-fill-from;
-        y: root.splash-track-y;
-        width: root.splash-track-w * max(0, root.splash-fill-to - root.splash-fill-from);
-        height: root.splash-track-h;
-        border-radius: self.height / 2;
-        background: root.splash-accent;
-        opacity: root.splash-fill-alpha;
-        visible: root.lifecycle-active && root.splash-fill-alpha > 0 && root.splash-fill-to > root.splash-fill-from;
+        Text {
+            y: root.splash-caption-y;
+            width: root.width;
+            height: root.splash-caption-h;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            text: root.lifecycle-mode == "reboot" ? root.i18n-strings[190] : root.i18n-strings[58];
+            visible: root.lifecycle-mode != "" && root.lifecycle-mode != "boot";
+            color: root.splash-caption-color;
+            font-family: Look.font-ui;
+            font-size: self.height * 0.8;
+            font-weight: 600;
+        }
     }
 }
 

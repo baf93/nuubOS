@@ -19,6 +19,8 @@ BIN="${NUUBOS_UI_BIN:-/usr/bin/nuubui-home}"
 RECOVERY="$R/state/recovery"
 SAFE="$RECOVERY/safe-mode"
 CRASHES="$R/run/nuubos/ui-crashes"
+EARLY="$R/run/nuubos/ui-early.pid"
+ATTACH="${NUUBOS_FIRST:-/usr/sbin/nuubos-first}"
 FAILED="$R/run/nuubos/ui-failed"
 SHUTDOWN="$R/run/nuubos/shutdown-mode"
 COMPOSITOR="${NUUBOS_COMPOSITOR:-labwc}"
@@ -73,7 +75,8 @@ while :; do
         unset NUUBOS_SAFE_MODE
     fi
 
-    "$BIN" "$@" &
+    # Already started at boot, before any script (nuubos-first): that one.
+    if [ -e "$EARLY" ]; then "$ATTACH" attach & else "$BIN" "$@" & fi
     child=$!
     wait "$child"
     code=$?

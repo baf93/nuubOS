@@ -11,7 +11,7 @@ use crate::{open_settings_choice, tr, HomeWindow, Look, Motion, Shape, Theme, Th
 use slint::{Model, VecModel};
 use slint::{Color, ComponentHandle};
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 
 const THEMECTL: &str = "/usr/bin/nuubos-themectl";
@@ -970,13 +970,26 @@ fn safe_mode() -> bool {
 pub fn apply_active(ui: &HomeWindow) {
     let user = ui.get_active_user_id().to_string();
     let weak = ui.as_weak();
+    /* At start the kept one at once; whether it is still that is asked when
+     * Home is on screen. */
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    let kept = if STARTED.swap(true, Ordering::SeqCst) || safe_mode() { None } else { crate::warm::load_theme(&user) };
+    let kept = kept.filter(|(file, name)| {
+        crate::warm::reach(file);
+        if !std::path::Path::new(file).is_file() { return false; }
+        apply(ui, &load(file));
+        ui.set_theme_name(name.as_str().into());
+        true
+    });
     thread::spawn(move || {
+        if kept.is_some() { crate::warm::after_home(); }
         let who = if user.is_empty() { last_user() } else { user.clone() };
         let out = if who.is_empty() || safe_mode() { String::new() } else { tool(&["selected", &who]) };
         let get = |k: &str| out.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_owned();
-        let tokens = load(&get("tokens="));
+        let file = get("tokens=");
         let name = get("name=");
         let name = if name.is_empty() { "nuubOS".to_owned() } else { name };
+        if !file.is_empty() && !safe_mode() { crate::warm::save_theme(&user, &file, &name); }
         /* The lifecycle splash (kernel, labwc, nuubUI) wears this Mood
          * from the next restart or power off on. */
         if !safe_mode() && !user.is_empty() {
@@ -985,6 +998,8 @@ pub fn apply_active(ui: &HomeWindow) {
         /* Its sounds and Home music (audiod reads the links); in safe mode
          * or with no user at all, nuubOS's own. */
         let _ = tool(&["assets", if safe_mode() || who.is_empty() { "none" } else { &who }]);
+        if kept.is_some_and(|k| k == (file.clone(), name.clone())) { return; }
+        let tokens = load(&file);
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
                 apply(&ui, &tokens);

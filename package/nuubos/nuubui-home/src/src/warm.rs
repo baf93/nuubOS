@@ -57,8 +57,17 @@ pub fn wait_for(socket: &str) {
 }
 
 /* Home starts while USERDATA is still being checked and mounted: to be
- * called before anything of it is read (themes, covers, avatars). Until S50
- * at most: without the card Home comes up as it can. */
+ * called before anything of it is read (covers, a theme the user installed),
+ * and only then: what Home keeps on STATE and what comes with the system do
+ * not wait. Until S50 at most: without the card Home comes up as it can. */
+pub fn reach(path: &str) {
+    if on_userdata(path) { storage(); }
+}
+
+fn on_userdata(path: &str) -> bool {
+    ["/userdata/", "/run/nuubos/userdata/", "/run/nuubos/storage/", "/media/"].iter().any(|r| path.starts_with(r))
+}
+
 pub fn storage() {
     let there = |f: &str| std::path::Path::new("/run/nuubos").join(f).exists();
     while there("booting") && !there("storage/ready") { std::thread::sleep(std::time::Duration::from_millis(5)); }
@@ -66,7 +75,30 @@ pub fn storage() {
 
 #[cfg(test)]
 mod tests {
-    use super::{library_of, user_of};
+    use super::{library_of, on_userdata, start_files, theme_of, user_of};
+    #[test]
+    fn what_waits_for_the_card() {
+        assert!(on_userdata("/userdata/themes/a/compiled/tokens.conf") && on_userdata("/media/sd2/x.png"));
+        assert!(!on_userdata("/usr/share/nuubos/themes/a/theme.conf") && !on_userdata("/state/users/a.png") && !on_userdata(""));
+    }
+    #[test]
+    fn what_a_start_reads() {
+        let kept = |n: &str| match n {
+            "localization" => "language=it\n",
+            "users" => "count=2\nuser=a\tA\tb\t/usr/share/nuubos/avatars/1.png\t1\t0\nuser=b\tB\tc\t/userdata/x.png\t0\t0\nuser=c\tC\tc\t\t0\t0\n",
+            "theme-a" => "tokens=/usr/share/nuubos/themes/j/compiled/tokens-snow.conf\nname=J\n",
+            _ => "",
+        }.to_owned();
+        assert_eq!(start_files("a", &kept), ["/usr/share/nuubos/i18n/en.lang", "/usr/share/nuubos/i18n/it.lang",
+            "/usr/share/nuubos/avatars/1.png", "/usr/share/nuubos/themes/j/compiled", "/usr/share/nuubos/themes/j/img"]);
+        assert_eq!(start_files("", &|_| String::new()), ["/usr/share/nuubos/i18n/en.lang"]);
+    }
+    #[test]
+    fn the_kept_theme() {
+        assert_eq!(theme_of("tokens=/t/x.conf\nname=A = B\n"), Some(("/t/x.conf".into(), "A = B".into())));
+        assert_eq!(theme_of("name=A\n"), None);
+        assert_eq!(theme_of("tokens=\nname=A\n"), None);
+    }
     #[test]
     fn a_library_for_each_user() {
         assert_eq!(library_of("0b-1f").as_deref(), Some("library-0b-1f"));
@@ -96,6 +128,63 @@ fn of_user(what: &str, user: &str) -> Option<String> {
 /* The user's first covers (library.rs). */
 pub fn covers_file(user: &str) -> Option<PathBuf> { Some(folder()?.join(of_user("covers", user)?)) }
 
+/* The theme and Mood the user wore last: their tokens file and name.
+ * nuubos-themectl, which says it, is three scripts long at start. */
+pub fn load_theme(user: &str) -> Option<(String, String)> { theme_of(&load(&of_user("theme", user)?)?) }
+
+fn theme_of(block: &str) -> Option<(String, String)> {
+    let get = |k: &str| block.lines().find_map(|l| l.strip_prefix(k)).filter(|v| !v.is_empty()).map(str::to_owned);
+    Some((get("tokens=")?, get("name=")?))
+}
+
+pub fn save_theme(user: &str, tokens: &str, name: &str) {
+    if let (Some(folder), Some(file)) = (folder(), of_user("theme", user)) {
+        keep(folder, &file, &format!("tokens={tokens}\nname={name}\n"));
+    }
+}
+
+/* What Home is about to read, one small file after the other: into memory
+ * while the display and the window are made (0.15 s of a start). */
+pub fn read_ahead() {
+    let user = signed_in();
+    std::thread::spawn(move || {
+        for f in start_files(&user, &|n| load(n).unwrap_or_default()) {
+            let folder = std::path::Path::new(&f);
+            if !folder.is_dir() { let _ = std::fs::read(folder); continue; }
+            /* Not the large pictures: a theme has one for each shape of display. */
+            for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                if e.metadata().is_ok_and(|m| m.is_file() && m.len() < 256 << 10) { let _ = std::fs::read(e.path()); }
+            }
+        }
+        if let Some(name) = library_of(&user) { load(&name); }
+    });
+}
+
+/* The language, the avatars, the theme (its tokens' folder and its pictures). */
+fn start_files(user: &str, kept: &dyn Fn(&str) -> String) -> Vec<String> {
+    let mut out = vec!["/usr/share/nuubos/i18n/en.lang".to_owned()];
+    if let Some(l) = kept("localization").lines().find_map(|l| l.strip_prefix("language=")) {
+        out.push(format!("/usr/share/nuubos/i18n/{l}.lang"));
+    }
+    kept("hints"); kept("regional");
+    out.extend(kept("users").lines().filter_map(|l| l.strip_prefix("user=")?.split('\t').nth(3).map(str::to_owned)).filter(|p| !p.is_empty()));
+    if let Some((tokens, _)) = of_user("theme", user).and_then(|n| theme_of(&kept(&n))) {
+        if let Some(compiled) = tokens.rsplit_once('/').map(|t| t.0) {
+            out.push(compiled.to_owned());
+            if let Some(dir) = compiled.strip_suffix("/compiled") { out.push(format!("{dir}/img")); }
+        }
+    }
+    out.retain(|p| !on_userdata(p));
+    out
+}
+
+/* Work that can wait until Home is on the screen of a starting console. Not
+ * on the UI's thread. */
+pub fn after_home() {
+    let there = |f: &str| std::path::Path::new("/run/nuubos").join(f).exists();
+    while there("booting") && !there("ui-ready") { std::thread::sleep(std::time::Duration::from_millis(50)); }
+}
+
 pub fn load_library(user: &str) -> Option<String> { load(&library_of(user)?) }
 
 pub fn save_library(user: &str, block: &str) {
@@ -112,6 +201,6 @@ pub fn forget_others(users: &[&str]) {
     for f in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = f.file_name();
         let name = name.to_string_lossy();
-        if name == "library" || name == "home.qoi" || name.strip_prefix("library-").or(name.strip_prefix("covers-")).is_some_and(|u| !users.contains(&u)) { let _ = std::fs::remove_file(f.path()); }
+        if name == "library" || name == "home.qoi" || name.strip_prefix("library-").or(name.strip_prefix("covers-")).or(name.strip_prefix("theme-")).is_some_and(|u| !users.contains(&u)) { let _ = std::fs::remove_file(f.path()); }
     }
 }

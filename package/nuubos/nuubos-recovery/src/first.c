@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /*
- * nuubos-first: the first thing init runs (/etc/inittab, post-build.sh). With
- * nuubUI straight on the display Home needs /proc, /sys, /run and STATE and
- * nothing else of the boot: when all is in order they are mounted here and
- * Home starts at once (/usr/lib/nuubos/home-first.sh); rcS then waits for it
- * before its scripts. Whatever is not in order (a STATE to check, an update or
- * a reset under way, the initial setup, safe mode, labwc) is left alone and
- * the boot goes its usual way: S03nuubos-state decides
- * (docs/dev/minimal-stack.md "Boot order").
+ * nuubos-first: the kernel starts it in init's place (extlinux.conf, init=),
+ * and it becomes init when its work is done. With nuubUI straight on the
+ * display Home needs /proc, /sys, /run and STATE and nothing else of the boot:
+ * when all is in order they are mounted here and Home starts at once, before
+ * init and the first shell are read from the card. home-first.sh follows with
+ * the scripts that look after Home, and rcS waits for it before its own.
+ * Whatever is not in order (a STATE to check, an update or a reset under way,
+ * the initial setup, safe mode, labwc) is left alone and the boot goes its
+ * usual way: S03nuubos-state decides (docs/dev/minimal-stack.md "Boot order").
+ *
+ *   nuubos-first          as init, or the first line of /etc/inittab (nothing
+ *                         is left to do then, unless init= is missing)
+ *   nuubos-first attach   for nuubos-ui-supervisor, in the place of a nuubUI
+ *                         it would start: the one started here. Passes signals
+ *                         on and ends as it ends.
  *
  * NUUBOS_ROOT: a folder in place of /, for the host test; nothing is mounted
- * and nothing started then.
+ * then, and only its own usr/bin/nuubui-home started.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -18,21 +25,32 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <glob.h>
+#include <signal.h>
 #include <linux/i2c.h>
 #include <linux/i2c-dev.h>
+#include <linux/loop.h>
 #include <linux/random.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 /* As nuubos-charge.c. */
 #define AXP717_PWRON_STATUS 0x20
 #define AXP717_PWRON_KEY 0x01
 #define AXP717_PWRON_VBUS 0x04
+
+#define SELF "/usr/sbin/nuubos-first"
+#define EARLY_PID "/run/nuubos/ui-early.pid"
+#define EARLY_CODE "/run/nuubos/ui-early.code"
+#define IMAGE "/usr/lib/nuubos/nuubui-home.sqfs"
+#define PLAIN "/usr/bin/nuubui-home"
 
 static const char *root = "";
 
@@ -246,32 +264,43 @@ static void read_range(int fd, off_t from, off_t length)
 		posix_fadvise(fd, from, end - from < 1 << 20 ? end - from : 1 << 20, POSIX_FADV_WILLNEED);
 }
 
-/* What Home's start reads, in that order: the small files first, or they would
- * wait behind the last one. Of nuubUI's image only the parts its first picture
- * needs (nuubui-home.hot, written with the image: "offset length" lines), 3 of
- * 10 MB; without that list the whole of it. */
-static void read_ahead(void)
+/* This program, whole: a page of it that is not there yet would wait behind all
+ * that is being read ahead (0.14 s for one). */
+static void load_self(void)
 {
-	static const char *const files[] = {
-		"/usr/lib/nuubos/home-first.sh", "/usr/bin/nuubos-splash", "/usr/lib/libdrm.so.2",
-		"/etc/init.d/S05nuubos-ui-first", "/etc/init.d/S50nuubos-ui", "/usr/bin/nuubos-ui-launch",
-		"/usr/bin/nuubos-ui-direct", "/usr/libexec/nuubos-ioprio", "/usr/bin/nuubos-ui-supervisor",
-		/* nuubUI's libraries and what fontconfig reads (0.25 s one by one). */
-		"/lib/libm.so.6", "/lib/libgcc_s.so.1", "/usr/lib/libwayland-server.so.0", "/usr/lib/libxkbcommon.so.0",
-		"/usr/lib/libfontconfig.so.1", "/usr/lib/libfreetype.so.6", "/usr/lib/libexpat.so.1", "/usr/lib/libffi.so.8",
-		"/usr/lib/libz.so.1", "/usr/lib/libbz2.so.1.0", "/usr/lib/libpng16.so.16", "/etc/fonts/fonts.conf",
-		"/etc/fonts/conf.d/*", "/var/lib/fontconfig/*-12",
-	};
-	long long from, length;
-	int fd, parts = 0;
-	FILE *hot;
+	extern char __executable_start[], end[];
+	uintptr_t from = (uintptr_t)__executable_start & ~(uintptr_t)4095;
+	int fd = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
 
-	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+	if (fd >= 0) {
+		posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED);
+		close(fd);
+	}
+	madvise((void *)from, ((uintptr_t)end - from + 4095) & ~(uintptr_t)4095, MADV_POPULATE_READ);
+}
+
+/* Until that part is there. */
+static void wait_range(int fd, off_t from, off_t length)
+{
+	static char page[1 << 16];
+	ssize_t n;
+
+	for (off_t end = from + length; from < end; from += n) {
+		n = pread(fd, page, sizeof(page), from);
+		if (n <= 0)
+			return;
+	}
+}
+
+static void read_files(const char *const files[])
+{
+	for (; *files; files++) {
 		glob_t g;
 
-		if (glob(at(files[i]), 0, NULL, &g) == 0) {
+		if (glob(at(*files), 0, NULL, &g) == 0) {
 			for (size_t k = 0; k < g.gl_pathc; k++) {
-				fd = open(g.gl_pathv[k], O_RDONLY | O_CLOEXEC);
+				int fd = open(g.gl_pathv[k], O_RDONLY | O_CLOEXEC);
+
 				if (fd < 0)
 					continue;
 				read_range(fd, 0, lseek(fd, 0, SEEK_END));
@@ -280,19 +309,51 @@ static void read_ahead(void)
 		}
 		globfree(&g);
 	}
+}
+
+/* What Home's start reads, in the order it is asked for; back when it is there,
+ * so that the rest of the boot does not read from the card before. Of nuubUI's image
+ * only the parts its first picture needs (nuubui-home.hot, written with the
+ * image: "offset length" lines), 4 of 12 MB; without that list all of it. */
+static void read_ahead(void)
+{
+	static const char *const first_files[] = {
+		"/lib/ld-linux-aarch64.so.1", "/lib/libc.so.6", "/usr/bin/nuubos-splash", "/usr/lib/libdrm.so.2",
+		/* For fontconfig; its settings and nuubUI's libraries are in the image. */
+		"/var/lib/fontconfig/*-12", "/usr/share/fonts/cantarell/Cantarell-[BR]*[dr].otf", NULL,
+	};
+	long long from, length;
+	int fd, parts = 0;
+	FILE *hot;
+
 	hot = fopen(at("/usr/lib/nuubos/nuubui-home.hot"), "re");
-	fd = open(at("/usr/lib/nuubos/nuubui-home.sqfs"), O_RDONLY | O_CLOEXEC);
+	fd = open(at(IMAGE), O_RDONLY | O_CLOEXEC);
 	if (fd >= 0) {
+		/* Its first part is what mounting it reads. */
 		while (hot && fscanf(hot, "%lld %lld", &from, &length) == 2) {
 			read_range(fd, from, length);
-			parts++;
+			if (!parts++)
+				read_files(first_files);
 		}
 		if (!parts)
-			read_range(fd, 0, lseek(fd, 0, SEEK_END));
+			from = 0, length = lseek(fd, 0, SEEK_END), read_range(fd, from, length);
+		wait_range(fd, from, length);
 		close(fd);
 	}
 	if (hot)
 		fclose(hot);
+}
+
+/* What the scripts after it read. */
+static void read_scripts(void)
+{
+	static const char *const files[] = {
+		"/usr/lib/nuubos/home-first.sh", "/bin/busybox",
+		"/etc/init.d/S05nuubos-ui-first", "/etc/init.d/S50nuubos-ui", "/usr/bin/nuubos-ui-launch",
+		"/usr/bin/nuubos-ui-direct", "/usr/libexec/nuubos-ioprio", "/usr/bin/nuubos-ui-supervisor", NULL,
+	};
+
+	read_files(files);
 }
 
 /* Switched on by the charger? Then S08nuubos-charge may want the display:
@@ -334,14 +395,197 @@ static int maybe_charger(void)
 	return pwron < 0 || ((pwron & AXP717_PWRON_VBUS) && !(pwron & AXP717_PWRON_KEY));
 }
 
-int main(void)
+static void no_input(void)
+{
+	int null = open("/dev/null", O_RDWR);
+
+	if (null < 0)
+		return;
+	dup2(null, 0);
+	dup2(null, 1);
+	dup2(null, 2);
+	if (null > 2)
+		close(null);
+}
+
+static pid_t start(const char *const argv[])
+{
+	pid_t pid = fork();
+
+	if (pid)
+		return pid;
+	setsid();
+	no_input();
+	execv(argv[0], (char *const *)argv);
+	_exit(1);
+}
+
+/* nuubos-ui-direct binary: the compressed program, mounted where that looks for
+ * it, unless the plain one is newer or this does not work. */
+static const char *program(void)
+{
+	struct loop_config loop = { .info = { .lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR } };
+	static const char where[] = "/run/nuubos/ui-image";
+	struct stat image, plain;
+	char device[32];
+	int control, number, fd, ok;
+
+	if (*root || stat(IMAGE, &image) || !image.st_size)
+		return PLAIN;
+	if (!stat(PLAIN, &plain) && (plain.st_mtim.tv_sec > image.st_mtim.tv_sec ||
+				     (plain.st_mtim.tv_sec == image.st_mtim.tv_sec &&
+				      plain.st_mtim.tv_nsec > image.st_mtim.tv_nsec)))
+		return PLAIN;
+	control = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+	number = control < 0 ? -1 : ioctl(control, LOOP_CTL_GET_FREE);
+	if (control >= 0)
+		close(control);
+	if (number < 0)
+		return PLAIN;
+	snprintf(device, sizeof(device), "/dev/loop%d", number);
+	fd = open(device, O_RDWR | O_CLOEXEC);
+	loop.fd = (unsigned int)open(IMAGE, O_RDONLY | O_CLOEXEC);
+	snprintf((char *)loop.info.lo_file_name, sizeof(loop.info.lo_file_name), "%s", IMAGE);
+	mkdir(where, 0755);
+	ok = fd >= 0 && (int)loop.fd >= 0 && ioctl(fd, LOOP_CONFIGURE, &loop) == 0 &&
+	     mount(device, where, "squashfs", MS_RDONLY, NULL) == 0;
+	/* Without the mount the loop device frees itself here. */
+	if (fd >= 0)
+		close(fd);
+	if ((int)loop.fd >= 0)
+		close((int)loop.fd);
+	return ok && !access("/run/nuubos/ui-image/nuubui-home", X_OK) ? "/run/nuubos/ui-image/nuubui-home" : PLAIN;
+}
+
+/* What nuubos-ui-direct run does before nuubUI. */
+static int prepare_home(void)
+{
+	static const char tries[] = "/state/recovery/ui-direct-tries";
+	char text[32];
+
+	snprintf(text, sizeof(text), "%d\n", atoi(read_text(tries, text, sizeof(text))) + 1);
+	mkdir(at("/state/recovery"), 0755);
+	if (write_text(tries, text))
+		return -1;
+	if (!*root && fork() == 0) {
+		/* On the card early: a console that hangs is seen at the next boot. */
+		int fd = open(tries, O_RDONLY | O_CLOEXEC);
+
+		fdatasync(fd);
+		_exit(0);
+	}
+	mkdir(at("/state/cache"), 0755);
+	mkdir(at("/state/cache/ui-warm"), 0755);
+	mkdir(at("/run/nuubos/wayland-runtime"), 0700);
+	mkfifo(at("/run/nuubos/ui-control"), 0600);
+	return 0;
+}
+
+/* nuubUI itself. Its parent stays: it alone learns how nuubUI ends, and leaves
+ * that for `attach`. */
+static int start_home(const char *binary)
+{
+	char text[32], file[600], warm[600], wayland[600];
+	int ready[2], status = 0;
+	pid_t keeper, home;
+
+	if (pipe2(ready, O_CLOEXEC))
+		return -1;
+	keeper = fork();
+	if (keeper) {
+		/* Until the pid is written down: the supervisor looks for it. */
+		close(ready[1]);
+		status = keeper > 0 && read(ready[0], text, 1) == 1 ? 0 : -1;
+		close(ready[0]);
+		return status;
+	}
+	setsid();
+	no_input();
+	snprintf(warm, sizeof(warm), "%s/state/cache/ui-warm", root);
+	snprintf(wayland, sizeof(wayland), "%s/run/nuubos/wayland-runtime", root);
+	snprintf(file, sizeof(file), "%s%s", root, binary);
+	home = fork();
+	if (home == 0) {
+		int packed = strcmp(binary, PLAIN) != 0;
+
+		int log = open(at("/run/nuubos/ui-direct.log"), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+
+		if (log >= 0) {
+			dup2(log, 1);
+			dup2(log, 2);
+		}
+		setenv("PATH", "/sbin:/usr/sbin:/bin:/usr/bin", 1);
+		setenv("HOME", "/root", 1);
+		setenv("USER", "root", 1);
+		setenv("SHELL", "/bin/sh", 1);
+		setenv("NUUBOS_UI_BIN", file, 1);
+		setenv("NUUBOS_COMPOSITOR", "none", 1);
+		setenv("NUUBOS_UI_OUTPUT", "kms", 1);
+		setenv("NUUBOS_UI_WARM", warm, 1);
+		setenv("XDG_RUNTIME_DIR", wayland, 1);
+		/* nuubUI forgets them once they are used (main.rs). */
+		if (packed) {
+			setenv("LD_LIBRARY_PATH", "/run/nuubos/ui-image/lib", 1);
+			setenv("FONTCONFIG_FILE", "/run/nuubos/ui-image/fonts.conf", 1);
+		}
+		/* For whoever measures the start: the marks go to ui-direct.log. */
+		if (exists("/state/ui-trace"))
+			setenv("NUUBOS_UI_TRACE", "1", 1);
+		execl(file, file, (char *)NULL);
+		_exit(127);
+	}
+	if (home < 0)
+		_exit(1);
+	snprintf(text, sizeof(text), "%d\n", (int)home);
+	if (write_text(EARLY_PID, text) == 0)
+		(void)!write(ready[1], "1", 1);
+	close(ready[1]);
+	while (waitpid(home, &status, 0) < 0 && errno == EINTR)
+		;
+	snprintf(text, sizeof(text), "%d\n", WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status));
+	write_text(EARLY_CODE ".new", text);
+	rename(at(EARLY_CODE ".new"), at(EARLY_CODE));
+	_exit(0);
+}
+
+static volatile sig_atomic_t attached;
+
+static void pass_on(int sig)
+{
+	if (attached > 0)
+		kill((pid_t)attached, sig);
+}
+
+/* Takes the place of nuubUI for the supervisor, once: the next start is its own. */
+static int attach(void)
+{
+	const struct timespec tick = { .tv_nsec = 100 * 1000 * 1000 };
+	struct sigaction act = { .sa_handler = pass_on };
+	char text[32];
+
+	attached = atoi(read_text(EARLY_PID, text, sizeof(text)));
+	sigaction(SIGTERM, &act, NULL);
+	sigaction(SIGINT, &act, NULL);
+	unlink(at(EARLY_PID));
+	/* The code is written after the end; nobody left to write it: a crash. */
+	for (int gone = 0; !exists(EARLY_CODE); nanosleep(&tick, NULL)) {
+		if (attached > 0 && kill((pid_t)attached, 0) == 0)
+			continue;
+		attached = 0;
+		if (++gone > 20)
+			return 1;
+	}
+	return atoi(read_text(EARLY_CODE, text, sizeof(text)));
+}
+
+static int first(void)
 {
 	static const char governor[] = "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor";
 	char device[64], user[64], text[64];
-	const char *test = getenv("NUUBOS_ROOT");
+	const char *binary;
+	int prepared;
+	pid_t reader = -1;
 
-	if (test)
-		root = test;
 	/* As /etc/fstab: mount -a finds them there. */
 	if (!mounted("proc", "/proc", "proc", 0, NULL) || !mounted("sysfs", "/sys", "sysfs", 0, NULL) ||
 	    state_device(device, sizeof(device)))
@@ -363,8 +607,13 @@ int main(void)
 	if (read_text(governor, text, sizeof(text))[0] && !write_text("/run/nuubos/boot-governor", text))
 		write_text(governor, "performance");
 	seed_random();
+	/* All that reads or writes a little comes before the reading ahead: it
+	 * would wait for the whole of that. */
+	binary = program();
+	prepared = prepare_home() == 0;
 	if (!*root) {
-		if (fork() == 0) {
+		reader = fork();
+		if (reader == 0) {
 			read_ahead();
 			_exit(0);
 		}
@@ -374,19 +623,55 @@ int main(void)
 	mkdir(at("/run/nuubos/user"), 0755);
 	if (*user && write_text("/run/nuubos/user/active", user))
 		return 1;
+	write_text("/run/nuubos/booting", "");
+	if (!*root) {
+		/* Lights the display (0.3 s) while Home loads. */
+		start((const char *const[]){ "/usr/bin/nuubos-splash", "--kms", "boot", NULL });
+	}
+	/* Not started: home-first.sh does it, the usual way. */
+	if (prepared && (!*root || exists(PLAIN)))
+		start_home(binary);
 	write_text("/run/nuubos/home-first", "");
-	if (*root)
-		return 0;
-	if (fork() == 0) {
-		int null = open("/dev/null", O_RDWR);
-
-		setsid();
-		dup2(null, 0);
-		dup2(null, 1);
-		dup2(null, 2);
-		setenv("PATH", "/sbin:/usr/sbin:/bin:/usr/bin", 1);
-		execl("/bin/sh", "sh", "/usr/lib/nuubos/home-first.sh", (char *)NULL);
-		_exit(1);
+	if (reader > 0)
+		waitpid(reader, NULL, 0);
+	if (!*root) {
+		read_scripts();
+		start((const char *const[]){ "/bin/sh", "/usr/lib/nuubos/home-first.sh", NULL });
 	}
 	return 0;
+}
+
+/* The kernel started this program as init? Then its line in /etc/inittab, there
+ * for a boot loader file without init=, comes second. */
+static int was_init(void)
+{
+	char line[2048];
+
+	mounted("proc", "/proc", "proc", 0, NULL);
+	return strstr(read_text("/proc/cmdline", line, sizeof(line)), "init=" SELF) != NULL;
+}
+
+int main(int argc, char **argv)
+{
+	const char *test = getenv("NUUBOS_ROOT");
+	pid_t pid;
+
+	if (test)
+		root = test;
+	if (argc > 1 && !strcmp(argv[1], "attach"))
+		return attach();
+	if (getpid() != 1)
+		return !*root && was_init() ? 0 : first();
+	/* A child does the work: whatever happens to it, init starts. */
+	pid = fork();
+	if (pid == 0) {
+		load_self();
+		setenv("PATH", "/sbin:/usr/sbin:/bin:/usr/bin", 1);
+		_exit(first());
+	}
+	while (pid > 0 && waitpid(pid, NULL, 0) != pid)
+		;
+	argv[0] = "/sbin/init";
+	execv(argv[0], argv);
+	return 1;
 }

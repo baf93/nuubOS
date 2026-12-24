@@ -197,7 +197,6 @@ const REGIONAL_SOCKET: &str = "/run/nuubos/regionald.sock";
 const KEYBOARD_SURFACE_HEIGHT: u32 = 270;
 
 
-const FRAME_INTERVAL_NS: u64 = 16_666_667;
 const VOLUME_OSD_TIMEOUT_MS: u64 = 1500;
 /* Press Power to Sleep (Settings → Power, EPIC-045): a press released
  * before this sleeps, holding it this long opens the Power OSD. */
@@ -6097,22 +6096,9 @@ fn present(
     Ok(())
 }
 
-fn pace_animation_frame(next_deadline: &mut Instant) {
-    *next_deadline += Duration::from_nanos(FRAME_INTERVAL_NS);
-
-    if let Some(remaining) = next_deadline.checked_duration_since(Instant::now()) {
-        thread::sleep(remaining);
-    } else {
-        /*
-         * Rendering/Wayland commit consumed the frame budget. Do not add a
-         * second fixed sleep: time-based progress will naturally catch up on
-         * the next frame without stretching the lifecycle animation.
-         */
-        *next_deadline = Instant::now();
-    }
-}
-
-fn animate_shutdown(
+/* Restart, Power Off: one still picture at once, the name and what is going on.
+ * It stays to the end (nuubos-lifecycle-finalize). */
+fn show_leaving(
     mode: &str,
     ui: &QuickMenuWindow,
     queue: &mut Queue,
@@ -6120,55 +6106,24 @@ fn animate_shutdown(
     qh: &Qh,
     conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let kind = if mode == "reboot" { "reboot" } else { "poweroff" };
     ui.set_lifecycle_mode(mode.into());
     if let Some((logical_width, logical_height)) = state.configured_size {
         /* Physical surface size: the same scale render_and_commit uses. */
-        let scale120 = if state.viewport.is_some() { state.scale120.max(120) } else { 120 };
+        let scale120 = if state.viewport.is_some() || state.kms.is_some() { state.scale120.max(120) } else { 120 };
         let width = (logical_width * scale120 + 60) / 120;
         let height = (logical_height * scale120 + 60) / 120;
         let palette = splash::load_palette();
-        ui.set_splash_image(splash::image("reboot", width, height, &palette));
-        if kind == "poweroff" {
-            ui.set_splash_base(splash::image("poweroff", width, height, &palette));
-        }
-        let (x, y, w, h) = splash::track(width, height);
+        ui.set_splash_image(splash::image("leave", width, height, &palette));
+        let (y, h, color) = splash::caption(width, height, &palette);
         let k = 120.0 / scale120 as f32;
-        ui.set_splash_track_x(x * k);
-        ui.set_splash_track_y(y * k);
-        ui.set_splash_track_w(w * k);
-        ui.set_splash_track_h(h * k);
-        ui.set_splash_accent(splash::color(palette.accent));
+        ui.set_splash_caption_y(y * k);
+        ui.set_splash_caption_h(h * k);
+        ui.set_splash_caption_color(color);
     }
-    /* The LEDs play the same shape for the same time (nuubos-lightingd);
-     * nuubos-systemd's own lifecycle call later finds it already running. */
-    let _ = std::process::Command::new("/usr/lib/nuubos/lifecycle-lighting")
-        .arg(kind)
-        .stdin(std::process::Stdio::null())
-        .spawn();
+    ui.set_splash_top_alpha(1.0);
     ui.set_lifecycle_active(true);
-
-    let start = Instant::now();
-    let mut deadline = start;
-    loop {
-        let f = splash::frame(kind, start.elapsed().as_millis() as u64);
-        ui.set_splash_top_alpha(f.top_alpha);
-        ui.set_splash_base_alpha(f.base_alpha);
-        ui.set_splash_fill_from(f.fill_from);
-        ui.set_splash_fill_to(f.fill_to);
-        ui.set_splash_fill_alpha(f.fill_alpha);
-        redraw_overlay(ui, queue, state, qh, conn)?;
-        if f.done {
-            break;
-        }
-        pace_animation_frame(&mut deadline);
-    }
-
-    /*
-     * Hold the final lifecycle raster (identical to nuubos-splash's) on the
-     * Overlay layer: the lifecycle finalizer preserves this KMS scanout
-     * while Labwc exits.
-     */
+    redraw_overlay(ui, queue, state, qh, conn)?;
+    let _ = fs::write(splash::LEAVING_SHOWN, "1\n");
     Ok(())
 }
 
@@ -6262,7 +6217,7 @@ fn activate_selected(
     Ok(())
 }
 
-/* Restart (or Power Off): sound, curtain, then the central lifecycle path. */
+/* Restart (or Power Off): sound, picture, then the central lifecycle path. */
 fn end_session(
     restart: bool,
     ui: &QuickMenuWindow,
@@ -6275,11 +6230,10 @@ fn end_session(
 ) -> Result<(), Box<dyn std::error::Error>> {
     flush_brightness(ui, brightness_dirty)?;
     play_named_sound(if restart { "restart" } else { "poweroff" });
-    thread::sleep(Duration::from_millis(if restart { 220 } else { 300 }));
     set_menu_capture(false);
     notifier.clear(ui, conn);
     ui.set_power_osd_open(false);
-    animate_shutdown(if restart { "reboot" } else { "poweroff" }, ui, queue, state, qh, conn)?;
+    show_leaving(if restart { "reboot" } else { "poweroff" }, ui, queue, state, qh, conn)?;
     spawn_lifecycle_action(if restart { "restart" } else { "poweroff" });
     Ok(())
 }

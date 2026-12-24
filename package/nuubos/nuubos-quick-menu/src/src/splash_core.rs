@@ -210,12 +210,17 @@ fn mix(from: u32, to: u32, k: i64, n: i64) -> u32 {
     out
 }
 
-/// 0x00RRGGBB pixels, width x height, for "boot" | "reboot" | "poweroff" | "full".
+/// The colour of the words under the name.
+pub fn motto_color(p: &Palette) -> u32 { mix(p.background, p.text, 55, 100) }
+
+/// 0x00RRGGBB pixels, width x height, for "boot" | "reboot" | "poweroff" |
+/// "full", and "leave": the name alone, nuubUI writes under it what it does.
 pub fn render(width: i32, height: i32, mode: &str, p: &Palette) -> Vec<u32> {
     let (w, h) = (width.max(1), height.max(1));
     let g = geometry(w, h);
     let dim = mode == "poweroff";
     let full = mode == "full";
+    let track_shown = !dim && mode != "leave";
     let fg = if dim { mix(p.background, p.text, 35, 100) } else { p.text };
     let ac = if dim { mix(p.background, p.accent, 35, 100) } else { p.accent };
     let track = if full { p.accent } else { p.surface };
@@ -235,7 +240,7 @@ pub fn render(width: i32, height: i32, mode: &str, p: &Palette) -> Vec<u32> {
                         1 => nw += 1,
                         2 => no += 1,
                         _ => {
-                            if !dim && track_hit(&g, sx, sy) {
+                            if track_shown && track_hit(&g, sx, sy) {
                                 nt += 1;
                             }
                         }
@@ -254,7 +259,7 @@ pub fn render(width: i32, height: i32, mode: &str, p: &Palette) -> Vec<u32> {
         }
     }
     if mode == "boot" {
-        let mc = mix(p.background, p.text, 55, 100);
+        let mc = motto_color(p);
         let pitch = g.motto_pitch as i32;
         let y0 = ((g.motto_y8 / 8) as i32).max(0);
         let y1 = ((g.motto_y8 / 8) as i32 + pitch * LOGO_ROWS as i32).min(h);

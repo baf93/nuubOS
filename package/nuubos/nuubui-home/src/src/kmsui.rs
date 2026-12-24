@@ -194,6 +194,7 @@ impl Output {
             /* On a TV it is not there yet: black was first. */
             self.flipping = unsafe { screen::screen_busy() };
         }
+        if TELL_SHOWN.swap(false, Ordering::SeqCst) { let _ = std::fs::write(crate::splash::LEAVING_SHOWN, "1\n"); }
         self.targets[n].used = true;
         self.next = 1 - n;
         self.targets[1 - n].stale = drawn;
@@ -208,6 +209,12 @@ fn draw_threads(game: bool) {
     let n = std::env::var("NUUBOS_UI_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(if game { cores.min(2) } else { cores });
     slint::platform::software_renderer::set_draw_threads(n);
 }
+
+/* Restart, Power Off: Home's next picture is the last one. Once it is on the
+ * screen a file says so (nuubos-lifecycle-finalize waits for it). */
+static TELL_SHOWN: AtomicBool = AtomicBool::new(false);
+
+pub fn tell_shown() { TELL_SHOWN.store(true, Ordering::SeqCst); }
 
 /* What else to free while a game has the screen (true), or to load again. */
 type Lend = Box<dyn Fn(bool)>;
@@ -450,6 +457,7 @@ pub fn install() -> bool {
         Ok(o) => o,
         Err(e) => { eprintln!("nuubui-home: kms: {e}"); return false; }
     };
+    mark("display");
     let Ok((wake, woken)) = UnixStream::pair() else { return false };
     let _ = wake.set_nonblocking(true);
     let _ = woken.set_nonblocking(true);

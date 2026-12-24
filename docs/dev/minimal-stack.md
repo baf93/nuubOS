@@ -524,6 +524,42 @@ with the build's own program, which keeps its symbols in the build directory:
 CubeXX, restarts, kernel seconds: init 0.37, Home's process 1.0, main 1.24,
 display 1.45, window 1.61, theme 1.82, shown 2.21-2.28; +1.44 before Linux = 3.7.
 
+## Home before init (2026-12-24, third round on the CubeXX)
+The card reads ~20 MB/s and everybody waits in one queue: what counts is what is
+read before Home, in which order, and who else reads meanwhile. Found by writing
+marks to /dev/kmsg from `first.c` and with an LD_PRELOAD that logs slow reads.
+- `init=/usr/sbin/nuubos-first` (extlinux.conf): it starts Home, then becomes
+  init. busybox, five shells and their files used to come first (0.6 s). Static, and
+  loaded whole before anything else: a page of it that was missing waited 0.14 s
+  behind the reading ahead. Its line in /etc/inittab stays for a start without
+  `init=`. Its parent process reports how Home ended: `nuubos-ui-supervisor` runs
+  `nuubos-first attach` in place of the first Home.
+- Small reads and writes (image mounted, failed-start count, folders) first, then the
+  reading ahead, then the scripts and init, once all of it is there.
+- The image (`home-image.py`) carries Home's libraries and fontconfig's settings in
+  one file, in front of the program: one read in a row. `LD_LIBRARY_PATH` and
+  `FONTCONFIG_FILE` are for the first start only; Home forgets them at once.
+- fontconfig read the 40 example files of `conf.avail` in every program, 0.2 s:
+  `patches/packages/fontconfig/0001`.
+- Home does not wait for USERDATA any more (it was 1.7 s): the theme's file and name
+  are kept (`theme-<user>`), `warm::reach()` waits only for what lies there (an
+  installed theme, an own avatar), covers wait in their threads. `nuubos-themectl`
+  (three scripts) is asked after Home is on screen.
+- The panel is switched on by the kernel beside the boot (patch 0122), not by the
+  first program that draws. Home does not draw a splash nobody sees.
+- ext4's `orphan_file` (on by default in new mke2fs) was read at every mount as 128
+  single 4 KB reads: ~75 of the root's 80 ms, ~40 of STATE's 50. Patch 0124 reads it
+  in one go. Mounting read-only first does not help: it is read there too.
+- Result (CubeXX, 6 restarts, kernel time): `init=` at 0.35, all read at 0.80, `main`
+  0.87, first live Home on screen 1.71-1.77, so ~3.05 s with the 1.31 before Linux (session
+  start: 3.54). Of the 0.85 s in Home: display 0.06, fonts 0.2, window 0.2,
+  theme 0.1, first picture 0.25. A start with the console switched off: not timed yet.
+- To measure: `/state/ui-trace` = marks in Home's log; `/tmp` helpers are gone, but
+  `K()` marks to /dev/kmsg and `CLOCK_BOOTTIME` are all it takes.
+- Ideas left: `nuubos-first` without the C library (0.05 s: 800 KB are loaded),
+  SPL loading Linux without U-Boot
+  (~0.3 s, but the A/B logic is there), fragment 2 of the kernel.
+
 ## Does it fit in 128 MB? (PC, real limits, 2026-12-24)
 `pc-mem.py`: nuubUI and RetroArch without a GPU in a cgroup, 752x560, cores of
 `pc-cores.sh`. "Own" cannot be dropped; files can, but are read again.

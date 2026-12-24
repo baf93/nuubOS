@@ -41,5 +41,24 @@ new AUTO $A; debugfs -w -R "ssv state 0" "$T/r/state.img" 2>/dev/null; ck "not c
 new AUTO $A; debugfs -w -R "feature needs_recovery" "$T/r/state.img" >/dev/null 2>&1; ck "journal to replay" "$(go)" no
 new AUTO $A; debugfs -w -R "ssv error_count 3" "$T/r/state.img" 2>/dev/null; ck "errors" "$(go)" no
 new AUTO $A; truncate -s 100 "$T/r/state.img"; ck "no file system" "$(go)" no
+# Home started here, the supervisor takes it over.
+home() { new AUTO $A; mkdir -p "$T/r/usr/bin"; printf '#!/bin/sh\n%s\n' "$1" > "$T/r/usr/bin/nuubui-home"; chmod +x "$T/r/usr/bin/nuubui-home"; ck "$1" "$(go)" yes; }
+R="$T/r/run/nuubos"
+home 'echo "$NUUBOS_UI_OUTPUT $NUUBOS_COMPOSITOR $NUUBOS_UI_WARM"; [ -p "$XDG_RUNTIME_DIR/../ui-control" ] || exit 9; exit 7'
+"$T/first" attach; ck "its end passed on" $? 7
+ck "its surroundings" "$(cat "$R/ui-direct.log")" "kms none $T/r/state/cache/ui-warm"
+ck "counted as failed until steady" "$(cat "$T/r/state/recovery/ui-direct-tries")" 1
+ck "taken over once" "$(ls "$R/ui-early.pid" 2>/dev/null)" ""
+home 'exec sleep 20'
+"$T/first" attach & P=$!; sleep 0.3; kill "$P"; wait "$P"; ck "stopped in order" $? 143
+home 'kill -9 $$'
+"$T/first" attach; ck "killed" $? 137
+home 'exec sleep 20'
+# The whole chain: the first Home is not started twice, the next one is the supervisor's.
+echo '#!/bin/sh
+echo again >> "$NUUBOS_ROOT/again"; exit 0' > "$T/next"; chmod +x "$T/next"
+NUUBOS_FIRST="$T/first" NUUBOS_COMPOSITOR=none NUUBOS_UI_BIN="$T/next" sh "$D/src/nuubos-ui-supervisor" 2>/dev/null & P=$!
+sleep 0.3; H="$(pgrep -f 'sleep 20' | tail -1)"; ck "one Home" "$(cat "$T/r/again" 2>/dev/null)" ""
+kill -SEGV "$H"; wait "$P"; ck "after a crash" $? 0; ck "a new one" "$(cat "$T/r/again")" again
 [ "$FAIL" = 0 ] && echo "[PASS] first"
 exit "$FAIL"

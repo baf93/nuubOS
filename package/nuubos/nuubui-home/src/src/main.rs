@@ -492,7 +492,7 @@ fn round_avatar(src:&Image)->Option<Image>{
     }
     Some(Image::from_rgba8_premultiplied(out))
 }
-fn avatar_image(p:&str)->Image{if p.is_empty(){return Image::default();}let img=Image::load_from_path(Path::new(p)).unwrap_or_default();round_avatar(&img).unwrap_or(img)}
+fn avatar_image(p:&str)->Image{if p.is_empty(){return Image::default();}warm::reach(p);let img=Image::load_from_path(Path::new(p)).unwrap_or_default();round_avatar(&img).unwrap_or(img)}
 fn parse_users(r:&str)->USnap{let mut o=USnap{mode:"select".into(),setup:true,..Default::default()};for l in r.lines(){if let Some(v)=l.strip_prefix("active="){o.active=v.into();}else if let Some(v)=l.strip_prefix("login_mode="){o.mode=v.into();}else if let Some(v)=l.strip_prefix("default_user="){o.default_user=v.into();}else if let Some(v)=l.strip_prefix("last_user="){o.last_user=v.into();}else if let Some(v)=l.strip_prefix("setup_complete="){o.setup=v!="0";}else if let Some(v)=l.strip_prefix("selection_required="){o.selection=v=="1";}else if let Some(v)=l.strip_prefix("switch_requested="){o.switch_requested=v=="1";}else if let Some(v)=l.strip_prefix("user="){let f:Vec<&str>=v.split('\t').collect();if f.len()>=6{o.users.push(UEntry{id:f[0].into(),name:f[1].into(),spec:f[2].into(),path:f[3].into(),active:f[4]=="1",default_user:f[5]=="1"});}}}o}
 fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
     let rows:Vec<UserProfileEntry>=s.users.iter().map(|u|UserProfileEntry{
@@ -6698,6 +6698,10 @@ thread_local! {
 /// Rasters and track geometry of the lifecycle splash for `mode` at the
 /// window's physical size.
 fn prepare_splash(ui: &HomeWindow, mode: &str) {
+    /* The splash of a warm start is the splash program's: nothing of ours is
+     * shown before Home (kmsui::hold). */
+    if warm::on() && mode == "boot" { return; }
+    let leaving = mode != "boot";
     let size = ui.window().size();
     let scale = ui.window().scale_factor().max(0.1);
     let palette = if mode == "boot" {
@@ -6705,9 +6709,13 @@ fn prepare_splash(ui: &HomeWindow, mode: &str) {
     } else {
         splash::load_palette()
     };
-    ui.set_splash_image(splash::image(if mode == "boot" { "boot" } else { "reboot" }, size.width, size.height, &palette));
-    if mode == "poweroff" {
-        ui.set_splash_base(splash::image("poweroff", size.width, size.height, &palette));
+    ui.set_splash_image(splash::image(if leaving { "leave" } else { "boot" }, size.width, size.height, &palette));
+    if leaving {
+        let (y, h, color) = splash::caption(size.width, size.height, &palette);
+        ui.set_splash_caption_y(y / scale);
+        ui.set_splash_caption_h(h / scale);
+        ui.set_splash_caption_color(color);
+        return;
     }
     let (x, y, w, h) = splash::track(size.width, size.height);
     ui.set_splash_track_x(x / scale);
@@ -6719,32 +6727,27 @@ fn prepare_splash(ui: &HomeWindow, mode: &str) {
 
 fn apply_splash_frame(ui: &HomeWindow, f: &splash::Frame) {
     ui.set_splash_top_alpha(f.top_alpha);
-    ui.set_splash_base_alpha(f.base_alpha);
     ui.set_splash_fill_from(f.fill_from);
     ui.set_splash_fill_to(f.fill_to);
     ui.set_splash_fill_alpha(f.fill_alpha);
 }
 
-/// Plays a lifecycle animation ("boot" | "reboot" | "poweroff"), one frame
-/// per vsync-ish tick, from splash::frame. Boot ends by hiding the layer;
-/// restart and power off keep their final raster for the kernel handoff.
-fn run_splash(ui: &HomeWindow, kind: &str) {
-    prepare_splash(ui, kind);
-    ui.set_transition_mode(kind.into());
+/// Plays the start's animation, one frame per vsync-ish tick, from
+/// splash::frame; it ends by hiding the layer.
+fn run_boot_splash(ui: &HomeWindow) {
+    prepare_splash(ui, "boot");
+    ui.set_transition_mode("boot".into());
     ui.set_lifecycle_on(true);
-    apply_splash_frame(ui, &splash::frame(kind, 0));
+    apply_splash_frame(ui, &splash::frame(0));
     let start = std::time::Instant::now();
     let weak = ui.as_weak();
-    let kind = kind.to_owned();
     SPLASH_TIMER.with(|timer| {
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(16), move || {
             let Some(ui) = weak.upgrade() else { return };
-            let f = splash::frame(&kind, start.elapsed().as_millis() as u64);
+            let f = splash::frame(start.elapsed().as_millis() as u64);
             apply_splash_frame(&ui, &f);
             if f.done {
-                if kind == "boot" {
-                    splash_over(&ui);
-                }
+                splash_over(&ui);
                 SPLASH_TIMER.with(|t| t.stop());
             }
         });
@@ -6757,20 +6760,27 @@ fn splash_over(ui: &HomeWindow) {
     ui.set_splash_image(slint::Image::default());
 }
 
-/* nuubos-systemd and lifecycle-finalize both announce the mode: the
- * second announcement must not restart the animation. */
+/* Restart, Power Off: one still picture, the name and what is going on. It
+ * stays until the console is off: without labwc nuubos-lifecycle-finalize stops
+ * this program with it on the screen. nuubos-systemd and the finalizer both
+ * announce the mode. */
 fn start_shutdown_transition(ui: &HomeWindow, mode: String) {
     let kind = if mode == "reboot" { "reboot" } else { "poweroff" };
     if ui.get_lifecycle_on() && ui.get_transition_mode() == kind {
         return;
     }
-    run_splash(ui, kind);
+    prepare_splash(ui, kind);
+    ui.set_transition_mode(kind.into());
+    ui.set_splash_top_alpha(1.0);
+    ui.set_splash_fill_alpha(0.0);
+    kmsui::tell_shown();
+    ui.set_lifecycle_on(true);
 }
 
 /* The LEDs play the boot shape (nuubos-lightingd) in step with it. */
 fn start_boot_transition(ui: &HomeWindow) {
     lighting::lifecycle("boot");
-    run_splash(ui, "boot");
+    run_boot_splash(ui);
 }
 
 fn start_lifecycle_listener(ui: &HomeWindow) {
@@ -6883,9 +6893,14 @@ fn warm_start(ui: &HomeWindow, picker: &Arc<AtomicBool>) {
 
 fn main() -> Result<(), slint::PlatformError> {
     kmsui::mark("main");
-    if warm::on() { library::read_first_covers(); }
+    if warm::on() {
+        library::read_first_covers();
+        warm::read_ahead();
+    }
     select_renderer();
-    kmsui::mark("display open");
+    /* For this program alone, its image's (nuubos-first): read by now. */
+    for v in ["LD_LIBRARY_PATH", "FONTCONFIG_FILE"] { std::env::remove_var(v); }
+    kmsui::mark("fonts");
     let ui = HomeWindow::new()?;
     kmsui::mark("window built");
     ui.window().set_fullscreen(true);
@@ -6902,8 +6917,6 @@ fn main() -> Result<(), slint::PlatformError> {
         kmsui::on_lend(move |game| if let Some(ui) = weak.upgrade() { library::lend_covers(&ui, game); });
     }
     if warm::on() {
-        warm::storage();
-        kmsui::mark("storage");
         warm_start(&ui, &user_picker_active);
     }
     refresh_users(&ui,&user_picker_active); refresh_regional(&ui);
@@ -7030,6 +7043,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     if let Some(ui) = weak.upgrade() {
                         library::show_arrived_covers(&ui);
+                        if !ready { kmsui::mark("covers missing"); }
                         kmsui::mark("home shown");
                         /* Warm: the still splash, then Home as soon as it is
                          * complete, no animation. The splash program holds its

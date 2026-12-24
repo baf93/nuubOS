@@ -73,11 +73,14 @@ run()
 {
     mkdir -p "$RUN" "$RECOVERY" "$WAYLAND" "$R/state/cache/ui-warm"
     chmod 700 "$WAYLAND"
-    echo "$(($(tries) + 1))" > "$TRIES"
-    # On the card before the display is touched, without holding up the start.
-    sync &
-    rm -f "$READY" "$RUN/ui-control"
-    mkfifo -m 600 "$RUN/ui-control"
+    # Home already runs at boot (nuubos-first, which has done this too).
+    if [ ! -e "$RUN/ui-early.pid" ]; then
+        echo "$(($(tries) + 1))" > "$TRIES"
+        # On the card before the display is touched, without holding up the start.
+        sync &
+        rm -f "$READY" "$RUN/ui-control"
+        mkfifo -m 600 "$RUN/ui-control"
+    fi
 
     # In the supervisor's place, NUUBOS_COMPOSITOR=none: a crash loop ends
     # with 78 instead of safe mode.

@@ -18,8 +18,7 @@ if [ -f "$TARGET_DIR/usr/bin/nuubui-home" ]; then
     mkdir -p "$TARGET_DIR/usr/lib/nuubos"
     EXTERNAL="${BR2_EXTERNAL_NUUBOS_PATH:?}"
     "${HOST_DIR:?}/bin/python3" "$EXTERNAL/board/nuubos/common/home-image.py" "${HOST_DIR:?}/bin/mksquashfs" \
-        "$TARGET_DIR/usr/bin/nuubui-home" "$EXTERNAL/package/nuubos/nuubui-home/src/order.ld" \
-        "$TARGET_DIR/usr/lib/nuubos/nuubui-home.sqfs" "$TARGET_DIR/usr/lib/nuubos/nuubui-home.hot"
+        "$TARGET_DIR" "$EXTERNAL/package/nuubos/nuubui-home/src/order.ld"
 fi
 INITTAB="$TARGET_DIR/etc/inittab"
 
