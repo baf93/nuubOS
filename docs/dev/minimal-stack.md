@@ -400,3 +400,29 @@ on the PC in 3 minutes the first time, without the container (it only runs the
 main tree's toolchain, at low priority, with its own copy of the crates).
 
 Missing still: video (mpv) and ports untried.
+## Music, ebooks, video without a GPU (PC only, 752x560, 2026-12-24)
+
+`pc-app.sh` runs any Wayland program on nuubUI's screen with no GPU to be seen,
+`pc-mem.py MAIN_TREE app MB... -- PROGRAM` does it with a memory limit. Own
+memory, x86_64 (armhf pointers are half as large; not measured on ARM):
+
+| | own MB | with nuubUI (its peak at rest, Home: 29) | CPU on the PC |
+|---|---|---|---|
+| mpv, music (mp3, FLAC) | 23-25 | not limited | 6 ms/s |
+| KOReader 2026.07.1, EPUB open | 59 | 89 without a limit; fits in 64 + 48 of compressed swap | 0 at rest |
+| mpv, 640x360 / 746x420 / 1280x720 H.264, `wlshm` | 41 / 36 / 70 | 420p: killed at 64, fits in 64 + 48 of swap | 96 / 119 / 321 ms/s |
+
+- Video: the CPU decodes and scales. A Cortex-A7 core is probably 20 times or
+  more slower than the PC's (a guess, no Mini Flip here): 720p is out, 360-420p
+  is doubtful. The SSD202D has an H.264/H.265 decoder, reachable only with
+  SigmaStar's driver and libraries: to be tried on the real console.
+- `mediad` without `/dev/dri/renderD128`: `--hwdec=no --vo=wlshm`, and buffers
+  of 4 + 1 MiB (music too: mpv would keep up to 200 MB of a stream).
+- KOReader: `@ARCH@` in `koreader.app` is arm64 or armhf (portsd). The armhf
+  release was only unpacked, not run. Page turns were not timed.
+- Music with a game running needs the swap (25 + up to 56 + services 11).
+- Found on the way, it would have hit the H700 too: mpv divides its size by the
+  screen's scale, which at 1 it learns only from
+  `wl_surface.preferred_buffer_scale` (wl_compositor 6). Without that event
+  before the first configure it asks for a 0x0 window and dies of a protocol
+  error. gamewl.c sends it (test: `screen.sh`, "the scale comes before the size").

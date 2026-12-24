@@ -96,6 +96,9 @@
 #ifndef MPV_BIN
 #define MPV_BIN "/usr/bin/mpv"
 #endif
+#ifndef RENDER_NODE /* the test's own */
+#define RENDER_NODE "/dev/dri/renderD128"
+#endif
 #ifndef USERDATA_USERS
 #define USERDATA_USERS "/userdata/users"
 #endif
@@ -1401,7 +1404,7 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 {
 	char user[64], home[PATH_MAX], later[PATH_MAX], arg_later[PATH_MAX + 32];
 	char arg_start[64], arg_volume[32], arg_title[300];
-	bool video_top;
+	bool video_top, has_gpu;
 	int sv[2];
 	pid_t pid;
 
@@ -1420,6 +1423,7 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 	music_volume = load_music_volume();
 	snprintf(arg_volume, sizeof(arg_volume), "--volume=%d", music_volume);
 	video_top = display_is_internal();
+	has_gpu = access(RENDER_NODE, F_OK) == 0;
 	pid = fork();
 	if (pid < 0) {
 		close(sv[0]);
@@ -1467,6 +1471,12 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 		 * this every https stream fails "certificate verify failed"
 		 * (IPTV, found 2026-12-20). */
 		argv[argc++] = (char *)"--tls-ca-file=" CA_FILE;
+		if (!has_gpu) {
+			/* Such a console has 128 MB: mpv would keep up to 200 MB
+			 * of a stream. */
+			argv[argc++] = (char *)"--demuxer-max-bytes=4MiB";
+			argv[argc++] = (char *)"--demuxer-max-back-bytes=1MiB";
+		}
 		if (audio) {
 			argv[argc++] = (char *)"--idle=yes";
 			argv[argc++] = (char *)"--audio-client-name=nuubOS Music";
@@ -1480,13 +1490,21 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 		} else {
 			argv[argc++] = (char *)"--fullscreen";
 			argv[argc++] = (char *)"--force-window=yes";
-			/* --hwdec=drm is not a hwdec for the v4l2request hwaccel
-			 * (software decoding, and dmabuf-wayland cannot show software
-			 * frames: black video, found 2026-10-12). */
-			/* Copied until the width is known (hwdec_fit()). */
-			argv[argc++] = (char *)"--hwdec=v4l2request-copy";
-			argv[argc++] = (char *)"--vo=gpu";
-			argv[argc++] = (char *)"--gpu-context=wayland";
+			if (!has_gpu) {
+				/* No 3D GPU (Mini Flip): decoded and scaled by the
+				 * CPU into shared memory. */
+				argv[argc++] = (char *)"--hwdec=no";
+				argv[argc++] = (char *)"--vo=wlshm";
+				argv[argc++] = (char *)"--sws-fast=yes";
+			} else {
+				/* --hwdec=drm is not a hwdec for the v4l2request hwaccel
+				 * (software decoding, and dmabuf-wayland cannot show software
+				 * frames: black video, found 2026-10-12). */
+				/* Copied until the width is known (hwdec_fit()). */
+				argv[argc++] = (char *)"--hwdec=v4l2request-copy";
+				argv[argc++] = (char *)"--vo=gpu";
+				argv[argc++] = (char *)"--gpu-context=wayland";
+			}
 			/* Bilinear scaling, no dither or linear-light passes: the
 			 * default scalers cost the Mali-G31 frames (1080p24 H.264
 			 * on the CubeXX dropped ~5 frames/s in hardware, ~12/s for

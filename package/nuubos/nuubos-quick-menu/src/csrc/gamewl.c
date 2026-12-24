@@ -706,7 +706,13 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
 	(void)c;
 	wl_list_insert_list(s->frames.prev, &s->pending);
 	wl_list_init(&s->pending);
-	if (s->top && !s->configured) { s->configured = true; configure(s); }
+	if (s->top && !s->configured) {
+		/* The scale first, the size after: mpv divides the size by it and
+		 * at 1 learns it only from this event (else a window of 0x0). */
+		if (wl_resource_get_version(r) >= WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION) wl_surface_send_preferred_buffer_scale(r, 1);
+		s->configured = true;
+		configure(s);
+	}
 	if (!s->attached) {
 		if (s != game || (!flying && !waiting)) wl_event_source_timer_update(idle, 16);
 		return;
@@ -784,10 +790,12 @@ static void ignore_rect(struct wl_client *c, struct wl_resource *r, int32_t x, i
 static void ignore_region(struct wl_client *c, struct wl_resource *r, struct wl_resource *region) { (void)c; (void)r; (void)region; }
 static void ignore_int(struct wl_client *c, struct wl_resource *r, int32_t v) { (void)c; (void)r; (void)v; }
 
+static void ignore_offset(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y) { (void)c; (void)r; (void)x; (void)y; }
+
 static const struct wl_surface_interface surface_impl = {
 	.destroy = destroy, .attach = surface_attach, .damage = ignore_rect, .frame = surface_frame,
 	.set_opaque_region = ignore_region, .set_input_region = ignore_region, .commit = surface_commit,
-	.set_buffer_transform = ignore_int, .set_buffer_scale = ignore_int, .damage_buffer = ignore_rect,
+	.set_buffer_transform = ignore_int, .set_buffer_scale = ignore_int, .damage_buffer = ignore_rect, .offset = ignore_offset,
 };
 
 static void surface_gone(struct wl_resource *r)
@@ -1206,7 +1214,7 @@ static void *run(void *arg)
 	wl_event_loop_add_fd(loop, hold_fd, WL_EVENT_READABLE, on_hold, NULL);
 	drop = wl_event_loop_add_timer(loop, on_drop, NULL);
 	wl_display_init_shm(display);
-	wl_global_create(display, &wl_compositor_interface, 4, (void *)0, bind_plain);
+	wl_global_create(display, &wl_compositor_interface, 6, (void *)0, bind_plain);
 	wl_global_create(display, &xdg_wm_base_interface, 3, (void *)1, bind_plain);
 	wl_global_create(display, &zwp_linux_dmabuf_v1_interface, draws ? 4 : 3, (void *)2, bind_plain);
 	wl_global_create(display, &wl_output_interface, 3, NULL, bind_output);

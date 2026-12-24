@@ -48,7 +48,7 @@ static void global(void *data, struct wl_registry *r, uint32_t n, const char *i,
 	struct client *c = data;
 	(void)v;
 #define TAKE(field, iface, ver) if (!strcmp(i, iface.name)) c->field = wl_registry_bind(r, n, &iface, ver)
-	TAKE(comp, wl_compositor_interface, 4);
+	TAKE(comp, wl_compositor_interface, 6);
 	TAKE(shm, wl_shm_interface, 1);
 	TAKE(seat, wl_seat_interface, 5);
 	TAKE(out, wl_output_interface, 3);
@@ -111,10 +111,14 @@ static struct wl_buffer *paint(struct client *c, int w, int h, uint32_t color, u
 	return b;
 }
 
-static int conf_w, conf_h;
+static int conf_w, conf_h, scaled, conf_scaled;
+static void on_output(void *d, struct wl_surface *s, struct wl_output *o) { (void)d; (void)s; (void)o; }
+static void on_scale(void *d, struct wl_surface *s, int32_t v) { (void)d; (void)s; scaled = v; }
+static void on_turn(void *d, struct wl_surface *s, uint32_t v) { (void)d; (void)s; (void)v; }
+static const struct wl_surface_listener surf_l = { on_output, on_output, on_scale, on_turn };
 static void conf(void *d, struct xdg_surface *s, uint32_t serial) { (void)d; xdg_surface_ack_configure(s, serial); }
 static const struct xdg_surface_listener xs_l = { conf };
-static void top_conf(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *a) { (void)d; (void)t; (void)a; conf_w = w; conf_h = h; }
+static void top_conf(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *a) { (void)d; (void)t; (void)a; conf_w = w; conf_h = h; conf_scaled = scaled; }
 static const struct xdg_toplevel_listener top_l = { .configure = top_conf };
 
 static struct wl_surface *window(struct client *c)
@@ -299,8 +303,10 @@ int main(int argc, char **argv)
 	xdg_surface_add_listener(fx, &xs_l, NULL);
 	xdg_toplevel_add_listener(ft, &top_l, NULL);
 	xdg_toplevel_set_app_id(ft, "nuubos-video");
+	wl_surface_add_listener(fs, &surf_l, NULL);
 	wl_surface_commit(fs);
 	wl_display_roundtrip(f.d);
+	CHECK(conf_scaled == 1, "the scale comes before the size (mpv divides by it)");
 	CHECK(conf_w == FAKE_W * 3 / 2 && conf_h == FAKE_H * 3 / 2, "the video player gets all the TV's lines (%dx%d)", conf_w, conf_h);
 	struct zwp_linux_buffer_params_v1 *fp = zwp_linux_dmabuf_v1_create_params(f.dma);
 	zwp_linux_buffer_params_v1_add(fp, memfd_create("v", 0), 0, 0, 480 * 4, 0, 0);

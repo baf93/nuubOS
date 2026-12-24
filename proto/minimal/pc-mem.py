@@ -4,10 +4,11 @@
   pc-mem.py MAIN_TREE services             memory of each of our C services at rest (QA sandbox)
   pc-mem.py MAIN_TREE game CORE ROM MB...  nuubUI and RetroArch without a GPU inside MB of memory
                                            (0 = no limit; "48+16" = 48 and 16 of compressed swap)
+  pc-mem.py MAIN_TREE app MB... -- PROGRAM...  the same for nuubUI and any Wayland program (pc-app.sh)
 CORE: a name of pc-cores.sh, or `made-up`. PANEL=WxH (default 752x560, the Mini Flip's).
 Files read by the two count too (fresh copies, so that nothing is in the PC's cache already).
 """
-import glob, os, re, shutil, subprocess, sys, time
+import glob, os, re, shlex, shutil, subprocess, sys, time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); MIN = ROOT + '/output/minimal'; MAIN = os.path.abspath(sys.argv[1])
 
 def services():
@@ -39,7 +40,7 @@ def services():
 
 def stat(cg):
     s = dict(l.split() for l in open(cg + '/memory.stat')); return {k: int(v) for k, v in s.items()}
-def game(core, rom, limits):
+def game(core, rom, limits, app=None):
     if 'PC_MEM_SCOPE' not in os.environ: # a scope of our own, to be allowed to make cgroups
         os.execvp('systemd-run', ['systemd-run', '--user', '--scope', '-q', '-p', 'Delegate=yes', '-E', 'PC_MEM_SCOPE=1', sys.executable] + sys.argv)
     top = '/sys/fs/cgroup' + open('/proc/self/cgroup').read().strip().split(':')[2]
@@ -50,12 +51,12 @@ def game(core, rom, limits):
         if mb != '0': open(cg + '/memory.max', 'w').write(str(int(mb) << 20))
         open(cg + '/memory.swap.max', 'w').write(str(int(swap or 0) << 20))
         exe = os.environ.get('PC_EXE') or max((f for f in glob.glob(MIN + '/pc/*') if os.path.isfile(f) and os.path.getsize(f) > 15 << 20), key=os.path.getmtime)
-        for a, b in ((exe, 'home'), (MIN + '/retroarch/retroarch', 'ra')) + (() if core == 'made-up' else ((f'{MIN}/cores/{core}.so', core + '.so'),)): shutil.copy(a, f'{fresh}/{b}')
+        for a, b in ((exe, 'home'), (MIN + '/retroarch/retroarch', 'ra')) + (() if core == 'made-up' or app else ((f'{MIN}/cores/{core}.so', core + '.so'),)): shutil.copy(a, f'{fresh}/{b}')
         env = {**os.environ, 'PC_CGROUP': cg, 'PC_RA': fresh + '/ra', 'RA_CFG': 'fps_show = "true"'}
-        if core != 'made-up': env.update(PC_LIB=f'{fresh}/{core}.so', PC_ROM=os.path.abspath(rom))
+        if core != 'made-up' and not app: env.update(PC_LIB=f'{fresh}/{core}.so', PC_ROM=os.path.abspath(rom))
         out = '/tmp/pc-mem'; shutil.rmtree(out, ignore_errors=True)
         sub = subprocess.Popen([sys.executable, ROOT + '/proto/minimal/pc-run.py', MAIN, '-b', fresh + '/home', '-p', os.environ.get('PANEL', '752x560'), '-o', out,
-            'wait:5', 'menu_right*3', 'wait:4', f'sh:{ROOT}/proto/minimal/pc-ra.sh 9', 'wait:8', 'shot:game', 'wait:4', 'menu_right*2', 'shot:back'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            'wait:5', 'menu_right*3', 'wait:4', f'sh:{ROOT}/proto/minimal/' + (f'pc-app.sh 9 {shlex.join(app)}' if app else 'pc-ra.sh 9'), 'wait:8', 'shot:game', 'wait:4', 'menu_right*2', 'shot:back'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         t0 = time.time(); r = {}
         while not os.path.exists(out + '/log') and time.time() < t0 + 20: time.sleep(.05)
         t0 = time.time(); line = f'  limit {lim:>6}:'
@@ -69,4 +70,5 @@ def game(core, rom, limits):
         line += f' killed {ev["oom_kill"]}, shots {" ".join(sorted(os.path.basename(f)[:-4] for f in glob.glob(out + "/*.ppm")))}, peak {int(open(cg + "/memory.peak").read()) >> 20}'; print(line, flush=True)
         subprocess.run(['rm', '-rf', out + '/ra.in', f'{out}-{core}-{lim}']); os.rename(out, f'{out}-{core}-{lim}'); os.rmdir(cg)
 if sys.argv[2] == 'services': services()
+elif sys.argv[2] == 'app': k = sys.argv.index('--'); game(os.path.basename(sys.argv[k + 1]), None, sys.argv[3:k] or ['0'], sys.argv[k + 1:])
 else: game(sys.argv[3], sys.argv[4], sys.argv[5:] or ['0'])

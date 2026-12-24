@@ -3831,7 +3831,13 @@ static void run_timers(void)
 }
 
 /* The image's manifests that name a release to download (GET=, see the
- * header): GET=github:<owner/repo>:<asset pattern>:<folder>. */
+ * header): GET=github:<owner/repo>:<asset pattern>:<folder>; @ARCH@ in the
+ * pattern is the console's, as releases name it. */
+#ifdef __arm__
+#define GET_ARCH "armhf"
+#else
+#define GET_ARCH "arm64"
+#endif
 static void load_get_apps(void)
 {
 	DIR *dir = opendir(SYSTEM_APPS_DIR);
@@ -3861,8 +3867,13 @@ static void load_get_apps(void)
 			*eq++ = '\0';
 			if (!strcmp(line, "ID"))
 				copy_text(id, sizeof(id), eq);
-			else if (!strcmp(line, "GET"))
-				copy_text(get, sizeof(get), eq);
+			else if (!strcmp(line, "GET")) {
+				char *arch = strstr(eq, "@ARCH@");
+
+				if (arch)
+					*arch = '\0';
+				snprintf(get, sizeof(get), "%s%s%s", eq, arch ? GET_ARCH : "", arch ? arch + 6 : "");
+			}
 			else if (!strcmp(line, "ACCESS"))
 				copy_text(access, sizeof(access), eq);
 		}

@@ -96,7 +96,7 @@ for line in f:
 os.chmod(fake_mpv, 0o755)
 
 common = ['-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation', '-I' + t + '/inc', '-I' + t + '/cj']
-subprocess.check_call(['gcc'] + common + ['-DRUN_ROOT="%s"' % run, '-DMPV_BIN="%s"' % fake_mpv,
+subprocess.check_call(['gcc'] + common + ['-DRUN_ROOT="%s"' % run, '-DMPV_BIN="%s"' % fake_mpv, '-DRENDER_NODE="%s/render-node"' % t,
     '-DUSERDATA_USERS="%s"' % users, '-DNUUBOS_NOTIFY_SOCKET="%s/notifyd.sock"' % run,
     src + '/mediad.c', t + '/cj/cJSON.c', '-o', t + '/mediad'])
 subprocess.check_call(['gcc'] + common + ['-DRUN_ROOT="%s"' % run, src + '/playerctl.c', '-o', t + '/playerctl'])
@@ -120,6 +120,7 @@ def wait(cond, secs=5):
         time.sleep(0.05)
     return False
 
+open(t + '/render-node', 'w').close()
 d = subprocess.Popen([t + '/mediad'], stderr=open(t + '/mediad.log', 'w'))
 try:
     wait(lambda: os.path.exists(run + '/mediad.sock'))
@@ -166,6 +167,17 @@ try:
           and '--tls-ca-file=/etc/ssl/certs/ca-certificates.crt' in open(home_v + 'args').read()
           and '--force-media-title=News 24' in open(home_v + 'args').read())
     pc('stop'); wait(lambda: status().get('state') == 'idle')
+    # A console without a 3D GPU (Mini Flip).
+    open(home_v + 'props', 'w').close(); os.unlink(t + '/render-node')
+    check('no GPU: play', pc('play', t + '/movie.mkv').startswith('OK') and wait(lambda: status().get('state') == 'playing'))
+    wait(lambda: '--vo=wlshm' in open(home_v + 'args').read())
+    args = open(home_v + 'args').read()
+    check('no GPU: CPU decode and output, small buffers', '--hwdec=no' in args and '--vo=wlshm' in args and '--demuxer-max-bytes=4MiB' in args
+          and '--vo=gpu' not in args and '--gpu-context' not in args and 'v4l2request' not in args)
+    time.sleep(.3)
+    check('no GPU: hardware decoding never asked for', 'hwdec' not in props())
+    pc('stop'); wait(lambda: status().get('state') == 'idle')
+    open(t + '/render-node', 'w').close()
     check('playdir', pc('playdir', t + '/music', 'b.mp3').startswith('OK'))
     check('audio queue from file', wait(lambda: status().get('kind') == 'audio' and status().get('count') == '3' and status().get('index') == '1' and status().get('item', '').endswith('b.mp3')))
     check('music has no window', wait(lambda: '--idle=yes' in open(home + 'args').read()))
