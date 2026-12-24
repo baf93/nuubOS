@@ -60,6 +60,10 @@ def items():
             continue
         for c in set(re.findall(r'"([A-Z][A-Z0-9_]{2,})(?=\\t|\\n|"| )', src)):
             if c not in ('ERR', 'OK', 'END') and not c.endswith('_'):
+                # A word of a prefixed command ("APP_%s" + "CHECK"): the
+                # daemon's APP_CHECK is the item, not CHECK.
+                if 'daemon:%s:%s' % (ds[0], c) not in out and any(i.startswith('daemon:%s:' % ds[0]) and i.endswith('_' + c) for i in out):
+                    continue
                 out.add('daemon:%s:%s' % (ds[0], c))
     for d, c in re.findall(r'sock(?:_ok|_timeout)?\("([a-z]+)",\s*(?:&format!\()?"([A-Z][A-Z0-9_]{2,})', api):
         if d in daemons:

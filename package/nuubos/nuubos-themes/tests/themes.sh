@@ -1,9 +1,13 @@
 #!/bin/sh
 # Host test: nuubos-themectl validation, install/update/remove, selection.
 # Run: sh package/nuubos/nuubos-themes/tests/themes.sh [COMPILER]
-# (COMPILER: a host nuubos-theme-build, default the tools build in .cache)
+# (COMPILER: a host nuubos-theme-build, default the last build's, else the tools build in .cache)
 HERE="$(cd "$(dirname "$0")" && pwd)"
-BUILD="${1:-$HERE/../../../../.cache/nuubos/themec-target/release/nuubos-theme-build}"
+# The compiler of the last build (output/h700/host) when there is one:
+# the .cache tools build goes stale between builds.
+OUT="$HERE/../../../../output/h700/host/bin/nuubos-theme-build"
+[ -x "$OUT" ] || OUT="$HERE/../../../../.cache/nuubos/themec-target/release/nuubos-theme-build"
+BUILD="${1:-$OUT}"
 [ -x "$BUILD" ] || { echo "[SKIP] themes: no compiler at $BUILD"; exit 0; }
 CTL="$HERE/../src/nuubos-themectl"
 T="$(mktemp -d)"
@@ -20,7 +24,9 @@ done
 printf 'NUUBOS_USER_SETTINGS_VERSION=1\n' > "$R/state/users/$U/settings.conf"
 c() { NUUBOS_ROOT="$R" NUUBOS_THEME_BUILD="$BUILD" sh "$CTL" "$@"; }
 
-ck "built-ins valid and listed" '[ "$(c list | grep -c "^theme=")" = 14 ]'
+# Every built-in folder (the count grew with the example themes).
+NB=$(ls -d "$HERE/../src/themes"/*/ | wc -l)
+ck "built-ins valid and listed" '[ "$(c list | grep -c "^theme=")" = "$NB" ]'
 ck "default selected when none" 'c selected $U | grep -qx "id=nuubos"'
 mk() { mkdir -p "$T/$1"; printf "%s" "$2" > "$T/$1/theme.conf"; }
 GOOD='FORMAT=1

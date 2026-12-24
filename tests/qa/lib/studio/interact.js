@@ -53,6 +53,24 @@
       q('[data-key="ts-sc-style"]').click();
       await wait(50);
       say(!!q('.ts-overall') && !!q('[data-key="tl-font-ui"]'), 'Overall Style: shapes, fonts');
+      /* Sync off: a change waits on the page, Send hands it over. */
+      await wait(900);
+      const sent = [];
+      const act0 = window.act;
+      window.act = (n, a, o) => { if (n === 'theme.edit') sent.push(a); return act0(n, a, o); };
+      q('[data-key="ts-sync"]').click();
+      await wait(50);
+      tsEdit((x) => { x.description = 'sync probe'; });
+      await wait(900);
+      const send = q('[data-key="ts-send"]');
+      say(sent.length === 0 && !!send && !send.hidden && !q('.ts-sync').classList.contains('on'), 'sync off: the change waits, Send shown');
+      send.click();
+      await wait(100);
+      say(sent.length === 1 && send.hidden, 'Send: the change goes to the console');
+      q('[data-key="ts-sync"]').click();
+      await wait(50);
+      say(q('.ts-sync').classList.contains('on'), 'sync back on');
+      window.act = act0;
     } catch (e) { say(false, 'script: ' + e.message); }
     out();
   }, 2500);

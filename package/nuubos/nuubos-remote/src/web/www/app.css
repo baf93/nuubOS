@@ -630,3 +630,10 @@ body.studio #page { max-width: none; }
 .ts-sample { flex: none; display: block; }
 .ts-cel.ts-hidden { opacity: .28; }
 .ts-epiece > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Sync with the console (on: changes go to the console as they are made). */
+.ts-sync { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border-radius: 20px; background: var(--sc); color: var(--text-secondary, var(--text)); }
+.ts-sync .icon { width: 16px; height: 16px; }
+.ts-sync.on { background: var(--primary-container, var(--sc-high)); color: var(--text); }
+.ts-sync:not(.on) .icon { opacity: .5; }
+.ts-send[hidden] { display: none; }
+.ts.tl-live .ts-sync, .ts.tl-live .ts-send { display: none; }

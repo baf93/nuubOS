@@ -201,7 +201,7 @@ def jingle():
 
 
 def kapow():
-    """Comic-book page: a burst of rays, halftone dots, a few starbursts."""
+    """Comic-book page: a burst of rays, halftone dots, speed lines."""
     r = random.Random(1938)
     cx, cy = W * 0.5, H * 0.46
     defs = ('<radialGradient id="glow" cx="0.5" cy="0.46" r="0.75">'
@@ -230,9 +230,9 @@ def kapow():
             pts.append(f"{x + rr * math.cos(a):.0f},{y + rr * math.sin(a):.0f}")
         return (f'<polygon points="{" ".join(pts)}" fill="#0b0918" transform="translate(9,9)"/>'
                 f'<polygon points="{" ".join(pts)}" fill="{col}" stroke="#0b0918" stroke-width="6"/>')
-    for x, y, R, col in ((150, 140, 110, "#ffd23f"), (1790, 960, 140, "#ff4d6d"), (1760, 130, 70, "#3ec7ff"),
-                         (120, 950, 80, "#ffd23f")):
-        b.append(burst(x, y, R, col))
+    # No starbursts on the page (2026-12-24): in the corners every screen
+    # shape covered them by half with cards and bars; the comic look is the
+    # balloon, the POW sticker and the halftone.
     # Speed lines along the edges.
     for _ in range(40):
         y = r.uniform(0, H)

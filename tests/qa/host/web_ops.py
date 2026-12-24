@@ -108,6 +108,9 @@ def build_args(arm, root):
         'display.nightlight.schedule': {'start': '1260', 'end': '420'},
         'zt.join': {'network': '8056c2e21c000001'},
         'zt.leave': {'network': '8056c2e21c000001'},
+        'theme.edit': {'id': 'qa', 'json': '{}'},
+        'theme.duplicate': {'id': 'qa', 'name': 'QA copy'},
+        'studio.key': {'key': 'menu_up'},
     }
     args.update(special.get(op, {}))
     if op in ('scraper.bulk', 'time.set'):
@@ -118,6 +121,12 @@ def build_args(arm, root):
 def expected(arm, op):
     """(kind, target, prefix) of the backend the arm calls first."""
     t = arm['text']
+    # Theme Studio: the arm calls a function of its own (api.rs theme_edit,
+    # theme_duplicate, studio_view).
+    own = {'theme.edit': ('tool', 'nuubos-themectl', 'edit qa'), 'theme.duplicate': ('tool', 'nuubos-themectl', 'list'),
+           'studio.view': ('tool', 'nuubos-screenshot', '--quiet')}
+    if op in own:
+        return own[op]
     if op == 'remote.set':  # svc=ssh: tool; svc=web v=0: later()
         return ('tool', 'nuubos-remotectl', 'set ssh')
     m = re.search(r'\bjob\("([a-z0-9-]+)"|job\(if op == "files.copy" \{ "file-copy" \} else \{ "file-move" \}', t)
@@ -171,6 +180,13 @@ def serve_socket(path, name):
 TOOL = '''#!/bin/sh
 in=""; [ -t 0 ] || in="$(cat)"
 printf '%s\\t%s\\t%s\\n' "$(basename "$0")" "$*" "${in:+stdin}" >> "$QA_TOOLS_LOG"
+# The few answers an action reads back (Theme Studio): a screenshot file,
+# one theme in the list (its folder in QA_THEME_DIR), its source.
+case "$(basename "$0") $1" in
+"nuubos-screenshot --quiet") f="$2/qa-shot.png"; : > "$f"; echo "$f"; exit 0 ;;
+"nuubos-themectl list") printf 'theme=qa\\tQA\\t1\\tqa\\tqa\\t%s\\n' "$QA_THEME_DIR"; exit 0 ;;
+"nuubos-themectl source") echo '{"format": 2, "id": "qa", "name": "QA"}'; exit 0 ;;
+esac
 echo OK
 '''
 
@@ -249,7 +265,10 @@ def main():
         fake = subprocess.Popen([sys.executable, '-c', DBUS_SVC, addr, dlog] + svcs, stdout=subprocess.PIPE, text=True)
         procs.append(fake)
         fake.stdout.readline()
-        env = dict(os.environ, NUUBOS_ROOT=root, DBUS_SYSTEM_BUS_ADDRESS=addr, QA_TOOLS_LOG=tools_log)
+        theme_dir = root + '/usr/share/nuubos/themes/qa'
+        os.makedirs(theme_dir, exist_ok=True)
+        open(theme_dir + '/theme.json', 'w').write('{"format": 2, "id": "qa", "name": "QA"}\n')
+        env = dict(os.environ, NUUBOS_ROOT=root, DBUS_SYSTEM_BUS_ADDRESS=addr, QA_TOOLS_LOG=tools_log, QA_THEME_DIR=theme_dir)
         asock = root + '/run/nuubos/admin.sock'
         ad = subprocess.Popen([admind, '--socket', asock], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(tmp + '/admind.log', 'w'))
         procs.append(ad)

@@ -400,7 +400,7 @@ function tsBackground(o, colors) {
  * ink outline, hard shadow, caption, sticker and frame, the focus ring or
  * border and the focused card's lift. w, hh = card px, u = px per theme
  * pixel. */
-function tsGameCard(o, colors, w, hh, u, lit, title, extra) {
+function tsGameCard(o, colors, w, hh, u, lit, title, extra, ring) {
   const g = o ? tlComp(o, 'game_card').cur : {};
   const f = o ? tlComp(o, 'focus').cur : {};
   const rad = tsCornerPx(g.radius, o || {}, 10) * u;
@@ -419,7 +419,8 @@ function tsGameCard(o, colors, w, hh, u, lit, title, extra) {
     face.append(h('span', { class: 'ts-gcap', style: `font-size:${11 * u}px;background:${tsColor(g.caption_fill, colors) || colors.accent};color:${tsColor(g.caption_ink, colors) || ink || colors['accent-text'] || '#000'};${tilt}`, text: title }));
   }
   if (lit && g.sticker) face.append(h('img', { class: 'ts-gsticker', src: art(g.sticker), alt: '', draggable: 'false', style: tilt }));
-  if (lit) {
+  /* ring false: the list shows no focus ring (ThemeList.ring). */
+  if (lit && ring !== false) {
     const fw = (Number(f.width) || 3) * u;
     const fc = tsColor(f.color, colors) || colors['accent-light'] || colors.accent;
     face.style.outline = `${fw}px solid ${fc}`;
@@ -514,20 +515,12 @@ function tsEngineContent(e, r, colors, k, u, o) {
   const cols = lay === 'grid' ? (Number(e.columns) || Math.max(1, Math.floor((W + gap) / (cw + gap)))) : 1;
   const focus = center ? 2 : 0;
   const n = lay === 'grid' ? cols * Math.ceil(H / (ch + gap) + 1) : 14;
-  /* Whole cards only, as the console (home.slint ThemeListView): as many
-   * whole rows / cards as the list holds, the ring's room at the edge. */
-  const pad = 8 * u + Math.max(0, (zoom - 1) * Math.max(cw, ch) / 2);
-  const nvY = Math.max(1, Math.floor((H + gap - 2 * pad) / (ch + gap)));
-  const nvX = Math.max(1, Math.floor((W + gap - 2 * pad) / (cw + gap)));
-  const pY = Math.min(pad, Math.max(0, (H - (nvY * (ch + gap) - gap)) / 2));
-  const pX = Math.min(pad, Math.max(0, (W - (nvX * (cw + gap) - gap)) / 2));
   const gx = Math.max(0, (W - (cols * (cw + gap) - gap)) / 2);
   for (let i = 0; i < n; i++) {
     const d = i - focus;
     let x, y, op = 1;
     if (lay === 'grid') {
-      if (!center && Math.floor(i / cols) >= nvY) continue;
-      x = gx + (i % cols) * (cw + gap); y = (center ? 0 : pY) + Math.floor(i / cols) * (ch + gap);
+      x = gx + (i % cols) * (cw + gap); y = Math.floor(i / cols) * (ch + gap);
     } else if (lay === 'wheel') {
       const a = Math.max(-6, Math.min(6, d)) * 13 * Math.PI / 180;
       x = (W - cw) / 2 + (1 - Math.cos(a)) * W * 0.55; y = H / 2 - ch / 2 + d * (ch * 0.92 + gap);
@@ -536,11 +529,9 @@ function tsEngineContent(e, r, colors, k, u, o) {
       op = Math.min(Math.max(0, 1 - Math.abs(d) * 0.2), Math.max(0, Math.min(1, (edge + ch * 0.6) / (ch * 0.8))));
     } else if (lay === 'hero') { x = (W - cw) / 2 + d * W; y = (H - ch) / 2; }
     else if (lay === 'list' || vertical) {
-      if (!center && i >= nvY) continue;
-      x = (W - cw) / 2; y = (center ? H / 2 - ch / 2 : pY) + d * (ch + gap);
+      x = (W - cw) / 2; y = (center ? H / 2 - ch / 2 : 0) + d * (ch + gap);
     } else {
-      if (!center && i >= nvX) continue;
-      x = (center ? W / 2 - cw / 2 : pX) + d * (cw + gap); y = lay === 'shelf' ? H - ch : (H - ch) / 2;
+      x = (center ? W / 2 - cw / 2 : 8 * u) + d * (cw + gap); y = lay === 'shelf' ? H - ch : (H - ch) / 2;
     }
     if (x > W + cw || y > H + ch || x + cw < -cw || y + ch < -ch) continue;
     const lit = i === focus, z = lit ? zoom : lay === 'wheel' ? Math.max(0.55, 1 - Math.abs(d) * 0.12) : lay === 'shelf' ? 0.86 : 1;
@@ -575,7 +566,7 @@ function tsEngineContent(e, r, colors, k, u, o) {
     } else if (!t) {
       /* No design of its own: nuubOS's game card in game_card's style. */
       card.style.overflow = 'visible';
-      card.append(tsGameCard(o, colors, cw * z * k, ch * z * k, u * k, lit, TS_SAMPLE[i % TS_SAMPLE.length]));
+      card.append(tsGameCard(o, colors, cw * z * k, ch * z * k, u * k, lit, TS_SAMPLE[i % TS_SAMPLE.length], '', e.ring));
     } else {
       const sx = cw * z * k / Number((e.item || [120])[0]), sy = ch * z * k / Number((e.item || [0, 160])[1]);
       const pv = (v, full, sc) => (typeof v === 'string' && /%$/.test(v) ? parseFloat(v) / 100 * full : Number(v || 0) * sc);
@@ -586,7 +577,7 @@ function tsEngineContent(e, r, colors, k, u, o) {
         const pw = cw * z * k, ph = ch * z * k;
         const n2 = h('div', { class: 'ts-epiece', style: `left:${pv(te.pos && te.pos[0], pw, sx)}px;top:${pv(te.pos && te.pos[1], ph, sy)}px;width:${pv(te.size && te.size[0], pw, sx)}px;height:${pv(te.size && te.size[1], ph, sy)}px;opacity:${te.opacity === undefined ? 1 : te.opacity}` });
         const rad = (Number(te.radius) || 0) * sy + 'px';
-        if (te.kind === 'cover') { n2.style.background = `linear-gradient(160deg, ${colors.accent}55, ${colors.surface})`; n2.style.borderRadius = rad; if (Number(te.border_w)) n2.style.boxShadow = `inset 0 0 0 ${Number(te.border_w) * sy}px ${tsColor(te.border, colors) || colors.accent}`; }
+        if (te.kind === 'cover') { n2.style.background = `radial-gradient(${te.fit === 'stretch' ? 'ellipse 22% 30%' : 'circle 22%'} at 50% 42%, ${colors.text}aa 98%, transparent 100%), linear-gradient(160deg, ${colors.accent}55, ${colors.surface})`; n2.style.borderRadius = rad; if (Number(te.border_w)) n2.style.boxShadow = `inset 0 0 0 ${Number(te.border_w) * sy}px ${tsColor(te.border, colors) || colors.accent}`; }
         if (te.kind === 'rect') tsPaintRect(n2, te, colors, sy);
         if (te.kind === 'image' && te.image) n2.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + te.image, 300), alt: '', draggable: 'false', style: `width:100%;height:100%;object-fit:${{ cover: 'cover', stretch: 'fill' }[te.fit] || 'contain'};border-radius:${(Number(te.radius) || 0) * sy}px` }));
         if (te.kind === 'text') {
@@ -655,7 +646,9 @@ function tsElementNode(o, e, r, colors, k, sample) {
     const cbw = e.kind === 'cover' ? (Number(e.border_w) || 0) * uk : 0;
     node.style.justifyContent = 'center';
     node.append(h('i', { class: 'ts-sample', style: `width:${pw}px;height:${ph}px;border-radius:${(Number(e.radius) || 0) * uk}px;`
-      + `background:linear-gradient(160deg, ${colors.accent}, ${colors.surface} 70%);`
+      /* A round sun: kept round when the picture keeps its shape, an
+       * ellipse when it is stretched. */
+      + `background:radial-gradient(${e.fit === 'stretch' ? 'ellipse 22% 30%' : `circle ${Math.min(pw, ph) * 0.22}px`} at 50% 42%, ${colors.text}cc 98%, transparent 100%), linear-gradient(160deg, ${colors.accent}, ${colors.surface} 70%);`
       + (cbw ? `box-shadow:inset 0 0 0 ${cbw}px ${tsColor(e.border, colors) || colors.accent};` : '') }));
   } else if (e.kind === 'caption') {
     node.style.justifyContent = { center: 'center', right: 'flex-end' }[e.align] || 'flex-start';
@@ -732,7 +725,10 @@ function tsElementNode(o, e, r, colors, k, sample) {
      * placeholder here. */
     const x = tsKindOf(e);
     node.classList.add('ts-piece');
-    node.style.color = colors.text;
+    if (TS_BAR_KINDS.includes(e.kind)) node.style.justifyContent = { center: 'center', right: 'flex-end' }[e.align] || 'flex-start';
+    /* An icon of the bar in the element's colour, else the bar's
+     * (home.slint TopBarItem icon-ink). */
+    node.style.color = TS_BAR_KINDS.includes(e.kind) ? (tsColor(e.color, colors) || tsColor(tlComp(o, 'top_bar').cur.text, colors) || colors.text) : colors.text;
     node.append(icon(x ? x.icon : 'layer-group'), h('span', { text: e.kind === 'hint' ? tlWord(e.bind || 'confirm') : x ? x.label() : e.kind }));
   }
   return node;
@@ -1652,6 +1648,39 @@ function tsPaint() {
   root.querySelector('.ts-right').replaceChildren(...(panel || tsScenePanel(o, sc)));
 }
 
+/* Sync with the console: on, every change goes to the console as it is
+ * made (the console shows it); off, changes wait on this page for Send
+ * (remembered by the browser). */
+const TS_SYNC_KEY = 'nuubos.studio.sync';
+function tsSyncOn() {
+  try { return localStorage.getItem(TS_SYNC_KEY) !== 'off'; } catch (e) { return true; }
+}
+function tsHold() { return !!(TS.root && TS.root.isConnected && !tsSyncOn()); }
+function tsSend() { if (TE.pending) teSchedule(TE.render, true); }
+function tsSetSync(on) {
+  try { localStorage.setItem(TS_SYNC_KEY, on ? 'on' : 'off'); } catch (e) { /* stays for this visit */ }
+  if (on) tsSend();
+  tsPaintSync();
+}
+function tsPaintSync() {
+  if (!TS.root) return;
+  const on = tsSyncOn();
+  const b = TS.root.querySelector('.ts-sync');
+  if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.title = T(on ? 'ts_sync_on_hint' : 'ts_sync_off_hint'); }
+  const send = TS.root.querySelector('.ts-send');
+  if (send) send.hidden = on || !TE.pending;
+}
+window.addEventListener('beforeunload', (ev) => { if (TE.pending) { ev.preventDefault(); ev.returnValue = ''; } });
+/* Leaving the Studio sends what waits (as it was held: the next page may
+ * load another theme into TE). */
+window.addEventListener('hashchange', () => {
+  if (!TE.pending || !TE.held || location.hash.includes('/themes/' + TE.held.id)) return;
+  const held = TE.held;
+  TE.pending = false;
+  TE.held = null;
+  act('theme.edit', held, { quiet: true }).catch(() => {});
+});
+
 function tsScene(id) {
   TS.scene = id;
   TS.sel = null;
@@ -1674,8 +1703,11 @@ function themeStudio(id) {
           on: { click: () => { TS.cls = c; tsPaint(); } } }))),
         h('button', { type: 'button', class: 'ts-icon ts-undo', title: T('ts_undo'), on: { click: () => tsUndo(false) } }, icon('rotate-left')),
         h('button', { type: 'button', class: 'ts-icon ts-redo', title: T('ts_redo'), on: { click: () => tsUndo(true) } }, icon('rotate')),
+        h('button', { type: 'button', class: 'ts-sync', data: { key: 'ts-sync' }, on: { click: () => tsSetSync(!tsSyncOn()) } },
+          icon('tv'), h('span', { text: T('ts_sync') })),
+        button(T('ts_send'), () => tsSend(), { icon: 'check', key: 'ts-send', cls: 'ts-send primary' }),
         h('button', { type: 'button', class: 'ts-icon ts-help', title: T('ts_guide_title'), data: { key: 'ts-guide' }, on: { click: () => tsGuide(true) } }, icon('circle-info')),
-        button(T('ts_try'), () => tlMode('live'), { icon: 'tv', key: 'tl-mode-live', cls: 'ts-try' }),
+        button(T('ts_try'), () => { tsSend(); tlMode('live'); }, { icon: 'tv', key: 'tl-mode-live', cls: 'ts-try' }),
         button(T('ts_back_canvas'), () => tlMode('shapes'), { icon: 'pen', key: 'tl-mode-shapes', cls: 'ts-back primary' })),
       h('div', { class: 'ts-body' },
         h('aside', { class: 'ts-left' }),
@@ -1700,6 +1732,7 @@ function themeStudio(id) {
   /* A fresh picture each time the studio is put on the page (not on the
    * re-renders while it is shown): the console may have moved since. */
   if (!TS.root.isConnected && TL.mode === 'live') setTimeout(() => tlRefresh(0), 0);
+  setTimeout(tsPaintSync, 0);
   if (TS.wantScene) {
     TS.scene = tsSceneOf(TS.wantScene).id;
     if (tsSceneOf(TS.scene).kind === 'layout') TS.page = TS.scene;

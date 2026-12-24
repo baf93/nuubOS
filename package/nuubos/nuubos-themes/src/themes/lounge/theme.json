@@ -147,7 +147,7 @@
           "id": "sys",
           "kind": "list",
           "bind": "systems",
-          "layout": "wheel",
+          "layout": "list",
           "pos": [
             "3%",
             50
@@ -157,10 +157,9 @@
             376
           ],
           "item": [
-            150,
-            54
+            200,
+            48
           ],
-          "focus_scale": 1.15,
           "wrap": true,
           "ring": false,
           "nav": {
@@ -214,7 +213,9 @@
               "font_size": 11,
               "color": "text-secondary"
             }
-          ]
+          ],
+          "center": true,
+          "gap": 6
         },
         {
           "id": "title",
@@ -222,14 +223,16 @@
           "bind": "system.name",
           "pos": [
             "41%",
-            56
+            40
           ],
           "size": [
             "56%",
-            52
+            72
           ],
-          "font_size": 38,
-          "weight": 800
+          "font_size": 30,
+          "weight": 800,
+          "wrap": true,
+          "valign": "bottom"
         },
         {
           "id": "count",
@@ -237,7 +240,7 @@
           "bind": "system.count",
           "pos": [
             "41%",
-            110
+            114
           ],
           "size": [
             "56%",
@@ -380,7 +383,7 @@
   "overrides": {
     "1:1": {
       "title": {
-        "font_size": 30
+        "font_size": 22
       }
     }
   }

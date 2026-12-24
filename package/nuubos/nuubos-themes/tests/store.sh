@@ -9,7 +9,10 @@ ROOT=$(cd "$(dirname "$0")/../../../.." && pwd)
 T=$(mktemp -d)
 PORT=$((20000 + $$ % 20000))
 fail() { echo "[FAIL] $*"; kill "$SRV" 2>/dev/null; rm -rf "$T"; exit 1; }
-export NUUBOS_THEME_BUILD="$1" NUUBOS_RELEASE_PUBKEY="$T/key.pub"
+# COMPILER: default the last build's (HOST-1 runs it without arguments).
+B="${1:-$ROOT/output/h700/host/bin/nuubos-theme-build}"
+[ -x "$B" ] || { echo "[SKIP] store: no compiler at $B"; rm -rf "$T"; exit 0; }
+export NUUBOS_THEME_BUILD="$B" NUUBOS_RELEASE_PUBKEY="$T/key.pub"
 PHRASE=$(python3 "$ROOT/tools/ota/release-key.py" new | sed -n 's/^    //p' | head -n 1)
 [ -n "$PHRASE" ] || fail "test key"
 export NUUBOS_RELEASE_PASSPHRASE="$PHRASE"

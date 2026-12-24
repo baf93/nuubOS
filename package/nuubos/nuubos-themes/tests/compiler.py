@@ -5,7 +5,10 @@ import json, os, shutil, struct, subprocess, sys, tempfile, zlib
 
 here = os.path.dirname(os.path.abspath(__file__))
 builtins = os.path.join(here, '..', 'src', 'themes')
-exe = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, '..', '..', '..', '..', '.cache', 'nuubos', 'themec-target', 'release', 'nuubos-theme-build')
+# The compiler of the last build (output/h700/host) when there is one: the
+# .cache tools build goes stale between builds.
+out = os.path.join(here, '..', '..', '..', '..', 'output', 'h700', 'host', 'bin', 'nuubos-theme-build')
+exe = sys.argv[1] if len(sys.argv) > 1 else out if os.access(out, os.X_OK) else os.path.join(here, '..', '..', '..', '..', '.cache', 'nuubos', 'themec-target', 'release', 'nuubos-theme-build')
 t = tempfile.mkdtemp()
 fails = 0
 

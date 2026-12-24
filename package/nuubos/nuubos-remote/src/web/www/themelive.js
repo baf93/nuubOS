@@ -761,6 +761,10 @@ function tlElementPanel(o, colors) {
       tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], e0.weight, (v) => set((t) => { if (v) t.weight = v; else delete t.weight; }), 'tl-ww'),
       ...tsTextFont(e0, set, 'tl-wf-'));
   }
+  /* The bar's icons: their colour (the bar's when unset). */
+  if (['wifi', 'battery', 'controllers', 'audio'].includes(e0.kind)) {
+    extra.push(tsSwatch(T('ts_bg_color'), e0.color, colors, (v) => set((t) => { if (v) t.color = v; else delete t.color; })));
+  }
   if (e0.kind === 'hint') {
     extra.push(tlSeg(T('ts_hint_show'), [['both', T('ts_hint_both')], ['icon', T('ts_hint_icon')], ['label', T('ts_hint_label')]], e0.show || 'both',
       (v) => v && set((t) => { if (v === 'both') delete t.show; else t.show = v; }), 'tl-hs-'),

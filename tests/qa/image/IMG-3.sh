@@ -34,7 +34,7 @@ OWN="usr/lib/nuubos/ports-compat usr/lib/nuubos/xwayland"
 needed_missing() {  # needed_missing FIND-ROOT [EXTRA-DIR]
     local prune=()
     [ "$1" = . ] && prune=(-path ./usr/lib/nuubos/ports-compat -prune -o -path ./usr/lib/nuubos/xwayland -prune -o
-        -path ./usr/bin/xkbcomp -prune -o)
+        -path ./usr/bin/xkbcomp -prune -o -path ./usr/lib/jvm -prune -o)
     (cd "$T" && find "$1" -path ./usr/lib/steamlink-runtime -prune -o -path ./usr/lib/gconv -prune -o "${prune[@]}" \
             -type f \( -perm -u+x -o -name '*.so*' \) -print0 |
         xargs -0 "$RE" -d 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u |
@@ -45,6 +45,15 @@ needed_missing() {  # needed_missing FIND-ROOT [EXTRA-DIR]
 if [ -d "$T" ] && [ -x "$RE" ]; then
     missing="$(needed_missing .)"
     check "every NEEDED library present${missing:+: $missing}" test -z "$missing"
+    # The J2ME Java runtime (usr/lib/jvm) loads its libraries from its own
+    # folders ($ORIGIN): each one in the JRE or the system.
+    if [ -d "$T/usr/lib/jvm" ]; then
+        missing="$(cd "$T" && find usr/lib/jvm -type f \( -perm -u+x -o -name '*.so*' \) -print0 | xargs -0 "$RE" -d 2>/dev/null |
+            sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u | while read -r l; do
+                [ -e "lib/$l" ] || [ -e "usr/lib/$l" ] || [ -n "$(find usr/lib/jvm -name "$l" -print -quit)" ] || printf '%s ' "$l"
+            done)"
+        check "jvm: every NEEDED library in the Java runtime or the system${missing:+: $missing}" test -z "$missing"
+    fi
     for d in $OWN; do
         [ -d "$T/$d" ] || continue
         missing="$(needed_missing "./$d" "$d")"

@@ -292,7 +292,8 @@ try:
     st = sc('provider', 'status')
     check('search-only systems listed with their names',
           any(l.startswith('systems=') and ',ps2,' in ',' + l[8:] + ',' and ',3ds,' in ',' + l[8:] + ',' for l in st.splitlines())
-          and 'search_only=ps2:PlayStation 2,psvita:PlayStation Vita,gamecube:GameCube,wii:Wii,3ds:Nintendo 3DS\n' in st)
+          # 3DS is a library system since Pocket Native (2026-12-22).
+          and 'search_only=ps2:PlayStation 2,psvita:PlayStation Vita,gamecube:GameCube,wii:Wii\n' in st)
     check('search-only system stored', sc('search-system', daytona, 'ps2').startswith('OK')
           and 'search_system=ps2' in meta('Daytona USA', 'psp'))
     os.remove(run + '/scraper/calls.log')

@@ -3589,6 +3589,9 @@ export struct ThemeList {
     ring: bool,
     /* false: no cover art on nuubOS's cards (titles only). */
     covers: bool,
+    /* Another list follows this one: its chosen card stays marked
+     * while the focus is elsewhere; other lists show no focus then. */
+    led: bool,
     center: bool,
     vertical: bool,
     items: [HomeCard],
@@ -4022,6 +4025,10 @@ component ThemeWords inherits Rectangle {
     in property <color> ink;
     in property <int> weight: 400;
     property <length> drop: max(1px, root.size * 0.07);
+    /* Several lines that do not fit: from the top, the last one elided
+     * (centred, the box showed a middle line, the user 2026-12-24). */
+    property <bool> tall: root.el.wrap && main.preferred-height > root.height;
+    property <TextVerticalAlignment> va: root.tall || root.el.valign == 1 ? TextVerticalAlignment.top : root.el.valign == 2 ? TextVerticalAlignment.bottom : TextVerticalAlignment.center;
     if root.el.tshadow.alpha > 0: Text {
         x: root.drop; y: root.drop; width: parent.width; height: parent.height;
         text: root.words;
@@ -4031,11 +4038,11 @@ component ThemeWords inherits Rectangle {
         font-family: Look.font(root.el.title-font);
         letter-spacing: root.el.spacing;
         horizontal-alignment: root.el.align == 1 ? center : root.el.align == 2 ? right : left;
-        vertical-alignment: root.el.valign == 1 ? top : root.el.valign == 2 ? bottom : center;
+        vertical-alignment: root.va;
         wrap: root.el.wrap ? word-wrap : no-wrap;
         overflow: elide;
     }
-    Text {
+    main := Text {
         width: parent.width; height: parent.height;
         text: root.words;
         color: root.ink;
@@ -4044,7 +4051,7 @@ component ThemeWords inherits Rectangle {
         font-family: Look.font(root.el.title-font);
         letter-spacing: root.el.spacing;
         horizontal-alignment: root.el.align == 1 ? center : root.el.align == 2 ? right : left;
-        vertical-alignment: root.el.valign == 1 ? top : root.el.valign == 2 ? bottom : center;
+        vertical-alignment: root.va;
         wrap: root.el.wrap ? word-wrap : no-wrap;
         overflow: elide;
     }
@@ -4426,6 +4433,7 @@ component ThemeTitleCard inherits Rectangle {
     }
 }
 
+
 component ThemeListView inherits Rectangle {
     in property <ThemeList> l;
     in property <string> unavailable-label;
@@ -4444,26 +4452,11 @@ component ThemeListView inherits Rectangle {
     property <length> run-y: (root.l.layout == 1 ? ceil(root.l.count / root.cols) : root.l.count) * root.sy - root.l.gap;
     /* Room for the focus ring and the scaled card at the list's edges. */
     property <length> pad: 8px + max(0px, (root.l.scale - 1) * max(root.l.iw, root.l.ih) / 2);
-    /* Whole cards only (the user 2026-12-24, rows cut by the list's
-     * edge): a list that does not fit shows as many whole rows / cards
-     * as its size holds and scrolls by one, keeping one ahead of the
-     * focus; the others fade out. A list that fits sits in its room. */
-    property <int> rows-n: root.l.layout == 1 ? ceil(root.l.count / root.cols) : root.l.count;
     property <int> frow: root.l.layout == 1 ? floor(root.f / root.cols) : root.f;
-    property <bool> fit-y: root.run-y <= root.height;
-    property <int> nvis-y: max(1, floor((root.height + root.l.gap - 2 * root.pad) / root.sy));
-    property <int> top-row: root.fit-y ? 0 : clamp(root.frow - max(0, root.nvis-y - 2), 0, max(0, root.rows-n - root.nvis-y));
-    property <length> pv: root.fit-y ? min(root.pad, (root.height - root.run-y) / 2)
-        : min(root.pad, max(0px, (root.height - (root.nvis-y * root.sy - root.l.gap)) / 2));
-    property <bool> fit-x: root.run-x <= root.width;
-    property <int> nvis-x: max(1, floor((root.width + root.l.gap - 2 * root.pad) / root.sx));
-    property <int> left-i: root.fit-x ? 0 : clamp(root.f - max(0, root.nvis-x - 2), 0, max(0, root.l.count - root.nvis-x));
-    property <length> ph: root.fit-x ? min(root.pad, (root.width - root.run-x) / 2)
-        : min(root.pad, max(0px, (root.width - (root.nvis-x * root.sx - root.l.gap)) / 2));
     property <length> scroll-x: root.l.center ? root.f * root.sx - (root.width - root.l.iw) / 2
-        : root.left-i * root.sx - root.ph;
+        : max(0px - root.pad, min(root.f * root.sx - root.lead-x, root.run-x - root.width + root.pad));
     property <length> scroll-y: root.l.center ? root.frow * root.sy - (root.height - root.l.ih) / 2
-        : root.top-row * root.sy - root.pv;
+        : max(0px - root.pad, min(root.frow * root.sy - root.lead-y, root.run-y - root.height + root.pad));
     property <length> grid-x: max(0px, (root.width - (root.cols * root.sx - root.l.gap)) / 2);
     for card[j] in root.l.items: item := Rectangle {
         property <int> i: root.l.first + j;
@@ -4497,13 +4490,13 @@ component ThemeListView inherits Rectangle {
         y: self.lay == 5 ? self.by - (self.height - root.l.ih) : self.by - (self.height - root.l.ih) / 2;
         /* A wheel fades out before the list's edge, never cut. */
         property <length> edge: min(self.by, root.height - self.by - root.l.ih);
-        property <bool> shown: root.l.center || self.lay == 4 ? true
-            : self.lay == 1 || self.down ? (root.fit-y || (floor(self.lay == 1 ? self.i / root.cols : self.i) >= root.top-row && floor(self.lay == 1 ? self.i / root.cols : self.i) < root.top-row + root.nvis-y))
-            : (root.fit-x || (self.i >= root.left-i && self.i < root.left-i + root.nvis-x));
-        opacity: self.lay == 3 ? min(max(0, 1 - abs(self.d) * 0.2), clamp((self.edge + root.l.ih * 0.6) / (root.l.ih * 0.8), 0, 1))
-            : self.shown ? 1 : 0;
+        opacity: self.lay == 3 ? min(max(0, 1 - abs(self.d) * 0.2), clamp((self.edge + root.l.ih * 0.6) / (root.l.ih * 0.8), 0, 1)) : 1;
         animate opacity { duration: 120ms * Motion.factor; }
-        visible: self.lay == 3 ? abs(self.d) <= 5 : self.lay == 4 ? abs(self.d) <= 1 : true;
+        /* Out of view by more than one row / card: not drawn at all (a
+         * system's 60 games of 4 pieces each animated off screen). */
+        visible: self.lay == 3 ? abs(self.d) <= 5 : self.lay == 4 ? abs(self.d) <= 1
+            : self.lay == 1 || self.down ? self.by > 0px - 2 * root.sy && self.by < root.height + root.sy
+            : self.bx > 0px - 2 * root.sx && self.bx < root.width + root.sx;
         animate x, y, width, height { duration: 170ms * Motion.factor; easing: cubic-bezier(0.2, 0.0, 0.0, 1.0); }
         if item.near && root.l.tmpl.length == 0 && item.down: ThemeRowCard {
             width: parent.width; height: parent.height;
@@ -4543,7 +4536,7 @@ component ThemeListView inherits Rectangle {
         /* The chosen card of a list the focus has left (a system whose
          * games another list shows): a quiet mark, so the choice stays
          * visible. */
-        if item.on && !root.l.active && root.l.items.length > 1: Rectangle {
+        if item.on && !root.l.active && root.l.led && root.l.items.length > 1: Rectangle {
             x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
             border-radius: 12px;
             border-width: 2px;
@@ -4551,6 +4544,7 @@ component ThemeListView inherits Rectangle {
         }
     }
 }
+
 
 export component HomeWindow inherits Window {
     /* Lifecycle splash (boot, restart, power off), drawn by src/splash.rs:
@@ -4727,7 +4721,16 @@ export component HomeWindow inherits Window {
     in-out property <bool> theme-library-on: false;
     in-out property <ThemeList> theme-library;
     in-out property <HomeCard> theme-focus-card;
+    /* The engine's last focused game / system: game.* and system.*
+     * elements keep showing them while the focus is on an app or a
+     * collection (Kapow's balloon went empty, the user 2026-12-24). */
+    in-out property <HomeCard> theme-game-card;
+    in-out property <bool> theme-game-ok;
+    in-out property <HomeCard> theme-sys-card;
+    in-out property <bool> theme-sys-ok;
     in-out property <bool> theme-focus-valid: false;
+    /* The source of the engine's focused list (section.title). */
+    in-out property <string> theme-active-bind;
     in-out property <bool> theme-rows-info: true;
     in-out property <bool> theme-rows-titles: true;
     in-out property <bool> theme-list-info: true;
@@ -4859,6 +4862,11 @@ export component HomeWindow inherits Window {
         : root.home-row == 1 ? root.home-systems.length > 0
         : root.home-row == 2 ? root.home-collections.length > 0
         : root.home-apps.length > 0;
+    property <bool> engine-home: root.theme-engine && !root.library-open && !root.find-open;
+    property <bool> g-keep: root.engine-home && root.theme-game-ok && !(root.home-focus-valid && root.home-focused.kind == 0);
+    property <HomeCard> g-card: root.g-keep ? root.theme-game-card : root.home-focused;
+    property <bool> s-keep: root.engine-home && root.theme-sys-ok
+        && !(root.home-focus-valid && (root.home-focused.kind == 0 || root.home-focused.kind == 3));
     /* The theme's live elements and its own bars (theming.md "Everything
      * is an element"). */
     property <ThemeLive> theme-live: {
@@ -4866,16 +4874,20 @@ export component HomeWindow inherits Window {
         clock: root.topbar-time, controllers: root.topbar-controllers, wifi: root.wifi-state,
         battery: root.battery-percent, battery-state: root.battery-state, battery-label: root.battery-label,
         saver: root.system-effective-profile == "battery-saver", bt-audio: root.audio-bluetooth-available, muted: root.audio-muted,
-        game-ok: root.home-focus-valid && root.home-focused.kind == 0,
-        sys-name: root.library-open ? root.library-title
+        game-ok: root.g-keep || (root.home-focus-valid && root.home-focused.kind == 0),
+        sys-name: root.library-open ? root.library-title : root.s-keep ? root.theme-sys-card.title
             : !root.home-focus-valid ? "" : root.home-focused.kind == 3 ? root.home-focused.title : root.home-focused.system-name,
-        sys-count: root.library-open ? root.library-detail : root.home-focus-valid && root.home-focused.kind == 3 ? root.home-focused.detail : "",
+        sys-count: root.library-open ? root.library-detail : root.s-keep ? root.theme-sys-card.detail
+            : root.home-focus-valid && root.home-focused.kind == 3 ? root.home-focused.detail : "",
         section: root.library-open ? root.library-title
+            : root.theme-engine ? (root.theme-active-bind == "recent" ? root.i18n-strings[0] : root.theme-active-bind == "systems" ? root.i18n-strings[840]
+                : root.theme-active-bind == "collections" ? root.i18n-strings[537] : root.theme-active-bind == "apps" ? root.i18n-strings[135]
+                : root.theme-active-bind == "games" ? root.i18n-strings[149] : "")
             : root.home-row == 0 ? root.i18n-strings[0] : root.home-row == 1 ? root.i18n-strings[840]
             : root.home-row == 2 ? root.i18n-strings[537] : root.i18n-strings[135],
-        game-name: root.home-focused.title, game-system: root.home-focused.system-name,
-        game-last: root.home-focused.last-played, game-time: root.home-focused.play-time,
-        cover: root.home-focused.cover, has-cover: root.home-focus-valid && root.home-focused.kind == 0 && root.home-focused.has-cover,
+        game-name: root.g-card.title, game-system: root.g-card.system-name,
+        game-last: root.g-card.last-played, game-time: root.g-card.play-time,
+        cover: root.g-card.cover, has-cover: root.g-keep ? root.g-card.has-cover : root.home-focus-valid && root.home-focused.kind == 0 && root.home-focused.has-cover,
         confirm-on: root.home-focus-valid,
         confirm-label: root.home-focused.kind == 0 ? root.i18n-strings[413] : root.i18n-strings[414],
         select-face: root.select-face-position,
@@ -4885,7 +4897,7 @@ export component HomeWindow inherits Window {
         back-on: root.library-open || root.home-apps-page, back-label: root.i18n-strings[186], back-face: root.back-face-position,
         find-label: root.i18n-strings[828], settings-on: !root.library-open, settings-label: root.i18n-strings[3],
         menu-label: root.i18n-strings[187],
-        game-meta: root.home-focused.detail,
+        game-meta: root.g-card.detail,
     };
     /* On Game Details the game is the one open there. */
     property <ThemeLive> theme-live-details: {

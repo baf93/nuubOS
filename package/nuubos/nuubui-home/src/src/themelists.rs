@@ -134,6 +134,9 @@ struct Engine {
     lists: Vec<Live>,
     active: usize,
     model: Option<Rc<VecModel<ThemeList>>>,
+    /* The games / systems list used last (game.* / system.* elements). */
+    last_games: Option<usize>,
+    last_systems: Option<usize>,
 }
 
 thread_local! {
@@ -189,6 +192,7 @@ pub fn configure(ui: &HomeWindow, specs: Vec<ListSpec>, u: f32) {
         e.model = None;
     });
     ui.set_theme_engine(on);
+    ENGINE.with(|e| { let mut e = e.borrow_mut(); e.last_games = None; e.last_systems = None; });
     if on {
         refresh(ui);
     } else {
@@ -305,11 +309,23 @@ fn publish(ui: &HomeWindow) {
     let rows: Vec<ThemeList> = ENGINE.with(|e| {
         let mut e = e.borrow_mut();
         let active = e.active;
+        /* Lists another one follows (scope "follow:<id>"): their chosen
+         * card stays marked while the focus is elsewhere. */
+        let led: Vec<String> = e.lists.iter().filter_map(|l| l.spec.scope.strip_prefix("follow:").map(str::to_owned)).collect();
         let mut rows = vec![];
         for (i, l) in e.lists.iter_mut().enumerate() {
             let len = l.cards.len();
-            let first = l.focus.saturating_sub(WINDOW_BEFORE);
-            let last = (l.focus + WINDOW_AFTER + 1).min(len);
+            /* The window moves only when the focus nears its ends (the
+             * user 2026-12-24, lists' animations): a step inside it keeps
+             * the cards in place, so they slide instead of being rebuilt
+             * at every press. */
+            let span = WINDOW_BEFORE + WINDOW_AFTER + 1;
+            let mut first = l.first.min(len);
+            let end = (first + span).min(len);
+            if l.focus < first || l.focus >= end || (first > 0 && l.focus < first + 8) || (end < len && l.focus + 8 >= end) {
+                first = l.focus.saturating_sub(WINDOW_BEFORE);
+            }
+            let last = (first + span).min(len);
             let games = l.spec.bind == "games";
             let window: Vec<HomeCard> = l.cards[first.min(len)..last]
                 .iter()
@@ -354,6 +370,7 @@ fn publish(ui: &HomeWindow) {
                 scale: l.spec.scale,
                 ring: l.spec.ring,
                 covers: l.spec.covers,
+                led: led.contains(&l.spec.id),
                 center,
                 vertical: l.spec.vertical,
                 items: ModelRc::from(l.items.clone()),
@@ -376,8 +393,29 @@ fn publish(ui: &HomeWindow) {
         }
     }
     crate::library::follow_background(ui);
+    let bind = ENGINE.with(|e| { let e = e.borrow(); e.lists.get(e.active).map(|l| l.spec.bind.clone()).unwrap_or_default() });
+    ui.set_theme_active_bind(bind.into());
     match focused(ui) {
         Some(c) => {
+            /* game.* / system.* while the focus is on an app or a
+             * collection: the chosen card of the games (recent) / systems
+             * list used last, else of the first one (the user 2026-12-24:
+             * Kapow's balloon went empty). */
+            let (g, sy) = ENGINE.with(|e| {
+                let mut e = e.borrow_mut();
+                let a = e.active;
+                let kind_of = |l: &Live| l.cards.get(l.focus).map(|c| c.kind);
+                if e.lists.get(a).and_then(kind_of) == Some(0) { e.last_games = Some(a); }
+                if e.lists.get(a).and_then(kind_of) == Some(3) { e.last_systems = Some(a); }
+                let pick = |last: Option<usize>, kind: i32| last.filter(|&i| e.lists.get(i).and_then(kind_of) == Some(kind))
+                    .or_else(|| e.lists.iter().position(|l| kind_of(l) == Some(kind)))
+                    .and_then(|i| e.lists[i].cards.get(e.lists[i].focus).cloned());
+                (pick(e.last_games, 0), pick(e.last_systems, 3))
+            });
+            ui.set_theme_game_ok(g.is_some());
+            if let Some(g) = g { ui.set_theme_game_card(g); }
+            ui.set_theme_sys_ok(sy.is_some());
+            if let Some(sy) = sy { ui.set_theme_sys_card(sy); }
             ui.set_theme_focus_card(c);
             ui.set_theme_focus_valid(true);
         }
@@ -576,6 +614,7 @@ pub fn configure_library(ui: &HomeWindow, spec: Option<ListSpec>, u: f32) {
         scale: spec.scale,
         ring: spec.ring,
         covers: spec.covers,
+        led: false,
         center,
         vertical: spec.vertical,
         items: ModelRc::default(),
