@@ -40,3 +40,9 @@ Same sandbox and session, launched by emud for a library game (`LAUNCH_EMULATOR`
 ## Not done
 - Syncthing: an app that syncs saves (RomM/Grout) and Syncthing on the same folder are not coordinated; the user picks one per folder.
 - No installer, no store for user apps: the user copies the folder and the manifest (wiki "External Applications"). The image's own downloads (GET=) are only for applications nuubOS names.
+
+## DraStic (planned for 1.2, user 2026-12-24; nothing written yet)
+- Wanted on H700 (64-bit build) and on the Miyoo Mini Flip (32-bit build), where melonDS is expected to be too slow (not measured). melonDS stays the default.
+- Closed source, free of charge since March 2024, no redistribution licence found. No official Linux ARM download found either (2026-12-24: drastic-ds.com answered with an empty page). So the image ships no copy and `GET=` is not used, unless an official source turns up: the user copies the files to the card or uploads them in the web admin, like BIOS files, and nuubOS then offers DraStic among the DS emulators.
+- Ours to write: the launcher (screen, buttons, saves in the profile, Quick Menu pause/quit at least). We cannot patch it: states and options from the Quick Menu are to be checked. A community project with hook libraries for H700 (Knulli): github.com/trngaje/advanced_drastic (licence and contents not checked).
+- First on the Mini Flip: measure PS1 with our core, and DS with melonDS against DraStic.

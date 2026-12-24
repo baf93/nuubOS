@@ -99,6 +99,8 @@ on the wiki.
   runs unattended, managed remotely through an authenticated API.
 - Raspberry Pi support.
 - Miyoo Mini Flip support, with the systems its hardware can run well.
+- DraStic for Nintendo DS as an optional emulator that you add yourself; melonDS stays
+  the default.
 
 ## Later
 
