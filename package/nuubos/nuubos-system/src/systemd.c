@@ -657,7 +657,6 @@ static void run_poweroff(struct runtime_state *st)
     lighting_shutdown("poweroff");
     notify_ui_lifecycle("poweroff");
     run_pre_power_hook("poweroff");
-    usleep(500000); /* Intentional presentation interval for the shutdown curtain. */
     mark_shutting_down();
     if (run_argv(argv) != 0)
         lighting_wake(); /* Power off failed: lights back on. */
@@ -670,7 +669,6 @@ static void run_restart(struct runtime_state *st)
     lighting_shutdown("restart");
     notify_ui_lifecycle("reboot");
     run_pre_power_hook("restart");
-    usleep(500000); /* Intentional presentation interval for the reboot curtain. */
     mark_shutting_down();
     (void)run_argv(argv);
     mark_activity(st);

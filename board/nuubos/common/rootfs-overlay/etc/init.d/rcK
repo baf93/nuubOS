@@ -1,0 +1,111 @@
+#!/bin/sh
+#
+# Restart and Power Off (init runs this first): in well under a second what
+# Buildroot's rcK did in seven, each script stopped after the other
+# (docs/dev/system.md "Restart and Power Off"). The services are told all at
+# once and write what they have to; what they leave in /run does not matter.
+# Then the scripts with something to do on the card, the file systems, and the
+# end: init would only wait another second or two.
+#
+# NUUBOS_PROC, NUUBOS_INITD, NUUBOS_RUN: for the host test, which reads this
+# file with its own kill, umount and end_now.
+
+PROC="${NUUBOS_PROC:-/proc}"
+INITD="${NUUBOS_INITD:-/etc/init.d}"
+RUN="${NUUBOS_RUN:-/run/nuubos}"
+
+# The programs with one of these names (a|b), "*" = all but this script, init and who
+# keeps the last picture on the screen (nuubos-lifecycle-finalize), and those
+# in KEEP. Kernel
+# threads have no command line. No process of our own: there are a hundred.
+FOUND=""
+KEEP=""
+find_programs()
+{
+	FOUND=""
+	for D in "$PROC"/[0-9]*; do
+		P="${D##*/}"
+		[ "$P" != 1 ] && [ "$P" != "$$" ] || continue
+		NAME=""
+		read -r NAME < "$D/comm" 2>/dev/null
+		case "$NAME" in
+			nuubui-home) [ ! -e "$RUN/picture-held" ] || continue ;;
+			nuubos-splash) continue ;;
+		esac
+		case "|$KEEP|" in *"|$NAME|"*) continue ;; esac
+		case "|$1|" in "|*|"|*"|$NAME|"*) ;; *) continue ;; esac
+		LINE=""
+		read -r LINE < "$D/cmdline" 2>/dev/null
+		[ -n "$LINE" ] && FOUND="$FOUND $P"
+	done
+} 2>/dev/null
+
+# Hundredths of a second since the start.
+now()
+{
+	read -r UP _ < "$PROC/uptime"
+	NOW="${UP%.*}${UP#*.}"
+}
+
+# end_programs PATTERN HUNDREDTHS: told to end, waited for, then killed.
+end_programs()
+{
+	find_programs "$1"
+	[ -n "$FOUND" ] || return 0
+	# shellcheck disable=SC2086
+	kill -TERM $FOUND 2>/dev/null
+	now
+	END=$((NOW + $2))
+	while :; do
+		LEFT=""
+		for P in $FOUND; do
+			[ ! -d "$PROC/$P" ] || LEFT="$LEFT $P"
+		done
+		[ -n "$LEFT" ] || return 0
+		now
+		[ "$NOW" -lt "$END" ] || break
+		sleep 0.02
+	done
+	# shellcheck disable=SC2086
+	kill -KILL $LEFT 2>/dev/null
+}
+
+# Not /sbin/reboot, which is where this began.
+command -v end_now >/dev/null || end_now()
+{
+	/bin/busybox "$1" -f
+}
+
+script()
+{
+	[ ! -x "$INITD/$1" ] || "$INITD/$1" stop
+}
+
+# Games, ports, streams, casts, films and the synchronization end their
+# programs in order and write what they have to.
+end_programs 'nuubos-emud|nuubos-portsd|nuubos-streamd|nuubos-castd|nuubos-mediad|nuubos-syncd' 1200
+# The rest has nothing to lose (libraryd may be reading a large library). The
+# sound of Restart or Power Off plays on meanwhile.
+KEEP='nuubos-audiod|nuubos-audio-wa|pipewire|wireplumber|dbus-daemon'
+end_programs '*' 20
+
+script S04nuubos-diagnostics &
+script S04nuubos-dram-blob &
+script S01seedrng &
+{ script S05nuubos-storage; script S04nuubos-userdata; } &
+wait
+
+# The amplifier off before the sound server goes: no pop.
+KEEP=""
+end_programs nuubos-audiod 40
+end_programs '*' 20
+
+MODE=""
+read -r MODE < "$RUN/shutdown-mode" 2>/dev/null
+sync
+umount -a -r 2>/dev/null
+# STATE still in use: init's own way.
+! grep -q ' /state ' "$PROC/mounts" || exit 0
+case "$MODE" in
+	reboot|poweroff) end_now "$MODE" ;;
+esac

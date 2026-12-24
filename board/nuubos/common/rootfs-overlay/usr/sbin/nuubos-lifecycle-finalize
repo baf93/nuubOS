@@ -28,24 +28,32 @@ log()
 
 log "mode=$MODE"
 
-#
-# Lifecycle splash animation (nuubUI/Quick Menu src/splash.rs): fade-in
-# 280 ms, then two 900 ms sweeps (restart) or a 650 ms drain (power off),
-# ending on the raster nuubos-splash --prepare draws below.
-#
-if [ "${NUUBOS_LIFECYCLE_PREANIMATED:-0}" = "1" ]; then
-    #
-    # A system-wide Overlay client (currently Quick Menu) has already
-    # completed the lifecycle animation and is holding the
-    # final raster on KMS. Do not trigger a second Home animation underneath.
-    #
-    log "slint-transition=preanimated-overlay"
-elif pidof nuubui-home >/dev/null 2>&1 && [ -p /run/nuubos/ui-control ]; then
+# The picture that says what is going on (nuubUI, or the Quick Menu over a
+# game), drawn when nuubos-systemd announced it. Whoever calls this alone
+# (reboot, poweroff in a shell) announces it now.
+SHOWN=/run/nuubos/leaving-shown
+if [ ! -e "$SHOWN" ] && pidof nuubui-home >/dev/null 2>&1 && [ -p /run/nuubos/ui-control ]; then
     printf '%s\n' "$MODE" > /run/nuubos/ui-control
-    log "slint-transition=sent"
-    if [ "$MODE" = reboot ]; then sleep 2.15; else sleep 1.00; fi
-else
-    log "slint-transition=unavailable"
+    log "picture=asked"
+fi
+I=0
+while [ ! -e "$SHOWN" ] && [ "$I" -lt 25 ]; do
+    sleep 0.02
+    I=$((I + 1))
+done
+
+# Without labwc nuubUI holds the display itself: stopped with that picture on
+# it, it stays there until the console is off (rcK leaves it alone).
+# It was there: a good start.
+if [ -e "$SHOWN" ] && /usr/bin/nuubos-ui-direct running; then
+    sleep 0.03
+    [ -e /run/nuubos/ui-ready ] && rm -f /state/recovery/ui-direct-tries
+    killall -STOP nuubui-home >>"$LOG" 2>&1 && {
+        : > /run/nuubos/picture-held
+        log "ui-direct=held"
+        log "handoff=complete"
+        exit 0
+    }
 fi
 
 #

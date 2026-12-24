@@ -113,10 +113,11 @@
 /* Lifecycle splash timing: nuubui-home/nuubos-quick-menu src/splash.rs. */
 #define SPLASH_BOOT_FILL_MS 700
 #define SPLASH_BOOT_FADE_MS 320
-#define SPLASH_OUT_FADE_MS 280
-#define SPLASH_RESTART_SWEEP_MS 900
-#define SPLASH_RESTART_SWEEPS 2
-#define SPLASH_POWEROFF_DRAIN_MS 650
+/* Restart and Power Off have a still picture and take about a second. */
+#define SPLASH_OUT_FADE_MS 100
+#define SPLASH_RESTART_SWEEP_MS 400
+#define SPLASH_RESTART_SWEEPS 1
+#define SPLASH_POWEROFF_DRAIN_MS 400
 
 /* Ring position at the bottom of the stick, in turns from logical
  * position 0. RG40XX-V (checked 2026-10-10 with nuubos-rgbctl locate 0):

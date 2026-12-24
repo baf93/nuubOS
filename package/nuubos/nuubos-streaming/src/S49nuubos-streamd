@@ -29,9 +29,11 @@ stop_service()
         PID="$(cat "$PIDFILE" 2>/dev/null)"
         kill -TERM "$PID" 2>/dev/null || true
         # A running stream is ended first (bounded).
-        for _ in 1 2 3 4 5 6 7 8; do
+        n=0
+        while [ "$n" -lt 160 ]; do
             [ -d "/proc/$PID" ] || break
-            sleep 1
+            sleep 0.05
+            n=$((n + 1))
         done
     fi
     rm -f "$PIDFILE" "$SOCKET"
