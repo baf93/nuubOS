@@ -1,0 +1,13 @@
+Pinyin character readings are derived from the kMandarin property in
+Unicode 17.0.0's Unihan database. See PINYIN-LICENSES.txt.
+
+https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip
+https://www.unicode.org/reports/tr38/#kMandarin
+
+To regenerate the table from the nuubos-library package directory:
+
+    unzip -p Unihan.zip Unihan_Readings.txt > /tmp/Unihan_Readings.txt
+    python3 generate-pinyin-data.py /tmp/Unihan_Readings.txt > src/pinyin-data.generated.h
+
+Generation is for maintainers. The checked-in output builds offline
+without Python or a new runtime dependency.
