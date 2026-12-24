@@ -20,7 +20,7 @@ static uint64_t dumb_at[256];
 static uint32_t nfb = 1, nhandle = 1, want, shown;
 static struct fake_shot wanted;
 static uint64_t end;
-static int card = -1, event = -1;
+static int card = -1, event = -1, watch = -1;
 
 static void *vblanks(void *a)
 {
@@ -37,6 +37,8 @@ static void *vblanks(void *a)
 			wanted.pictures = fake.shot.pictures;
 			if (f->at != UINT64_MAX && pread(card, fake.shot.px, (size_t)f->w * (size_t)f->h * 4, (off_t)f->at) != (ssize_t)f->w * f->h * 4) abort();
 			shown = want;
+			fake.changes++;
+			if (fake.watching && write(watch, &one, 8) != 8) abort();
 			want = 0;
 			if (write(event, &one, 8) != 8) abort();
 		}
@@ -50,8 +52,20 @@ int fake_start(void)
 	pthread_t t;
 	card = memfd_create("card", 0);
 	event = eventfd(0, EFD_NONBLOCK);
+	watch = eventfd(0, EFD_NONBLOCK);
 	pthread_create(&t, NULL, vblanks, NULL);
 	return card;
+}
+
+/* A menu's layer: half red at its first pixel, the rest transparent. */
+void fake_menu(void)
+{
+	uint32_t handle[4] = { 0 }, pitch[4] = { 0 }, offsets[4] = { 0 }, red = 0x80800000;
+	uint64_t size;
+	drmModeCreateDumbBuffer(card, FAKE_W, FAKE_H, 32, 0, handle, pitch, &size);
+	if (pwrite(card, &red, 4, (off_t)dumb_at[handle[0]]) != 4) abort();
+	drmModeAddFB2(card, FAKE_W, FAKE_H, DRM_FORMAT_ARGB8888, handle, pitch, offsets, &fake.menu, 0);
+	fake.dumb--; fake.fbs--;
 }
 
 struct fake_shot fake_look(void)
@@ -73,10 +87,34 @@ bool screen_idle(uint32_t fb) { pthread_mutex_lock(&lock); bool i = fake.home ||
 int screen_curve_size(void) { return 256; }
 bool screen_curve(const uint16_t *rgb) { fake.curve = rgb ? rgb[255] : 0; fake.curves++; return true; }
 
-bool screen_show_at(int who, uint32_t fb, int w, int h, int x, int y, int dw, int dh)
+int screen_turn(void) { return 0; }
+void screen_native(int *w, int *h) { *w = FAKE_W * 3 / 2; *h = FAKE_H * 3 / 2; }
+int screen_watch(bool on) { fake.watching = on; return watch; }
+void screen_look(struct screen_view *v)
+{
+	pthread_mutex_lock(&lock);
+	*v = (struct screen_view){ .changes = fake.changes, .width = FAKE_W, .height = fake.small ? FAKE_H / 2 : FAKE_H, .base_fits = true };
+	if (shown) v->base = (struct screen_pic){ shown, fbs[shown].format, fbs[shown].w, fbs[shown].h, fake.shot.x, fake.shot.y, fake.shot.dw, fake.shot.dh, false };
+	if (fake.menu) v->menu = (struct screen_pic){ .fb = fake.menu, .width = fbs[fake.menu].w, .height = fbs[fake.menu].h };
+	pthread_mutex_unlock(&lock);
+}
+/* gamecopy.c reads them back. */
+drmModeFB2Ptr drmModeGetFB2(int fd, uint32_t id)
+{
+	drmModeFB2 *f = calloc(1, sizeof *f);
+	(void)fd;
+	f->fb_id = id; f->width = (uint32_t)fbs[id].w; f->height = (uint32_t)fbs[id].h; f->pixel_format = fbs[id].format;
+	f->handles[0] = 300; f->pitches[0] = f->width * 4; f->offsets[0] = (uint32_t)fbs[id].at;
+	return f;
+}
+void drmModeFreeFB2(drmModeFB2Ptr p) { free(p); }
+int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *out) { (void)fd; (void)handle; (void)flags; *out = dup(card); return 0; }
+
+bool screen_show_at(int who, uint32_t fb, uint32_t format, int w, int h, int x, int y, int dw, int dh)
 {
 	(void)who;
 	pthread_mutex_lock(&lock);
+	if (fb && fb < nfb && (fbs[fb].format == DRM_FORMAT_NV12) != (format == DRM_FORMAT_NV12)) { fprintf(stderr, "FAIL: another format was said\n"); exit(1); }
 	if (!fb || fb >= nfb || !fbs[fb].live) { fprintf(stderr, "FAIL: a dead framebuffer was shown\n"); exit(1); }
 	want = fb;
 	wanted.w = w; wanted.h = h; wanted.x = x; wanted.y = y; wanted.dw = dw; wanted.dh = dh;

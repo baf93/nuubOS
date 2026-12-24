@@ -41,9 +41,11 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include "screen.h"
+#include "gamecopy.h"
 #include "gamecurve.h"
 #include "gameinput.h"
 #include "gametext.h"
+#include "gameturn.h"
 #include "linux-dmabuf-v1.h"
 #include "viewporter.h"
 #include "xdg-shell.h"
@@ -67,6 +69,11 @@ struct buf { /* a client's dma-buf on our DRM file */
 	bool busy; /* on screen, on its way there, or waiting */
 	int x, y, w, h; /* where on screen; w 0: in the middle, as it is */
 	bool keep; /* ours (OWN): not freed when nobody uses it */
+	bool pinned, late; /* being read for screen casting; released meanwhile */
+	uint32_t format;
+	int fd2; /* a video's second plane */
+	uint32_t offsets[2], strides[2];
+	unsigned tex; /* gameturn.c */
 	uint32_t handle, stride;
 	uint8_t *map;
 	size_t size;
@@ -86,6 +93,7 @@ struct surface {
 	struct wl_resource *shm; /* drawn by the CPU: read until the next one */
 	struct wl_listener shm_gone;
 	bool shm_window; /* its picture is the CPU's */
+	bool native; /* its size is the TV's own, not the pictures' */
 	bool dirty; /* a window whose picture must be drawn again */
 };
 
@@ -105,6 +113,8 @@ static struct buf *held;	/* off screen, given back with the next callback */
 static int64_t margin = 2000, period, vblank, called, ready_at, cost;
 #define OWN 3
 static struct buf *own[OWN];	/* what the CPU draws goes in these */
+#define TURNED 4
+static struct buf *turned[TURNED];	/* what the GPU turns for a panel on its side */
 static struct buf *old[4];	/* on screen until nuubUI's own picture is */
 static struct { int64_t since, prev, asked, lat, worst; int frames, missed, stay[4]; } st;
 
@@ -129,9 +139,11 @@ static int64_t now_us(void)
 static void buf_free(struct buf *b)
 {
 	if (!b || b->res || b->busy || b->keep) return;
+	turn_forget(&b->tex);
 	/* RMFB of a framebuffer on screen would turn the plane off. */
 	drmModeRmFB(card, b->fb);
 	if (b->fd >= 0) close(b->fd);
+	if (b->fd2 >= 0) close(b->fd2);
 	if (b->map) {
 		munmap(b->map, b->size);
 		drmModeDestroyDumbBuffer(card, b->handle);
@@ -142,6 +154,7 @@ static void buf_free(struct buf *b)
 static void buf_release(struct buf *b)
 {
 	if (!b) return;
+	if (b->pinned) { b->late = true; return; }
 	b->busy = false;
 	if (b->res) wl_buffer_send_release(b->res);
 	buf_free(b);
@@ -362,7 +375,7 @@ static void flip(void)
 	}
 	waiting = NULL;
 	flying = b;
-	screen_show_at(SCREEN_GAME, b->fb, b->width, b->height, b->x, b->y, b->w, b->h);
+	screen_show_at(SCREEN_GAME, b->fb, b->format, b->width, b->height, b->x, b->y, b->w, b->h);
 	/* Not on screen just after the coming vblank: missed, the GPU is still at
 	 * it. The next frame starts meanwhile. */
 	if (!held_back) call_at(t + period - (t - vblank) % period + 700);
@@ -398,14 +411,34 @@ static void keep(struct buf *b)
 	/* No room: leaked rather than taken off a live screen. */
 }
 
-static void drop_own(void)
+static void drop_all(struct buf **set, int n)
 {
-	for (int i = 0; i < OWN; i++) {
-		if (!own[i]) continue;
-		own[i]->keep = false;
-		buf_free(own[i]); /* the others go when they leave the screen */
-		own[i] = NULL;
+	for (int i = 0; i < n; i++) {
+		if (!set[i]) continue;
+		set[i]->keep = false;
+		buf_free(set[i]); /* the others go when they leave the screen */
+		set[i] = NULL;
 	}
+}
+
+static void drop_own(void) { drop_all(own, OWN); drop_all(turned, TURNED); }
+
+/* gamecopy.c reads this picture: its client must not draw in it yet. */
+static struct buf *pinned;
+void game_pin(uint32_t fb)
+{
+	struct buf *all[] = { shown, flying, held, old[0], old[1], old[2], old[3] };
+	for (int i = 0; i < 7 && !pinned; i++) if (all[i] && all[i]->fb == fb) pinned = all[i];
+	if (pinned) pinned->pinned = true;
+}
+
+void game_unpin(void)
+{
+	struct buf *b = pinned;
+	pinned = NULL;
+	if (!b) return;
+	b->pinned = false;
+	if (b->late) { b->late = false; buf_release(b); }
 }
 
 static void give_back(void)
@@ -477,13 +510,15 @@ static struct buf *own_buf(void)
 		struct buf *b = calloc(1, sizeof *b);
 		uint64_t at, size;
 		if (!b) return NULL;
-		*b = (struct buf){ .fd = -1, .width = width, .height = height, .keep = true };
-		if (drmModeCreateDumbBuffer(card, (uint32_t)width, (uint32_t)height, 32, 0, &b->handle, &b->stride, &size)) { free(b); return NULL; }
+		bool side = screen_turn() & 1;
+		int w = side ? height : width, h = side ? width : height;
+		*b = (struct buf){ .fd = -1, .fd2 = -1, .format = DRM_FORMAT_XRGB8888, .width = w, .height = h, .keep = true };
+		if (drmModeCreateDumbBuffer(card, (uint32_t)w, (uint32_t)h, 32, 0, &b->handle, &b->stride, &size)) { free(b); return NULL; }
 		b->size = size;
 		uint32_t handles[4] = { b->handle }, strides[4] = { b->stride }, offsets[4] = { 0 };
 		if (drmModeMapDumbBuffer(card, b->handle, &at) ||
 		    (b->map = mmap(NULL, b->size, PROT_READ | PROT_WRITE, MAP_SHARED, card, (off_t)at)) == MAP_FAILED ||
-		    drmModeAddFB2(card, (uint32_t)width, (uint32_t)height, DRM_FORMAT_XRGB8888, handles, strides, offsets, &b->fb, 0)) {
+		    drmModeAddFB2(card, (uint32_t)w, (uint32_t)h, DRM_FORMAT_XRGB8888, handles, strides, offsets, &b->fb, 0)) {
 			SAY("no buffer to draw in: %s", strerror(errno));
 			if (b->map && b->map != MAP_FAILED) munmap(b->map, b->size);
 			drmModeDestroyDumbBuffer(card, b->handle);
@@ -540,6 +575,7 @@ static void draw(struct surface *root)
 	root->dirty = true;
 	if (!b || waiting || flying) return; /* on_shown comes back */
 	struct buf *o = own_buf();
+	int turn = screen_turn();
 	uint32_t *line = o ? malloc((size_t)width * 4) : NULL;
 	if (!line) return;
 	root->dirty = false;
@@ -550,7 +586,13 @@ static void draw(struct surface *root)
 	for (int y = 0; y < height; y++) {
 		memset(line, 0, (size_t)width * 4);
 		draw_row(root, ox, oy, y, line);
-		memcpy(o->map + (size_t)y * o->stride, line, (size_t)width * 4);
+		if (!turn) { memcpy(o->map + (size_t)y * o->stride, line, (size_t)width * 4); continue; }
+		int px, py, dx, dy;
+		screen_turned(turn, width, height, 0, y, &px, &py);
+		screen_turned(turn, width, height, 1, y, &dx, &dy);
+		ptrdiff_t step = (dy - py) * (ptrdiff_t)(o->stride / 4) + dx - px;
+		uint32_t *to = (uint32_t *)(o->map + (size_t)py * o->stride) + px;
+		for (int x = 0; x < width; x++) to[x * step] = line[x];
 	}
 	free(line);
 	if (game != root) set_game(root);
@@ -604,7 +646,9 @@ static void configure(struct surface *s)
 	wl_array_init(&states);
 	if ((v = wl_array_add(&states, sizeof *v))) *v = XDG_TOPLEVEL_STATE_FULLSCREEN;
 	if ((v = wl_array_add(&states, sizeof *v))) *v = XDG_TOPLEVEL_STATE_ACTIVATED;
-	xdg_toplevel_send_configure(s->top, width, height, &states);
+	int w = width, h = height;
+	if (s->native) screen_native(&w, &h);
+	xdg_toplevel_send_configure(s->top, w, h, &states);
 	wl_array_release(&states);
 	xdg_surface_send_configure(s->xdg, wl_display_next_serial(display));
 }
@@ -630,6 +674,25 @@ static void follow(void)
 	}
 	wl_list_for_each(s, &surfaces, link) if (s->top && s->configured) configure(s);
 	if (game && game->shm) { game->dirty = true; if (!waiting && !flying) draw(game); }
+}
+
+/* One of ours for the GPU to draw a turned picture in. */
+static struct buf *turned_buf(void)
+{
+	for (int i = 0; i < TURNED; i++) {
+		if (turned[i]) { if (!turned[i]->busy) return turned[i]; continue; }
+		struct buf *b = calloc(1, sizeof *b);
+		uint32_t handles[4] = { 0 }, strides[4] = { 0 }, offsets[4] = { 0 };
+		bool side = screen_turn() & 1;
+		if (!b) return NULL;
+		*b = (struct buf){ .fd = -1, .fd2 = -1, .format = DRM_FORMAT_XRGB8888, .width = side ? height : width, .height = side ? width : height, .keep = true };
+		if (!turn_target(b->width, b->height, &b->fd, &strides[0], &b->tex) || drmPrimeFDToHandle(card, b->fd, &handles[0])) { if (b->fd >= 0) close(b->fd); free(b); return NULL; }
+		int rc = drmModeAddFB2(card, (uint32_t)b->width, (uint32_t)b->height, DRM_FORMAT_XRGB8888, handles, strides, offsets, &b->fb, 0);
+		drmCloseBufferHandle(card, handles[0]);
+		if (rc) { turn_forget(&b->tex); close(b->fd); free(b); return NULL; }
+		return turned[i] = b;
+	}
+	return NULL;
 }
 
 static void surface_commit(struct wl_client *c, struct wl_resource *r)
@@ -678,6 +741,27 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
 		b->w = s->w ? s->w : b->width;
 		b->h = s->h ? s->h : b->height;
 		for (struct surface *p = s; p->parent; p = p->parent) { b->x += p->x; b->y += p->y; }
+	}
+	int nw, nh;
+	screen_native(&nw, &nh);
+	if (root->native && nw != width) {
+		/* From its pixels to the screen's. */
+		if (!b->w) { b->w = b->width; b->h = b->height; b->x = (nw - b->w) / 2; b->y = (nh - b->h) / 2; }
+		int x1 = (b->x + b->w) * width / nw, y1 = (b->y + b->h) * height / nh;
+		b->x = b->x * width / nw; b->y = b->y * height / nh;
+		b->w = x1 - b->x; b->h = y1 - b->y;
+	}
+	int turn = screen_turn();
+	if (turn) {
+		if (waiting) { buf_release(waiting); waiting = NULL; }
+		struct buf *o = turned_buf();
+		bool done = o && turn_picture(&(struct turn_job){ .from = { b->fd, b->fd2 }, .format = b->format, .width = b->width, .height = b->height,
+			.offset = { b->offsets[0], b->offsets[1] }, .stride = { b->strides[0], b->strides[1] }, .tex = &b->tex,
+			.x = b->x, .y = b->y, .w = b->w, .h = b->h, .W = width, .H = height, .turn = turn, .to = &o->tex });
+		/* The GPU's own fences keep the client off it until it is read. */
+		buf_release(b);
+		if (!done) { wl_event_source_timer_update(idle, 16); return; }
+		b = o;
 	}
 	if (waiting && waiting != b) buf_release(waiting);
 	b->busy = true;
@@ -856,6 +940,13 @@ static const struct wp_viewporter_interface views_impl = { destroy, get_view };
 
 static void top_parent(struct wl_client *c, struct wl_resource *r, struct wl_resource *p) { (void)c; (void)r; (void)p; }
 static void top_text(struct wl_client *c, struct wl_resource *r, const char *t) { (void)c; (void)r; (void)t; }
+static void top_app(struct wl_client *c, struct wl_resource *r, const char *t)
+{
+	struct surface *s = wl_resource_get_user_data(r);
+	(void)c;
+	/* The video player (nuubos-mediad): all the lines a TV has. */
+	if (s) s->native = !strcmp(t, "nuubos-video");
+}
 static void top_menu(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial, int32_t x, int32_t y) { (void)c; (void)r; (void)seat; (void)serial; (void)x; (void)y; }
 static void top_move(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial) { (void)c; (void)r; (void)seat; (void)serial; }
 static void top_resize(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial, uint32_t edges) { (void)c; (void)r; (void)seat; (void)serial; (void)edges; }
@@ -871,7 +962,7 @@ static void top_full(struct wl_client *c, struct wl_resource *r, struct wl_resou
 static void top_ignore(struct wl_client *c, struct wl_resource *r) { (void)c; (void)r; }
 
 static const struct xdg_toplevel_interface top_impl = {
-	.destroy = destroy, .set_parent = top_parent, .set_title = top_text, .set_app_id = top_text,
+	.destroy = destroy, .set_parent = top_parent, .set_title = top_text, .set_app_id = top_app,
 	.show_window_menu = top_menu, .move = top_move, .resize = top_resize, .set_max_size = top_size,
 	.set_min_size = top_size, .set_maximized = top_again, .unset_maximized = top_again,
 	.set_fullscreen = top_full, .unset_fullscreen = top_again, .set_minimized = top_ignore,
@@ -973,7 +1064,11 @@ static struct wl_resource *import(struct wl_client *c, struct wl_resource *r, ui
 		return NULL;
 	}
 	b->fd = p->fd[0];
+	b->fd2 = planes > 1 ? p->fd[1] : -1;
 	p->fd[0] = -1;
+	if (planes > 1) p->fd[1] = -1;
+	b->format = planes > 1 ? format : DRM_FORMAT_XRGB8888;
+	for (int i = 0; i < 2; i++) { b->offsets[i] = p->offset[i]; b->strides[i] = p->stride[i]; }
 	b->width = w;
 	b->height = h;
 	wl_resource_set_implementation(b->res, &buffer_impl, b, buffer_gone);
@@ -1113,6 +1208,7 @@ static void *run(void *arg)
 	input_start(display, width, height);
 	text_start(display);
 	curve_start(display);
+	copy_start(display);
 	/* An absolute path: the environment is not touched beside other threads. */
 	mkdir(RUNTIME, 0700);
 	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);

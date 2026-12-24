@@ -2,6 +2,7 @@
 //! nuubUI's process, drawn by the CPU into one layer above Home or the game.
 //! csrc/screen.c puts it on screen in the same commit as the picture below.
 
+use crate::screen::Turn;
 use crate::{BgraPixel, SurfaceKind, WaylandState};
 use drm::buffer::{Buffer, DrmFourcc};
 use drm::control::{dumbbuffer::DumbBuffer, framebuffer, Device as ControlDevice};
@@ -32,12 +33,6 @@ impl Queue {
 
 extern "C" { fn munmap(at: *mut std::ffi::c_void, size: usize) -> i32; }
 
-fn mode() -> (u32, u32) {
-    let (mut w, mut h, mut hz) = (0, 0, 0);
-    unsafe { crate::screen::screen_mode(&mut w, &mut h, &mut hz) };
-    (w as u32, h as u32)
-}
-
 struct Card(OwnedFd);
 impl AsFd for Card { fn as_fd(&self) -> BorrowedFd<'_> { self.0.as_fd() } }
 impl drm::Device for Card {}
@@ -55,7 +50,7 @@ pub static CARD: std::sync::OnceLock<OwnedFd> = std::sync::OnceLock::new();
 pub struct Screen {
     card: Card,
     /* Of the pictures; a TV plugged in or out changes it, see fit(). */
-    size: Cell<(u32, u32)>,
+    at: Cell<Turn>,
     layers: RefCell<Vec<Layer>>,
     targets: RefCell<Vec<Target>>,
     next: Cell<usize>,
@@ -74,18 +69,19 @@ impl Screen {
     pub fn open() -> Result<Rc<Self>, String> {
         let err = |e: std::io::Error| e.to_string();
         let card = Card(CARD.get().ok_or("no display")?.try_clone().map_err(err)?);
-        let (w, h) = mode();
-        let targets = Self::targets(&card, w, h)?;
-        let screen = Rc::new(Self { card, size: Cell::new((w, h)), layers: Default::default(), targets: RefCell::new(targets), next: Cell::new(1) });
+        let at = Turn::now();
+        let targets = Self::targets(&card, at)?;
+        let screen = Rc::new(Self { card, at: Cell::new(at), layers: Default::default(), targets: RefCell::new(targets), next: Cell::new(1) });
         screen.show(0)?;
         Ok(screen)
     }
 
-    fn targets(card: &Card, w: u32, h: u32) -> Result<Vec<Target>, String> {
+    fn targets(card: &Card, at: Turn) -> Result<Vec<Target>, String> {
+        let (w, h) = at.buffer();
         let err = |e: std::io::Error| e.to_string();
         let mut targets = Vec::new();
         for _ in 0..2 {
-            let mut dumb = card.create_dumb_buffer((w, h), DrmFourcc::Argb8888, 32).map_err(err)?;
+            let mut dumb = card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Argb8888, 32).map_err(err)?;
             let fb = card.add_planar_framebuffer(&Argb(&dumb), drm::control::FbCmd2Flags::empty()).map_err(err)?;
             let stride = dumb.pitch() as usize / 4;
             /* Mapped until fit(); new buffers are zeroed. */
@@ -100,14 +96,14 @@ impl Screen {
     /* The size of the display in use, once nothing of ours is shown: what is
      * open when a TV comes or goes stays as it is, scaled, until it closes. */
     fn fit(&self) {
-        let size = mode();
-        if size == self.size.get() || !self.layers.borrow().is_empty() { return; }
-        let new = match Self::targets(&self.card, size.0, size.1) {
+        let at = Turn::now();
+        if at == self.at.get() || !self.layers.borrow().is_empty() { return; }
+        let new = match Self::targets(&self.card, at) {
             Ok(t) => t,
             Err(e) => { eprintln!("quick-menu: kms: {e}"); return; }
         };
         let old = self.targets.replace(new);
-        self.size.set(size);
+        self.at.set(at);
         self.next.set(1);
         if let Err(e) = self.show(0) { eprintln!("quick-menu: kms: {e}"); }
         for t in old {
@@ -123,7 +119,9 @@ impl Screen {
     /* Returns once the picture is on screen. */
     fn show(&self, n: usize) -> Result<(), String> {
         let fb: u32 = self.targets.borrow()[n].fb.into();
-        if unsafe { crate::screen::screen_menu(fb, self.size.get().0 as i32, self.size.get().1 as i32) } { Ok(()) } else { Err("the layer was not shown".into()) }
+        let (w, h) = self.at.get().buffer();
+        let empty = !self.layers.borrow().iter().any(|l| l.drawn);
+        if unsafe { crate::screen::screen_menu(fb, w as i32, h as i32, empty) } { Ok(()) } else { Err("the layer was not shown".into()) }
     }
 
     /* Composes what changed (and what this buffer missed) and shows it. */
@@ -142,7 +140,8 @@ impl Screen {
     }
 
     fn compose(&self, t: &Target, layers: &[Layer], (x, y, w, h): Rect) {
-        let (width, height) = (self.size.get().0 as i32, self.size.get().1 as i32);
+        let at = self.at.get();
+        let (width, height) = (at.width as i32, at.height as i32);
         let (x0, y0) = (x.clamp(0, width), y.clamp(0, height));
         let (x1, y1) = ((x + w).clamp(x0, width), (y + h).clamp(y0, height));
         let mut line = vec![BgraPixel::default(); (x1 - x0) as usize];
@@ -158,7 +157,7 @@ impl Screen {
                 if empty { dst.copy_from_slice(src); } else { for (d, s) in dst.iter_mut().zip(src) { d.over(*s); } }
                 empty = false;
             }
-            unsafe { std::ptr::copy_nonoverlapping(line.as_ptr() as *const u32, t.map.add(row as usize * t.stride + x0 as usize), line.len()) }
+            unsafe { at.row(line.as_ptr() as *const u32, line.len(), x0 as usize, row as usize, t.map, t.stride) }
         }
     }
 }
@@ -178,7 +177,7 @@ impl Overlay {
         let s = self.scale120();
         let logical = |px: u32| px * 120 / s;
         let physical = |l: u32| (l * s + 60) / 120;
-        let (sw, sh) = self.screen.size.get();
+        let (sw, sh) = (self.screen.at.get().width as u32, self.screen.at.get().height as u32);
         let (lw, lh) = match kind {
             SurfaceKind::Volume => (crate::OSD_SURFACE_WIDTH, crate::OSD_SURFACE_HEIGHT),
             SurfaceKind::Toast => (crate::TOAST_SURFACE_WIDTH, crate::TOAST_SURFACE_HEIGHT),

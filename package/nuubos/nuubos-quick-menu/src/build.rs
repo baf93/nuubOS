@@ -16,7 +16,8 @@ fn main() {
     let out = std::env::var("OUT_DIR").unwrap();
     let mut c = cc::Build::new();
     for name in ["xdg-shell", "linux-dmabuf-v1", "viewporter", "relative-pointer-unstable-v1",
-        "pointer-constraints-unstable-v1", "text-input-unstable-v3", "input-method-unstable-v2", "wlr-gamma-control-unstable-v1"] {
+        "pointer-constraints-unstable-v1", "text-input-unstable-v3", "input-method-unstable-v2", "wlr-gamma-control-unstable-v1",
+        "wlr-screencopy-unstable-v1"] {
         let xml = format!("protocols/{name}.xml");
         for (kind, ext) in [("server-header", "h"), ("private-code", "c")] {
             let done = Command::new("wayland-scanner").args([kind, &xml, &format!("{out}/{name}.{ext}")]).status();
@@ -29,7 +30,8 @@ fn main() {
     let flags = Command::new(pkg).args(["--cflags", "libdrm", "wayland-server", "xkbcommon"]).output().expect("pkg-config");
     for f in String::from_utf8_lossy(&flags.stdout).split_whitespace() { c.flag(f); }
     c.include(&out).include("csrc").file("csrc/screen.c").file("csrc/gamewl.c")
-        .file("csrc/gameinput.c").file("csrc/gametext.c").file("csrc/gamecurve.c").compile("nuubos_screen");
+        .file("csrc/gameinput.c").file("csrc/gametext.c").file("csrc/gamecurve.c")
+        .file("csrc/gamecopy.c").file("csrc/gameturn.c").compile("nuubos_screen");
     println!("cargo:rustc-link-lib=wayland-server");
     println!("cargo:rustc-link-lib=xkbcommon");
     println!("cargo:rustc-link-lib=drm");

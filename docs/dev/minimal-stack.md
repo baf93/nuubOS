@@ -258,22 +258,43 @@ here but ask for another look after a new TV Signal):
   TEST_ONLY commit and gives it the top `zpos`.
 - The change happens between two commits. The last pictures are shown again at
   once on the new display; Home and the game get the new size (`wl_output.mode`,
-  a new configure) and draw anew. A menu open at that moment stays, scaled, until
-  it closes. Back on the panel, whose planes cannot scale, a game's old picture
-  is cut to its middle until the game redraws.
+  a new configure) and draw anew. A menu open at that moment stays until it
+  closes. A picture too big for the panel is scaled down until the next one.
 - TV first and then the panel off, the panel the other way round: they share a
   clock (platform.md).
-- Not done: the video player at the TV's native resolution, the rotated RG28XX.
+- The video player (app id `nuubos-video`) is told the TV's own size and its
+  picture goes to the plane as it is; everything else stays at 720 lines.
 - To check on the console: all of it; does VI channel 1 on top blend the menu
   well, the cost of CPU drawing at 1280x720, a TV in standby, 480i/576i, a game
   running while the TV comes and goes, sound following it.
 - Test: `nuubos-quick-menu/tests/plug.sh`, screen.c against a made-up H700 (which
   planes scale, dead framebuffers, displays not there, DRM master).
 
+**A second plane for the picture on the panel** (`spare` in `screen.c`): the
+panel's primary plane (UI channel) neither scales nor reads NV12, VI channel 0
+below it does both. A picture that needs it goes there and the primary is off,
+in the same commit; the next ordinary one goes back. So a video (Moonlight) on
+the panel needs no GPU. To check on the console: a flash at the change (DE33
+turns a layer off at once, not at the vblank).
+
+**Panels on their side** (RG28XX; upside down too, for a Mini Flip): no plane
+turns a picture, so every buffer is written the panel's way (`screen_turned()`,
+Rust: `screen::Turn`). Home, menu and CPU windows turn while they are copied. A
+game's picture is turned once by the GPU (`gameturn.c`; EGL is loaded only on
+such a panel, as much work as labwc has there today). Checked with the PC's GPU
+(`tests/turn.sh`); the way through `gamewl.c` needs an RG28XX.
+
+**Screen casting** (`gamecopy.c`: wlr-screencopy v3, nuubos-castd unchanged):
+the picture on the plane and the menu's layer are read by the CPU and put
+together on a low-priority thread; the game's buffer is given back only then.
+Nothing is copied while the screen does not change. To measure on the console:
+the time of a copy (display buffers are not cached) and what a game loses.
+
+With this every Wayland interface our programs ask labwc for is there.
+nuubos-screenshot cannot take a picture that is on the second plane.
+
 Tool: `proto/minimal/check-rust.sh MAIN_TREE` type-checks Home and the Quick Menu
 on the PC in 3 minutes the first time, without the container (it only runs the
 main tree's toolchain, at low priority, with its own copy of the crates).
 
-Missing still: casting (needs the composed picture; reading the game's buffer
-with the CPU is slow, look at the display engine's writeback first), video
-(mpv) and ports untried, rotation.
+Missing still: video (mpv) and ports untried.

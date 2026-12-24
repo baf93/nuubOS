@@ -8,7 +8,7 @@
 
 use drm::buffer::{Buffer, DrmFourcc};
 use drm::control::{dumbbuffer::DumbBuffer, framebuffer, Device as ControlDevice};
-use nuubos_quick_menu::screen;
+use nuubos_quick_menu::screen::{self, Turn};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PhysicalRegion, PremultipliedRgbaColor, RepaintBufferType, TargetPixel};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter, WindowEvent};
 use slint::{EventLoopError, PhysicalSize, PlatformError};
@@ -71,12 +71,13 @@ struct Output {
     lit: bool,
     flipping: bool,
     pixels: Vec<Xrgb>,
-    width: usize,
-    height: usize,
+    /* Of the pictures, upright, and how their buffers are turned. */
+    at: Turn,
 }
 
 /* Two buffers of the display's, mapped until give_away(). */
-fn targets(card: &Card, w: u16, h: u16) -> Result<Vec<Target>, String> {
+fn targets(card: &Card, at: Turn) -> Result<Vec<Target>, String> {
+    let (w, h) = at.buffer();
     let err = |what: &str, e: std::io::Error| format!("{what}: {e}");
     let mut targets = Vec::new();
     for _ in 0..2 {
@@ -93,14 +94,9 @@ fn targets(card: &Card, w: u16, h: u16) -> Result<Vec<Target>, String> {
 
 fn idle(targets: &[Target]) -> bool { targets.iter().all(|t| unsafe { screen::screen_idle(t.fb.into()) }) }
 
-fn mode() -> (usize, usize) {
-    let (mut w, mut h, mut hz) = (0, 0, 0);
-    unsafe { screen::screen_mode(&mut w, &mut h, &mut hz) };
-    (w as usize, h as usize)
-}
-
 impl Output {
-    fn free(&self, t: Target, height: usize) {
+    fn free(&self, t: Target) {
+        let height = t.dumb.size().1 as usize;
         unsafe { munmap(t.map as *mut std::ffi::c_void, t.stride * 4 * height) };
         let _ = self.card.destroy_framebuffer(t.fb);
         let _ = self.card.destroy_dumb_buffer(t.dumb);
@@ -108,29 +104,25 @@ impl Output {
 
     fn sweep(&mut self) {
         if self.old.is_empty() || !idle(&self.old) { return; }
-        for t in std::mem::take(&mut self.old) {
-            let height = t.dumb.size().1 as usize;
-            self.free(t, height);
-        }
+        for t in std::mem::take(&mut self.old) { self.free(t); }
     }
 
     /* A game has the screen: the picture and the display's buffers go back to
      * the system, once none of them is on screen any more. */
     fn give_away(&mut self) {
         if self.targets.is_empty() || !idle(&self.targets) { return; }
-        for t in std::mem::take(&mut self.targets) { self.free(t, self.height); }
+        for t in std::mem::take(&mut self.targets) { self.free(t); }
         self.pixels = Vec::new();
         unsafe { malloc_trim(0) };
     }
 
     /* Another display, with pictures of another size? */
     fn resized(&mut self) -> bool {
-        let (w, h) = mode();
-        if (w, h) == (self.width, self.height) { return false; }
+        let at = Turn::now();
+        if at == self.at { return false; }
         self.old.append(&mut self.targets);
         self.pixels = Vec::new();
-        self.width = w;
-        self.height = h;
+        self.at = at;
         true
     }
 
@@ -140,8 +132,8 @@ impl Output {
             for t in &mut self.targets { t.used = false; }
             return Ok(false);
         }
-        self.targets = targets(&self.card, self.width as u16, self.height as u16)?;
-        self.pixels = vec![Xrgb::default(); self.width * self.height];
+        self.targets = targets(&self.card, self.at)?;
+        self.pixels = vec![Xrgb::default(); self.at.width * self.at.height];
         self.next = 0;
         Ok(true)
     }
@@ -152,22 +144,22 @@ impl Output {
         /* The TV if there is one, else the panel. */
         let (mut w, mut h) = (0, 0);
         if !unsafe { screen::screen_open(card.0.as_raw_fd(), &mut w, &mut h) } { return Err("no display".into()); }
-        let targets = targets(&card, w as u16, h as u16)?;
-        let (width, height) = (w as usize, h as usize);
+        let at = Turn::now();
+        let targets = targets(&card, at)?;
         Ok(Self { card, targets, old: Vec::new(), next: 0, lit: false, flipping: false,
-            pixels: vec![Xrgb::default(); width * height], width, height })
+            pixels: vec![Xrgb::default(); at.width * at.height], at })
     }
 
     fn copy(&self, t: &Target, region: Option<&PhysicalRegion>) {
         let rows = |x: usize, y: usize, w: usize, h: usize| {
-            let (w, h) = (w.min(self.width.saturating_sub(x)), h.min(self.height.saturating_sub(y)));
+            let (w, h) = (w.min(self.at.width.saturating_sub(x)), h.min(self.at.height.saturating_sub(y)));
             for line in y..y + h {
-                let src = &self.pixels[line * self.width + x..][..w];
-                unsafe { std::ptr::copy_nonoverlapping(src.as_ptr() as *const u32, t.map.add(line * t.stride + x), w) }
+                let src = &self.pixels[line * self.at.width + x..][..w];
+                unsafe { self.at.row(src.as_ptr() as *const u32, w, x, line, t.map, t.stride) }
             }
         };
         match region {
-            None => rows(0, 0, self.width, self.height),
+            None => rows(0, 0, self.at.width, self.at.height),
             Some(r) => for (p, s) in r.iter() {
                 rows(p.x.max(0) as usize, p.y.max(0) as usize, s.width as usize, s.height as usize);
             },
@@ -177,6 +169,7 @@ impl Output {
     /* Copies the frame just drawn (plus what this buffer missed) and shows it. */
     fn present(&mut self, drawn: PhysicalRegion) -> std::io::Result<()> {
         let n = self.next;
+        let (w, h) = self.at.buffer();
         if self.lit {
             let t = &self.targets[n];
             if t.used {
@@ -186,11 +179,11 @@ impl Output {
                 self.copy(t, None);
             }
             /* False: a game has just taken the screen. */
-            self.flipping = unsafe { screen::screen_show(screen::HOME, t.fb.into(), self.width as i32, self.height as i32) };
+            self.flipping = unsafe { screen::screen_show(screen::HOME, t.fb.into(), w as i32, h as i32) };
         } else {
             self.copy(&self.targets[n], None);
             let fb = self.targets[n].fb.into();
-            if !unsafe { screen::screen_start(fb, self.width as i32, self.height as i32) } { return Err(std::io::Error::other("not lit")); }
+            if !unsafe { screen::screen_start(fb, w as i32, h as i32) } { return Err(std::io::Error::other("not lit")); }
             self.lit = true;
             /* On a TV it is not there yet: black was first. */
             self.flipping = unsafe { screen::screen_busy() };
@@ -252,7 +245,7 @@ extern "C" {
     fn read(fd: i32, to: *mut u8, n: usize) -> isize;
 }
 
-fn r_area(o: &Output, pixels: u64) -> u64 { pixels * 100 / (o.width * o.height) as u64 }
+fn r_area(o: &Output, pixels: u64) -> u64 { pixels * 100 / (o.at.width * o.at.height) as u64 }
 
 fn uptime() -> String {
     std::fs::read_to_string("/proc/uptime").unwrap_or_default().split(' ').next().unwrap_or("").to_string()
@@ -266,7 +259,7 @@ impl Platform for Kms {
     }
 
     fn run_event_loop(&self) -> Result<(), PlatformError> {
-        let (w, h) = { let o = self.output.borrow(); (o.width as u32, o.height as u32) };
+        let (w, h) = { let o = self.output.borrow(); (o.at.width as u32, o.at.height as u32) };
         self.window.set_size(PhysicalSize::new(w, h));
         self.window.dispatch_event(WindowEvent::WindowActiveChanged(true));
         self.window.request_redraw();
@@ -295,7 +288,7 @@ impl Platform for Kms {
                 let mut failed = None;
                 let shown = self.window.draw_if_needed(|r| {
                     let t0 = Instant::now();
-                    let width = out.width;
+                    let width = out.at.width;
                     let before = area;
                     if std::mem::take(&mut redraw) {
                         r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
@@ -328,7 +321,7 @@ impl Platform for Kms {
             if stats && frames > 0 && since.elapsed() > Duration::from_secs(1) {
                 eprintln!("nuubui-home: kms: up {} frames {frames} in {:.2}s draw {:.1} ms copy {:.1} ms worst {:.1} ms area {:.0}%", uptime(),
                     since.elapsed().as_secs_f32(), draw.as_secs_f32() * 1e3 / frames as f32, show.as_secs_f32() * 1e3 / frames as f32,
-                    worst.as_secs_f32() * 1e3, area as f64 * 100.0 / (frames as f64 * (out.width * out.height) as f64));
+                    worst.as_secs_f32() * 1e3, area as f64 * 100.0 / (frames as f64 * (out.at.width * out.at.height) as f64));
                 frames = 0; draw = Duration::ZERO; show = Duration::ZERO; worst = Duration::ZERO; area = 0; since = Instant::now();
             } else if frames == 0 { since = Instant::now(); }
 
@@ -358,7 +351,7 @@ impl Platform for Kms {
                 lent = game;
                 out.flipping = !game && unsafe { screen::screen_busy() };
                 if lent { out.give_away(); }
-                let size = PhysicalSize::new(out.width as u32, out.height as u32);
+                let size = PhysicalSize::new(out.at.width as u32, out.at.height as u32);
                 drop(out);
                 if resized {
                     /* Home lays itself out again, as on labwc. */
@@ -407,7 +400,7 @@ pub fn install() -> bool {
     let _ = wake.set_nonblocking(true);
     let _ = woken.set_nonblocking(true);
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
-    window.set_size(PhysicalSize::new(output.width as u32, output.height as u32));
+    window.set_size(PhysicalSize::new(output.at.width as u32, output.at.height as u32));
     /* Before the window is built: covers are prepared at the panel's scale. */
     window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale() });
     let output = Rc::new(RefCell::new(output));

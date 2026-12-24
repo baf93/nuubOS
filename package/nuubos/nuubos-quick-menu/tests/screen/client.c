@@ -16,6 +16,7 @@
 #include "text-input-unstable-v3-client.h"
 #include "viewporter-client.h"
 #include "wlr-gamma-control-unstable-v1-client.h"
+#include "wlr-screencopy-unstable-v1-client.h"
 #include "xdg-shell-client.h"
 
 #define CHECK(c, ...) do { if (c) printf("ok   " __VA_ARGS__); else { printf("FAIL " __VA_ARGS__); failed++; } putchar('\n'); } while (0)
@@ -34,6 +35,7 @@ struct client {
 	struct zwp_text_input_manager_v3 *texts;
 	struct zwp_input_method_manager_v2 *methods;
 	struct zwlr_gamma_control_manager_v1 *curves;
+	struct zwlr_screencopy_manager_v1 *copies;
 	bool nv12;
 };
 
@@ -57,6 +59,7 @@ static void global(void *data, struct wl_registry *r, uint32_t n, const char *i,
 	TAKE(texts, zwp_text_input_manager_v3_interface, 1);
 	TAKE(methods, zwp_input_method_manager_v2_interface, 1);
 	TAKE(curves, zwlr_gamma_control_manager_v1_interface, 1);
+	TAKE(copies, zwlr_screencopy_manager_v1_interface, 3);
 	if (c->dma && !strcmp(i, zwp_linux_dmabuf_v1_interface.name)) zwp_linux_dmabuf_v1_add_listener(c->dma, &dma_l, c);
 }
 static const struct wl_registry_listener reg_l = { global, (void *)nop };
@@ -157,6 +160,28 @@ static void m_off(void *d, struct zwp_input_method_v2 *m) { (void)d; (void)m; on
 static void m_around(void *d, struct zwp_input_method_v2 *m, const char *s, uint32_t c, uint32_t a) { (void)d; (void)m; (void)c; (void)a; snprintf(around, sizeof around, "%s", s); }
 static void m_done(void *d, struct zwp_input_method_v2 *m) { (void)d; (void)m; dones++; }
 static const struct zwp_input_method_v2_listener method_l = { m_on, m_off, m_around, (void *)nop, (void *)nop, m_done, (void *)nop };
+
+/* Screen casting. */
+static int copy_w, copy_h, copies;
+static uint32_t *copy_px;
+static void s_buffer(void *d, struct zwlr_screencopy_frame_v1 *f, uint32_t fmt, uint32_t w, uint32_t h, uint32_t stride) { (void)d; (void)f; (void)fmt; (void)stride; copy_w = (int)w; copy_h = (int)h; }
+static void s_ready(void *d, struct zwlr_screencopy_frame_v1 *f, uint32_t a, uint32_t b, uint32_t c) { (void)d; (void)a; (void)b; (void)c; copies++; zwlr_screencopy_frame_v1_destroy(f); }
+static const struct zwlr_screencopy_frame_v1_listener copy_l = { s_buffer, (void *)nop, s_ready, (void *)nop, (void *)nop, (void *)nop, (void *)nop };
+static struct zwlr_screencopy_frame_v1 *shoot(struct client *c, bool damage)
+{
+	struct zwlr_screencopy_frame_v1 *f = zwlr_screencopy_manager_v1_capture_output(c->copies, 0, c->out);
+	zwlr_screencopy_frame_v1_add_listener(f, &copy_l, NULL);
+	wl_display_roundtrip(c->d);
+	size_t size = (size_t)(copy_w * copy_h) * 4;
+	int fd = memfd_create("c", 0);
+	if (ftruncate(fd, (off_t)size)) exit(1);
+	copy_px = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
+	struct wl_shm_pool *pool = wl_shm_create_pool(c->shm, fd, (int)size);
+	struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, copy_w, copy_h, copy_w * 4, WL_SHM_FORMAT_XRGB8888);
+	if (damage) zwlr_screencopy_frame_v1_copy_with_damage(f, b); else zwlr_screencopy_frame_v1_copy(f, b);
+	close(fd);
+	return f;
+}
 
 static int curve_size, curve_failed;
 static void c_size(void *d, struct zwlr_gamma_control_v1 *g, uint32_t n) { (void)d; (void)g; curve_size = (int)n; }
@@ -266,6 +291,25 @@ int main(int argc, char **argv)
 	s = fake_look();
 	CHECK(s.format == DRM_FORMAT_NV12 && s.w == 1280 && s.h == 720 && s.x == 0 && s.y == 30 && s.dw == 320 && s.dh == 180, "the video goes to the display as it is (%dx%d at %d,%d %dx%d)", s.w, s.h, s.x, s.y, s.dw, s.dh);
 
+	/* The video player: the TV's own size (half as much again here). */
+	struct client f = join();
+	struct wl_surface *fs = wl_compositor_create_surface(f.comp);
+	struct xdg_surface *fx = xdg_wm_base_get_xdg_surface(f.wm, fs);
+	struct xdg_toplevel *ft = xdg_surface_get_toplevel(fx);
+	xdg_surface_add_listener(fx, &xs_l, NULL);
+	xdg_toplevel_add_listener(ft, &top_l, NULL);
+	xdg_toplevel_set_app_id(ft, "nuubos-video");
+	wl_surface_commit(fs);
+	wl_display_roundtrip(f.d);
+	CHECK(conf_w == FAKE_W * 3 / 2 && conf_h == FAKE_H * 3 / 2, "the video player gets all the TV's lines (%dx%d)", conf_w, conf_h);
+	struct zwp_linux_buffer_params_v1 *fp = zwp_linux_dmabuf_v1_create_params(f.dma);
+	zwp_linux_buffer_params_v1_add(fp, memfd_create("v", 0), 0, 0, 480 * 4, 0, 0);
+	put(fs, zwp_linux_buffer_params_v1_create_immed(fp, 480, 360, DRM_FORMAT_XRGB8888, 0));
+	run(&f, 100);
+	s = fake_look();
+	CHECK(s.w == 480 && s.h == 360 && s.dw == FAKE_W && s.dh == FAKE_H && !s.x && !s.y, "and its picture fills the screen (%dx%d at %d,%d %dx%d)", s.w, s.h, s.x, s.y, s.dw, s.dh);
+	wl_display_disconnect(f.d);
+
 	/* The night light. */
 	struct zwlr_gamma_control_v1 *g = zwlr_gamma_control_manager_v1_get_gamma_control(qm.curves, qm.out);
 	zwlr_gamma_control_v1_add_listener(g, &curve_l, NULL);
@@ -290,6 +334,21 @@ int main(int argc, char **argv)
 	struct wl_surface *nw = window(&n);
 	put(nw, paint(&n, FAKE_W, FAKE_H, 0x00112233, WL_SHM_FORMAT_XRGB8888));
 	run(&n, 100);
+	fake_menu();
+	shoot(&qm, false);
+	run(&qm, 100);
+	CHECK(copies == 1 && copy_w == FAKE_W && copy_h == FAKE_H && copy_px[FAKE_W * FAKE_H - 1] == 0x112233, "casting: the window is copied (%dx%d %06x)", copy_w, copy_h, copy_px[1]);
+	CHECK((copy_px[0] & 0xffffff) == 0x881119, "casting: the menu is on it (%06x)", copy_px[0]);
+	fake.menu = 0;
+	shoot(&qm, true);
+	run(&qm, 100);
+	CHECK(copies == 1, "casting: nothing new, nothing sent");
+	put(nw, paint(&n, FAKE_W / 2, FAKE_H / 2, 0x00445566, WL_SHM_FORMAT_XRGB8888));
+	run(&n, 60);
+	run(&qm, 60);
+	CHECK(copies == 2 && copy_px[FAKE_W * FAKE_H / 2 + FAKE_W / 2] == 0x445566 && !copy_px[0], "casting: the next picture is");
+	wl_proxy_destroy((struct wl_proxy *)shoot(&qm, true));
+	wl_display_flush(qm.d);
 	fake_resize();
 	run(&n, 100);
 	CHECK(conf_w == FAKE_W && conf_h == FAKE_H / 2, "a new display: the window is told (%dx%d)", conf_w, conf_h);

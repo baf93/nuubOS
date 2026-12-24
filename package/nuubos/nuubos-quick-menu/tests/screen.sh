@@ -9,7 +9,7 @@ for x in "$SRC"/protocols/*.xml; do
 	n="$(basename "$x" .xml)"
 	wayland-scanner server-header "$x" "$T/$n.h"; wayland-scanner client-header "$x" "$T/$n-client.h"; wayland-scanner private-code "$x" "$T/$n.c"
 done
-gcc -std=gnu17 -g -O1 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -DRUNTIME="\"$T/run\"" -DGPU='"/dev/null"' \
+gcc -std=gnu17 -g -O1 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -DRUNTIME="\"$T/run\"" -DGPU='"/dev/null"' -DCARD='"/dev/null"' \
 	-I"$T" -I"$SRC/csrc" -I"$D/screen" $(pkg-config --cflags libdrm) -o "$T/test" "$D"/screen/*.c \
 	"$SRC"/csrc/game*.c "$T"/*.c $(pkg-config --libs wayland-server wayland-client xkbcommon) -lpthread
 "$T/test" "$@"

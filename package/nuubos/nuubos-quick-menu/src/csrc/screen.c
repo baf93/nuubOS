@@ -42,11 +42,14 @@ struct layer {
 	uint32_t want, flying, shown;
 	int width, height;	/* of want */
 	int x, y, w, h;		/* where; w 0: in the middle, not scaled */
+	uint32_t format;
+	bool empty;
 	int64_t asked;
+	struct screen_pic sent, on;	/* flying's and shown's */
 };
 
 /* A connected display, and how it is driven. */
-struct out { uint32_t conn, crtc; int pipe; bool tv, bad; drmModeModeInfo mode; };
+struct out { uint32_t conn, crtc; int pipe, turn; bool tv, bad; drmModeModeInfo mode; };
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t done;
@@ -60,6 +63,17 @@ static int nformats;
 static int width, height, refresh;	/* of the pictures; the planes scale them to the mode */
 static struct out now;
 static uint64_t top_z;
+/* The panel's primary plane neither scales nor reads video; the one below it
+ * does both and takes its place for such pictures. */
+static struct layer spare;
+static bool on_spare, to_spare, base_scales, menu_scales;
+static uint32_t spare_formats[64];
+static int nspare;
+static uint32_t lit_fb;			/* the mode was set with it */
+static int lit_w, lit_h;
+static int watch_fd = -1;
+static bool watching;
+static uint64_t changes;
 static uint32_t black, black_handle;	/* on the display until its first picture */
 static bool moving;			/* between two displays: no commits */
 static volatile sig_atomic_t leaving;	/* SIGUSR2: the picture stays, the display is another's */
@@ -80,25 +94,59 @@ static void ring(int fd)
 	if (write(fd, &one, sizeof one) < 0) { /* already readable */ }
 }
 
-static void put(drmModeAtomicReq *q, const struct layer *l)
+/* Upright rectangle to the panel's own pixels, see screen_turned(). W, H:
+ * upright size of the whole. */
+static void turn_rect(int t, int64_t W, int64_t H, int64_t r[4])
 {
-	int w = l->width < width ? l->width : width, h = l->height < height ? l->height : height;
-	uint64_t src[4] = { 0, 0, (uint64_t)w << 16, (uint64_t)h << 16 };
-	int64_t x = (width - w) / 2, y = (height - h) / 2;
-	if (l->w) {
-		src[2] = (uint64_t)l->width << 16; src[3] = (uint64_t)l->height << 16;
-		x = l->x; y = l->y; w = l->w; h = l->h;
-	}
+	int64_t x = r[0], y = r[1], w = r[2], h = r[3];
+	if (t == 1) { r[0] = y; r[1] = W - x - w; }
+	if (t == 2) { r[0] = W - x - w; r[1] = H - y - h; }
+	if (t == 3) { r[0] = H - y - h; r[1] = x; }
+	if (t & 1) { r[2] = h; r[3] = w; }
+}
+
+static bool listed(const uint32_t *f, int n, uint32_t format)
+{
+	for (int i = 0; i < n; i++) if (f[i] == format) return true;
+	return false;
+}
+
+static struct screen_pic pic(const struct layer *l)
+{
+	return (struct screen_pic){ l->want, l->format, l->width, l->height, l->x, l->y, l->w, l->h, l->empty };
+}
+
+static void put(drmModeAtomicReq *q, struct layer *l)
+{
+	struct screen_pic p = pic(l);
+	int64_t s[4], d[4], mw = now.mode.hdisplay, mh = now.mode.vdisplay;
+	int turn = now.turn;
+	if (turn & 1) { int64_t x = mw; mw = mh; mh = x; }
+	screen_place(&p, width, height, turn, l == &menu ? menu_scales : base_scales, s, d);
 	/* From the pictures' pixels to the mode's: both edges, so that what
 	 * fills the picture fills the screen. */
-	int64_t mw = now.mode.hdisplay, mh = now.mode.vdisplay, x0 = x * mw / width, y0 = y * mh / height;
-	uint64_t dst[4] = { (uint64_t)x0, (uint64_t)y0, (uint64_t)((x + w) * mw / width - x0), (uint64_t)((y + h) * mh / height - y0) };
-	drmModeAtomicAddProperty(q, l->plane, l->p_fb, l->want);
-	drmModeAtomicAddProperty(q, l->plane, l->p_crtc, crtc);
-	if (l->p_z) drmModeAtomicAddProperty(q, l->plane, l->p_z, top_z);
+	int64_t x0 = d[0] * mw / width, y0 = d[1] * mh / height;
+	d[2] = (d[0] + d[2]) * mw / width - x0;
+	d[3] = (d[1] + d[3]) * mh / height - y0;
+	d[0] = x0; d[1] = y0;
+	bool scaled = d[2] != s[2] || d[3] != s[3];
+	turn_rect(turn, turn & 1 ? l->height : l->width, turn & 1 ? l->width : l->height, s);
+	turn_rect(turn, mw, mh, d);
+	uint32_t plane = l->plane;
+	if (l == &base && spare.plane) {
+		to_spare = scaled || !listed(formats, nformats, l->format);
+		if (to_spare) plane = spare.plane;
+		if (to_spare != on_spare) {
+			drmModeAtomicAddProperty(q, to_spare ? l->plane : spare.plane, l->p_fb, 0);
+			drmModeAtomicAddProperty(q, to_spare ? l->plane : spare.plane, l->p_crtc, 0);
+		}
+	}
+	drmModeAtomicAddProperty(q, plane, l->p_fb, l->want);
+	drmModeAtomicAddProperty(q, plane, l->p_crtc, crtc);
+	if (l->p_z) drmModeAtomicAddProperty(q, plane, l->p_z, top_z);
 	for (int i = 0; i < 4; i++) {
-		drmModeAtomicAddProperty(q, l->plane, l->p_src[i], src[i]);
-		drmModeAtomicAddProperty(q, l->plane, l->p_dst[i], dst[i]);
+		drmModeAtomicAddProperty(q, plane, l->p_src[i], (uint64_t)s[i] << 16);
+		drmModeAtomicAddProperty(q, plane, l->p_dst[i], (uint64_t)d[i]);
 	}
 }
 
@@ -125,8 +173,8 @@ static void kick(void)
 		pthread_cond_broadcast(&done);
 		return;
 	}
-	if (base.want) { base.flying = base.want; base.want = 0; base_at = t; handing = taken; taken = false; }
-	if (menu.want) { menu.flying = menu.want; menu.want = 0; }
+	if (base.want) { base.sent = pic(&base); on_spare = to_spare; base.flying = base.want; base.want = 0; base_at = t; handing = taken; taken = false; }
+	if (menu.want) { menu.sent = pic(&menu); menu.flying = menu.want; menu.want = 0; }
 	if (curve_want) {
 		if (old_curve) drmModeDestroyPropertyBlob(card, old_curve);
 		old_curve = 0;
@@ -171,8 +219,10 @@ static void *run(void *arg)
 			bool moved = base.flying;
 			close(fence);
 			fence = -1;
-			if (base.flying) { base.shown = base.flying; base.flying = 0; }
-			if (menu.flying) { menu.shown = menu.flying; menu.flying = 0; }
+			if (base.flying || menu.flying) changes++;
+			if (base.flying) { base.on = base.sent; base.shown = base.flying; base.flying = 0; }
+			if (menu.flying) { menu.on = menu.sent; menu.shown = menu.flying; menu.flying = 0; }
+			if (watching) ring(watch_fd);
 			if (moved) drop_black();
 			/* The other one only when its last picture has just left the
 			 * screen: Home must not wake at every frame of a game. */
@@ -257,6 +307,25 @@ static drmModeModeInfo tv_mode(const drmModeConnector *c)
 	return best ? *best : *pref;
 }
 
+/* How the panel is mounted, as wlroots and the splash read it: the RG28XX's
+ * is on its side. */
+static int turn_of(uint32_t conn)
+{
+	drmModeObjectProperties *all = drmModeObjectGetProperties(card, conn, DRM_MODE_OBJECT_CONNECTOR);
+	int t = 0;
+	for (uint32_t i = 0; all && i < all->count_props; i++) {
+		drmModePropertyRes *p = drmModeGetProperty(card, all->props[i]);
+		if (p && !strcmp(p->name, "panel orientation"))
+			for (int e = 0; e < p->count_enums; e++) {
+				if (p->enums[e].value != all->prop_values[i]) continue;
+				t = !strcmp(p->enums[e].name, "Left Side Up") ? 1 : !strcmp(p->enums[e].name, "Upside Down") ? 2 : !strcmp(p->enums[e].name, "Right Side Up") ? 3 : 0;
+			}
+		drmModeFreeProperty(p);
+	}
+	drmModeFreeObjectProperties(all);
+	return t;
+}
+
 /* The display to use: a TV if there is one, else the panel. probe: asks the
  * TV for its modes (~0.1 s), else what the kernel knows already. */
 static bool choose(struct out *o, bool probe)
@@ -283,7 +352,7 @@ static bool choose(struct out *o, bool probe)
 		if (pipe >= 0) {
 			uint64_t bad = 0;
 			prop(c->connector_id, DRM_MODE_OBJECT_CONNECTOR, "link-status", &bad);
-			*o = (struct out){ c->connector_id, r->crtcs[pipe], pipe, tv, bad, c->modes[0] };
+			*o = (struct out){ c->connector_id, r->crtcs[pipe], pipe, tv ? 0 : turn_of(c->connector_id), tv, bad, c->modes[0] };
 			for (int m = 0; m < c->count_modes; m++) if (c->modes[m].type & DRM_MODE_TYPE_PREFERRED) { o->mode = c->modes[m]; break; }
 			if (tv) o->mode = tv_mode(c);
 			found = true;
@@ -297,8 +366,8 @@ static bool choose(struct out *o, bool probe)
 /* The pictures' size on this display. */
 static void sized(const struct out *o, int *w, int *h)
 {
-	*w = o->mode.hdisplay;
-	*h = o->mode.vdisplay;
+	*w = o->turn & 1 ? o->mode.vdisplay : o->mode.hdisplay;
+	*h = o->turn & 1 ? o->mode.hdisplay : o->mode.vdisplay;
 	if (o->tv && *h > UI_LINES) { *w = (*w * UI_LINES / *h + 1) & ~1; *h = UI_LINES; }
 }
 
@@ -335,6 +404,7 @@ static bool light(const struct out *o, uint32_t fb, int w, int h)
 	if (!o->tv) others_off(o->crtc);
 	if (drmModeSetCrtc(card, o->crtc, fb, 0, 0, &conn, 1, &mode)) { SAY("%s: %s", mode.name, strerror(errno)); return false; }
 	if (o->tv) others_off(o->crtc);
+	lit_fb = fb; lit_w = mode.hdisplay; lit_h = mode.vdisplay;
 	/* Only now: removing the one on screen would turn its display off. */
 	if (was) { drmModeRmFB(card, was); drmModeDestroyDumbBuffer(card, was_handle); }
 	return true;
@@ -352,22 +422,44 @@ static void name_props(struct layer *l)
 	}
 }
 
-/* Can this plane be the menu's, above the picture and scaled? Asked, not
- * done. On the H700's TV side the plane above cannot scale, the one below can
- * and may be put on top. */
-static bool scales(struct layer *l)
+/* Can this plane scale? Asked, not done. On top: it is to be the menu's. On
+ * the H700's TV side the plane above the primary cannot, the one below can and
+ * may be put on top. */
+static bool scales(struct layer *l, bool on_top)
 {
-	bool ok = false;
-	l->p_z = prop(l->plane, DRM_MODE_OBJECT_PLANE, "zpos", NULL);
-	l->want = black;
-	l->width = width;
-	l->height = height;
+	uint64_t v[4] = { 0, 0, (uint64_t)lit_w, (uint64_t)lit_h };
+	if (on_top) l->p_z = prop(l->plane, DRM_MODE_OBJECT_PLANE, "zpos", NULL);
 	drmModeAtomicReq *q = drmModeAtomicAlloc();
-	put(q, l);
-	ok = !drmModeAtomicCommit(card, q, DRM_MODE_ATOMIC_TEST_ONLY, NULL);
+	drmModeAtomicAddProperty(q, l->plane, l->p_fb, lit_fb);
+	drmModeAtomicAddProperty(q, l->plane, l->p_crtc, crtc);
+	if (l->p_z) drmModeAtomicAddProperty(q, l->plane, l->p_z, top_z);
+	for (int i = 0; i < 4; i++) {
+		drmModeAtomicAddProperty(q, l->plane, l->p_src[i], v[i] << 16);
+		drmModeAtomicAddProperty(q, l->plane, l->p_dst[i], v[i] * 2 / 3);
+	}
+	bool ok = !drmModeAtomicCommit(card, q, DRM_MODE_ATOMIC_TEST_ONLY, NULL);
 	drmModeAtomicFree(q);
-	l->want = 0;
 	return ok;
+}
+
+/* An overlay that scales, not `but`. */
+static struct layer scaler(const drmModePlaneRes *pr, uint32_t but, bool on_top)
+{
+	struct layer l = { 0 };
+	for (uint32_t i = 0; pr && i < pr->count_planes && !l.plane; i++) {
+		uint64_t type = 0;
+		drmModePlane *p = drmModeGetPlane(card, pr->planes[i]);
+		if (!p) continue;
+		prop(p->plane_id, DRM_MODE_OBJECT_PLANE, "type", &type);
+		if (type == DRM_PLANE_TYPE_OVERLAY && p->plane_id != but && usable(p, now.pipe)) {
+			l.plane = p->plane_id;
+			name_props(&l);
+			if (!scales(&l, on_top)) l = (struct layer){ 0 };
+			else if (!on_top) for (nspare = 0; nspare < (int)p->count_formats && nspare < 64; nspare++) spare_formats[nspare] = p->formats[nspare];
+		}
+		drmModeFreePlane(p);
+	}
+	return l;
 }
 
 /* The planes and properties of `now`, just lit. */
@@ -394,30 +486,25 @@ static bool aim(void)
 		if (type == DRM_PLANE_TYPE_OVERLAY && usable(p, now.pipe) && z >= top) { m.plane = p->plane_id; top = z; }
 		drmModeFreePlane(p);
 	}
-	if (width != now.mode.hdisplay || height != now.mode.vdisplay)
-		for (uint32_t i = 0; pr && i < pr->count_planes && !fit.plane; i++) {
-			uint64_t type = 0;
-			drmModePlane *p = drmModeGetPlane(card, pr->planes[i]);
-			if (!p) continue;
-			prop(p->plane_id, DRM_MODE_OBJECT_PLANE, "type", &type);
-			if (type == DRM_PLANE_TYPE_OVERLAY && usable(p, now.pipe)) {
-				fit.plane = p->plane_id;
-				name_props(&fit);
-				if (!scales(&fit)) fit.plane = 0;
-			}
-			drmModeFreePlane(p);
-		}
+	bool other = (now.turn & 1 ? height : width) != now.mode.hdisplay || (now.turn & 1 ? width : height) != now.mode.vdisplay;
+	if (b.plane) name_props(&b);
+	if (m.plane) name_props(&m);
+	if (other) fit = scaler(pr, 0, true);
+	on_spare = to_spare = false;
+	spare = (struct layer){ 0 };
+	base_scales = b.plane && scales(&b, false);
+	if (b.plane && !base_scales) spare = scaler(pr, fit.plane ? fit.plane : m.plane, false);
+	base_scales |= spare.plane != 0;
+	menu_scales = fit.plane || (m.plane && scales(&m, false));
 	drmModeFreePlaneResources(pr);
 	if (!b.plane || !m.plane) return false;
-	name_props(&b);
-	name_props(&m);
 	base = b;
 	menu = fit.plane ? fit : m;
-	if (!fit.plane && (width != now.mode.hdisplay || height != now.mode.vdisplay)) SAY("no plane scales the menu");
+	if (!fit.plane && other) SAY("no plane scales the menu");
 	p_out = prop(crtc, DRM_MODE_OBJECT_CRTC, "OUT_FENCE_PTR", NULL);
 	p_curve = prop(crtc, DRM_MODE_OBJECT_CRTC, "GAMMA_LUT", NULL);
 	curve_size = p_curve && prop(crtc, DRM_MODE_OBJECT_CRTC, "GAMMA_LUT_SIZE", &size) ? (int)size : 0;
-	SAY("%s %.2f Hz, pictures %dx%d, crtc %u, plane %u, menu on %u", now.mode.name, refresh / 1000.0, width, height, crtc, base.plane, menu.plane);
+	SAY("%s %.2f Hz, pictures %dx%d, turned %d, crtc %u, plane %u (scaled: %u), menu on %u", now.mode.name, refresh / 1000.0, width, height, now.turn, crtc, base.plane, spare.plane ? spare.plane : base.plane, menu.plane);
 	return true;
 }
 
@@ -429,6 +516,8 @@ static void again(struct layer *l, const struct layer *was)
 	l->shown = was->shown;
 	l->width = was->width; l->height = was->height;
 	l->x = was->x; l->y = was->y; l->w = was->w; l->h = was->h;
+	l->format = was->format; l->empty = was->empty;
+	l->on = was->on;
 	l->asked = now_us();
 }
 
@@ -523,11 +612,17 @@ bool screen_start(uint32_t fb, int w, int h)
 	wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	event[0] = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	event[1] = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+	watch_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	pthread_condattr_init(&a);
 	pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
 	pthread_cond_init(&done, &a);
 	if (wake < 0 || event[0] < 0 || event[1] < 0) return false;
-	if (black) { base.want = fb; base.width = w; base.height = h; } else base.shown = fb;
+	base.want = fb;
+	base.width = w;
+	base.height = h;
+	base.format = DRM_FORMAT_XRGB8888;
+	base.on = pic(&base);
+	if (!black) { base.shown = fb; base.want = 0; }
 	if (pthread_create(&t, NULL, run, NULL)) return false;
 	pthread_detach(t);
 	/* Restart and power off: the last picture stays until the final splash
@@ -581,8 +676,43 @@ void screen_take(int who)
 
 bool screen_takes(uint32_t format)
 {
-	for (int i = 0; i < nformats; i++) if (formats[i] == format) return true;
-	return false;
+	pthread_mutex_lock(&lock);
+	bool ok = listed(formats, nformats, format) || (spare.plane && listed(spare_formats, nspare, format));
+	pthread_mutex_unlock(&lock);
+	return ok;
+}
+
+int screen_turn(void)
+{
+	pthread_mutex_lock(&lock);
+	int t = now.turn;
+	pthread_mutex_unlock(&lock);
+	return t;
+}
+
+void screen_native(int *w, int *h)
+{
+	pthread_mutex_lock(&lock);
+	*w = now.turn & 1 ? now.mode.vdisplay : now.mode.hdisplay;
+	*h = now.turn & 1 ? now.mode.hdisplay : now.mode.vdisplay;
+	pthread_mutex_unlock(&lock);
+}
+
+int screen_watch(bool on)
+{
+	pthread_mutex_lock(&lock);
+	watching = on;
+	pthread_mutex_unlock(&lock);
+	return watch_fd;
+}
+
+void screen_look(struct screen_view *v)
+{
+	pthread_mutex_lock(&lock);
+	*v = (struct screen_view){ .changes = changes, .width = width, .height = height, .turn = now.turn, .base = base.on, .menu = menu.on, .base_fits = base_scales, .menu_fits = menu_scales };
+	if (!base.shown) v->base.fb = 0;
+	if (!menu.shown || menu.on.empty) v->menu.fb = 0;
+	pthread_mutex_unlock(&lock);
 }
 
 int screen_curve_size(void) { return curve_size; }
@@ -613,14 +743,15 @@ bool screen_curve(const uint16_t *rgb)
 	return true;
 }
 
-bool screen_show(int who, uint32_t fb, int w, int h) { return screen_show_at(who, fb, w, h, 0, 0, 0, 0); }
+bool screen_show(int who, uint32_t fb, int w, int h) { return screen_show_at(who, fb, DRM_FORMAT_XRGB8888, w, h, 0, 0, 0, 0); }
 
-bool screen_show_at(int who, uint32_t fb, int w, int h, int x, int y, int dw, int dh)
+bool screen_show_at(int who, uint32_t fb, uint32_t format, int w, int h, int x, int y, int dw, int dh)
 {
 	pthread_mutex_lock(&lock);
 	bool ours = who == owner;
 	if (ours) {
 		base.want = fb;
+		base.format = format;
 		base.width = w;
 		base.height = h;
 		base.x = x;
@@ -651,13 +782,15 @@ bool screen_idle(uint32_t fb)
 	return i;
 }
 
-bool screen_menu(uint32_t fb, int w, int h)
+bool screen_menu(uint32_t fb, int w, int h, bool empty)
 {
 	struct timespec limit;
 	clock_gettime(CLOCK_MONOTONIC, &limit);
 	limit.tv_sec += 1;
 	pthread_mutex_lock(&lock);
 	menu.want = fb;
+	menu.format = DRM_FORMAT_ARGB8888;
+	menu.empty = empty;
 	menu.width = w;
 	menu.height = h;
 	menu.asked = now_us();

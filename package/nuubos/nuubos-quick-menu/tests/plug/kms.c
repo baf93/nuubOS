@@ -18,9 +18,9 @@
 #define DIE(...) do { fprintf(stderr, "FAIL: " __VA_ARGS__); fputc('\n', stderr); printf("FAIL: " __VA_ARGS__); puts(""); fflush(stdout); _exit(1); } while (0)
 #define CK(what, ok) do { if (!(ok)) DIE("%s", what); printf("ok   %s\n", what); } while (0)
 
-enum { FB_ID = 1, CRTC_ID, SX, SY, SW, SH, CX, CY, CW, CH, ZPOS, TYPE, FENCE, GAMMA, GAMMA_N, LINK, NPROP };
+enum { FB_ID = 1, CRTC_ID, SX, SY, SW, SH, CX, CY, CW, CH, ZPOS, TYPE, FENCE, GAMMA, GAMMA_N, LINK, SIDE, NPROP };
 static const char *names[] = { "", "FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H", "zpos", "type",
-	"OUT_FENCE_PTR", "GAMMA_LUT", "GAMMA_LUT_SIZE", "link-status" };
+	"OUT_FENCE_PTR", "GAMMA_LUT", "GAMMA_LUT_SIZE", "link-status", "panel orientation" };
 static struct plane { uint32_t id; int pipe; bool vi, primary; uint64_t v[NPROP]; } planes[] = {
 	{ 40, 0, true, false, { [ZPOS] = 0 } }, { 41, 0, false, true, { [ZPOS] = 1, [TYPE] = 1 } }, { 45, 0, false, false, { [ZPOS] = 2 } },
 	{ 50, 1, true, false, { [ZPOS] = 0 } }, { 51, 1, true, true, { [ZPOS] = 1, [TYPE] = 1 } }, { 52, 1, false, false, { [ZPOS] = 2 } },
@@ -29,12 +29,13 @@ static struct plane { uint32_t id; int pipe; bool vi, primary; uint64_t v[NPROP]
 static struct { drmModeModeInfo mode; bool on; } crtcs[2];	/* ids 30, 31 */
 static struct { int w, h; bool live; } fbs[300];
 static uint32_t nfb = 1;
-static bool tv, bad_link, master = true;
+static bool tv, bad_link, master = true, side;
 static int plug_fd[2], commits, dumbs;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
 #define MODE(n, w, h, hz, t, f) { .name = n, .hdisplay = w, .vdisplay = h, .htotal = w + 100, .vtotal = h + 20, .clock = (uint32_t)((w + 100) * (h + 20) / 1000 * hz), .type = t, .flags = f }
 static drmModeModeInfo panel_modes[] = { MODE("720x720", 720, 720, 60, DRM_MODE_TYPE_PREFERRED, 0) };
+static drmModeModeInfo side_modes[] = { MODE("480x640", 480, 640, 60, DRM_MODE_TYPE_PREFERRED, 0) };
 static drmModeModeInfo tv_modes[] = {
 	MODE("3840x2160", 3840, 2160, 60, DRM_MODE_TYPE_PREFERRED, 0), MODE("1920x1080i", 1920, 1080, 30, 0, DRM_MODE_FLAG_INTERLACE),
 	MODE("1920x1080", 1920, 1080, 50, 0, 0), MODE("1920x1080", 1920, 1080, 60, 0, 0), MODE("1280x720", 1280, 720, 60, 0, 0),
@@ -66,7 +67,7 @@ drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id)
 	(void)fd;
 	*c = (drmModeConnector){ .connector_id = id, .connector_type = t ? DRM_MODE_CONNECTOR_HDMIA : DRM_MODE_CONNECTOR_DPI,
 		.connection = !t || tv ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED, .count_modes = t ? tv ? 6 : 0 : 1,
-		.modes = t ? tv_modes : panel_modes, .count_encoders = 1, .encoders = &e[t] };
+		.modes = t ? tv_modes : side ? side_modes : panel_modes, .count_encoders = 1, .encoders = &e[t] };
 	return c;
 }
 drmModeConnectorPtr drmModeGetConnectorCurrent(int fd, uint32_t id) { return drmModeGetConnector(fd, id); }
@@ -114,11 +115,11 @@ void drmModeFreePlaneResources(drmModePlaneResPtr p) { (void)p; }
 static struct plane *plane(uint32_t id) { for (int i = 0; i < NP; i++) if (planes[i].id == id) return &planes[i]; return NULL; }
 drmModePlanePtr drmModeGetPlane(int fd, uint32_t id)
 {
-	static uint32_t f[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
+	static uint32_t f[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888, DRM_FORMAT_NV12 };
 	drmModePlane *o = calloc(1, sizeof *o);
 	struct plane *p = plane(id);
 	(void)fd;
-	*o = (drmModePlane){ .count_formats = 2, .formats = f, .plane_id = id, .crtc_id = (uint32_t)p->v[CRTC_ID], .possible_crtcs = 1u << p->pipe };
+	*o = (drmModePlane){ .count_formats = p->vi ? 3 : 2, .formats = f, .plane_id = id, .crtc_id = (uint32_t)p->v[CRTC_ID], .possible_crtcs = 1u << p->pipe };
 	return o;
 }
 void drmModeFreePlane(drmModePlanePtr p) { free(p); }
@@ -132,8 +133,8 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t id, uint3
 		struct plane *p = plane(id);
 		uint64_t v = 0;
 		if (p) { if (i > TYPE) continue; v = p->v[i]; }
-		else if (id >= 30) { if (i < FENCE || i == LINK || (i > FENCE && id == 31)) continue; v = i == GAMMA_N ? 256 : 0; }
-		else { if (i != LINK) continue; v = id == 11 && bad_link; }
+		else if (id >= 30) { if (i < FENCE || i >= LINK || (i > FENCE && id == 31)) continue; v = i == GAMMA_N ? 256 : 0; }
+		else { if (i < LINK) continue; v = i == LINK ? id == 11 && bad_link : id == 10 && side; }
 		o->props[o->count_props] = i;
 		o->prop_values[o->count_props++] = v;
 	}
@@ -146,6 +147,10 @@ drmModePropertyPtr drmModeGetProperty(int fd, uint32_t id)
 	(void)fd;
 	p->prop_id = id;
 	strcpy(p->name, names[id]);
+	if (id == SIDE) {
+		static struct drm_mode_property_enum e[] = { { .value = 0, .name = "Normal" }, { .value = 1, .name = "Left Side Up" } };
+		p->enums = e; p->count_enums = 2;
+	}
 	return p;
 }
 void drmModeFreeProperty(drmModePropertyPtr p) { free(p); }
@@ -233,6 +238,23 @@ int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
 	int w, h, hz;
+	if (!strcmp(t, "side")) {
+		side = true;
+		if (!screen_open(3, &w, &h)) DIE("open");
+		CK("side: pictures are upright", w == 640 && h == 480 && screen_turn() == 1);
+		uint32_t home = new_fb(480, 640), menu = new_fb(480, 640);
+		if (!screen_start(home, 480, 640) || !screen_menu(menu, 480, 640, true)) DIE("start");
+		CK("side: Home and the menu", lit(0, "480x640") && planes[1].v[FB_ID] == home && shows(45, menu, 0, 0, 480, 640));
+		rung(SCREEN_HOME);
+		/* 320x240 upright at the left edge, 10 from the top. */
+		uint32_t small = new_fb(240, 320);
+		screen_show_at(SCREEN_HOME, small, DRM_FORMAT_XRGB8888, 240, 320, 0, 10, 320, 240);
+		CK("side: a place on the screen", rung(SCREEN_HOME) && shows(41, small, 10, 320, 240, 320));
+		int px, py;
+		screen_turned(1, 640, 480, 0, 0, &px, &py);
+		CK("side: the first pixel is at the panel's lower left", px == 0 && py == 639);
+		return 0;
+	}
 	/* The boot splash lights every display it finds. */
 	crtcs[0].on = true; crtcs[0].mode = panel_modes[0];
 	planes[1].v[FB_ID] = new_fb(720, 720); planes[1].v[CRTC_ID] = 30;
@@ -242,7 +264,7 @@ int main(int argc, char **argv)
 		if (!screen_open(3, &w, &h)) DIE("open");
 		CK("tv: 4K gets 1080p, pictures of 720 lines", w == 1280 && h == 720);
 		uint32_t home = new_fb(w, h), menu = new_fb(w, h);
-		if (!screen_start(home, w, h) || !screen_menu(menu, w, h)) DIE("start");
+		if (!screen_start(home, w, h) || !screen_menu(menu, w, h, false)) DIE("start");
 		usleep(100000);
 		screen_mode(&w, &h, &hz);
 		CK("tv: only the TV is on, at its refresh rate", lit(1, "1920x1080") && hz > 59000 && hz < 61000);
@@ -261,7 +283,7 @@ int main(int argc, char **argv)
 	}
 	if (!screen_open(3, &w, &h)) DIE("open");
 	uint32_t home = new_fb(w, h), menu = new_fb(w, h);
-	if (!screen_start(home, w, h) || !screen_menu(menu, w, h)) DIE("start");
+	if (!screen_start(home, w, h) || !screen_menu(menu, w, h, false)) DIE("start");
 	CK("panel: Home and the menu", w == 720 && h == 720 && lit(0, "720x720") && planes[1].v[FB_ID] == home && shows(45, menu, 0, 0, 720, 720));
 	rung(SCREEN_HOME); rung(SCREEN_GAME);
 	int before = commits;
@@ -282,7 +304,7 @@ int main(int argc, char **argv)
 	screen_show(SCREEN_GAME, big, 1280, 720);
 	CK("plugged in: the game at the new size", rung(SCREEN_GAME) && shows(51, big, 0, 0, 1920, 1080));
 	CK("plugged in: what left the screen is free", screen_idle(game) && !dumbs);
-	screen_show_at(SCREEN_GAME, wide, 640, 360, 0, 0, 1280, 720);
+	screen_show_at(SCREEN_GAME, wide, DRM_FORMAT_XRGB8888, 640, 360, 0, 0, 1280, 720);
 	CK("plugged in: a small picture the client wants scaled", rung(SCREEN_GAME) && shows(51, wide, 0, 0, 1920, 1080));
 	before = commits;
 	bad_link = true;
@@ -294,7 +316,20 @@ int main(int argc, char **argv)
 	event_now();
 	CK("unplugged: the panel again", rung(SCREEN_GAME) && lit(0, "720x720"));
 	screen_mode(&w, &h, &hz);
-	CK("unplugged: the middle of the game's picture until it draws anew", w == 720 && h == 720 && shows(41, big, 0, 0, 720, 720));
+	CK("unplugged: all of the game's picture, on the plane that scales", w == 720 && h == 720 && shows(40, big, 0, 157, 720, 405) && !planes[1].v[FB_ID]);
+	screen_show(SCREEN_GAME, game, 720, 720);
+	CK("unplugged: its next one on the usual plane", rung(SCREEN_GAME) && shows(41, game, 0, 0, 720, 720) && !planes[0].v[FB_ID]);
+	CK("panel: it reads video", screen_takes(DRM_FORMAT_NV12));
+	screen_show_at(SCREEN_GAME, wide, DRM_FORMAT_NV12, 640, 360, 0, 157, 720, 405);
+	CK("panel: a video, scaled", rung(SCREEN_GAME) && shows(40, wide, 0, 157, 720, 405) && !planes[1].v[FB_ID]);
+	struct screen_view v;
+	screen_look(&v);
+	CK("casting: what is on screen", v.base.fb == wide && v.base.format == DRM_FORMAT_NV12 && v.base.h == 405 && v.menu.fb == menu);
+	screen_menu(menu, 720, 720, true);
+	screen_look(&v);
+	CK("casting: an empty menu is not read", !v.menu.fb);
+	screen_show(SCREEN_GAME, big = new_fb(720, 720), 720, 720);
+	if (!rung(SCREEN_GAME)) DIE("no picture");
 	CK("unplugged: the curve is back", screen_curve_size() == 256);
 	kill(getpid(), SIGUSR2);
 	usleep(100000);

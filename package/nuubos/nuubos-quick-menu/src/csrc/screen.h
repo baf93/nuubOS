@@ -27,13 +27,54 @@ void screen_take(int who);
  * picture not shown yet is replaced. Smaller ones go in the middle. */
 bool screen_show(int who, uint32_t fb, int width, int height);
 /* The same, scaled by the display into a rectangle of the screen. */
-bool screen_show_at(int who, uint32_t fb, int width, int height, int x, int y, int w, int h);
+bool screen_show_at(int who, uint32_t fb, uint32_t format, int width, int height, int x, int y, int w, int h);
 bool screen_takes(uint32_t format);	/* can the primary plane read it? */
 bool screen_busy(void);			/* a picture is still on its way */
 bool screen_idle(uint32_t fb);		/* not on screen, not on its way */
 
-/* The menu's full-screen ARGB layer; returns once it is on screen. */
-bool screen_menu(uint32_t fb, int width, int height);
+/* The menu's full-screen ARGB layer; returns once it is on screen. empty: it
+ * is all transparent. */
+bool screen_menu(uint32_t fb, int width, int height, bool empty);
+
+/* A panel mounted on its side (RG28XX) or upside down: the planes cannot turn
+ * a picture, so every framebuffer given here is already the panel's way, its
+ * width and height too. All other sizes and places are upright ones.
+ * 0, or 1-3: quarter turns, as a Wayland output transform. */
+int screen_turn(void);
+/* Upright (x, y) of a W x H picture, in the panel's way. */
+static inline void screen_turned(int turn, int W, int H, int x, int y, int *px, int *py)
+{
+	*px = turn == 1 ? y : turn == 2 ? W - 1 - x : turn == 3 ? H - 1 - y : x;
+	*py = turn == 1 ? W - 1 - x : turn == 2 ? H - 1 - y : turn == 3 ? x : y;
+}
+/* The mode's own size, upright: a TV's 1080 lines, where the pictures have 720. */
+void screen_native(int *width, int *height);
+
+/* What is on screen, to copy it (screen casting). */
+struct screen_pic { uint32_t fb, format; int width, height, x, y, w, h; bool empty; };
+struct screen_view { uint64_t changes; int width, height, turn; bool base_fits, menu_fits; struct screen_pic base, menu; };
+void screen_look(struct screen_view *v);
+/* The part s of the upright picture that goes to d of a W x H screen. A picture
+ * too big (the screen has just changed) is scaled down, or cut to its middle
+ * where nothing scales. */
+static inline void screen_place(const struct screen_pic *p, int W, int H, int turn, bool fit, int64_t s[4], int64_t d[4])
+{
+	int w = turn & 1 ? p->height : p->width, h = turn & 1 ? p->width : p->height;
+	s[0] = s[1] = 0; s[2] = w; s[3] = h;
+	if (p->w) { d[0] = p->x; d[1] = p->y; d[2] = p->w; d[3] = p->h; return; }
+	if (fit && (w > W || h > H)) {
+		bool wide = (int64_t)w * H > (int64_t)h * W;
+		d[2] = wide ? W : (int64_t)w * H / h;
+		d[3] = wide ? (int64_t)h * W / w : H;
+	} else {
+		d[2] = s[2] = w < W ? w : W;
+		d[3] = s[3] = h < H ? h : H;
+		s[0] = (w - s[2]) / 2; s[1] = (h - s[3]) / 2;
+	}
+	d[0] = (W - d[2]) / 2; d[1] = (H - d[3]) / 2;
+}
+/* Readable whenever another picture is on screen, while on. */
+int screen_watch(bool on);
 
 /* The colours' curve (night light): size entries each of red, green, blue;
  * NULL: none. The size is 0 where the display has no curve. */
