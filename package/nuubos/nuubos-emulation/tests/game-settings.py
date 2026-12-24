@@ -685,6 +685,8 @@ try:
     check('quit saved the next slot', os.path.getmtime(sdir + 'Mario.state1') > before
           and not os.path.exists(sdir + 'Mario.state.auto'))
     check('quit save quiet', not any('game.state.saved' in n for n in notes[seen:]))
+    check('vulkan swap chain depth not left in retroarch.cfg',
+          'video_max_swapchain_images = "2"' not in open(radir + '/retroarch.cfg').read())
 
     # Sleep with rotation: the next slot, the game keeps running.
     check('launch resume', launch())
@@ -864,6 +866,9 @@ try:
     launch('new')
     check('system gl: GL session', 'video_driver = "gl"' in session()
           and '.glslp -L' in args())
+    # A Vulkan session's 2 must not reach GL: RetroArch's Wayland GL
+    # context waits for every frame callback with 2 (no fast-forward).
+    check('GL session: swap chain of three', 'video_max_swapchain_images = "3"' in session())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     cmd('emud.sock', 'SYSTEM_SET\tsnes\tvideo\t')
     open(rapre + '/Snes9x/Snes9x.glslp', 'w').write('shaders = "1"\nshader0 = "dot.glsl"\n')

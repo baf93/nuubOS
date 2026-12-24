@@ -53,13 +53,14 @@ while IFS='|' read -r sys list <&3; do
             esac
             check "$sys: commit-first swap ${want:-off} (got ${swap:-off})" test "$swap" = "$want"
             # Vulkan swap chain (emud gpu_heavy_core, docs/dev/input.md): two
-            # images, four on Flycast/PPSSPP; GL sessions write none.
+            # images, four on Flycast/PPSSPP; GL sessions RetroArch's 3 (with
+            # 2 its Wayland GL context waits every frame: no fast-forward).
             imgs="$(remote "sed -n 's/^video_max_swapchain_images = //p' /run/nuubos/emulation/session.cfg" | tail -n1)"
             drv="$(remote "sed -n 's/^video_driver = //p' /run/nuubos/emulation/session.cfg" | tail -n1)"
             case "$drv:$core" in
                 '"vulkan"':flycast*|'"vulkan"':ppsspp*) want='"4"' ;;
                 '"vulkan"':*) want='"2"' ;;
-                *) want="" ;;
+                *) want='"3"' ;;
             esac
             check "$sys: swap chain images ${want:-none} (got ${imgs:-none})" test "$imgs" = "$want"
         fi

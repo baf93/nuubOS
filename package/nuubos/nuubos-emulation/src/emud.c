@@ -6096,9 +6096,18 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 	 * Shenmue II 55/40/30 with 4/3/2 images). */
 	if (!has_gpu())
 		fprintf(fp, "menu_driver = \"rgui\"\n");
-	if (session.vulkan)
-		fprintf(fp, "video_max_swapchain_images = \"%s\"\n",
-			gpu_heavy_core(session.core) ? "4" : "2");
+	/* Written for GL sessions too, and the user's value comes back at
+	 * the end (user report 2026-12-24, nightly 4: fast-forward stuck at
+	 * 60 fps in GL): retroarch.cfg is saved on exit, so a Vulkan
+	 * session's 2 stayed for the next GL session, and RetroArch's
+	 * Wayland GL context waits for the frame callback after every swap
+	 * with 2 or fewer, even unsynced. GL keeps RetroArch's default 3
+	 * (its latency comes from Mesa's commit-first swap instead).
+	 * RetroArch patch 0020 gives an unsynced Vulkan swap chain at least
+	 * three images, so fast-forward runs with 2 here too. */
+	remember_key("video_max_swapchain_images");
+	fprintf(fp, "video_max_swapchain_images = \"%s\"\n",
+		!session.vulkan ? "3" : gpu_heavy_core(session.core) ? "4" : "2");
 	/* Port N is reserved for nuubOS game gamepad N (product id N), so
 	 * player order always follows nuubOS player assignment. */
 	for (player = 1; player <= MAX_PLAYERS; player++)
