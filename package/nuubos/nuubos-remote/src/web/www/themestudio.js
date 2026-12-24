@@ -88,7 +88,8 @@ const TS_SHAPE_PATHS = {
   star: 'M 50 0 L 61 35 L 98 35 L 68 57 L 79 92 L 50 70 L 21 92 L 32 57 L 2 35 L 39 35 Z',
   chevron: 'M 0 0 L 60 0 L 100 50 L 60 100 L 0 100 L 40 50 Z', hexagon: 'M 25 0 L 75 0 L 100 50 L 75 100 L 25 100 L 0 50 Z',
 };
-function tsShapeSvg(shape, fill, stroke, sw) {
+let tsGradN = 0;
+function tsShapeSvg(shape, fill, stroke, sw, fill2, grad) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 100 100');
@@ -97,6 +98,19 @@ function tsShapeSvg(shape, fill, stroke, sw) {
   const p = document.createElementNS(ns, 'path');
   p.setAttribute('d', TS_SHAPE_PATHS[shape] || 'M 0 0 H 100 V 100 H 0 Z');
   p.setAttribute('fill', fill || 'currentColor');
+  /* A gradient as the console draws it: down, across or diagonal. */
+  const dir = { down: [0, 0, 0, 1], across: [0, 0, 1, 0], diagonal: [0, 0, 1, 1] }[grad];
+  if (dir && fill2) {
+    const id = 'tsg' + (++tsGradN);
+    const lg = document.createElementNS(ns, 'linearGradient');
+    lg.setAttribute('id', id);
+    ['x1', 'y1', 'x2', 'y2'].forEach((a, i) => lg.setAttribute(a, String(dir[i])));
+    [[0, fill], [1, fill2]].forEach(([o, c]) => { const st = document.createElementNS(ns, 'stop'); st.setAttribute('offset', String(o)); st.setAttribute('stop-color', c); lg.append(st); });
+    const defs = document.createElementNS(ns, 'defs');
+    defs.append(lg);
+    svg.append(defs);
+    p.setAttribute('fill', `url(#${id})`);
+  }
   if (stroke && sw) { p.setAttribute('stroke', stroke); p.setAttribute('stroke-width', sw); p.setAttribute('vector-effect', 'non-scaling-stroke'); }
   svg.append(p);
   return svg;
@@ -548,17 +562,19 @@ function tsEngineContent(e, r, colors, k, u, o) {
       const sx = cw * z * k / Number((e.item || [120])[0]), sy = ch * z * k / Number((e.item || [0, 160])[1]);
       const pv = (v, full, sc) => (typeof v === 'string' && /%$/.test(v) ? parseFloat(v) / 100 * full : Number(v || 0) * sc);
       for (const te of t) {
+        if (te.hidden) continue;
         if (te.visible_when === 'focused' && !lit) continue;
         if (te.visible_when === 'unfocused' && lit) continue;
         const pw = cw * z * k, ph = ch * z * k;
         const n2 = h('div', { class: 'ts-epiece', style: `left:${pv(te.pos && te.pos[0], pw, sx)}px;top:${pv(te.pos && te.pos[1], ph, sy)}px;width:${pv(te.size && te.size[0], pw, sx)}px;height:${pv(te.size && te.size[1], ph, sy)}px;opacity:${te.opacity === undefined ? 1 : te.opacity}` });
         const rad = (Number(te.radius) || 0) * sy + 'px';
-        if (te.kind === 'cover') { n2.style.background = `linear-gradient(160deg, ${colors.accent}55, ${colors.surface})`; n2.style.borderRadius = rad; }
-        if (te.kind === 'rect') { n2.style.background = tsColor(te.fill, colors) || colors.surface; n2.style.borderRadius = rad; }
-        if (te.kind === 'image' && te.image) n2.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + te.image, 300), alt: '', draggable: 'false' }));
+        if (te.kind === 'cover') { n2.style.background = `linear-gradient(160deg, ${colors.accent}55, ${colors.surface})`; n2.style.borderRadius = rad; if (Number(te.border_w)) n2.style.boxShadow = `inset 0 0 0 ${Number(te.border_w) * sy}px ${tsColor(te.border, colors) || colors.accent}`; }
+        if (te.kind === 'rect') tsPaintRect(n2, te, colors, sy);
+        if (te.kind === 'image' && te.image) n2.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + te.image, 300), alt: '', draggable: 'false', style: `width:100%;height:100%;object-fit:${{ cover: 'cover', stretch: 'fill' }[te.fit] || 'contain'};border-radius:${(Number(te.radius) || 0) * sy}px` }));
         if (te.kind === 'text') {
           const txt = te.bind === 'item.title' ? TS_SAMPLE[i % TS_SAMPLE.length] : te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '';
-          n2.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * sy}px;font-weight:${te.weight || 700};text-align:${te.align || 'left'}`, text: txt }));
+          n2.style.display = 'flex'; n2.style.alignItems = { top: 'flex-start', bottom: 'flex-end' }[te.valign] || 'center';
+          n2.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * sy}px;font-weight:${te.weight || 700};text-align:${te.align || 'left'};width:100%;${te.uppercase ? 'text-transform:uppercase;' : ''}${te.font === 'title' ? 'font-family:Georgia,serif;' : ''}${tsWordsCss(te, colors, (Number(te.font_size) || 16) * sy, sy)}`, text: txt }));
         }
         card.append(n2);
       }
@@ -574,6 +590,31 @@ function tsEngineContent(e, r, colors, k, u, o) {
   return box;
 }
 
+/* A rect in its shape on the canvas or in a card: fill or gradient,
+ * corners, outline, shadow in its colour. u = px per theme unit. */
+function tsPaintRect(node, e, colors, uk) {
+  const fill = tsColor(e.fill, colors) || colors.surface;
+  const fill2 = tsColor(e.fill2, colors) || fill;
+  const grad = { down: 180, across: 90, diagonal: 135 }[e.gradient];
+  const bw = (Number(e.border_w) || 0) * uk;
+  const stroke = tsColor(e.border, colors);
+  const shadow = Number(e.shadow) ? `drop-shadow(0 ${Number(e.shadow) / 3 * uk}px ${Number(e.shadow) * uk / 2}px ${tsColor(e.shadow_color, colors) || '#00000088'})` : '';
+  if (!e.shape || e.shape === 'rect') {
+    node.style.background = grad ? `linear-gradient(${grad}deg, ${fill}, ${fill2})` : fill;
+    node.style.borderRadius = (Number(e.radius) || 0) * uk + 'px';
+    if (bw && stroke) node.style.boxShadow = `inset 0 0 0 ${bw}px ${stroke}`;
+  } else if (e.shape === 'line') {
+    node.style.background = 'transparent';
+    node.style.display = 'flex';
+    node.style.alignItems = 'center';
+    node.append(h('i', { class: 'ts-line', style: `height:${Math.max(1, bw)}px;background:${grad ? `linear-gradient(90deg, ${fill}, ${fill2})` : fill}` }));
+  } else {
+    node.style.background = 'transparent';
+    node.append(tsShapeSvg(e.shape, fill, stroke, bw, fill2, e.gradient));
+  }
+  if (shadow) node.style.filter = shadow;
+}
+
 function tsElementNode(o, e, r, colors, k, sample) {
   const node = h('div', { class: 'ts-el ts-' + e.kind, style: `left:${r.x * k}px;top:${r.y * k}px;width:${r.w * k}px;height:${r.h * k}px;transform:rotate(${Number(e.rot) || 0}deg)` });
   const ink = tsColor(e.color, colors) || colors.text;
@@ -581,29 +622,30 @@ function tsElementNode(o, e, r, colors, k, sample) {
   const uk = (TS_CLASSES[TS.cls][1] / 480) * k;
   if (e.opacity !== undefined) node.style.opacity = Number(e.opacity);
   if (e.kind === 'rect') {
-    const fill = tsColor(e.fill, colors) || colors.surface;
-    const fill2 = tsColor(e.fill2, colors) || fill;
-    const grad = { down: 180, across: 90, diagonal: 135 }[e.gradient];
-    const bw = (Number(e.border_w) || 0) * uk;
-    const stroke = tsColor(e.border, colors);
-    const shadow = Number(e.shadow) ? `drop-shadow(0 ${Number(e.shadow) / 3 * uk}px ${Number(e.shadow) * uk / 2}px #00000088)` : '';
-    if (!e.shape || e.shape === 'rect') {
-      node.style.background = grad ? `linear-gradient(${grad}deg, ${fill}, ${fill2})` : fill;
-      node.style.borderRadius = (Number(e.radius) || 0) * uk + 'px';
-      if (bw && stroke) node.style.boxShadow = `inset 0 0 0 ${bw}px ${stroke}`;
-      if (shadow) node.style.filter = shadow;
-    } else if (e.shape === 'line') {
-      node.append(h('i', { class: 'ts-line', style: `height:${Math.max(1, bw)}px;background:${grad ? `linear-gradient(90deg, ${fill}, ${fill2})` : fill}` }));
-      if (shadow) node.style.filter = shadow;
-    } else {
-      node.append(tsShapeSvg(e.shape, fill, stroke, bw));
-      if (shadow) node.style.filter = shadow;
-    }
+    tsPaintRect(node, e, colors, uk);
   } else if (e.kind === 'image' || e.kind === 'logo') {
-    if (e.image) node.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.image, 600), draggable: 'false', alt: '' }));
+    if (e.image) node.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.image, 600), draggable: 'false', alt: '', style: `object-fit:${{ cover: 'cover', stretch: 'fill' }[e.fit] || 'contain'}` }));
     else node.append(icon('image'));
+    if (Number(e.radius)) node.style.borderRadius = Number(e.radius) * uk + 'px';
+  } else if (e.kind === 'cover' || e.kind === 'backdrop') {
+    /* A sample picture filling the box as the console would: a 3:4 cover
+     * (contain: whole, centred), the backdrop across the box. */
+    const whole = e.kind === 'backdrop' ? e.fit !== 'contain' : e.fit === 'cover' || e.fit === 'stretch';
+    const a = e.kind === 'backdrop' ? 16 / 9 : 0.75;
+    const bw = r.w * k, bh = r.h * k;
+    const [pw, ph] = whole ? [bw, bh] : bw / bh > a ? [bh * a, bh] : [bw, bw / a];
+    const cbw = e.kind === 'cover' ? (Number(e.border_w) || 0) * uk : 0;
+    node.style.justifyContent = 'center';
+    node.append(h('i', { class: 'ts-sample', style: `width:${pw}px;height:${ph}px;border-radius:${(Number(e.radius) || 0) * uk}px;`
+      + `background:linear-gradient(160deg, ${colors.accent}, ${colors.surface} 70%);`
+      + (cbw ? `box-shadow:inset 0 0 0 ${cbw}px ${tsColor(e.border, colors) || colors.accent};` : '') }));
+  } else if (e.kind === 'caption') {
+    node.style.justifyContent = { center: 'center', right: 'flex-end' }[e.align] || 'flex-start';
+    node.append(h('span', { style: `color:${ink};font-size:${fs}px;font-weight:${e.weight || 400};${e.uppercase ? 'text-transform:uppercase;' : ''}${e.font === 'title' ? 'font-family:Georgia,serif;' : ''}${tsWordsCss(e, colors, fs, uk)}`, text: C(142, 'Play') }));
   } else if (e.kind === 'text' || e.kind === 'clock' || e.kind === 'battery') {
-    node.append(h('span', { style: `color:${ink};font-size:${fs}px;${e.uppercase ? 'text-transform:uppercase;' : ''}${e.weight ? 'font-weight:' + e.weight + ';' : ''}${e.font === 'title' ? 'font-family:Georgia,serif;' : ''}`, text: e.kind === 'clock' ? '12:34' : e.kind === 'battery' ? '87%' : e.bind === 'user.name' ? 'Player' : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
+    node.style.alignItems = { top: 'flex-start', bottom: 'flex-end' }[e.valign] || 'center';
+    node.style.justifyContent = { center: 'center', right: 'flex-end' }[e.align] || 'flex-start';
+    node.append(h('span', { style: `color:${ink};font-size:${fs}px;${e.uppercase ? 'text-transform:uppercase;' : ''}${e.weight ? 'font-weight:' + e.weight + ';' : ''}${e.font === 'title' ? 'font-family:Georgia,serif;' : ''}${tsWordsCss(e, colors, fs, uk)}`, text: e.kind === 'clock' ? '12:34' : e.kind === 'battery' ? '87%' : e.bind === 'user.name' ? 'Player' : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
   } else if (e.kind === 'list') {
     const engine = (TS.page === 'home' && e.bind && e.bind !== 'rows') || tsLibEngine(e);
     node.append(engine ? tsEngineContent(e, r, colors, k, TS_CLASSES[TS.cls][1] / 480, o)
@@ -667,10 +709,20 @@ function tsElementNode(o, e, r, colors, k, sample) {
     const x = tsKindOf(e);
     node.classList.add('ts-piece');
     node.style.color = colors.text;
-    if (e.kind === 'cover') node.style.background = colors.surface;
     node.append(icon(x ? x.icon : 'layer-group'), h('span', { text: e.kind === 'hint' ? tlWord(e.bind || 'confirm') : x ? x.label() : e.kind }));
   }
   return node;
+}
+
+/* A text's box options as CSS: several lines, letter spacing, the
+ * shadow behind the words. */
+function tsWordsCss(e, colors, fs, uk) {
+  const sh = tsColor(e.text_shadow, colors);
+  const d = Math.max(1, fs * 0.07);
+  return (e.wrap ? 'white-space:normal;max-height:100%;' : '')
+    + (Number(e.letter_spacing) ? `letter-spacing:${Number(e.letter_spacing) * uk}px;` : '')
+    + (sh ? `text-shadow:${d}px ${d}px 0 ${sh};` : '')
+    + (e.align ? `text-align:${e.align};` : '');
 }
 
 /* The native top and bottom bars, as a guide. */
@@ -715,8 +767,12 @@ function tsDraw(stage, cls, k, interactive) {
   for (const e0 of els) {
     const e = tsMerged(o, e0, cls);
     const r = tsRect(e, W, H);
+    /* Hidden: left out of the pictures, a ghost on the canvas so it can
+     * still be picked and shown again. */
+    if (e.hidden && !interactive) continue;
     rects.push({ id: e0.id, r });
     const node = tsElementNode(o, e, r, colors, k, !interactive);
+    if (e.hidden) node.classList.add('ts-hidden');
     if (interactive) {
       node.dataset.id = e0.id;
       if (e0.id === TS.sel) node.classList.add('sel');
@@ -990,6 +1046,52 @@ function tsTextFont(e0, set, key) {
     (v) => v !== undefined && set((t) => { if (v) t.uppercase = true; else delete t.uppercase; }), key + 'u-')];
 }
 
+/* A rect's look, on the page and in a card: its shape, a gradient,
+ * outline, shadow and the shadow's colour. */
+function tsRectStyle(e0, set, colors) {
+  const nodes = [];
+  const shapes = ['rect', 'line', 'ellipse', 'triangle', 'diamond', 'arrow', 'star', 'chevron', 'hexagon'];
+  nodes.push(h('div', { class: 'ts-style' }, h('span', { text: T('ts_shape_kind') }),
+    h('div', { class: 'ts-seg ts-shapes' }, ...shapes.map((sh) => h('button', {
+      type: 'button', class: (e0.shape || 'rect') === sh ? 'on' : '', title: T(sh === 'rect' ? 'ts_rect' : 'ts_sh_' + sh), data: { key: 'tl-shape-' + sh },
+      on: { click: () => set((t) => { if (sh === 'rect') delete t.shape; else t.shape = sh; if (sh === 'line' && !t.border_w) t.border_w = 3; }) } },
+      tsShapeSvg(sh === 'rect' ? '' : sh, sh === 'line' ? 'none' : undefined, sh === 'line' ? 'currentColor' : '', sh === 'line' ? 3 : 0))))));
+  {
+    nodes.push(tlSeg(T('ts_gradient'), [['none', T('tl_none')], ['down', T('ts_grad_down')], ['across', T('ts_grad_across')], ['diagonal', T('ts_grad_diag')]], e0.gradient || 'none',
+      (v) => v && set((t) => { if (v === 'none') { delete t.gradient; delete t.fill2; } else { t.gradient = v; if (!t.fill2) t.fill2 = 'accent-muted'; } }), 'tl-grad-'));
+    if (e0.gradient) nodes.push(tsSwatch(T('ts_fill2'), e0.fill2, colors, (v) => set((t) => { t.fill2 = v; })));
+  }
+  nodes.push(tsSwatch(T('tl_border'), e0.border, colors, (v) => set((t) => { t.border = v; if (!t.border_w) t.border_w = 2; })),
+    tsSlider(T(e0.shape === 'line' ? 'tl_thickness' : 'tl_border_w'), Number(e0.border_w) || 0, 0, 16, (v) => set((t) => { if (v) t.border_w = v; else { delete t.border_w; delete t.border; } })),
+    tsSlider(T('tl_shadow'), Number(e0.shadow) || 0, 0, 32, (v) => set((t) => { if (v) t.shadow = v; else { delete t.shadow; delete t.shadow_color; } })));
+  if (e0.shadow) nodes.push(tsSwatch(T('ts_shadow_color'), e0.shadow_color, colors, (v) => set((t) => { if (v) t.shadow_color = v; else delete t.shadow_color; })));
+  return nodes;
+}
+
+/* A text's box (round 4): where the words sit, several lines, letter
+ * spacing, a shadow behind them for text over pictures. */
+function tsTextBox(e0, set, colors, key, opts) {
+  const o = opts || {};
+  const nodes = [];
+  if (o.valign !== false) {
+    nodes.push(tlSeg(T('ts_valign'), [['top', T('tl_top')], ['center', tlWord('center')], ['bottom', T('tl_bottom')]], e0.valign || 'center',
+      (v) => v && set((t) => { if (v === 'center') delete t.valign; else t.valign = v; }), key + 'va-'));
+  }
+  if (o.wrap !== false) {
+    nodes.push(tlSeg(T('ts_wrap'), [[true, T('tl_on')], [false, T('tl_off')]], !!e0.wrap,
+      (v) => v !== undefined && set((t) => { if (v) t.wrap = true; else delete t.wrap; }), key + 'wr-'));
+  }
+  nodes.push(tsSlider(T('tl_letter_spacing'), Number(e0.letter_spacing) || 0, 0, 8, (v) => set((t) => { if (v) t.letter_spacing = v; else delete t.letter_spacing; })),
+    tsSwatch(T('ts_text_shadow'), e0.text_shadow, colors, (v) => set((t) => { if (v) t.text_shadow = v; else delete t.text_shadow; })));
+  return nodes;
+}
+
+/* How a picture fills its box. */
+function tsFitSeg(e0, set, key, def) {
+  return tlSeg(T('ts_fit'), [['contain', T('ts_fit_contain')], ['cover', T('ts_fit_cover')], ['stretch', T('ts_fit_stretch')]], e0.fit || def,
+    (v) => v && set((t) => { if (v === def) delete t.fit; else t.fit = v; }), key + 'fit-');
+}
+
 /* A page's own controls: customize it, and whose bars it shows. */
 function tsScreenPanel(o, page) {
   const scr = (o.screens && o.screens[page]) || {};
@@ -1212,10 +1314,11 @@ function tsCardEditor(e0, set, colors) {
   for (const te of e0.template) {
     const r = { x: pct(te.pos && te.pos[0], W), y: pct(te.pos && te.pos[1], H), w: pct(te.size && te.size[0], W), h: pct(te.size && te.size[1], H) };
     const n = h('div', { class: 'ts-cel' + (TS_CARD.sel === te.id ? ' sel' : ''), style: `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px` });
-    if (te.kind === 'rect') { n.style.background = tsColor(te.fill, colors) || colors.surface; n.style.borderRadius = (Number(te.radius) || 0) * k + 'px'; }
+    if (te.kind === 'rect') tsPaintRect(n, te, colors, k);
+    if (te.hidden) n.classList.add('ts-hidden');
     if (te.kind === 'cover') { n.classList.add('cover'); n.append(icon('image')); n.style.borderRadius = (Number(te.radius) || 0) * k + 'px'; }
     if (te.kind === 'image') n.append(te.image ? h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + te.image, 300), alt: '', draggable: 'false' }) : icon('image'));
-    if (te.kind === 'text') n.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * k}px;text-align:${te.align || 'left'};${te.uppercase ? 'text-transform:uppercase;' : ''}`, text: te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '' }));
+    if (te.kind === 'text') n.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * k}px;text-align:${te.align || 'left'};${te.uppercase ? 'text-transform:uppercase;' : ''}${te.font === 'title' ? 'font-family:Georgia,serif;' : ''}${tsWordsCss(te, colors, (Number(te.font_size) || 16) * k, k)}`, text: te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '' }));
     if (te.visible_when) n.classList.add('when');
     /* drag to move, the corner to size; % of the card */
     const grip = h('i', { class: 'ts-cgrip' });
@@ -1269,10 +1372,18 @@ function tsCardEditor(e0, set, colors) {
         tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], te.align || 'left', (v) => se((x) => { x.align = v; }), 'ts-ca-'),
         ...tsTextFont(te, se, 'ts-cf-'));
     }
-    if (te.kind === 'rect') nodes.push(tsSwatch(T('ts_fill'), te.fill, colors, (v) => se((x) => { x.fill = v; })));
-    if (te.kind === 'rect' || te.kind === 'cover') nodes.push(tsSlider(T('ts_radius'), Number(te.radius) || 0, 0, 60, (v) => se((x) => { x.radius = v; })));
+    if (te.kind === 'text') nodes.push(...tsTextBox(te, se, colors, 'ts-ctb-'));
+    if (te.kind === 'rect') nodes.push(tsSwatch(T(te.shape === 'line' ? 'ts_line_color' : 'ts_fill'), te.fill, colors, (v) => se((x) => { x.fill = v; })));
+    if ((te.kind === 'rect' && (!te.shape || te.shape === 'rect')) || te.kind === 'cover' || te.kind === 'image') nodes.push(tsSlider(T('ts_radius'), Number(te.radius) || 0, 0, 60, (v) => se((x) => { if (v) x.radius = v; else delete x.radius; })));
+    if (te.kind === 'rect') nodes.push(...tsRectStyle(te, se, colors));
+    if (te.kind === 'cover') nodes.push(tsFitSeg(te, se, 'ts-ccv', 'cover'),
+      tsSwatch(T('tl_border'), te.border, colors, (v) => se((x) => { x.border = v; if (!x.border_w) x.border_w = 2; })),
+      tsSlider(T('tl_border_w'), Number(te.border_w) || 0, 0, 16, (v) => se((x) => { if (v) x.border_w = v; else { delete x.border_w; delete x.border; } })));
+    if (te.kind === 'image') nodes.push(tsFitSeg(te, se, 'ts-cim', 'contain'));
     if (te.kind === 'image') nodes.push(button(T('ts_replace_image'), () => tsPickCardImage(e0.id, te.id), { icon: 'image', key: 'ts-cimg' }));
     nodes.push(tsSlider(T('tl_opacity'), Math.round((te.opacity === undefined ? 1 : Number(te.opacity)) * 100), 5, 100, (v) => se((x) => { if (v >= 100) delete x.opacity; else x.opacity = v / 100; })),
+      tlSeg(T('ts_visible'), [[true, T('tl_on')], [false, T('tl_off')]], !te.hidden,
+        (v) => v !== undefined && se((x) => { if (v) delete x.hidden; else x.hidden = true; }), 'ts-cvis-'),
       tlSeg(T('tl_when'), [['', T('tl_when_always')], ['focused', T('tl_when_focused')], ['unfocused', T('tl_when_others')]], te.visible_when || '',
         (v) => v !== undefined && se((x) => { if (v) x.visible_when = v; else delete x.visible_when; }), 'ts-cwhen-'),
       button(C(618, 'Delete'), () => set((t) => { t.template = t.template.filter((y) => y.id !== te.id); if (!t.template.length) delete t.template; TS_CARD.sel = null; }), { icon: 'trash-can', key: 'ts-cdel', cls: 'danger' }));
@@ -1415,6 +1526,8 @@ function tsLayers(o) {
   },
   icon(e.kind === 'list' ? 'gamepad' : (tsKindOf(e) || { icon: 'layer-group' }).icon),
   h('span', { text: e.kind === 'list' ? tsListName(e) : e.kind === 'hint' ? T('ts_hint') + ' · ' + tlWord(e.bind || '') : e.text || (tsKindOf(e) ? tsKindOf(e).label() : e.id) }),
+  tsCanDelete(o, e) ? h('button', { type: 'button', class: 'ts-mini ts-eye' + (e.hidden ? ' off' : ''), title: T('ts_visible'), data: { key: 'ts-eye-' + e.id },
+    on: { click: (ev) => { ev.stopPropagation(); tsEdit((x) => { const t = tsOwnEls(x, TS.page).find((y) => y.id === e.id); if (t) { if (t.hidden) delete t.hidden; else t.hidden = true; } }); } } }, e.hidden ? '○' : '◉') : null,
   e.kind === 'list' ? null : h('button', { type: 'button', class: 'ts-mini', title: C(618, 'Delete'), on: { click: (ev) => { ev.stopPropagation(); TS.sel = e.id; tsDelete(); } } }, '✕'),
   h('button', { type: 'button', class: 'ts-mini', title: T('ts_forward'), disabled: i === els.length - 1, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, 1); } } }, '▲'),
   h('button', { type: 'button', class: 'ts-mini', title: T('ts_backward'), disabled: i === 0, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, -1); } } }, '▼')));

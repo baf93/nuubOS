@@ -951,6 +951,13 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
             r.err("layout", format!("{what}: unknown kind {kind:?}"));
             continue;
         }
+        /* Hidden (the Studio's eye, also per screen shape through the
+         * overrides): kept in theme.json, not laid out. */
+        match e.get("hidden") {
+            Some(Value::Bool(true)) => continue,
+            Some(Value::Bool(false)) | None => {}
+            Some(_) => r.err("value", format!("{what}.hidden is true or false")),
+        }
         let Some(a) = anchor(&e, "anchor", (0.0, 0.0)) else {
             r.err("layout", format!("{what}: bad anchor"));
             continue;
@@ -1187,13 +1194,23 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
             ("shape", &["rect", "ellipse", "line", "triangle", "diamond", "arrow", "star", "chevron", "hexagon"][..]),
             ("gradient", &["none", "down", "across", "diagonal"][..]),
             ("show", &["both", "icon", "label"][..]),
+            ("fit", &["contain", "cover", "stretch"][..]),
+            ("valign", &["top", "center", "bottom"][..]),
         ] {
             if e.get(k).is_some_and(|v| !v.as_str().is_some_and(|x| words.contains(&x))) {
                 r.err("value", format!("{what}.{k} is one of {}", words.join(", ")));
             }
         }
-        if e.get("fill2").is_some_and(|v| !v.as_str().is_some_and(|s| color_value(s, ctx.colors).is_some() || s.len() == 9 && s.starts_with('#'))) {
-            r.err("value", format!("{what}.fill2 is a colour or a colour token"));
+        for k in ["fill2", "text_shadow", "shadow_color"] {
+            if e.get(k).is_some_and(|v| !v.as_str().is_some_and(|s| color_value(s, ctx.colors).is_some() || s.len() == 9 && s.starts_with('#'))) {
+                r.err("value", format!("{what}.{k} is a colour or a colour token"));
+            }
+        }
+        if e.get("wrap").is_some_and(|v| !v.is_boolean()) && kind != "list" {
+            r.err("value", format!("{what}.wrap is true or false"));
+        }
+        if e.get("letter_spacing").is_some_and(|v| !num(v).is_some_and(|v| (0.0..=8.0).contains(&v))) {
+            r.err("value", format!("{what}.letter_spacing is 0..8"));
         }
         ctx.z += 1;
         let _ = writeln!(
@@ -1209,7 +1226,7 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
         }
         for (k, v) in props {
             let v = match ctx.colors.get(&v) {
-                Some(c) if matches!(k.as_str(), "color" | "fill" | "border" | "fill2") => c.clone(),
+                Some(c) if matches!(k.as_str(), "color" | "fill" | "border" | "fill2" | "text_shadow" | "shadow_color") => c.clone(),
                 _ => v,
             };
             let _ = writeln!(ctx.tsv, "P\t{}\t{}\t{}\t{}", ctx.screen, id, k, v);

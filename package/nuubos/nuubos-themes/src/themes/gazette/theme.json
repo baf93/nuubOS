@@ -84,7 +84,8 @@
       "width": 3
     },
     "top_bar": {
-      "variant": "minimal"
+      "variant": "minimal",
+      "text": "text"
     },
     "bottom_bar": {
       "variant": "minimal"

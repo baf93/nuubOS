@@ -383,6 +383,13 @@ fn el_prop(el: &mut ThemeEl, k: &str, v: &str, dir: &str, us: f32) {
             _ => 0,
         },
         "fill2" => el.fill2 = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
+        /* Round 4 (theming.md): image fit, text box, shadows' colours. */
+        "fit" => el.fit = match v { "cover" => 1, "stretch" => 2, "contain" => 3, _ => 0 },
+        "valign" => el.valign = match v { "top" => 1, "bottom" => 2, _ => 0 },
+        "wrap" => el.wrap = v == "true",
+        "letter_spacing" => el.spacing = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 8.0) * us,
+        "text_shadow" => el.tshadow = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
+        "shadow_color" => el.shadow_color = parse_color(v).or_else(|| parse_rgba(v)).unwrap_or_default(),
         "gradient" => el.grad = match v { "down" => 1, "across" => 2, "diagonal" => 3, _ => 0 },
         "text" => el.text = v.into(),
         "bind" => el.bind = v.into(),

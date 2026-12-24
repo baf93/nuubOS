@@ -624,3 +624,8 @@ body.studio #page { max-width: none; }
 .ts-gcap { position: absolute; left: 6%; bottom: 6%; max-width: 86%; padding: .15em .45em; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform-origin: left bottom; z-index: 3; }
 .ts-gsticker { position: absolute; right: 4%; top: 4%; width: 34%; pointer-events: none; z-index: 3; }
 .ts-rowtitle { display: flex; align-items: center; flex: none; }
+.ts-el.ts-hidden { opacity: .28 !important; outline: 1px dashed rgba(255, 255, 255, .6); }
+.ts-mini.ts-eye.off { opacity: .55; }
+.ts-sample { flex: none; display: block; }
+.ts-cel.ts-hidden { opacity: .28; }
+.ts-epiece > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

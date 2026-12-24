@@ -450,6 +450,24 @@ for name, comp in (('togglewide', {'toggle': {'width': 200}}), ('toggleicon', {'
                    ('barshow', {'bottom_bar': {'show': 'x'}}), ('rowupper', {'list_row': {'uppercase': 'yes'}})):
     rc, out = build(theme(name, base(id=name, components=comp)), '--check')
     check(f'not accepted: {name}', 'ERR' in out or 'WARN' in out, out)
+# Round 4 (2026-12-24, element by element): hidden elements, picture fit,
+# a text's box, the shadows' colours, shapes inside a card.
+R4 = json.loads(json.dumps(FREE)); R4['home']['elements'] += [
+    {'id': 'gone', 'kind': 'text', 'text': 'x', 'hidden': True, 'pos': [0, 0], 'size': [100, 20]},
+    {'id': 'tx', 'kind': 'text', 'text': 'Long words', 'wrap': True, 'valign': 'top', 'letter_spacing': 2, 'text_shadow': 'background', 'pos': [0, 250], 'size': [200, 40]},
+    {'id': 'pic', 'kind': 'rect', 'shape': 'hexagon', 'gradient': 'down', 'fill2': 'surface', 'shadow': 6, 'shadow_color': '#ff000080', 'pos': [300, 250], 'size': [40, 40]}]
+R4['home']['elements'][1]['item'] = [100, 100]
+R4['home']['elements'][1]['template'] = [{'id': 'cc', 'kind': 'cover', 'fit': 'stretch', 'border': 'accent', 'border_w': 2, 'pos': [0, 0], 'size': ['100%', '100%']},
+                                         {'id': 'cs', 'kind': 'rect', 'shape': 'star', 'fill': 'accent', 'pos': [0, 0], 'size': [20, 20], 'hidden': True}]
+rc, out = build(theme('round4', base(id='round4', screens=R4)))
+lay = open(os.path.join(t, 'round4', 'compiled', 'layout-4x3.tsv')).read() if rc == 0 else ''
+check('round 4 options compile clean', rc == 0 and 'WARN' not in out, out)
+check('hidden elements are not laid out', '\tgone\t' not in lay and '\tcs\t' not in lay and '\ttx\t' in lay, lay)
+check('round 4 options as P rows', 'P\thome\ttx\tvalign\ttop' in lay and 'P\thome\tcc\tfit\tstretch' in lay and 'P\thome\tpic\tshadow_color\t#ff000080' in lay
+      and 'P\thome\ttx\ttext_shadow\t#0d0e10' in lay, lay)
+for k, v in (('fit', 'zoom'), ('valign', 'middle'), ('wrap', 'yes'), ('letter_spacing', 20), ('text_shadow', 'nocolour'), ('hidden', 'no')):
+    bad = json.loads(json.dumps(R4)); bad['home']['elements'][3][k] = v
+    refused('bad4-' + k, base(id='bad4-' + k, screens=bad), 'value')
 big = theme('bigimg', base(id='bigimg', preview='p.png'))
 png(os.path.join(big, 'p.png'), 5000, 2)
 rc, out = build(big, '--check')

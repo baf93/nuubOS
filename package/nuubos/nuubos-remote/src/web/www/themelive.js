@@ -725,29 +725,33 @@ function tlElementPanel(o, colors) {
   const set = (fn) => tsEdit((x) => { const t = tsOwnEls(x, TS.page).find((y) => y.id === TS.sel); if (t) fn(t, x); });
   /* The list is drawn by nuubOS's rows / grid / pages: no look of its own. */
   if (e0.kind === 'list') return base;
-  const extra = [h('h3', { text: T('tl_look') }),
-    tsSlider(T('tl_opacity'), Math.round((e0.opacity === undefined ? 1 : Number(e0.opacity)) * 100), 5, 100, (v) => set((t) => { if (v >= 100) delete t.opacity; else t.opacity = v / 100; }))];
-  if (e0.kind === 'rect') {
-    const shapes = ['rect', 'line', 'ellipse', 'triangle', 'diamond', 'arrow', 'star', 'chevron', 'hexagon'];
-    extra.push(h('div', { class: 'ts-style' }, h('span', { text: T('ts_shape_kind') }),
-      h('div', { class: 'ts-seg ts-shapes' }, ...shapes.map((sh) => h('button', {
-        type: 'button', class: (e0.shape || 'rect') === sh ? 'on' : '', title: T(sh === 'rect' ? 'ts_rect' : 'ts_sh_' + sh), data: { key: 'tl-shape-' + sh },
-        on: { click: () => set((t) => { if (sh === 'rect') delete t.shape; else t.shape = sh; if (sh === 'line' && !t.border_w) t.border_w = 3; }) } },
-        tsShapeSvg(sh === 'rect' ? '' : sh, sh === 'line' ? 'none' : undefined, sh === 'line' ? 'currentColor' : '', sh === 'line' ? 3 : 0))))));
-    if (!e0.shape || e0.shape === 'rect' || e0.shape === 'line') {
-      extra.push(tlSeg(T('ts_gradient'), [['none', T('tl_none')], ['down', T('ts_grad_down')], ['across', T('ts_grad_across')], ['diagonal', T('ts_grad_diag')]], e0.gradient || 'none',
-        (v) => v && set((t) => { if (v === 'none') { delete t.gradient; delete t.fill2; } else { t.gradient = v; if (!t.fill2) t.fill2 = 'accent-muted'; } }), 'tl-grad-'));
-      if (e0.gradient) extra.push(tsSwatch(T('ts_fill2'), e0.fill2, colors, (v) => set((t) => { t.fill2 = v; })));
-    }
-    extra.push(tsSwatch(T('tl_border'), e0.border, colors, (v) => set((t) => { t.border = v; if (!t.border_w) t.border_w = 2; })),
-      tsSlider(T(e0.shape === 'line' ? 'tl_thickness' : 'tl_border_w'), Number(e0.border_w) || 0, 0, 16, (v) => set((t) => { if (v) t.border_w = v; else { delete t.border_w; delete t.border; } })),
-      tsSlider(T('tl_shadow'), Number(e0.shadow) || 0, 0, 32, (v) => set((t) => { if (v) t.shadow = v; else delete t.shadow; })));
+  const extra = [h('h3', { text: T('tl_look') })];
+  /* Shown or hidden (the eye of the layers too): kept in the theme. */
+  if (tsCanDelete(o, e0)) {
+    extra.push(tlSeg(T('ts_visible'), [[true, T('tl_on')], [false, T('tl_off')]], !e0.hidden,
+      (v) => v !== undefined && set((t) => { if (v) delete t.hidden; else t.hidden = true; }), 'tl-vis-'));
   }
+  extra.push(tsSlider(T('tl_opacity'), Math.round((e0.opacity === undefined ? 1 : Number(e0.opacity)) * 100), 5, 100, (v) => set((t) => { if (v >= 100) delete t.opacity; else t.opacity = v / 100; })));
+  if (e0.kind === 'rect') extra.push(...tsRectStyle(e0, set, colors));
   if (['text', 'clock'].includes(e0.kind)) {
     extra.push(tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], e0.weight, (v) => set((t) => { if (v) t.weight = v; else delete t.weight; }), 'tl-w'),
       tlSeg(T('tl_align'), [['left', tlWord('left')], ['center', tlWord('center')], ['right', tlWord('right')]], e0.align, (v) => set((t) => { if (v) t.align = v; else delete t.align; }), 'tl-al'));
   }
-  if (['text', 'clock'].includes(e0.kind)) extra.push(...tsTextFont(e0, set, 'tl-tf-'));
+  if (['text', 'clock'].includes(e0.kind)) extra.push(...tsTextFont(e0, set, 'tl-tf-'), ...tsTextBox(e0, set, colors, 'tl-tb-', { wrap: e0.kind === 'text' }));
+  if (['caption', 'description'].includes(e0.kind)) {
+    extra.push(...tsTextFont(e0, set, 'tl-cf-'), ...tsTextBox(e0, set, colors, 'tl-cb-', { valign: false, wrap: false }).slice(0, 1));
+  }
+  /* Pictures: how they fill the box, corners, an outline. */
+  if (e0.kind === 'image' || e0.kind === 'logo') {
+    extra.push(tsFitSeg(e0, set, 'tl-im', 'contain'),
+      tsSlider(T('ts_radius'), Number(e0.radius) || 0, 0, 60, (v) => set((t) => { if (v) t.radius = v; else delete t.radius; })));
+  }
+  if (e0.kind === 'cover') extra.push(tsFitSeg(e0, set, 'tl-cv', 'contain'));
+  if (e0.kind === 'backdrop') extra.push(tsFitSeg(e0, set, 'tl-bd', 'cover'));
+  if (e0.kind === 'cover') {
+    extra.push(tsSwatch(T('tl_border'), e0.border, colors, (v) => set((t) => { t.border = v; if (!t.border_w) t.border_w = 2; })),
+      tsSlider(T('tl_border_w'), Number(e0.border_w) || 0, 0, 16, (v) => set((t) => { if (v) t.border_w = v; else { delete t.border_w; delete t.border; } })));
+  }
   /* The words of a bar piece or a button hint: colour, size, weight,
    * font, capitals (the user: "cambiare il font ... delle scritte"). */
   if (['user', 'battery_percent', 'hint'].includes(e0.kind)) {
