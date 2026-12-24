@@ -148,13 +148,11 @@ What it took, each found by a wrong version first:
 
 Menu, volume and scrolling over a GBA game: 60.0 fps, no missed refresh.
 
-## Not tested yet
+## Not tested yet on the console
 
-Ports, streaming, video and browser (subsurfaces, shared memory, keyboard and
-pointer are missing in gamewl.c), the on-screen keyboard, screen casting and night
-light (labwc protocols), HyperSleep during a game, HDMI, the rotated RG28XX,
-user picker, updates, panels other than 720x720, a crash of the game or of
-gamewl.
+Everything under "Written on the host" below; besides: ports, HyperSleep during
+a game, user picker, updates, panels other than 720x720, a crash of the game or
+of gamewl.
 
 ## Prototype traps
 
