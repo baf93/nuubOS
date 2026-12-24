@@ -41,6 +41,7 @@ static uint32_t formats[64];
 static int nformats;
 static int width, height, refresh;
 static int64_t base_at, retry_at;
+static bool taken, handing;	/* the new owner has shown nothing yet; its first picture is on its way */
 
 static int64_t now_us(void)
 {
@@ -95,7 +96,7 @@ static void kick(void)
 		pthread_cond_broadcast(&done);
 		return;
 	}
-	if (base.want) { base.flying = base.want; base.want = 0; base_at = t; }
+	if (base.want) { base.flying = base.want; base.want = 0; base_at = t; handing = taken; taken = false; }
 	if (menu.want) { menu.flying = menu.want; menu.want = 0; }
 	if (curve_want) {
 		if (old_curve) drmModeDestroyPropertyBlob(card, old_curve);
@@ -130,7 +131,10 @@ static void *run(void *arg)
 			fence = -1;
 			if (base.flying) { base.shown = base.flying; base.flying = 0; }
 			if (menu.flying) { menu.shown = menu.flying; menu.flying = 0; }
-			if (moved) { ring(event[SCREEN_HOME]); ring(event[SCREEN_GAME]); }
+			/* The other one only when its last picture has just left the
+			 * screen: Home must not wake at every frame of a game. */
+			if (moved) ring(event[owner]);
+			if (moved && handing) { ring(event[!owner]); handing = false; }
 			pthread_cond_broadcast(&done);
 		}
 	}
@@ -240,6 +244,7 @@ void screen_take(int who)
 	if (owner != who) {
 		owner = who;
 		base.want = 0;
+		taken = true;
 		ring(event[0]);
 		ring(event[1]);
 	}

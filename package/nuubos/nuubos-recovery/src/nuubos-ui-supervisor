@@ -38,6 +38,7 @@ uptime_s()
 # while it tears down or waits to be reaped: only a live one counts.
 compositor_alive()
 {
+    [ "$COMPOSITOR" = none ] && return 0
     for pid in $(pidof "$COMPOSITOR" 2>/dev/null); do
         state="$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f1)"
         case "$state" in
@@ -92,6 +93,16 @@ while :; do
     # The compositor going away (orderly session stop) takes its clients down
     # with an error: that is not a nuubUI crash.
     compositor_alive || exit 0
+
+    # Without a compositor (nuubos-ui-direct) labwc is still to be tried
+    # before safe mode: 78 = the display could not be taken, or a crash loop.
+    if [ "$COMPOSITOR" = none ]; then
+        [ "$code" -eq 78 ] && exit 78
+        record_crash "exit=$code safe=0"
+        echo "nuubos-ui-supervisor: nuubUI exited with $code" >&2
+        [ "$(recent_crashes)" -ge "$CRASH_LIMIT" ] && exit 78
+        continue
+    fi
 
     if [ -f "$SAFE" ]; then in_safe=1; else in_safe=0; fi
     record_crash "exit=$code safe=$in_safe"

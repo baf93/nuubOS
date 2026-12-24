@@ -34,6 +34,7 @@ define NUUBOS_RECOVERY_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-ioprio $(TARGET_DIR)/usr/libexec/nuubos-ioprio
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-recoveryctl $(TARGET_DIR)/usr/sbin/nuubos-recoveryctl
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-ui-supervisor $(TARGET_DIR)/usr/bin/nuubos-ui-supervisor
+	$(INSTALL) -D -m 0755 $(@D)/nuubos-ui-direct $(TARGET_DIR)/usr/bin/nuubos-ui-direct
 	$(INSTALL) -D -m 0644 $(@D)/support-bundle.job $(TARGET_DIR)/usr/share/nuubos/jobs/support-bundle.job
 	$(INSTALL) -D -m 0755 $(@D)/S04nuubos-diagnostics $(TARGET_DIR)/etc/init.d/S04nuubos-diagnostics
 	$(INSTALL) -D -m 0755 $(@D)/S99nuubos-diagnostics $(TARGET_DIR)/etc/init.d/S99nuubos-diagnostics

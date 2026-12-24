@@ -94,6 +94,14 @@ else
     /usr/bin/nuubos-splash --hold >>"$LOG" 2>&1 && log "drm-hold=started"
 fi
 
+# Without labwc the display is nuubUI's (the supervisor does not start it
+# again: shutdown-mode). A Home that was there is a good start.
+if /usr/bin/nuubos-ui-direct running; then
+    [ -e /run/nuubos/ui-ready ] && rm -f /state/recovery/ui-direct-tries
+    killall -9 nuubui-home >>"$LOG" 2>&1 || true
+    log "ui-direct=killed"
+fi
+
 if pidof labwc >/dev/null 2>&1; then
     log "labwc-before=$(pidof labwc 2>/dev/null)"
     killall -9 labwc >>"$LOG" 2>&1 || true

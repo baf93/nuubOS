@@ -283,6 +283,13 @@ pub fn cover_arrived(ui: &HomeWindow, path: &str) {
     }
 }
 
+/* All the covers went, or may be asked for again. */
+pub fn covers_changed(ui: &HomeWindow) {
+    if active() {
+        publish(ui);
+    }
+}
+
 /* Covers the engine shows (library.rs keeps them in its cache). */
 pub fn cover_paths() -> Vec<String> {
     ENGINE.with(|e| {

@@ -1,0 +1,138 @@
+#!/bin/sh
+# nuubUI straight on the display, without labwc (docs/dev/minimal-stack.md).
+# Opt-in, and never in the way of a working Home: whatever goes wrong, labwc
+# starts, in the same boot if possible.
+#
+#   on | off   use it from the next start of the UI
+#   status     1/0 enabled, failed starts so far
+#   wanted     exit 0: this start of the UI should use it
+#   running    exit 0: it is the UI now
+#   run        exit 0: ended in order; 1: start labwc (nuubos-ui-launch)
+#
+# A start counts as failed until Home has been there for STEADY seconds: a
+# console that hangs is seen at the next boot. TRIES_MAX failures and it stays
+# on labwc until `on` is called again.
+
+R="${NUUBOS_ROOT:-}"
+RUN="$R/run/nuubos"
+RECOVERY="$R/state/recovery"
+ENABLED="$R/state/ui-direct"
+TRIES="$RECOVERY/ui-direct-tries"
+PIDFILE="$RUN/ui-direct.pid"
+READY="$RUN/ui-ready"
+WAYLAND="$RUN/wayland-runtime"
+SUPERVISOR="${NUUBOS_UI_SUPERVISOR:-/usr/bin/nuubos-ui-supervisor}"
+NIGHTLIGHT="${NUUBOS_NIGHTLIGHT:-/usr/bin/nuubos-nightlight}"
+DRM="${NUUBOS_DRM_SYS:-/sys/class/drm}"
+READY_S="${NUUBOS_DIRECT_READY:-30}"
+STEADY="${NUUBOS_DIRECT_STEADY:-20}"
+TRIES_MAX=2
+
+tries()
+{
+    N="$(cat "$TRIES" 2>/dev/null)"
+    case "$N" in ''|*[!0-9]*) N=0 ;; esac
+    echo "$N"
+}
+
+alive()
+{
+    [ -n "$1" ] && kill -0 "$1" 2>/dev/null
+}
+
+history()
+{
+    printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)" "$*" >> "$RECOVERY/history.log"
+}
+
+wanted()
+{
+    [ -e "$ENABLED" ] || return 1
+    # Safe mode is for the best-known path.
+    [ -e "$RECOVERY/safe-mode" ] && return 1
+    [ "$(tries)" -lt "$TRIES_MAX" ] || return 1
+    # HDMI is not written yet.
+    ! grep -qx connected "$DRM"/card*-HDMI-A-*/status 2>/dev/null
+}
+
+run()
+{
+    mkdir -p "$RUN" "$RECOVERY" "$WAYLAND" "$R/state/cache/ui-warm"
+    chmod 700 "$WAYLAND"
+    echo "$(($(tries) + 1))" > "$TRIES"
+    # On the card before the display is touched, without holding up the start.
+    sync &
+    rm -f "$READY" "$RUN/ui-control"
+    mkfifo -m 600 "$RUN/ui-control"
+
+    # In the supervisor's place, NUUBOS_COMPOSITOR=none: a crash loop ends
+    # with 78 instead of safe mode.
+    NUUBOS_COMPOSITOR=none NUUBOS_UI_OUTPUT=kms NUUBOS_UI_WARM="$R/state/cache/ui-warm" \
+        XDG_RUNTIME_DIR="$WAYLAND" "$SUPERVISOR" &
+    SUP=$!
+    trap 'kill "$SUP" 2>/dev/null' TERM INT
+    echo "$$" > "$PIDFILE"
+
+    WHY=""
+    I=0
+    while [ ! -e "$READY" ] && alive "$SUP"; do
+        if [ "$I" -ge $((READY_S * 5)) ]; then
+            WHY="no-home"
+            kill "$SUP" 2>/dev/null
+            break
+        fi
+        sleep 0.2
+        I=$((I + 1))
+    done
+
+    KEEPER=""
+    if [ -z "$WHY" ] && alive "$SUP"; then
+        # As labwc's autostart; and the start is good after STEADY seconds.
+        XDG_RUNTIME_DIR="$WAYLAND" WAYLAND_DISPLAY=wayland-0 "$NIGHTLIGHT" >/dev/null 2>&1 &
+        ( sleep "$STEADY"; [ -e "$READY" ] && rm -f "$TRIES" ) >/dev/null 2>&1 &
+        KEEPER=$!
+    fi
+
+    wait "$SUP"
+    CODE=$?
+    # A signal ends the first wait before the supervisor is gone.
+    while alive "$SUP"; do sleep 0.1; done
+    [ -n "$KEEPER" ] && kill "$KEEPER" 2>/dev/null
+    rm -f "$PIDFILE"
+    if [ -z "$WHY" ]; then
+        if [ "$CODE" -ne 78 ]; then
+            [ -e "$READY" ] && rm -f "$TRIES"
+            return 0
+        fi
+        WHY="crash"
+    fi
+    history "ui-direct fallback=labwc reason=$WHY tries=$(tries)"
+    echo "nuubos-ui-direct: $WHY, labwc instead" >&2
+    # Clients must not find the old socket, nor emud the old frame policy.
+    rm -f "$READY" "$RUN/ui-crashes" "$WAYLAND/wayland-0" "$WAYLAND/wayland-0.lock" "$WAYLAND/late-frames"
+    return 1
+}
+
+case "${1:-}" in
+    on)
+        mkdir -p "$RECOVERY"
+        rm -f "$TRIES"
+        : > "$ENABLED"
+        sync
+        ;;
+    off)
+        rm -f "$ENABLED" "$TRIES"
+        sync
+        ;;
+    status)
+        if [ -e "$ENABLED" ]; then echo "enabled=1"; else echo "enabled=0"; fi
+        echo "tries=$(tries)"
+        ;;
+    wanted) wanted ;;
+    running) alive "$(cat "$PIDFILE" 2>/dev/null)" ;;
+    run) run ;;
+    *)
+        echo "Usage: $0 {on|off|status|wanted|running|run}" >&2
+        exit 2
+        ;;
+esac

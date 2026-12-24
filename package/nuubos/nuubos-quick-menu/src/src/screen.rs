@@ -6,6 +6,7 @@ extern "C" {
     pub fn screen_owner() -> i32;
     pub fn screen_show(who: i32, fb: u32, width: i32, height: i32) -> bool;
     pub fn screen_busy() -> bool;
+    pub fn screen_idle(fb: u32) -> bool;
     pub fn screen_menu(fb: u32) -> bool;
     pub fn gamewl_start(card: i32) -> i32;
 }

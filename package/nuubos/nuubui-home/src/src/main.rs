@@ -2336,6 +2336,9 @@ pub(crate) fn home_window_shown(ui: &HomeWindow, shown: bool) {
             eprintln!("home: window show failed={error}");
         }
         ui.window().set_fullscreen(true);
+        /* Under the closing screen, so they are there when Home is seen
+         * (minimal stack; they went in kmsui::on_lend). */
+        library::lend_covers(ui, false);
     } else if !shown && visible {
         if let Err(error) = ui.hide() {
             eprintln!("home: window hide failed={error}");
@@ -6821,8 +6824,12 @@ fn start_lifecycle_listener(ui: &HomeWindow) {
  * fullscreen Home (direct scanout). NUUBOS_UI_RENDERER=software, or a
  * failure to get an OpenGL ES backend, falls back to the CPU renderer. */
 fn select_renderer() {
-    if std::env::var("NUUBOS_UI_OUTPUT").as_deref() == Ok("kms") && kmsui::install() {
-        return;
+    if std::env::var("NUUBOS_UI_OUTPUT").as_deref() == Ok("kms") {
+        if kmsui::install() {
+            return;
+        }
+        /* nuubos-ui-direct starts labwc then. */
+        std::process::exit(78);
     }
     let software = std::env::var("NUUBOS_UI_RENDERER").map(|v| v == "software").unwrap_or(false);
     if !software {
@@ -6874,6 +6881,10 @@ fn main() -> Result<(), slint::PlatformError> {
     kmsui::mark("splash, language");
     let user_picker_active=Arc::new(AtomicBool::new(false));
     kmsui::hold(warm::on());
+    {
+        let weak = ui.as_weak();
+        kmsui::on_lend(move |game| if let Some(ui) = weak.upgrade() { library::lend_covers(&ui, game); });
+    }
     if warm::on() { warm_start(&ui, &user_picker_active); }
     refresh_users(&ui,&user_picker_active); refresh_regional(&ui);
     /* Also with nobody signed in yet: the user picker wears the last

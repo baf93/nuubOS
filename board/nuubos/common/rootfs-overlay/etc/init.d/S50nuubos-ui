@@ -3,9 +3,9 @@
 LOCKDIR=/run/nuubos/labwc-start.lock
 BOOTSTRAP_PID=/run/nuubos/ui-bootstrap.pid
 
-labwc_running()
+ui_running()
 {
-    pidof labwc >/dev/null 2>&1
+    pidof labwc >/dev/null 2>&1 || /usr/bin/nuubos-ui-direct running
 }
 
 bootstrap_running()
@@ -28,7 +28,7 @@ acquire_start_lock()
     # create Labwc before deciding whether the lock is stale.
     I=0
     while [ "$I" -lt 40 ]; do
-        if labwc_running; then
+        if ui_running; then
             return 1
         fi
 
@@ -44,7 +44,7 @@ acquire_start_lock()
         I=$((I + 1))
     done
 
-    if labwc_running; then
+    if ui_running; then
         return 1
     fi
 
@@ -59,7 +59,7 @@ start_ui()
 {
     mkdir -p /run/nuubos
 
-    if labwc_running; then
+    if ui_running; then
         return 0
     fi
 
@@ -68,7 +68,7 @@ start_ui()
     fi
 
     # Close the check-vs-start race after acquiring the atomic lock.
-    if labwc_running; then
+    if ui_running; then
         rmdir "$LOCKDIR" 2>/dev/null || true
         return 0
     fi

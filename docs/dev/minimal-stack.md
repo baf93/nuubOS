@@ -225,6 +225,27 @@ Xwayland without GPU. Passing there:
 Trap: `wl_shm_buffer_begin_access` aborts when two pools are open at once.
 To check on the console: NV12 and scaling on plane 41, its colours against
 labwc, the terminal's speed (each picture is copied whole), devices, night light.
+
+**Memory given back during a game** (Rust, NOT compiled yet: needs the Docker
+build). When the game's first picture is on screen, `kmsui.rs` frees Home's
+picture and its two display buffers (~6 MB at 720x720) and `library::lend_covers`
+drops the decoded covers (up to 64 of ~460 KB); the cards keep their places.
+Covers are asked for again when the game is closing (`home_window_shown`), the
+picture when the screen comes back, drawn whole once. `screen.c` wakes Home only
+at the hand-over, no longer at every frame of the game.
+
+**`nuubos-ui-direct`** (nuubos-recovery; opt-in: `nuubos-ui-direct on|off|status`,
+file `/state/ui-direct`): `nuubos-ui-launch` tries it before labwc, so the normal
+boot scripts and card checks are used. labwc instead: safe mode, HDMI plugged at
+the start, two failed starts in a row. labwc in the same boot: exit code 78 (the
+display cannot be taken), three crashes, no Home within 30 s. A start is good
+after 20 s of Home or an orderly restart; reasons are in
+`/state/recovery/history.log`. Test: `nuubos-recovery/tests/ui-direct.sh`.
+To check on the console: a real fallback of each kind, stop/start, and the
+shutdown (Home is killed first, so one black frame before the last splash:
+labwc avoids it by dropping DRM master, patch 0007). HDMI plugged while it runs
+does nothing yet.
+
 Missing still: casting (needs the composed picture; reading the game's buffer
 with the CPU is slow, look at the display engine's writeback first), video
 (mpv) and ports untried, HDMI, rotation.

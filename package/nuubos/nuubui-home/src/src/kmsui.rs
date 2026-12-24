@@ -53,6 +53,7 @@ impl TargetPixel for Xrgb {
 
 struct Target {
     fb: framebuffer::Handle,
+    dumb: DumbBuffer,
     map: *mut u32,
     stride: usize,
     /* False until its first picture, which is copied whole; then `stale` is
@@ -75,7 +76,48 @@ struct Output {
     height: usize,
 }
 
+/* Two buffers of the display's, mapped until give_away(). */
+fn targets(card: &Card, w: u16, h: u16) -> Result<Vec<Target>, String> {
+    let err = |what: &str, e: std::io::Error| format!("{what}: {e}");
+    let mut targets = Vec::new();
+    for _ in 0..2 {
+        let mut dumb: DumbBuffer = card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Xrgb8888, 32).map_err(|e| err("buffer", e))?;
+        let fb = card.add_framebuffer(&dumb, 24, 32).map_err(|e| err("framebuffer", e))?;
+        let stride = dumb.pitch() as usize / 4;
+        let mut mapping = card.map_dumb_buffer(&mut dumb).map_err(|e| err("map", e))?;
+        let map = mapping.as_mut_ptr() as *mut u32;
+        std::mem::forget(mapping);
+        targets.push(Target { fb, dumb, map, stride, used: false, stale: None });
+    }
+    Ok(targets)
+}
+
 impl Output {
+    /* A game has the screen: the picture and the display's buffers go back to
+     * the system, once none of them is on screen any more. */
+    fn give_away(&mut self) {
+        if self.targets.is_empty() || !self.targets.iter().all(|t| unsafe { screen::screen_idle(t.fb.into()) }) { return; }
+        for t in self.targets.drain(..) {
+            unsafe { munmap(t.map as *mut std::ffi::c_void, t.stride * 4 * self.height) };
+            let _ = self.card.destroy_framebuffer(t.fb);
+            let _ = self.card.destroy_dumb_buffer(t.dumb);
+        }
+        self.pixels = Vec::new();
+        unsafe { malloc_trim(0) };
+    }
+
+    /* True when the whole picture must be drawn again. */
+    fn take_back(&mut self) -> Result<bool, String> {
+        if !self.targets.is_empty() {
+            for t in &mut self.targets { t.used = false; }
+            return Ok(false);
+        }
+        self.targets = targets(&self.card, self.width as u16, self.height as u16)?;
+        self.pixels = vec![Xrgb::default(); self.width * self.height];
+        self.next = 0;
+        Ok(true)
+    }
+
     fn open() -> Result<Self, String> {
         let err = |what: &str, e: std::io::Error| format!("{what}: {e}");
         let card = Card(std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/card0").map_err(|e| err("card0", e))?);
@@ -90,17 +132,7 @@ impl Output {
             .find_map(|e| res.filter_crtcs(e.possible_crtcs()).first().copied())
             .ok_or("no crtc")?;
         let (w, h) = mode.size();
-        let mut targets = Vec::new();
-        for _ in 0..2 {
-            let mut dumb: DumbBuffer = card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Xrgb8888, 32).map_err(|e| err("buffer", e))?;
-            let fb = card.add_framebuffer(&dumb, 24, 32).map_err(|e| err("framebuffer", e))?;
-            let stride = dumb.pitch() as usize / 4;
-            /* Mapped for the life of the process. */
-            let mut mapping = card.map_dumb_buffer(&mut dumb).map_err(|e| err("map", e))?;
-            let map = mapping.as_mut_ptr() as *mut u32;
-            std::mem::forget(mapping);
-            targets.push(Target { fb, map, stride, used: false, stale: None });
-        }
+        let targets = targets(&card, w, h)?;
         Ok(Self { card, conn: info.handle(), crtc, mode, targets, next: 0, lit: false, flipping: false,
             pixels: vec![Xrgb::default(); w as usize * h as usize], width: w as usize, height: h as usize })
     }
@@ -146,6 +178,12 @@ impl Output {
         Ok(())
     }
 }
+
+/* What else to free while a game has the screen (true), or to load again. */
+type Lend = Box<dyn Fn(bool)>;
+thread_local! { static ON_LEND: RefCell<Option<Lend>> = const { RefCell::new(None) }; }
+pub fn on_lend(f: impl Fn(bool) + 'static) { ON_LEND.with(|l| *l.borrow_mut() = Some(Box::new(f))); }
+fn lend(game: bool) { ON_LEND.with(|l| if let Some(f) = l.borrow().as_ref() { f(game) }); }
 
 /* No frame on screen until Home is complete (warm start): the still splash is there. */
 static HOLD: AtomicBool = AtomicBool::new(false);
@@ -215,6 +253,7 @@ impl Platform for Kms {
         let mut since = Instant::now();
         let mut first = true;
         let mut lent = false;
+        let mut redraw = false;
         loop {
             loop {
                 let job = {
@@ -235,6 +274,10 @@ impl Platform for Kms {
                     let t0 = Instant::now();
                     let width = out.width;
                     let before = area;
+                    if std::mem::take(&mut redraw) {
+                        r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+                        r.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+                    }
                     let region = r.render(&mut out.pixels, width);
                     let t1 = Instant::now();
                     area += region.iter().map(|(_, s)| s.width as u64 * s.height as u64).sum::<u64>();
@@ -278,12 +321,22 @@ impl Platform for Kms {
                 unsafe { read(shown, n.as_mut_ptr(), 8) };
                 let game = unsafe { screen::screen_owner() } != screen::HOME;
                 if lent && !game {
-                    /* Ours again: copied whole. */
-                    for t in &mut out.targets { t.used = false; }
+                    /* Ours again: copied whole, and drawn whole if the
+                     * picture was given away (the switch forgets what the
+                     * renderer has drawn). */
+                    if out.take_back().map_err(PlatformError::Other)? {
+                        redraw = true;
+                    }
                     self.window.request_redraw();
                 }
+                let changed = lent != game;
                 lent = game;
                 out.flipping = !game && unsafe { screen::screen_busy() };
+                if lent { out.give_away(); }
+                if changed {
+                    drop(out);
+                    lend(game);
+                }
             }
             if fds[1].revents != 0 { let _ = (&self.woken).read(&mut [0u8; 256]); }
         }
@@ -303,6 +356,8 @@ pub fn mark(what: &str) {
 extern "C" {
     fn prctl(option: i32, a: std::ffi::c_ulong, b: std::ffi::c_ulong, c: std::ffi::c_ulong, d: std::ffi::c_ulong) -> i32;
     fn mallopt(param: i32, value: i32) -> i32;
+    fn malloc_trim(pad: usize) -> i32;
+    fn munmap(at: *mut std::ffi::c_void, size: usize) -> i32;
 }
 
 /* Less memory for the whole process, before its threads start: no 2 MB pages

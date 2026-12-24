@@ -190,6 +190,45 @@ thread_local! {
     static STATE: RefCell<LibraryState> = RefCell::new(LibraryState::default());
 }
 
+/* A game has the screen (minimal stack): no decoded cover is kept. */
+static COVERS_LENT: AtomicBool = AtomicBool::new(false);
+
+/* ~460 KB each at 720x720, up to COVER_CACHE_LIMIT of them. The cards stay,
+ * with their places; the covers come back from the cover pack. */
+pub(crate) fn lend_covers(ui: &HomeWindow, lent: bool) {
+    if COVERS_LENT.swap(lent, Ordering::SeqCst) == lent {
+        return;
+    }
+    if lent {
+        STATE.with(|st| {
+            let mut st = st.borrow_mut();
+            for key in st.covers.keys() { cover_wanted(key, false); }
+            st.covers.clear();
+            st.lru.clear();
+        });
+    }
+    build_home(ui);
+    if ui.get_library_open() {
+        if lent {
+            let snap = STATE.with(|st| st.borrow().snap.clone());
+            let model = ui.get_library_games();
+            let games = STATE.with(|st| st.borrow().grid.clone());
+            for (i, g) in games.iter().enumerate().take(model.row_count()) {
+                if model.row_data(i).is_some_and(|c| c.has_cover) {
+                    model.set_row_data(i, game_card(ui, &snap, g, false));
+                }
+            }
+            sync_focus(ui);
+        } else {
+            refresh_grid_window(ui);
+        }
+    }
+    if ui.get_find_open() {
+        build_find(ui);
+    }
+    crate::themelists::covers_changed(ui);
+}
+
 static COVER_QUEUE: OnceLock<Mutex<mpsc::Sender<(String, u32, f32)>>> = OnceLock::new();
 /* Cover keys still wanted by the UI: a grid cover that leaves the grid
  * window before its turn is dropped from this set and the loader skips it,
@@ -829,7 +868,7 @@ fn spawn_cover_decoder(ui: &HomeWindow, rx: std::sync::Arc<Mutex<mpsc::Receiver<
 
 /* Cached cover or None; queues a decode the first time a path is seen. */
 fn request_cover(ui: &HomeWindow, path: &str, small: bool) -> Option<(Image, f32)> {
-    if path.is_empty() {
+    if path.is_empty() || COVERS_LENT.load(Ordering::SeqCst) {
         return None;
     }
     let target = cover_target(ui, small);
