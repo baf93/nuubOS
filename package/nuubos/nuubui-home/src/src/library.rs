@@ -1662,6 +1662,7 @@ fn open_retroarch(ui: &HomeWindow) {
     play_ui_sound("launch");
     let weak = ui.as_weak();
     thread::spawn(move || {
+        crate::warm::wait_for(EMULATION_SOCKET);
         let reason = match emulation_command("MENU") {
             Ok(reply) if reply.trim() == "OK" => return,
             Ok(reply) => reply.trim().strip_prefix("ERR ").unwrap_or("").to_owned(),
@@ -1690,6 +1691,7 @@ fn open_pico8_splore(ui: &HomeWindow) {
     play_ui_sound("launch");
     let weak = ui.as_weak();
     thread::spawn(move || {
+        crate::warm::wait_for(EMULATION_SOCKET);
         let reason = match emulation_command("SPLORE") {
             Ok(reply) if reply.trim() == "OK" => return,
             Ok(reply) => reply.trim().strip_prefix("ERR ").unwrap_or("").to_owned(),
@@ -1790,6 +1792,7 @@ fn send_launch(ui: &HomeWindow, id: &str, mode: &str) {
     let command = if port { format!("LAUNCH_GAME\t{}", id) } else { format!("LAUNCH\t{}\t{}", id, mode) };
     let weak = ui.as_weak();
     thread::spawn(move || {
+        crate::warm::wait_for(if port { PORTS_SOCKET } else { EMULATION_SOCKET });
         let reply = if port { ports_command(&command) } else { emulation_command(&command) };
         let reason = match reply {
             Ok(reply) if reply.trim() == "OK" => return,
@@ -1833,6 +1836,7 @@ fn send_launch(ui: &HomeWindow, id: &str, mode: &str) {
 fn launch_external_app(ui: &HomeWindow, id: String) {
     let weak = ui.as_weak();
     thread::spawn(move || {
+        crate::warm::wait_for(PORTS_SOCKET);
         let reason = match ports_command(&format!("LAUNCH_APP\t{id}")) {
             Ok(reply) if reply.trim() == "OK" => return,
             Ok(reply) => reply.trim().strip_prefix("ERR ").unwrap_or("").to_owned(),
@@ -1983,7 +1987,10 @@ pub fn start_game_listener(ui: &HomeWindow) {
 /* Home from the library's last known snapshot (warm.rs). */
 pub fn warm_start(ui: &HomeWindow) {
     let Some(block) = crate::warm::load("library") else { return };
-    apply_snapshot(ui, parse_snapshot(&block));
+    let snap = parse_snapshot(&block);
+    /* The library of the last session's user, not of who is in now. */
+    if ui.get_active_user_id().as_str() != snap.user { return; }
+    apply_snapshot(ui, snap);
     SNAPSHOT_SEEN.store(true, Ordering::SeqCst);
     ui.set_library_known(true);
 }

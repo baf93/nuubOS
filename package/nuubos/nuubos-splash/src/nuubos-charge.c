@@ -1036,6 +1036,9 @@ int main(int argc, char **argv)
 	find_supplies();
 	if (!battery_present() || !charger_online())
 		return 0;
+	/* --check: would it be shown? (S05nuubos-ui-first) */
+	if (argc > 1 && !strcmp(argv[1], "--check"))
+		return 10;
 
 	apply_charge_limit();
 	load_strings(NULL);

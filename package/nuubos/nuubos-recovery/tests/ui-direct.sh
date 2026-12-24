@@ -88,5 +88,20 @@ ck "no Home: labwc" '[ "$RC" = 1 ] && grep -q "reason=no-home tries=1" "$HIST"'
 direct off
 ck "off" '! direct wanted && [ ! -e "$TRIES" ]'
 
+# The compressed program: used when it mounts and is not older than the plain one.
+mkdir -p "$T/bin"
+printf '#!/bin/sh\nfor d; do :; done; [ -e "$T/nomount" ] || { cp "$T/plain" "$d/nuubui-home"; }\n' > "$T/bin/mount"
+printf '#!/bin/sh\n' > "$T/plain"; chmod +x "$T/bin/mount" "$T/plain"
+bin() { PATH="$T/bin:$PATH" NUUBOS_UI_PLAIN="$T/plain" NUUBOS_UI_IMAGE="$T/img" direct binary; }
+M="$R/run/nuubos/ui-image"
+ck "no image: the plain program" '[ "$(bin)" = "$T/plain" ]'
+echo x > "$T/img"; touch -d "1 hour ago" "$T/plain"
+touch "$T/nomount"
+ck "does not mount: the plain program" '[ "$(bin)" = "$T/plain" ]'
+rm "$T/nomount"
+ck "mounted: the compressed one" '[ "$(bin)" = "$M/nuubui-home" ]'
+touch -d "1 hour" "$T/plain"
+ck "a newer plain one (a deploy) wins" '[ "$(bin)" = "$T/plain" ]'
+
 [ "$FAIL" = 0 ] && echo "[PASS] ui-direct"
 exit "$FAIL"

@@ -79,16 +79,22 @@ start_ui()
 }
 
 # The boot ran on BFQ (rcS): mq-deadline again once the UI is ready (at the
-# latest after 30 s), so games and the rest run as before.
+# latest after 30 s), so games and the rest run as before. The CPU governor
+# of S05nuubos-ui-first likewise.
 restore_scheduler()
 {
-    [ -e /run/boot-bfq ] || return 0
+    [ -e /run/boot-bfq ] || [ -e /run/nuubos/boot-governor ] || return 0
     (
         i=0
         while [ ! -e /run/nuubos/ui-ready ] && [ "$i" -lt 150 ]; do
             sleep 0.2
             i=$((i + 1))
         done
+        if [ -e /run/nuubos/boot-governor ]; then
+            cat /run/nuubos/boot-governor > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+            rm -f /run/nuubos/boot-governor
+        fi
+        [ -e /run/boot-bfq ] || exit 0
         while read -r DEV; do
             echo mq-deadline > "$DEV/queue/scheduler" 2>/dev/null
         done < /run/boot-bfq

@@ -11,6 +11,14 @@ if [ -f "$TARGET_DIR/boot/Image" ]; then
     "${HOST_DIR:?}/bin/lz4" -9 -f -q --content-size "$TARGET_DIR/boot/Image" "$TARGET_DIR/boot/Image.lz4"
     rm -f "$TARGET_DIR/boot/Image"
 fi
+
+# nuubUI compressed, for nuubos-ui-direct (docs/dev/minimal-stack.md "Boot
+# order"): 23 MB, most of it read at every boot, become ~9.
+if [ -f "$TARGET_DIR/usr/bin/nuubui-home" ]; then
+    mkdir -p "$TARGET_DIR/usr/lib/nuubos"
+    "${HOST_DIR:?}/bin/mksquashfs" "$TARGET_DIR/usr/bin/nuubui-home" "$TARGET_DIR/usr/lib/nuubos/nuubui-home.sqfs" \
+        -noappend -quiet -no-progress -all-root -b 64K -comp zstd -Xcompression-level 19
+fi
 INITTAB="$TARGET_DIR/etc/inittab"
 
 #

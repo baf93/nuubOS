@@ -12,6 +12,7 @@ case "${1:-}" in
 	start)
 		mkdir -p /run/nuubos
 		: > /run/nuubos/booting
+		rm -f /run/nuubos/ui-first
 		/etc/init.d/S50nuubos-ui early
 		;;
 	stop|restart|reload)

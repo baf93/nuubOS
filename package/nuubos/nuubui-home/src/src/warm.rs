@@ -29,4 +29,43 @@ pub fn save(name: &'static str, block: &str) {
     }
 }
 
+/* Who is signed in now (S03nuubos-state writes it before Home starts): the
+ * kept blocks are of the last session, which may have been someone else's. */
+fn signed_in() -> String {
+    std::fs::read_to_string("/run/nuubos/user/active").unwrap_or_default().trim().to_owned()
+}
+
+/* The user of the kept block `last`, corrected; true: to be chosen. */
+pub fn user(last: &str, users: &[&str]) -> (String, bool) { user_of(&signed_in(), last, users) }
+
+fn user_of(now: &str, last: &str, users: &[&str]) -> (String, bool) {
+    if users.contains(&now) { return (now.to_owned(), false); }
+    /* Nobody yet, or a user the kept list does not know. */
+    if now.is_empty() && users.len() == 1 { return (last.to_owned(), false); }
+    (String::new(), now.is_empty() && users.len() > 1)
+}
+
+/* Home is up before the services (S05nuubos-ui-first): what needs one waits
+ * for it while the system starts. Not on the UI's thread. */
+pub fn wait_for(socket: &str) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    if !std::path::Path::new("/run/nuubos/booting").exists() { return; }
+    while !std::path::Path::new(socket).exists() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::user_of;
+    #[test]
+    fn who_is_signed_in() {
+        let two = ["a", "b"];
+        assert_eq!(user_of("b", "a", &two), ("b".into(), false)); // the default user, not the last one
+        assert_eq!(user_of("", "a", &two), ("".into(), true)); // still to be chosen
+        assert_eq!(user_of("", "a", &["a"]), ("a".into(), false));
+        assert_eq!(user_of("new", "a", &two), ("".into(), false)); // not in the kept list: the live one knows
+    }
+}
+
 pub fn load(name: &str) -> Option<String> { std::fs::read_to_string(folder()?.join(name)).ok() }

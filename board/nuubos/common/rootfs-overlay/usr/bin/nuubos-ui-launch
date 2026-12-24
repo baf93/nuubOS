@@ -21,6 +21,12 @@ IOPRIO=""
 # Without labwc, if enabled; labwc below when that does not work.
 if /usr/bin/nuubos-ui-direct wanted; then
     $IOPRIO /usr/bin/nuubos-ui-direct run >/run/nuubos/ui-direct.log 2>&1 && exit 0
+    # Started before udev (S05nuubos-ui-first): labwc needs it.
+    I=0
+    while [ -e /run/nuubos/ui-first ] && [ "$I" -lt 150 ]; do
+        sleep 0.1
+        I=$((I + 1))
+    done
 fi
 
 export XDG_RUNTIME_DIR="$RUNTIME_DIR"

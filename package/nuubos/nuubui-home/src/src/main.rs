@@ -140,7 +140,7 @@ impl Default for TopbarState {
     fn default() -> Self {
         Self {
             time: "--:--".to_owned(),
-            user_name: "Player".to_owned(),
+            user_name: String::new(),
             wifi_state: "disconnected".to_owned(),
             battery_percent: -1,
             battery_state: "unknown".to_owned(),
@@ -4613,7 +4613,8 @@ fn load_topbar_state() -> TopbarState {
 
 fn apply_topbar_state(ui: &HomeWindow, state: TopbarState) {
     ui.set_topbar_time(state.time.into());
-    ui.set_current_user_name(state.user_name.into());
+    /* statusd not up yet: the name of the kept users (warm_start) stays. */
+    if !state.user_name.is_empty() { ui.set_current_user_name(state.user_name.into()); }
     ui.set_wifi_state(state.wifi_state.into());
     ui.set_battery_percent(state.battery_percent);
     ui.set_battery_state(state.battery_state.into());
@@ -6866,8 +6867,10 @@ fn warm_start(ui: &HomeWindow, picker: &Arc<AtomicBool>) {
     if let Some(b) = warm::load("users") {
         let mut users = parse_users(&b);
         users.switch_requested = false;
-        users.selection = users.mode == "select" && users.users.len() > 1;
-        if users.selection { users.active.clear(); }
+        let ids: Vec<&str> = users.users.iter().map(|u| u.id.as_str()).collect();
+        (users.active, users.selection) = warm::user(&users.active, &ids);
+        let active = users.active.clone();
+        for u in users.users.iter_mut() { u.active = u.id == active; }
         apply_users(ui, &users, picker);
     }
 }

@@ -3,7 +3,9 @@
 (sockets that say what the real ones would) and measured: memory, wakeups, CPU.
 Nothing is shown and nothing of the PC is touched (bubblewrap).
 
-  pc-run.py MAIN_TREE [-p WxH] [-g GAMES] [-t THEME] [-e NAME=VALUE] [-o DIR] [STEP ...]
+  pc-run.py MAIN_TREE [-p WxH] [-g GAMES] [-t THEME] [-w DIR] [-l SECONDS] [-u USER] [-e NAME=VALUE] [-o DIR] [STEP ...]
+  -w DIR: the caches of warm.rs, kept there between runs; -l SECONDS: the services but
+  inputd and statusd come up that late (/run/nuubos/booting until then); -u USER: who is signed in
   STEP: a button (menu_right), button*N, button~N (N presses 60 ms apart),
         wait:SECONDS, measure:NAME[:SECONDS], shot:NAME, tv, panel, raw:LINE (to the display)
         sh:COMMAND (here, with $PID, $OUT, $TMP), menu:BUTTON (sent to the Quick Menu)
@@ -12,7 +14,7 @@ import argparse, fcntl, glob, os, random, shutil, signal, socket, subprocess, sy
 a = argparse.ArgumentParser()
 a.add_argument('main'); a.add_argument('-p', default='720x720'); a.add_argument('-g', type=int, default=60)
 a.add_argument('-t', default='nuubos'); a.add_argument('-e', action='append', default=[]); a.add_argument('-o', default='/tmp/pc-run')
-a.add_argument('-b', default=''); a.add_argument('steps', nargs='*')
+a.add_argument('-w', default=''); a.add_argument('-l', type=float, default=0); a.add_argument('-u', default='qa'); a.add_argument('-b', default=''); a.add_argument('steps', nargs='*')
 o = a.parse_args()
 # One at a time: the GPU's framebuffer numbers are shared, shot: tells ours by them.
 only = open('/tmp/pc-run.lock', 'w'); fcntl.flock(only, fcntl.LOCK_EX)
@@ -57,7 +59,18 @@ def serve(name):
     def loop():
         while True: threading.Thread(target=one, args=(s.accept()[0],), daemon=True).start()
     threading.Thread(target=loop, daemon=True).start()
-for n in 'usersd regionald localizationd libraryd emud portsd streamd termd webd mediad statusd inputd systemd audiod notifyd imed rumbled castd syncd tsd ztd'.split(): serve(n)
+os.makedirs(tmp + '/run/nuubos/user', exist_ok=True); open(tmp + '/run/nuubos/user/active', 'w').write(o.u + '\n')
+if o.w: os.makedirs(o.w, exist_ok=True); shutil.copytree(o.w, tmp + '/state/warm')
+if o.l: open(tmp + '/run/nuubos/booting', 'w').close()
+NAMES = 'usersd regionald localizationd libraryd emud portsd streamd termd webd mediad statusd inputd systemd audiod notifyd imed rumbled castd syncd tsd ztd'.split()
+def services():
+    first = ['inputd', 'statusd'] # as S05nuubos-ui-first
+    for n in first: serve(n)
+    time.sleep(o.l)
+    for n in NAMES:
+        if n not in first: serve(n)
+    if o.l: os.unlink(tmp + '/run/nuubos/booting')
+threading.Thread(target=services, daemon=True).start() if o.l else services()
 os.makedirs(tmp + '/run/dbus')
 open(tmp + '/bus.conf', 'w').write(f'''<busconfig><type>session</type><listen>unix:path={tmp}/run/dbus/system_bus_socket</listen><auth>EXTERNAL</auth>
 <policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/><allow user="*"/></policy></busconfig>''')
@@ -70,6 +83,7 @@ box = ['bwrap', '--unshare-net', '--unshare-ipc', '--die-with-parent', '--ro-bin
        '--ro-bind', T + '/etc/fonts', '/etc/fonts', '--ro-bind', '/etc/ld.so.cache', '/etc/ld.so.cache', '--proc', '/proc', '--dev', '/dev', '--dev-bind', card, '/dev/dri/card0',
        '--bind', tmp + '/run', '/run', '--bind', tmp + '/state', '/state', '--bind', tmp + '/userdata', '/userdata', '--bind', tmp + '/tmp', '/tmp', '--ro-bind', OUT, OUT, '--clearenv']
 env = {'PATH': '/usr/bin', 'LD_LIBRARY_PATH': OUT + '/pc', 'NUUBOS_UI_OUTPUT': 'kms', 'PC_CONTROL': '/run/pc', 'PC_PANEL': o.p, 'NUUBOS_UI_STATS': '1', 'XDG_RUNTIME_DIR': '/run', 'HOME': '/tmp', 'LANG': 'C.UTF-8'}
+if o.w: env['NUUBOS_UI_WARM'] = '/state/warm'
 env.update(e.split('=', 1) for e in o.e)
 for k, v in env.items(): box += ['--setenv', k, v]
 open(o.o + '/log', 'w').close(); log = open(o.o + '/log', 'a')
@@ -127,4 +141,5 @@ try:
     if p.poll() is not None: print('ended by itself, code', p.returncode)
 finally:
     if pid and p.poll() is None: os.kill(pid, signal.SIGKILL)
+    if o.w: shutil.copytree(tmp + '/state/warm', o.w, dirs_exist_ok=True)
     p.wait(); bus.kill(); bus.wait(); log.close(); shutil.rmtree(tmp, ignore_errors=True)

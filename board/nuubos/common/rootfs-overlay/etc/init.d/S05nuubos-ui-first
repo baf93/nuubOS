@@ -1,0 +1,39 @@
+#!/bin/sh
+
+# nuubUI without labwc (nuubos-ui-direct) needs STATE, USERDATA and the
+# display, nothing else: Home starts here from its cached data, before udev,
+# the modules and every service (docs/dev/minimal-stack.md "Boot order"). With
+# labwc nothing happens here: S13nuubos-ui-early starts it.
+# Runs right after S05nuubos-storage.
+
+case "${1:-}" in
+	start)
+		/usr/bin/nuubos-ui-direct wanted || exit 0
+		# Switched on by the charger: S08nuubos-charge has the display.
+		/usr/bin/nuubos-charge --check >/dev/null 2>&1 || exit 0
+		mkdir -p /run/nuubos
+		: > /run/nuubos/booting
+		# Until S13: labwc, as a fallback, has to wait for udev.
+		: > /run/nuubos/ui-first
+		# Full speed until Home is there (S50nuubos-ui puts it back).
+		G=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+		if [ -w "$G" ]; then
+			cat "$G" > /run/nuubos/boot-governor
+			echo performance > "$G"
+		fi
+		/etc/init.d/S50nuubos-ui early
+		# The buttons, the clock and the battery with it: inputd reads
+		# /dev/input as it is and follows its changes, statusd needs only
+		# sysfs. S47 and S48 find them running (S48 adds the Wi-Fi events).
+		/etc/init.d/S47nuubos-inputd start
+		/etc/init.d/S48nuubos-status start
+		;;
+	stop|restart|reload)
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}" >&2
+		exit 1
+		;;
+esac
+
+exit 0

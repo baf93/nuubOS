@@ -384,6 +384,34 @@ line; sizes are the sums of the objects of the finished 7.4 build:
   BPF off: PortMaster and Pocket Native. Do not remove: COMPAT (32-bit ports), SCSI
   (USB storage), CGROUPS (portsd), DEBUG_FS (tests), `/dev/fb0` (S00/K11 splash).
 
+## Boot order (2026-12-24, PC only; with `nuubos-ui-direct on`)
+- `S05nuubos-ui-first`: Home starts as soon as STATE and USERDATA are mounted,
+  before udev, the modules and every service, from the cached blocks; inputd and
+  statusd start with it (buttons, clock, battery: they need only /dev and /sys,
+  their own scripts find them running). CPU governor `performance` until ui-ready
+  (S50 puts the old one back). Nothing changes with labwc (S13).
+- Not when the charge screen comes (`nuubos-charge --check`, exit 10): S13 then.
+  If it fails before udev is up, labwc waits for S13 (`/run/nuubos/ui-first`).
+- Who is signed in comes from `/run/nuubos/user/active` (S03 writes it), not from
+  the cached block, which is of the last session. Another user than the cached
+  library's: the splash stays until libraryd answers.
+- Games and applications started before their service is there wait for it on
+  their loading screen (`warm::wait_for`, only while `/run/nuubos/booting` exists,
+  20 s at most).
+- The program compressed: `/usr/lib/nuubos/nuubui-home.sqfs` (post-build.sh, zstd,
+  64 KiB blocks: 23.1 -> 9.4 MB), loop-mounted by `nuubos-ui-direct binary`. Unlike
+  the copy unpacked to RAM of the prototype its pages can be dropped. A plain
+  `/usr/bin/nuubui-home` newer than it (a deploy) wins. Kernel: SQUASHFS_ZSTD,
+  FILE_DIRECT, one decompressor per CPU.
+- Random numbers: S01seedrng already runs before all this, nothing to do.
+- Tests: `nuubos-recovery/tests/ui-first.sh`, `ui-direct.sh`, warm.rs. On the PC
+  (`pc-run.py -w DIR -l SECONDS -u USER`): Home complete with no service up.
+- To check on the console: times (rcS writes each script's, diagnostic mode),
+  what S00-S04 cost now that they are all Home waits for, HDMI, charge plug-in
+  start, picker with several users, the first start after a flash.
+
+Fast Startup becomes the default after nightly 4 (user decision, 2026-12-24).
+
 ## A smaller boot loader (2026-12-24, Kconfig only: never built, never booted)
 `uboot-small.fragment`, not enabled: malloc area 64 -> 8 MiB (U-Boot writes zeros
 over all of it at every start), no stored environment (`uboot.env` was looked for

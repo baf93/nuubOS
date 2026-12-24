@@ -7,6 +7,7 @@
 #   status     1/0 enabled, failed starts so far
 #   wanted     exit 0: this start of the UI should use it
 #   running    exit 0: it is the UI now
+#   binary     the program it would run
 #   run        exit 0: ended in order; 1: start labwc (nuubos-ui-launch)
 #
 # A start counts as failed until Home has been there for STEADY seconds: a
@@ -23,6 +24,8 @@ READY="$RUN/ui-ready"
 WAYLAND="$RUN/wayland-runtime"
 SUPERVISOR="${NUUBOS_UI_SUPERVISOR:-/usr/bin/nuubos-ui-supervisor}"
 NIGHTLIGHT="${NUUBOS_NIGHTLIGHT:-/usr/bin/nuubos-nightlight}"
+PLAIN="${NUUBOS_UI_PLAIN:-/usr/bin/nuubui-home}"
+IMAGE="${NUUBOS_UI_IMAGE:-/usr/lib/nuubos/nuubui-home.sqfs}"
 READY_S="${NUUBOS_DIRECT_READY:-30}"
 STEADY="${NUUBOS_DIRECT_STEADY:-20}"
 TRIES_MAX=2
@@ -52,6 +55,20 @@ wanted()
     [ "$(tries)" -lt "$TRIES_MAX" ]
 }
 
+# The same program, compressed (post-build.sh): half the bytes to read from
+# the card, and its pages can be dropped, unlike a copy unpacked to RAM. A
+# newer plain one (a deploy) or a mount that fails: the plain one.
+binary()
+{
+    M="$RUN/ui-image"
+    if [ -s "$IMAGE" ] && ! [ "$PLAIN" -nt "$IMAGE" ]; then
+        mkdir -p "$M"
+        [ -x "$M/nuubui-home" ] || mount -t squashfs -o loop,ro "$IMAGE" "$M" 2>/dev/null
+        [ -x "$M/nuubui-home" ] && { echo "$M/nuubui-home"; return; }
+    fi
+    echo "$PLAIN"
+}
+
 run()
 {
     mkdir -p "$RUN" "$RECOVERY" "$WAYLAND" "$R/state/cache/ui-warm"
@@ -64,7 +81,8 @@ run()
 
     # In the supervisor's place, NUUBOS_COMPOSITOR=none: a crash loop ends
     # with 78 instead of safe mode.
-    NUUBOS_COMPOSITOR=none NUUBOS_UI_OUTPUT=kms NUUBOS_UI_WARM="$R/state/cache/ui-warm" \
+    NUUBOS_UI_BIN="${NUUBOS_UI_BIN:-$(binary)}" \
+        NUUBOS_COMPOSITOR=none NUUBOS_UI_OUTPUT=kms NUUBOS_UI_WARM="$R/state/cache/ui-warm" \
         XDG_RUNTIME_DIR="$WAYLAND" "$SUPERVISOR" &
     SUP=$!
     trap 'kill "$SUP" 2>/dev/null' TERM INT
@@ -128,8 +146,9 @@ case "${1:-}" in
     wanted) wanted ;;
     running) alive "$(cat "$PIDFILE" 2>/dev/null)" ;;
     run) run ;;
+    binary) binary ;;
     *)
-        echo "Usage: $0 {on|off|status|wanted|running|run}" >&2
+        echo "Usage: $0 {on|off|status|wanted|running|run|binary}" >&2
         exit 2
         ;;
 esac
