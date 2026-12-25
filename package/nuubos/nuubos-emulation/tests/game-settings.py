@@ -555,7 +555,7 @@ try:
     two = 'video_max_swapchain_images = "2"' in open(t + '/last-session.cfg').read()
     own = '%s/users/%s/appdata/nuubos-emulation/games/%s.conf' % (ud, user, psx)
     kept = open(own).read()
-    open(own, 'a').write('cpu_level=2\n')
+    open(own, 'a').write('cpu_step=2\n')
     psx_session(False)
     open(own, 'w').write(kept)
     check('a game that needs the full clock: three images, else two', two

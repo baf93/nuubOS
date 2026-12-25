@@ -44,7 +44,10 @@ while IFS='|' read -r sys list <&3; do
         # (others repeat frames with it, 2026-12-08 / 2026-12-12).
         if [ "$run" -ge 4 ]; then
             fda="$(remote "sed -n 's/^video_frame_delay_auto = //p' /run/nuubos/emulation/session.cfg" | tail -n1)"
-            check "$sys: automatic frame delay on" test "$fda" = '"true"'
+            # On the minimal stack our compositor starts the frames late
+            # already (late-frames): RetroArch must not delay them again.
+            late="$(remote '[ -e /run/nuubos/wayland-runtime/late-frames ] && echo false || echo true' | tail -n1)"
+            check "$sys: automatic frame delay $late (got ${fda:-none})" test "$fda" = "\"$late\""
             swap="$(remote 'p=$(pidof retroarch | cut -d" " -f1); tr "\0" "\n" < /proc/$p/environ' | sed -n 's/^NUUBOS_SWAP_WAIT_AFTER=//p')"
             # Only the light systems of emud's commit_first_system().
             case "$sys" in
@@ -61,7 +64,7 @@ while IFS='|' read -r sys list <&3; do
             case "$drv:$core" in
                 '"vulkan"':flycast*|'"vulkan"':ppsspp*) want='"4"' ;;
                 '"vulkan"':puae*) want='"3"' ;;
-                '"vulkan"':*) want='"2"'; remote "grep -qx cpu_level=2 /userdata/users/$(qa_profile_id)/appdata/nuubos-emulation/games/$g.conf 2>/dev/null" && want='"3"' ;;
+                '"vulkan"':*) want='"2"'; remote "grep -qx cpu_step=2 /userdata/users/$(qa_profile_id)/appdata/nuubos-emulation/games/$g.conf 2>/dev/null" && want='"3"' ;;
                 *) want='"3"' ;;
             esac
             check "$sys: swap chain images ${want:-none} (got ${imgs:-none})" test "$imgs" = "$want"

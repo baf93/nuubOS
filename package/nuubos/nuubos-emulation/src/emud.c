@@ -504,6 +504,7 @@ struct session {
 	/* Frame-rate aware CPU limit: step in game_cpu_caps, uncapped until
 	 * cpu_grace_ms. */
 	int cpu_level;
+	int cpu_behind, cpu_good; /* game_cpu_behind */
 	long long cpu_grace_ms;
 	/* Cheats turned on in the session (0 = none loaded). */
 	int cheats_on;
@@ -2262,8 +2263,11 @@ static bool commit_first_system(const char *system)
  * time, e.g. parallel-n64 at 480 MHz: 30 of 50 fps with the audio intact);
  * it never goes back down in a session (a needless step costs a little
  * power, a late one a visible stutter), and the game's next launch starts at
- * the step it reached (games/<game>.conf cpu_level; Reset in Game Settings
- * forgets it). Launch, state loads, resume from pause and
+ * the step it reached (games/<game>.conf cpu_step; Reset in Game Settings
+ * forgets it). One bad second is not enough: a single hiccup (a load, the
+ * limit itself arriving) took a step for ever, and after some evenings every
+ * game was at the full clock (2026-12-25; the steps saved then, cpu_level,
+ * are ignored). Launch, state loads, resume from pause and
  * fast-forward run uncapped. power.sh applies the file as one more upper
  * limit next to the profile and the screen-off cap. */
 #define GAME_CPU_FILE RUN_ROOT "/game-cpu-max"
@@ -2272,6 +2276,11 @@ static bool commit_first_system(const char *system)
 #define GAME_CPU_LOW_FRAMES 3
 /* Frames presented below this share of the core's nominal rate. */
 #define GAME_CPU_MIN_FPS_RATIO 0.9
+/* A second behind counts 1, one far behind (below this share) 2; five good
+ * seconds take 1 away; the limit goes up at GAME_CPU_BEHIND. */
+#define GAME_CPU_FAR_RATIO 0.7
+#define GAME_CPU_BEHIND 3
+#define GAME_CPU_FORGIVE_S 5
 #define GAME_CPU_START_GRACE_MS 10000
 #define GAME_CPU_GRACE_MS 3000
 
@@ -2405,6 +2414,24 @@ static bool game_cpu_watching(void)
 	       session.cpu_level < GAME_CPU_LEVELS - 1;
 }
 
+/* One second of the game: true when it has been behind long enough. */
+static bool game_cpu_behind(int *behind, int *good, double fps, unsigned low, double nominal)
+{
+	if (low < GAME_CPU_LOW_FRAMES && !(nominal > 0 && fps < nominal * GAME_CPU_MIN_FPS_RATIO)) {
+		if (*behind > 0 && ++*good >= GAME_CPU_FORGIVE_S) {
+			--*behind;
+			*good = 0;
+		}
+		return false;
+	}
+	*good = 0;
+	*behind += nominal > 0 && fps < nominal * GAME_CPU_FAR_RATIO ? 2 : 1;
+	if (*behind < GAME_CPU_BEHIND)
+		return false;
+	*behind = 0;
+	return true;
+}
+
 /* One GET_FPS reply a second: frames presented, frames that ran with the
  * audio buffer low, the core's nominal frame rate. */
 static void game_cpu_check(double fps, unsigned low, double nominal)
@@ -2413,7 +2440,7 @@ static void game_cpu_check(double fps, unsigned low, double nominal)
 	    session.fast_forward || session.cpu_level >= GAME_CPU_LEVELS - 1 ||
 	    monotonic_ms() < session.cpu_grace_ms)
 		return;
-	if (low < GAME_CPU_LOW_FRAMES && !(nominal > 0 && fps < nominal * GAME_CPU_MIN_FPS_RATIO))
+	if (!game_cpu_behind(&session.cpu_behind, &session.cpu_good, fps, low, nominal))
 		return;
 	session.cpu_level++;
 	game_cpu_remember();
@@ -3031,7 +3058,7 @@ static void load_overrides_at(const char *path, struct game_overrides *o)
 			copy_text(o->frameskip, sizeof(o->frameskip), eq);
 		else if (!strcmp(line, "video"))
 			copy_text(o->video, sizeof(o->video), eq);
-		else if (!strcmp(line, "cpu_level"))
+		else if (!strcmp(line, "cpu_step"))
 			copy_text(o->cpu_level, sizeof(o->cpu_level), eq);
 		else if (!strncmp(line, "remap_", 6) && remap_index(line + 6) >= 0)
 			copy_text(o->remap[remap_index(line + 6)], sizeof(o->remap[0]), eq);
@@ -3158,7 +3185,7 @@ static int save_overrides_at(const char *dir, const char *path, const struct gam
 	if (o->video[0])
 		fprintf(fp, "video=%s\n", o->video);
 	if (o->cpu_level[0])
-		fprintf(fp, "cpu_level=%s\n", o->cpu_level);
+		fprintf(fp, "cpu_step=%s\n", o->cpu_level);
 	for (int i = 0; i < REMAP_COUNT; i++)
 		if (o->remap[i][0])
 			fprintf(fp, "remap_%s=%s\n", remap_controls[i], o->remap[i]);
@@ -7225,6 +7252,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	session.overlay_tick_ms = monotonic_ms() + OVERLAY_TICK_MS;
 	session.fast_forward = false;
 	session.cpu_level = first_cpu_level(session.system, overrides.cpu_level);
+	session.cpu_behind = session.cpu_good = 0;
 	game_cpu_grace(GAME_CPU_START_GRACE_MS);
 	session.started_ms = monotonic_ms();
 	copy_text(session.net_launch, sizeof(session.net_launch), net_address[0] ? "connect" : net);
