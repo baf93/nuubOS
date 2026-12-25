@@ -16,13 +16,21 @@ qa_touched "Home restarted twice"
 check "Home with its numbers on" again NUUBOS_UI_STATS=1 || qa_done
 ui_wait_ctx home 10; sleep 4
 qa_restore 'pkill -f "uinput-nav [@]"; pkill -f "sleep 10000[0]"; rm -f /tmp/qa-nav; true'
-ui_pad_start; n0="$(remote 'wc -l < /run/nuubos/ui-direct.log')"
+ui_pad_start
+# Down to Systems: a long row, it moves at every step (Recently Played may be
+# a few cards that stand still).
+ui_press D; sleep 1
+n0="$(remote 'wc -l < /run/nuubos/ui-direct.log')"
 ui_press "$(printf "R%.0s" $(seq 30))$(printf "L%.0s" $(seq 30))" 100; ui_pad_stop
-# The middle one of the seconds in which it moved, their mean time a picture, the slowest picture.
+# The middle one of the seconds in which it moved, their mean time a picture,
+# the slowest one, the pictures that came later than a refresh after the one
+# before while something moved, the longest work between two pictures.
 remote "tail -n +$((n0 + 1)) /run/nuubos/ui-direct.log" > "$QA_RUN/logs/min-4.txt"
-read -r secs fps draw worst < <(sed -n 's/.* frames \([0-9]*\) in \([0-9.]*\)s draw \([0-9.]*\) ms copy \([0-9.]*\) ms worst \([0-9.]*\) ms.*/\1 \2 \3 \4 \5/p' "$QA_RUN/logs/min-4.txt" \
-    | awk '$2 < 1.2 && $1 > 20 {print $1/$2, $3+$4, $5}' | sort -n | awk '{f[++n]=$1; d+=$2; if ($3>w) w=$3} END{printf "%d %d %.1f %.1f\n", n, f[int((n+1)/2)], n ? d/n : 0, w}')
-qa_log "$secs seconds of scrolling: $fps pictures a second, $draw ms each, the slowest $worst"
+read -r secs fps draw worst late logic < <(sed -n 's/.* frames \([0-9]*\) in \([0-9.]*\)s draw \([0-9.]*\) ms copy \([0-9.]*\) ms worst \([0-9.]*\) ms area [0-9]*% late \([0-9]*\) logic \([0-9.]*\) ms.*/\1 \2 \3 \4 \5 \6 \7/p' "$QA_RUN/logs/min-4.txt" \
+    | awk '$2 < 1.2 && $1 > 20 {print $1/$2, $3+$4, $5, $6, $7}' | sort -n | awk '{f[++n]=$1; d+=$2; if ($3>w) w=$3; l+=$4; if ($5>g) g=$5} END{printf "%d %d %.1f %.1f %d %.1f\n", n, f[int((n+1)/2)]+0.5, n ? d/n : 0, w, l, g}')
+qa_log "$secs seconds of scrolling: $fps pictures a second, $draw ms each, the slowest $worst, $late late, at most $logic ms of other work before one"
 check "enough seconds measured ($secs)" test "$secs" -ge 2
-check "$fps pictures a second (55 or more)" test "$fps" -ge 55
+# "60 fps fissi" (the user, 2026-12-25): every refresh has its picture.
+check "$fps pictures a second (59 or more)" test "$fps" -ge 59
+check "$late pictures late (at most ${QA_LATE_MAX:-2})" test "$late" -le "${QA_LATE_MAX:-2}"
 qa_done

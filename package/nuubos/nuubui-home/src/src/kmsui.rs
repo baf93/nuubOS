@@ -289,20 +289,29 @@ impl Platform for Kms {
         self.window.request_redraw();
         let stats = std::env::var_os("NUUBOS_UI_STATS").is_some();
         let (mut frames, mut draw, mut show, mut worst, mut area) = (0u32, Duration::ZERO, Duration::ZERO, Duration::ZERO, 0u64);
+        /* Late: pictures more than a refresh after the one before while
+         * something moves. Logic: the longest turn before drawing. */
+        let (mut late, mut logic, mut flipped) = (0u32, Duration::ZERO, None::<Instant>);
+        /* An animation runs, as of the last try to draw. */
+        let mut moving = false;
         let boot_trace = std::env::var_os("NUUBOS_UI_TRACE").is_some();
         let mut since = Instant::now();
         let mut first = true;
         let mut lent = false;
         let mut redraw = false;
-        /* A picture that takes most of a refresh is begun while the last one
-         * is still on its way, and copied when that is on screen: started
-         * only then it would miss every second refresh. Quick ones wait, so
-         * that they show the latest input. */
+        /* While something moves, or after a picture that took most of a
+         * refresh, the next one is begun while the last is still on its way,
+         * and copied when that is on screen. One ahead, a picture may take
+         * almost two refreshes and none is missed: at each step of a scroll
+         * two cards are drawn anew (15-25 ms, the others 8), and that lost
+         * one picture a step, 50-54 a second (2026-12-25). From rest nothing
+         * is on its way: the first press shows as soon as before. */
         let mut slow = false;
         /* Pictures since free memory was last given back. */
         let mut untrimmed = TRIM_FRAMES;
         let mut ahead: Option<PhysicalRegion> = None;
         loop {
+            let turn = Instant::now();
             loop {
                 let job = {
                     let mut q = self.queue.lock().unwrap();
@@ -313,10 +322,14 @@ impl Platform for Kms {
                 job();
             }
             slint::platform::update_timers_and_animations();
+            logic = logic.max(turn.elapsed());
 
             let mut out = self.output.borrow_mut();
+            /* An animation that changes no pixel now (its slow end): looked at
+             * again in a moment, not in a loop. */
+            let mut still = false;
             /* Lent: nothing is drawn, the CPU is the game's. */
-            if !lent && (!out.flipping || (slow && ahead.is_none())) {
+            if !lent && (!out.flipping || ((slow || moving) && ahead.is_none())) {
                 let mut failed = None;
                 let shown = self.window.draw_if_needed(|r| {
                     let t0 = Instant::now();
@@ -345,6 +358,8 @@ impl Platform for Kms {
                     draw += t1 - t0; show += t1.elapsed(); worst = worst.max(t0.elapsed());
                     slow = t0.elapsed() > SLOW;
                 });
+                moving = self.window.has_active_animations();
+                still = !shown;
                 if let Some(e) = failed { return Err(PlatformError::Other(format!("display: {e}"))); }
                 if shown && first && out.lit {
                     first = false;
@@ -359,15 +374,16 @@ impl Platform for Kms {
                 }
             }
             if stats && frames > 0 && since.elapsed() > Duration::from_secs(1) {
-                eprintln!("nuubui-home: kms: up {} frames {frames} in {:.2}s draw {:.1} ms copy {:.1} ms worst {:.1} ms area {:.0}%", uptime(),
+                eprintln!("nuubui-home: kms: up {} frames {frames} in {:.2}s draw {:.1} ms copy {:.1} ms worst {:.1} ms area {:.0}% late {late} logic {:.1} ms", uptime(),
                     since.elapsed().as_secs_f32(), draw.as_secs_f32() * 1e3 / frames as f32, show.as_secs_f32() * 1e3 / frames as f32,
-                    worst.as_secs_f32() * 1e3, area as f64 * 100.0 / (frames as f64 * (out.at.width * out.at.height) as f64));
+                    worst.as_secs_f32() * 1e3, area as f64 * 100.0 / (frames as f64 * (out.at.width * out.at.height) as f64), logic.as_secs_f32() * 1e3);
+                late = 0; logic = Duration::ZERO;
                 frames = 0; draw = Duration::ZERO; show = Duration::ZERO; worst = Duration::ZERO; area = 0; since = Instant::now();
             } else if frames == 0 { since = Instant::now(); }
 
             /* While a flip is on its way its event wakes the loop: one frame per refresh. */
             let mut wait = slint::platform::duration_until_next_timer_update();
-            if self.window.has_active_animations() && !lent && (!out.flipping || (slow && ahead.is_none())) { wait = Some(Duration::ZERO); }
+            if moving && !lent && (!out.flipping || ahead.is_none()) { wait = Some(if still { Duration::from_millis(4) } else { Duration::ZERO }); }
             let trim = untrimmed >= TRIM_FRAMES && out.lit && !lent && wait.is_none_or(|w| w > QUIET);
             if trim { wait = Some(QUIET); }
             let ms = wait.map_or(-1, |d| d.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32);
@@ -395,6 +411,11 @@ impl Platform for Kms {
                 let changed = lent != game;
                 lent = game;
                 out.flipping = !game && unsafe { screen::screen_busy() };
+                if stats && !out.flipping {
+                    let now = Instant::now();
+                    if moving && flipped.is_some_and(|f| now - f > Duration::from_millis(25)) { late += 1; }
+                    flipped = Some(now);
+                }
                 /* Both copy or draw it all again. */
                 if lent || resized { ahead = None; }
                 if !out.flipping { if let Some(drawn) = ahead.take() {
@@ -449,13 +470,15 @@ extern "C" {
  * (they stay whole for a few used KB; games keep them) and two heaps instead
  * of one per thread. A picture is a block of its own, the system's again when
  * freed: glibc would move them into the heaps after the first one, and those
- * stayed a third empty. NUUBOS_UI_LEAN=0: without, to compare. */
+ * stayed a third empty. The heaps grow by less than a picture at a time, or
+ * one would fit in what they keep ahead. NUUBOS_UI_LEAN=0: without, to compare. */
 fn lean() {
     const PR_SET_THP_DISABLE: i32 = 41;
     const M_ARENA_MAX: i32 = -8;
     const M_MMAP_THRESHOLD: i32 = -3;
+    const M_TOP_PAD: i32 = -2;
     if std::env::var("NUUBOS_UI_LEAN").as_deref() == Ok("0") { return; }
-    unsafe { prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0); mallopt(M_ARENA_MAX, 2); mallopt(M_MMAP_THRESHOLD, 128 << 10); }
+    unsafe { prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0); mallopt(M_ARENA_MAX, 2); mallopt(M_MMAP_THRESHOLD, 64 << 10); mallopt(M_TOP_PAD, 32 << 10); }
 }
 
 /* True when nuubUI now draws straight to the panel. */

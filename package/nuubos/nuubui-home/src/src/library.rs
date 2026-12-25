@@ -51,13 +51,14 @@ static SPLORE_AVAILABLE: AtomicBool = AtomicBool::new(false);
 const SPLORE_GAME_ID: &str = "__pico8_splore";
 /* Decoded covers kept in memory (LRU). */
 const COVER_CACHE_LIMIT: usize = 64;
-/* And at most this much of them: 1/64 of the memory, 6 to 16 MB. */
+/* And at most this much of them besides what is on screen: 1/256 of the
+ * memory, 2 to 6 MB (the pack gives one back in a few ms). */
 fn cover_cache_bytes() -> usize {
     static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *BYTES.get_or_init(|| {
         let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
         let kb = info.split_whitespace().nth(1).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1 << 20);
-        (kb * 1024 / 64).clamp(6 << 20, 16 << 20)
+        (kb * 1024 / 256).clamp(2 << 20, 6 << 20)
     })
 }
 /* Grid rows above/below the visible ones whose covers are loaded. */
@@ -195,6 +196,9 @@ struct LibraryState {
     /* Shapes of the covers dropped for a game: the cards keep their widths
      * until the pictures are back, no row slides. */
     lent_shapes: HashMap<String, f32>,
+    /* Shapes of Recently Played's covers seen so far, by path: the cards
+     * outside the row's window keep their widths too. */
+    recent_shapes: HashMap<String, f32>,
     notice_serial: u64,
 }
 
@@ -245,6 +249,7 @@ pub(crate) fn lend_covers(ui: &HomeWindow, lent: bool) {
 fn lent_shape(ui: &HomeWindow, path: &str) -> Option<f32> {
     STATE.with(|st| {
         let st = st.borrow();
+        if let Some(a) = st.recent_shapes.get(path) { return Some(*a); }
         if st.lent_shapes.is_empty() { return None; }
         st.lent_shapes.get(&cover_key(path, cover_target(ui, false))).copied()
     })
@@ -1012,6 +1017,11 @@ fn spawn_cover_decoder(ui: &HomeWindow, rx: std::sync::Arc<Mutex<mpsc::Receiver<
                         return false;
                     }
                     cover_wanted(&key, false);
+                    if let Some((_, aspect)) = &shaped {
+                        if st.snap.recent.iter().any(|g| g.cover == path) {
+                            st.recent_shapes.insert(path.clone(), *aspect);
+                        }
+                    }
                     let entry = match shaped {
                         Some((buf, aspect)) => CoverState::Ready(Image::from_rgba8_premultiplied(buf), aspect, stamp),
                         None => CoverState::Failed,
@@ -1182,10 +1192,91 @@ fn unavailable_text(ui: &HomeWindow, id: &str) -> String {
     }
 }
 
+/* Previews a card draws (HomeCard has a fourth, nothing shows it). */
+const PREVIEWS: usize = 3;
+
+/* Home rows keep the covers of the cards around their focus only: the ones
+ * on screen, on both sides and round the ends (Wrap Around Rows). The rest
+ * comes from the cover pack when the focus gets near. A theme's own lists
+ * have their own focus: they get them all. */
+fn row_span(ui: &HomeWindow, row: i32) -> i32 {
+    if crate::themelists::active() || row == ROW_APPS {
+        return i32::MAX;
+    }
+    let (height, aspect) = if row == ROW_RECENT { (1.0, 0.66) } else { (0.5, SHELF_ASPECT) };
+    let card = (ui.get_home_cover_h() * height * aspect).max(1.0);
+    let width = ui.window().size().width as f32 / ui.window().scale_factor();
+    (width / card).ceil().clamp(2.0, 12.0) as i32
+}
+
+fn row_index(ui: &HomeWindow, row: i32) -> i32 {
+    match row {
+        ROW_RECENT => ui.get_home_recent_index(),
+        ROW_SYSTEMS => ui.get_home_systems_index(),
+        ROW_COLLECTIONS => ui.get_home_collections_index(),
+        _ => ui.get_home_apps_index(),
+    }
+}
+
+fn near(at: usize, index: i32, count: usize, span: i32) -> bool {
+    let away = (at as i32 - index).abs();
+    away.min(count as i32 - away) <= span
+}
+
+/* The focus moved along a row: covers entering its window are asked for,
+ * the ones that left are let go. Only the cards that change are written. */
+fn refresh_home_row(ui: &HomeWindow, row: i32) {
+    let span = row_span(ui, row);
+    let index = row_index(ui, row);
+    let model = match row {
+        ROW_RECENT => ui.get_home_recent(),
+        ROW_SYSTEMS => ui.get_home_systems(),
+        ROW_COLLECTIONS => ui.get_home_collections(),
+        _ => ui.get_home_apps(),
+    };
+    let count = model.row_count();
+    for i in 0..count {
+        let Some(card) = model.row_data(i) else { continue };
+        let inside = near(i, index, count, span);
+        if row == ROW_RECENT {
+            /* PICO-8 Splore's tile keeps its picture. */
+            if card.kind != KIND_GAME { continue; }
+            if inside && !card.has_cover {
+                let card = with_cover(ui, card);
+                if card.has_cover { model.set_row_data(i, card); }
+            } else if !inside && card.has_cover {
+                model.set_row_data(i, HomeCard { cover: Default::default(), has_cover: false, ..card });
+            }
+        } else if row == ROW_SYSTEMS || row == ROW_COLLECTIONS {
+            let paths = STATE.with(|st| {
+                let st = st.borrow();
+                let paths = if row == ROW_SYSTEMS { st.snap.systems.get(i).map(|s| &s.previews) } else { st.snap.collections.get(i).map(|c| &c.previews) };
+                paths.map(|p| p[..p.len().min(PREVIEWS)].to_vec()).unwrap_or_default()
+            });
+            let before = (card.previews, card.has_cover);
+            let mut card = card;
+            if (inside && (card.previews as usize) < paths.len()) || (!inside && card.previews > 0) {
+                card = with_previews(ui, card, if inside { &paths } else { &[] });
+            }
+            /* A system's icon. */
+            if inside && !card.has_cover {
+                if let Some((icon, _)) = request_cover(ui, card.cover_path.as_str(), true) {
+                    card.cover = icon;
+                    card.has_cover = true;
+                }
+            } else if !inside && card.has_cover {
+                card.cover = Default::default();
+                card.has_cover = false;
+            }
+            if (card.previews, card.has_cover) != before { model.set_row_data(i, card); }
+        }
+    }
+}
+
 /* Cover previews of a system or collection card (small decode). */
 fn with_previews(ui: &HomeWindow, mut card: HomeCard, paths: &[String]) -> HomeCard {
     let mut images: Vec<Image> = Vec::new();
-    for p in paths.iter().take(4) {
+    for p in paths.iter().take(PREVIEWS) {
         if let Some((img, _)) = request_cover(ui, p, true) {
             images.push(img);
         }
@@ -1195,7 +1286,6 @@ fn with_previews(ui: &HomeWindow, mut card: HomeCard, paths: &[String]) -> HomeC
     card.p0 = it.next().unwrap_or_default();
     card.p1 = it.next().unwrap_or_default();
     card.p2 = it.next().unwrap_or_default();
-    card.p3 = it.next().unwrap_or_default();
     card
 }
 
@@ -1223,7 +1313,6 @@ fn same_card(a: &HomeCard, b: &HomeCard) -> bool {
         p0: Default::default(),
         p1: Default::default(),
         p2: Default::default(),
-        p3: Default::default(),
         ..c.clone()
     };
     bare(a) == bare(b)
@@ -1231,7 +1320,6 @@ fn same_card(a: &HomeCard, b: &HomeCard) -> bool {
         && a.p0.size() == b.p0.size()
         && a.p1.size() == b.p1.size()
         && a.p2.size() == b.p2.size()
-        && a.p3.size() == b.p3.size()
 }
 
 fn set_model(current: ModelRc<HomeCard>, cards: Vec<HomeCard>) -> Option<ModelRc<HomeCard>> {
@@ -1258,13 +1346,23 @@ fn set_model(current: ModelRc<HomeCard>, cards: Vec<HomeCard>) -> Option<ModelRc
 fn build_home(ui: &HomeWindow) {
     let snap = STATE.with(|st| st.borrow().snap.clone());
 
-    let recent = with_x_units(snap.recent.iter().map(|g| game_card(ui, &snap, g, true)).collect());
+    /* Which cards of a row get their covers (refresh_home_row). */
+    let window = |row: i32, count: usize| {
+        let (span, index) = (row_span(ui, row), row_index(ui, row).clamp(0, (count as i32 - 1).max(0)));
+        move |i: usize| near(i, index, count, span)
+    };
+    let inside = window(ROW_RECENT, snap.recent.len());
+    let recent = with_x_units(snap.recent.iter().enumerate().map(|(i, g)| game_card(ui, &snap, g, inside(i) || g.id == SPLORE_GAME_ID)).collect());
+
+    /* As refresh_home_row counts them: Applications' tile at the end. */
+    let inside = window(ROW_SYSTEMS, snap.systems.len() + usize::from(!home_rows().contains(&ROW_APPS)));
 
     let systems = with_x_units(
         snap.systems
             .iter()
-            .map(|s| {
-                let icon = request_cover(ui, &s.icon, true);
+            .enumerate()
+            .map(|(i, s)| {
+                let icon = if inside(i) { request_cover(ui, &s.icon, true) } else { None };
                 with_previews(ui, HomeCard {
                     key: s.id.clone().into(),
                     kind: KIND_SYSTEM,
@@ -1279,14 +1377,16 @@ fn build_home(ui: &HomeWindow) {
                     has_logo: crate::themes::system_logo(&s.id).is_some(),
                     logo: crate::themes::system_logo(&s.id).unwrap_or_default(),
                     ..Default::default()
-                }, &s.previews)
+                }, if inside(i) { &s.previews } else { &[] })
             })
             .collect(),
     );
+    let inside = window(ROW_COLLECTIONS, snap.collections.len() + usize::from(!snap.user.is_empty()));
     let mut collections: Vec<HomeCard> = snap
         .collections
         .iter()
-        .map(|c| {
+        .enumerate()
+        .map(|(i, c)| {
             with_previews(ui, HomeCard {
                 key: c.id.clone().into(),
                 kind: KIND_COLLECTION,
@@ -1296,7 +1396,7 @@ fn build_home(ui: &HomeWindow) {
                 accent: parse_color("#2d3f66"),
                 available: true,
                 ..Default::default()
-            }, &c.previews)
+            }, if inside(i) { &c.previews } else { &[] })
         })
         .collect();
     /* The row always ends with New Collection: never empty. */
@@ -1393,6 +1493,8 @@ fn build_home(ui: &HomeWindow) {
     ui.set_home_apps_index(ui.get_home_apps_index().clamp(0, (counts[3] - 1).max(0)));
     ui.set_library_scanning(snap.scanning);
     sync_focus(ui);
+    /* The focus may have moved just above (a new first game). */
+    for row in [ROW_RECENT, ROW_SYSTEMS, ROW_COLLECTIONS] { refresh_home_row(ui, row); }
     crate::themelists::refresh(ui);
 }
 
@@ -1437,7 +1539,6 @@ fn sync_focus(ui: &HomeWindow) {
         (ui.get_home_systems(), row == ROW_SYSTEMS, ui.get_home_systems_index()),
         (ui.get_home_collections(), row == ROW_COLLECTIONS, ui.get_home_collections_index()),
         (ui.get_home_apps(), row == ROW_APPS, ui.get_home_apps_index()),
-        (ui.get_library_games(), true, ui.get_library_index()),
         (ui.get_find_results(), ui.get_find_zone() == 2, ui.get_find_result_index()),
     ];
     for (model, active, index) in models {
@@ -1451,6 +1552,24 @@ fn sync_focus(ui: &HomeWindow) {
             }
         }
     }
+    /* The open list may hold thousands of games: only the card that had the
+     * focus and the one that gets it (a new model starts with none). */
+    let games = ui.get_library_games();
+    let index = ui.get_library_index().max(0) as usize;
+    for i in [GRID_FOCUS.with(|f| f.replace(index)), index] {
+        if let Some(mut card) = games.row_data(i) {
+            if card.focused != (i == index) {
+                card.focused = i == index;
+                games.set_row_data(i, card);
+            }
+        }
+    }
+}
+
+thread_local! {
+    /* The open list's focused card and the window its covers were asked for. */
+    static GRID_FOCUS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static GRID_WINDOW: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
 /* A new playful message for empty sections, per user session. */
@@ -1481,6 +1600,7 @@ fn build_grid(ui: &HomeWindow, reset: bool) {
         (st.snap.clone(), st.grid.clone())
     });
     let (lo, hi) = grid_window(ui);
+    GRID_WINDOW.with(|w| w.set((lo, hi)));
     let cards: Vec<HomeCard> = games
         .iter()
         .enumerate()
@@ -1506,23 +1626,32 @@ fn keep_visible_covers(ui: &HomeWindow) {
     let big = cover_target(ui, false);
     let small = cover_target(ui, true);
     let mut keep = HashSet::new();
-    for i in 0..ui.get_home_recent().row_count() {
-        if let Some(c) = ui.get_home_recent().row_data(i) {
+    let recent = ui.get_home_recent();
+    let (span, index, count) = (row_span(ui, ROW_RECENT), ui.get_home_recent_index(), recent.row_count());
+    for i in (0..count).filter(|i| near(*i, index, count, span)) {
+        if let Some(c) = recent.row_data(i) {
             keep.insert(cover_key(&c.cover_path, big));
         }
     }
-    for model in [ui.get_home_apps(), ui.get_home_systems(), ui.get_home_collections()] {
-        for i in 0..model.row_count() {
+    for (row, model) in [(ROW_APPS, ui.get_home_apps()), (ROW_SYSTEMS, ui.get_home_systems())] {
+        let (span, index, count) = (row_span(ui, row), row_index(ui, row), model.row_count());
+        for i in (0..count).filter(|i| near(*i, index, count, span)) {
             if let Some(c) = model.row_data(i) {
                 keep.insert(cover_key(&c.cover_path, small));
             }
         }
     }
-    /* Showcase previews (paths from the snapshot). */
+    /* Showcase previews (paths from the snapshot) in their rows' windows. */
+    let shown = |row: i32, count: usize| {
+        let (span, index) = (row_span(ui, row), row_index(ui, row));
+        move |i: usize| near(i, index, count, span)
+    };
+    let systems = shown(ROW_SYSTEMS, ui.get_home_systems().row_count());
+    let collections = shown(ROW_COLLECTIONS, ui.get_home_collections().row_count());
     STATE.with(|st| {
         let st = st.borrow();
-        for p in st.snap.systems.iter().flat_map(|s| s.previews.iter())
-            .chain(st.snap.collections.iter().flat_map(|c| c.previews.iter()))
+        for p in st.snap.systems.iter().enumerate().filter(|(i, _)| systems(*i)).flat_map(|(_, s)| s.previews.iter().take(PREVIEWS))
+            .chain(st.snap.collections.iter().enumerate().filter(|(i, _)| collections(*i)).flat_map(|(_, c)| c.previews.iter().take(PREVIEWS)))
         {
             keep.insert(cover_key(p, small));
         }
@@ -1584,7 +1713,18 @@ pub fn show_arrived_covers(ui: &HomeWindow) {
                 || st.snap.collections.iter().any(|c| c.previews.iter().any(|p| paths.contains(p)))
         });
     if in_home {
-        build_home(ui);
+        /* Everything again only when a card changes its width (or an
+         * application's icon came): else just the cards that show these pictures. */
+        let moves = ui.get_home_recent().iter().any(|c| {
+            paths.contains(c.cover_path.as_str())
+                && crate::themes::card_aspect().is_none()
+                && lent_shape(ui, &c.cover_path).is_some_and(|a| (a.clamp(0.5, 1.8) - c.aspect).abs() > 0.001)
+        }) || ui.get_home_apps().iter().any(|c| !c.has_cover && paths.contains(c.cover_path.as_str()));
+        if moves || crate::themelists::active() {
+            build_home(ui);
+        } else {
+            for row in [ROW_RECENT, ROW_SYSTEMS, ROW_COLLECTIONS] { refresh_home_row(ui, row); }
+        }
         keep_first_covers(ui);
     }
     if ui.get_library_open() {
@@ -1598,21 +1738,27 @@ pub fn show_arrived_covers(ui: &HomeWindow) {
 /* Load covers entering the grid window, release the ones leaving it. */
 fn refresh_grid_window(ui: &HomeWindow) {
     let (lo, hi) = grid_window(ui);
-    let snap = STATE.with(|st| st.borrow().snap.clone());
+    let (was_lo, was_hi) = GRID_WINDOW.with(|w| w.replace((lo, hi)));
     let model = ui.get_library_games();
-    let games = STATE.with(|st| st.borrow().grid.clone());
-    for (i, g) in games.iter().enumerate().take(model.row_count()) {
+    /* Copied once a card needs it: most steps change nothing here. */
+    let mut snap: Option<LibSnapshot> = None;
+    let mut card_of = |g: &LibGame, load: bool| {
+        let snap = snap.get_or_insert_with(|| STATE.with(|st| st.borrow().snap.clone()));
+        game_card(ui, snap, g, load)
+    };
+    /* The cards of this window and of the last one, not the whole list. */
+    for i in (was_lo..was_hi).filter(|i| !(lo..hi).contains(i)).chain(lo..hi) {
         let Some(cur) = model.row_data(i) else { continue };
-        let inside = i >= lo && i < hi;
-        if inside {
+        let Some(g) = STATE.with(|st| st.borrow().grid.get(i).cloned()) else { continue };
+        if (lo..hi).contains(&i) {
             if !cur.has_cover && !g.cover.is_empty() {
-                let card = game_card(ui, &snap, g, true);
+                let card = card_of(&g, true);
                 if card.has_cover {
                     model.set_row_data(i, card);
                 }
             }
         } else if cur.has_cover {
-            model.set_row_data(i, game_card(ui, &snap, g, false));
+            model.set_row_data(i, card_of(&g, false));
         } else {
             cancel_cover(ui, &g.cover);
         }
@@ -2347,6 +2493,8 @@ fn close_grid(ui: &HomeWindow) {
     ui.set_library_sort_hint("".into());
     ui.set_library_open(false);
     ui.set_library_games(ModelRc::default());
+    /* L1/R1 in the list moved the focus of Home's row. */
+    for row in [ROW_SYSTEMS, ROW_COLLECTIONS] { refresh_home_row(ui, row); }
     keep_visible_covers(ui);
     follow_background(ui);
 }
@@ -2490,6 +2638,8 @@ fn move_column(ui: &HomeWindow, delta: i32) -> bool {
         _ => ui.set_home_apps_index(next),
     }
     sync_focus(ui);
+    refresh_home_row(ui, ui.get_home_row());
+    keep_visible_covers(ui);
     true
 }
 
