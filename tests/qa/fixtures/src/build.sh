@@ -7,6 +7,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../../.." && pwd)"
 OUT="${NUUBOS_QA_ROMS:-$REPO/.cache/nuubos/qa-roms}"
 IMG=nuubos-qa-fixtures:2
+# PSP: the input probe (tools/latency/psp-probe, white while a button is held),
+# in PSPSDK's own container; only when missing or older than its source.
+PSP="$OUT/psp/PadProbe/EBOOT.PBP" PSPSRC="$REPO/tools/latency/psp-probe"
+PSPIMG=pspdev/pspdev@sha256:197b0f4e483ad9d1a24cf43a1656d2bd19ab372666421d181c37d2b5fbb0b945
+if [ ! -e "$PSP" ] || [ "$PSPSRC/main.c" -nt "$PSP" ]; then
+    mkdir -p "$(dirname "$PSP")"
+    docker run --rm -u "$(id -u):$(id -g)" -v "$PSPSRC:/src:ro" -v "$(dirname "$PSP"):/out" -w /tmp "$PSPIMG" \
+        sh -c 'cp -r /src /tmp/p && cd /tmp/p && make -s >/dev/null && cp EBOOT.PBP /out/' || { echo "FAIL building the PSP pad probe"; exit 1; }
+fi
 stale=0
 # Every ROM of the Makefile's "all" target: missing, or older than any source.
 for rom in $(sed -n '/^all:/,/^$/p' "$HERE/Makefile" | grep -o '$(OUT)/[^ \\]*' | sed "s|\$(OUT)|$OUT|"); do

@@ -45,6 +45,16 @@ else
 	: > "$config/.nuubos-defaults-2"
 	: > "$config/.nuubos-defaults-3"
 fi
+# L and R (beacon nightly 5): PPSSPP's SDL pad sends the shoulders as
+# buttons 193/192, its own default map waits for 194/195, so they did
+# nothing. The seed has them right; a map still on that default is
+# corrected once, a user's own mapping stays.
+if [ ! -f "$config/controls.ini" ]; then
+	cp /usr/share/nuubos/emulation/standalone/ppsspp-controls.ini "$config/controls.ini"
+elif [ ! -f "$config/.nuubos-defaults-4" ]; then
+	sed -i 's/^L = 1-45,10-194\(\r\{0,1\}\)$/L = 1-45,10-193\1/; s/^R = 1-51,10-195\(\r\{0,1\}\)$/R = 1-51,10-192\1/' "$config/controls.ini"
+fi
+: > "$config/.nuubos-defaults-4"
 export NUUBOS_PPSSPP_CONFIG="$config"
 export NUUBOS_PPSSPP_MEMSTICK="$NUUBOS_SAVES"
 export SDL_AUDIODRIVER=alsa

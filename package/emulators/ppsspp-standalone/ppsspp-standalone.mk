@@ -41,6 +41,8 @@ define PPSSPP_STANDALONE_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/nuubos/emulation/standalone/ppsspp_standalone.info
 	$(INSTALL) -D -m 0644 $(PPSSPP_STANDALONE_PKGDIR)/ppsspp.ini \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/standalone/ppsspp.ini
+	$(INSTALL) -D -m 0644 $(PPSSPP_STANDALONE_PKGDIR)/controls.ini \
+		$(TARGET_DIR)/usr/share/nuubos/emulation/standalone/ppsspp-controls.ini
 endef
 
 $(eval $(cmake-package))

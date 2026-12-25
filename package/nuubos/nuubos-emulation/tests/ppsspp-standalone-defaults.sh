@@ -12,6 +12,7 @@ FAIL=0
 ck() { if eval "$2"; then :; else echo "[FAIL] $1"; FAIL=1; fi; }
 
 sed -e 's|^exec .*|exit 0|' -e "s|/usr/share/nuubos/emulation/standalone/ppsspp.ini|$SRC/ppsspp.ini|" \
+    -e "s|/usr/share/nuubos/emulation/standalone/ppsspp-controls.ini|$SRC/controls.ini|" \
     "$SRC/ppsspp-standalone.sh" > "$T/w.sh"
 run() { NUUBOS_CONFIG="$1" NUUBOS_SAVES="$T/saves" sh "$T/w.sh" game.iso; }
 
@@ -41,6 +42,21 @@ ck "user's inflight kept" 'grep -qx "InflightFrames = 1" "$T/mine/ppsspp.ini"'
 sed -i 's/^LowLatencyPresent = .*/LowLatencyPresent = False/' "$T/mine/ppsspp.ini"
 run "$T/mine"
 ck "applied only once" 'grep -qx "LowLatencyPresent = False" "$T/mine/ppsspp.ini"'
+
+# L and R: the seed for who has no map, PPSSPP's wrong default corrected
+# once (its file starts with a BOM), a user's own mapping stays.
+ck "controls seeded" 'cmp -s "$T/new/controls.ini" "$SRC/controls.ini" && cmp -s "$T/old/controls.ini" "$SRC/controls.ini"'
+mkdir -p "$T/lr" "$T/own"
+sed -e '1s/^/\xef\xbb\xbf/' -e 's/10-193$/10-194/' -e 's/10-192$/10-195/' "$SRC/controls.ini" > "$T/lr/controls.ini"
+run "$T/lr"
+ck "L and R corrected" 'grep -qx "L = 1-45,10-193" "$T/lr/controls.ini" && grep -qx "R = 1-51,10-192" "$T/lr/controls.ini"'
+sed -i 's/^L = .*/L = 1-45,10-194/' "$T/lr/controls.ini"
+run "$T/lr"
+ck "L and R corrected only once" 'grep -qx "L = 1-45,10-194" "$T/lr/controls.ini"'
+printf '[ControlMapping]\nL = 10-188\nR = 1-51,10-195,10-103\n' > "$T/own/controls.ini"
+cp "$T/own/controls.ini" "$T/own.before"
+run "$T/own"
+ck "user's own mapping kept" 'cmp -s "$T/own/controls.ini" "$T/own.before"'
 
 [ "$FAIL" = 0 ] && echo "[PASS] ppsspp standalone defaults"
 exit "$FAIL"
