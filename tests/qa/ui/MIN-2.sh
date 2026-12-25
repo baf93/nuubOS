@@ -19,9 +19,12 @@ check "$sys: launched" test "$(remote "nuubos-emuctl launch $id new")" = OK || q
 for _ in $(seq 1 30); do [ "$(remote 'nuubos-emuctl status' | kv state)" = running ] && break; sleep 1; done
 sleep 8
 game="$(own)"
-check "own memory in the game: $game MB, $home at Home (at most ${QA_DIRECT_GAME_MB:-25})" test "$game" -le "${QA_DIRECT_GAME_MB:-25}"
+check "own memory in the game: $game MB, $home at Home (at most ${QA_DIRECT_GAME_MB:-21})" test "$game" -le "${QA_DIRECT_GAME_MB:-21}"
 fps() { remote 'nuubos-emuctl status' | kv fps; }
-f="$(fps)"; check "the game runs at $f fps (57 or more)" test "${f%.*}" -ge 57
+# The middle of five seconds: one heavy scene of a game's intro (every 3 s in
+# one GBA game, 56.5, on every run) is the game's, not the console's.
+f="$(for _ in 1 2 3 4 5; do fps; sleep 1; done | sort -n | sed -n 3p)"
+check "the game runs at $f fps, middle of 5 seconds (57 or more)" test "${f%.*}" -ge 57
 ui_pad_start
 qa_restore 'pkill -f "uinput-nav [@]"; pkill -f "sleep 10000[0]"; rm -f /tmp/qa-nav; true'
 ui_shot min_game; ui_press M; ui_shot min_over

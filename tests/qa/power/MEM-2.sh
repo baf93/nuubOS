@@ -20,7 +20,7 @@ remote "$(declare -f sample); sample > /tmp/m2a; sleep 10; sample > /tmp/m2b; aw
 read -r home cpu services < <(awk '$1=="nuubui-home"{h=$2} $1!="retroarch" && $1 !~ /^\[/ && $1!="available"{c+=$3; if ($1!="nuubui-home" && $1!="syncthing") s+=$2} END{printf "%d %.1f %d\n", h/1024, c/10, s/1024}' "$QA_RUN/logs/mem-2.txt")
 qa_log "available: $(awk '$1=="available"{print int($2/1024)}' "$QA_RUN/logs/mem-2.txt") MB; busiest: $(awk '$3>0{printf "%s %.1f%% ", $1, $3/10}' "$QA_RUN/logs/mem-2.txt" | cut -c1-200)"
 check "the figures are there" test "$home" -gt 5 -a "$services" -gt 5
-check "Home's own memory beside the game: $home MB (at most ${QA_GAME_HOME_MB:-30})" test "$home" -le "${QA_GAME_HOME_MB:-30}"
+check "Home's own memory beside the game: $home MB (at most ${QA_GAME_HOME_MB:-26})" test "$home" -le "${QA_GAME_HOME_MB:-26}"
 check "services: $services MB (at most ${QA_SERVICES_MB:-36})" test "$services" -le "${QA_SERVICES_MB:-36}"
 check "CPU of all that is not the game: $cpu % of a core (at most ${QA_GAME_CPU:-12})" awk "BEGIN{exit !($cpu <= ${QA_GAME_CPU:-12})}"
 # A light game keeps its speed at 1032 MHz, 0.9 V (emud game_cpu_behind): a

@@ -4662,7 +4662,7 @@ export component HomeWindow inherits Window {
 
     in-out property <bool> settings-open: false;
     /* Rows of the focused Files pane (the position chip of Files). */
-    out property <int> files-visible-rows: files-app.visible-rows;
+    in-out property <int> files-visible-rows: 1;
     in property <string> list-pos-text: "";
     in property <bool> list-pos-shown: false;
 
@@ -5372,7 +5372,8 @@ export component HomeWindow inherits Window {
     in-out property <string> details-caption: "";
     in-out property <bool> details-caption-armed: false;
     in-out property <int> details-desc-step: 0;
-    out property <int> details-desc-steps: root.theme-details-parts ? details-desc-part.desc-steps : details-page-view.desc-steps;
+    /* Told by the page that shows the description (it exists only while open). */
+    in-out property <int> details-desc-steps: 0;
     /* Title of the shell (Game Details when empty; Files for the Files app). */
     in-out property <string> details-shell-title: "";
     /* Game Settings shows the game's system (System Settings, GitHub #12). */
@@ -5417,8 +5418,9 @@ export component HomeWindow inherits Window {
     in-out property <string> notes-title: "";
     in-out property <string> notes-text: "";
     in-out property <length> notes-scroll: 0px;
-    out property <length> notes-scroll-max: max(0px, notes-body.preferred-height - notes-view.height);
-    out property <length> notes-page: notes-view.height;
+    /* Told by the notes while they are open. */
+    in-out property <length> notes-scroll-max: 0px;
+    in-out property <length> notes-page: 0px;
 
     /* Syncthing setup guide (EPIC-034, user request 2026-10-12): full
      * screen over Settings, one step at a time. syncui.rs owns the steps
@@ -6418,9 +6420,8 @@ export component HomeWindow inherits Window {
             }
 
             /* Find a Game: search bar, filter chips, live results, surprise. */
-            find-view := Rectangle {
+            if root.find-open && !root.library-open: find-view := Rectangle {
                 x: 0; y: 0; width: parent.width; height: parent.height;
-                visible: root.find-open && !root.library-open;
                 property <float> s: root.home-s;
                 property <length> pad: root.home-pad;
                 /* One vertical rhythm: the same gap between search bar,
@@ -6575,12 +6576,11 @@ export component HomeWindow inherits Window {
              * collection's box-art shape; a real cover keeps its own
              * proportions inside the cell. Focused title + metadata sit
              * under the grid. */
-            library-grid := Rectangle {
+            if root.library-open && !root.theme-library-on: library-grid := Rectangle {
                 x: root.theme-list.w > 0 ? root.theme-list.x : 0;
                 y: root.theme-list.w > 0 ? root.theme-list.y - home-view.y : root.home-top-pad;
                 width: root.library-w;
                 height: root.library-area-h;
-                visible: root.library-open && !root.theme-library-on;
 
                 property <length> step: root.library-cell-h + root.home-gap;
                 property <int> focus-row: floor(root.library-index / root.library-columns);
@@ -6595,6 +6595,7 @@ export component HomeWindow inherits Window {
                  * in), so it never slides across the covers; the same on
                  * a sideways move (user request 2026-10-10). */
                 property <int> info-index: 0;
+                init => { self.info-index = root.library-index; }
                 Timer {
                     interval: 170ms;
                     running: library-grid.info-index != root.library-index;
@@ -7052,8 +7053,10 @@ export component HomeWindow inherits Window {
             el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live;
         }
 
-        /* Settings shell: thematic categories only, no fake functionality. */
-        Rectangle {
+        /* Settings shell: thematic categories only, no fake functionality.
+         * Made when it opens: its hundreds of rows were looked at again at
+         * every step of Home's scrolling (7 ms) and kept their memory. */
+        if root.settings-open: Rectangle {
             x: 0;
             y: 50px;
             width: parent.width;
@@ -7061,7 +7064,6 @@ export component HomeWindow inherits Window {
             /* No background: the window clear already paints Theme.background
              * and Home is hidden while Settings is open; a full-screen fill
              * is a whole shading pass per frame on the Mali-G31. */
-            visible: root.settings-open;
 
             MarqueeText {
                 x: 18px;
@@ -7106,7 +7108,7 @@ export component HomeWindow inherits Window {
 
                 /* Game Details: the game itself (cover, title, system and the
                  * description when metadata has one); it never takes focus. */
-                VerticalLayout {
+                if root.details-active: VerticalLayout {
                     x: 10px;
                     y: 10px;
                     width: parent.width - 20px;
@@ -7149,7 +7151,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* OOB: the rail shows setup progress; it never takes focus. */
-                for step[i] in [193, 1489, 46, 157, 275, 397]: SettingsCategory {
+                for step[i] in root.oob-active ? [193, 1489, 46, 157, 275, 397] : []: SettingsCategory {
                     x: 8px;
                     y: 8px + i * root.settings-row-step;
                     width: parent.width - 16px;
@@ -7301,13 +7303,13 @@ export component HomeWindow inherits Window {
 
                 /* Inline headers for Connectivity's later sections while they
                  * are below the top. */
-                for section[i] in [
+                for section[i] in root.page-connectivity ? [
                     { start: 3, label: root.i18n-strings[160], shown: true, scope: root.i18n-strings[313] },
                     { start: 6, label: root.i18n-strings[root.cast-available ? 1224 : 727], shown: true,
                       /* Casting preferences belong to the user (castd, appdata/cast). */
                       scope: root.i18n-strings[root.cast-available ? 312 : 313] },
                     { start: 9, label: root.i18n-strings[727], shown: root.cast-available, scope: root.i18n-strings[313] },
-                ]: SettingsSectionHeader {
+                ] : []: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(section.start, root.connectivity-scroll-offset, 3, 6, root.conn-split3) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7319,11 +7321,11 @@ export component HomeWindow inherits Window {
                 }
 
                 /* Inline headers for General's later sections. */
-                for section[i] in [
+                for section[i] in root.page-general ? [
                     { start: 3, label: root.i18n-strings[334] },
                     { start: 6, label: root.i18n-strings[335] },
                     { start: 11, label: root.i18n-strings[336] },
-                ]: SettingsSectionHeader {
+                ] : []: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(section.start, root.general-scroll-offset, 3, 6, 11) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7335,7 +7337,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* ---------------------------------------------------------- General */
-                for row[k] in [
+                for row[k] in root.page-general ? [
                     { title: root.i18n-strings[192], value: root.current-user-name, enabled: true, nav: true, toggle: false, on: false, detail: "" },
                     { title: root.i18n-strings[193], value: root.ui-language-name, enabled: true, nav: false, toggle: false, on: false, detail: "" },
                     { title: root.i18n-strings[194], value: root.theme-name, enabled: true, nav: false, toggle: false, on: false, detail: "" },
@@ -7348,7 +7350,7 @@ export component HomeWindow inherits Window {
                     { title: root.i18n-strings[327], value: root.manual-time-label, enabled: !root.automatic-time, nav: !root.automatic-time, toggle: false, on: false, detail: "" },
                     { title: root.i18n-strings[282], value: root.last-time-sync-label, enabled: root.automatic-time, nav: false, toggle: false, on: false, detail: root.regional-notice },
                     { title: root.i18n-strings[283], value: root.keyboard-layout-label, enabled: true, nav: false, toggle: false, on: false, detail: "" },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(k, root.general-scroll-offset, 3, 6, 11);
                     width: root.settings-content-width;
@@ -7366,7 +7368,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* ------------------------------------------- Profile (own / other) */
-                SettingsSelectableRow {
+                if (root.settings-view == 24 || root.settings-view == 26): SettingsSelectableRow {
                     x: root.settings-content-x; y: root.srow-y(0, root.profile-row-scroll, 0); width: root.settings-content-width; height: root.settings-row-height;
                     title: root.i18n-strings[285];
                     value: root.profile-edit-name;
@@ -7374,7 +7376,7 @@ export component HomeWindow inherits Window {
                     visible: (root.settings-view == 24 || root.settings-view == 26)
                         && root.srow-visible(0, root.profile-row-scroll, root.settings-list-visible-rows);
                 }
-                SettingsSelectableRow {
+                if (root.settings-view == 24 || root.settings-view == 26): SettingsSelectableRow {
                     x: root.settings-content-x; y: root.srow-y(1, root.profile-row-scroll, 0); width: root.settings-content-width; height: root.settings-row-height;
                     title: root.i18n-strings[286];
                     detail: root.i18n-strings[294];
@@ -7384,7 +7386,7 @@ export component HomeWindow inherits Window {
                     visible: (root.settings-view == 24 || root.settings-view == 26)
                         && root.srow-visible(1, root.profile-row-scroll, root.settings-list-visible-rows);
                 }
-                SettingsActionButton {
+                if root.settings-view == 26: SettingsActionButton {
                     x: root.settings-content-x; y: root.srow-y(2, root.profile-row-scroll, 0); width: root.settings-content-width; height: root.settings-row-height;
                     armed: root.user-delete-confirm;
                     label: root.i18n-strings[289];
@@ -7394,14 +7396,14 @@ export component HomeWindow inherits Window {
                     enabled: root.profile-edit-user-id != root.active-user-id && root.user-count > 1;
                     visible: root.settings-view == 26;
                 }
-                SettingsHint {
+                if root.settings-view == 26: SettingsHint {
                     x: root.settings-content-x; y: root.srow-y(3, 0, 0); width: root.settings-content-width; height: root.settings-row-height;
                     text: root.i18n-strings[305];
                     visible: root.settings-view == 26;
                 }
 
                 /* ---------------------------------------------------- Manage Users */
-                for user[i] in root.users : SettingsSelectableRow {
+                for user[i] in root.settings-view == 25 ? root.users : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(i, root.user-list-scroll, 0);
                     width: root.settings-content-width;
@@ -7414,7 +7416,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 25
                         && root.srow-visible(i, root.user-list-scroll, root.settings-list-visible-rows);
                 }
-                SettingsActionButton {
+                if root.settings-view == 25: SettingsActionButton {
                     x: root.settings-content-x;
                     y: root.srow-y(root.user-count, root.user-list-scroll, 0);
                     width: root.settings-content-width;
@@ -7427,12 +7429,12 @@ export component HomeWindow inherits Window {
 
                 /* --------------------------------------------- OOB Date & Time (30) */
                 /* Same regional rows and Product Service as General → DATE & TIME. */
-                for row[k] in [
+                for row[k] in root.settings-view == 30 ? [
                     { title: root.i18n-strings[280], value: root.timezone, toggle: false, on: false, enabled: true, detail: "" },
                     { title: root.i18n-strings[281], value: "", toggle: true, on: root.automatic-time, enabled: true, detail: root.i18n-strings[310] },
                     { title: root.i18n-strings[326], value: root.manual-date-label, toggle: false, on: false, enabled: !root.automatic-time, detail: "" },
                     { title: root.i18n-strings[327], value: root.manual-time-label, toggle: false, on: false, enabled: !root.automatic-time, detail: "" },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(k, 0, 0);
                     width: root.settings-content-width;
@@ -7447,7 +7449,7 @@ export component HomeWindow inherits Window {
                     selected: root.settings-view == 30 && root.oob-index == k;
                     visible: root.settings-view == 30;
                 }
-                SettingsActionButton {
+                if root.settings-view == 30: SettingsActionButton {
                     x: root.settings-content-x; y: root.srow-y(4, 0, 0); width: root.settings-content-width; height: root.settings-row-height;
                     label: root.i18n-strings[391];
                     selected: root.settings-view == 30 && root.oob-index == 4;
@@ -7457,14 +7459,14 @@ export component HomeWindow inherits Window {
                 /* ---------------------------------------------------- OOB Wi-Fi (31) */
                 /* Wi-Fi switch and the real Connect page (view 2); Skip continues
                  * offline. */
-                for row[k] in [
+                for row[k] in root.settings-view == 31 ? [
                     { title: root.i18n-strings[157], value: "", toggle: true, on: root.wifi-enabled, enabled: true, nav: false },
                     {
                         title: root.i18n-strings[158],
                         value: root.connectivity-wifi-active ? root.wifi-current-ssid : root.i18n-strings[159],
                         toggle: false, on: false, enabled: root.wifi-enabled, nav: root.wifi-enabled,
                     },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(k, 0, 0);
                     width: root.settings-content-width;
@@ -7479,13 +7481,13 @@ export component HomeWindow inherits Window {
                     selected: root.settings-view == 31 && root.oob-index == k;
                     visible: root.settings-view == 31;
                 }
-                SettingsActionButton {
+                if root.settings-view == 31: SettingsActionButton {
                     x: root.settings-content-x; y: root.srow-y(2, 0, 0); width: root.settings-content-width; height: root.settings-row-height;
                     label: root.connectivity-wifi-active ? root.i18n-strings[391] : root.i18n-strings[392];
                     selected: root.settings-view == 31 && root.oob-index == 2;
                     visible: root.settings-view == 31;
                 }
-                SettingsHint {
+                if root.settings-view == 31: SettingsHint {
                     x: root.settings-content-x; y: root.srow-y(3, 0, 0); width: root.settings-content-width; height: root.settings-row-height;
                     text: root.i18n-strings[393];
                     visible: root.settings-view == 31 && !root.connectivity-wifi-active;
@@ -7494,7 +7496,7 @@ export component HomeWindow inherits Window {
                 /* ---------------------------------------------------- OOB Users (32) */
                 /* Users are created/edited through the same usersd contract and
                  * user detail page (26) as Settings → Manage Users. */
-                for user[i] in root.users : SettingsSelectableRow {
+                for user[i] in root.settings-view == 32 ? root.users : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(i, root.oob-scroll, 0);
                     width: root.settings-content-width;
@@ -7507,7 +7509,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 32
                         && root.srow-visible(i, root.oob-scroll, root.settings-list-visible-rows);
                 }
-                SettingsActionButton {
+                if root.settings-view == 32: SettingsActionButton {
                     x: root.settings-content-x;
                     y: root.srow-y(root.user-count, root.oob-scroll, 0);
                     width: root.settings-content-width;
@@ -7517,10 +7519,10 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 32
                         && root.srow-visible(root.user-count, root.oob-scroll, root.settings-list-visible-rows);
                 }
-                for row[k] in [
+                for row[k] in root.settings-view == 32 ? [
                     { title: root.i18n-strings[276], value: root.user-login-mode == "default" ? root.i18n-strings[278] : root.i18n-strings[277], enabled: true },
                     { title: root.i18n-strings[324], value: root.default-user-name == "" ? root.i18n-strings[173] : root.default-user-name, enabled: root.user-login-mode == "default" },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(root.user-count + 1 + k, root.oob-scroll, 0);
                     width: root.settings-content-width;
@@ -7532,7 +7534,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 32 && root.user-count > 1
                         && root.srow-visible(root.user-count + 1 + k, root.oob-scroll, root.settings-list-visible-rows);
                 }
-                SettingsActionButton {
+                if root.settings-view == 32: SettingsActionButton {
                     x: root.settings-content-x;
                     y: root.srow-y(root.oob-users-continue, root.oob-scroll, 0);
                     width: root.settings-content-width;
@@ -7547,10 +7549,10 @@ export component HomeWindow inherits Window {
                 /* ----------------------------------- Moonlight Stream Settings (42) */
                 /* Like Moonlight's own settings: VIDEO | AUDIO (from 4) | PC
                  * (from 6); moonlight.rs SETTINGS_ROWS. */
-                for section[i] in [
+                for section[i] in root.settings-view == 42 ? [
                     { start: 4, label: root.i18n-strings[729] },
                     { start: 6, label: root.i18n-strings[858] },
-                ]: SettingsSectionHeader {
+                ] : []: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(section.start, root.moonlight-scroll, 4, 6, 0) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7559,7 +7561,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 42 && root.moonlight-scroll < section.start
                         && root.sec-row-visible(section.start, root.moonlight-scroll, 4, 6, 0);
                 }
-                for row[k] in [
+                for row[k] in root.settings-view == 42 ? [
                     { title: root.i18n-strings[454], value: root.moonlight-resolution-label, detail: "", toggle: false, on: false, slider: false, fraction: 0 },
                     { title: root.i18n-strings[455], value: root.moonlight-fps-label, detail: "", toggle: false, on: false, slider: false, fraction: 0 },
                     { title: root.i18n-strings[457], value: root.moonlight-bitrate-label, detail: "", toggle: false, on: false,
@@ -7569,7 +7571,7 @@ export component HomeWindow inherits Window {
                     { title: root.i18n-strings[863], value: "", detail: "", toggle: true, on: root.moonlight-local-audio, slider: false, fraction: 0 },
                     { title: root.i18n-strings[864], value: "", detail: root.i18n-strings[865], toggle: true, on: root.moonlight-optimize, slider: false, fraction: 0 },
                     { title: root.i18n-strings[866], value: "", detail: "", toggle: true, on: root.moonlight-quit-app, slider: false, fraction: 0 },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(k, root.moonlight-scroll, 4, 6, 0);
                     width: root.settings-content-width;
@@ -7587,7 +7589,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* ----------------------------------------------- Gaming and Library */
-                SettingsSectionHeader {
+                if root.page-gaming: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.gaming-split, root.gaming-scroll-offset, root.gaming-split, root.gaming-split2, root.gaming-split3) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7597,7 +7599,7 @@ export component HomeWindow inherits Window {
                         && root.gaming-scroll-offset < root.gaming-split
                         && root.sec-row-visible(root.gaming-split, root.gaming-scroll-offset, root.gaming-split, root.gaming-split2, root.gaming-split3);
                 }
-                SettingsSectionHeader {
+                if root.page-gaming: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.gaming-split2, root.gaming-scroll-offset, root.gaming-split, root.gaming-split2, root.gaming-split3) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7607,7 +7609,7 @@ export component HomeWindow inherits Window {
                         && root.gaming-scroll-offset < root.gaming-split2
                         && root.sec-row-visible(root.gaming-split2, root.gaming-scroll-offset, root.gaming-split, root.gaming-split2, root.gaming-split3);
                 }
-                SettingsSectionHeader {
+                if root.page-gaming: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.gaming-split3, root.gaming-scroll-offset, root.gaming-split, root.gaming-split2, root.gaming-split3) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7617,7 +7619,7 @@ export component HomeWindow inherits Window {
                         && root.gaming-scroll-offset < root.gaming-split3
                         && root.sec-row-visible(root.gaming-split3, root.gaming-scroll-offset, root.gaming-split, root.gaming-split2, root.gaming-split3);
                 }
-                for row[k] in root.gaming-rows: SettingsSelectableRow {
+                for row[k] in root.page-gaming ? root.gaming-rows : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(k, root.gaming-scroll-offset, root.gaming-split, root.gaming-split2, root.gaming-split3);
                     width: root.settings-content-width;
@@ -7638,10 +7640,10 @@ export component HomeWindow inherits Window {
                 }
 
                 /* ------------------------------------------------------------ Power */
-                for section[i] in [
+                for section[i] in root.page-power ? [
                     { start: root.power-battery-start, label: root.i18n-strings[814] },
                     { start: root.power-devices-start, label: root.i18n-strings[815] },
-                ]: SettingsSectionHeader {
+                ] : []: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(section.start, root.power-scroll-offset, root.power-battery-start, root.power-devices-start, 0) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7651,7 +7653,7 @@ export component HomeWindow inherits Window {
                         && root.power-scroll-offset < section.start
                         && root.sec-row-visible(section.start, root.power-scroll-offset, root.power-battery-start, root.power-devices-start, 0);
                 }
-                for row[k] in [
+                for row[k] in root.page-power ? [
                     {
                         /* Battery Saver on/off, as in the Quick Menu (user
                          * request 2026-10-20; was Performance Profile with an
@@ -7712,7 +7714,7 @@ export component HomeWindow inherits Window {
                             : root.i18n-strings[824],
                         detail: "", nav: false, slider: false, fraction: 0, tog: false, on: false,
                     },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(k, root.power-scroll-offset, root.power-battery-start, root.power-devices-start, 0);
                     width: root.settings-content-width;
@@ -7729,7 +7731,7 @@ export component HomeWindow inherits Window {
                     visible: root.page-power
                         && root.sec-row-visible(k, root.power-scroll-offset, root.power-battery-start, root.power-devices-start, 0);
                 }
-                SettingsSelectableRow {
+                if root.page-power: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.power-battery-start + 2, root.power-scroll-offset, root.power-battery-start, root.power-devices-start, 0);
                     width: root.settings-content-width;
@@ -7740,7 +7742,7 @@ export component HomeWindow inherits Window {
                     visible: root.page-power && root.system-charge-limit-supported
                         && root.sec-row-visible(root.power-battery-start + 2, root.power-scroll-offset, root.power-battery-start, root.power-devices-start, 0);
                 }
-                for device[k] in root.power-devices: SettingsSelectableRow {
+                for device[k] in root.page-power ? root.power-devices : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.power-devices-start + k, root.power-scroll-offset, root.power-battery-start, root.power-devices-start, 0);
                     width: root.settings-content-width;
@@ -7755,7 +7757,7 @@ export component HomeWindow inherits Window {
                     visible: root.page-power
                         && root.sec-row-visible(root.power-devices-start + k, root.power-scroll-offset, root.power-battery-start, root.power-devices-start, 0);
                 }
-                SettingsSelectableRow {
+                if root.page-power: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.power-devices-start, root.power-scroll-offset, root.power-battery-start, root.power-devices-start, 0);
                     width: root.settings-content-width;
@@ -7768,10 +7770,10 @@ export component HomeWindow inherits Window {
                 }
 
                 /* ----------------------------------------------------------- System */
-                for section[i] in [
+                for section[i] in root.page-system ? [
                     { start: root.system-support-start, label: root.i18n-strings[733] },
                     { start: root.system-experimental-start, label: root.i18n-strings[1497] },
-                ]: SettingsSectionHeader {
+                ] : []: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(section.start, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7781,14 +7783,14 @@ export component HomeWindow inherits Window {
                         && root.system-scroll-offset < section.start
                         && root.sec-row-visible(section.start, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                 }
-                for row[k] in [
+                for row[k] in root.page-system ? [
                     { title: root.i18n-strings[19], value: root.system-storage-summary },
                     { title: root.i18n-strings[982], value: "" },
                     { title: root.i18n-strings[651], value: "" },
                     { title: root.i18n-strings[20], value: "" },
                     { title: root.i18n-strings[498], value: "" },
                     { title: root.i18n-strings[499], value: root.safe-mode ? root.i18n-strings[518] : "" },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(k, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                     width: root.settings-content-width;
@@ -7802,7 +7804,7 @@ export component HomeWindow inherits Window {
                 }
                 /* Fast Startup: the cached DRAM training (platform.md); asks a
                  * second press before it turns on. */
-                SettingsSelectableRow {
+                if root.page-system: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(6, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                     width: root.settings-content-width;
@@ -7818,7 +7820,7 @@ export component HomeWindow inherits Window {
                         && root.sec-row-visible(6, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                 }
                 /* Open Lid to Wake (clamshells only). */
-                SettingsSelectableRow {
+                if root.page-system: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(7, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                     width: root.settings-content-width;
@@ -7833,7 +7835,7 @@ export component HomeWindow inherits Window {
                 }
                 /* Power HDMI Adapters: 5 V on the HDMI port on battery, for
                  * adapters that take their power from it (CRT converters). */
-                SettingsSelectableRow {
+                if root.page-system: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.system-hdmi-row, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                     width: root.settings-content-width;
@@ -7848,7 +7850,7 @@ export component HomeWindow inherits Window {
                 }
                 /* TV Signal: 480i/576i on HDMI for CRT TVs behind an adapter
                  * (nuubos-displayctl tv-signal). */
-                SettingsSelectableRow {
+                if root.page-system: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.system-tv-row, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                     width: root.settings-content-width;
@@ -7863,7 +7865,7 @@ export component HomeWindow inherits Window {
 
                 /* Live System Information. All rows are selectable for consistent
                  * controller navigation, but Confirm intentionally performs no action. */
-                for row[k] in [
+                for row[k] in root.settings-view == 21 ? [
                     { title: "nuubOS", value: root.system-version + " • " + root.system-build },
                     { title: root.i18n-strings[98], value: root.system-device-model },
                     { title: root.i18n-strings[99], value: root.system-kernel },
@@ -7874,7 +7876,7 @@ export component HomeWindow inherits Window {
                     { title: root.i18n-strings[19], value: root.system-storage-usage },
                     { title: root.i18n-strings[104], value: root.system-memory },
                     { title: root.i18n-strings[105], value: root.system-uptime },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(k, root.system-info-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -7888,7 +7890,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* Diagnostics: one action and the read-only output location. */
-                SettingsSelectableRow {
+                if root.settings-view == 27: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(0, 0, 0);
                     width: root.settings-content-width;
@@ -7899,7 +7901,7 @@ export component HomeWindow inherits Window {
                     selected: root.settings-view == 27 && root.diag-index == 0;
                     visible: root.settings-view == 27;
                 }
-                SettingsSelectableRow {
+                if root.settings-view == 27: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(1, 0, 0);
                     width: root.settings-content-width;
@@ -7910,7 +7912,7 @@ export component HomeWindow inherits Window {
                     selected: root.settings-view == 27 && root.diag-index == 1;
                     visible: root.settings-view == 27;
                 }
-                SettingsSelectableRow {
+                if root.settings-view == 27: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(2, 0, 0);
                     width: root.settings-content-width;
@@ -7924,7 +7926,7 @@ export component HomeWindow inherits Window {
 
                 /* Data-driven pages: inline headers of the second, third
                  * and fourth sections while they are below the top. */
-                SettingsSectionHeader {
+                if root.gen-view: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.gen-split, root.gen-scroll, root.gen-split, root.gen-split2, root.gen-split3) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7934,7 +7936,7 @@ export component HomeWindow inherits Window {
                         && root.gen-split > 0 && root.gen-scroll < root.gen-split
                         && root.sec-row-visible(root.gen-split, root.gen-scroll, root.gen-split, root.gen-split2, root.gen-split3);
                 }
-                SettingsSectionHeader {
+                if root.gen-view: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.gen-split2, root.gen-scroll, root.gen-split, root.gen-split2, root.gen-split3) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7944,7 +7946,7 @@ export component HomeWindow inherits Window {
                         && root.gen-split2 > 0 && root.gen-scroll < root.gen-split2
                         && root.sec-row-visible(root.gen-split2, root.gen-scroll, root.gen-split, root.gen-split2, root.gen-split3);
                 }
-                SettingsSectionHeader {
+                if root.gen-view: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.gen-split3, root.gen-scroll, root.gen-split, root.gen-split2, root.gen-split3) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7954,7 +7956,7 @@ export component HomeWindow inherits Window {
                         && root.gen-split3 > 0 && root.gen-scroll < root.gen-split3
                         && root.sec-row-visible(root.gen-split3, root.gen-scroll, root.gen-split, root.gen-split2, root.gen-split3);
                 }
-                for row[k] in root.gen-rows: SettingsSelectableRow {
+                for row[k] in root.gen-view ? root.gen-rows : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(k, root.gen-scroll, root.gen-split, root.gen-split2, root.gen-split3);
                     width: root.settings-content-width;
@@ -7981,7 +7983,7 @@ export component HomeWindow inherits Window {
                  * Test Rumble, RGB Lighting). Without RGB
                  * hardware the RGB Lighting row is gone and the section is
                  * RUMBLE. */
-                SettingsSectionHeader {
+                if root.page-controllers: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(4, root.controllers-menu-scroll-offset, 4, 0, 0) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -7991,7 +7993,7 @@ export component HomeWindow inherits Window {
                         && root.controllers-menu-scroll-offset < 4
                         && root.sec-row-visible(4, root.controllers-menu-scroll-offset, 4, 0, 0);
                 }
-                for row[k] in [
+                for row[k] in root.page-controllers ? [
                     { title: root.i18n-strings[13], value: root.i18n-strings[111], enabled: true, toggle: false, detail: "" },
                     { title: root.i18n-strings[14], value: root.controllers.length + root.i18n-strings[219], enabled: true, toggle: false, detail: "" },
                     {
@@ -8030,7 +8032,7 @@ export component HomeWindow inherits Window {
                         toggle: false,
                         detail: "",
                     },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(k, root.controllers-menu-scroll-offset, 4, 0, 0);
                     width: root.settings-content-width;
@@ -8049,7 +8051,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* Preferred player assignment. */
-                for assignment[i] in root.player-assignments: SettingsSelectableRow {
+                for assignment[i] in root.settings-view == 11 ? root.player-assignments : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(i, root.player-assignment-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8063,7 +8065,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* Available controller inventory. */
-                for controller[i] in root.controllers: SettingsSelectableRow {
+                for controller[i] in root.settings-view == 12 ? root.controllers : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(i, root.controller-list-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8077,7 +8079,7 @@ export component HomeWindow inherits Window {
                         && root.srow-visible(i, root.controller-list-scroll-offset, root.settings-list-visible-rows);
                 }
 
-                for row[k] in [root.i18n-strings[16], root.i18n-strings[15]]: SettingsSelectableRow {
+                for row[k] in root.settings-view == 13 ? [root.i18n-strings[16], root.i18n-strings[15]] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(k, 0, 0);
                     width: root.settings-content-width;
@@ -8162,7 +8164,7 @@ export component HomeWindow inherits Window {
 
                 /* Controller Mapping: buttons, stick axes with their deadzones and
                  * Restore Default Mapping are rows of one service-ordered list. */
-                for mapping[i] in root.controller-mapping: SettingsSelectableRow {
+                for mapping[i] in root.settings-view == 15 ? root.controller-mapping : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(i, root.controller-mapping-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8180,7 +8182,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* RGB Lighting: LIGHTING (0-3) | SYSTEM SIGNALS (4-8). */
-                SettingsSectionHeader {
+                if root.settings-view == 17: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(4, root.lighting-scroll-offset, 4, 0, 0) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -8189,7 +8191,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 17 && root.lighting-scroll-offset < 4
                         && root.sec-row-visible(4, root.lighting-scroll-offset, 4, 0, 0);
                 }
-                for row[k] in [
+                for row[k] in root.settings-view == 17 ? [
                     {
                         title: root.i18n-strings[126], detail: root.i18n-strings[root.lighting-effect-detail-index(root.lighting-effect)],
                         value: root.lighting-effect-label, enabled: true, toggle: false, on: false, swatch: false,
@@ -8215,7 +8217,7 @@ export component HomeWindow inherits Window {
                     { title: root.i18n-strings[148], detail: root.i18n-strings[153], value: "", enabled: true, toggle: true, on: mod(floor(root.lighting-signals / 4), 2) == 1, swatch: false },
                     { title: root.i18n-strings[149], detail: root.i18n-strings[154], value: "", enabled: true, toggle: true, on: mod(floor(root.lighting-signals / 8), 2) == 1, swatch: false },
                     { title: root.i18n-strings[150], detail: root.i18n-strings[155], value: "", enabled: true, toggle: true, on: mod(floor(root.lighting-signals / 16), 2) == 1, swatch: false },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(k, root.lighting-scroll-offset, 4, 0, 0);
                     width: root.settings-content-width;
@@ -8234,10 +8236,10 @@ export component HomeWindow inherits Window {
                 }
 
                 /* --------------------------------------------------- Display & Audio */
-                for section[i] in [
+                for section[i] in root.page-display-audio ? [
                     { start: root.da-audio-start, label: root.i18n-strings[729], shown: true, scope: root.i18n-strings[313] },
                     { start: root.da-sounds-start, label: root.i18n-strings[730], shown: true, scope: root.i18n-strings[313] },
-                ]: SettingsSectionHeader {
+                ] : []: SettingsSectionHeader {
                     x: root.settings-content-x;
                     y: root.sec-row-y(section.start, root.display-audio-scroll-offset, root.da-audio-start, root.da-sounds-start, 0) - root.settings-section-gap;
                     width: root.settings-content-width;
@@ -8247,7 +8249,7 @@ export component HomeWindow inherits Window {
                         && root.display-audio-scroll-offset < section.start
                         && root.sec-row-visible(section.start, root.display-audio-scroll-offset, root.da-audio-start, root.da-sounds-start, 0);
                 }
-                for row[k] in [
+                for row[k] in root.page-display-audio ? [
                     {
                         pos: 0,
                         title: root.i18n-strings[127],
@@ -8315,7 +8317,7 @@ export component HomeWindow inherits Window {
                     { pos: root.da-sounds-start + 1, title: root.i18n-strings[137], value: "", enabled: true, toggle: true, on: root.navigation-sounds-enabled, shown: true, slider: false, fraction: 0 },
                     { pos: root.da-sounds-start + 2, title: root.i18n-strings[851], value: "", enabled: true, toggle: true, on: root.notify-sounds-enabled, shown: true, slider: false, fraction: 0 },
                     { pos: root.da-sounds-start + 3, title: root.i18n-strings[138], value: "", enabled: true, toggle: true, on: root.power-sounds-enabled, shown: true, slider: false, fraction: 0 },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(row.pos, root.display-audio-scroll-offset, root.da-audio-start, root.da-sounds-start, 0);
                     width: root.settings-content-width;
@@ -8333,7 +8335,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* ------------------------------------------------------ Connectivity */
-                for row[k] in [
+                for row[k] in root.page-connectivity ? [
                     { title: root.i18n-strings[157], value: "", toggle: true, on: root.wifi-enabled, enabled: true, nav: false },
                     {
                         title: root.i18n-strings[158],
@@ -8352,7 +8354,7 @@ export component HomeWindow inherits Window {
                         value: root.bluetooth-known-devices.length + root.i18n-strings[226],
                         toggle: false, on: false, enabled: root.bluetooth-enabled, nav: root.bluetooth-enabled,
                     },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(k, root.connectivity-scroll-offset, 3, 6, root.conn-split3);
                     width: root.settings-content-width;
@@ -8369,7 +8371,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* SCREEN CASTING (rows 6-8, only while nuubos-castd runs). */
-                for row[k] in [
+                for row[k] in root.page-connectivity ? [
                     { title: root.i18n-strings[1214], detail: "", value: "", toggle: true, on: root.cast-audio },
                     {
                         title: root.i18n-strings[1215], detail: root.i18n-strings[1222],
@@ -8384,7 +8386,7 @@ export component HomeWindow inherits Window {
                         value: root.cast-encoder-value,
                         toggle: false, on: false,
                     },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(6 + k, root.connectivity-scroll-offset, 3, 6, root.conn-split3);
                     width: root.settings-content-width;
@@ -8401,7 +8403,7 @@ export component HomeWindow inherits Window {
 
                 /* SERVICES: the optional network services themselves (from
                  * conn-services-start, built by gameui.rs from nuubos-remotectl). */
-                for row[i] in root.connectivity-services: SettingsSelectableRow {
+                for row[i] in root.page-connectivity ? root.connectivity-services : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(root.conn-services-start + i, root.connectivity-scroll-offset, 3, 6, root.conn-split3);
                     width: root.settings-content-width;
@@ -8421,7 +8423,7 @@ export component HomeWindow inherits Window {
 
                 /* Connect page. Entering this view starts a product-service scan
                  * session; results stay live until this page is left. */
-                SettingsSelectableRow {
+                if root.settings-view == 2: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(0, root.wifi-network-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8432,7 +8434,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 2
                         && root.srow-visible(0, root.wifi-network-scroll-offset, root.settings-list-visible-rows);
                 }
-                for network[i] in root.wifi-networks: SettingsSelectableRow {
+                for network[i] in root.settings-view == 2 ? root.wifi-networks : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(i + 1, root.wifi-network-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8448,7 +8450,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 2
                         && root.srow-visible(i + 1, root.wifi-network-scroll-offset, root.settings-list-visible-rows);
                 }
-                SettingsHint {
+                if root.settings-view == 2: SettingsHint {
                     x: root.settings-content-x;
                     y: root.srow-y(1, 0, 0);
                     width: root.settings-content-width;
@@ -8459,7 +8461,7 @@ export component HomeWindow inherits Window {
 
                 /* Saved networks are a flat list. Selecting one opens the same
                  * editor used by the current network. */
-                for network[i] in root.wifi-saved-networks: SettingsSelectableRow {
+                for network[i] in root.settings-view == 3 ? root.wifi-saved-networks : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(i, root.wifi-saved-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8474,7 +8476,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 3
                         && root.srow-visible(i, root.wifi-saved-scroll-offset, root.settings-list-visible-rows);
                 }
-                SettingsHint {
+                if root.settings-view == 3: SettingsHint {
                     x: root.settings-content-x;
                     y: root.srow-y(0, 0, 0);
                     width: root.settings-content-width;
@@ -8485,7 +8487,7 @@ export component HomeWindow inherits Window {
 
                 /* Network editor. Password and IP parameters live on one scrollable
                  * list to avoid a stack of nested settings pages. */
-                for row[k] in [
+                for row[k] in root.settings-view == 4 ? [
                     {
                         title: root.wifi-selected-current ? root.i18n-strings[169] : root.i18n-strings[158],
                         value: root.wifi-selected-current ? root.i18n-strings[198] : "",
@@ -8506,7 +8508,7 @@ export component HomeWindow inherits Window {
                     { title: root.i18n-strings[178], value: root.wifi-ip-mode == "automatic" ? root.wifi-runtime-netmask : root.wifi-ip-netmask, enabled: root.wifi-ip-mode == "manual" },
                     { title: root.i18n-strings[179], value: root.wifi-ip-mode == "automatic" ? root.wifi-runtime-gateway : root.wifi-ip-gateway, enabled: root.wifi-ip-mode == "manual" },
                     { title: root.i18n-strings[180], value: root.wifi-ip-mode == "automatic" ? root.wifi-runtime-dns : root.wifi-ip-dns, enabled: root.wifi-ip-mode == "manual" },
-                ]: SettingsSelectableRow {
+                ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(k, root.wifi-detail-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8518,7 +8520,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 4
                         && root.srow-visible(k, root.wifi-detail-scroll-offset, root.wifi-detail-visible-rows);
                 }
-                SettingsActionButton {
+                if root.settings-view == 4: SettingsActionButton {
                     x: root.settings-content-x;
                     y: root.srow-y(8, root.wifi-detail-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8528,7 +8530,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 4
                         && root.srow-visible(8, root.wifi-detail-scroll-offset, root.wifi-detail-visible-rows);
                 }
-                SettingsActionButton {
+                if root.settings-view == 4: SettingsActionButton {
                     x: root.settings-content-x;
                     y: root.srow-y(9, root.wifi-detail-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8542,7 +8544,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* Bluetooth discovery is active only while this page is open. */
-                for device[i] in root.bluetooth-devices: SettingsSelectableRow {
+                for device[i] in root.settings-view == 7 ? root.bluetooth-devices : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(i, root.bluetooth-device-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8556,7 +8558,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 7
                         && root.srow-visible(i, root.bluetooth-device-scroll-offset, root.settings-list-visible-rows);
                 }
-                SettingsHint {
+                if root.settings-view == 7: SettingsHint {
                     x: root.settings-content-x;
                     y: root.srow-y(0, 0, 0);
                     width: root.settings-content-width;
@@ -8566,7 +8568,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* Paired/connected Bluetooth devices. */
-                for device[i] in root.bluetooth-known-devices: SettingsSelectableRow {
+                for device[i] in root.settings-view == 8 ? root.bluetooth-known-devices : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.srow-y(i, root.bluetooth-known-scroll-offset, 0);
                     width: root.settings-content-width;
@@ -8581,7 +8583,7 @@ export component HomeWindow inherits Window {
                     visible: root.settings-view == 8
                         && root.srow-visible(i, root.bluetooth-known-scroll-offset, root.settings-list-visible-rows);
                 }
-                SettingsHint {
+                if root.settings-view == 8: SettingsHint {
                     x: root.settings-content-x;
                     y: root.srow-y(0, 0, 0);
                     width: root.settings-content-width;
@@ -8591,7 +8593,7 @@ export component HomeWindow inherits Window {
                 }
 
                 /* One device, one management surface. */
-                SettingsActionButton {
+                if root.settings-view == 9: SettingsActionButton {
                     x: root.settings-content-x;
                     y: root.srow-y(0, 0, 0);
                     width: root.settings-content-width;
@@ -8602,7 +8604,7 @@ export component HomeWindow inherits Window {
                     selected: root.bluetooth-detail-index == 0;
                     visible: root.settings-view == 9;
                 }
-                SettingsActionButton {
+                if root.settings-view == 9: SettingsActionButton {
                     x: root.settings-content-x;
                     y: root.srow-y(1, 0, 0);
                     width: root.settings-content-width;
@@ -8665,23 +8667,25 @@ export component HomeWindow inherits Window {
                     index: root.gen-index;
                 }
             }
-            /* A description part: outside the conditional, so its scroll
-             * steps can be read (details-desc-steps). */
+            /* A description part. */
             Rectangle {
                 y: -50px; width: parent.width; height: parent.height + 102px;
                 visible: root.details-page && root.theme-details-parts && root.theme-details-desc-on;
-                details-desc-part := DetailsDescView {
+                if root.theme-details-parts: DetailsDescView {
+                    init => { root.details-desc-steps = self.desc-steps; }
+                    changed desc-steps => { root.details-desc-steps = self.desc-steps; }
                     el: root.theme-details-desc;
                     text: root.details-description;
                     step: root.details-desc-step;
                 }
             }
-            details-page-view := GameDetailsPage {
+            if root.details-page && !root.theme-details-parts: GameDetailsPage {
+                init => { root.details-desc-steps = self.desc-steps; }
+                changed desc-steps => { root.details-desc-steps = self.desc-steps; }
                 x: root.theme-details.w > 0 ? root.theme-details.x : 0;
                 y: root.theme-details.w > 0 ? root.theme-details.y - 50px : 0;
                 width: root.theme-details.w > 0 ? root.theme-details.w : parent.width;
                 height: root.theme-details.w > 0 ? root.theme-details.h : parent.height;
-                visible: root.details-page && !root.theme-details-parts;
                 /* Height scale, capped by the width (square screens). */
                 s: min(root.home-s, max(1.0, self.width / 640px));
                 title: root.details-title;
@@ -8709,9 +8713,8 @@ export component HomeWindow inherits Window {
                     el: el; clock: root.topbar-time; battery: root.battery-percent; user: root.current-user-name; live: root.theme-live-details;
                 }
             }
-            AppPage {
+            if root.app-page-shown: AppPage {
                 x: 0; y: 0; width: parent.width; height: parent.height;
-                visible: root.app-page-shown;
                 s: min(root.home-s, max(1.0, self.width / 640px));
                 kicker: root.app-page-kicker;
                 title: root.app-page-title;
@@ -8730,9 +8733,8 @@ export component HomeWindow inherits Window {
                 progress: root.app-page-progress;
                 progress-label: root.app-page-progress-label;
             }
-            MediaApp {
+            if root.media-open && root.settings-title-view == 65: MediaApp {
                 x: 0; y: 0; width: parent.width; height: parent.height;
-                visible: root.media-open && root.settings-title-view == 65;
                 s: min(root.home-s, max(1.0, self.width / 640px));
                 screen: root.media-screen;
                 section: root.media-section;
@@ -8823,9 +8825,10 @@ export component HomeWindow inherits Window {
                     enabled: false;
                 }
             }
-            files-app := FilesApp {
+            if root.files-open && root.settings-title-view == 58: FilesApp {
+                init => { root.files-visible-rows = self.visible-rows; }
+                changed visible-rows => { root.files-visible-rows = self.visible-rows; }
                 x: 0; y: 0; width: parent.width; height: parent.height;
-                visible: root.files-open && root.settings-title-view == 58;
                 s: min(root.home-s, max(1.0, self.width / 640px));
                 left: root.files-left;
                 right: root.files-right;
@@ -9071,10 +9074,9 @@ export component HomeWindow inherits Window {
      * only on that step) above the language selector (left/right). */
     /* Game loading screen: the game's cover, title and system, an M3
      * linear indeterminate bar (fills only) and "Starting game…". */
-    launch-view := Rectangle {
+    if root.launch-open: launch-view := Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
         background: Theme.background;
-        visible: root.launch-open;
         property <float> s: root.home-s;
         /* Waiting for the sync: the countdown and the hints take two more
          * rows, the cover gives them the room (640x480, 720x480). */
@@ -9167,10 +9169,9 @@ export component HomeWindow inherits Window {
         }
     }
 
-    oob-hero := Rectangle {
+    if root.oob-active && (root.oob-step == 0 || root.oob-step == 5): oob-hero := Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
         background: Theme.background;
-        visible: root.oob-active && (root.oob-step == 0 || root.oob-step == 5);
         z: 150;
 
         property <float> type-scale: max(1.0, min(1.35, root.height / 480px));
@@ -9291,10 +9292,9 @@ export component HomeWindow inherits Window {
     }
 
     /* OOB step 1: the face button pressed here becomes Confirm, the other Back. */
-    oob-buttons := Rectangle {
+    if root.oob-active && root.oob-step == 1: oob-buttons := Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
         background: Theme.background;
-        visible: root.oob-active && root.oob-step == 1;
         z: 150;
 
         property <float> type-scale: max(1.0, min(1.35, root.height / 480px));
@@ -9392,10 +9392,9 @@ export component HomeWindow inherits Window {
      * loop. A full-screen recovery screen in the OOB hero style instead of a
      * Settings page; the actions are nuubos-recoveryctl's, the restart is the
      * central lifecycle's. Power stays on the global power menu. */
-    safe-hero := Rectangle {
+    if root.safe-screen-open: safe-hero := Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
         background: Theme.background;
-        visible: root.safe-screen-open;
         z: 190;
 
         property <float> type-scale: max(1.0, min(1.35, root.height / 480px));
@@ -9520,11 +9519,10 @@ export component HomeWindow inherits Window {
     /* Syncthing setup guide: title, accent bar, the step's text (code,
      * device ID, QR code for a phone), a waiting line while something
      * must happen on the other device, then the step's rows. */
-    sync-guide := Rectangle {
+    if root.sync-guide-open && root.settings-open: sync-guide := Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
         background: Theme.background;
         /* Settings closed (Home, a game): it waits behind until Settings reopens. */
-        visible: root.sync-guide-open && root.settings-open;
         z: 193;
         TouchArea { }
 
@@ -9672,10 +9670,14 @@ export component HomeWindow inherits Window {
 
     /* Release notes of an available update (user request 2026-10-12): only
      * when the user opens What's New; Up/Down scroll, Back closes. */
-    notes-hero := Rectangle {
+    if root.notes-open: notes-hero := Rectangle {
+        property <length> scroll-max: max(0px, notes-body.preferred-height - notes-view.height);
+        property <length> page: notes-view.height;
+        init => { root.notes-scroll-max = self.scroll-max; root.notes-page = self.page; }
+        changed scroll-max => { root.notes-scroll-max = self.scroll-max; }
+        changed page => { root.notes-page = self.page; }
         x: 0; y: 0; width: parent.width; height: parent.height;
         background: Theme.background;
-        visible: root.notes-open;
         z: 196;
 
         property <float> type-scale: max(1.0, min(1.35, root.height / 480px));
@@ -9748,10 +9750,9 @@ export component HomeWindow inherits Window {
      * while the job runs, with its progress and a rotating light-hearted
      * line; the console restarts when it is done. On failure: Try Again |
      * Start from Scratch (OOB restore) or Close. */
-    op-hero := Rectangle {
+    if root.op-screen-open: op-hero := Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
         background: Theme.background;
-        visible: root.op-screen-open;
         z: 195;
 
         property <float> type-scale: max(1.0, min(1.35, root.height / 480px));
@@ -9878,10 +9879,9 @@ export component HomeWindow inherits Window {
         }
     }
 
-    Rectangle {
+    if root.user-picker-open: Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
         background: Theme.background;
-        visible: root.user-picker-open;
         z: 180;
         clip: true;
 
@@ -10117,10 +10117,9 @@ export component HomeWindow inherits Window {
         }
     }
 
-    Rectangle {
+    if root.avatar-picker-open: Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
         background: #05070bdc;
-        visible: root.avatar-picker-open;
         z: 185;
 
         Rectangle {
@@ -10238,10 +10237,9 @@ export component HomeWindow inherits Window {
         return root.dt-cell;
     }
 
-    Rectangle {
+    if root.datetime-picker-open: Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
         background: Theme.background;
-        visible: root.datetime-picker-open;
         z: 186;
         clip: true;
 

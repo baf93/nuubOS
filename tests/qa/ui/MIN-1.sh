@@ -37,7 +37,7 @@ check "no 3D driver loaded" bash -c "! remote 'grep -qE \"libgallium|libEGL|libv
 tries=1; for _ in $(seq 1 20); do tries="$(remote 'nuubos-ui-direct status' | kv tries)"; [ "$tries" = 0 ] && break; sleep 3; done
 check "no failed start counted" test "$tries" = 0
 own="$(remote "awk '/^(Anonymous|Swap):/{s+=\$2} END{print int(s/1024)}' /proc/$pid/smaps_rollup")"
-check "own memory at Home: $own MB (at most ${QA_DIRECT_HOME_MB:-38})" test "$own" -le "${QA_DIRECT_HOME_MB:-38}"
+check "own memory at Home: $own MB (at most ${QA_DIRECT_HOME_MB:-33})" test "$own" -le "${QA_DIRECT_HOME_MB:-33}"
 switches() { remote "cat /proc/$pid/task/*/status 2>/dev/null | awk '/ctxt_switches/{s+=\$2} END{print s}'"; }
 a="$(switches)"; sleep 10; b="$(switches)"; rest=$(( (b - a) / 10 ))
 check "at rest: $rest wakeups a second (at most ${QA_DIRECT_WAKES:-15})" test "$rest" -le "${QA_DIRECT_WAKES:-15}"
