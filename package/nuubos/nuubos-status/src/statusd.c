@@ -209,6 +209,9 @@ static void refresh_user(struct topbar_state *state)
 
 /* Present while the user's Disconnect stands (written by nuubos-wifid). */
 #define USER_DISCONNECT_FILE "/run/nuubos/wifi-user-disconnected"
+/* nuubos-suspend keeps the interface down across a sleep: on its way back,
+ * not off (the icon after a wake). */
+#define WIFI_ASLEEP_FILE "/run/nuubos/wifi-asleep"
 
 static void refresh_wifi(struct topbar_state *state)
 {
@@ -236,6 +239,8 @@ static void refresh_wifi(struct topbar_state *state)
     }
     pclose(fp);
 
+    if (strcmp(wpa_state, "INTERFACE_DISABLED") == 0 && access(WIFI_ASLEEP_FILE, F_OK) == 0)
+        snprintf(wpa_state, sizeof(wpa_state), "SCANNING");
     if (strcmp(wpa_state, "COMPLETED") == 0) {
         snprintf(state->wifi_state, sizeof(state->wifi_state), "connected");
     } else if (strcmp(wpa_state, "INTERFACE_DISABLED") != 0 &&

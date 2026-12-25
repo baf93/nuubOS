@@ -22,8 +22,9 @@ if [ -n "$br" ]; then
     light="$(remote 'cat /sys/class/backlight/*/actual_brightness /sys/class/backlight/*/bl_power' | tr '\n' ' ')"
 fi
 for n in 1 2 3; do
-    before="$(remote 'dmesg | wc -l; cat /sys/power/suspend_stats/success 2>/dev/null || grep -c "PM: suspend exit" /dev/null')"
-    lines="$(head -n1 <<<"$before")"; okb="$(sed -n 2p <<<"$before")"
+    before="$(remote 'dmesg | tail -n 1 | sed "s/^\[ *//; s/\].*//"; cat /sys/power/suspend_stats/success 2>/dev/null || grep -c "PM: suspend exit" /dev/null')"
+    # The time of the last line, not the number of lines: a full log stays as long.
+    last="$(head -n1 <<<"$before")"; okb="$(sed -n 2p <<<"$before")"
     remote 'echo 0 > /sys/class/rtc/rtc1/wakealarm; echo +20 > /sys/class/rtc/rtc1/wakealarm; (sleep 1; nuubos-systemctl sleep) >/dev/null 2>&1 &' </dev/null
     asleep=0
     for _ in $(seq 1 20); do sleep 1; timeout 3 "${NUUBOS_QA_SSH:-ssh}" -o ConnectTimeout=2 -o ControlPath=none "$QA_TARGET" true 2>/dev/null || { asleep=1; break; }; done
@@ -39,9 +40,15 @@ for n in 1 2 3; do
     procs="$(remote 'ps -o comm=' | sort -u)"
     missing=""; for p in $QA_PROCS; do grep -qx "$p" <<<"$procs" || missing="$missing $p"; done
     check "cycle $n: every service still running${missing:+ (missing:$missing)}" test -z "$missing"
-    bad="$(remote "dmesg | tail -n +$((lines+1))" | grep -E 'Oops|BUG:|WARNING:|Call trace|panfrost.*(fault|timeout)|sun50i-iommu.*Page fault|rtw88.*(failed|error|timeout)|mmc[0-9]+:.*(error|timeout)')"
+    log="$(remote dmesg | sed 's/^\[ *//; s/\]//' | awk -v t="$last" '$1 > t+0')"
+    check "cycle $n: the sleep is in the kernel log" grep -q 'PM: suspend entry' <<<"$log"
+    bad="$(grep -E 'Oops|BUG:|WARNING:|Call trace|panfrost.*(fault|timeout)|sun50i-iommu.*Page fault|rtw88.*(failed|error|timeout)|mmc[0-9]+:.*(error|timeout)' <<<"$log")"
     check "cycle $n: kernel log clean across sleep" test -z "$bad"
     [ -n "$bad" ] && qa_log "$(head -3 <<<"$bad")"
+    # Every program stands still until the last device is back (platform.md
+    # "Waking up"): 1300 ms before 2026-12-25, a device waiting there shows.
+    wake="$(awk '/Enabling non-boot CPUs/ {a=$1} /PM: suspend exit/ && a {printf "%d", ($1-a)*1000}' <<<"$log")"
+    check "cycle $n: the programs run again after ${wake:-?} ms (at most ${QA_WAKE_MS:-450})" test "${wake:-9999}" -le "${QA_WAKE_MS:-450}"
     check "cycle $n: idle (no game started by the wake)" qa_idle
     [ -z "$br" ] || { now="$(remote 'cat /sys/class/backlight/*/actual_brightness /sys/class/backlight/*/bl_power' | tr '\n' ' ')"
         check "cycle $n: the backlight at 1 is as before the sleep ($light-> $now)" test "$now" = "$light"; }

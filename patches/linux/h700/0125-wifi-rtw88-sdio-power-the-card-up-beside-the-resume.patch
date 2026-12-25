@@ -1,0 +1,187 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] wifi: rtw88: sdio: power the card up beside the resume
+
+Every device waited for the Wi-Fi card's power-on (250 ms, CubeXX): the
+driver does it now in a work item, the MMC core leaves it to it
+(MMC_PM_DRIVER_POWER_UP). A power-on of the device waits for the end of it.
+
+Signed-off-by: nuubOS
+---
+diff --color -ru a/include/linux/mmc/pm.h b/include/linux/mmc/pm.h
+--- a/include/linux/mmc/pm.h	2026-12-25 19:06:08.551991547 +0100
++++ b/include/linux/mmc/pm.h	2026-12-25 19:06:08.600524463 +0100
+@@ -23,5 +23,6 @@
+ 
+ #define MMC_PM_KEEP_POWER	(1 << 0)	/* preserve card power during suspend */
+ #define MMC_PM_WAKE_SDIO_IRQ	(1 << 1)	/* wake up host system on SDIO IRQ assertion */
++#define MMC_PM_DRIVER_POWER_UP	(1 << 2)	/* the function driver powers the card up again */
+ 
+ #endif /* LINUX_MMC_PM_H */
+diff --color -ru a/drivers/mmc/core/sdio.c b/drivers/mmc/core/sdio.c
+--- a/drivers/mmc/core/sdio.c	2026-12-25 19:06:08.557109190 +0100
++++ b/drivers/mmc/core/sdio.c	2026-12-25 19:06:08.600774936 +0100
+@@ -1081,7 +1081,10 @@
+ 	 * process.
+ 	 */
+ 	if (!mmc_card_keep_power(host)) {
+-		mmc_power_up(host, host->card->ocr);
++		bool later = host->pm_flags & MMC_PM_DRIVER_POWER_UP;
++
++		if (!later)
++			mmc_power_up(host, host->card->ocr);
+ 		/*
+ 		 * Tell runtime PM core we just powered up the card,
+ 		 * since it still believes the card is powered off.
+@@ -1093,7 +1096,8 @@
+ 			pm_runtime_set_active(&host->card->dev);
+ 			pm_runtime_enable(&host->card->dev);
+ 		}
+-		err = mmc_sdio_reinit_card(host);
++		if (!later)
++			err = mmc_sdio_reinit_card(host);
+ 	} else if (mmc_card_wake_sdio_irq(host)) {
+ 		/*
+ 		 * We may have switched to 1-bit mode during suspend,
+@@ -1121,7 +1125,7 @@
+ out:
+ 	mmc_release_host(host);
+ 
+-	host->pm_flags &= ~MMC_PM_KEEP_POWER;
++	host->pm_flags &= ~(MMC_PM_KEEP_POWER | MMC_PM_DRIVER_POWER_UP);
+ 	return err;
+ }
+ 
+diff --color -ru a/drivers/net/wireless/realtek/rtw88/led.c b/drivers/net/wireless/realtek/rtw88/led.c
+--- a/drivers/net/wireless/realtek/rtw88/led.c	2026-12-25 19:06:08.575896197 +0100
++++ b/drivers/net/wireless/realtek/rtw88/led.c	2026-12-25 19:06:08.601372364 +0100
+@@ -11,6 +11,10 @@
+ {
+ 	struct rtw_dev *rtwdev = container_of(led, struct rtw_dev, led_cdev);
+ 
++	/* nuubOS: no register to write while the device is off (resume). */
++	if (!test_bit(RTW_FLAG_POWERON, rtwdev->flags))
++		return 0;
++
+ 	mutex_lock(&rtwdev->mutex);
+ 
+ 	rtwdev->chip->ops->led_set(led, brightness);
+diff --color -ru a/drivers/net/wireless/realtek/rtw88/sdio.c b/drivers/net/wireless/realtek/rtw88/sdio.c
+--- a/drivers/net/wireless/realtek/rtw88/sdio.c	2026-12-25 19:06:08.563765396 +0100
++++ b/drivers/net/wireless/realtek/rtw88/sdio.c	2026-12-25 19:06:08.601261920 +0100
+@@ -1016,7 +1016,11 @@
+ 
+ static int rtw_sdio_setup(struct rtw_dev *rtwdev)
+ {
+-	/* nothing to do */
++	struct rtw_sdio *rtwsdio = (struct rtw_sdio *)rtwdev->priv;
++
++	/* The first step of a power-on: the card may still be on its way back. */
++	flush_work(&rtwsdio->resume_work);
++
+ 	return 0;
+ }
+ 
+@@ -1502,10 +1506,17 @@
+ static int __maybe_unused rtw_sdio_suspend(struct device *dev)
+ {
+ 	struct sdio_func *func = dev_to_sdio_func(dev);
++	struct ieee80211_hw *hw = dev_get_drvdata(dev);
++	struct rtw_dev *rtwdev = hw->priv;
++	struct rtw_sdio *rtwsdio = (struct rtw_sdio *)rtwdev->priv;
++
++	flush_work(&rtwsdio->resume_work);
+ 
+ 	sdio_claim_host(func);
+ 	sdio_release_irq(func);
+ 	sdio_disable_func(func);
++	/* Powered up again by rtw_sdio_resume_work(). */
++	func->card->host->pm_flags |= MMC_PM_DRIVER_POWER_UP;
+ 	sdio_release_host(func);
+ 
+ 	return 0;
+@@ -1549,15 +1560,27 @@
+ 	return -ETIMEDOUT;
+ }
+ 
+-static int __maybe_unused rtw_sdio_resume(struct device *dev)
++/*
++ * nuubOS: the power-on of the card takes a quarter of a second (200 ms of it
++ * the settling time the board asks for) in which the whole resume stood still.
++ * It goes on beside it; whoever starts the device waits in rtw_sdio_setup().
++ */
++static void rtw_sdio_resume_work(struct work_struct *work)
+ {
+-	struct sdio_func *func = dev_to_sdio_func(dev);
+-	struct ieee80211_hw *hw = dev_get_drvdata(dev);
++	struct rtw_sdio *rtwsdio = container_of(work, struct rtw_sdio, resume_work);
++	struct sdio_func *func = rtwsdio->sdio_func;
++	struct ieee80211_hw *hw = sdio_get_drvdata(func);
+ 	struct rtw_dev *rtwdev = hw->priv;
+ 	int ret;
+ 
+ 	sdio_claim_host(func);
+ 
++	ret = mmc_hw_reset(func->card);
++	if (ret) {
++		rtw_err(rtwdev, "Failed to power the card up on resume: %d", ret);
++		goto out;
++	}
++
+ 	ret = sdio_enable_func(func);
+ 	if (ret) {
+ 		rtw_err(rtwdev, "Failed to enable SDIO func on resume");
+@@ -1581,8 +1604,17 @@
+ 
+ out:
+ 	sdio_release_host(func);
++}
+ 
+-	return ret;
++static int __maybe_unused rtw_sdio_resume(struct device *dev)
++{
++	struct ieee80211_hw *hw = dev_get_drvdata(dev);
++	struct rtw_dev *rtwdev = hw->priv;
++	struct rtw_sdio *rtwsdio = (struct rtw_sdio *)rtwdev->priv;
++
++	queue_work(system_long_wq, &rtwsdio->resume_work);
++
++	return 0;
+ }
+ 
+ SIMPLE_DEV_PM_OPS(rtw_sdio_pm_ops, rtw_sdio_suspend, rtw_sdio_resume);
+@@ -1870,6 +1902,8 @@
+ 	rtwdev->chip = (struct rtw_chip_info *)id->driver_data;
+ 	rtwdev->hci.ops = &rtw_sdio_ops;
+ 	rtwdev->hci.type = RTW_HCI_TYPE_SDIO;
++	INIT_WORK(&((struct rtw_sdio *)rtwdev->priv)->resume_work,
++		  rtw_sdio_resume_work);
+ 
+ 	ret = rtw_core_init(rtwdev);
+ 	if (ret)
+@@ -1938,6 +1972,7 @@
+ 
+ 	rtwdev = hw->priv;
+ 
++	flush_work(&((struct rtw_sdio *)rtwdev->priv)->resume_work);
+ 	rtw_unregister_hw(rtwdev, hw);
+ 	rtw_sdio_disable_interrupt(rtwdev);
+ 	rtw_sdio_free_irq(rtwdev, sdio_func);
+@@ -1959,6 +1994,7 @@
+ 		return;
+ 
+ 	rtwdev = hw->priv;
++	flush_work(&((struct rtw_sdio *)rtwdev->priv)->resume_work);
+ 	chip = rtwdev->chip;
+ 
+ 	if (chip->ops->shutdown)
+diff --color -ru a/drivers/net/wireless/realtek/rtw88/sdio.h b/drivers/net/wireless/realtek/rtw88/sdio.h
+--- a/drivers/net/wireless/realtek/rtw88/sdio.h	2026-12-25 19:06:08.570167773 +0100
++++ b/drivers/net/wireless/realtek/rtw88/sdio.h	2026-12-25 19:06:08.600870164 +0100
+@@ -162,6 +162,7 @@
+ 
+ struct rtw_sdio {
+ 	struct sdio_func *sdio_func;
++	struct work_struct resume_work;
+ 
+ 	u32 irq_mask;
+ 	u8 rx_addr;

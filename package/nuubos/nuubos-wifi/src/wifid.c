@@ -42,6 +42,9 @@
  * nuubos-suspend must not reassociate on resume, and a scan is not shown
  * as connecting. In /run: a reboot connects again. */
 #define USER_DISCONNECT_FILE "/run/nuubos/wifi-user-disconnected"
+/* nuubos-suspend keeps the interface down across a sleep: on its way back,
+ * not off (the icon after a wake). */
+#define WIFI_ASLEEP_FILE "/run/nuubos/wifi-asleep"
 #define MAX_NETWORKS 64
 #define MAX_CAPTURE 32768
 #define SCAN_SESSION_INTERVAL_MS 5000ULL
@@ -790,7 +793,7 @@ static void refresh_state(struct wifi_state *state)
         return;
     }
 
-    state->enabled = interface_up(WIFI_IFACE) && read_enabled_preference();
+    state->enabled = (interface_up(WIFI_IFACE) || access(WIFI_ASLEEP_FILE, F_OK) == 0) && read_enabled_preference();
     if (!state->enabled) {
         copy_string(state->state, sizeof(state->state), "off");
         return;
@@ -815,6 +818,8 @@ static void refresh_state(struct wifi_state *state)
         line = strtok_r(NULL, "\n", &saveptr);
     }
 
+    if (strcmp(wpa_state, "INTERFACE_DISABLED") == 0 && access(WIFI_ASLEEP_FILE, F_OK) == 0)
+        copy_string(wpa_state, sizeof(wpa_state), "SCANNING");
     if (strcmp(wpa_state, "COMPLETED") == 0)
         copy_string(state->state, sizeof(state->state), "connected");
     else if (strcmp(wpa_state, "INTERFACE_DISABLED") != 0 &&

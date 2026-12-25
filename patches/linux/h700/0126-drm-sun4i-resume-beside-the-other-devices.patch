@@ -1,0 +1,56 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] drm/sun4i: resume the display beside the other devices
+
+The panel's start-up sequence is 0.28 s of delays on the CubeXX, and every
+later device waited for it. The programs still start after it (complete).
+
+Signed-off-by: nuubOS
+---
+diff --color -ru a/drivers/gpu/drm/sun4i/sun4i_drv.c b/drivers/gpu/drm/sun4i/sun4i_drv.c
+--- a/drivers/gpu/drm/sun4i/sun4i_drv.c	2026-12-25 19:06:08.581752296 +0100
++++ b/drivers/gpu/drm/sun4i/sun4i_drv.c	2026-12-25 19:06:08.601476283 +0100
+@@ -374,17 +374,42 @@
+ 	return drm_mode_config_helper_suspend(drm);
+ }
+ 
++/*
++ * nuubOS: the panel's start-up sequence is a quarter of a second of delays;
++ * the other devices resume beside it.
++ */
++static struct drm_device *sun4i_resume_drm;
++
++static void sun4i_drv_drm_resume_work(struct work_struct *work)
++{
++	int ret = drm_mode_config_helper_resume(sun4i_resume_drm);
++
++	if (ret)
++		drm_err(sun4i_resume_drm, "resume failed: %d\n", ret);
++}
++static DECLARE_WORK(sun4i_resume_work, sun4i_drv_drm_resume_work);
++
+ static int sun4i_drv_drm_sys_resume(struct device *dev)
+ {
+-	struct drm_device *drm = dev_get_drvdata(dev);
++	sun4i_resume_drm = dev_get_drvdata(dev);
++	queue_work(system_long_wq, &sun4i_resume_work);
+ 
+-	return drm_mode_config_helper_resume(drm);
++	return 0;
++}
++
++/* Before the programs run again. */
++static void sun4i_drv_drm_sys_complete(struct device *dev)
++{
++	flush_work(&sun4i_resume_work);
+ }
+ #endif
+ 
+ static const struct dev_pm_ops sun4i_drv_drm_pm_ops = {
+ 	SET_SYSTEM_SLEEP_PM_OPS(sun4i_drv_drm_sys_suspend,
+ 				sun4i_drv_drm_sys_resume)
++#ifdef CONFIG_PM_SLEEP
++	.complete = sun4i_drv_drm_sys_complete,
++#endif
+ };
+ 
+ static int sun4i_drv_probe(struct platform_device *pdev)

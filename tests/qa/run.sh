@@ -9,6 +9,8 @@
 # NUUBOS_QA_PROFILE, NUUBOS_QA_USER (id of a profile called QA that stays on
 # the console: used instead of a temporary one).
 set -uo pipefail
+# Decimals with a point for sort and awk, whatever this PC's language is.
+export LC_ALL=C.UTF-8
 
 QA_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$QA_ROOT/../.." && pwd)"
