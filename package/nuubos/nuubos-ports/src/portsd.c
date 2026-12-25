@@ -111,6 +111,7 @@
 #include <sched.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -1520,6 +1521,8 @@ args_done:
 	 * cannot reach the game; children inherit the SDL3 shim's hint. */
 	if (strcmp(port, "PortMaster.sh") && !app_launch)
 		setenv("BASH_ENV", BASH_ENV_FILE, 1);
+	/* 2 MB pages again (nuubos-first turns them off for the services). */
+	prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
 	execv(BWRAP, argv);
 }
 

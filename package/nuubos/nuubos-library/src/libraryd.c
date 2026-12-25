@@ -34,6 +34,7 @@
 #include <ftw.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <malloc.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -1464,11 +1465,123 @@ static bool regular_file(const char *path)
 }
 
 /*
+ * The names in the folders a scan looks into, each folder read once. On
+ * exFAT a name that is not there costs the whole folder, and a game asks
+ * for up to six covers, its metadata and its list name: 3000 PICO-8 carts
+ * kept a core busy for 55 s after every start (2026-12-25). Scan thread
+ * only: NULL looks at the card.
+ */
+struct name_entry {
+	char *name;
+	size_t pos; /* place in the folder */
+};
+
+struct name_dir {
+	char *path;
+	struct name_entry *names;
+	size_t count;
+};
+
+struct name_cache {
+	struct name_dir *dirs;
+	size_t count, cap, last;
+};
+
+static int name_compare(const void *a, const void *b)
+{
+	return strcasecmp(((const struct name_entry *)a)->name, ((const struct name_entry *)b)->name);
+}
+
+static const struct name_dir *name_dir(struct name_cache *cache, const char *path, size_t len)
+{
+	struct name_dir *d;
+	struct dirent *de;
+	size_t cap = 0, pos = 0;
+	DIR *dir;
+
+	for (size_t i = 0; i < cache->count; i++) {
+		size_t at = (cache->last + i) % cache->count;
+
+		d = &cache->dirs[at];
+		if (!strncmp(d->path, path, len) && !d->path[len]) {
+			cache->last = at;
+			return d;
+		}
+	}
+	if (cache->count == cache->cap) {
+		cache->cap = cache->cap ? cache->cap * 2 : 32;
+		cache->dirs = xrealloc(cache->dirs, cache->cap * sizeof(*cache->dirs));
+	}
+	cache->last = cache->count++;
+	d = &cache->dirs[cache->last];
+	memset(d, 0, sizeof(*d));
+	d->path = strndup(path, len);
+	if (!d->path)
+		abort();
+	dir = opendir(d->path);
+	if (!dir)
+		return d;
+	while ((de = readdir(dir)) != NULL) {
+		pos++;
+		if (de->d_type == DT_DIR)
+			continue;
+		if (d->count == cap) {
+			cap = cap ? cap * 2 : 64;
+			d->names = xrealloc(d->names, cap * sizeof(*d->names));
+		}
+		d->names[d->count++] = (struct name_entry){ .name = xstrdup(de->d_name), .pos = pos };
+	}
+	closedir(dir);
+	if (d->count)
+		qsort(d->names, d->count, sizeof(*d->names), name_compare);
+	return d;
+}
+
+/* The place of a file in its folder (from 1), 0 when there is none. */
+static size_t name_place(struct name_cache *cache, const char *path)
+{
+	const char *slash = strrchr(path, '/');
+	const struct name_dir *d;
+	const struct name_entry *found;
+	struct name_entry key = { .name = (char *)(slash ? slash + 1 : path) };
+
+	if (!slash)
+		return 0;
+	d = name_dir(cache, path, (size_t)(slash - path));
+	found = d->count ? bsearch(&key, d->names, d->count, sizeof(key), name_compare) : NULL;
+	if (found)
+		return found->pos;
+	/* The card also takes the other case of letters strcasecmp() does not
+	 * know ("É"): ask it for those. */
+	for (const char *c = key.name; d->count && *c; c++)
+		if ((unsigned char)*c >= 0x80)
+			return regular_file(path) ? 1 : 0;
+	return 0;
+}
+
+static bool file_there(struct name_cache *cache, const char *path)
+{
+	return cache ? name_place(cache, path) != 0 : regular_file(path);
+}
+
+static void free_names(struct name_cache *cache)
+{
+	for (size_t i = 0; i < cache->count; i++) {
+		for (size_t n = 0; n < cache->dirs[i].count; n++)
+			free(cache->dirs[i].names[n].name);
+		free(cache->dirs[i].names);
+		free(cache->dirs[i].path);
+	}
+	free(cache->dirs);
+	memset(cache, 0, sizeof(*cache));
+}
+
+/*
  * Shared cover art: the canonical store /userdata/library/covers/<system>/
  * (also the future scraper target), then a media/covers folder next to the
  * ROM. Named like the ROM without its extension.
  */
-static char *find_cover(int sys, const char *rel)
+static char *find_cover(struct name_cache *names, int sys, const char *rel)
 {
 	static const char *const exts[] = { "png", "jpg", "jpeg", NULL };
 	const char *name = rom_name(rel);
@@ -1479,13 +1592,13 @@ static char *find_cover(int sys, const char *rel)
 	rom_stem(rel, stem, sizeof(stem));
 	for (int i = 0; exts[i]; i++)
 		if (pathf(path, sizeof(path), COVERS_ROOT "/%s/%s.%s", BASE_ID(sys), stem, exts[i]) &&
-		    regular_file(path))
+		    file_there(names, path))
 			return xstrdup(path);
 	for (int i = 0; exts[i]; i++)
 		if (pathf(cover_rel, sizeof(cover_rel), "%.*smedia/covers/%s.%s",
 			  (int)(name - rel), rel, stem, exts[i]) &&
 		    rom_path(path, sizeof(path), cover_rel) &&
-		    regular_file(path))
+		    file_there(names, path))
 			return xstrdup(path);
 	return NULL;
 }
@@ -1673,7 +1786,7 @@ static bool arcade_names(int sys)
 /* The list name the user gave a game (Discord TraceFractal 2026-12-10,
  * "Customized game names"): one line in METADATA_ROOT/<system>/<rom>.name,
  * a file of its own so that no scrape rewrites it. NULL when none. */
-static char *read_list_name(int sys, const char *rel)
+static char *read_list_name(struct name_cache *names, int sys, const char *rel)
 {
 	char stem[512];
 	char path[PATH_MAX];
@@ -1682,7 +1795,8 @@ static char *read_list_name(int sys, const char *rel)
 	char *out = NULL;
 
 	rom_stem(rel, stem, sizeof(stem));
-	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.name", BASE_ID(sys), stem))
+	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.name", BASE_ID(sys), stem) ||
+	    (names && !name_place(names, path)))
 		return NULL;
 	fp = fopen(path, "r");
 	if (!fp)
@@ -1703,21 +1817,22 @@ static char *read_list_name(int sys, const char *rel)
  * (short set names) and for a game the user identified: a search
  * name ("search=", Advanced Search) or an accepted match ("match=user").
  * Other games keep their file name, which may be a localized title. */
-static void read_meta_index(struct scan_item *it)
+static void read_meta_index(struct name_cache *names, struct scan_item *it)
 {
 	char stem[512];
 	char path[PATH_MAX];
 	char line[1024];
 	FILE *fp;
 	bool user_named = false;
-	char *own = read_list_name(it->sys, it->rel);
+	char *own = read_list_name(names, it->sys, it->rel);
 
 	if (own) {
 		free(it->meta_title);
 		it->meta_title = own;
 	}
 	rom_stem(it->rel, stem, sizeof(stem));
-	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", BASE_ID(it->sys), stem))
+	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", BASE_ID(it->sys), stem) ||
+	    (names && !name_place(names, path)))
 		return;
 	fp = fopen(path, "r");
 	if (!fp)
@@ -1765,8 +1880,45 @@ static void read_meta_index(struct scan_item *it)
 	}
 }
 
+/* The metadata files in the order of their folder: exFAT finds the next
+ * name from the last one, any other from the folder's start. */
+struct meta_order {
+	size_t item;
+	int sys;
+	size_t pos;
+};
+
+static int meta_order_compare(const void *a, const void *b)
+{
+	const struct meta_order *x = a, *y = b;
+
+	if (x->sys != y->sys)
+		return x->sys < y->sys ? -1 : 1;
+	return x->pos < y->pos ? -1 : x->pos > y->pos;
+}
+
+static void read_all_meta(struct name_cache *names, struct scan_result *out)
+{
+	struct meta_order *order = out->count ? xrealloc(NULL, out->count * sizeof(*order)) : NULL;
+
+	for (size_t i = 0; i < out->count; i++) {
+		char stem[512], path[PATH_MAX];
+
+		rom_stem(out->items[i].rel, stem, sizeof(stem));
+		order[i] = (struct meta_order){ .item = i, .sys = out->items[i].sys };
+		if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", BASE_ID(out->items[i].sys), stem))
+			order[i].pos = name_place(names, path);
+	}
+	if (out->count)
+		qsort(order, out->count, sizeof(*order), meta_order_compare);
+	for (size_t i = 0; i < out->count; i++)
+		read_meta_index(names, &out->items[order[i].item]);
+	free(order);
+}
+
 static void *scan_main(void *arg)
 {
+	struct name_cache names = { 0 };
 	struct scan_ctx ctx = { 0 };
 	size_t keep = 0, skipped = 0;
 	char byte = 1;
@@ -1797,8 +1949,15 @@ static void *scan_main(void *arg)
 			free(it->rel);
 			continue;
 		}
-		it->cover = find_cover(it->sys, it->rel);
-		read_meta_index(it);
+		it->cover = find_cover(&names, it->sys, it->rel);
+		ctx.out->items[keep++] = *it;
+	}
+	ctx.out->count = keep;
+	read_all_meta(&names, ctx.out);
+	free_names(&names);
+	for (size_t i = 0; i < ctx.out->count; i++) {
+		struct scan_item *it = &ctx.out->items[i];
+
 		if (is_ports(it->sys)) {
 			const struct port_info *info = port_info_for(ports, port_count, it->rel);
 
@@ -1810,9 +1969,7 @@ static void *scan_main(void *arg)
 			if (info && !it->genre && info->genre)
 				it->genre = xstrdup(info->genre);
 		}
-		ctx.out->items[keep++] = *it;
 	}
-	ctx.out->count = keep;
 	free_port_infos(ports, port_count);
 	/* Report shared-format files nobody could place (track files of a
 	 * descriptor are not missing anything). */
@@ -3478,7 +3635,7 @@ static void build_details(struct strbuf *b, const struct game *g)
 	rom_stem(g->rel, file, sizeof(file));
 	sb_append(b, "name=%s\n", file);
 	{
-		char *own = read_list_name(g->sys, g->rel);
+		char *own = read_list_name(NULL, g->sys, g->rel);
 
 		if (own)
 			sb_append(b, "list_name=%s\n", own);
@@ -3711,7 +3868,7 @@ static bool set_list_name(struct game *g, const char *name)
 		log_msg("list name %s: %s", path, strerror(errno));
 		return false;
 	}
-	read_meta_index(&it);
+	read_meta_index(NULL, &it);
 	free(g->title);
 	g->title = it.meta_title ? it.meta_title : title_from_rel(g->sys, g->rel);
 	free(it.genre);
@@ -4230,6 +4387,7 @@ static void finish_scan(void)
 			save_catalog();
 		watch_rom_dirs(scan);
 		free_scan(scan);
+		malloc_trim(0);
 	}
 	if (rescan_pending) {
 		rescan_pending = false;

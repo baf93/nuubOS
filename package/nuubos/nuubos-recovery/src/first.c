@@ -35,6 +35,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -688,6 +689,11 @@ int main(int argc, char **argv)
 		return attach();
 	if (getpid() != 1)
 		return !*root && was_init() ? 0 : first();
+	/* No 2 MB pages for what starts from here: a service that needs 300 KB
+	 * was given 2 MB per heap, 70 MB in all (2026-12-25). Games, ports,
+	 * video and streams turn them on again for themselves: they are faster
+	 * with them. */
+	prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0);
 	/* A child does the work: whatever happens to it, init starts. */
 	pid = fork();
 	if (pid == 0) {

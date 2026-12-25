@@ -79,6 +79,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -1539,6 +1540,8 @@ static const char *start_mpv(bool audio, const char *target, double start_second
 			argv[argc++] = (char *)target;
 		}
 		argv[argc] = NULL;
+		/* 2 MB pages again (nuubos-first turns them off for the services). */
+		prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
 		execv(MPV_BIN, argv);
 		_exit(127);
 	}

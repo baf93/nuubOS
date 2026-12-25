@@ -198,6 +198,25 @@ def notifyd():
         notes.append(c.recv(4096).decode()); c.close()
 threading.Thread(target=notifyd, daemon=True).start()
 
+# A stand-in for RAOfflineProxy, as slow to start as the real one on the H700.
+os.makedirs(t + '/py/raofflineproxy')
+open(t + '/py/raofflineproxy/__init__.py', 'w').close()
+open(t + '/py/raofflineproxy/main.py', 'w').write('''
+import os, socket, time
+time.sleep(1.5)
+s = socket.socket(fileno=int(os.environ['RAOFFLINEPROXY_LISTEN_FD']))
+s.settimeout(2)
+up = os.getppid()
+while os.getppid() == up:
+    try: c, _ = s.accept()
+    except TimeoutError: continue
+    c.settimeout(5)
+    try:
+        if c.recv(64): c.sendall(b'here')
+    except OSError: pass
+    c.close()
+''')
+os.environ['PYTHONPATH'] = t + '/py'
 procs = [subprocess.Popen([t + '/libraryd'], stderr=open(t + '/lib.log', 'w')),
          subprocess.Popen([t + '/emud'], stderr=open(t + '/emud.log', 'w'))]
 fails = 0
@@ -532,7 +551,15 @@ try:
     cmd('emud.sock', 'GAME_SET\t%s\tpsx\tresolution\t1x' % psx)
     check('game choice wins over the system', psx_session(False) == 'disabled')
     check('system counts the games with their own', 'games=1\n' in cmd('emud.sock', 'SYSTEM_SETTINGS\tpsx'))
-    cmd('emud.sock', 'GAME_SET\t%s\tpsx\tcpu_level\t2' % psx)
+    psx_session(False)
+    two = 'video_max_swapchain_images = "2"' in open(t + '/last-session.cfg').read()
+    own = '%s/users/%s/appdata/nuubos-emulation/games/%s.conf' % (ud, user, psx)
+    kept = open(own).read()
+    open(own, 'a').write('cpu_level=2\n')
+    psx_session(False)
+    open(own, 'w').write(kept)
+    check('a game that needs the full clock: three images, else two', two
+          and 'video_max_swapchain_images = "3"' in open(t + '/last-session.cfg').read())
     open('%s/users/%s/appdata/nuubos-emulation/games/%s.conf' % (ud, user, psx), 'a').write('nds_layout=hybrid\n')
     check('system resets its games', cmd('emud.sock', 'SYSTEM_RESET_GAMES\tpsx') == 'OK 1\n'
           and 'games=0\n' in cmd('emud.sock', 'SYSTEM_SETTINGS\tpsx')
@@ -1003,6 +1030,19 @@ try:
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     open(state + '/' + user + '/secrets/retroachievements.conf', 'w').write(
         'USERNAME=alice\nTOKEN=tok123\nENABLED=1\nHARDCORE=0\n')
+
+    # The offline achievements proxy: the game does not wait for it, what is
+    # asked of it meanwhile is answered when it is up.
+    if os.path.exists('/usr/bin/python3'):
+        before = time.time()
+        launch('new')
+        took = time.time() - before
+        with socket.create_connection(('127.0.0.1', 47380), 5) as c:
+            c.settimeout(10)
+            c.sendall(b'login')
+            check('a game does not wait for the offline proxy (%.2f s)' % took, took < 1.2)
+            check('the proxy answers what waited', c.recv(8) == b'here')
+        cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
 
     # Netplay: Host Game closes the game and starts it again as a host.
     os.makedirs(state + '/' + user, exist_ok=True)

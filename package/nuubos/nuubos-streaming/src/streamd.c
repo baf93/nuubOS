@@ -70,6 +70,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/prctl.h>
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -982,6 +983,8 @@ static int spawn_job(enum job_kind kind, const struct host *h, char *const extra
 		setenv("PIPEWIRE_RUNTIME_DIR", PIPEWIRE_RUNTIME, 1);
 		setenv("SDL_GAMECONTROLLERCONFIG", GAMEPAD_MAPPING, 1);
 		setenv("LANG", "C.UTF-8", 1);
+		/* 2 MB pages again (nuubos-first turns them off for the services). */
+		prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
 		execv(MOONLIGHT_BIN, argv);
 		_exit(127);
 	}
@@ -1618,6 +1621,7 @@ static int spawn_steamlink_job(enum job_kind kind, char *const argv[], long long
 		}
 		if (session) {
 			steamlink_session_env();
+			prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
 		} else {
 			dup2(out_pipe[1], STDOUT_FILENO);
 			clearenv();

@@ -96,6 +96,7 @@
 #include <strings.h>
 #include <sys/inotify.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -2281,7 +2282,7 @@ static const int game_cpu_caps[GAME_CPU_LEVELS] = { 1032000, 1200000, 0 };
 static bool full_clock_system(const char *system)
 {
 	static const char *const full[] = {
-		"psp", "dreamcast", "naomi", "atomiswave", "saturn", NULL
+		"psp", "dreamcast", "naomi", "atomiswave", "saturn", "amiga", NULL
 	};
 	int i;
 
@@ -2289,6 +2290,16 @@ static bool full_clock_system(const char *system)
 		if (!strcmp(system, full[i]))
 			return true;
 	return false;
+}
+
+/* The step a session starts at: the one the game reached before. */
+static int first_cpu_level(const char *system, const char *remembered)
+{
+	int level = atoi(remembered);
+
+	if (full_clock_system(system) || level >= GAME_CPU_LEVELS)
+		return GAME_CPU_LEVELS - 1;
+	return level > 0 ? level : 0;
 }
 
 /* 0 = no game limit. */
@@ -4293,7 +4304,7 @@ static void load_achievements(const char *user, struct achievements *a)
  * root-only copy in /run.
  */
 #define RAPROXY_PORT 47380
-#define RAPROXY_RUN "/run/nuubos/raproxy"
+#define RAPROXY_RUN RUN_ROOT "/raproxy"
 #define RAPROXY_CFG RAPROXY_RUN "/retroarch.cfg"
 
 static pid_t raproxy_pid = -1;
@@ -4362,6 +4373,31 @@ static bool raproxy_listening(void)
 	return ok;
 }
 
+/* The proxy's port, open before the proxy is: Python takes 1.5 s to start on
+ * the H700 and the first game after a start waited for it. Connections made
+ * meanwhile wait in the queue; the proxy takes the socket over (its boot.py).
+ * An earlier proxy may still be closing it. -1: no port. */
+static int raproxy_port_open(void)
+{
+	struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(RAPROXY_PORT) };
+	int one = 1;
+	int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+
+	if (fd < 0)
+		return -1;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	for (int i = 0; i < 40; i++) {
+		if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0 && listen(fd, 32) == 0)
+			return fd;
+		if (errno != EADDRINUSE)
+			break;
+		usleep(50000);
+	}
+	close(fd);
+	return -1;
+}
+
 /* The credentials file the proxy reads (root only); *changed when it was
  * different (a new login). */
 static bool raproxy_write_cfg(const struct achievements *a, bool *changed)
@@ -4396,10 +4432,11 @@ static bool raproxy_write_cfg(const struct achievements *a, bool *changed)
  * RetroArch should talk to it. */
 static bool raproxy_ensure(const char *user, const struct achievements *a)
 {
-	char dir[PATH_MAX], path[PATH_MAX];
+	char dir[PATH_MAX], path[PATH_MAX], port[16];
 	bool changed = false;
 	FILE *fp;
 	pid_t pid;
+	int fd;
 
 	if (raproxy_pid < 0)
 		raproxy_stop_stale();
@@ -4429,6 +4466,13 @@ static bool raproxy_ensure(const char *user, const struct achievements *a)
 			    "\"usage_report_url\": \"\", \"usage_stats_consent\": false}\n", RAPROXY_PORT, RAPROXY_CFG);
 		fclose(fp);
 	}
+	fd = raproxy_port_open();
+	if (fd < 0) {
+		log_msg("emud: offline achievements proxy: port %d: %s, direct connection",
+			RAPROXY_PORT, strerror(errno));
+		return false;
+	}
+	snprintf(port, sizeof(port), "%d", fd);
 	pid = fork_child();
 	if (pid == 0) {
 		int null = open("/dev/null", O_RDWR);
@@ -4439,6 +4483,8 @@ static bool raproxy_ensure(const char *user, const struct achievements *a)
 			dup2(null, 1);
 			dup2(null, 2);
 		}
+		fcntl(fd, F_SETFD, 0);
+		setenv("RAOFFLINEPROXY_LISTEN_FD", port, 1);
 		/* Never in the way of the game. */
 		setpriority(PRIO_PROCESS, 0, 10);
 		setenv("RAOFFLINEPROXY_CONFIG_DIR", dir, 1);
@@ -4447,6 +4493,7 @@ static bool raproxy_ensure(const char *user, const struct achievements *a)
 		execl("/usr/bin/python3", "python3", "-m", "raofflineproxy.main", "run-service", (char *)NULL);
 		_exit(127);
 	}
+	close(fd);
 	if (pid < 0)
 		return false;
 	raproxy_pid = pid;
@@ -4455,21 +4502,8 @@ static bool raproxy_ensure(const char *user, const struct achievements *a)
 		fprintf(fp, "%d\n", (int)pid);
 		fclose(fp);
 	}
-	/* Python starts in about a second on the H700. */
-	for (int i = 0; i < 100; i++) {
-		if (raproxy_listening()) {
-			log_msg("emud: offline achievements proxy up for %s", user);
-			return true;
-		}
-		if (waitpid(pid, NULL, WNOHANG) != 0) {
-			raproxy_pid = -1;
-			break;
-		}
-		usleep(50000);
-	}
-	log_msg("emud: offline achievements proxy did not start, direct connection");
-	raproxy_stop();
-	return false;
+	log_msg("emud: offline achievements proxy started for %s", user);
+	return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -6104,10 +6138,15 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 	 * with 2 or fewer, even unsynced. GL keeps RetroArch's default 3
 	 * (its latency comes from Mesa's commit-first swap instead).
 	 * RetroArch patch 0020 gives an unsynced Vulkan swap chain at least
-	 * three images, so fast-forward runs with 2 here too. */
+	 * three images, so fast-forward runs with 2 here too.
+	 * 3 for a game that needs the full clock: its frames have no room to
+	 * spare, and with 2 images one that ends late waits a whole refresh
+	 * more (2026-12-25, Amiga 1200 games on the CubeXX: 30 fps with 2, 38
+	 * with 3, 50 in the light parts). */
 	remember_key("video_max_swapchain_images");
 	fprintf(fp, "video_max_swapchain_images = \"%s\"\n",
-		!session.vulkan ? "3" : gpu_heavy_core(session.core) ? "4" : "2");
+		!session.vulkan ? "3" : gpu_heavy_core(session.core) ? "4" :
+		first_cpu_level(session.system, o->cpu_level) == GAME_CPU_LEVELS - 1 ? "3" : "2");
 	/* Port N is reserved for nuubOS game gamepad N (product id N), so
 	 * player order always follows nuubOS player assignment. */
 	for (player = 1; player <= MAX_PLAYERS; player++)
@@ -6449,6 +6488,8 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 		setenv("SDL_GAMECONTROLLERCONFIG", NUUBOS_GAMEPAD_MAPPING, 1);
 		setenv("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", "0", 1);
 	}
+	/* 2 MB pages again (nuubos-first turns them off for the services). */
+	prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
 	execv(bin, argv);
 	_exit(127);
 }
@@ -6554,6 +6595,7 @@ static void exec_pico8(const char *content, const char *carts, const char *cdata
 	argv[argc++] = (char *)"-desktop";
 	argv[argc++] = (char *)desktop;
 	argv[argc] = NULL;
+	prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
 	execv(PICO8_BIN, argv);
 	_exit(127);
 }
@@ -7182,10 +7224,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	session.fps = 0;
 	session.overlay_tick_ms = monotonic_ms() + OVERLAY_TICK_MS;
 	session.fast_forward = false;
-	session.cpu_level = full_clock_system(session.system) ? GAME_CPU_LEVELS - 1 : 0;
-	if (atoi(overrides.cpu_level) > session.cpu_level)
-		session.cpu_level = atoi(overrides.cpu_level) < GAME_CPU_LEVELS ?
-				    atoi(overrides.cpu_level) : GAME_CPU_LEVELS - 1;
+	session.cpu_level = first_cpu_level(session.system, overrides.cpu_level);
 	game_cpu_grace(GAME_CPU_START_GRACE_MS);
 	session.started_ms = monotonic_ms();
 	copy_text(session.net_launch, sizeof(session.net_launch), net_address[0] ? "connect" : net);
