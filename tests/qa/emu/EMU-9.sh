@@ -37,6 +37,7 @@ for sys in gb gba nes; do
     a="$(args)"; integer="$(sess video_scale_integer)"
     screen="$(grep "^$sys|" "$REPO/package/nuubos/nuubos-emulation/src/display.conf" 2>/dev/null | cut -d'|' -f2)"
     if [ "$screen" = crt ]; then
+        [ "$sys" = nes ] && check "nes: the 8 pixel side borders are cropped" remote "grep -qx 'fceumm_overscan_h_left = \"8\"' /userdata/users/$(qa_profile_id)/appdata/retroarch/retroarch-core-options.cfg"
         qa_log "$sys: TV system (integer path on square panels, CRT look when on): picture keys not checked"
     else
         check "$sys: fills the screen (video_scale_integer $integer)" test "$integer" = '"false"'

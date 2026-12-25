@@ -1,4 +1,4 @@
-# title: Minimal stack at Home: one process on the display, no labwc or Mesa, memory budget, quiet at rest, the menu's plane goes away
+# title: Minimal stack at Home: one process on the display, no labwc or Mesa, memory budget, quiet at rest, the menu's plane never goes off (no flash)
 # level: nightly
 # layer: D
 # needs: qa-profile uinput-nav qa-sock
@@ -13,6 +13,24 @@ pid="$(ui_pid)"
 check "one nuubUI ($pid)" test "$(wc -w <<<"$pid")" = 1
 check "no labwc, no Quick Menu process" bash -c "! remote 'pidof labwc nuubos-quick-menu'"
 check "the game's Wayland socket is there" remote '[ -S /run/nuubos/wayland-runtime/wayland-0 ]'
+# Home starts before the GPU's driver: games must be told of the GPU all the same (version 4 names it; with 3 OpenGL fails).
+offer="$(remote 'python3 -' <<'PY'
+import socket, struct
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/run/nuubos/wayland-runtime/wayland-0')
+s.sendall(struct.pack('<IHHI', 1, 1, 12, 2) + struct.pack('<IHHI', 1, 0, 12, 3))
+b, done = b'', False
+while not done:
+    b += s.recv(4096)
+    while len(b) >= 8:
+        o, op, n = struct.unpack('<IHH', b[:8])
+        if len(b) < n: break
+        m, b = b[8:n], b[n:]
+        if o == 2 and op == 0 and b'zwp_linux_dmabuf_v1' in m: print(struct.unpack('<I', m[-4:])[0])
+        if o == 3: done = True
+PY
+)"
+gpu="$(remote '[ -e /dev/dri/renderD128 ] && echo 4 || echo 3')"
+check "games are offered the GPU: linux-dmabuf $offer (expected $gpu)" test "$offer" = "$gpu"
 check "emud is told not to delay frames itself" remote '[ -e /run/nuubos/wayland-runtime/late-frames ]'
 check "no 3D driver loaded" bash -c "! remote 'grep -qE \"libgallium|libEGL|libvulkan\" /proc/$pid/maps'"
 check "no failed start counted" test "$(remote 'nuubos-ui-direct status' | kv tries)" = 0
@@ -24,14 +42,15 @@ check "at rest: $rest wakeups a second (at most ${QA_DIRECT_WAKES:-15})" test "$
 remote 'grep -q debugfs /proc/mounts || mount -t debugfs none /sys/kernel/debug'
 planes() { remote "grep -c '^.fb=[1-9]' /sys/kernel/debug/dri/0/state"; }
 wplanes() { for _ in $(seq 1 "$2"); do [ "$(planes)" = "$1" ] && return 0; sleep 1; done; return 1; }
-check "Home alone uses one plane" wplanes 1 8
+check "Home and the empty menu's plane, always on (off and on again it flashes)" wplanes 2 8
 ui_pad_start
 qa_restore 'pkill -f "uinput-nav [@]"; pkill -f "sleep 10000[0]"; rm -f /tmp/qa-nav; true'
 ui_shot min_home; ui_press M
-check "the menu takes a second plane" wplanes 2 4
+check "the menu open: the same two planes" wplanes 2 4
 ui_shot min_menu; r="$(ui_shot_check min_menu min_home)"; check "Home and menu together in a screenshot: $r" test $? = 0
 ui_press M
-check "the menu's plane is off again" wplanes 1 8
+sleep 5
+check "the menu closed for a while: its plane is still on" wplanes 2 1
 ui_pad_stop
 check "same process at the end" test "$(ui_pid)" = "$pid"
 qa_done

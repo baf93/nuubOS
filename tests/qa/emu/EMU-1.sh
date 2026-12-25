@@ -6,6 +6,10 @@
 # timeout: 300
 qa_require_idle
 check "performance overlay on in the QA profile (emud measures fps only then)" qa_emu_overlay_on || qa_done
+# A setting left behind makes every speed here meaningless (Preemptive Frames
+# left on by EMU-8: Dreamcast 22 fps for 55, 2026-12-25).
+left="$(remote "grep -hE '^(preemptive_frames_enable|run_ahead_enabled) = \"true\"' /userdata/users/$(qa_profile_id)/appdata/retroarch/retroarch.cfg")"
+check "no run-ahead or preemptive frames left on in the QA profile${left:+: $left}" test -z "$left"
 for sys in $QA_EMU_SMOKE; do
     mapfile -t cands < <(remote "nuubos-libraryctl games system:$sys" | sed -n 's/^game=//p' | awk -F'\t' '{print $1"\t"$3}' | head -n 3)
     [ "${#cands[@]}" -gt 0 ] || { qa_log "$sys: no game on this console, skipped"; continue; }

@@ -306,9 +306,11 @@ put together (place, scale, alpha, NV12, `zpos`), upright on a turned panel.
 Reading only the primary plane, it missed the Quick Menu, and so did Theme
 Studio's live view. Test: `nuubos-input/tests/screenshot.sh`.
 
-**The menu's plane rests** (`screen_menu_rest`, `kms.rs`): 3 s after the menu and
-notifications are gone its plane is turned off and one of its two buffers freed.
-To check on the console: no flash when it goes and comes back, the gain in power.
+**The menu's plane rests** (`kms.rs` `rest()`): 3 s after the menu and
+notifications are gone one of its two buffers is freed. The plane stays on: turned
+off too (`screen_menu_rest`), it came back with white flashes in the lower part of
+the screen at notifications (user, CubeXX, 2026-12-25; "The overlay plane on DE33").
+Turning it off needs the kernel to do it right after a vblank.
 
 ## Slint, lighter (2026-12-24, measured on the PC only)
 Two patches in `patches/packages/`, applied by `nuubui-home.mk` (the hook has not
@@ -644,24 +646,46 @@ Seen by the maintainer while playing on the CubeXX (2026-12-24, evening), to fix
 for nightly 5. Causes below are read from the code, not checked yet:
 
 1. **HDMI plugged in with a game open: the game freezes until the cable is out**,
-   then goes on. On Home HDMI is found and works. Look at `move_to()`/`again()`
-   in `screen.c` and `output size -> configure()` in `gamewl.c` (does the game
-   still get its frame callbacks and buffer releases on the TV?).
-2. **RetroArch's notifications are huge.** The RetroAchievements ones for sure (user, 2026-12-25), the others to be seen (ours are
-   drawn by nuubOS, RetroAchievements' are RetroArch widgets). To check:
-   `wl_output` in `gamewl.c` says 0x0 mm and scale 1; `video_font_size` is 32.
+   then goes on. Fixed 2026-12-25: not the display but the sound, see audio.md
+   ("A stream moved to another sink"). Test AUD-3. To be seen with a real TV.
+2. **RetroArch's notifications are huge.** Fixed 2026-12-25: `wl_output` said
+   0x0 mm, RetroArch divided by it and fell back to scale 1.0; with the panel's
+   real size (`screen_mm()`, 71x71 on the CubeXX) it is 0.59, as on labwc.
 3. **The volume bar goes on for ~1 s after the button is let go.** Suspect: every
    key repeat is one `VOLUME KEY`, and `audiod` rewrites `nuubos.conf` with an
    fsync at each step (`update_config`), so the repeats queue up. Idea: apply at
    once, save once when the button is let go, drop repeats that are waiting.
+   Fixed 2026-12-25; the idea was wrong (audiod already saves once, 400 ms after
+   the last step). The menu drew the bar at every repeat, slower than they come.
+   Waiting steps are now taken together: 0.00 s after the release.
 
 After the evening of play (2026-12-25), also for nightly 5:
 
-4. **Many games do not start or are very slow.** Which ones: read the logs on the
-   CubeXX (emud, RetroArch) before asking.
+4. **Many games do not start or are very slow.** Cause found 2026-12-25: `gamewl.c`
+   looked for the GPU once, at its start. Home now starts at 0.4 s, the GPU's
+   driver at 2.0 s: "no GPU" for the whole session, linux-dmabuf offered as
+   version 3, which names no GPU, and **EGL failed in every program**. OpenGL
+   games drew by CPU (3DS at 24 %) or fell back to Vulkan or ended (PPSSPP);
+   Vulkan ones were fine. Now asked when a client connects. Checks: MIN-1
+   (version 4), EMU-10 ("drawing with OpenGL ES"). **Rule: a program that starts
+   with Home must not take a driver's absence at its start as an answer.**
+   Trap when measuring: 3DS games run in portsd, emud says `idle` meanwhile.
+   CubeXX, QA, before -> after: Mario Kart 7 24 % -> 100 %; Need for Speed (PSP)
+   ended by itself -> 60 fps. One game of each of 29 systems: all start; all at
+   full speed but Amiga 1200 games: 30 fps, 38 with three swap chain images (now
+   for every game that needs the full clock). PUAE is too slow there (A500: 50):
+   puae2021 to be tried.
+   Traps: a restart makes the default user active again, not QA: activate and
+   check it before a launch.
 5. **The graphics stack for games (Mesa, the GPU driver, RetroArch's libraries) is
    to be loaded in the background once Home is on screen**, so that the first
    game does not pay for it.
+   Done (`warm-games.sh`, 4 s after the boot; file cache only, 73 MB, not under
+   400 MB of RAM): first picture 2.6 -> 1.75 s with an empty cache. The
+   rest of the first launch (3.0 s, the second 1.0) was emud waiting 1.5 s for
+   the offline achievements proxy (Python). It now opens the port itself and
+   hands it over (`RAOFFLINEPROXY_LISTEN_FD`): the game starts at once, its
+   login waits in the queue. No proxy running before it is needed: RAM.
 
 Order decided by the maintainer: first finish the boot (2 s), then all of these.
 

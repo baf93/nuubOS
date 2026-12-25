@@ -44,6 +44,15 @@ if [ "$(focus)" = 54 ]; then
     ui_press A
     check "A again switches it back to $p0" wpow "$p0"
 fi
+# Off stays off when the Bluetooth services start again (a restart, a wake;
+# Discord 1583936188006408294).
+if [ "$p0" = false ] || [ "$p1" = false ]; then
+    set_bt() { remote "dbus-send --system --print-reply --dest=org.nuubOS.Bluetooth /org/nuubOS/Bluetooth org.nuubOS.Bluetooth1.SetEnabled boolean:$1" </dev/null >/dev/null; }
+    set_bt false; wpow false
+    remote '{ /etc/init.d/S45nuubos-bluetoothd stop; /etc/init.d/S40bluetoothd restart; /etc/init.d/S45nuubos-bluetoothd start; } </dev/null >/dev/null 2>&1'; sleep 4
+    check "switched off, it stays off when its services start again" wpow false
+    set_bt "$p0"; check "and comes back to $p0" wpow "$p0"
+fi
 ui_press B
 check "B closes the Quick Menu" wmenu 0 6
 ui_pad_stop

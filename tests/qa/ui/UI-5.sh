@@ -44,6 +44,10 @@ ui_press '{'
 ui_shot kb1; n="$(ui_shot_pixels kb1 kb0)"; check "L2 moves the caret ($n pixels change)" test "$n" -gt 20 -a "$n" -lt 5000
 ui_press '}'
 ui_shot kb2; n="$(ui_shot_pixels kb2 kb0)"; check "R2 moves it back ($n pixels differ from before, antialiasing only)" test "$n" -ge 0 -a "$n" -lt 20
+# North (X on a SNES layout) on the keyboard: lowercase, one capital, Caps Lock, lowercase again
+# (Discord 1578817828822450206: nothing happened).
+ui_press N; ui_shot kx1; n="$(ui_shot_pixels kx1 kb2)"; check "X: capitals ($n pixels change)" test "$n" -gt 300
+ui_press NN; ui_shot kx3; n="$(ui_shot_pixels kx3 kb2)"; check "X twice more: lowercase again ($n pixels differ)" test "$n" -lt 20
 # The position chip ("3 / 12") in a list with its own moves: Connectivity
 # (user 2026-12-18: it showed only in the lists of the Settings router).
 # Keyboard, Profile and General closed, then the rail's next category.

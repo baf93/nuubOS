@@ -27,13 +27,17 @@ check "the QA profile has a RetroArch config" remote "test -f $cfg"
 mounted=0
 remote 'grep -q debugfs /proc/mounts' || { remote 'mount -t debugfs none /sys/kernel/debug' && mounted=1; }
 [ "$mounted" = 1 ] && qa_restore 'umount /sys/kernel/debug; true'
+# The QA profile stays (2026-12-21): its config comes back, else every later
+# game there runs its frames twice (Dreamcast 22 fps for 55, 2026-12-25).
+remote "cp $cfg /tmp/qa-emu8.cfg"
+qa_restore "[ -s /tmp/qa-emu8.cfg ] && cp /tmp/qa-emu8.cfg $cfg && rm -f /tmp/qa-emu8.cfg; nuubos-emuctl game-set $id snes core ''; true"
 # Both keys are needed: preempt_init() does nothing with 0 frames. Set or append each.
 for kv_ in 'preemptive_frames_enable = "true"' 'run_ahead_frames = "1"'; do
     key="${kv_%% =*}"
     remote "grep -q '^$key ' $cfg && sed -i 's/^$key = .*/$kv_/' $cfg || echo '$kv_' >> $cfg"
 done
 qa_log "config: $(remote "grep -E '^(preemptive_frames_enable|run_ahead_frames|run_ahead_enabled) ' $cfg" | tr '\n' ' ')"
-qa_touched "Preemptive Frames on in the QA profile's RetroArch config (profile deleted at the end)"
+qa_touched "Preemptive Frames on in the QA profile's RetroArch config, put back at the end"
 
 # Every installed SNES core named in the bug reports: the default (snes9x) and
 # Beetle Supafaust. A core that is not installed is skipped, never installed.

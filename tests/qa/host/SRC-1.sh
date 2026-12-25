@@ -1,0 +1,25 @@
+# title: Fixes that live in upstream sources are still there: Flycast overlays in both renderers, Saturn BIOS, streamed textures, NES borders
+# level: nightly
+# layer: H
+# timeout: 120
+# Bugs whose test needs a commercial game or a BIOS: what fixed them must not
+# get lost in an update (or, as Tokyo Xtreme Racer 2's HUD, exist for the
+# renderer that is no longer the default).
+cd "$REPO"
+fly="package/libretro/libretro-flycast"
+for f in core/rend/gles/gles.c core/rend/vulkan/shaders/position.glsl core/rend/vulkan/raster_spv.inc; do
+    check "Flycast: overlays at a huge 1/w, $f (Discord 1583484462706983005)" bash -c "sed -n '\\|^+++ b/$f|,/^--- /p' $fly/*.patch | grep -q '^+.*\(32768.0\|module TRI_VERT\)'"
+done
+v="$(sed -n 's/^LIBRETRO_FLYCAST_VERSION = //p' $fly/libretro-flycast.mk)"
+b="output/h700/build/libretro-flycast-$v"
+if [ -f "$b/tools/rend/kernels_spv.sh" ]; then
+    check "Flycast: the compiled Vulkan shaders are their sources'" sh "$b/tools/rend/kernels_spv.sh" check
+fi
+m="$(sed -n 's/^BR2_PACKAGE_MESA3D_VERSION="\(.*\)"/\1/p' output/h700/.config)"
+[ -n "$m" ] || m="$(ls patches/packages/mesa3d | sort -V | tail -n1)"
+check "Mesa $m: streamed textures that go linear fit (videos 1480 wide, GitHub #35)" bash -c "grep -lq 'linear' patches/packages/mesa3d/$m/0011-panfrost-larger-bo*.patch"
+check "Saturn: the US/EU BIOS under the usual name is accepted (GitHub #43)" grep -qx 'md5|saturn_bios.bin|3240872c70984b6cbfda1586cab68dbe' package/nuubos/nuubos-emulation/src/bios.conf
+for k in fceumm_overscan_h_left fceumm_overscan_h_right nestopia_overscan_h_left nestopia_overscan_h_right; do
+    check "NES: $k 8 for new and for existing users" bash -c "grep -qx '$k = \"8\"' package/nuubos/nuubos-emulation/src/retroarch-core-options.cfg && grep -q '|$k|0|8' package/nuubos/nuubos-emulation/src/core-option-updates.conf"
+done
+qa_done

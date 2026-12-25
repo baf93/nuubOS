@@ -6,13 +6,15 @@
 # covers: daemon:libraryd:SESSION_BEGIN daemon:libraryd:SESSION_END daemon:libraryd:PLAYED
 # A re-scrape or an Advanced Search writes the new cover over the old path:
 # Home's decoded-cover cache (keyed by path) kept the old picture until a
-# restart (Discord 2026-12-10). The game goes on the QA profile's Recently
+# restart (Discord 2026-12-10). Two games whose cover file is there (the
+# library may still name one that is gone). The game goes on the QA profile's Recently
 # Played, its cover file is replaced by another game's, a library change
 # follows; the original file comes back with its own mtime afterwards.
 qa_needs drm-grab
 qa_require_idle
 qa_in_qa_profile || { qa_bad "not in the QA profile"; qa_done; }
-pick="$(remote 'nuubos-libraryctl search' | awk -F'\t' '$4 ~ /^\/userdata\/library\/covers\// {print substr($1, 6) "\t" $4}' | head -n 2)"
+pick="$(remote 'nuubos-libraryctl search' | grep -v "'" | awk -F'\t' '$4 ~ /^\/userdata\/library\/covers\// {print substr($1, 6) "\t" $4}' | head -n 40 \
+    | remote 'while IFS="$(printf "\t")" read -r g c; do [ -f "$c" ] && printf "%s\t%s\n" "$g" "$c"; done' | head -n 2)"
 game="$(sed -n 1p <<<"$pick" | cut -f1)"; cover="$(sed -n 1p <<<"$pick" | cut -f2)"; other="$(sed -n 2p <<<"$pick" | cut -f2)"
 [ -n "$game" ] && [ -n "$other" ] || { qa_skip "fewer than two games with a cover"; qa_done; }
 backup=/userdata/.qa-ui4-cover.png

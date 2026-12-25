@@ -192,6 +192,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | EMU-7 | R | PSP GPU readback modes (1.1, PR #55): the PSP test game runs with `ppsspp_skip_gpu_readbacks` disabled, enabled and texture; the option keeps its value |
 | EMU-8 | N | Preemptive Frames saved as on: the game plane is the panel's size, not larger (RetroArch patch 0017), snes9x and Beetle Supafaust when installed; QA profile |
 | EMU-10 | N | Nintendo 3DS through Pocket Native (2026-12-22): manifest/launcher/system in the image; with a game the user built (never shipped): emud picks Pocket Native, Video Driver Auto = OpenGL ES, launch = portsd emulator session, env (commit-first, NUUBOS_VIDEO, saves in the profile, shared caches in /cache (zakuro + mesa_shader_cache) filled), settings.toml renderer + 60 fps default marker, OpenGL ES in the log, quit clean; QA profile |
+| EMU-11 | N | PSP buttons: the pad probe (`tools/latency/psp-probe`, built by `fixtures/src/build.sh` in PSPSDK's container) in PPSSPP standalone sees every button, from a profile with nightly 4's wrong L/R map |
 | (planned) | S | 1 h soak per heavy core (PSP, N64, NDS, DC): no crash, temperature and fps logged |
 
 ### UI on the device (U)
@@ -206,6 +207,9 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 |---|---|---|
 | PWR-1 | R | sleep/wake x3 (rtc wake), services and Wi-Fi back, no dmesg errors |
 | PWR-2 | S | sleep/wake x20, HyperSleep, overnight drain (super standby baseline) |
+| AUD-4 | N | volume key held then released: the volume stops with it (0.25 s) |
+| SRC-1 | N | host: fixes that need a commercial game or a BIOS to see are still in the sources, for the renderer in use too (Flycast overlays, Mesa streamed textures, Saturn BIOS, NES borders) |
+| MEM-1 | N | no 2 MB pages in the services, services at most 36 MB, library scan within 1 s + 1 ms a game of CPU |
 | HW-1 | R | `tests/platform` quick on the device (display, audio, input, storage, power) |
 | HW-2 | S | `tests/platform` full |
 | MAN-1 | R | manual: buttons, sticks, volume/brightness keys, headphones, one game played 2 min |

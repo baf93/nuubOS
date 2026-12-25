@@ -14,6 +14,13 @@ if [ "$hs" = 1 ]; then
     qa_restore 'nuubos-systemctl set-hypersleep 1'
     qa_touched "HyperSleep turned off for the RTC-wake sleep test, on again after"
 fi
+# At brightness 1 the panel stayed black after a wake (GitHub #37).
+br="$(remote 'nuubos-displayctl brightness' | grep -oE '[0-9]+' | head -n1)"
+if [ -n "$br" ]; then
+    remote 'nuubos-displayctl brightness 1' >/dev/null
+    qa_restore "nuubos-displayctl brightness $br"
+    light="$(remote 'cat /sys/class/backlight/*/actual_brightness /sys/class/backlight/*/bl_power' | tr '\n' ' ')"
+fi
 for n in 1 2 3; do
     before="$(remote 'dmesg | wc -l; cat /sys/power/suspend_stats/success 2>/dev/null || grep -c "PM: suspend exit" /dev/null')"
     lines="$(head -n1 <<<"$before")"; okb="$(sed -n 2p <<<"$before")"
@@ -36,6 +43,8 @@ for n in 1 2 3; do
     check "cycle $n: kernel log clean across sleep" test -z "$bad"
     [ -n "$bad" ] && qa_log "$(head -3 <<<"$bad")"
     check "cycle $n: idle (no game started by the wake)" qa_idle
+    [ -z "$br" ] || { now="$(remote 'cat /sys/class/backlight/*/actual_brightness /sys/class/backlight/*/bl_power' | tr '\n' ' ')"
+        check "cycle $n: the backlight at 1 is as before the sleep ($light-> $now)" test "$now" = "$light"; }
     # audiod recovers a playback PCM that stopped (audio.md "Stalled
     # playback"): it must never be needed across a sleep.
     stalls="$(remote 'cat /run/nuubos/audio-stalls 2>/dev/null | wc -l')"
