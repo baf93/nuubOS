@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""nuubUI compressed (nuubui-home.sqfs), and which bytes of that file its start
-reads (nuubui-home.hot: "offset length" lines, read ahead by nuubos-first).
+"""nuubUI compressed (nuubui-home.erofs), and which parts of the program its
+start reads (nuubui-home.hot: "offset length file" lines, asked for ahead by
+nuubos-first in that order).
 
-home-image.py MKSQUASHFS TARGET_DIR ORDER_LD
+home-image.py MKFS_EROFS TARGET_DIR ORDER_LD
 
-In front of the program what it reads before its first line, for the start at
-boot (nuubos-first): its libraries (lib/, all but the C library, which the
-whole system uses) and fontconfig's settings in one file. One read in a row
+EROFS and not squashfs: mounted without a loop device, which serves one
+request at a time, and unpacked by all the cores as the blocks arrive.
+
+Beside the program what it reads before its first line, for the start at
+boot (nuubos-first): its libraries (lib/, the C library too: less than half of
+its 1.6 MB to read this way) and fontconfig's settings in one file. One read in a row
 instead of some forty files looked up one after the other.
 
 The functions of the first picture are the first in the file (order.ld,
@@ -23,36 +27,22 @@ import sys
 import tempfile
 
 BLOCK = 1 << 16
-SUPERBLOCK = 96
+# 9: 13 s on the PC, 13.6 MB; 19 takes minutes for a few percent.
+LEVEL = "9"
+# Of the constants the start reads both ends (tools/fntrace/pages.py); between
+# them are 3.7 MB of tables for breaking lines in Chinese, Japanese, Thai...
+RODATA_FIRST, RODATA_LAST = 528 << 10, 440 << 10
 
 
-# With the whole system: ld.so, and what the C library brings.
-SHARED = re.compile(r"ld-linux|libc\.so|libpthread|libdl|librt")
+# Found by its full path, and nothing in the others since glibc 2.34.
+SHARED = re.compile(r"ld-linux|libpthread|libdl|librt")
 
 
-def pack(mksquashfs, folder, image):
-    """The files of lib/ first, then the settings, then the program."""
-    files = sorted(os.path.relpath(os.path.join(d, f), folder) for d, _, fs in os.walk(folder) for f in fs)
-    first = [f for f in files if f != "nuubui-home"]
-    order = folder + ".sort"
-    with open(order, "w") as f:
-        f.writelines("%s %d\n" % (name, 1000 - i) for i, name in enumerate(first))
-    subprocess.run([mksquashfs, folder, image, "-noappend", "-no-fragments", "-sort", order, "-quiet", "-no-progress", "-all-root",
-                    "-b", str(BLOCK), "-comp", "zstd", "-Xcompression-level", "19"],
-                   check=True, stdout=subprocess.DEVNULL)
-
-
-def packed_size(mksquashfs, folder, data):
-    """Bytes the blocks of folder take in an image, of its program only data:
-    they come first, in order."""
-    with tempfile.TemporaryDirectory() as d:
-        shutil.copytree(folder, d + "/r")
-        with open(d + "/r/nuubui-home", "wb") as f:
-            f.write(data)
-        pack(mksquashfs, d + "/r", d + "/i")
-        with open(d + "/i", "rb") as f:
-            inode_table = struct.unpack_from("<Q", f.read(SUPERBLOCK), 64)[0]
-        return inode_table - SUPERBLOCK
+def pack(mkfs, folder, image):
+    if os.path.exists(image):
+        os.remove(image)
+    subprocess.run([mkfs, "-zzstd,level=" + LEVEL, "-C%d" % BLOCK, "-T0", "--all-root", "--workers=4", image, folder],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def sections(elf):
@@ -108,8 +98,8 @@ def font_settings(etc_fonts):
 
 
 def main():
-    mksquashfs, target, order = sys.argv[1:]
-    image, hot = (target + "/usr/lib/nuubos/nuubui-home." + e for e in ("sqfs", "hot"))
+    mkfs, target, order = sys.argv[1:]
+    image, hot = (target + "/usr/lib/nuubos/nuubui-home." + e for e in ("erofs", "hot"))
     with open(target + "/usr/bin/nuubui-home", "rb") as f:
         elf = f.read()
     with tempfile.TemporaryDirectory() as d:
@@ -120,26 +110,52 @@ def main():
             shutil.copy(path, folder + "/lib/" + name)
         with open(folder + "/fonts.conf", "w", encoding="utf-8") as f:
             f.write(font_settings(target + "/etc/fonts"))
-        pack(mksquashfs, folder, image)
-        write_hot(mksquashfs, folder, elf, order, image, hot)
+        pack(mkfs, folder, image)
+        write_hot(elf, order, hot, folder)
 
 
-def write_hot(mksquashfs, folder, elf, order, image, hot):
+def write_hot(elf, order, hot, folder):
     with open(order) as f:
         kb = re.search(r"functions, (\d+) KB", f.readline())
     at = sections(elf)
     # Functions are aligned: a little more than their sizes together.
     first = at[".text"][0] + int(kb.group(1)) * 1024 * 104 // 100 if kb else len(elf)
-    first = min(len(elf), (first + BLOCK - 1) // BLOCK * BLOCK)
-    last = at[".data.rel.ro"][0] // BLOCK * BLOCK
-    end = os.path.getsize(image)
-    lines = [(0, SUPERBLOCK + packed_size(mksquashfs, folder, elf[:first]))]
-    if last > first:
-        # The image's own tables and the loader's part first: nothing runs before.
-        tail = SUPERBLOCK + packed_size(mksquashfs, folder, elf[:last])
-        lines.insert(0, (tail, end - tail))
+    table, size = at[".rodata"]
+    parts = blocks([(0, first), (table, table + RODATA_FIRST), (table + size - RODATA_LAST, table + size),
+                    (at[".data.rel.ro"][0], len(elf))], len(elf))
+    # First what the kernel and the loader read before anything runs: the
+    # program's first block and its pointer tables, the libraries.
+    lines = [(a, b - a, "nuubui-home") for a, b in [(0, BLOCK)] + parts[-1:] + parts[:-1]]
+    lines[2:2] = [(0, os.path.getsize(folder + "/fonts.conf"), "fonts.conf")]
+    lines[2:2] = library_blocks(os.path.join(os.path.dirname(order), "libraries.hot"), folder)
     with open(hot, "w") as f:
-        f.writelines("%d %d\n" % line for line in lines)
+        f.writelines("%d %d %s\n" % line for line in lines)
+
+
+def library_blocks(listed, folder):
+    """The parts of the libraries the start reads; one not in the list whole."""
+    with open(listed) as f:
+        blocks = {w[0]: w[1:] for w in (line.split() for line in f) if w and w[0] != "#"}
+    out = []
+    for name in sorted(os.listdir(folder + "/lib")):
+        size = os.path.getsize(folder + "/lib/" + name)
+        for part in blocks.get(name, ["0-%d" % (size // BLOCK)]):
+            a, b = (int(x) * BLOCK for x in part.split("-"))
+            if a < size:
+                out.append((a, min(size, b + BLOCK) - a, "lib/" + name))
+    return out
+
+
+def blocks(parts, end):
+    """The parts in whole blocks, those that touch as one."""
+    found = []
+    for a, b in parts:
+        a, b = a // BLOCK * BLOCK, min(end, (b + BLOCK - 1) // BLOCK * BLOCK)
+        if found and a <= found[-1][1]:
+            found[-1] = (found[-1][0], max(b, found[-1][1]))
+        else:
+            found.append((a, b))
+    return found
 
 
 main()

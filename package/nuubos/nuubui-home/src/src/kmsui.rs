@@ -352,6 +352,10 @@ impl Platform for Kms {
                     unsafe { screen::gamewl_start(out.card.0.as_raw_fd()) };
                     if let Ok(card) = out.card.0.try_clone() { nuubos_quick_menu::start_inside(card.into()); }
                     eprintln!("nuubui-home: kms: first frame, uptime {}", uptime());
+                    /* The start's length, for tests/qa BOOT-7: the first nuubUI of this boot. */
+                    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open("/run/nuubos/home-shown") {
+                        let _ = std::io::Write::write_all(&mut f, format!("{}\n", uptime()).as_bytes());
+                    }
                 }
             }
             if stats && frames > 0 && since.elapsed() > Duration::from_secs(1) {
@@ -426,7 +430,12 @@ fn scale() -> f32 { unsafe { screen::screen_scale120() as f32 / 120.0 } }
 
 /* NUUBOS_UI_TRACE: where the time from exec to the first picture goes. */
 pub fn mark(what: &str) {
-    if std::env::var_os("NUUBOS_UI_TRACE").is_some() { eprintln!("nuubui-home: kms: mark up {} {what}", uptime()); }
+    if std::env::var_os("NUUBOS_UI_TRACE").is_none() { return; }
+    /* This thread so far: at work itself and in the kernel, pages it had to wait for. */
+    let stat = std::fs::read_to_string("/proc/thread-self/stat").unwrap_or_default();
+    let f: Vec<&str> = stat.rsplit(')').next().unwrap_or("").split(' ').collect();
+    let of = |i: usize| f.get(i).copied().unwrap_or("");
+    eprintln!("nuubui-home: kms: mark up {} {what} (user {}0 system {}0 ms, pages {}+{})", uptime(), of(12), of(13), of(8), of(10));
 }
 
 extern "C" {

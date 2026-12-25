@@ -1,0 +1,15 @@
+# Written by tools/fntrace/order.py libraries: which 64 KB blocks of its libraries nuubUI's
+# start reads. An old list costs a little speed and nothing else.
+libpng16.so.16 0-0 3-3
+libbz2.so.1.0 0-1
+libz.so.1 0-1
+libexpat.so.1 0-2
+libfreetype.so.6 0-0 10-11
+libffi.so.8 0-0
+libc.so.6 0-16 18-21 24-24
+libm.so.6 0-1 3-10
+libgcc_s.so.1 0-1
+libfontconfig.so.1 0-3 5-7
+libdrm.so.2 0-1
+libxkbcommon.so.0 0-0 5-5
+libwayland-server.so.0 0-1

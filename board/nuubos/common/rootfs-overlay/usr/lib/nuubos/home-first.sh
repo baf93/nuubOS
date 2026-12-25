@@ -15,3 +15,6 @@ echo "$!" > /run/nuubos/ui-bootstrap.pid
 nuubos_storage_early_begin
 : > /run/nuubos/ui-first
 nuubos_storage_early
+# Up to here one block of inodes at a time (extlinux.conf, first.c): the usual 32,
+# 128 KB for each folder looked into, kept Home waiting. Now they pay off.
+for F in /sys/fs/ext4/*/inode_readahead_blks; do echo 32 > "$F"; done

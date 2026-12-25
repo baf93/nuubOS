@@ -1,0 +1,9 @@
+# nuubUI's image without a loop device: that one serves one request at a time,
+# and what is there already waits behind what is still on its way from the card.
+CONFIG_EROFS_FS=y
+CONFIG_EROFS_FS_BACKED_BY_FILE=y
+CONFIG_EROFS_FS_ZIP=y
+CONFIG_EROFS_FS_ZIP_ZSTD=y
+CONFIG_EROFS_FS_PCPU_KTHREAD=y
+# CONFIG_EROFS_FS_XATTR is not set
+# CONFIG_EROFS_FS_ZIP_LZMA is not set

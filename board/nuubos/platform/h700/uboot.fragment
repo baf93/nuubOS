@@ -21,3 +21,6 @@ CONFIG_SILENT_U_BOOT_ONLY=y
 CONFIG_SPL_SILENT_CONSOLE=y
 # CONFIG_SPL_BANNER_PRINT is not set
 CONFIG_SKIP_EARLY_DM=y
+
+# spl_board_init(): the card that is up already is kept (patch 0017).
+CONFIG_SPL_BOARD_INIT=y

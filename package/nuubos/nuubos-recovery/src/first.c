@@ -28,7 +28,6 @@
 #include <signal.h>
 #include <linux/i2c.h>
 #include <linux/i2c-dev.h>
-#include <linux/loop.h>
 #include <linux/random.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,8 +48,10 @@
 #define SELF "/usr/sbin/nuubos-first"
 #define EARLY_PID "/run/nuubos/ui-early.pid"
 #define EARLY_CODE "/run/nuubos/ui-early.code"
-#define IMAGE "/usr/lib/nuubos/nuubui-home.sqfs"
+#define IMAGE "/usr/lib/nuubos/nuubui-home.erofs"
 #define PLAIN "/usr/bin/nuubui-home"
+#define IMAGE_FOLDER "/run/nuubos/ui-image"
+#define IMAGE_LIBRARIES IMAGE_FOLDER "/lib"
 
 static const char *root = "";
 
@@ -257,11 +258,13 @@ static void seed_random(void)
 	close(fd);
 }
 
-/* One request reads at most the device's window: piece by piece. */
+/* One request reads at most the file system's window: piece by piece. */
+#define WINDOW (1 << 20)
+
 static void read_range(int fd, off_t from, off_t length)
 {
-	for (off_t end = from + length; from < end; from += 1 << 20)
-		posix_fadvise(fd, from, end - from < 1 << 20 ? end - from : 1 << 20, POSIX_FADV_WILLNEED);
+	for (off_t end = from + length; from < end; from += WINDOW)
+		posix_fadvise(fd, from, end - from < WINDOW ? end - from : WINDOW, POSIX_FADV_WILLNEED);
 }
 
 /* This program, whole: a page of it that is not there yet would wait behind all
@@ -311,37 +314,74 @@ static void read_files(const char *const files[])
 	}
 }
 
-/* What Home's start reads, in the order it is asked for; back when it is there,
- * so that the rest of the boot does not read from the card before. Of nuubUI's image
- * only the parts its first picture needs (nuubui-home.hot, written with the
- * image: "offset length" lines), 4 of 12 MB; without that list all of it. */
-static void read_ahead(void)
+/* The image's files, the program first. A block of it holds ~200 KB of the
+ * program: with the usual window of 128 KB most were read twice. A file keeps the
+ * window it was opened with, so only these have the large one, not nuubUI's own. */
+static int image_file[32], image_files;
+static char image_name[32][64];
+
+static void open_image(void)
+{
+	static const char *const files[] = { IMAGE_FOLDER "/nuubui-home", IMAGE_LIBRARIES "/*", IMAGE_FOLDER "/fonts.conf" };
+	glob_t bdi, g;
+
+	if (glob("/sys/class/bdi/erofs-*/read_ahead_kb", 0, NULL, &bdi) == 0)
+		write_text(bdi.gl_pathv[0], "1024");
+	for (size_t i = 0; i < sizeof(files) / sizeof(*files); i++) {
+		if (glob(files[i], 0, NULL, &g) == 0) {
+			for (size_t k = 0; k < g.gl_pathc && image_files < 32; k++) {
+				int fd = open(g.gl_pathv[k], O_RDONLY | O_CLOEXEC);
+
+				if (fd < 0)
+					continue;
+				snprintf(image_name[image_files], sizeof(image_name[0]), "%s",
+					 g.gl_pathv[k] + strlen(IMAGE_FOLDER "/"));
+				image_file[image_files++] = fd;
+			}
+		}
+		globfree(&g);
+	}
+	if (bdi.gl_pathc)
+		write_text(bdi.gl_pathv[0], "128");
+	globfree(&bdi);
+}
+
+/* What Home's start reads, in the order it needs it; back when it is there, so
+ * that the rest of the boot does not read from the card before. Of the program
+ * in the image only the parts its first picture needs (nuubui-home.hot, written
+ * with the image: "offset length file" lines); without that list all of it. EROFS
+ * unpacks them on all cores as they arrive. */
+static void read_ahead(const char *binary)
 {
 	static const char *const first_files[] = {
-		"/lib/ld-linux-aarch64.so.1", "/lib/libc.so.6", "/usr/bin/nuubos-splash", "/usr/lib/libdrm.so.2",
-		/* For fontconfig; its settings and nuubUI's libraries are in the image. */
+		"/lib/ld-linux-aarch64.so.1", "/usr/bin/nuubos-splash",
+		/* For fontconfig; its settings are in the image. */
 		"/var/lib/fontconfig/*-12", "/usr/share/fonts/cantarell/Cantarell-[BR]*[dr].otf", NULL,
 	};
-	long long from, length;
-	int fd, parts = 0;
-	FILE *hot;
+	long long from = 0, length = 0;
+	char name[64];
+	int fd = -1, k;
+	FILE *hot = image_files ? fopen(at("/usr/lib/nuubos/nuubui-home.hot"), "re") : NULL;
 
-	hot = fopen(at("/usr/lib/nuubos/nuubui-home.hot"), "re");
-	fd = open(at(IMAGE), O_RDONLY | O_CLOEXEC);
-	if (fd >= 0) {
-		/* Its first part is what mounting it reads. */
-		while (hot && fscanf(hot, "%lld %lld", &from, &length) == 2) {
-			read_range(fd, from, length);
-			if (!parts++)
-				read_files(first_files);
-		}
-		if (!parts)
-			from = 0, length = lseek(fd, 0, SEEK_END), read_range(fd, from, length);
-		wait_range(fd, from, length);
-		close(fd);
+	/* Small, and waited for early: they would come after 4 MB of the program. */
+	read_files(first_files);
+	while (hot && fscanf(hot, "%lld %lld %63s", &from, &length, name) == 3) {
+		for (k = 0; k < image_files && strcmp(image_name[k], name); k++)
+			;
+		if (k == image_files)
+			continue;
+		fd = image_file[k];
+		read_range(fd, from, length);
 	}
 	if (hot)
 		fclose(hot);
+	if (fd < 0) {
+		fd = open(at(binary), O_RDONLY | O_CLOEXEC);
+		if (fd < 0)
+			return;
+		from = 0, length = lseek(fd, 0, SEEK_END), read_range(fd, from, length);
+	}
+	wait_range(fd, from, length);
 }
 
 /* What the scripts after it read. */
@@ -424,11 +464,7 @@ static pid_t start(const char *const argv[])
  * it, unless the plain one is newer or this does not work. */
 static const char *program(void)
 {
-	struct loop_config loop = { .info = { .lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR } };
-	static const char where[] = "/run/nuubos/ui-image";
 	struct stat image, plain;
-	char device[32];
-	int control, number, fd, ok;
 
 	if (*root || stat(IMAGE, &image) || !image.st_size)
 		return PLAIN;
@@ -436,25 +472,15 @@ static const char *program(void)
 				     (plain.st_mtim.tv_sec == image.st_mtim.tv_sec &&
 				      plain.st_mtim.tv_nsec > image.st_mtim.tv_nsec)))
 		return PLAIN;
-	control = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
-	number = control < 0 ? -1 : ioctl(control, LOOP_CTL_GET_FREE);
-	if (control >= 0)
-		close(control);
-	if (number < 0)
+	mkdir(IMAGE_FOLDER, 0755);
+	/* The file itself, without a loop device; past the page cache, or its
+	 * requests would be served one after the other. */
+	if (mount(IMAGE, IMAGE_FOLDER, "erofs", MS_RDONLY, "directio"))
 		return PLAIN;
-	snprintf(device, sizeof(device), "/dev/loop%d", number);
-	fd = open(device, O_RDWR | O_CLOEXEC);
-	loop.fd = (unsigned int)open(IMAGE, O_RDONLY | O_CLOEXEC);
-	snprintf((char *)loop.info.lo_file_name, sizeof(loop.info.lo_file_name), "%s", IMAGE);
-	mkdir(where, 0755);
-	ok = fd >= 0 && (int)loop.fd >= 0 && ioctl(fd, LOOP_CONFIGURE, &loop) == 0 &&
-	     mount(device, where, "squashfs", MS_RDONLY, NULL) == 0;
-	/* Without the mount the loop device frees itself here. */
-	if (fd >= 0)
-		close(fd);
-	if ((int)loop.fd >= 0)
-		close((int)loop.fd);
-	return ok && !access("/run/nuubos/ui-image/nuubui-home", X_OK) ? "/run/nuubos/ui-image/nuubui-home" : PLAIN;
+	if (access(IMAGE_FOLDER "/nuubui-home", X_OK))
+		return PLAIN;
+	open_image();
+	return IMAGE_FOLDER "/nuubui-home";
 }
 
 /* What nuubos-ui-direct run does before nuubUI. */
@@ -525,8 +551,8 @@ static int start_home(const char *binary)
 		setenv("XDG_RUNTIME_DIR", wayland, 1);
 		/* nuubUI forgets them once they are used (main.rs). */
 		if (packed) {
-			setenv("LD_LIBRARY_PATH", "/run/nuubos/ui-image/lib", 1);
-			setenv("FONTCONFIG_FILE", "/run/nuubos/ui-image/fonts.conf", 1);
+			setenv("LD_LIBRARY_PATH", IMAGE_LIBRARIES, 1);
+			setenv("FONTCONFIG_FILE", IMAGE_FOLDER "/fonts.conf", 1);
 		}
 		/* For whoever measures the start: the marks go to ui-direct.log. */
 		if (exists("/state/ui-trace"))
@@ -594,7 +620,7 @@ static int first(void)
 		return 1;
 	if (!mounted("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755"))
 		return 1;
-	if (!mounted(device, "/state", "ext4", MS_NOATIME, NULL))
+	if (!mounted(device, "/state", "ext4", MS_NOATIME, "inode_readahead_blks=1"))
 		return 1;
 	mkdir(at("/dev/shm"), 0755);
 	if (!mounted("tmpfs", "/tmp", "tmpfs", 0, "mode=1777") || !mounted("tmpfs", "/dev/shm", "tmpfs", 0, "mode=1777"))
@@ -607,30 +633,30 @@ static int first(void)
 	if (read_text(governor, text, sizeof(text))[0] && !write_text("/run/nuubos/boot-governor", text))
 		write_text(governor, "performance");
 	seed_random();
-	/* All that reads or writes a little comes before the reading ahead: it
-	 * would wait for the whole of that. */
 	binary = program();
 	prepared = prepare_home() == 0;
-	if (!*root) {
-		reader = fork();
-		if (reader == 0) {
-			read_ahead();
-			_exit(0);
-		}
-		if (maybe_charger() && system("/usr/bin/nuubos-charge --check >/dev/null 2>&1"))
-			return 1;
-	}
+	if (!*root && maybe_charger() && system("/usr/bin/nuubos-charge --check >/dev/null 2>&1"))
+		return 1;
 	mkdir(at("/run/nuubos/user"), 0755);
 	if (*user && write_text("/run/nuubos/user/active", user))
 		return 1;
 	write_text("/run/nuubos/booting", "");
-	if (!*root) {
-		/* Lights the display (0.3 s) while Home loads. */
-		start((const char *const[]){ "/usr/bin/nuubos-splash", "--kms", "boot", NULL });
-	}
 	/* Not started: home-first.sh does it, the usual way. */
 	if (prepared && (!*root || exists(PLAIN)))
 		start_home(binary);
+	if (!*root) {
+		/* Lights the display (0.3 s) while Home loads, with Home's libraries. */
+		if (strcmp(binary, PLAIN))
+			setenv("LD_LIBRARY_PATH", IMAGE_LIBRARIES, 1);
+		start((const char *const[]){ "/usr/bin/nuubos-splash", "--kms", "boot", NULL });
+		unsetenv("LD_LIBRARY_PATH");
+		/* Last: what the two look up themselves would wait behind it. */
+		reader = fork();
+		if (reader == 0) {
+			read_ahead(binary);
+			_exit(0);
+		}
+	}
 	write_text("/run/nuubos/home-first", "");
 	if (reader > 0)
 		waitpid(reader, NULL, 0);
