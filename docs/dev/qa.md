@@ -50,7 +50,7 @@ The test consoles are also used to play (the RG40XX-V is Eli's console). The run
 - HOST-1 first run: 24/26; `scraper.py` failed "libraryd shows metadata + cover" (a race in the test: libraryd adds the cover ~0.1 s after the job; fixed with a wait, it fails before 9e440ad too), `cast.py` needs `NUUBOS_CAST_SESSION` (a host build of nuubos-cast-session: build it in the container; SKIP until then).
 - Next: UI-1 (needs uinput-nav/drm-grab on the console: in the image or pushed by the runner to /tmp), HOST-2/3 (cargo test, ui-shot goldens), OTA-3 with the release key, PWR-1 (only on a dev console: a HyperSleep wake needs the power key), DIAG-1 (no CLI to create the report yet: find what the UI calls).
 
-- Minimal stack (branch `minimal-stack`, written 2026-12-24, never run on a console): MIN-1 (Home: one process, no Mesa, memory, wakeups, planes), MIN-2 (a game: memory given back, fps, menu over it, Home back), MIN-3 rc (three crashes -> labwc -> back), MIN-4 rc (scrolling at 60). They skip on labwc. `ui_direct`, `qm_pid`, `ui_compositor` in `lib/ui.sh`: the other UI tests run on both stacks; `ui_shot` uses `nuubos-screenshot` there, because the menu has its own plane. Budgets: `QA_DIRECT_HOME_MB` (40), `QA_DIRECT_GAME_MB` (25), `QA_DIRECT_WAKES` (15), first guesses from the PC.
+- Minimal stack (branch `minimal-stack`, written 2026-12-24, never run on a console): MIN-1 (Home: one process, no Mesa, memory, wakeups, planes), MIN-2 (a game: memory given back, fps, menu over it, Home back), MIN-3 rc (three crashes -> labwc -> back), MIN-4 rc (scrolling at 60). They skip on labwc. `ui_direct`, `qm_pid`, `ui_compositor` in `lib/ui.sh`: the other UI tests run on both stacks; `ui_shot` uses `nuubos-screenshot` there, because the menu has its own plane. Budgets: `QA_DIRECT_HOME_MB` (38, lower it with each gain), `QA_DIRECT_GAME_MB` (25), `QA_DIRECT_WAKES` (15), first guesses from the PC.
 - `game-settings.py` failed about once in twelve under load (2026-12-24): emud's child still had emud's SIGTERM handler until its exec, so a game closed at once after its launch was not stopped (`fork_child()`); the rest were half-written files of the fake emulators, now renamed into place. 60 runs, 12 at a time: 0 failures (36 more with the no-GPU checks added: 0).
 
 ## Coverage (user 2026-11-30: as fast as possible, close to 100 %, the suite evolves with every change)
@@ -206,10 +206,12 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | ID | Level | Check |
 |---|---|---|
 | PWR-1 | R | sleep/wake x3 (rtc wake), services and Wi-Fi back, no dmesg errors |
+| PWR-6 | N | Hold Power to Turn On: each value in the AXP717 (REG 26 bits 1:0), the other key times untouched, kept in the settings |
 | PWR-2 | S | sleep/wake x20, HyperSleep, overnight drain (super standby baseline) |
 | AUD-4 | N | volume key held then released: the volume stops with it (0.25 s) |
 | SRC-1 | N | host: fixes that need a commercial game or a BIOS to see are still in the sources, for the renderer in use too (Flycast overlays, Mesa streamed textures, Saturn BIOS, NES borders) |
 | MEM-1 | N | no 2 MB pages in the services, services at most 36 MB, library scan within 1 s + 1 ms a game of CPU |
+| MEM-2 | N | beside a GBA game: Home and services within their memory, CPU of all that is not the game |
 | HW-1 | R | `tests/platform` quick on the device (display, audio, input, storage, power) |
 | HW-2 | S | `tests/platform` full |
 | MAN-1 | R | manual: buttons, sticks, volume/brightness keys, headphones, one game played 2 min |

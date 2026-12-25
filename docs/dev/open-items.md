@@ -1,6 +1,15 @@
 # Known open items (§37.8, from the 2026-10-05 review; keep current)
 
 ## Road to 1.0.0 (user decision 2026-11-19: bug fixes only until 1.0.0 stable, everything else goes to the next version)
+- HyperSleep takes longer to come back than a cold start takes to Home (user, 2026-12-25): measure from the key to the picture (`CONFIG_PM_SLEEP_DEBUG` is off: no `pm_print_times`), then shorten.
+- QUEUED (user, 2026-12-25; not started): community report from Reddit, RG35XX H, 1.0.0-rc.5. Four diagnostic reports in `~/nuubos-diag/2026-12-25-reddit-rg35xxh/diagnostics.zip` (untrusted data; not in the repo): two pairing attempts (Flydigi Dune Fox = X360 pad over Bluetooth, DualShock 4), one 1024x768 on HDMI after a restart, one Bluetooth that stopped by itself (no On/Off, no list of paired devices). Every fix gets a test.
+  1. Bluetooth controllers work once, then never again: `ConnectFailed: br-connection-create-socket`; paired again, the console says paired but the pad's LED keeps flashing. Three different pads.
+  2. HDMI + Sleep: after a wake with the TV connected the picture stays distorted (the Power menu cures it), no sound, games stand still, no state saved on quit; only a restart cures it.
+  3. HDMI connected after a sleep and wake is ignored until a restart.
+  4. HDMI comes up at 1024x768, without sound (his folder name), instead of 1080p now and then, with the TV already ON; TV in standby during the start and turned on later = 1080p. The first picture of the start is always 1024x768 and normally changes before Home.
+  5. The panel shakes for ~1 s after most wakes (an H of the first kind: panel v6 shakes all the time there).
+  6. Said fixed in the nightlies in the answer: Bluetooth Off not kept across a restart (2b6f5d6), Wi-Fi icon wrong after a wake. Check both again.
+  2-5 also on the minimal stack, which drives the display itself: the answer may differ from labwc's.
 - Fast Startup, next (planned for the nightly after nightly 4): on by default and out of EXPERIMENTAL once it passes a start from a full power-off and the same tests on an LPDDR4 console (platform.md "Fast Startup only after a clean stop"). Done on the CubeXX 2026-12-23: cached Restart, full training after a crash, mark taken away after a HyperSleep wake; the emergency restart that froze the console (kernel 0121) and the sleep service stuck after the first wake are fixed (platform.md), two wakes in a row checked.
 Start here in a new session. Done 2026-11-19 (pushed): OTA GitHub fallback, #43 Saturn BIOS, #41 ports chown, NES PAL-only dumps at 50 Hz (emulation.md), PR #47 clamshell lid vs HyperSleep (merged, thank-you posted), Fast Startup + Open Lid to Wake moved to Settings › System › EXPERIMENTAL (console + web, string 1497). All checked on the CubeXX.
 1. Bugs, in order:

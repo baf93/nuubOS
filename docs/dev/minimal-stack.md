@@ -689,6 +689,9 @@ After the evening of play (2026-12-25), also for nightly 5:
 
 Order decided by the maintainer: first finish the boot (2 s), then all of these.
 
+## On for everyone (user, 2026-12-25)
+From nightly 5 the minimal stack and Fast Startup are on by default ("è una nightly quindi si sperimenta"). Off: `nuubos-ui-direct off` (writes `/state/ui-labwc`; the old `/state/ui-direct` means nothing now), the Fast Startup switch (`FAST_START=0`). labwc stays as the net: safe mode, two failed starts in a row.
+
 ## Boot time limit (user, 2026-12-25)
 Power button to Home in at most **2.5 s**, on every change from here on. It is a
 limit, not a target to beat: once the current round is in, stability of the new
