@@ -1,0 +1,27 @@
+From: nuubOS <dev@nuubos>
+Subject: [PATCH] linking: rescan after a link that failed to activate
+
+Moving a playing stream to another sink (HDMI plugged in during a game)
+sometimes fails: "PipeWire links failed to activate". Nothing asked for
+another scan, so the stream stayed without a sink, its client waited for
+its audio for good and the game was frozen until the TV was unplugged.
+Tries are already limited to five per target (failed_count).
+
+Signed-off-by: nuubOS <dev@nuubos>
+---
+--- a/src/scripts/linking/link-target.lua
++++ b/src/scripts/linking/link-target.lua
+@@ -134,6 +134,13 @@
+                 si_flags.peer_id = nil
+               end
+               l:remove ()
++              -- nuubOS: try again (at most 5 times, see above), else the stream
++              -- has no sink until something else changes. Not at once: its
++              -- ports are being made again, and tries without them fail.
++              Core.timeout_add (200, function ()
++                source:call ("schedule-rescan", "linking")
++                return false
++              end)
+             else
+               si_flags.failed_peer_id = nil
+               if si_flags.peer_id == nil then

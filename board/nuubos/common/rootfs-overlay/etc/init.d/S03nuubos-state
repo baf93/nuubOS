@@ -106,6 +106,16 @@ init_config()
 {
     CONFIG="$STATE_DIR/config/nuubos.conf"
 
+    #
+    # Damaged (a power cut, a bad card: empty, or without its version): set
+    # aside and written again, never a reason to stop the start.
+    #
+    if [ -f "$CONFIG" ] && ! grep -q '^NUUBOS_CONFIG_VERSION=[0-9]' "$CONFIG"; then
+        mkdir -p "$STATE_DIR/recovery"
+        mv "$CONFIG" "$STATE_DIR/recovery/nuubos.conf.damaged" || return 1
+        log "damaged config set aside"
+    fi
+
     if [ ! -f "$CONFIG" ]; then
         cat > "$CONFIG" <<'CONFIG_EOF'
 NUUBOS_CONFIG_VERSION=6
@@ -114,6 +124,15 @@ USER_LOGIN_MODE=AUTO
 POWER_MODE=AUTO
 SETUP_COMPLETE=0
 CONFIG_EOF
+        #
+        # Users without a config: the config was lost, not a new console. The
+        # initial setup there looked like every game and save was gone
+        # (Discord 1585794199238742107).
+        #
+        if ls "$USERS_DIR"/*/profile.conf >/dev/null 2>&1; then
+            sed -i 's/^SETUP_COMPLETE=.*/SETUP_COMPLETE=1/' "$CONFIG"
+            log "config lost, users kept"
+        fi
     else
         VERSION="$(sed -n 's/^NUUBOS_CONFIG_VERSION=//p' "$CONFIG" | head -n 1)"
 
@@ -478,8 +497,8 @@ init_users()
                 log "adopted existing user $DEFAULT_USER as default"
                 ;;
             *)
-                log "DEFAULT_USER missing with multiple profiles"
-                return 1
+                DEFAULT_USER="$FIRST_USER"
+                log "no DEFAULT_USER: $DEFAULT_USER of $USER_COUNT profiles"
                 ;;
         esac
 

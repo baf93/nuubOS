@@ -109,6 +109,7 @@ case "${1:-}" in
         rm -f /run/nuubos/booting
         start_ui
         restore_scheduler
+        [ "$1" = start ] && (sleep 4; nice -n 19 sh /usr/lib/nuubos/warm-games.sh) </dev/null >/dev/null 2>&1 &
         ;;
     early)
         start_ui

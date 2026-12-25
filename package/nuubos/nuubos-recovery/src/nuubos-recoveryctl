@@ -106,8 +106,11 @@ repair()
     mkdir -p "$STATE/config"
 
     if [ ! -f "$conf" ]; then
-        # No config at all: a pending OOB is the only valid recreated state.
-        { config_defaults; echo "SETUP_COMPLETE=0"; } > "$conf" && changed=1
+        # No config at all: with users it was lost (never the initial setup
+        # again, S03nuubos-state does the same), without any a new console.
+        setup=0
+        for d in "$STATE"/users/*/profile.conf; do [ -f "$d" ] && setup=1; done
+        { config_defaults; echo "SETUP_COMPLETE=$setup"; } > "$conf" && changed=1
         log "recreated nuubos.conf"
     else
         # Duplicate keys make awk/sed readers disagree: keep the last value.
