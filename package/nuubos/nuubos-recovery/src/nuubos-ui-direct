@@ -25,7 +25,7 @@ WAYLAND="$RUN/wayland-runtime"
 SUPERVISOR="${NUUBOS_UI_SUPERVISOR:-/usr/bin/nuubos-ui-supervisor}"
 NIGHTLIGHT="${NUUBOS_NIGHTLIGHT:-/usr/bin/nuubos-nightlight}"
 PLAIN="${NUUBOS_UI_PLAIN:-/usr/bin/nuubui-home}"
-IMAGE="${NUUBOS_UI_IMAGE:-/usr/lib/nuubos/nuubui-home.sqfs}"
+IMAGE="${NUUBOS_UI_IMAGE:-/usr/lib/nuubos/nuubui-home.erofs}"
 READY_S="${NUUBOS_DIRECT_READY:-30}"
 STEADY="${NUUBOS_DIRECT_STEADY:-20}"
 TRIES_MAX=2
@@ -63,7 +63,7 @@ binary()
     M="$RUN/ui-image"
     if [ -s "$IMAGE" ] && ! [ "$PLAIN" -nt "$IMAGE" ]; then
         mkdir -p "$M"
-        [ -x "$M/nuubui-home" ] || mount -t squashfs -o loop,ro "$IMAGE" "$M" 2>/dev/null
+        [ -x "$M/nuubui-home" ] || mount -t erofs -o ro,directio "$IMAGE" "$M" 2>/dev/null
         [ -x "$M/nuubui-home" ] && { echo "$M/nuubui-home"; return; }
     fi
     echo "$PLAIN"

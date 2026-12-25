@@ -1,0 +1,259 @@
+From: nuubOS
+Subject: [PATCH] sunxi: h700: the SPL with its caches, the card started once
+
+With Fast Startup the SPL took 0.61 s, now 0.13 (CubeXX, 2026-12-25): the
+known DRAM set-up is checked on 4 KiB instead of 32 (0.3 s), U-Boot is loaded
+with the data cache and the MMU on (0.17 s), and the card that gave the DRAM
+blob is not started a second time (25 ms). The DRAM is still set up and
+trained with the caches off.
+
+Net under it: a start that goes this way leaves 0x5a5a0050/51 in RTC GP6 until
+U-Boot proper answers (0x60/0x24); if it did not, the next start goes the old
+way. docs/dev/platform.md.
+
+--- a/arch/arm/mach-sunxi/board.c
++++ b/arch/arm/mach-sunxi/board.c
+@@ -51,12 +51,28 @@
+ #ifdef CONFIG_ARM64
+ #include <asm/armv8/mmu.h>
+ 
++#ifdef CONFIG_XPL_BUILD
++#define SUNXI_MMIO_START	0x200000UL
++#else
++#define SUNXI_MMIO_START	0UL
++#endif
++
+ static struct mm_region sunxi_mem_map[] = {
++#ifdef CONFIG_XPL_BUILD
+ 	{
+-		/* SRAM, MMIO regions */
++		/* The SPL runs from SRAM: device memory is not executable. */
+ 		.virt = 0x0UL,
+ 		.phys = 0x0UL,
+-		.size = 0x40000000UL,
++		.size = 0x200000UL,
++		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) |
++			 PTE_BLOCK_INNER_SHARE
++	},
++#endif
++	{
++		/* SRAM, MMIO regions */
++		.virt = SUNXI_MMIO_START,
++		.phys = SUNXI_MMIO_START,
++		.size = 0x40000000UL - SUNXI_MMIO_START,
+ 		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
+ 			 PTE_BLOCK_NON_SHARE
+ 	}, {
+@@ -475,6 +491,32 @@
+ 	return result;
+ }
+ 
++#ifdef CONFIG_NUUBOS_H700_VENDOR_DRAM
++/*
++ * RTC GP6 (dram_sun50i_h616.c, H700_BLOB_STEP): where the last start got to.
++ * One that used the caches here and never reached U-Boot proper, or that
++ * stopped in the known DRAM set-up, is followed by one the slow old way.
++ */
++#define H700_STEP_REG		0x07000118UL
++#define H700_STEP_TESTED	0x5a5a0024	/* known DRAM setup in use */
++#define H700_STEP_LEAVING	0x5a5a0050	/* + 1: known DRAM setup */
++
++static bool h700_careful __section(".data");
++
++static bool h700_last_start_failed(void)
++{
++	u32 step = readl((void *)H700_STEP_REG);
++
++	return (step & ~1U) == H700_STEP_LEAVING ||
++	       (step >= 0x5a5a0020 && step < H700_STEP_TESTED) ||
++	       step == 0x5a5a0026 || step == 0x5a5a0027;
++}
++
++/* dram_sun50i_h616.c */
++void h700_card_keep(void);
++void h700_card_back(void);
++#endif
++
+ void board_init_f(ulong dummy)
+ {
+ 	sunxi_sram_init();
+@@ -483,6 +525,12 @@
+ 	tzpc_init();
+ 
+ 	timer_init();
++#ifdef CONFIG_NUUBOS_H700_VENDOR_DRAM
++	/* Off again wherever the DRAM is set up or trained. */
++	h700_careful = h700_last_start_failed();
++	if (!h700_careful)
++		icache_enable();
++#endif
+ 	clock_init();
+ 	gpio_init();
+ #ifdef CONFIG_NUUBOS_H700_VENDOR_DRAM
+@@ -522,14 +570,45 @@
+ 	 * off and invalidated again before the jump to BL31
+ 	 * (spl_board_prepare_for_boot() below), so BL31 starts as before.
+ 	 */
++#ifdef CONFIG_NUUBOS_H700_VENDOR_DRAM
++	if (h700_careful) {
++		icache_enable();
++		return;
++	}
++	h700_card_keep();
++#endif
+ 	icache_enable();
++	/*
++	 * And the data cache with the MMU, for loading U-Boot: reading and
++	 * copying its 450 KB uncached took 0.19 s. The tables lie above the
++	 * SPL's stack, which nothing loads over.
++	 */
++	gd->arch.tlb_addr = CONFIG_SPL_STACK_R_ADDR + 0x10000;
++	gd->arch.tlb_size = get_page_table_size();
++	dcache_enable();
+ #endif
+ }
+ 
++#ifdef CONFIG_NUUBOS_H700_VENDOR_DRAM
++/* After crt0 has cleared .bss. */
++void spl_board_init(void)
++{
++	h700_card_back();
++}
++#endif
++
+ #ifdef CONFIG_ARM64
+ /* PaperPlane: called by board_init_r() just before the jump to BL31. */
+ void spl_board_prepare_for_boot(void)
+ {
++#ifdef CONFIG_NUUBOS_H700_VENDOR_DRAM
++	/* U-Boot proper says it got there (board_init). */
++	if (!h700_careful)
++		writel(H700_STEP_LEAVING |
++		       (readl((void *)H700_STEP_REG) == H700_STEP_TESTED),
++		       (void *)H700_STEP_REG);
++#endif
++	dcache_disable();
+ 	icache_disable();
+ 	invalidate_icache_all();
+ }
+--- a/arch/arm/mach-sunxi/dram_sun50i_h616.c
++++ b/arch/arm/mach-sunxi/dram_sun50i_h616.c
+@@ -3658,6 +3658,8 @@
+  */
+ #define H700_BLOB_STEP(n)	writel(0x5a5a0020 | (n), (void *)H700_RESUME_STEP_REG)
+ 
++static bool h700_card_ready __section(".data"), h700_card_kept __section(".data");
++
+ /* para from the boot card's blob of this SoC and these RTC parameters. */
+ static bool h700_blob_load(void)
+ {
+@@ -3705,9 +3707,33 @@
+ 		return false;
+ 	H700_BLOB_STEP(2);
+ 	para = b->para;
++	h700_card_ready = true;
+ 	return true;
+ }
+ 
++/*
++ * The card is up already (h700_blob_load): starting it a second time to
++ * load U-Boot cost 25 ms. What is known of it is the SPL's .bss, which crt0
++ * clears in between; it waits in DRAM meanwhile. The struct mmc itself is
++ * in the early malloc pool in SRAM, which nobody uses again.
++ */
++#define H700_CARD_DRAM		(CONFIG_SPL_STACK_R_ADDR + 0x8000)
++
++void h700_card_keep(void)
++{
++	if (!h700_card_ready)
++		return;
++	memcpy((void *)H700_CARD_DRAM, __bss_start, __bss_end - __bss_start);
++	h700_card_kept = true;
++}
++
++void h700_card_back(void)
++{
++	/* Not kept (a careful start): crt0 has cleared .bss, all as new. */
++	if (h700_card_kept)
++		memcpy(__bss_start, (void *)H700_CARD_DRAM, __bss_end - __bss_start);
++}
++
+ static void __noreturn h700_resume(void)
+ {
+ 	const struct h700_resume_block *blk = (void *)H700_RESUME_BLOCK;
+@@ -3742,6 +3768,7 @@
+ 		writel(0x5a5a00f4, (void *)H700_RESUME_STEP_REG);
+ 		reset_cpu();
+ 	}
++	icache_disable();
+ 	h700_resume_mode = true;
+ 	ok = mctl_core_init(&para, &config);
+ 	h700_resume_mode = false;
+@@ -3820,7 +3847,11 @@
+ 	h700_dram_runtime.current_tpr13 = readl((void *)H700_RESUME_TPR13);
+ 
+ 	/* The whole trained setup: GP1-GP4 alone are not enough. */
+-	if (!h700_blob_load() || !mctl_core_init(&para, config))
++	if (!h700_blob_load())
++		goto fail;
++	/* The DRAM set-up itself at the speed it was written for. */
++	icache_disable();
++	if (!mctl_core_init(&para, config))
+ 		goto fail;
+ 	H700_BLOB_STEP(3);
+ 	size_mib = h700_vendor_finalize_size();
+@@ -3828,13 +3859,20 @@
+ 		goto fail;
+ 	if (!(h700_dram_runtime.current_tpr13 & BIT(27)))
+ 		mctl_set_master_priority();
+-	if (!h700_vendor_validate((size_mib / 2) << 20, 0x8000, 8, true) ||
+-	    !h700_vendor_final_memtest(size_mib))
++	/*
++	 * Every bit of every lane as after a training, on 4 KiB instead of
++	 * 32: this is a check of a known setup, and it took 0.3 s.
++	 */
++	icache_enable();
++	if (!h700_vendor_validate((size_mib / 2) << 20, 0x1000, 8, true))
++		goto fail;
++	if (!h700_vendor_final_memtest(size_mib))
+ 		goto fail;
+ 	H700_BLOB_STEP(4);
+ 
+ 	return size_mib;
+ fail:
++	icache_disable();
+ 	/* The training starts from the profile, not from the blob. */
+ 	para = nominal;
+ 	return 0;
+@@ -3864,7 +3902,9 @@
+ 		if (readl((void *)H700_RESUME_FLAG) == H700_RESUME_MAGIC)
+ 			h700_resume();
+ 
+-		if (readl((void *)H700_RESUME_FLAG) == H700_TRAINED_MAGIC) {
++		if (readl((void *)H700_RESUME_FLAG) != H700_TRAINED_MAGIC) {
++			icache_disable();
++		} else {
+ 			writel(0, (void *)H700_RESUME_FLAG);
+ 			size_mib = h700_trained_init(&config);
+ 			if (size_mib)
+--- a/board/sunxi/board.c
++++ b/board/sunxi/board.c
+@@ -196,6 +196,18 @@
+ 
+ 	gd->bd->bi_boot_params = (PHYS_SDRAM_0 + 0x100);
+ 
++#ifdef CONFIG_NUUBOS_H700_VENDOR_DRAM
++	{
++		/* The SPL's fast way worked (arch/arm/mach-sunxi/board.c). */
++		void *step = (void *)0x07000118UL;
++
++		if (readl(step) == 0x5a5a0051)
++			writel(0x5a5a0024, step);
++		else if (readl(step) == 0x5a5a0050)
++			writel(0x5a5a0060, step);
++	}
++#endif
++
+ #if !defined(CONFIG_ARM64) && !defined(CONFIG_MACH_SUNIV)
+ 	asm volatile("mrc p15, 0, %0, c0, c1, 1" : "=r"(id_pfr1));
+ 	debug("id_pfr1: 0x%08x\n", id_pfr1);

@@ -1,0 +1,23 @@
+From: nuubOS
+Subject: [PATCH] i2c: mvtwsi: 0.1 ms after a reset on Allwinner, not 20
+
+Twice a start: before the DRAM and before the kernel (the power chip).
+
+--- a/drivers/i2c/mvtwsi.c
++++ b/drivers/i2c/mvtwsi.c
+@@ -446,6 +446,15 @@
+ {
+ 	/* Reset controller */
+ 	writel(0, &twsi->soft_reset);
++	/*
++	 * Allwinner: the reset clears itself within a few bus clocks (Linux
++	 * does not wait at all). 20 ms here, twice a start, were the longest
++	 * wait before the DRAM and before the kernel.
++	 */
++	if (IS_ENABLED(CONFIG_ARCH_SUNXI)) {
++		udelay(100);
++		return;
++	}
+ 	/* Wait 2 ms -- this is what the Marvell LSP does */
+ 	udelay(20000);
+ }

@@ -29,7 +29,7 @@ fi
 if [ -e /run/nuubos/home-first ]; then
 	/etc/init.d/S05nuubos-ui-first start
 else
-	cat /usr/lib/nuubos/nuubui-home.sqfs > /dev/null 2>&1 &
+	cat /usr/lib/nuubos/nuubui-home.erofs > /dev/null 2>&1 &
 fi
 for i in /etc/init.d/S??*; do
 
