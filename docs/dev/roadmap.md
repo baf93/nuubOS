@@ -12,7 +12,7 @@ EPIC-014 (standalone emulators) removed 2026-10-07: RetroArch/libretro is the on
 
 - Kids mode and kiosk mode (user 2026-12-22): a kids mode (limited, safe interface for children) and a kiosk mode for events and museums (locked interface, chosen games, unattended operation), with remote management through authenticated APIs (configure, start/stop, monitor many consoles). The concept gets expanded when 1.2 starts. Links to the preservation/exhibition idea (memory: EFGAMP outreach, guest/kids/exhibition mode after 1.1).
 - Miyoo Mini Flip support (user 2026-12-22, a unit is on its way): nuubOS on a second handheld family, with only the systems that run well on its hardware (list to measure on the device). Product kept separate from platform in the H700-aware packages first.
-- Raspberry Pi support (user 2026-12-22): nuubOS on Raspberry Pi boards, the first platform beyond the H700. Scope (models, display/input setups) to decide when 1.2 starts.
+- Raspberry Pi support (user 2026-12-22): nuubOS on Raspberry Pi boards, the first platform beyond the H700. All 64-bit models are meant; the user has a Pi 4B 8 GB and may get a Zero 2 W (user 2026-12-25), the others need outside testers. Rule (user 2026-12-25): the same functions as nuubOS on every other console, less only what the hardware cannot do; the boot time may differ. Display/input setups to decide when 1.2 starts. First boot without any button on the board: the setup must find and pair a Bluetooth controller by itself, a USB pad as the other way.
 
 ## Diagnostic mode
 Pulled forward into rc.2 and implemented 2026-10-22 (user request): docs/dev/system.md "Diagnostic mode". Still open: pstore/ramoops so that crashes and freezes keep their kernel log (needs a reserved-memory region in the DT).

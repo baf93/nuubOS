@@ -461,7 +461,7 @@ add 1.58 before Linux with Fast Startup:
 - Games and applications started before their service is there wait for it on
   their loading screen (`warm::wait_for`, only while `/run/nuubos/booting` exists,
   20 s at most).
-- The program compressed: `/usr/lib/nuubos/nuubui-home.sqfs` (post-build.sh, zstd,
+- The program compressed (EROFS since 2026-12-25, `nuubui-home.erofs`, no loop device): `/usr/lib/nuubos/nuubui-home.sqfs` (post-build.sh, zstd,
   64 KiB blocks: 23.1 -> 9.4 MB), loop-mounted by `nuubos-ui-direct binary`. Unlike
   the copy unpacked to RAM of the prototype its pages can be dropped. A plain
   `/usr/bin/nuubui-home` newer than it (a deploy) wins. Kernel: SQUASHFS_ZSTD,
@@ -510,6 +510,10 @@ with the build's own program, which keeps its symbols in the build directory:
 2. on the console a script `exec fntrace a.txt OUT PROGRAM` as `NUUBOS_UI_BIN`, UI
    restarted; one trace per theme, in the last one walk through Settings and the menu;
 3. `order.py order NM PROGRAM OUT... > order.ld`.
+
+Since 2026-12-25 from the pages instead, simpler and exact: `tools/fntrace/pages.py`
+on the console (nuubUI stopped, debugfs mounted) `> P`, then `order.py pages NM
+PROGRAM P > order.ld` and `order.py libraries NM PROGRAM P > libraries.hot`.
 
 ## What else a start waited for (2026-12-24)
 - Covers: every decoded one rebuilt the whole Home. With 100 of them and nothing
@@ -643,10 +647,89 @@ for nightly 5. Causes below are read from the code, not checked yet:
    then goes on. On Home HDMI is found and works. Look at `move_to()`/`again()`
    in `screen.c` and `output size -> configure()` in `gamewl.c` (does the game
    still get its frame callbacks and buffer releases on the TV?).
-2. **RetroArch's notifications are huge.** Which ones is to be asked (ours are
+2. **RetroArch's notifications are huge.** The RetroAchievements ones for sure (user, 2026-12-25), the others to be seen (ours are
    drawn by nuubOS, RetroAchievements' are RetroArch widgets). To check:
    `wl_output` in `gamewl.c` says 0x0 mm and scale 1; `video_font_size` is 32.
 3. **The volume bar goes on for ~1 s after the button is let go.** Suspect: every
    key repeat is one `VOLUME KEY`, and `audiod` rewrites `nuubos.conf` with an
    fsync at each step (`update_config`), so the repeats queue up. Idea: apply at
    once, save once when the button is let go, drop repeats that are waiting.
+
+After the evening of play (2026-12-25), also for nightly 5:
+
+4. **Many games do not start or are very slow.** Which ones: read the logs on the
+   CubeXX (emud, RetroArch) before asking.
+5. **The graphics stack for games (Mesa, the GPU driver, RetroArch's libraries) is
+   to be loaded in the background once Home is on screen**, so that the first
+   game does not pay for it.
+
+Order decided by the maintainer: first finish the boot (2 s), then all of these.
+
+## Boot time limit (user, 2026-12-25)
+Power button to Home in at most **2.5 s**, on every change from here on. It is a
+limit, not a target to beat: once the current round is in, stability of the new
+stack comes before another 0.1 s.
+
+## Less RAM, CPU and GPU, idle and in use (user, 2026-12-25; after the bug fixes)
+For the Mini Flip (~128 MB), and for battery and speed on the others. **No function
+is lost**: what is not in use is not running, and starts when it is asked for.
+CubeXX on Home, nobody touching it, 20 s, before any of this work:
+
+| | |
+|---|---|
+| RAM used | 215 of 987 MB (sum of the programs' PSS 222, with the 10 of the measuring one) |
+| nuubui-home / syncthing / wireplumber + pipewire | 76 / 65 / 30 MB |
+| all the others together | ~40 MB |
+| CPU | 0.3 % of 4 cores, but ~1340 context switches and ~1230 interrupts a second |
+
+Not only idle: also during a game, a video, a book, streaming, for the part that is
+ours (Home behind the game, daemons, how the picture gets to the display, sound,
+overlays, logs), measured against the emulator alone. The baseline of these is still
+to be taken: RAM and CPU of everything that is not the emulator, frames copied or
+composed, wake-ups, battery current.
+
+To look at: who wakes the CPU 1200 times a second (frequency governor thread,
+Wi-Fi's SDIO thread first); GPU clock at 432 MHz with nothing on it, is it off?
+
+## 2.2 s: the round of 2026-12-25 (CubeXX, restarts, Fast Startup)
+| | Before Linux | Linux to the first picture | Total |
+|---|---|---|---|
+| Morning | 1.31 | 1.71 | 3.0 |
+| End | 0.76 | 1.45 | 2.2 |
+
+"Home shown" in the traces is 0.1 s before the picture is on the display ("first
+frame"); `/run/nuubos/home-shown` and BOOT-7 have the second. From power off the
+boot ROM adds 0.2-0.3 s: still to be measured with the new boot loader.
+
+- **SPL 0.61 -> 0.13 s** (U-Boot patches 0017, 0018): data cache and MMU while U-Boot
+  is loaded, the known DRAM set-up checked on 4 KiB, the card not started twice.
+  Checked: restarts, full training (5.9 s before Linux), sleep. Only on the CubeXX.
+- **EROFS in place of squashfs + loop**: the loop device serves one request at a time;
+  what was there waited behind what was still coming. Mounted from the file with
+  `directio`; its own readahead unpacks on all cores.
+- **Order of the reads**: ld.so, fonts, the program's first block and pointer tables,
+  libraries (only the blocks a start touches), then the rest. `strace` does not show
+  this; a sampler of `/proc/PID/stack` every 4 ms from `nuubos-first` does.
+- One block of inodes at a time until Home is there (`inode_readahead_blks`).
+- Kernel `linux-small-2.fragment` in use: 8.6 -> 7.6 MB packed.
+
+Tried and dropped:
+- `wait_for_root()` waiting for the root device alone: **the console does not start**.
+- A 1 ms power-on delay of the card, the power chip's bus at 200 kHz: taken out with it,
+  never tried alone. 20-40 ms, not worth it.
+- D-cache in U-Boot proper before relocation: hangs (60 ms).
+- nuubUI for size (`opt-level = "s"`): not smaller, 0.3 s slower.
+- Reading ahead at idle priority: slower, it holds locks others need. Requests of
+  256 KB at most, `rodata=noalias`: nothing.
+- Some trial starts showed the first picture 1 s late (2.4 s); not seen in 5 of 5
+  with the final parts, cause not found. BOOT-7 would tell.
+
+**A kernel on trial without taking the card out**: the slot mechanism of the updates.
+Kernel and device trees in `/boot/trial` of the spare slot, its extlinux.conf with
+`root=/dev/mmcblk0p5` and `rootwait=15`, `nuubos-slot.cfg` with `nuubos_try=a`,
+`nuubos_tries=1`: one start; whatever goes wrong, the next one is the good slot.
+
+**A patch changed or taken back does not change the build tree** (`linux-rebuild` does
+not patch again): the colour table taken back on 24 Dec was still in there and came
+back on the display. Before a kernel goes on a console, compare the tree with a clean
+unpack + all patches, for every file they touch.

@@ -104,11 +104,14 @@ on the wiki.
 - A game switcher: press the Menu button twice to see your most recent games, each with
   its latest save, and jump straight into another one without closing the current game
   and opening the new one yourself.
+- To be evaluated: optional support for [retroshelf](https://retroshelf.org), a journal of
+  what you play across your handhelds. Off unless you link your own account.
 
 ## Later
 
 Ideas collected for after 1.1, not yet planned for a version:
 
+- x86-64, for handheld and small PCs.
 - PlayStation 2: evaluated in 2026, the H700 is too weak for it; it makes sense on
   more powerful handhelds.
 - Experimental refresh rates up to 120 Hz on the consoles whose panels take them, for
