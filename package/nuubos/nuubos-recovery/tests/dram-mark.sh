@@ -18,7 +18,7 @@ set_gp0() { rm -f "$T/held"; head -c 4096 /dev/zero > "$T/rtc"; printf "$1" | dd
 stop() { sh "$HERE/../src/S04nuubos-dram-blob" stop; }
 ND='\001\000\104\116'; NDX=0100444e
 
-echo 'EXPERIMENTAL_FAST_STARTUP=1' > "$T/conf"
+echo 'FAST_START=1' > "$T/conf"
 set_gp0 "$ND"; "$T/mark" hold
 ck "a start takes the mark away (a crash now trains)" "$(gp0)" 00000000
 stop; ck "clean stop, Fast Startup on: given back" "$(gp0)" "$NDX"
@@ -30,10 +30,10 @@ set_gp0 'RSUN'; "$T/mark" hold
 ck "HyperSleep's flag untouched by hold" "$(gp0)" 5253554e
 touch "$T/held"; "$T/mark" allow
 ck "HyperSleep's flag untouched by allow" "$(gp0)" 5253554e
-echo 'EXPERIMENTAL_FAST_STARTUP=0' > "$T/conf"
+echo 'FAST_START=0' > "$T/conf"
 set_gp0 "$ND"; "$T/mark" hold; stop
 ck "Fast Startup off: not given back" "$(gp0)" 00000000
 rm "$T/conf"; set_gp0 "$ND"; "$T/mark" hold; stop
-ck "no settings file: not given back" "$(gp0)" 00000000
+ck "no settings file: on, given back" "$(gp0)" "$NDX"
 "$T/mark" nope 2>/dev/null; ck "bad argument refused" "$?" 2
 exit $FAIL

@@ -21,7 +21,7 @@ direct() { sh "$DIRECT" "$@" 2>/dev/null; }
 ui() { { echo '#!/bin/sh'; echo 'echo "$NUUBOS_UI_OUTPUT $NUUBOS_UI_WARM" >> "$T/runs"'; cat; } > "$T/ui"; chmod +x "$T/ui"; rm -f "$T/runs"; }
 READY='echo ready > "$NUUBOS_ROOT/run/nuubos/ui-ready"'
 
-ck "off unless asked" '! direct wanted'
+ck "on unless switched off" 'direct wanted && [ "$(direct status | tr "\n" " ")" = "enabled=1 tries=0 " ]'
 direct on
 ck "on" 'direct wanted && [ "$(direct status | tr "\n" " ")" = "enabled=1 tries=0 " ]'
 touch "$R/state/recovery/safe-mode"

@@ -3,8 +3,11 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <ifaddrs.h>
 #include <limits.h>
+#include <linux/i2c.h>
+#include <linux/i2c-dev.h>
 #include <linux/if_link.h>
 #include <linux/input.h>
 #include <poll.h>
@@ -87,10 +90,11 @@ struct config_state {
     int sleep_after_min;        /* 0=off */
     int charge_limit;           /* 80..100 %, 100=off */
     bool hypersleep;            /* sleep with the SoC off (default) */
-    bool fast_startup;          /* cold starts reuse the DRAM training (experimental, off) */
+    bool fast_startup;          /* cold starts reuse the DRAM training (experimental, on) */
     bool power_key_sleep;       /* power key: press = Sleep, hold = power menu */
     bool lid_wake;              /* clamshells: a lid-close sleep opens with the lid */
     bool hdmi_5v;               /* 5 V on the HDMI pin on battery (adapters), off */
+    int power_on_hold;          /* ms the power key is held to start: 128, 512, 1000, 2000 */
     int text_size;              /* UI text: 0 default, 1 large, 2 extra large (GitHub #64) */
 };
 
@@ -305,10 +309,11 @@ static int atomic_save_config(const struct config_state *cfg)
     fprintf(f, "SLEEP_AFTER_MIN=%d\n", cfg->sleep_after_min);
     fprintf(f, "CHARGE_LIMIT=%d\n", cfg->charge_limit);
     fprintf(f, "HYPERSLEEP=%d\n", cfg->hypersleep ? 1 : 0);
-    fprintf(f, "EXPERIMENTAL_FAST_STARTUP=%d\n", cfg->fast_startup ? 1 : 0);
+    fprintf(f, "FAST_START=%d\n", cfg->fast_startup ? 1 : 0);
     fprintf(f, "POWER_KEY_SLEEP=%d\n", cfg->power_key_sleep ? 1 : 0);
     fprintf(f, "LID_WAKE=%d\n", cfg->lid_wake ? 1 : 0);
     fprintf(f, "HDMI_5V=%d\n", cfg->hdmi_5v ? 1 : 0);
+    fprintf(f, "POWER_ON_HOLD=%d\n", cfg->power_on_hold);
     fprintf(f, "TEXT_SIZE=%d\n", cfg->text_size);
     if (fflush(f) != 0 || fsync(fileno(f)) != 0) {
         fclose(f); unlink(tmp); return -1;
@@ -337,9 +342,10 @@ static void config_defaults(struct config_state *cfg)
     cfg->sleep_after_min = DEFAULT_SLEEP_AFTER_MIN;
     cfg->charge_limit = DEFAULT_CHARGE_LIMIT;
     cfg->hypersleep = true;
-    /* Off until it is qualified on every board (user decision 2026-10-25:
-     * an RG SP froze and restarted with it on, ran clean with it off). */
-    cfg->fast_startup = false;
+    /* On for everyone from nightly 5 (user decision 2026-12-25). Off since
+     * 2026-10-25, when an RG SP froze with it: that was the incomplete
+     * training of U-Boot 0006, corrected by 0007. */
+    cfg->fast_startup = true;
     /* On (user decision 2026-10-27, EPIC-045): a press sleeps, a hold
      * opens the power menu. */
     cfg->power_key_sleep = true;
@@ -349,7 +355,19 @@ static void config_defaults(struct config_state *cfg)
     /* Off (user decision 2026-12-17): the boost puts 5 V on the USB-C
      * port too and costs battery; only HDMI adapters need it. */
     cfg->hdmi_5v = false;
+    /* The PMIC's own is 1 s. Half of it starts sooner and a touch in a bag
+     * still does not start the console (nightly 5). */
+    cfg->power_on_hold = 512;
     cfg->text_size = 0;
+}
+
+/* AXP717 REG 26 bits 1:0 (ONLEVEL) for a hold in ms, -1 for another value. */
+static int power_on_level(int ms)
+{
+    static const int levels[] = {128, 512, 1000, 2000};
+    for (int i = 0; i < 4; i++)
+        if (levels[i] == ms) return i;
+    return -1;
 }
 
 /* Charge limit: 80..100 in steps of 5 (100 = charge to full). */
@@ -388,9 +406,9 @@ static void load_config(struct config_state *cfg)
             if (valid_charge_limit(x)) cfg->charge_limit = x;
         } else if (!strcmp(key, "HYPERSLEEP")) {
             cfg->hypersleep = strcmp(val, "0") != 0;
-        } else if (!strcmp(key, "EXPERIMENTAL_FAST_STARTUP")) {
-            /* A new key: FAST_STARTUP=1 was written for everyone while
-             * it was on by default, so it is not a choice; ignored. */
+        } else if (!strcmp(key, "FAST_START")) {
+            /* A new key again: EXPERIMENTAL_FAST_STARTUP=0 was written for
+             * everyone while it was off by default, so it is not a choice. */
             cfg->fast_startup = strcmp(val, "0") != 0;
         } else if (!strcmp(key, "POWER_KEY_SLEEP")) {
             cfg->power_key_sleep = strcmp(val, "0") != 0;
@@ -398,6 +416,9 @@ static void load_config(struct config_state *cfg)
             cfg->lid_wake = strcmp(val, "0") != 0;
         } else if (!strcmp(key, "HDMI_5V")) {
             cfg->hdmi_5v = strcmp(val, "0") != 0;
+        } else if (!strcmp(key, "POWER_ON_HOLD")) {
+            int x = atoi(val);
+            if (power_on_level(x) >= 0) cfg->power_on_hold = x;
         } else if (!strcmp(key, "TEXT_SIZE")) {
             int v = atoi(val);
             cfg->text_size = v >= 0 && v <= 2 ? v : 0;
@@ -1240,6 +1261,78 @@ static int steer_hdmi_5v(struct runtime_state *st)
     return set_hdmi_5v(st, hdmi_5v_wanted(st));
 }
 
+/*
+ * How long the power key is held before the console starts: the AXP717
+ * decides it with the console off (REG 26 bits 1:0, the other bits are the
+ * sleep and forced power-off times and stay as they are). The register
+ * keeps its value while the battery is in; written again at every start.
+ * The kernel's axp20x-pek "startup" file writes REG 36, another PMIC's.
+ */
+#define AXP717_KEY_TIMES 0x26
+#define AXP717_ONLEVEL 0x03
+
+static int pmic_open(void)
+{
+    glob_t g;
+    int fd = -1;
+
+    if (glob("/sys/bus/i2c/devices/*-00*/name", 0, NULL, &g) != 0)
+        return -1;
+    for (size_t i = 0; i < g.gl_pathc && fd < 0; i++) {
+        char name[32] = "", dev[32];
+        unsigned bus, addr;
+        FILE *f = fopen(g.gl_pathv[i], "re");
+
+        if (!f) continue;
+        if (!fgets(name, sizeof(name), f)) name[0] = '\0';
+        fclose(f);
+        if (strncmp(name, "axp717", 6) ||
+            sscanf(g.gl_pathv[i] + strlen("/sys/bus/i2c/devices/"), "%u-%x", &bus, &addr) != 2)
+            continue;
+        snprintf(dev, sizeof(dev), "/dev/i2c-%u", bus);
+        fd = open(dev, O_RDWR | O_CLOEXEC);
+        /* The kernel's driver owns the address: FORCE, single byte
+         * transfers, a register it does not use. */
+        if (fd >= 0 && ioctl(fd, I2C_SLAVE_FORCE, addr) != 0) { close(fd); fd = -1; }
+    }
+    globfree(&g);
+    return fd;
+}
+
+static int pmic_byte(int fd, unsigned char reg, unsigned char *value, bool write_it)
+{
+    union i2c_smbus_data data = {.byte = *value};
+    struct i2c_smbus_ioctl_data args = {
+        .read_write = write_it ? I2C_SMBUS_WRITE : I2C_SMBUS_READ,
+        .command = reg, .size = I2C_SMBUS_BYTE_DATA, .data = &data};
+
+    if (ioctl(fd, I2C_SMBUS, &args) != 0)
+        return -1;
+    *value = data.byte;
+    return 0;
+}
+
+static int apply_power_on_hold(int ms)
+{
+    int fd = pmic_open(), level = power_on_level(ms), rc = -1;
+    unsigned char now = 0, want, back;
+
+    if (fd < 0)
+        return -1;
+    if (level >= 0 && pmic_byte(fd, AXP717_KEY_TIMES, &now, false) == 0) {
+        want = (unsigned char)((now & ~AXP717_ONLEVEL) | level);
+        back = want;
+        if (want == now ||
+            (pmic_byte(fd, AXP717_KEY_TIMES, &back, true) == 0 &&
+             pmic_byte(fd, AXP717_KEY_TIMES, &back, false) == 0 && back == want))
+            rc = 0;
+    }
+    close(fd);
+    if (rc != 0)
+        fprintf(stderr, "systemd: power-on hold %d ms not set\n", ms);
+    return rc;
+}
+
 static int steer_charge_limit(struct runtime_state *st, bool force)
 {
     int t = charge_threshold_for(st->cfg.charge_limit, st->battery_percent, st->battery_gauge);
@@ -1448,6 +1541,7 @@ static void reply_status(int fd, const struct runtime_state *st)
         "hdmi_5v=%d\n"
         "hdmi_5v.supported=%d\n"
         "hdmi_5v.on=%d\n"
+        "power_on_hold=%d\n"
         "text_size=%d\n"
         "battery.percent=%d\n"
         "battery.state=%s\n"
@@ -1505,6 +1599,7 @@ static void reply_status(int fd, const struct runtime_state *st)
         st->cfg.hdmi_5v ? 1 : 0,
         hdmi_5v_supported() ? 1 : 0,
         st->hdmi_5v_on == 1 ? 1 : 0,
+        st->cfg.power_on_hold,
         st->cfg.text_size,
         st->battery_percent,st->battery_state,
         cpu,gpu,tcpu,tgpu,mem_total_kib,mem_available_kib,uptime,model,kernel,ip,
@@ -1546,6 +1641,7 @@ static int reset_system_settings(struct runtime_state *st)
     refresh_battery(st);
     (void)steer_charge_limit(st, true);
     (void)steer_hdmi_5v(st);
+    (void)apply_power_on_hold(st->cfg.power_on_hold);
     mark_activity(st);
     update_effective_profile(st,true);
 
@@ -1638,6 +1734,13 @@ static void handle_command(struct client *c, struct runtime_state *st, const cha
     if(sscanf(line,"SET TEXT_SIZE %d",&x)==1){
         if(x<0 || x>2){(void)write_all(c->fd,"ERR invalid value\n");return;}
         st->cfg.text_size=x;
+        if(atomic_save_config(&st->cfg)!=0){(void)write_all(c->fd,"ERR persist failed\n");return;}
+        (void)write_all(c->fd,"OK\n"); notify_subscribers(); return;
+    }
+    if(sscanf(line,"SET POWER_ON_HOLD %d",&x)==1){
+        if(power_on_level(x)<0){(void)write_all(c->fd,"ERR invalid value\n");return;}
+        if(apply_power_on_hold(x)!=0){(void)write_all(c->fd,"ERR apply failed\n");return;}
+        st->cfg.power_on_hold=x;
         if(atomic_save_config(&st->cfg)!=0){(void)write_all(c->fd,"ERR persist failed\n");return;}
         (void)write_all(c->fd,"OK\n"); notify_subscribers(); return;
     }
@@ -1790,6 +1893,7 @@ int main(void)
     st.hdmi_5v_on=-1;
     refresh_battery(&st);
     (void)steer_charge_limit(&st,true);
+    (void)apply_power_on_hold(st.cfg.power_on_hold);
     st.idle_stage=IDLE_ACTIVE;
     st.stage_enter_ms=boottime_ms();
     snprintf(st.last_wake_reason,sizeof(st.last_wake_reason),"none");

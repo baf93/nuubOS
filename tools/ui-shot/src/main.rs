@@ -924,6 +924,7 @@ fn main() {
         })),
         ("system", Box::new(|ui| { ui.set_display_color_temperature_available(false); ui.set_settings_selected_index(7); ui.set_settings_view(19); ui.set_system_index(5); ui.set_system_scroll_offset(0); })),
         ("power", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_power_index(3); ui.set_power_scroll_offset(0); })),
+        ("power_hold", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_system_power_on_hold(512); ui.set_power_index(5); ui.set_power_scroll_offset(2); })),
         ("system_experimental", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(7); ui.set_settings_view(19); ui.set_system_fast_startup(false); ui.set_system_index(6); ui.set_system_scroll_offset(3); })),
         ("system_experimental_armed", Box::new(|ui| { ui.set_fast_startup_armed(true); })),
         ("system_lid", Box::new(|ui| { ui.set_fast_startup_armed(false); ui.set_system_lid_present(true); ui.set_system_lid_wake(true); ui.set_system_index(7); ui.set_system_scroll_offset(4); })),
@@ -1739,7 +1740,7 @@ fn main() {
         c.previews = imgs.len() as i32;
         let mut it = imgs.into_iter();
         c.p0 = it.next().unwrap_or_default(); c.p1 = it.next().unwrap_or_default();
-        c.p2 = it.next().unwrap_or_default(); c.p3 = it.next().unwrap_or_default();
+        c.p2 = it.next().unwrap_or_default();
         c
     }
     let collections = units(vec![

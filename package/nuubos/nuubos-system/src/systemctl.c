@@ -84,6 +84,8 @@ int main(int argc, char **argv)
         snprintf(command, sizeof(command), "SET FAST_STARTUP %s\n", argv[2]);
     else if (!strcmp(argv[1], "set-power-key-sleep") && argc == 3)
         snprintf(command, sizeof(command), "SET POWER_KEY_SLEEP %s\n", argv[2]);
+    else if (!strcmp(argv[1], "set-power-on-hold") && argc == 3)
+        snprintf(command, sizeof(command), "SET POWER_ON_HOLD %s\n", argv[2]);
     else if (!strcmp(argv[1], "set-text-size") && argc == 3)
         snprintf(command, sizeof(command), "SET TEXT_SIZE %s\n", argv[2]);
     else if (!strcmp(argv[1], "set-hdmi-5v") && argc == 3)

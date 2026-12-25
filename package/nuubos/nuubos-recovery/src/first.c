@@ -159,7 +159,7 @@ static int in_order(void)
 {
 	char text[256];
 
-	if (!exists("/state/ui-direct") || exists("/state/recovery/safe-mode") ||
+	if (exists("/state/ui-labwc") || exists("/state/recovery/safe-mode") ||
 	    exists("/state/recovery/pending-reset") || exists("/state/diagnostics/boots") ||
 	    exists("/var/lib/nuubos-update/restoring"))
 		return 0;

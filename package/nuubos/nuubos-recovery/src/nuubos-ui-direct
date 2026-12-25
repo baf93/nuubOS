@@ -1,9 +1,9 @@
 #!/bin/sh
 # nuubUI straight on the display, without labwc (docs/dev/minimal-stack.md).
-# Opt-in, and never in the way of a working Home: whatever goes wrong, labwc
-# starts, in the same boot if possible.
+# For everyone since nightly 5, and never in the way of a working Home:
+# whatever goes wrong, labwc starts, in the same boot if possible.
 #
-#   on | off   use it from the next start of the UI
+#   on | off   use it from the next start of the UI, or labwc
 #   status     1/0 enabled, failed starts so far
 #   wanted     exit 0: this start of the UI should use it
 #   running    exit 0: it is the UI now
@@ -17,7 +17,7 @@
 R="${NUUBOS_ROOT:-}"
 RUN="$R/run/nuubos"
 RECOVERY="$R/state/recovery"
-ENABLED="$R/state/ui-direct"
+OFF="$R/state/ui-labwc"
 TRIES="$RECOVERY/ui-direct-tries"
 PIDFILE="$RUN/ui-direct.pid"
 READY="$RUN/ui-ready"
@@ -49,7 +49,7 @@ history()
 
 wanted()
 {
-    [ -e "$ENABLED" ] || return 1
+    [ ! -e "$OFF" ] || return 1
     # Safe mode is for the best-known path.
     [ -e "$RECOVERY/safe-mode" ] && return 1
     [ "$(tries)" -lt "$TRIES_MAX" ]
@@ -135,16 +135,16 @@ run()
 case "${1:-}" in
     on)
         mkdir -p "$RECOVERY"
-        rm -f "$TRIES"
-        : > "$ENABLED"
+        rm -f "$TRIES" "$OFF"
         sync
         ;;
     off)
-        rm -f "$ENABLED" "$TRIES"
+        rm -f "$TRIES"
+        : > "$OFF"
         sync
         ;;
     status)
-        if [ -e "$ENABLED" ]; then echo "enabled=1"; else echo "enabled=0"; fi
+        if [ -e "$OFF" ]; then echo "enabled=0"; else echo "enabled=1"; fi
         echo "tries=$(tries)"
         ;;
     wanted) wanted ;;

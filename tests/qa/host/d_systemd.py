@@ -20,16 +20,16 @@ def kv(text, key):
     return v[0] if v else None
 
 SETS = [('SLEEP 5', 'sleep_after_min', '5'), ('HYPERSLEEP 0', 'hypersleep', '0'), ('PROFILE battery-saver', 'profile.requested', 'battery-saver'),
-        ('AUTO_BATTERY 30', 'auto_battery.threshold', '30'), ('FAST_STARTUP 1', 'fast_startup', '1'),
+        ('AUTO_BATTERY 30', 'auto_battery.threshold', '30'), ('FAST_STARTUP 0', 'fast_startup', '0'),
         ('POWER_KEY_SLEEP 0', 'power_key_sleep', '0'), ('LID_WAKE 0', 'lid_wake', '0'), ('HDMI_5V 0', 'hdmi_5v', '0')]
-BAD = ['SLEEP 999', 'SLEEP -1', 'PROFILE turbo', 'AUTO_BATTERY 90', 'HYPERSLEEP 2', 'FAST_STARTUP x', 'LID_WAKE 7', 'HDMI_5V 2']
+BAD = ['SLEEP 999', 'SLEEP -1', 'PROFILE turbo', 'AUTO_BATTERY 90', 'HYPERSLEEP 2', 'FAST_STARTUP x', 'LID_WAKE 7', 'POWER_ON_HOLD 300', 'POWER_ON_HOLD 0', 'HDMI_5V 2']
 
 d = sandbox.Daemon('systemd')
 try:
     d.start()
     c = d.cmd
     st0 = c('STATUS')
-    check('STATUS protocol=1 and defaults', kv(st0, 'protocol') == '1' and kv(st0, 'sleep_after_min') == '10' and kv(st0, 'hypersleep') == '1')
+    check('STATUS protocol=1 and defaults', kv(st0, 'protocol') == '1' and kv(st0, 'sleep_after_min') == '10' and kv(st0, 'hypersleep') == '1' and kv(st0, 'fast_startup') == '1')
     for cmd, key, val in SETS:
         r = c('SET ' + cmd)
         check('SET %s -> OK (%s)' % (cmd, r.strip()), r == 'OK\n')
@@ -57,6 +57,7 @@ try:
     check('PERF lists cpu/gpu/temp/battery/mem', all(k + '=' in perf for k in ('cpu.load_pct', 'gpu.freq_hz', 'temp.cpu_millic', 'battery.percent', 'mem.used_mib')))
     check('ACTIVITY', d.cmd('ACTIVITY') == 'OK\n')
     check('SET CHARGE_LIMIT without hardware support refused', d.cmd('SET CHARGE_LIMIT 90').startswith('ERR unsupported'))
+    check('SET POWER_ON_HOLD without the PMIC says so and keeps the value', d.cmd('SET POWER_ON_HOLD 128').startswith('ERR apply') and kv(d.cmd('STATUS'), 'power_on_hold') == '512')
     check('SET HDMI_5V 1 without the hdmi-5v output refused', d.cmd('SET HDMI_5V 1').startswith('ERR unsupported'))
     st = d.cmd('STATUS')
     check('STATUS hdmi_5v.supported=0 and hdmi_5v.on=0 here', kv(st, 'hdmi_5v.supported') == '0' and kv(st, 'hdmi_5v.on') == '0')

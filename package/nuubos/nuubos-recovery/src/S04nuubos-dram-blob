@@ -21,7 +21,8 @@ start)
     /usr/libexec/nuubos-dram-blob "$disk" >/dev/null 2>&1
     ;;
 stop)
-    if grep -qx 'EXPERIMENTAL_FAST_STARTUP=1' "$CONF" 2>/dev/null; then
+    # On unless switched off (nightly 5); no file or no key yet: on.
+    if ! grep -qx 'FAST_START=0' "$CONF" 2>/dev/null; then
         "$MARK" allow
     fi
     ;;

@@ -1892,6 +1892,7 @@ const BATTERY_HEALTH = { good: [820, 'Good'], overheat: [821, 'Overheating'], co
 
 page('power', 'settings', () => C(813, 'Power'), async () => {
   const [s, st, c, b] = await Promise.all([get('system'), get('status'), get('controllers').catch(() => ({ devices: [] })), get('bluetooth').catch(() => ({ devices: [] }))]);
+  const holdLabel = (ms) => (Number(ms) < 1000 ? ms + ' ms' : Number(ms) / 1000 + ' s');
   const health = BATTERY_HEALTH[(st.BATTERY_HEALTH || '').toLowerCase()];
   const bstate = s['battery.state'];
   const accessories = [
@@ -1910,7 +1911,10 @@ page('power', 'settings', () => C(813, 'Power'), async () => {
       set: (v) => act('system.hypersleep', { v: v ? '1' : '0' }, { topics: ['system'] }) }),
     row({ key: 'powerkey', title: C(1388, 'Press Power to Sleep'), toggle: s.power_key_sleep === '1',
       detail: s.power_key_sleep === '1' ? C(1389, 'Hold the power button for the power menu.') : C(1390, 'The power button opens the power menu.'),
-      set: (v) => act('system.powerkeysleep', { v: v ? '1' : '0' }, { topics: ['system'] }) })),
+      set: (v) => act('system.powerkeysleep', { v: v ? '1' : '0' }, { topics: ['system'] }) }),
+    row({ key: 'poweron', title: C(1604, 'Hold Power to Turn On'), value: holdLabel(s.power_on_hold), chevron: true,
+      detail: C(1605, 'Shorter starts sooner. Longer avoids starts by accident.'),
+      on: () => pickAndAct(C(1604, 'Hold Power to Turn On'), [128, 512, 1000, 2000].map((v) => ({ value: String(v), label: holdLabel(v) })), s.power_on_hold, 'system.poweronhold') })),
   section(C(814, 'BATTERY'), 'device'), group(
     ...(bstate === 'absent' ? [row({ key: 'charge', title: C(816, 'Charge'), value: C(1301, 'No battery') })] : [
     row({ key: 'charge', title: C(816, 'Charge'), value: s['battery.percent'] + '%', detail: bstate === 'charging' ? C(382, 'Charging') : bstate === 'full' ? C(383, 'Fully charged') : bstate === 'not-charging' ? C(819, 'Not charging') : C(818, 'Discharging') }),

@@ -201,6 +201,7 @@ struct SystemSnapshot {
     auto_battery_threshold: i32,
     sleep_after_min: i32,
     charge_limit: i32,
+    power_on_hold: i32,
     charge_limit_supported: bool,
     hypersleep: bool,
     fast_startup: bool,
@@ -238,6 +239,7 @@ impl Default for SystemSnapshot {
             auto_battery_threshold: 0,
             sleep_after_min: 0,
             charge_limit: 100,
+            power_on_hold: 512,
             charge_limit_supported: false,
             hypersleep: true,
             fast_startup: true,
@@ -667,6 +669,7 @@ fn parse_system_snapshot(reply: &str) -> SystemSnapshot {
             "profile.effective" => s.effective_profile = value.to_owned(),
             "auto_battery.threshold" => s.auto_battery_threshold = value.parse().unwrap_or(0),
             "sleep_after_min" => s.sleep_after_min = value.parse().unwrap_or(0),
+            "power_on_hold" => s.power_on_hold = value.parse().unwrap_or(512),
             "charge_limit" => s.charge_limit = value.parse().unwrap_or(100),
             "charge_limit.supported" => s.charge_limit_supported = value == "1",
             "hypersleep" => s.hypersleep = value != "0",
@@ -719,6 +722,7 @@ fn apply_system_snapshot(ui: &HomeWindow, s: &SystemSnapshot) {
         rebuild_power_devices(ui);
     }
     ui.set_system_charge_limit(s.charge_limit);
+    ui.set_system_power_on_hold(s.power_on_hold);
     ui.set_system_hypersleep(s.hypersleep);
     ui.set_system_fast_startup(s.fast_startup);
     ui.set_system_power_key_sleep(s.power_key_sleep);
@@ -2631,6 +2635,20 @@ fn open_charge_limit_dropdown(ui: &HomeWindow) {
     );
 }
 
+fn open_power_on_hold_dropdown(ui: &HomeWindow) {
+    let options = [(128, "128 ms"), (512, "512 ms"), (1000, "1 s"), (2000, "2 s")]
+        .into_iter()
+        .map(|(value, label)| (value.to_string(), label.to_owned()))
+        .collect();
+    open_settings_choice(
+        ui,
+        "system-power-on-hold",
+        &tr(ui, 1604, "Hold Power to Turn On"),
+        options,
+        ui.get_system_power_on_hold().to_string().as_str(),
+    );
+}
+
 fn open_sleep_timeout_dropdown(ui: &HomeWindow) {
     let values = [0, 1, 2, 5, 10, 15, 30, 45, 60, 120];
     let options = values
@@ -2967,6 +2985,9 @@ fn apply_settings_choice(ui: &HomeWindow) {
         }
         "system-auto-battery" => {
             system_set(ui, format!("SET AUTO_BATTERY {}", value));
+        }
+        "system-power-on-hold" => {
+            system_set(ui, format!("SET POWER_ON_HOLD {}", value));
         }
         "system-charge-limit" => {
             system_set(ui, format!("SET CHARGE_LIMIT {}", value));
@@ -5104,12 +5125,13 @@ const SYSTEM_FAST_STARTUP_ROW: i32 = 6;
 const SYSTEM_LID_WAKE_ROW: i32 = 7;
 /* Settings → Power (settings-view 69, category 5): ENERGY SAVING (0
  * Battery Saver, 1 Automatic Battery Saver, 2 Sleep After, 3 Hypersleep,
- * 4 Press Power to Sleep) | BATTERY (5 Charge, 6 Health, read-only; 7
+ * 4 Press Power to Sleep, 5 Hold Power to Turn On) | BATTERY (6 Charge, 7 Health, read-only; 8
  * Charge Limit when the battery driver has one) | CONNECTED DEVICES (after
  * them, read-only, at least one row: "none"). */
 const POWER_VIEW: i32 = 69;
 const POWER_HYPERSLEEP_ROW: i32 = 3;
 const POWER_KEY_SLEEP_ROW: i32 = 4;
+const POWER_ON_HOLD_ROW: i32 = 5;
 
 fn power_devices_start(ui: &HomeWindow) -> i32 {
     ui.get_power_devices_start()
@@ -5854,6 +5876,7 @@ fn handle_settings_action_inner(
                     let next = if ui.get_system_power_key_sleep() { 0 } else { 1 };
                     system_set(ui, format!("SET POWER_KEY_SLEEP {next}"));
                 }
+                POWER_ON_HOLD_ROW => open_power_on_hold_dropdown(ui),
                 n if n == ui.get_power_battery_start() + 2 && ui.get_system_charge_limit_supported() => open_charge_limit_dropdown(ui),
                 /* Battery and device rows are read-only. */
                 _ => {}

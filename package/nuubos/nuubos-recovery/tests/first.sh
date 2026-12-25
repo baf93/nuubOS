@@ -13,7 +13,6 @@ new() # login mode, users...
 	rm -rf "${T:?}/r"; mkdir -p "$T/r/proc" "$T/r/dev" "$T/r/run" "$T/r/state/config" "$T/r/state/update" "$T/r/state/recovery"
 	echo "root=/dev/mmcblk0p5 rw" > "$T/r/proc/cmdline"
 	truncate -s 8M "$T/r/state.img"; mkfs.ext4 -q "$T/r/state.img" || exit 1
-	: > "$T/r/state/ui-direct"
 	printf 'NUUBOS_CONFIG_VERSION=6\nUSER_LOGIN_MODE=%s\nSETUP_COMPLETE=1\nDEFAULT_USER=%s\n' "$1" "$A" > "$T/r/state/config/nuubos.conf"
 	shift; for u; do mkdir -p "$T/r/state/users/$u"; : > "$T/r/state/users/$u/profile.conf"; done
 	mkdir -p "$T/r/state/users/default"
@@ -34,7 +33,7 @@ new AUTO $A; echo a > "$T/r/state/update/trying"; ck "update on trial" "$(go)" n
 new AUTO $A; mkdir -p "$T/r/var/lib/nuubos-update"; : > "$T/r/var/lib/nuubos-update/restoring"; ck "rollback" "$(go)" no
 new AUTO $A; echo 1 > "$T/r/state/recovery/ui-direct-tries"; ck "one failed start" "$(go)" yes
 new AUTO $A; echo 2 > "$T/r/state/recovery/ui-direct-tries"; ck "two failed starts" "$(go)" no
-new AUTO $A; rm "$T/r/state/ui-direct"; ck "labwc" "$(go)" no
+new AUTO $A; : > "$T/r/state/ui-labwc"; ck "labwc" "$(go)" no
 new AUTO $A; echo "root=/dev/sda1" > "$T/r/proc/cmdline"; ck "other disk" "$(go)" no
 # e2fsck has work to do: the usual way.
 new AUTO $A; debugfs -w -R "ssv state 0" "$T/r/state.img" 2>/dev/null; ck "not closed" "$(go)" no
