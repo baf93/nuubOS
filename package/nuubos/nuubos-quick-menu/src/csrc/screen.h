@@ -52,6 +52,7 @@ static inline void screen_turned(int turn, int W, int H, int x, int y, int *px, 
 	*py = turn == 1 ? W - 1 - x : turn == 2 ? H - 1 - y : turn == 3 ? x : y;
 }
 /* The mode's own size, upright: a TV's 1080 lines, where the pictures have 720. */
+void screen_mm(int *w, int *h);
 void screen_native(int *width, int *height);
 
 /* What is on screen, to copy it (screen casting). */

@@ -43,6 +43,9 @@ static void nop() { }
 static void format(void *d, struct zwp_linux_dmabuf_v1 *z, uint32_t f) { (void)z; if (f == DRM_FORMAT_NV12) ((struct client *)d)->nv12 = true; }
 static const struct zwp_linux_dmabuf_v1_listener dma_l = { format, (void *)nop };
 
+static int mm_w, mm_h;
+static void on_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sub, const char *a, const char *b, int32_t t) { (void)d; (void)o; (void)x; (void)y; (void)sub; (void)a; (void)b; (void)t; mm_w = w; mm_h = h; }
+static const struct wl_output_listener out_l = { .geometry = on_geometry, .mode = (void *)nop, .done = (void *)nop, .scale = (void *)nop };
 static void global(void *data, struct wl_registry *r, uint32_t n, const char *i, uint32_t v)
 {
 	struct client *c = data;
@@ -52,6 +55,7 @@ static void global(void *data, struct wl_registry *r, uint32_t n, const char *i,
 	TAKE(shm, wl_shm_interface, 1);
 	TAKE(seat, wl_seat_interface, 5);
 	TAKE(out, wl_output_interface, 3);
+	if (c->out && !strcmp(i, wl_output_interface.name)) wl_output_add_listener(c->out, &out_l, c);
 	TAKE(subs, wl_subcompositor_interface, 1);
 	TAKE(wm, xdg_wm_base_interface, 1);
 	TAKE(views, wp_viewporter_interface, 1);
@@ -209,6 +213,7 @@ int main(int argc, char **argv)
 	/* A window drawn by the CPU, a half transparent subsurface over it. */
 	struct wl_surface *w = window(&c), *sub = wl_compositor_create_surface(c.comp);
 	CHECK(conf_w == FAKE_W && conf_h == FAKE_H, "the window is told the size of the screen");
+	CHECK(mm_w == 71 && mm_h == 72, "and its size in the hand: %dx%d mm (0: RetroArch's notifications are huge)", mm_w, mm_h);
 	struct wl_subsurface *ss = wl_subcompositor_get_subsurface(c.subs, sub, w);
 	wl_subsurface_set_position(ss, 10, 20);
 	put(sub, paint(&c, 30, 40, 0x80800000, WL_SHM_FORMAT_ARGB8888));

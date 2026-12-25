@@ -88,6 +88,13 @@ fn is_port_row(index: i32) -> bool {
     (PORT_RESUME_ROW..=PORT_QUIT_ROW).contains(&index) || index == PORT_MENU_ROW
 }
 const WEB_SOCKET: &str = "/run/nuubos/webd.sock";
+
+/* The browser is an optional package: without it nothing listens for it
+ * (two threads woke the CPU three times a second for a service that is not
+ * there). */
+pub fn web_installed() -> bool {
+    std::path::Path::new("/usr/sbin/nuubos-webd").exists()
+}
 /* TERMINAL section (nuubos-termd): Resume, Keyboard, Quit Terminal. */
 const TERM_SOCKET: &str = "/run/nuubos/termd.sock";
 const TERM_RESUME_ROW: i32 = 46;
@@ -4930,6 +4937,9 @@ fn wake_screen() {
 }
 
 fn start_web_subscription(tx: Sender<AppEvent>) {
+    if !web_installed() {
+        return;
+    }
     thread::spawn(move || loop {
         if let Ok(mut stream) = UnixStream::connect(WEB_SOCKET) {
             if stream.write_all(b"SUBSCRIBE\n").is_ok() {
@@ -4961,7 +4971,7 @@ fn start_web_subscription(tx: Sender<AppEvent>) {
             }
         }
         let _ = tx.send(AppEvent::Web(false, 100));
-        /* Only reached while webd is absent or restarting. */
+        /* Only reached while webd restarts. */
         thread::sleep(Duration::from_secs(1));
     });
 }
@@ -7127,6 +7137,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut power_hold: Option<Instant> = None;
     /* Nothing on the menu's layer since: it rests (kms.rs). */
     let mut rest: Option<Instant> = Some(Instant::now() + Duration::from_secs(3));
+    /* Taken from the channel, not handled yet. */
+    let mut waiting: Option<AppEvent> = None;
 
     loop {
         platform::update_timers_and_animations();
@@ -7134,7 +7146,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .into_iter()
             .flatten()
             .min();
-        let event = if let Some(deadline) = wake {
+        let event = if waiting.is_some() {
+            waiting.take()
+        } else if let Some(deadline) = wake {
             let wait = deadline.saturating_duration_since(Instant::now());
             match rx.recv_timeout(wait) {
                 Ok(e) => Some(e),
@@ -7236,7 +7250,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if event.pressed
                         && (event.action == "volume_up" || event.action == "volume_down")
                     {
-                        match volume_key(&ui, event.action == "volume_up") {
+                        let mut done = volume_key(&ui, event.action == "volume_up");
+                        /* A held key repeats faster than the bar draws: the
+                         * steps that wait are taken together and drawn once,
+                         * else the bar goes on after the key is let go. */
+                        while done.is_ok() {
+                            match rx.try_recv() {
+                                Ok(AppEvent::Input(next))
+                                    if next.action == "volume_up" || next.action == "volume_down" =>
+                                {
+                                    if next.pressed {
+                                        done = volume_key(&ui, next.action == "volume_up");
+                                    }
+                                }
+                                Ok(other) => {
+                                    waiting = Some(other);
+                                    break;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        match done {
                             Ok(_) => {
                                 ui.set_volume_osd_visible(true);
                                 osd_deadline = Some(

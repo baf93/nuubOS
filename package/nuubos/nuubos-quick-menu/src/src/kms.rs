@@ -47,7 +47,7 @@ pub static CARD: std::sync::OnceLock<OwnedFd> = std::sync::OnceLock::new();
  * DE33 latches only a layer's address at the vblank; its size, place and
  * on/off act at once, in the middle of the picture (a flash). So the layer is
  * always the whole screen, transparent when empty; empty for a while, it is
- * turned off and one of its two buffers is given back (rest()). */
+ * keeps only one of its two buffers (rest()). */
 pub struct Screen {
     card: Card,
     /* Of the pictures; a TV plugged in or out changes it, see fit(). */
@@ -121,11 +121,12 @@ impl Screen {
         let _ = self.card.destroy_dumb_buffer(t.dumb);
     }
 
-    /* Empty for a while: the last picture shown, all transparent, stays in
-     * memory, because the plane reads it again for a moment when it is on. */
+    /* Empty for a while: one of the two buffers is given back. The plane
+     * stays on with the other, all transparent: DE33 turns a plane on and off
+     * in the middle of the picture, a flash in its lower part at every
+     * notification (user's report, 2026-12-25). */
     pub fn rest(&self) {
         if self.resting.get() || !self.layers.borrow().is_empty() { return; }
-        unsafe { crate::screen::screen_menu_rest() };
         let spare = self.targets.borrow_mut().remove(self.next.get());
         self.free(spare);
         self.next.set(1);

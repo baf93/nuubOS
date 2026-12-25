@@ -335,6 +335,9 @@ pub fn keyboard_done(ui: &HomeWindow, value: String) {
 /* Follows nuubos-webd: Home input and Home Music follow the browser like a
  * game; the lists are refreshed when it closes (new history). */
 pub fn start_listener(ui: &HomeWindow) {
+    if !nuubos_quick_menu::web_installed() {
+        return;
+    }
     let weak = ui.as_weak();
     thread::spawn(move || loop {
         if let Ok(mut stream) = UnixStream::connect(WEB_SOCKET) {

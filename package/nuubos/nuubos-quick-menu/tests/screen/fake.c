@@ -88,6 +88,7 @@ int screen_curve_size(void) { return 256; }
 bool screen_curve(const uint16_t *rgb) { fake.curve = rgb ? rgb[255] : 0; fake.curves++; return true; }
 
 int screen_turn(void) { return 0; }
+void screen_mm(int *w, int *h) { *w = 71; *h = 72; }
 void screen_native(int *w, int *h) { *w = FAKE_W * 3 / 2; *h = FAKE_H * 3 / 2; }
 int screen_watch(bool on) { fake.watching = on; return watch; }
 void screen_look(struct screen_view *v)

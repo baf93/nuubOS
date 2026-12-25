@@ -319,6 +319,7 @@ static int on_hold(int fd, uint32_t mask, void *data)
 	return 0;
 }
 
+static void send_output(struct wl_resource *r);
 static void follow(void);
 
 static int on_shown(int fd, uint32_t mask, void *data)
@@ -674,7 +675,7 @@ static void follow(void)
 	drop_own();
 	input_size(width, height);
 	wl_resource_for_each(r, &outputs) {
-		wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, width, height, refresh_mhz);
+		send_output(r);
 		if (wl_resource_get_version(r) >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(r);
 	}
 	wl_list_for_each(s, &surfaces, link) if (s->top && s->configured) configure(s);
@@ -1155,6 +1156,14 @@ static const struct zwp_linux_dmabuf_v1_interface dmabuf_impl = { destroy, creat
 
 static const struct wl_output_interface output_impl = { destroy };
 
+static void send_output(struct wl_resource *r)
+{
+	int w, h;
+	screen_mm(&w, &h);
+	wl_output_send_geometry(r, 0, 0, w, h, WL_OUTPUT_SUBPIXEL_UNKNOWN, "nuubOS", "screen", WL_OUTPUT_TRANSFORM_NORMAL);
+	wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, width, height, refresh_mhz);
+}
+
 static void bind_output(struct wl_client *c, void *d, uint32_t v, uint32_t id)
 {
 	struct wl_resource *r = wl_resource_create(c, &wl_output_interface, (int)v, id);
@@ -1162,8 +1171,7 @@ static void bind_output(struct wl_client *c, void *d, uint32_t v, uint32_t id)
 	if (!r) { wl_client_post_no_memory(c); return; }
 	wl_resource_set_implementation(r, &output_impl, NULL, unlink_resource);
 	wl_list_insert(&outputs, wl_resource_get_link(r));
-	wl_output_send_geometry(r, 0, 0, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "nuubOS", "screen", WL_OUTPUT_TRANSFORM_NORMAL);
-	wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, width, height, refresh_mhz);
+	send_output(r);
 	if (v >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(r, 1);
 	if (v >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(r);
 }
@@ -1186,18 +1194,34 @@ static void bind_plain(struct wl_client *c, void *d, uint32_t v, uint32_t id)
 	}
 }
 
+/* linux-dmabuf is offered when a client arrives, not at the start: Home runs
+ * from 0.4 s and the GPU's driver is up at 2.0 s, so a look at the start found
+ * no GPU, and OpenGL failed in every game until the next restart.
+ * No GPU at all (Mini Flip): windows drawn by the CPU, and dma-bufs of a video
+ * decoder through version 3, which names no GPU to draw with. */
+static void on_client(struct wl_listener *l, void *client)
+{
+	static struct wl_global *offer;
+	static bool draws;
+	struct stat s;
+	bool now = !stat(GPU, &s);
+	(void)l; (void)client;
+	if (offer && now == draws) return;
+	if (offer) wl_global_remove(offer);
+	draws = now;
+	if (draws) gpu = s.st_rdev;
+	SAY("GPU: %s", draws ? "yes" : "no");
+	offer = wl_global_create(display, &zwp_linux_dmabuf_v1_interface, draws ? 4 : 3, (void *)2, bind_plain);
+}
+
 static void *run(void *arg)
 {
 	struct entry table[3] = { { formats[0], 0, DRM_FORMAT_MOD_LINEAR }, { formats[1], 0, DRM_FORMAT_MOD_LINEAR }, { formats[2], 0, DRM_FORMAT_MOD_LINEAR } };
-	struct stat s;
+	static struct wl_listener joined = { .notify = on_client };
 	(void)arg;
 	pthread_setname_np(pthread_self(), "game screen");
 	screen_mode(&width, &height, &refresh_mhz);
 	if (screen_takes(DRM_FORMAT_NV12)) nformats = 3;
-	/* None (Mini Flip): windows drawn by the CPU, and dma-bufs of a video
-	 * decoder through version 3, which names no GPU to draw with. */
-	bool draws = !stat(GPU, &s);
-	if (draws) gpu = s.st_rdev; else SAY("no GPU");
 	table_fd = memfd_create("formats", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 	if (table_fd < 0 || write(table_fd, table, sizeof table) != sizeof table) return NULL;
 	fcntl(table_fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL);
@@ -1216,7 +1240,7 @@ static void *run(void *arg)
 	wl_display_init_shm(display);
 	wl_global_create(display, &wl_compositor_interface, 6, (void *)0, bind_plain);
 	wl_global_create(display, &xdg_wm_base_interface, 3, (void *)1, bind_plain);
-	wl_global_create(display, &zwp_linux_dmabuf_v1_interface, draws ? 4 : 3, (void *)2, bind_plain);
+	wl_display_add_client_created_listener(display, &joined);
 	wl_global_create(display, &wl_output_interface, 3, NULL, bind_output);
 	wl_global_create(display, &wl_subcompositor_interface, 1, (void *)3, bind_plain);
 	wl_global_create(display, &wp_viewporter_interface, 1, (void *)4, bind_plain);

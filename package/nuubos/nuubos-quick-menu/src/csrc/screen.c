@@ -49,7 +49,7 @@ struct layer {
 };
 
 /* A connected display, and how it is driven. */
-struct out { uint32_t conn, crtc; int pipe, turn; bool tv, bad; drmModeModeInfo mode; };
+struct out { uint32_t conn, crtc; int pipe, turn; bool tv, bad; drmModeModeInfo mode; int mm_w, mm_h; };
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t done;
@@ -360,7 +360,7 @@ static bool choose(struct out *o, bool probe)
 		if (pipe >= 0) {
 			uint64_t bad = 0;
 			prop(c->connector_id, DRM_MODE_OBJECT_CONNECTOR, "link-status", &bad);
-			*o = (struct out){ c->connector_id, r->crtcs[pipe], pipe, tv ? 0 : turn_of(c->connector_id), tv, bad, c->modes[0] };
+			*o = (struct out){ c->connector_id, r->crtcs[pipe], pipe, tv ? 0 : turn_of(c->connector_id), tv, bad, c->modes[0], (int)c->mmWidth, (int)c->mmHeight };
 			for (int m = 0; m < c->count_modes; m++) if (c->modes[m].type & DRM_MODE_TYPE_PREFERRED) { o->mode = c->modes[m]; break; }
 			if (tv) o->mode = tv_mode(c);
 			found = true;
@@ -720,6 +720,23 @@ void screen_look(struct screen_view *v)
 	*v = (struct screen_view){ .changes = changes, .width = width, .height = height, .turn = now.turn, .base = base.on, .menu = menu.on, .base_fits = base_scales, .menu_fits = menu_scales };
 	if (!base.shown) v->base.fb = 0;
 	if (!menu.shown || menu.on.empty) v->menu.fb = 0;
+	pthread_mutex_unlock(&lock);
+}
+
+/* Its size in the hand, upright. Never 0: RetroArch divides by it, and its
+ * notifications came out huge. A display that does not say: a 40" TV, or a
+ * panel of 3.5". */
+void screen_mm(int *w, int *h)
+{
+	pthread_mutex_lock(&lock);
+	int64_t x = now.mode.hdisplay, y = now.mode.vdisplay;
+	int mw = now.mm_w, mh = now.mm_h;
+	if (mw <= 0 || mh <= 0) {
+		mw = now.tv ? 885 : x >= y ? 71 : 53;
+		mh = x > 0 ? (int)(mw * y / x) : mw;
+	}
+	*w = now.turn & 1 ? mh : mw;
+	*h = now.turn & 1 ? mw : mh;
 	pthread_mutex_unlock(&lock);
 }
 
