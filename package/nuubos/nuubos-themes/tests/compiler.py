@@ -548,6 +548,14 @@ for b in sorted(os.listdir(builtins)):
             if e['kind'] in ('list', 'text', 'actions', 'caption', 'chips', 'description', 'cover') and not isinstance(e['pos'][1], str):
                 end = e['pos'][1] + e['size'][1]
                 check(f"built-in {b}: {page} {e['id']} between the bars", e['pos'][1] >= 40 and end <= 430, f"{e['pos'][1]}..{end}")
+    # A picture across the whole screen reaches both sides on a TV too: Jingle's
+    # lights ended before them (user, 2026-12-26).
+    for page, sc in pages.items():
+        for e in sc.get('elements', []):
+            if e['kind'] == 'image' and e['size'][0] == '100%' and not isinstance(e['size'][1], str):
+                w, h = struct.unpack('>II', open(os.path.join(builtins, b, e['image']), 'rb').read(24)[16:])
+                need = 1920 / (e['size'][1] * 1080 / 480)
+                check(f"built-in {b}: {page} {e['id']} as wide as a TV", e.get('fit') == 'stretch' or e.get('fit') == 'cover' and w / h >= need, f'{w}x{h}, needs {need:.1f}')
 
 shutil.rmtree(t)
 print('theme compiler: %s' % ('FAIL' if fails else 'PASS'))

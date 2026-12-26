@@ -765,7 +765,7 @@ static bool nb_has_pills(void)
 
 static void nb_console_render(uint8_t *out, int W, int H, float ox, float oy, float sw, float sh)
 {
-   const float u = H / 480.0f;
+   const float u = (W < H ? W : H) / 480.0f; /* a screen on its side too */
    struct nb_canvas c = { out, W, H, ox, oy, sw, sh, u };
    float l = ox > 0.0f ? ox : 0.0f, r = W - ox - sw > 0.0f ? W - ox - sw : 0.0f;
    float t = oy > 0.0f ? oy : 0.0f, b = H - oy - sh > 0.0f ? H - oy - sh : 0.0f;
@@ -803,6 +803,8 @@ static void nb_console_render(uint8_t *out, int W, int H, float ox, float oy, fl
       cy = (y0 + y1) * 0.5f;
       m  = h > 60.0f * u ? 7.0f * u : 3.0f * u;
       s  = fminf(h - 2.0f * m, 132.0f * u);
+      /* the two hands leave a third of the width to the word */
+      s  = fminf(s, W * 0.62f / (nb_part_wide(nb_con.left) + nb_part_wide(nb_con.right)));
       wl = s * nb_part_wide(nb_con.left); wr = s * nb_part_wide(nb_con.right);
       edge = fminf(m + h * 0.10f + 6.0f * u, 34.0f * u);
       nb_part(&c, nb_con.left, edge + wl * 0.5f, cy, s);

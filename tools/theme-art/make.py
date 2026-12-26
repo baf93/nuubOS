@@ -277,13 +277,14 @@ def lounge(colour, seed):
 
 
 def jingle_garland():
-    """A strand of warm lights for the top of Home (transparent)."""
+    """A strand of warm lights for the top of Home (transparent). As wide as its
+    band on a TV (1920 x 85, fit cover): the other screens cut its ends. At
+    1280 it ended before the sides of a TV (user, 2026-12-26)."""
     r = random.Random(1225)
-    w, h = 1280, 90
-    b = [f'<path d="M0,18 Q160,70 320,22 T640,22 T960,22 T1280,22" fill="none" stroke="#1f5a3e" stroke-width="7"/>']
-    for i in range(33):
-        t = i / 32
-        x = t * w
+    w, h = 2080, 90
+    b = [f'<path d="M0,18 Q160,70 320,22 T640,22 T960,22 T1280,22 T1600,22 T1920,22 T2240,22" fill="none" stroke="#1f5a3e" stroke-width="7"/>']
+    for i in range(w // 40 + 1):
+        x = i * 40
         seg = (x % 320) / 320
         y = 20 + 46 * math.sin(math.pi * seg) * 0.95
         col = r.choice(["#ffd166", "#ff6b6b", "#7fd1ff", "#9be38f", "#fff1c1"])

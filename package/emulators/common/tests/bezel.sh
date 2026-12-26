@@ -70,7 +70,8 @@ int main(int argc, char **argv)
 EOC
 cc -std=gnu11 -O2 -Wall -Wno-unused-function -I"$T" -I"$HERE/.." -o "$T/t" "$T/t.c" -lm || exit 1
 OUT="${1:-$T}" T="$T" HERE="$HERE" REPO="$HERE/../../../.." python3 - <<'E'
-import os, re, struct, subprocess, sys
+import os, re, struct, subprocess, sys, threading
+from concurrent.futures import ThreadPoolExecutor
 T, OUT = os.environ['T'], os.environ['OUT']
 fails = 0
 # The word: a flat box here, as wide against its height as the real one.
@@ -123,19 +124,37 @@ bad = [l for l in lines if len(l) != 8 or l[3] not in ('plain', 'ridges', 'wood'
        or any(c != '-' and not re.fullmatch('#[0-9a-f]{6}', c) for f in (l[1], l[2], *l[6].split(','), *l[7].split(',')) for c in [f])]
 check('every line is understood', not bad, bad)
 def console(line, W, H, pic):
+    out = '%s/c%d.ppm' % (T, threading.get_ident())
     env = dict(os.environ, NUUBOS_RA_BEZEL='0 0 0 0 - %s/logo 0 0 0 1 1 1 1 1 1' % T, NUUBOS_RA_BEZEL_CONSOLE=line)
     env.pop('NUUBOS_RA_THEME_BEZEL', None)
-    subprocess.run([T + '/t', str(W), str(H)] + [str(v) for v in pic] + [T + '/c.ppm'], env=env, stdout=subprocess.DEVNULL, check=True)
-    d = open(T + '/c.ppm', 'rb').read()
+    subprocess.run([T + '/t', str(W), str(H)] + [str(v) for v in pic] + [out], env=env, stdout=subprocess.DEVNULL, check=True)
+    d = open(out, 'rb').read()
     return d[len(d) - W * H * 3:]
+# Joystick, word and keyboard beside each other, never over each other: between
+# them there are columns of plain shell, on an upright screen too.
+def gaps(d, W, y0, y1):
+    runs, plain = [], 0
+    for x in range(W):
+        v = [sum(d[(y * W + x) * 3:(y * W + x) * 3 + 3]) for y in range(y0, y1)]
+        plain = plain + 1 if max(v) - min(v) < 90 else 0
+        if plain == 4: runs.append(x)
+    return runs
+def crowded(l):
+    d = console('|'.join(['#808080', '-', 'plain'] + l[4:7] + ['-']), 480, 640, (0, 0, 480, 360))
+    return not any(480 * 0.25 < x < 480 * 0.62 for x in gaps(d, 480, 380, 632))
+pool = ThreadPoolExecutor(os.cpu_count())
+over = [l[0] for l, bad in zip(lines, pool.map(crowded, lines)) if bad]
+check('the hands leave the word its place on an upright screen', not over, over)
 # Drawn on every screen, and not one point of the game touched (black here).
-hurt = []
-for l in lines:
-    for W, H, pic in ((640, 480, (0, 0, 640, 427)), (720, 720, (0, 120, 720, 480)), (720, 480, (40, 0, 640, 480)), (1280, 720, (160, 0, 960, 720))):
-        d = console('|'.join(l[1:]), W, H, pic)
-        x, y, w, h = pic
-        if any(any(d[(r * W + x) * 3:(r * W + x + w) * 3]) for r in range(y, y + h)) or not any(d):
-            hurt.append((l[0], W, H))
-check('drawn at 640x480, 720x720, 720x480 and 1280x720, never on the game', not hurt, hurt)
+SCREENS = ((640, 480, (0, 0, 640, 427)), (720, 720, (0, 120, 720, 480)), (720, 480, (40, 0, 640, 480)), (1280, 720, (160, 0, 960, 720)),
+           (480, 640, (0, 140, 480, 360)), (1024, 768, (112, 84, 800, 600)), (480, 320, (0, 24, 480, 272)), (720, 480, (3, 1, 713, 478)))
+def spoilt(job):
+    l, (W, H, pic) = job
+    d = console('|'.join(l[1:]), W, H, pic)
+    x, y, w, h = pic
+    return any(any(d[(r * W + x) * 3:(r * W + x + w) * 3]) for r in range(y, y + h)) or not any(d)
+jobs = [(l, s) for l in lines for s in SCREENS]
+hurt = [(l[0], s[0], s[1]) for (l, s), bad in zip(jobs, pool.map(spoilt, jobs)) if bad]
+check('drawn on eight screens, upright and with room on every side too, never on the game', not hurt, hurt)
 sys.exit(fails != 0)
 E
