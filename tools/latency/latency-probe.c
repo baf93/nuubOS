@@ -22,6 +22,14 @@
  * vblanks, new frames, repeated frames (the same buffer shown again) and
  * the longest run of repeats; stayN = pictures shown for N refreshes (a
  * steady 30 pictures a second at 60 Hz is stay2 only).
+ *        latency-probe order SECONDS [FILE]
+ * Whether the pictures come in their order: a grid of points of every new
+ * picture is compared with the two before it. In a moving scene a picture
+ * is nearer to the last one than to the one before; "back" counts those
+ * nearer to the one before by far (new, old, new: things on screen shake
+ * back and forth, though the pacing is perfect). "same" = no change; "distinct" = different pictures: 1 or
+ * 2 in a scene that should move is a game that hangs.
+ * FILE gets the grids (160x120 bytes each, one after the other).
  *        latency-probe audio [TRIALS]
  * Button press -> first sound of the probe core (NUUBOS_PROBE_AUDIO=1) in
  * the PipeWire graph: records the default sink's monitor through ALSA
@@ -51,7 +59,7 @@
 
 #define MAX_MAPS 32
 
-struct fbmap { uint32_t id; uint8_t *map; size_t size; uint32_t off; };
+struct fbmap { uint32_t id; uint8_t *map; size_t size; uint32_t off, start, pitch, w, h; };
 static struct fbmap maps[MAX_MAPS];
 static int nmaps;
 static int drm;
@@ -122,8 +130,8 @@ static double vblank(int wait)
 	return vb.reply.tval_sec * 1e3 + vb.reply.tval_usec / 1e3;
 }
 
-/* The centre pixel of framebuffer ID is white (-1: cannot read it). */
-static int fb_white(uint32_t id)
+/* Framebuffer ID, mapped (NULL: cannot read it). */
+static struct fbmap *fb_map(uint32_t id)
 {
 	struct fbmap *m = NULL;
 
@@ -135,11 +143,11 @@ static int fb_white(uint32_t id)
 		int dmafd = -1;
 
 		if (!fb)
-			return -1;
+			return NULL;
 		if ((fb->modifier != DRM_FORMAT_MOD_LINEAR && fb->modifier != DRM_FORMAT_MOD_INVALID) ||
 		    (drmPrimeHandleToFD(drm, fb->handles[0], DRM_CLOEXEC, &dmafd))) {
 			drmModeFreeFB2(fb);
-			return -1;
+			return NULL;
 		}
 		if (nmaps == MAX_MAPS) {
 			for (int i = 0; i < nmaps; i++)
@@ -150,15 +158,128 @@ static int fb_white(uint32_t id)
 		m->id = id;
 		m->size = (size_t)fb->pitches[0] * fb->height + fb->offsets[0];
 		m->off = fb->offsets[0] + (fb->height / 2) * fb->pitches[0] + (fb->width / 2) * 4;
+		m->start = fb->offsets[0];
+		m->pitch = fb->pitches[0];
+		m->w = fb->width;
+		m->h = fb->height;
 		m->map = mmap(NULL, m->size, PROT_READ, MAP_SHARED, dmafd, 0);
 		close(dmafd);
 		drmModeFreeFB2(fb);
 		if (m->map == MAP_FAILED)
-			return -1;
+			return NULL;
 		nmaps++;
 	}
-	const uint8_t *p = m->map + m->off;
+	return m;
+}
+
+/* The centre pixel of framebuffer ID is white (-1: cannot read it). */
+static int fb_white(uint32_t id)
+{
+	const struct fbmap *m = fb_map(id);
+	const uint8_t *p;
+
+	if (!m)
+		return -1;
+	p = m->map + m->off;
 	return p[0] > 200 && p[1] > 200 && p[2] > 200;
+}
+
+/* The framebuffer of the first plane of the CRTC. */
+static uint32_t shown_fb(void)
+{
+	drmModePlaneResPtr pr = drmModeGetPlaneResources(drm);
+	uint32_t fb = 0;
+
+	for (uint32_t i = 0; pr && i < pr->count_planes; i++) {
+		drmModePlanePtr p = drmModeGetPlane(drm, pr->planes[i]);
+
+		if (p && p->crtc_id == crtc_id && p->fb_id && !fb)
+			fb = p->fb_id;
+		drmModeFreePlane(p);
+	}
+	drmModeFreePlaneResources(pr);
+	return fb;
+}
+
+#define GRID_W 160
+#define GRID_H 120
+
+/* The green of a grid of points of the middle of the picture (the frame
+ * art and the overlay's figures around it stay out). */
+static int fb_grid(uint32_t id, uint8_t *out)
+{
+	const struct fbmap *m = fb_map(id);
+
+	if (!m)
+		return -1;
+	for (uint32_t y = 0; y < GRID_H; y++) {
+		uint32_t row = m->h / 4 + y * (m->h / 2) / GRID_H;
+		const uint8_t *line = m->map + m->start + row * m->pitch;
+
+		for (uint32_t x = 0; x < GRID_W; x++)
+			out[y * GRID_W + x] = line[(m->w / 8 + x * (m->w * 3 / 4) / GRID_W) * 4 + 1];
+	}
+	return 0;
+}
+
+static unsigned grid_diff(const uint8_t *a, const uint8_t *b)
+{
+	unsigned d = 0;
+
+	for (int i = 0; i < GRID_W * GRID_H; i++)
+		d += abs(a[i] - b[i]);
+	return d;
+}
+
+static int order_mode(double seconds, const char *dump)
+{
+	FILE *f = dump ? fopen(dump, "wb") : NULL;
+	static uint8_t g[3][GRID_W * GRID_H];
+	double end = now_ms() + seconds * 1e3;
+	uint32_t prev = 0;
+	int n = 0, back = 0, same = 0, moving = 0, distinct = 0;
+	static uint32_t seen[4096];
+
+	while (now_ms() < end) {
+		uint32_t fb;
+
+		vblank(1);
+		fb = shown_fb();
+		if (!fb || fb == prev)
+			continue;
+		prev = fb;
+		if (fb_grid(fb, g[n % 3])) {
+			fprintf(stderr, "picture not readable\n");
+			return 1;
+		}
+		if (f)
+			fwrite(g[n % 3], 1, sizeof(g[0]), f);
+		uint32_t hash = 2166136261u;
+		int k = 0;
+
+		for (int i = 0; i < GRID_W * GRID_H; i++)
+			hash = (hash ^ g[n % 3][i]) * 16777619u;
+		while (k < distinct && seen[k] != hash)
+			k++;
+		if (k == distinct && distinct < 4096)
+			seen[distinct++] = hash;
+		if (++n < 3)
+			continue;
+		unsigned d1 = grid_diff(g[(n - 1) % 3], g[(n - 2) % 3]);
+		unsigned d2 = grid_diff(g[(n - 1) % 3], g[n % 3]);
+
+		if (d1 < GRID_W * GRID_H / 8)
+			same++;
+		else if (d1 >= GRID_W * GRID_H / 2) {
+			moving++;
+			if (d2 * 10 < d1 * 6)
+				back++;
+		}
+	}
+	if (f)
+		fclose(f);
+	printf("ORDER new=%d moving=%d same=%d back=%d distinct=%d\n", n, moving, same, back, distinct);
+	return 0;
 }
 
 /* Some plane of the CRTC shows a white centre. */
@@ -318,6 +439,8 @@ int main(int argc, char **argv)
 		}
 		drmModeFreePlaneResources(pr);
 	}
+	if (argc > 2 && !strcmp(argv[1], "order"))
+		return order_mode(atof(argv[2]), argc > 3 ? argv[3] : NULL);
 	if (argc > 2 && !strcmp(argv[1], "pacing")) {
 		double end = now_ms() + atof(argv[2]) * 1e3;
 		uint32_t prev = 0;
@@ -326,19 +449,10 @@ int main(int argc, char **argv)
 
 		vblank(1);
 		while (now_ms() < end) {
-			drmModePlaneResPtr pr;
-			uint32_t fb = 0;
+			uint32_t fb;
 
 			vblank(1);
-			pr = drmModeGetPlaneResources(drm);
-			for (uint32_t i = 0; pr && i < pr->count_planes; i++) {
-				drmModePlanePtr p = drmModeGetPlane(drm, pr->planes[i]);
-
-				if (p && p->crtc_id == crtc_id && p->fb_id && !fb)
-					fb = p->fb_id;
-				drmModeFreePlane(p);
-			}
-			drmModeFreePlaneResources(pr);
+			fb = shown_fb();
 			if (vbl++ == 0) {
 				prev = fb;
 				continue;

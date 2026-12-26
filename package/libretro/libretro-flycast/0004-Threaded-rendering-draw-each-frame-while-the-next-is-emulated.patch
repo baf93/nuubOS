@@ -42,7 +42,7 @@ diff --git a/core/hw/pvr/Renderer_if.c b/core/hw/pvr/Renderer_if.c
 index ae3321a..6f38255 100644
 --- a/core/hw/pvr/Renderer_if.c
 +++ b/core/hw/pvr/Renderer_if.c
-@@ -102,6 +102,119 @@ bool fb_dirty;
+@@ -102,6 +102,124 @@ bool fb_dirty;
  
  TA_context* _pvrrc;
  
@@ -130,6 +130,11 @@ index ae3321a..6f38255 100644
 +   if (ctx == NULL)
 +      return;
 +   retro_atomic_store_release_ptr(&rend_emu_deferred, NULL);
++   /* (one more render drawn, as DequeueRender() counts those handed over:
++    * by this count the texture cache looks again at the textures the game
++    * writes often, and forgets the old ones; with it standing still Tokyo
++    * Xtreme Racer 2's replay showed the same two pictures for ever) */
++   FrameCount++;
 +   if (rend_deferred != NULL)
 +      rend_draw_deferred();
 +   rend_prepare_renderer();
@@ -162,7 +167,7 @@ index ae3321a..6f38255 100644
  void rend_create_renderer(void)
  {
  	renderer_create();
-@@ -160,6 +273,9 @@ void rend_term_renderer(void)
+@@ -160,6 +278,9 @@ void rend_term_renderer(void)
  	 * framebuffer starts from an empty one - unless the last picture was
  	 * kept for it: then the game goes on where it was. */
  	int w, h;
@@ -172,7 +177,7 @@ index ae3321a..6f38255 100644
  	if (last_picture(&w, &h) == NULL)
  		fb_addr_history[0] = fb_addr_history[1] = 1;
  	renderer_destroy();
-@@ -201,10 +317,27 @@ static bool rend_frame(TA_context* ctx, bool draw_osd)
+@@ -201,10 +322,27 @@ static bool rend_frame(TA_context* ctx, bool draw_osd)
        return false;
     }
  #if !defined(TARGET_NO_THREADS)
@@ -202,7 +207,7 @@ index ae3321a..6f38255 100644
  #endif
     /* The palette this frame is drawn with, converted here, on the thread
      * that draws, from the registers the frame is drawn with. */
-@@ -222,6 +355,14 @@ static bool rend_frame(TA_context* ctx, bool draw_osd)
+@@ -222,6 +360,14 @@ static bool rend_frame(TA_context* ctx, bool draw_osd)
     hold = proc && ctx->rend.isRTT;
     if (settings.rend.ThreadedRendering && !hold)
        emu_baton_ack_work(&emu_baton);
@@ -217,7 +222,7 @@ index ae3321a..6f38255 100644
  #endif
  
     do_swp = proc && renderer_render();
-@@ -257,6 +398,12 @@ bool rend_single_frame(void)
+@@ -257,6 +403,12 @@ bool rend_single_frame(void)
  		do_swp = rend_frame(_pvrrc, true);
  
  		/* clear up & free data .. */
@@ -230,7 +235,7 @@ index ae3321a..6f38255 100644
  		FinishRender(_pvrrc);
  		_pvrrc = NULL;
  		rend_pvr_regs = pvr_regs;
-@@ -367,6 +514,7 @@ void rend_start_render(void)
+@@ -367,6 +519,7 @@ void rend_start_render(void)
           max_mvo              = most(max_mvo,  TA_LIST_USED(ctx->rend.global_param_mvo, ModifierVolumeParam));
           max_modt             = most(max_modt, TA_LIST_USED(ctx->rend.modtrig, ModTriangle));
  
@@ -238,7 +243,7 @@ index ae3321a..6f38255 100644
           if (QueueRender(ctx))
           {
  #if !defined(TARGET_NO_THREADS)
-@@ -376,7 +524,14 @@ void rend_start_render(void)
+@@ -376,7 +529,14 @@ void rend_start_render(void)
                  * as they are now, and sleep until it has read what it needs
                  * of the game's memory. */
                 memcpy(ctx->regs, pvr_regs, pvr_RendRegSize);

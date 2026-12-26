@@ -27,17 +27,31 @@ static float ring(enum shape shape, int total, int ms, float *l)
 	}
 	return sum;
 }
+/* The start: the light of each LED in the accent colour. */
+static float red(int total, int ms, float *l)
+{
+	float sum = 0;
+	sig = (struct signal_play){ .shape = SHAPE_BOOT, .color = acc, .duration_ms = total };
+	for (int i = 0; i < N; i++) {
+		struct rgb p = signal_pixel(own, (float)i / N, i, N, ms / 1000.0f);
+		l[i] = p.g > 0.01f ? -9 : p.r;
+		sum += l[i];
+	}
+	return sum;
+}
 int main(void)
 {
 	float l[N], sum, last;
 	int ok = 1, bottom = (int)(RING_BOTTOM * N), top = (bottom + N / 2) % N;
 	snprintf(prefs.effect, sizeof prefs.effect, "solid");
-	ck("start: dark at first", ring(SHAPE_BOOT, OPEN_MS, 0, l) < 0.01f);
+	int boot = OPEN_MS + OPEN_FADE_MS;
+	ck("start: dark at first", red(boot, 0, l) < 0.01f);
 	last = 0;
-	for (int ms = 0; ms <= OPEN_MS; ms += 16) { sum = ring(SHAPE_BOOT, OPEN_MS, ms, l); if (sum < last - 0.01f || l[bottom] < l[top] - 0.01f) ok = 0; last = sum; }
-	ck("start: opens from the bottom, never back, in the effect's own colour", ok);
-	ck("start: whole at the end", ring(SHAPE_BOOT, OPEN_MS, OPEN_MS, l) > N - 0.05f);
-	ck("start: half a second at most", OPEN_MS <= 500);
+	for (int ms = 0; ms <= OPEN_MS; ms += 16) { sum = red(boot, ms, l); if (sum < last - 0.01f || l[bottom] < l[top] - 0.01f) ok = 0; last = sum; }
+	ck("start: fills from the bottom, never back, in the accent colour", ok);
+	ck("start: half of the ring at half of the time", red(boot, OPEN_MS / 2, l) > N * 0.3f && l[top] < 0.01f && l[bottom] > 0.99f);
+	ck("start: whole, then the user's own effect", red(boot, OPEN_MS, l) > N - 0.05f && ring(SHAPE_BOOT, boot, boot, l) > N - 0.05f);
+	ck("start: slow enough to be seen, a second and a half at most", OPEN_MS >= 800 && boot <= 1500);
 	for (int k = 0; k < 2; k++) {
 		enum shape shape = k ? SHAPE_RESTART : SHAPE_POWEROFF;
 		int total = k ? CLOSE_MS + RESTART_GLOW_MS : CLOSE_MS;

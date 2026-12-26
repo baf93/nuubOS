@@ -111,10 +111,13 @@
 #define USER_THEMES "/userdata/themes"
 
 /* Start and end are quick (Home is there about two seconds after the key, an
- * end has a still picture): the user's own effect opens from the bottom of the
- * ring, and closes to it again. After a restart's close the lowest light stays
+ * end has a still picture). Start: the ring fills in the accent colour from the
+ * bottom up both sides, then turns into the user's own effect (the effect
+ * itself opening, in 450 ms, was not understood: user, 2026-12-26). End: the
+ * effect closes to the bottom. After a restart's close the lowest light stays
  * a moment: it comes back. */
-#define OPEN_MS 450
+#define OPEN_MS 900
+#define OPEN_FADE_MS 600
 #define BUS_WAIT_MS 60000
 #define CLOSE_MS 350
 #define RESTART_GLOW_MS 550
@@ -1003,13 +1006,11 @@ static struct rgb signal_pixel(struct rgb base, float u, int i, int n, float s)
 		out = ring_distance(u, 0.0f) <= r ? c : BLACK;
 		return out;
 	}
-	/* With the effect off, the accent: only its own signal lights the ring. */
-	case SHAPE_BOOT: {
-		struct rgb own = strcmp(current_effect(), "off") == 0 ? c : base;
-
-		out = scale(own, ring_open(u, smooth(s / (OPEN_MS / 1000.0f))));
+	case SHAPE_BOOT:
+		out = scale(c, ring_open(u, clamp01(s / (OPEN_MS / 1000.0f))));
+		tail = OPEN_FADE_MS / 1000.0f;
 		break;
-	}
+	/* With the effect off, the accent: only its own signal lights the ring. */
 	case SHAPE_RESTART:
 	case SHAPE_POWEROFF: {
 		struct rgb own = strcmp(current_effect(), "off") == 0 ? c : base;
@@ -1436,7 +1437,8 @@ static void boot_signal(void)
 	if (fd >= 0)
 		close(fd);
 	if (phase == PHASE_AWAKE && (prefs.signals & SIG_POWER))
-		start_signal(SHAPE_BOOT, "boot", accent(), 9, OPEN_MS, 0, 0, 0);
+		start_signal(SHAPE_BOOT, "boot", accent(), 9,
+			     OPEN_MS + OPEN_FADE_MS, 0, 0, 0);
 }
 
 static void lifecycle(const char *what, DBusMessage *message)

@@ -33,9 +33,15 @@ manifest() # CHANNEL SERIAL FILE
 manifest nightly 200 "$W/channel-nightly/nuubos-update.manifest"
 manifest rc 300 "$W/channel-rc/nuubos-update.manifest"
 PUB="$(openssl pkey -in "$T/key.pem" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')"
-PORT=$((20000 + $$ % 20000))
-(cd "$W" && exec python3 "$HERE/range_server.py" "$PORT" >/dev/null 2>&1) & HTTP=$!
-sleep 1
+# Waited for until it answers (one second was not enough beside the other
+# tests), on another port when this one is taken.
+for PORT in $((20000 + $$ % 20000)) $((40001 + $$ % 20000)); do
+    (cd "$W" && exec python3 "$HERE/range_server.py" "$PORT" >/dev/null 2>&1) & HTTP=$!
+    i=0; while [ $i -lt 100 ] && kill -0 $HTTP 2>/dev/null; do
+        python3 -c 'import socket,sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1)' "$PORT" 2>/dev/null && break 2
+        sleep 0.1; i=$((i + 1))
+    done
+done
 cc_updatectl() # OUTPUT [EXTRA...]
 {
     out="$1"; shift
