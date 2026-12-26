@@ -1,0 +1,11 @@
+# nuubOS standalone emulator (nuubos-emud STANDALONE_INFO): the libretro
+# core-info keys emud reads. corename names the per-emulator save and state
+# folders ("By Core"): the libretro core's, whose memory cards it shares.
+# nuubos_state_magic / nuubos_state_core: the first bytes of its states and
+# the core that had these systems before; a game starts in the one of the two
+# that wrote the state. nuubos_frameskip: what Auto gives.
+display_name = "Sega - Dreamcast/NAOMI (Flycast Standalone)"
+corename = "Flycast-nuubOS"
+nuubos_state_magic = "FLYSAVE1"
+nuubos_state_core = "flycast_nuubos"
+nuubos_frameskip = "auto"

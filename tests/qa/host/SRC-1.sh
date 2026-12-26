@@ -10,6 +10,15 @@ fly="package/libretro/libretro-flycast"
 for f in core/rend/gles/gles.c core/rend/vulkan/shaders/position.glsl core/rend/vulkan/raster_spv.inc; do
     check "Flycast: overlays at a huge 1/w, $f (Discord 1583484462706983005)" bash -c "sed -n '\\|^+++ b/$f|,/^--- /p' $fly/*.patch | grep -q '^+.*\(32768.0\|module TRI_VERT\)'"
 done
+# The performance overlay's dark outline was red (COLOR_ABGR where the font
+# drivers read RGBA; seen 2026-12-26, in every nightly with Vulkan).
+check "RetroArch: the overlay's outline is dark" bash -c "! grep -q 'dark.color.*COLOR_ABGR' package/libretro/retroarch/*.patch"
+# One bezel for RetroArch and the standalone emulators: the shared copy is
+# what RetroArch's patches make.
+r="output/h700/build/retroarch-$(sed -n 's/^RETROARCH_VERSION = v\{0,1\}//p' package/libretro/retroarch/retroarch.mk)/gfx/drivers/nuubos_bezel.h"
+if [ -f "$r" ]; then
+    check "standalone emulators: RetroArch's bezel" bash -c "grep -v '^#include <\(boolean\|formats/image\).h>' $r | cmp -s - package/emulators/common/nuubos_bezel_render.h"
+fi
 v="$(sed -n 's/^LIBRETRO_FLYCAST_VERSION = //p' $fly/libretro-flycast.mk)"
 b="output/h700/build/libretro-flycast-$v"
 if [ -f "$b/tools/rend/kernels_spv.sh" ]; then

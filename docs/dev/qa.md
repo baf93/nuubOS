@@ -196,6 +196,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | EMU-12 | R | Buttons of every system: RetroArch's button descriptors of every core with a game or BIOS on the console against the approved table (`expect/pad-map.txt`, 57 cores 2026-12-25), and the names of the Controls page against them (N64 was wrong) |
 | EMU-13 | N | PSP sound and 30 fps: the beat probe (`tools/latency/psp-beat`: 30 pictures a second and a hum) is heard at 6 starts of 6, one after a crash (kill -9); 95 % of its pictures stay exactly two refreshes |
 | EMU-14 | N | Dreamcast: Tokyo Xtreme Racer 2's replay goes on moving (at least 40 different pictures in 2 s, three times); skipped without the game |
+| EMU-15 | N | Dreamcast standalone: every button of the console reaches the game, a state saves and loads while it runs, its picture, quit |
 | (planned) | S | 1 h soak per heavy core (PSP, N64, NDS, DC): no crash, temperature and fps logged |
 
 ### UI on the device (U)

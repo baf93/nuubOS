@@ -1,0 +1,317 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] Cheaper SH4 recompiler, sound and geometry paths, ALSA output with time stretching
+
+github.com/lcdyk0517/3326_cores_builds, commit 8dd01806d338,
+patches/flycast-v2.7.patch (GPL-2.0 as Flycast), for RK3326 handhelds: the
+same Mali-G31 as the H700, four Cortex-A35. Unchanged but for the Chinese
+translation, left out. In the order of its build script.
+
+Upstream-Status: Inappropriate [third-party work, not submitted by us]
+---
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 19bdfee..79f8ce3 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -71,7 +71,7 @@ if(CMAKE_CXX_COMPILER MATCHES "webos" OR
+ 	set(WEBOS ON)
+ endif()
+ 
+-set(USE_HOST_SDL_DEFAULT OFF)
++set(USE_HOST_SDL_DEFAULT ON)
+ if(NOT APPLE AND (NOT UNIX OR CMAKE_SYSTEM_NAME MATCHES "DragonFly|FreeBSD|OpenBSD|NetBSD|Haiku"))
+ 	set(USE_HOST_SDL_DEFAULT ON)
+ endif()
+@@ -552,8 +552,15 @@ if(NOT LIBRETRO)
+ 		add_subdirectory(core/sdl)
+ 
+ 		if((UNIX AND NOT APPLE) OR NINTENDO_SWITCH)
+-			find_package(CURL REQUIRED)
+-			target_link_libraries(${PROJECT_NAME} PRIVATE CURL::libcurl)
++			find_package(CURL QUIET)
++			if(CURL_FOUND)
++				target_link_libraries(${PROJECT_NAME} PRIVATE CURL::libcurl)
++			else()
++				find_library(CURL_LIBRARY curl)
++				if(CURL_LIBRARY)
++					target_link_libraries(${PROJECT_NAME} PRIVATE ${CURL_LIBRARY})
++				endif()
++			endif()
+ 		endif()
+ 	endif()
+ 
+@@ -790,7 +797,7 @@ if(WIN32)
+ endif()
+ 
+ if(NOT LIBRETRO AND NOT NINTENDO_SWITCH)
+-	target_compile_definitions(${PROJECT_NAME} PRIVATE USE_ICE)
++	#target_compile_definitions(${PROJECT_NAME} PRIVATE USE_ICE)
+ 	# libjuice
+ 	option(BUILD_SHARED_LIBS "Build shared libraries" OFF)
+ 	option(NO_SERVER "Disable server support" ON)
+@@ -1531,3 +1538,26 @@ if(${CMAKE_GENERATOR} MATCHES "^Xcode.*|^Visual Studio.*")
+ 	file(GLOB_RECURSE SRC_FILES *.h *.cpp *.c *.cc *.mm)
+ 	source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SRC_FILES})
+ endif()
++
++# Time-stretch library for the ALSA audio backend (cloned into core/deps/soundtouch by the build script)
++if(USE_ALSA AND ALSA_FOUND AND NOT ANDROID)
++    add_library(flycast_soundtouch STATIC
++        core/deps/soundtouch/source/SoundTouch/AAFilter.cpp
++        core/deps/soundtouch/source/SoundTouch/BPMDetect.cpp
++        core/deps/soundtouch/source/SoundTouch/cpu_detect_x86.cpp
++        core/deps/soundtouch/source/SoundTouch/FIFOSampleBuffer.cpp
++        core/deps/soundtouch/source/SoundTouch/FIRFilter.cpp
++        core/deps/soundtouch/source/SoundTouch/InterpolateCubic.cpp
++        core/deps/soundtouch/source/SoundTouch/InterpolateLinear.cpp
++        core/deps/soundtouch/source/SoundTouch/InterpolateShannon.cpp
++        core/deps/soundtouch/source/SoundTouch/mmx_optimized.cpp
++        core/deps/soundtouch/source/SoundTouch/PeakFinder.cpp
++        core/deps/soundtouch/source/SoundTouch/RateTransposer.cpp
++        core/deps/soundtouch/source/SoundTouch/SoundTouch.cpp
++        core/deps/soundtouch/source/SoundTouch/sse_optimized.cpp
++        core/deps/soundtouch/source/SoundTouch/TDStretch.cpp
++    )
++    target_include_directories(flycast_soundtouch PUBLIC core/deps/soundtouch/include PRIVATE core/deps/soundtouch/include/soundtouch)
++    target_compile_definitions(flycast_soundtouch PRIVATE SOUNDTOUCH_FLOAT_SAMPLES)
++    target_link_libraries(${PROJECT_NAME} PRIVATE flycast_soundtouch)
++endif()
+diff --git a/core/audio/audiobackend_alsa.cpp b/core/audio/audiobackend_alsa.cpp
+index ae4290b..39cc025 100644
+--- a/core/audio/audiobackend_alsa.cpp
++++ b/core/audio/audiobackend_alsa.cpp
+@@ -3,15 +3,41 @@
+ #include <alsa/asoundlib.h>
+ #include "cfg/cfg.h"
+ #include "cfg/option.h"
++#include <algorithm>
++#include <chrono>
++#include <condition_variable>
++#include <cstring>
++#include <mutex>
++#include <thread>
++#include <vector>
++#include <soundtouch/SoundTouch.h>
+ 
+ class AlsaAudioBackend : public AudioBackend
+ {
+ 	snd_pcm_t *handle = nullptr;
+-	bool pcm_blocking = true;
+ 	snd_pcm_uframes_t buffer_size = 0;
+ 	snd_pcm_uframes_t period_size = 0;
+ 	snd_pcm_t *handle_record = nullptr;
+ 
++    // Output FIFO between the emulation thread (push) and the ALSA writer thread
++    std::vector<u32> fifo;        // one u32 per stereo frame (2 x s16)
++    size_t fifoRead = 0;
++    size_t fifoWrite = 0;
++    size_t fifoFill = 0;
++    size_t primeFrames = 0;
++    bool primed = false;
++    bool writerRun = false;
++    int underruns = 0;
++    std::thread writer;
++    std::mutex fifoMutex;
++    std::condition_variable dataReady;
++    std::condition_variable spaceReady;
++
++    // Time-stretch (tempo change without pitch change), used by the writer thread only
++    soundtouch::SoundTouch stretcher;
++    static constexpr unsigned int STRETCH_OUT_FRAMES = 2048;
++    static constexpr double MIN_TEMPO = 0.5;
++
+ public:
+ 	AlsaAudioBackend()
+ 		: AudioBackend("alsa", "Advanced Linux Sound Architecture") {}
+@@ -156,6 +182,7 @@ public:
+ 			return false;
+ 		}
+ 
++        startWriter();
+ 		return true;
+ 	}
+ 
+@@ -252,33 +279,150 @@ public:
+ 		return err;
+ 	}
+ 
+-	u32 push(const void* frame, u32 samples, bool wait) override
++	~AlsaAudioBackend() override
+ 	{
+-		if (wait != pcm_blocking) {
+-			snd_pcm_nonblock(handle, wait ? 0 : 1);
+-			pcm_blocking = wait;
+-		}
+-
+-		int rc = snd_pcm_writei(handle, frame, samples);
+-		if (rc < 0)
+-		{
+-			snd_pcm_recover(handle, rc, 1);
+-			if (rc == -EPIPE)
+-			{
+-				// EPIPE means underrun
+-				// Write some silence then our samples
+-				const size_t silence_size = buffer_size - samples;
+-				void *silence = alloca(silence_size * 4);
+-				memset(silence, 0, silence_size * 4);
+-				snd_pcm_writei(handle, silence, silence_size);
+-				snd_pcm_writei(handle, frame, samples);
+-			}
+-		}
+-		return 1;
++		stopWriter();
+ 	}
+ 
++    u32 push(const void* frame, u32 samples, bool wait) override
++    {
++        std::unique_lock<std::mutex> lock(fifoMutex);
++        if (!writerRun)
++            return 1;
++        if (wait)
++            spaceReady.wait(lock, [this, samples] { return !writerRun || fifo.size() - fifoFill >= samples; });
++        if (!writerRun || fifo.size() - fifoFill < samples)
++            return 1;    // stopping, or not waiting and the FIFO is full: drop this block
++
++        const u32 *src = (const u32 *)frame;
++        size_t first = std::min<size_t>(samples, fifo.size() - fifoWrite);
++        memcpy(&fifo[fifoWrite], src, first * sizeof(u32));
++        if (samples > first)
++            memcpy(&fifo[0], src + first, (samples - first) * sizeof(u32));
++        fifoWrite = (fifoWrite + samples) % fifo.size();
++        fifoFill += samples;
++        dataReady.notify_one();
++        return 1;
++    }
++
++    void writeChunk(const u32 *data, size_t frames)
++    {
++        int failures = 0;
++        while (frames > 0 && failures < 3)
++        {
++            snd_pcm_sframes_t rc = snd_pcm_writei(handle, data, frames);
++            if (rc > 0)
++            {
++                data += rc;
++                frames -= rc;
++                continue;
++            }
++            failures++;
++            if (rc == -EPIPE)
++                NOTICE_LOG(AUDIO, "ALSA: underrun #%d", ++underruns);
++            if (rc < 0 && snd_pcm_recover(handle, (int)rc, 1) < 0)
++                std::this_thread::sleep_for(std::chrono::milliseconds(5));
++        }
++    }
++
++    void writerLoop()
++    {
++        std::vector<u32> chunk(SAMPLE_COUNT);
++        std::vector<float> stIn(SAMPLE_COUNT * 2);
++        std::vector<float> stOut(STRETCH_OUT_FRAMES * 2);
++        std::vector<s16> pcm(STRETCH_OUT_FRAMES * 2);
++        const double target = (double)std::max<size_t>(buffer_size, 4 * SAMPLE_COUNT);
++        double tempo = 1.0;
++        double tempoSum = 0.0;
++        int tempoCount = 0;
++        std::unique_lock<std::mutex> lock(fifoMutex);
++        while (writerRun)
++        {
++            // First write waits for a cushion to be banked; afterwards write whatever is available
++            dataReady.wait(lock, [this] { return !writerRun || fifoFill >= (primed ? (size_t)1 : primeFrames); });
++            if (!writerRun)
++                break;
++            primed = true;
++            size_t n = std::min<size_t>(fifoFill, SAMPLE_COUNT);
++            size_t first = std::min<size_t>(n, fifo.size() - fifoRead);
++            memcpy(chunk.data(), &fifo[fifoRead], first * sizeof(u32));
++            if (n > first)
++                memcpy(chunk.data() + first, &fifo[0], (n - first) * sizeof(u32));
++            fifoRead = (fifoRead + n) % fifo.size();
++            fifoFill -= n;
++            size_t queued = fifoFill;
++            spaceReady.notify_one();
++            lock.unlock();
++
++            // Audio banked ahead of the speaker: FIFO + ALSA buffer + stretcher output
++            snd_pcm_sframes_t avail = snd_pcm_avail(handle);
++            size_t inAlsa = (avail >= 0 && (snd_pcm_uframes_t)avail < buffer_size) ? buffer_size - (size_t)avail : 0;
++            double banked = (double)(queued + inAlsa + stretcher.numSamples());
++            // When the emulator produces audio slower than it plays, stretch it (pitch unchanged) instead of running dry
++            double wanted = std::min(1.0, std::max(MIN_TEMPO, banked / target));
++            tempo += (wanted - tempo) * 0.1;
++            stretcher.setTempo(tempo);
++
++            const s16 *src = (const s16 *)chunk.data();
++            for (size_t i = 0; i < n * 2; i++)
++                stIn[i] = (float)src[i];
++            stretcher.putSamples(stIn.data(), (unsigned int)n);
++            unsigned int got;
++            while ((got = stretcher.receiveSamples(stOut.data(), STRETCH_OUT_FRAMES)) > 0)
++            {
++                for (unsigned int i = 0; i < got * 2; i++)
++                    pcm[i] = (s16)std::clamp(stOut[i], -32768.f, 32767.f);
++                writeChunk((const u32 *)pcm.data(), got);
++            }
++
++            tempoSum += tempo;
++            if (++tempoCount == 430)    // about every 5 seconds
++            {
++                NOTICE_LOG(AUDIO, "ALSA: average tempo %.3f, underruns %d", tempoSum / tempoCount, underruns);
++                tempoSum = 0.0;
++                tempoCount = 0;
++            }
++            lock.lock();
++        }
++    }
++
++    void startWriter()
++    {
++        size_t frames = std::max<size_t>((u32)config::AudioBufferSize, 2 * SAMPLE_COUNT);
++        frames -= frames % SAMPLE_COUNT;
++        {
++            std::lock_guard<std::mutex> lock(fifoMutex);
++            fifo.assign(frames, 0);
++            fifoRead = fifoWrite = fifoFill = 0;
++            primeFrames = frames / 2;
++            primed = false;
++            writerRun = true;
++            underruns = 0;
++        }
++        stretcher.clear();
++        stretcher.setChannels(2);
++        stretcher.setSampleRate(44100);
++        stretcher.setSetting(SETTING_USE_QUICKSEEK, 1);
++        stretcher.setSetting(SETTING_USE_AA_FILTER, 0);
++        stretcher.setTempo(1.0);
++        writer = std::thread(&AlsaAudioBackend::writerLoop, this);
++    }
++
++    void stopWriter()
++    {
++        {
++            std::lock_guard<std::mutex> lock(fifoMutex);
++            writerRun = false;
++        }
++        dataReady.notify_all();
++        spaceReady.notify_all();
++        if (writer.joinable())
++            writer.join();
++    }
++
+ 	void term() override
+ 	{
++		stopWriter();
+ 		snd_pcm_drop(handle);
+ 		snd_pcm_close(handle);
+ 	}
+diff --git a/core/ui/settings_general.cpp b/core/ui/settings_general.cpp
+index 8f3b873..699c4e0 100644
+--- a/core/ui/settings_general.cpp
++++ b/core/ui/settings_general.cpp
+@@ -193,6 +193,7 @@ void gui_settings_general()
+ 		{ "Français", "fr" },
+ 		{ "Magyar", "hu" },
+ 		{ "日本語", "ja" },
++		{ "简体中文", "zh_CN" },
+ 		{ "Português (Brasil)", "pt_BR" },
+ 		{ "Svenska", "sv" },
+ 	};

@@ -889,7 +889,7 @@ index 0000000..1c56316
 +      const struct font_params *params = (const struct font_params*)&video_info->osd_stat_params;
 +      struct font_params dark        = *params;
 +      int i;
-+      dark.color  = COLOR_ABGR(0, 0, 0, 255);
++      dark.color  = FONT_COLOR_RGBA(0, 0, 0, 255);
 +      dark.drop_x = dark.drop_y = 0;
 +      for (i = 0; i < 4; i++)
 +      {

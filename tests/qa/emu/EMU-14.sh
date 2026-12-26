@@ -23,7 +23,7 @@ for i in 1 2 3; do
     sleep 3
 done
 check "still running" test "$(remote 'nuubos-emuctl status' | kv state)" = running
-remote 'kill -9 $(pidof retroarch)' >/dev/null 2>&1   # no save into the user's states
+remote 'kill -9 $(pidof retroarch flycast)' >/dev/null 2>&1   # no save into the user's states
 for _ in $(seq 1 15); do qa_idle && break; sleep 1; done
 check "back to idle" qa_idle
 qa_done

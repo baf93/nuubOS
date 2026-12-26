@@ -145,7 +145,7 @@ Upstream-Status: Inappropriate [nuubOS specific]
 +               { -1.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, -1.0f }, { 0.0f, 1.0f } };
 +            struct font_params dark = *osd_params;
 +            unsigned i;
-+            dark.color   = COLOR_ABGR(0, 0, 0, 255);
++            dark.color   = FONT_COLOR_RGBA(0, 0, 0, 255);
 +            dark.drop_x  = 0;
 +            dark.drop_y  = 0;
 +            for (i = 0; i < 4; i++)

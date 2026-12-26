@@ -1,0 +1,13 @@
+config BR2_PACKAGE_FLYCAST_STANDALONE
+	bool "flycast-standalone"
+	depends on BR2_PACKAGE_NUUBOS_EMULATION
+	select BR2_PACKAGE_ALSA_LIB
+	select BR2_PACKAGE_LIBCURL
+	select BR2_PACKAGE_LIBPNG
+	select BR2_PACKAGE_SDL2
+	select BR2_PACKAGE_SDL2_WAYLAND
+	select BR2_PACKAGE_ZLIB
+	help
+	  Flycast (Dreamcast, NAOMI, Atomiswave) with its own window, the
+	  default emulator of these systems. nuubos-emud drives it like
+	  RetroArch (nuubos/nuubos_control.cpp).

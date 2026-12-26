@@ -66,6 +66,7 @@ for c, db, name in (('snes9x', 'Nintendo - Super Nintendo Entertainment System',
                     ('needsgl', 'Nintendo - Super Nintendo Entertainment System', 'Needs GL'),
                     ('listed', 'Nintendo - Super Nintendo Entertainment System', 'Listed'),
                     ('ppsspp_nuubos', 'Sony - PlayStation Portable', 'PPSSPP-nuubOS'),
+                    ('flycast_nuubos', 'Sega - Dreamcast', 'Flycast-nuubOS'),
                     ('freej2me_plus', 'Mobile - J2ME', 'FreeJ2ME-Plus')):
     open('%s/%s_libretro.info' % (info, c), 'w').write('corename = "%s"\ndatabase = "%s"\n' % (name, db))
 # Downloaded cores are real shared objects (emud reads their libraries,
@@ -116,7 +117,8 @@ open(t + '/inc/nuubos/notify.h', 'w').write(open(notify_h).read())
 sa_dir = t + '/standalone'
 os.makedirs(sa_dir)
 os.makedirs(emu_share + '/standalone')
-open(emu_share + '/standalone/ppsspp_standalone.info', 'w').write('corename = "PPSSPP-nuubOS"\nnuubos_video_driver = "vulkan"\nnuubos_video_setting = "ppsspp.ini GraphicsBackend"\n')
+open(emu_share + '/standalone/ppsspp_standalone.info', 'w').write('corename = "PPSSPP-nuubOS"\nnuubos_video_driver = "vulkan"\nnuubos_video_setting = "ppsspp.ini GraphicsBackend"\nnuubos_frameskip = "auto"\n')
+open(emu_share + '/standalone/flycast_standalone.info', 'w').write('corename = "Flycast-nuubOS"\nnuubos_state_magic = "FLYSAVE1"\nnuubos_state_core = "flycast_nuubos"\nnuubos_frameskip = "off"\n')
 open(sa_dir + '/ppsspp_standalone', 'w').write(r'''#!/bin/sh
 env | grep -E '^(NUUBOS_|SDL_GAMECONTROLLERCONFIG=)' | sort > "%s/sa-env.part"
 T="%s"; echo "$*" > "$T/sa-args"; mv "$T/sa-env.part" "$T/sa-env" # whole or not there
@@ -132,6 +134,8 @@ done
 exit 0
 ''' % (t, t))
 os.chmod(sa_dir + '/ppsspp_standalone', 0o755)
+import shutil
+shutil.copy(sa_dir + '/ppsspp_standalone', sa_dir + '/flycast_standalone')
 
 fake = t + '/retroarch'
 open(fake, 'w').write(r'''#!/bin/sh
@@ -1321,7 +1325,67 @@ try:
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     cmd('emud.sock', 'GAME_SET\t%s\tpsp\tvideo\t' % psp)
     check('standalone not in the idle snapshot', 'standalone=0\n' in cmd('emud.sock', 'STATUS'))
+    # Accuracy, 3D Resolution and Frameskip: in the environment when chosen
+    # (no RetroArch options), what Auto gives from the info file.
+    check('standalone auto frameskip from its info', 'frameskip_supported=1\nframeskip=\nframeskip_default=auto\n'
+          in cmd('emud.sock', 'GAME_SETTINGS\t%s\tpsp' % psp))
+    env = open(t + '/sa-env').read()
+    check('standalone auto: no choices in the environment', 'NUUBOS_RESOLUTION' not in env
+          and 'NUUBOS_FRAMESKIP' not in env and 'NUUBOS_ACCURACY' not in env and 'NUUBOS_LANGUAGE=en\n' in env)
+    cmd('emud.sock', 'GAME_SET\t%s\tpsp\tresolution\t2x' % psp)
+    cmd('emud.sock', 'GAME_SET\t%s\tpsp\tframeskip\tmax' % psp)
+    os.remove(t + '/sa-env')
+    cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp); wait(lambda: os.path.exists(t + '/sa-env'))
+    env = open(t + '/sa-env').read()
+    check('standalone gets resolution and frameskip', 'NUUBOS_RESOLUTION=2x\n' in env and 'NUUBOS_FRAMESKIP=max\n' in env)
+    check('standalone leaves the core options alone', '960x544' not in open(copts).read())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_SET\t%s\tpsp\tresolution\t' % psp)
+    cmd('emud.sock', 'GAME_SET\t%s\tpsp\tframeskip\t' % psp)
     cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\t' % psp)
+
+    # A state opens with the emulator that wrote it (Dreamcast, nightly 5):
+    # both of the pair use the same folder.
+    conf = open(emu_share + '/cores.conf').read()
+    open(emu_share + '/cores.conf', 'w').write(conf.replace('dreamcast|flycast_nuubos',
+                                                            'dreamcast|flycast_standalone,flycast_nuubos'))
+    dcst = base + '/states/dreamcast'
+    def dc_core(how, content, choice=''):
+        if os.path.isdir(dcst): shutil.rmtree(dcst)
+        os.makedirs(dcst)
+        if content is not None: open(dcst + '/Taxi.state', 'wb').write(content)
+        cmd('emud.sock', 'GAME_SET\t%s\tdreamcast\tcore\t%s' % (dc, choice))
+        ok = cmd('emud.sock', 'LAUNCH\t%s%s' % (dc, how)).startswith('OK')
+        ok = ok and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS'))
+        st = cmd('emud.sock', 'STATUS')
+        cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+        return ok and [l[5:] for l in st.splitlines() if l.startswith('core=')][0] + ' ' + \
+            [l[11:] for l in st.splitlines() if l.startswith('standalone=')][0]
+    # (With RetroAchievements on, the default is the libretro core.)
+    radir_conf = state + '/' + user + '/secrets/retroachievements.conf'
+    ra_conf = open(radir_conf).read()
+    check('dreamcast: achievements take the libretro core', dc_core('\tnew', None) == 'flycast_nuubos 0')
+    open(radir_conf, 'w').write('ENABLED=0\n')
+    own, old = b'FLYSAVE1' + b'x' * 64, b'RASTATE\x01' + b'x' * 64
+    check('dreamcast: no state, the default', dc_core('', None) == 'flycast_standalone 1')
+    check('dreamcast: its own state', dc_core('', own) == 'flycast_standalone 1')
+    check('dreamcast: an old state opens in the core', dc_core('', old) == 'flycast_nuubos 0')
+    check('dreamcast: an old state by its slot', dc_core('\tslot:0', old) == 'flycast_nuubos 0')
+    check('dreamcast: a new start stays with the default', dc_core('\tnew', old) == 'flycast_standalone 1')
+    check('dreamcast: core chosen, its state', dc_core('', old, 'flycast_nuubos') == 'flycast_nuubos 0')
+    check('dreamcast: core chosen, the standalone\'s state', dc_core('', own, 'flycast_nuubos') == 'flycast_standalone 1')
+    check('dreamcast: core chosen, new start', dc_core('\tnew', own, 'flycast_nuubos') == 'flycast_nuubos 0')
+    cmd('emud.sock', 'GAME_RESET\t' + dc)
+    check('dreamcast rows of the standalone', 'accuracy_default=fast\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tdreamcast' % dc)
+          and 'frameskip_default=off\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tdreamcast' % dc))
+    cmd('emud.sock', 'GAME_SET\t%s\tdreamcast\taccuracy\taccurate' % dc)
+    os.remove(t + '/sa-env')
+    cmd('emud.sock', 'LAUNCH\t%s\tnew' % dc); wait(lambda: os.path.exists(t + '/sa-env'))
+    check('standalone gets the accuracy', 'NUUBOS_ACCURACY=accurate\n' in open(t + '/sa-env').read())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_RESET\t' + dc)
+    open(radir_conf, 'w').write(ra_conf)
+    open(emu_share + '/cores.conf', 'w').write(conf)
     # J2ME (FreeJ2ME-Plus): the MIDlet runtime jar lives in the image's
     # own system folder (the session's system_directory); saves go to the
     # system's save folder; the core has no save states; Phone Resolution

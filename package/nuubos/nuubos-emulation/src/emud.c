@@ -536,6 +536,9 @@ struct session {
 	char picture_filter[8];
 	char picture_explicit[32];  /* the ones nuubOS's settings name: aspect,integer,filter */
 	char video[8];  /* the game's Video Driver, "" = Auto (NUUBOS_VIDEO) */
+	/* Emulation Accuracy, 3D Resolution and Frameskip chosen in nuubOS's
+	 * settings, "" = Auto: NUUBOS_ACCURACY... for a standalone emulator. */
+	char accuracy[16], resolution[16], frameskip[16];
 	/* Per-game Square Pixels: NUUBOS_RA_PIXEL_CROP (patch 0014). */
 	bool pixel_crop;
 	/* RetroArch draws with Vulkan (PanVK): every core but the ones with a
@@ -2476,6 +2479,26 @@ static void game_cpu_check(double fps, unsigned low, double nominal)
 	game_cpu_update();
 }
 
+/* The user's nuubOS language ("en", "pt-br"). */
+static void user_language(const char *user, char *out, size_t size)
+{
+	char path[PATH_MAX];
+	char line[128];
+	FILE *fp;
+
+	copy_text(out, size, "en");
+	snprintf(path, sizeof(path), STATE_USERS "/%s/localization.conf", user);
+	fp = fopen(path, "r");
+	if (!fp)
+		return;
+	while (fgets(line, sizeof(line), fp)) {
+		trim(line);
+		if (strncmp(line, "LANGUAGE=", 9) == 0 && line[9])
+			copy_text(out, size, line + 9);
+	}
+	fclose(fp);
+}
+
 /* RetroArch user_language for the user's nuubOS language. */
 static int retroarch_language(const char *user)
 {
@@ -2491,25 +2514,13 @@ static int retroarch_language(const char *user)
 		{ "nb", 34 }, { "es-419", 3 }, { "pt-br", 7 }, { "id", 24 },
 		/* RetroArch has no Danish or Romanian: English. */
 	};
-	char path[PATH_MAX];
-	char line[128];
-	FILE *fp;
-	int result = 0;
+	char code[16];
 
-	snprintf(path, sizeof(path), STATE_USERS "/%s/localization.conf", user);
-	fp = fopen(path, "r");
-	if (!fp)
-		return 0;
-	while (fgets(line, sizeof(line), fp)) {
-		trim(line);
-		if (strncmp(line, "LANGUAGE=", 9) != 0)
-			continue;
-		for (size_t i = 0; i < sizeof(langs) / sizeof(langs[0]); i++)
-			if (strcmp(line + 9, langs[i].code) == 0)
-				result = langs[i].retro;
-	}
-	fclose(fp);
-	return result;
+	user_language(user, code, sizeof(code));
+	for (size_t i = 0; i < sizeof(langs) / sizeof(langs[0]); i++)
+		if (strcmp(code, langs[i].code) == 0)
+			return langs[i].retro;
+	return 0;
 }
 
 /* OSD font of the user's UI language: Cantarell has no CJK, Thai, Devanagari
@@ -5231,7 +5242,9 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	}
 	pref_key(fp, "video_shader_enable", shader[0] ? "true" : "false", o->filter[0] || crt || custom);
 	copy_text(session.picture_aspect, sizeof(session.picture_aspect), o->aspect[0] ? o->aspect : "core");
-	session.picture_integer = integer;
+	/* On a square panel a TV system's default is "integer" here only for
+	 * RetroArch's patch 0006, which fits it to the width (tv_overscan). */
+	session.picture_integer = integer && (o->scaling[0] || session.pixel_crop);
 	snprintf(session.picture_explicit, sizeof(session.picture_explicit), "%s%s%s",
 		 o->aspect[0] ? "aspect," : "", o->scaling[0] || session.pixel_crop ? "integer," : "",
 		 o->filter[0] || crt || custom ? "filter," : "");
@@ -6543,8 +6556,17 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 		 * (video_supported); empty = the emulator's own setting. */
 		if (session.video[0] && video_supported(session.core))
 			setenv("NUUBOS_VIDEO", session.video, 1);
+		if (session.accuracy[0])
+			setenv("NUUBOS_ACCURACY", session.accuracy, 1);
+		if (session.resolution[0])
+			setenv("NUUBOS_RESOLUTION", session.resolution, 1);
+		if (session.frameskip[0])
+			setenv("NUUBOS_FRAMESKIP", session.frameskip, 1);
 		if (slash)
 			setenv("NUUBOS_GAME_NAME", slash + 1, 1);
+		user_language(session.user, path, sizeof(path));
+		setenv("NUUBOS_LANGUAGE", path, 1);
+		setenv("NUUBOS_OSD_FONT", osd_font(session.user), 1);
 		setenv("SDL_JOYSTICK_HIDAPI", "0", 1);
 		/* inputd's game gamepad by its role (as streamd gives Moonlight):
 		 * without it SDL guessed and swapped west and north (PSP Square
@@ -6556,6 +6578,51 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 	prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
 	execv(bin, argv);
 	_exit(127);
+}
+
+/* A state opens in the emulator that wrote it: a standalone emulator's info
+ * file names the first eight bytes of its states (nuubos_state_magic) and
+ * the libretro core that had the system before it (nuubos_state_core). A
+ * launch from a state of the other one of the two changes the emulator for
+ * this session (Dreamcast, beacon nightly 5: the states of Flycast-nuubOS do
+ * not load in the standalone Flycast). path = the state. */
+static void follow_state(const char *path, char *core_path, size_t core_path_size)
+{
+	char cores[512], exe[PATH_MAX], magic[16], pair[64], head[9] = "";
+	char *item, *save = NULL;
+	FILE *fp = fopen(path, "r");
+	bool theirs;
+
+	if (!fp)
+		return;
+	if (fread(head, 1, 8, fp) != 8)
+		head[0] = '\0';
+	fclose(fp);
+	available_cores(session.system, cores, sizeof(cores));
+	if (session.standalone) {
+		core_info_value(session.core, "nuubos_state_magic", magic, sizeof(magic));
+		core_info_value(session.core, "nuubos_state_core", pair, sizeof(pair));
+		if (!magic[0] || !strcmp(head, magic) || !list_has(cores, pair))
+			return;
+		theirs = false;
+	} else {
+		for (item = strtok_r(cores, ",", &save); item; item = strtok_r(NULL, ",", &save)) {
+			if (!standalone_core(item, exe, sizeof(exe)))
+				continue;
+			core_info_value(item, "nuubos_state_magic", magic, sizeof(magic));
+			core_info_value(item, "nuubos_state_core", pair, sizeof(pair));
+			if (magic[0] && !strcmp(head, magic) && !strcmp(pair, session.core))
+				break;
+		}
+		if (!item)
+			return;
+		copy_text(pair, sizeof(pair), item);
+		theirs = true;
+	}
+	log_msg("emud: %s wrote the state, not %s", pair, session.core);
+	copy_text(session.core, sizeof(session.core), pair);
+	core_file(session.core, core_path, core_path_size);
+	session.standalone = theirs;
 }
 
 /* LAUNCH_EMULATOR to nuubos-portsd for the resolved game (session.core
@@ -6933,6 +7000,26 @@ static const char *launch(const char *game, const char *mode, const char *net)
 
 		session.standalone = standalone_core(session.core, exe, sizeof(exe));
 	}
+	/* Which state the game starts from is decided further down; which
+	 * emulator reads it, here. The two of a pair have the same corename,
+	 * so the same states folder. */
+	if (!net[0] && !session.hardcore && strcmp(mode, "new")) {
+		char state_sub[128], dir[PATH_MAX], name[NAME_MAX + 1], from[PATH_MAX];
+		int slot, last = -1;
+
+		snprintf(base, sizeof(base), USERS_DIR "/%s", session.user);
+		sort_subdir(session.settings.state_sort, session.system, session.core,
+			    session.content, state_sub, sizeof(state_sub));
+		sorted_dir(dir, sizeof(dir), base, "states", state_sub);
+		content_base_name(session.content, name, sizeof(name));
+		if (snprintf(from, sizeof(from), "%s/%s", dir, name) < (int)sizeof(from)) {
+			slot = strncmp(mode, "slot:", 5) ?
+			       newest_state(from, session.settings.slots, &last) : atoi(mode + 5);
+			state_path(from, slot, path, sizeof(path));
+			if (slot >= AUTO_SLOT)
+				follow_state(path, core_path, sizeof(core_path));
+		}
+	}
 	/* A standalone emulator: no netplay, no RetroAchievements (hardcore
 	 * would only take the save states away). */
 	if (session.standalone && net[0])
@@ -7019,6 +7106,9 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		snprintf(done, sizeof(done), "%s/core-option-updates", ra_dir);
 		apply_core_option_updates(path, done);
 	}
+	copy_text(session.accuracy, sizeof(session.accuracy), overrides.accuracy);
+	copy_text(session.resolution, sizeof(session.resolution), overrides.resolution);
+	copy_text(session.frameskip, sizeof(session.frameskip), overrides.frameskip);
 	apply_boot_options(path, session.settings.boot_screens);
 	copy_text(session.core_options, sizeof(session.core_options), path);
 	if (!strcmp(session.core, MELONDS_NUUBOS)) {
@@ -7115,11 +7205,11 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		 * Auto (PCSX ReARMed by the output; the others keep the user's
 		 * option). A key RetroArch has not written yet holds the core's
 		 * default, its native value, so that is what comes back. */
-		const struct resolution_option *res = resolution_option(session.core);
+		const struct resolution_option *res = session.standalone ? NULL : resolution_option(session.core);
 		const char *choice = overrides.resolution;
 		char value[64];
 
-		if (flycast_core(session.core) && overrides.accuracy[0]) {
+		if (!session.standalone && flycast_core(session.core) && overrides.accuracy[0]) {
 			if (!read_core_option(path, FLYCAST_SORTING, value, sizeof(value)))
 				write_core_option(path, FLYCAST_SORTING, FLYCAST_SORTING_FAST);
 			session_core_option(FLYCAST_SORTING, !strcmp(overrides.accuracy, "fast") ?
@@ -7147,7 +7237,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	{
 		/* Frameskip for this session: the game's (or its system's)
 		 * choice; none = the user's core options. */
-		const struct frameskip_option *fs = frameskip_option(session.core);
+		const struct frameskip_option *fs = session.standalone ? NULL : frameskip_option(session.core);
 		int mode = frameskip_mode(overrides.frameskip);
 		char value[64];
 
@@ -8177,6 +8267,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		char out[4096];
 		char remap[512], system_remap[512];
 		char accuracy_default[16];
+		char fs_default[16] = "", exe[PATH_MAX];
 		char res_value[64];
 		const char *res_default = "";
 		const struct resolution_option *res;
@@ -8236,6 +8327,15 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		else if (res)
 			res_default = "1x";
 		fs = frameskip_option(effective);
+		if (fs)
+			copy_text(fs_default, sizeof(fs_default), frameskip_default(fs, def_path));
+		/* A standalone emulator has its own settings file; what Auto gives
+		 * there is in its info file. */
+		if (standalone_core(effective, exe, sizeof(exe))) {
+			copy_text(accuracy_default, sizeof(accuracy_default), "fast");
+			res_default = "1x";
+			core_info_value(effective, "nuubos_frameskip", fs_default, sizeof(fs_default));
+		}
 		/* A RetroArch shader preset of the user's (user_shader_preset):
 		 * GAME_SETTINGS may give the game's content path as a third
 		 * field, for its game and folder presets. */
@@ -8267,7 +8367,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       o.accuracy, accuracy_default,
 			       !strcmp(system, "n64"), o.n64_pak,
 			       res != NULL || j2me_core(effective), o.resolution, res_default,
-			       fs != NULL, o.frameskip, fs ? frameskip_default(fs, def_path) : "",
+			       fs != NULL, o.frameskip, fs_default,
 			       video_supported(effective), o.video,
 			       video_default(ra_dir, effective, scope_system ? NULL : key),
 			       sys.core[0] && list_has(cores, sys.core) ? sys.core : "", sys.aspect, sys.scaling, sys.filter,

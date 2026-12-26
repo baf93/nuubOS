@@ -8,14 +8,16 @@ screenshot, fast forward, mute, fps), only when NUUBOS_STATE_BASE is
 set. The memory stick and the configuration folders come from
 NUUBOS_PPSSPP_MEMSTICK / NUUBOS_PPSSPP_CONFIG, and the end of a game
 exits instead of showing the game browser. The nuubOS bezel
-(NUUBOS_RA_BEZEL, RetroArch patch 0010's look) and the performance overlay
+(NUUBOS_RA_BEZEL, NUUBOS_RA_THEME_BEZEL: RetroArch's code, copied in as
+UI/nuubos_bezel_render.h by the .mk) and the performance overlay
 (OSD_TEXT, RetroArch patches 0004/0007) are drawn into the frame, and the
 picture follows nuubOS's Picture Position (NUUBOS_PICTURE_POSITION) and,
 for the session only, its Aspect, Scaling and Filter (NUUBOS_PICTURE_*): nuubOS's defaults
 give way to a change made in PPSSPP's menu (remembered in
 nuubos-user-changes), nuubOS's explicit choices win; what nuubOS sets is
 put back to the user's values before the ini is saved. nuubOS's Video
-Driver (NUUBOS_VIDEO) picks the backend for the session.
+Driver (NUUBOS_VIDEO), 3D Resolution (NUUBOS_RESOLUTION) and Frameskip
+(NUUBOS_FRAMESKIP) count for the session only.
 
 Upstream-Status: Inappropriate [nuubOS specific]
 ---
@@ -153,7 +155,7 @@ index 281ae09..16d3cb0 100644
  
  	// Note that if we don't have storage permission here, loading the config will
  	// fail and it will be set to the default. Later, we load again when we get permission.
-@@ -867,6 +878,19 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
+@@ -867,6 +878,30 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
  		g_Config.LoadAppendedConfig();
  	}
  
@@ -168,12 +170,23 @@ index 281ae09..16d3cb0 100644
 +		}
 +	}
 +
++	// 3D Resolution and Frameskip of nuubOS's settings, for this session too.
++	if (const char *resolution = getenv("NUUBOS_RESOLUTION")) {
++		g_Config.iInternalResolution = !strcmp(resolution, "2x") ? 2 : 1;
++		g_Config.DoNotSaveSetting(&g_Config.iInternalResolution);
++	}
++	if (const char *skip = getenv("NUUBOS_FRAMESKIP")) {
++		g_Config.bAutoFrameSkip = strcmp(skip, "off") != 0;
++		g_Config.iFrameSkip = !strcmp(skip, "max") ? 3 : g_Config.bAutoFrameSkip ? 1 : 0;
++		g_Config.DoNotSaveSetting(&g_Config.bAutoFrameSkip);
++		g_Config.DoNotSaveSetting(&g_Config.iFrameSkip);
++	}
 +	NuubosControl::Init();
 +
  	// Has to be after the config is loaded: it only starts a service thread if UPnP is enabled,
  	// and g_Config.Init() above doesn't read the ini, it just builds a lookup table.
  	// Probably an excessive timeout. It only causes delays on shutdown, though.
-@@ -1358,6 +1382,8 @@ void NativeFrame(GraphicsContext *graphicsContext) {
+@@ -1358,6 +1393,8 @@ void NativeFrame(GraphicsContext *graphicsContext) {
  		UpdateUIState(UISTATE_MENU);
  	Core_StateProcessed();
  
@@ -182,7 +195,7 @@ index 281ae09..16d3cb0 100644
  	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_DESKTOP) {
  		if (g_windowHidden && g_Config.bPauseWhenMinimized) {
  			sleep_ms(16, "window-hidden");
-@@ -2184,6 +2210,7 @@ void NativeShutdown() {
+@@ -2184,6 +2221,7 @@ void NativeShutdown() {
  
  	System_Notify(SystemNotification::BEFORE_CONFIG_SAVE_ON_EXIT);
  
@@ -195,7 +208,7 @@ new file mode 100644
 index 0000000..6b8a719
 --- /dev/null
 +++ b/UI/NuubosControl.cpp
-@@ -0,0 +1,692 @@
+@@ -0,0 +1,537 @@
 +// nuubOS: the emulation service (nuubos-emud) drives this standalone
 +// PPSSPP like it drives RetroArch: one command per line on stdin, replies
 +// on stdout, the same words and replies as RetroArch's stdin commands with
@@ -235,6 +248,9 @@ index 0000000..6b8a719
 +#include <vector>
 +#include <algorithm>
 +
++#include <math.h>
++#include <stdint.h>
++#include <stdlib.h>
 +#include <unistd.h>
 +
 +#include "Common/Data/Format/PNGLoad.h"
@@ -557,200 +573,42 @@ index 0000000..6b8a719
 +	// SET_DISK_*: not supported.
 +}
 +
-+// ---- nuubOS bezel (port of RetroArch patch 0010) ----
++// ---- nuubOS bezel: RetroArch's own code (patches 0010, 0018 and 0019, the
++// theme's parts included), package/emulators/common/nuubos_bezel_render.h ----
 +
-+struct Image {
-+	int w = 0, h = 0;
-+	unsigned char *px = nullptr;  // RGBA
++// What it takes from RetroArch: an image as 0xAARRGGBB.
++struct texture_image {
++	unsigned width, height;
++	uint32_t *pixels;
 +};
 +
-+static struct {
-+	bool parsed, enabled;
-+	float sys[3], bg[3], text[3], accent[3];
-+	bool handheld;
-+	Image icon, logo;
-+	Draw::Texture *tex;
++static bool image_texture_load(texture_image *im, const char *path) {
 +	int w, h;
-+	float ox, oy, sw, sh;
-+} bezel;
-+
-+static bool LoadImage(const char *file, Image *im) {
-+	return pngLoad(file, &im->w, &im->h, &im->px) == 1 && im->px;
-+}
-+
-+static void BezelParse() {
-+	char icon[512], logo[512];
-+	const char *env = getenv("NUUBOS_RA_BEZEL");
-+	int style = 0;
-+
-+	bezel.parsed = true;
-+	if (!env || sscanf(env, "%f %f %f %d %511s %511s %f %f %f %f %f %f %f %f %f",
-+			&bezel.sys[0], &bezel.sys[1], &bezel.sys[2], &style, icon, logo,
-+			&bezel.bg[0], &bezel.bg[1], &bezel.bg[2],
-+			&bezel.text[0], &bezel.text[1], &bezel.text[2],
-+			&bezel.accent[0], &bezel.accent[1], &bezel.accent[2]) != 15)
-+		return;
-+	bezel.handheld = style == 1;
-+	if (strcmp(icon, "-"))
-+		LoadImage(icon, &bezel.icon);
-+	if (!LoadImage(logo, &bezel.logo))
-+		return;
-+	bezel.enabled = true;
-+}
-+
-+static float nb_clamp(float v, float lo, float hi) {
-+	return v < lo ? lo : v > hi ? hi : v;
-+}
-+
-+static float nb_smooth(float e0, float e1, float x) {
-+	float t = nb_clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
-+	return t * t * (3.0f - 2.0f * t);
-+}
-+
-+static void nb_mix(float *c, const float *o, float a) {
-+	c[0] += (o[0] - c[0]) * a;
-+	c[1] += (o[1] - c[1]) * a;
-+	c[2] += (o[2] - c[2]) * a;
-+}
-+
-+static float nb_round_box(float px, float py, float bx, float by, float r) {
-+	float qx = fabsf(px) - bx + r, qy = fabsf(py) - by + r;
-+	float mx = qx > 0.0f ? qx : 0.0f, my = qy > 0.0f ? qy : 0.0f;
-+	float in = qx > qy ? qx : qy;
-+	return sqrtf(mx * mx + my * my) + (in < 0.0f ? in : 0.0f) - r;
-+}
-+
-+static float nb_stamp(float px, float py, float ox, float oy, float b) {
-+	const Image &im = bezel.icon;
-+	float u = (px - ox) / b, v = (py - oy) / b;
-+	if (!im.px || u < 0.0f || v < 0.0f || u > 1.0f || v > 1.0f)
-+		return 0.0f;
-+	float fx = (float)im.w / b, fy = (float)im.h / b;
-+	int x0 = (int)(u * im.w - fx * 0.5f), x1 = (int)(u * im.w + fx * 0.5f);
-+	int y0 = (int)(v * im.h - fy * 0.5f), y1 = (int)(v * im.h + fy * 0.5f);
-+	unsigned sum = 0;
-+	int n = 0;
-+	for (int y = y0; y <= y1; y++)
-+		for (int x = x0; x <= x1; x++) {
-+			if (x < 0 || y < 0 || x >= im.w || y >= im.h)
-+				continue;
-+			sum += im.px[((size_t)y * im.w + x) * 4 + 3];
-+			n++;
-+		}
-+	return n ? (float)sum / (255.0f * n) : 0.0f;
-+}
-+
-+static float nb_logo(float qx, float qy, float k, float *rgb) {
-+	const Image &im = bezel.logo;
-+	float cx = floorf(qx / k), cy = floorf(qy / k);
-+	if (cx < 0.0f || cy < 0.0f || cx >= (float)im.w || cy >= (float)im.h)
-+		return 0.0f;
-+	const unsigned char *t = im.px + ((size_t)cy * im.w + (size_t)cx) * 4;
-+	if (t[3] < 128)
-+		return 0.0f;
-+	float s = k - (floorf(k / 6.0f) > 1.0f ? floorf(k / 6.0f) : 1.0f);
-+	float d = nb_round_box(qx - cx * k - s * 0.5f, qy - cy * k - s * 0.5f, s * 0.5f, s * 0.5f, s * 0.25f);
-+	memcpy(rgb, bezel.text, sizeof(float) * 3);
-+	nb_mix(rgb, bezel.accent, t[1] / 255.0f);
-+	return nb_clamp(0.5f - d, 0.0f, 1.0f);
-+}
-+
-+static float nb_dots(float px, float py, float cx, float cy, float r, float aa, float *filled) {
-+	float g = r * 2.6f, qx = px - cx, qy = py - cy;
-+	float n = fabsf(sqrtf(qx * qx + (qy + g) * (qy + g)) - r * 0.78f);
-+	float w = fabsf(sqrtf((qx + g) * (qx + g) + qy * qy) - r * 0.78f);
-+	float e = fabsf(sqrtf((qx - g) * (qx - g) + qy * qy) - r * 0.78f);
-+	float best = n < w ? n : w;
-+	best = best < e ? best : e;
-+	*filled = 1.0f - nb_smooth(r - aa, r + aa, sqrtf(qx * qx + (qy - g) * (qy - g)));
-+	return 1.0f - nb_smooth(r * 0.22f - aa, r * 0.22f + aa, best);
-+}
-+
-+// The bezel of a W x H screen around the picture at (ox, oy) size sw x sh
-+// (top-left origin), RGBA; the picture's pixels stay transparent.
-+static void BezelRender(uint8_t *out, int W, int H, float ox, float oy, float sw, float sh) {
-+	const float lw = (float)bezel.logo.w, lh = (float)bezel.logo.h;
-+	float u = H / 480.0f, aa = 0.75f;
-+	float cx = ox + sw * 0.5f, cy = oy + sh * 0.5f;
-+	float left = ox > 0.0f ? ox : 0.0f;
-+	float right = W - ox - sw > 0.0f ? W - ox - sw : 0.0f;
-+	float bottom = H - oy - sh > 0.0f ? H - oy - sh : 0.0f;
-+	float panel = left < right ? left : right;
-+	bool sides = panel >= 56.0f * u;
-+	bool strip = bottom >= 26.0f * u;
-+	float lip = (bezel.handheld ? 5.0f : 3.0f) * u;
-+	float base[3], ink[3], one[3] = { 1.0f, 1.0f, 1.0f }, dark[3] = { 0.02f, 0.02f, 0.02f };
-+
-+	if (bezel.handheld) {
-+		base[0] = 0.17f; base[1] = 0.18f; base[2] = 0.19f;
-+		nb_mix(base, bezel.sys, 0.34f);
-+	} else {
-+		memcpy(base, bezel.bg, sizeof(base));
-+		nb_mix(base, bezel.sys, 0.14f);
++	unsigned char *px = nullptr;
++	if (pngLoad(path, &w, &h, &px) != 1 || !px)
++		return false;
++	im->width = w;
++	im->height = h;
++	im->pixels = (uint32_t *)px;
++	for (size_t i = 0; i < (size_t)w * h; i++) {
++		const unsigned char *p = px + i * 4;
++		im->pixels[i] = (uint32_t)p[3] << 24 | p[0] << 16 | p[1] << 8 | p[2];
 +	}
-+	memcpy(ink, bezel.sys, sizeof(ink));
-+	nb_mix(ink, one, 0.30f);
-+
-+	for (int y = 0; y < H; y++)
-+		for (int x = 0; x < W; x++) {
-+			float px = x + 0.5f, py = y + 0.5f;
-+			float ux = px / W - 0.5f, uy = py / H - 0.5f;
-+			float col[3], shade, d, under;
-+			uint8_t *o = out + ((size_t)y * W + x) * 4;
-+
-+			if (px >= ox && py >= oy && px < ox + sw && py < oy + sh)
-+				continue;
-+			shade = 1.06f - 0.16f * (py / H) - 0.35f * (ux * ux + uy * uy);
-+			col[0] = base[0] * shade; col[1] = base[1] * shade; col[2] = base[2] * shade;
-+			d = nb_round_box(px - cx, py - cy, sw * 0.5f, sh * 0.5f, 2.0f * u);
-+			{
-+				float s = nb_smooth(lip, lip + 6.0f * u, d);
-+				float k = 0.45f + 0.55f * s;
-+				col[0] *= k; col[1] *= k; col[2] *= k;
-+			}
-+			nb_mix(col, dark, 1.0f - nb_smooth(0.0f, lip, d));
-+			under = py - (oy + sh);
-+			if (bottom >= 6.0f * u && under >= 0.0f) {
-+				float line = 1.0f - nb_smooth(1.5f * u - aa, 1.5f * u + aa, fabsf(under - 3.0f * u));
-+				float span = 1.0f - nb_smooth(sw * 0.5f - 1.0f, sw * 0.5f + 1.0f, fabsf(px - cx));
-+				nb_mix(col, bezel.accent, line * span);
-+			}
-+			if (sides && py < oy + sh) {
-+				if (px < left) {
-+					float box = panel * 0.86f < sh * 0.62f ? panel * 0.86f : sh * 0.62f;
-+					nb_mix(col, ink, 0.92f * nb_stamp(px, py, (left - box) * 0.5f, cy - box * 0.5f, box));
-+				} else {
-+					float x0 = W - right;
-+					float k = floorf(fminf((right - 24.0f * u) / lh, sh * 0.72f / lw));
-+					if (k >= 2.0f) {
-+						float bw = lh * k, bh = lw * k, rgb[3];
-+						float lx = x0 + floorf((right - bw) * 0.5f), ly = floorf(cy - bh * 0.5f);
-+						nb_mix(col, rgb, nb_logo(ly + bh - py, px - lx, k, rgb));
-+					} else {
-+						float filled, ink2[3] = { ink[0] * 0.85f, ink[1] * 0.85f, ink[2] * 0.85f };
-+						float r = fminf(right * 0.085f, 10.0f * u);
-+						float ring = nb_dots(px, py, x0 + right * 0.5f, cy, r, aa, &filled);
-+						nb_mix(col, ink2, ring);
-+						nb_mix(col, bezel.accent, filled);
-+					}
-+				}
-+			} else if (strip && py > oy + sh) {
-+				float y0 = oy + sh + 6.0f * u, h = bottom - 12.0f * u;
-+				float k = fmaxf(floorf(fminf(h * 0.5f, 28.0f * u) / lh), 2.0f);
-+				float bw = lw * k, bh = lh * k, rgb[3];
-+				float lx = floorf(W - right - 10.0f * u - bw), ly = floorf(y0 + (h - bh) * 0.5f);
-+				if (!sides) {
-+					float box = fminf(h, 64.0f * u);
-+					nb_mix(col, ink, 0.92f * nb_stamp(px, py, left + 10.0f * u, y0 + (h - box) * 0.5f, box));
-+				}
-+				nb_mix(col, rgb, nb_logo(px - lx, py - ly, k, rgb));
-+			}
-+			o[0] = (uint8_t)(nb_clamp(col[0], 0.0f, 1.0f) * 255.0f + 0.5f);
-+			o[1] = (uint8_t)(nb_clamp(col[1], 0.0f, 1.0f) * 255.0f + 0.5f);
-+			o[2] = (uint8_t)(nb_clamp(col[2], 0.0f, 1.0f) * 255.0f + 0.5f);
-+			o[3] = 255;
-+		}
++	return true;
 +}
++
++static void image_texture_free(texture_image *im) {
++	free(im->pixels);
++	im->pixels = nullptr;
++}
++
++#include "UI/nuubos_bezel_render.h"
++
++static struct {
++	int w = 0, h = 0;
++	float ox = 0, oy = 0, sw = 0, sh = 0;
++	Draw::Texture *tex = nullptr;
++} bezel;
 +
 +static void DrawBezel(UIContext *ctx, Draw::DrawContext *draw, const FRect &rc) {
 +	const int W = g_display.pixel_xres, H = g_display.pixel_yres;
@@ -763,7 +621,7 @@ index 0000000..6b8a719
 +	if (!bezel.tex || bezel.w != W || bezel.h != H || bezel.ox != ox || bezel.oy != oy ||
 +	    bezel.sw != sw || bezel.sh != sh) {
 +		std::vector<uint8_t> buf((size_t)W * H * 4, 0);
-+		BezelRender(buf.data(), W, H, ox, oy, sw, sh);
++		nuubos_bezel_render(buf.data(), W, H, ox, oy, sw, sh);
 +		if (bezel.tex)
 +			bezel.tex->Release();
 +		Draw::TextureDesc desc{};
@@ -857,14 +715,14 @@ index 0000000..6b8a719
 +void DrawFrame(UIContext *ctx, const DisplayLayoutConfig &config) {
 +	if (!active)
 +		return;
-+	if (!bezel.parsed)
-+		BezelParse();
-+	if (!bezel.enabled && osdText.empty())
++	if (!nuubos_bezel.parsed)
++		nuubos_bezel_parse();
++	if (!nuubos_bezel.enabled && osdText.empty())
 +		return;
 +	Draw::DrawContext *draw = ctx->GetDrawContext();
 +	ctx->BeginFrame();
 +	ctx->Begin();
-+	if (bezel.enabled) {
++	if (nuubos_bezel.enabled) {
 +		FRect rc;
 +		FRect frame = GetScreenFrame(config.bIgnoreScreenInsets, (float)g_display.pixel_xres, (float)g_display.pixel_yres);
 +		CalculateDisplayOutputRect(config, &rc, 480.0f, 272.0f, frame, config.iInternalScreenRotation);

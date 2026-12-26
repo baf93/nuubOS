@@ -6,7 +6,7 @@
 # covers: daemon:emud:GAME_SET daemon:emud:GAME_RESET daemon:emud:GAME_SETTINGS
 qa_require_idle
 check "performance overlay on in the QA profile (emud measures fps only then)" qa_emu_overlay_on || qa_done
-cores="$(remote 'ls /usr/lib/libretro/' | sed -n 's/_libretro\.so$//p')"
+cores="$(remote 'ls /usr/lib/libretro/ /usr/lib/nuubos/standalone/' | sed -n 's/_libretro\.so$//p; /_standalone$/p')"
 conf="$REPO/package/nuubos/nuubos-emulation/src/cores.conf"
 tested="" untested=""
 while IFS='|' read -r sys list <&3; do
@@ -42,7 +42,8 @@ while IFS='|' read -r sys list <&3; do
         # Input latency (docs/dev/input.md): automatic frame delay on every
         # system; Mesa's commit-first swap only on the light ones listed in emud
         # (others repeat frames with it, 2026-12-08 / 2026-12-12).
-        if [ "$run" -ge 4 ]; then
+        # (RetroArch's settings: nothing to read for a standalone emulator.)
+        if [ "$run" -ge 4 ] && [ "$core" = "${core%_standalone}" ]; then
             fda="$(remote "sed -n 's/^video_frame_delay_auto = //p' /run/nuubos/emulation/session.cfg" | tail -n1)"
             # On the minimal stack our compositor starts the frames late
             # already (late-frames): RetroArch must not delay them again.

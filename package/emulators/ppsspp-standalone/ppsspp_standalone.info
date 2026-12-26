@@ -5,7 +5,9 @@
 # nuubos_video_driver: the default driver of Game Settings' Video Driver
 # (the choice arrives as NUUBOS_VIDEO, patch 0011); nuubos_video_setting:
 # where Auto reads the emulator's own choice (file in its config folder, key).
+# nuubos_frameskip: what Auto gives (the seeded ppsspp.ini).
 display_name = "Sony - PlayStation Portable (PPSSPP Standalone)"
 corename = "PPSSPP-nuubOS"
 nuubos_video_driver = "vulkan"
 nuubos_video_setting = "ppsspp.ini GraphicsBackend"
+nuubos_frameskip = "auto"
