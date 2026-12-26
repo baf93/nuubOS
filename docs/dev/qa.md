@@ -214,6 +214,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | PWR-6 | N | Hold Power to Turn On: each value in the AXP717 (REG 26 bits 1:0), the other key times untouched, kept in the settings |
 | PWR-7 | N | The seconds before the services are up: Restart from the Quick Menu waits and is not lost, the closing picture in the profile's language (user, 2026-12-26) |
 | PWR-8 | N | A GBA game that needs the full clock all the time (`cpu_step=3`): held while played, free when paused, with the screen off and at Home (user, 2026-12-26) |
+| PWR-9 | N | The HDMI controller is set up again after a sleep (its registers are spoilt first, no TV needed): red picture and unplugged TV unseen, kernel patch 0129 (user, 2026-12-26) |
 | PWR-2 | S | sleep/wake x20, HyperSleep, overnight drain (super standby baseline) |
 | AUD-4 | N | volume key held then released: the volume stops with it (0.25 s) |
 | SRC-1 | N | host: fixes that need a commercial game or a BIOS to see are still in the sources, for the renderer in use too (Flycast overlays, Mesa streamed textures, Saturn BIOS, NES borders) |

@@ -688,5 +688,16 @@
         }
       ]
     }
+  },
+  "games": {
+    "default": {
+      "bezel": {
+        "matte": {"from": "background", "to": "surface", "angle": 180, "texture": "img/bezel-lines.png"},
+        "tint": "accent",
+        "frame": {"image": "img/bezel-frame.png", "slice": [14, 14, 14, 14]},
+        "edge": {"top": {"image": "img/bezel-ruler.png", "height": 26}, "bottom": {"image": "img/bezel-bars.png", "height": 56}},
+        "decor": [{"at": "left", "image": "img/bezel-cat.png"}, {"at": "right", "image": "img/bezel-screen.png"}]
+      }
+    }
   }
 }

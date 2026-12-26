@@ -35,6 +35,13 @@
 /* The menu's picture waits for a moving game's next one, to share its commit;
  * this long at most. */
 #define SHARE_US 25000
+/* A plug going in touches more than once and a TV that gets a new signal may
+ * go away for a moment: it is there once it stays, and right after a change it
+ * is gone only when it does not come back. */
+#define PLUG_STEADY_MS 300
+#define PLUG_READS 5
+#define PLUG_FRESH_US 6000000
+#define PLUG_BACK_MS 2000
 #define MOVING_US 50000
 
 struct layer {
@@ -49,7 +56,7 @@ struct layer {
 };
 
 /* A connected display, and how it is driven. */
-struct out { uint32_t conn, crtc; int pipe, turn; bool tv, bad; drmModeModeInfo mode; int mm_w, mm_h; };
+struct out { uint32_t conn, crtc; int pipe, turn; bool tv, bad, told; drmModeModeInfo mode; int mm_w, mm_h; }; /* told: the TV said who it is (EDID) */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t done;
@@ -358,9 +365,10 @@ static bool choose(struct out *o, bool probe)
 		int pipe = -1;
 		for (int p = 0; p < r->count_crtcs; p++) if (possible & (1u << p) && (pipe < 0 || tv)) pipe = p;
 		if (pipe >= 0) {
-			uint64_t bad = 0;
+			uint64_t bad = 0, edid = 0;
 			prop(c->connector_id, DRM_MODE_OBJECT_CONNECTOR, "link-status", &bad);
-			*o = (struct out){ c->connector_id, r->crtcs[pipe], pipe, tv ? 0 : turn_of(c->connector_id), tv, bad, c->modes[0], (int)c->mmWidth, (int)c->mmHeight };
+			prop(c->connector_id, DRM_MODE_OBJECT_CONNECTOR, "EDID", &edid);
+			*o = (struct out){ c->connector_id, r->crtcs[pipe], pipe, tv ? 0 : turn_of(c->connector_id), tv, bad, edid != 0, c->modes[0], (int)c->mmWidth, (int)c->mmHeight };
 			for (int m = 0; m < c->count_modes; m++) if (c->modes[m].type & DRM_MODE_TYPE_PREFERRED) { o->mode = c->modes[m]; break; }
 			if (tv) o->mode = tv_mode(c);
 			found = true;
@@ -430,9 +438,7 @@ static void name_props(struct layer *l)
 	}
 }
 
-/* Can this plane scale? Asked, not done. On top: it is to be the menu's. On
- * the H700's TV side the plane above the primary cannot, the one below can and
- * may be put on top. */
+/* Can this plane scale? Asked, not done. On top: it is to be the menu's. */
 static bool scales(struct layer *l, bool on_top)
 {
 	uint64_t v[4] = { 0, 0, (uint64_t)lit_w, (uint64_t)lit_h };
@@ -497,7 +503,9 @@ static bool aim(void)
 	bool other = (now.turn & 1 ? height : width) != now.mode.hdisplay || (now.turn & 1 ? width : height) != now.mode.vdisplay;
 	if (b.plane) name_props(&b);
 	if (m.plane) name_props(&m);
-	if (other) fit = scaler(pr, 0, true);
+	/* The top plane if it scales (on the H700's TV side it does since patch
+	 * 0130), else one from below put on top. */
+	if (other && !(m.plane && scales(&m, false))) fit = scaler(pr, 0, true);
 	on_spare = to_spare = false;
 	spare = (struct layer){ 0 };
 	base_scales = b.plane && scales(&b, false);
@@ -508,7 +516,7 @@ static bool aim(void)
 	if (!b.plane || !m.plane) return false;
 	base = b;
 	menu = fit.plane ? fit : m;
-	if (!fit.plane && other) SAY("no plane scales the menu");
+	if (other && !menu_scales) SAY("no plane scales the menu");
 	p_out = prop(crtc, DRM_MODE_OBJECT_CRTC, "OUT_FENCE_PTR", NULL);
 	p_curve = prop(crtc, DRM_MODE_OBJECT_CRTC, "GAMMA_LUT", NULL);
 	curve_size = p_curve && prop(crtc, DRM_MODE_OBJECT_CRTC, "GAMMA_LUT_SIZE", &size) ? (int)size : 0;
@@ -565,6 +573,35 @@ static void move_to(const struct out *o)
 	pthread_mutex_unlock(&lock);
 }
 
+/* Waits until nothing was said for `quiet` ms, `most` at the most. */
+static void hush(int fd, int quiet, int most)
+{
+	char m[4096];
+	struct pollfd p = { .fd = fd, .events = POLLIN };
+	for (int64_t end = now_us() + most * 1000LL; now_us() < end && poll(&p, 1, quiet) > 0;) if (recv(fd, m, sizeof m, 0) < 0) return;
+}
+
+/* What `o` is once the plug and the TV have settled. False: no display. */
+static bool settled(int fd, struct out *o)
+{
+	static int64_t moved_at;
+	if (o->tv && !now.tv) {
+		/* A mode without the TV's own list is a guess that the next look
+		 * would replace: wait for the list, not for ever. */
+		for (int i = 0; i < PLUG_READS && o->tv && (!i || !o->told); i++) {
+			hush(fd, PLUG_STEADY_MS, 3 * PLUG_STEADY_MS);
+			if (!choose(o, true)) return false;
+		}
+		moved_at = now_us();
+	} else if (now.tv && (o->tv ? now.told && !o->told : now_us() - moved_at < PLUG_FRESH_US)) {
+		for (int64_t end = now_us() + PLUG_BACK_MS * 1000LL; !(o->tv && o->told) && now_us() < end;) {
+			hush(fd, 100, 100);
+			if (!choose(o, true)) return false;
+		}
+	}
+	return true;
+}
+
 /* The kernel says when a display comes or goes, or when a TV that slept
  * answers (patch 0030); nuubos-wl-output-apply after a new TV Signal. */
 static void *plug(void *arg)
@@ -583,7 +620,7 @@ static void *plug(void *arg)
 		}
 		/* They come in groups. */
 		while (!first && poll(&p, 1, 100) > 0) if (recv(fd, m, sizeof m, 0) < 0) break;
-		if (leaving || !choose(&o, true)) continue;
+		if (leaving || !choose(&o, true) || (!first && !settled(fd, &o))) continue;
 		if (o.conn == now.conn && !o.bad && same(&o.mode, &now.mode)) continue;
 		SAY("now %s on %s", o.mode.name, o.tv ? "the TV" : "the panel");
 		move_to(&o);

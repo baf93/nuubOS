@@ -140,31 +140,10 @@
   "games": {
     "default": {
       "bezel": {
-        "matte": {
-          "from": "#081226",
-          "to": "#16324a",
-          "angle": 180
-        },
-        "frame": {
-          "image": "img/bezel-frame.png",
-          "slice": [
-            14,
-            14,
-            14,
-            14
-          ]
-        },
-        "decor": [
-          {
-            "at": "left",
-            "image": "img/bezel-tree.png",
-            "min_gap": 50
-          },
-          {
-            "at": "right",
-            "logo": true
-          }
-        ]
+        "matte": { "from": "#081226", "to": "#1d4468", "angle": 180, "texture": "img/bezel-night.png" },
+        "frame": { "image": "img/bezel-frame.png", "slice": [14, 14, 14, 14] },
+        "edge": { "top": { "image": "img/bezel-lights.png", "height": 38 }, "bottom": { "image": "img/bezel-drift.png", "height": 58 } },
+        "decor": [{ "at": "left", "image": "img/bezel-tree.png", "stand": true }, { "at": "right", "image": "img/bezel-snowman.png", "stand": true }]
       }
     }
   },

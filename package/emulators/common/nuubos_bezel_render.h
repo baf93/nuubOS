@@ -14,7 +14,7 @@
  * presentation RetroArch gives it without a bezel, and the bezel fills the
  * rest of the screen. It is drawn on the CPU (the look of the former
  * bezel.glsl: nuubOS matte tinted with the system colour, lip, accent line,
- * platform silhouette, dot-matrix logo) into a texture only when the
+ * platform silhouette, face buttons) into a texture only when the
  * screen or the picture rectangle changes; every frame copies it into the
  * bands around the picture (scissor) with the stock shader. The two
  * full-screen shader passes cost N64 and PSP games up to 40 % of their
@@ -151,8 +151,6 @@ static float nb_dots(float px, float py, float cx, float cy, float r, float aa,
 static void nb_default_render(uint8_t *out, int W, int H,
       float ox, float oy, float sw, float sh)
 {
-   const float lw = (float)nuubos_bezel.logo.width;
-   const float lh = (float)nuubos_bezel.logo.height;
    float u      = H / 480.0f, aa = 0.75f;
    float cx     = ox + sw * 0.5f, cy = oy + sh * 0.5f;
    float left   = ox > 0.0f ? ox : 0.0f;
@@ -221,41 +219,27 @@ static void nb_default_render(uint8_t *out, int W, int H,
             }
             else
             {
-               /* the logo standing on the right panel, reading upwards */
-               float x0 = W - right;
-               float k  = floorf(fminf((right - 24.0f * u) / lh, sh * 0.72f / lw));
-               if (k >= 2.0f)
-               {
-                  float bw = lh * k, bh = lw * k, rgb[3], a;
-                  float lx = x0 + floorf((right - bw) * 0.5f), ly = floorf(cy - bh * 0.5f);
-                  a = nb_logo(ly + bh - py, px - lx, k, rgb);
-                  nb_mix(col, rgb, a);
-               }
-               else
-               {
-                  float filled, ring, ink2[3] = { ink[0] * 0.85f, ink[1] * 0.85f, ink[2] * 0.85f };
-                  float r = fminf(right * 0.085f, 10.0f * u);
-                  ring = nb_dots(px, py, x0 + right * 0.5f, cy, r, aa, &filled);
-                  nb_mix(col, ink2, ring);
-                  nb_mix(col, nuubos_bezel.accent, filled);
-               }
+               /* the face buttons */
+               float filled, ring, ink2[3] = { ink[0] * 0.85f, ink[1] * 0.85f, ink[2] * 0.85f };
+               float r = fminf(right * 0.085f, 10.0f * u);
+               ring = nb_dots(px, py, W - right * 0.5f, cy, r, aa, &filled);
+               nb_mix(col, ink2, ring);
+               nb_mix(col, nuubos_bezel.accent, filled);
             }
          }
          else if (strip && (above ? py < oy : py > oy + sh))
          {
-            /* the strip: silhouette at the left end (unless a side
-             * panel shows it), the logo at the right end */
+            /* the strip: silhouette at the left end, the face buttons at the
+             * right one (unless the side panels show them) */
             float y0 = (above ? 0.0f : oy + sh) + 6.0f * u, h = band - 12.0f * u;
-            float k  = fmaxf(floorf(fminf(h * 0.5f, 28.0f * u) / lh), 2.0f);
-            float bw = lw * k, bh = lh * k, rgb[3], a;
-            float lx = floorf(W - right - 10.0f * u - bw), ly = floorf(y0 + (h - bh) * 0.5f);
             if (!sides)
             {
-               float box = fminf(h, 64.0f * u);
+               float box = fminf(h, 64.0f * u), r = box * 0.12f, filled, ring;
                nb_mix(col, ink, 0.92f * nb_stamp(px, py, left + 10.0f * u, y0 + (h - box) * 0.5f, box));
+               ring = nb_dots(px, py, W - right - 10.0f * u - box * 0.5f, y0 + h * 0.5f, r, aa, &filled);
+               nb_mix(col, ink, 0.92f * ring);
+               nb_mix(col, nuubos_bezel.accent, filled);
             }
-            a = nb_logo(px - lx, py - ly, k, rgb);
-            nb_mix(col, rgb, a);
          }
          o[0] = (uint8_t)(nb_clamp(col[0], 0.0f, 1.0f) * 255.0f + 0.5f);
          o[1] = (uint8_t)(nb_clamp(col[1], 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -623,49 +607,6 @@ static void nb_part(const struct nb_canvas *c, const char *name, float x, float 
       }
 }
 
-/* The word, dark on a light shell. */
-static void nb_word(const struct nb_canvas *c, bool vertical, float cx, float cy, float maxw, float maxh, float maxk)
-{
-   const float lw = (float)nuubos_bezel.logo.width, lh = (float)nuubos_bezel.logo.height;
-   float text[3], accent[3], k, w, h, lx, ly, body = nb_light(nb_con.body);
-   int x, y;
-
-   if (lw <= 0.0f)
-      return;
-   k = floorf(fminf(fminf(maxw / (vertical ? lh : lw), maxh / (vertical ? lw : lh)), maxk));
-   if (k < 2.0f)
-      return;
-   memcpy(text, nuubos_bezel.text, sizeof(text));
-   memcpy(accent, nuubos_bezel.accent, sizeof(accent));
-   if (body > 0.44f)
-   {
-      nb_tone(nuubos_bezel.text, nb_con.body, -0.72f);
-      if (nb_light(accent) > body - 0.25f)
-         nb_mix(nuubos_bezel.accent, nb_black, 0.45f);
-   }
-   else
-   {
-      if (nb_light(text) < body + 0.25f)
-         nb_tone(nuubos_bezel.text, nb_con.body, 0.72f);
-      if (nb_light(accent) < body + 0.22f)
-         nb_mix(nuubos_bezel.accent, nb_white, 0.40f);
-   }
-   w = (vertical ? lh : lw) * k; h = (vertical ? lw : lh) * k;
-   lx = floorf(cx - w * 0.5f); ly = floorf(cy - h * 0.5f);
-   for (y = (int)fmaxf(ly, 0.0f); y < (int)(ly + h) && y < c->H; y++)
-      for (x = (int)fmaxf(lx, 0.0f); x < (int)(lx + w) && x < c->W; x++)
-      {
-         float px = x + 0.5f, py = y + 0.5f, rgb[3], a;
-         if (nb_in_picture(px, py, c->ox, c->oy, c->sw, c->sh))
-            continue;
-         a = vertical ? nb_logo(ly + h - py, px - lx, k, rgb) : nb_logo(px - lx, py - ly, k, rgb);
-         if (a > 0.0f)
-            nb_put(c->out + ((size_t)y * c->W + x) * 4, rgb, a);
-      }
-   memcpy(nuubos_bezel.text, text, sizeof(text));
-   memcpy(nuubos_bezel.accent, accent, sizeof(accent));
-}
-
 /* The same number for the same place, 0..1. */
 static float nb_noise(int x, int y)
 {
@@ -769,7 +710,7 @@ static void nb_console_render(uint8_t *out, int W, int H, float ox, float oy, fl
    struct nb_canvas c = { out, W, H, ox, oy, sw, sh, u };
    float l = ox > 0.0f ? ox : 0.0f, r = W - ox - sw > 0.0f ? W - ox - sw : 0.0f;
    float t = oy > 0.0f ? oy : 0.0f, b = H - oy - sh > 0.0f ? H - oy - sh : 0.0f;
-   float side = l < r ? l : r, band = t > b ? t : b, other = t > b ? b : t;
+   float side = l < r ? l : r, band = t > b ? t : b;
    float most = side > band ? side : band;
    float g = nb_con.has_glass ? fminf(9.0f * u, most * 0.14f) : 0.0f;
 
@@ -790,7 +731,10 @@ static void nb_console_render(uint8_t *out, int W, int H, float ox, float oy, fl
       s = fminf(room * 0.86f / w, 120.0f * u);
       nb_part(&c, nb_con.right, W - room * 0.5f, oy + sh * 0.36f, s);
       nb_part(&c, "grille", room * 0.5f, oy + sh * 0.78f, fminf(room * 0.62f, 60.0f * u));
-      nb_word(&c, true, W - room * 0.5f, oy + sh * 0.76f, room - 14.0f * u, sh * 0.40f, 5.0f * u);
+      if (nb_has_pills())
+         nb_part(&c, "pills", W - room * 0.5f, oy + sh * 0.78f, fminf(room * 0.80f, 80.0f * u));
+      else
+         nb_part(&c, "grille", W - room * 0.5f, oy + sh * 0.78f, fminf(room * 0.62f, 60.0f * u));
    }
    else if (band >= 24.0f * u)
    {
@@ -803,29 +747,17 @@ static void nb_console_render(uint8_t *out, int W, int H, float ox, float oy, fl
       cy = (y0 + y1) * 0.5f;
       m  = h > 60.0f * u ? 7.0f * u : 3.0f * u;
       s  = fminf(h - 2.0f * m, 132.0f * u);
-      /* the two hands leave a third of the width to the word */
+      /* the two hands leave a third of the width free */
       s  = fminf(s, W * 0.62f / (nb_part_wide(nb_con.left) + nb_part_wide(nb_con.right)));
       wl = s * nb_part_wide(nb_con.left); wr = s * nb_part_wide(nb_con.right);
       edge = fminf(m + h * 0.10f + 6.0f * u, 34.0f * u);
       nb_part(&c, nb_con.left, edge + wl * 0.5f, cy, s);
       nb_part(&c, nb_con.right, W - edge - wr * 0.5f, cy, s);
       mid0 = edge + wl; mid1 = W - edge - wr;
-      if (other >= 26.0f * u)
-      {
-         /* room on the other side of the picture too: the word there, the two
-          * small keys between the hands */
-         float oy0 = above ? oy + sh + g : 0.0f, oh = other - g;
-         nb_word(&c, false, W * 0.5f, oy0 + oh * 0.5f, W * 0.5f, oh * 0.62f, 4.0f * u);
-         if (nb_has_pills() && mid1 - mid0 > s * 0.9f)
-            nb_part(&c, "pills", (mid0 + mid1) * 0.5f, cy + s * 0.18f, fminf(s * 0.8f, 80.0f * u));
-      }
-      else
-      {
-         float both = nb_has_pills() && h > 50.0f * u ? h * 0.13f : 0.0f;
-         nb_word(&c, false, (mid0 + mid1) * 0.5f, cy - both, (mid1 - mid0) * 0.86f, h * 0.66f, 4.0f * u);
-         if (both > 0.0f)
-            nb_part(&c, "pills", (mid0 + mid1) * 0.5f, cy + h * 0.24f, fminf(s * 0.55f, 70.0f * u));
-      }
+      /* between the hands: the two small keys, or the loudspeaker */
+      if (h > 50.0f * u && mid1 - mid0 > s * 0.5f)
+         nb_part(&c, nb_has_pills() ? "pills" : "grille", (mid0 + mid1) * 0.5f, cy + h * (nb_has_pills() ? 0.14f : 0.0f),
+               fminf(fminf(s * 0.7f, (mid1 - mid0) * 0.7f), nb_has_pills() ? 80.0f * u : 64.0f * u));
    }
 }
 
@@ -833,12 +765,19 @@ static void nb_console_render(uint8_t *out, int W, int H, float ox, float oy, fl
  * nuubOS theme bezel (patch 0019): the parts of the user's theme, read
  * from the file NUUBOS_RA_THEME_BEZEL names (written by emud for the
  * session, absolute paths, one part a line):
- *   matte solid R G B | matte gradient R G B R G B ANGLE | matte texture PATH
+ *   matte solid R G B | matte gradient R G B R G B ANGLE
+ *   matte texture PATH      tiled, over the colours above where transparent
+ *   tint R G B              every image after it is multiplied by the colour
+ *                           (white pictures in the colour of the theme's mood)
  *   frame PATH T R B L      9-slice image around the picture, borders in
  *                           image pixels drawn at 480-line scale
  *   decor SIDE MIN WHAT ALT left/right/top/bottom; WHAT when the gap is at
  *                           least MIN (480-line px), else ALT; a path,
- *                           "logo" (the dot-matrix logo) or "-"
+ *                           "logo" (the dot-matrix logo) or "-"; a fifth
+ *                           word "stand": on the bottom edge, not centred
+ *   edge top|bottom HEIGHT PATH  a picture repeated from side to side,
+ *                           hanging from the top of the room around the game
+ *                           (lights) or lying on its bottom (snow)
  *   full ASPECT PATH        a whole-screen image with a hole, used on a
  *                           screen of that aspect when the hole leaves the
  *                           whole picture visible (else the parts)
@@ -851,14 +790,18 @@ static struct
 {
    bool parsed;
    int matte; /* 0 none, 1 solid, 2 gradient, 3 texture */
+   bool tinted;
+   float tint[3];
    float m0[3], m1[3], angle;
-   struct texture_image texture, frame;
+   struct texture_image texture, frame, edge[2]; /* edge: top, bottom */
+   float edge_h[2];
    int slice[4]; /* top, right, bottom, left */
    int decors, fulls;
    struct
    {
       int side; /* 0 left, 1 right, 2 top, 3 bottom */
       float min;
+      bool stand;
       int what[2]; /* 0 none, 1 image, 2 logo */
       struct texture_image img[2];
    } decor[NB_DECORS];
@@ -878,6 +821,18 @@ static int nb_theme_image(struct texture_image *im, const char *path)
    {
       memset(im, 0, sizeof(*im));
       return 0;
+   }
+   if (nb_theme.tinted)
+   {
+      size_t i, n = (size_t)im->width * im->height;
+      for (i = 0; i < n; i++)
+      {
+         uint32_t p = im->pixels[i];
+         im->pixels[i] = (p & 0xFF000000u)
+            | (uint32_t)(((p >> 16) & 0xFF) * nb_theme.tint[0]) << 16
+            | (uint32_t)(((p >> 8) & 0xFF) * nb_theme.tint[1]) << 8
+            | (uint32_t)((p & 0xFF) * nb_theme.tint[2]);
+      }
    }
    return 1;
 }
@@ -910,10 +865,23 @@ static void nb_theme_parse(void)
          memcpy(nb_theme.m1, f + 3, sizeof(nb_theme.m1));
          nb_theme.angle = f[6] * 3.14159265f / 180.0f;
       }
+      else if (sscanf(line, "tint %f %f %f", &f[0], &f[1], &f[2]) == 3)
+      {
+         nb_theme.tinted = true;
+         for (i = 0; i < 3; i++)
+            nb_theme.tint[i] = nb_clamp(f[i], 0.0f, 1.0f);
+      }
       else if (sscanf(line, "matte texture %511s", p) == 1)
       {
-         if (nb_theme_image(&nb_theme.texture, p) == 1)
+         if (nb_theme_image(&nb_theme.texture, p) == 1 && !nb_theme.matte)
             nb_theme.matte = 3;
+      }
+      else if (sscanf(line, "edge %15s %f %511s", side, &f[0], p) == 3)
+      {
+         i = !strcmp(side, "bottom");
+         if ((i || !strcmp(side, "top")) && f[0] > 0.0f && !nb_theme.edge[i].pixels
+               && nb_theme_image(&nb_theme.edge[i], p) == 1)
+            nb_theme.edge_h[i] = f[0];
       }
       else if (sscanf(line, "frame %511s %d %d %d %d", p, &s[0], &s[1], &s[2], &s[3]) == 5)
       {
@@ -937,6 +905,7 @@ static void nb_theme_parse(void)
             int n = nb_theme.decors++;
             nb_theme.decor[n].side    = i;
             nb_theme.decor[n].min     = f[0];
+            nb_theme.decor[n].stand   = sscanf(line, "%*s %*s %*s %*s %*s %15s", side) == 1 && !strcmp(side, "stand");
             nb_theme.decor[n].what[0] = nb_theme_image(&nb_theme.decor[n].img[0], p);
             nb_theme.decor[n].what[1] = nb_theme_image(&nb_theme.decor[n].img[1], q);
          }
@@ -1025,6 +994,26 @@ static bool nb_in_picture(float px, float py, float ox, float oy, float sw, floa
    return px >= ox && py >= oy && px < ox + sw && py < oy + sh;
 }
 
+/* The repeated image at a point of it, bilinear; returns the alpha. */
+static float nb_sample_tiled(const struct texture_image *t, float x, float y, float *rgb)
+{
+   int w = (int)t->width, h = (int)t->height, k;
+   float a = 0.0f, c[3] = { 0.0f, 0.0f, 0.0f }, fx, fy;
+   int ix = (int)floorf(x - 0.5f), iy = (int)floorf(y - 0.5f);
+   fx = x - 0.5f - ix; fy = y - 0.5f - iy;
+   for (k = 0; k < 4; k++)
+   {
+      uint32_t p = t->pixels[(((iy + (k >> 1)) % h + h) % h) * w + ((ix + (k & 1)) % w + w) % w];
+      float pa = NB_A(p) * (k & 1 ? fx : 1.0f - fx) * (k < 2 ? 1.0f - fy : fy);
+      a += pa;
+      c[0] += NB_R(p) * pa; c[1] += NB_G(p) * pa; c[2] += NB_B(p) * pa;
+   }
+   if (a <= 0.0f)
+      return 0.0f;
+   rgb[0] = c[0] / a; rgb[1] = c[1] / a; rgb[2] = c[2] / a;
+   return a;
+}
+
 static void nb_matte(uint8_t *out, int W, int H, float ox, float oy, float sw, float sh, float u)
 {
    const struct texture_image *t = &nb_theme.texture;
@@ -1041,18 +1030,19 @@ static void nb_matte(uint8_t *out, int W, int H, float ox, float oy, float sw, f
          if (nb_in_picture(px, py, ox, oy, sw, sh))
             continue;
          if (nb_theme.matte == 3)
-         {
-            /* tiled at 480-line scale */
-            float tx = fmodf(px / u, (float)t->width), ty = fmodf(py / u, (float)t->height);
-            uint32_t p = t->pixels[(unsigned)ty * t->width + (unsigned)tx];
-            col[0] = NB_R(p); col[1] = NB_G(p); col[2] = NB_B(p);
-         }
+            memset(col, 0, sizeof(col));
          else
          {
             float k = nb_theme.matte == 2 && ext > 0.0f
                ? nb_clamp(0.5f + ((px - W * 0.5f) * dx + (py - H * 0.5f) * dy) / ext, 0.0f, 1.0f) : 0.0f;
             memcpy(col, nb_theme.m0, sizeof(col));
             nb_mix(col, nb_theme.m1, k);
+         }
+         if (t->pixels) /* tiled at 480-line scale */
+         {
+            float rgb[3], a = nb_sample_tiled(t, px / u, py / u, rgb);
+            if (a > 0.0f)
+               nb_mix(col, rgb, a);
          }
          nb_put(o, col, 1.0f);
       }
@@ -1096,9 +1086,9 @@ static void nb_frame(uint8_t *out, int W, int H, float ox, float oy, float sw, f
       }
 }
 
-/* An image fitted (contain) and centred in the box. */
+/* An image fitted (contain) in the box, centred or standing on its bottom. */
 static void nb_image_in(uint8_t *out, int W, const struct texture_image *im,
-      float bx, float by, float bw, float bh)
+      float bx, float by, float bw, float bh, bool stand)
 {
    float sc = fminf(bw / im->width, bh / im->height), dw, dh, x0, y0;
    int x, y;
@@ -1106,7 +1096,7 @@ static void nb_image_in(uint8_t *out, int W, const struct texture_image *im,
    if (sc <= 0.0f)
       return;
    dw = im->width * sc; dh = im->height * sc;
-   x0 = floorf(bx + (bw - dw) * 0.5f); y0 = floorf(by + (bh - dh) * 0.5f);
+   x0 = floorf(bx + (bw - dw) * 0.5f); y0 = floorf(by + (bh - dh) * (stand ? 1.0f : 0.5f));
    for (y = (int)y0; y < (int)ceilf(y0 + dh); y++)
       for (x = (int)x0; x < (int)ceilf(x0 + dw); x++)
       {
@@ -1145,13 +1135,65 @@ static void nb_logo_in(uint8_t *out, int W, bool vertical,
       }
 }
 
+/* Where a theme's edges are in the room around the game: at the sides from the
+ * top of the screen to its bottom; with room only above or below, in the larger
+ * band, the top one alone in the band above when both are wide. Heights are
+ * those of 480 lines, a third of a band at most. */
+struct nb_edges { float top, bottom, top_h, bottom_h; };
+static struct nb_edges nb_edges_of(int H, float ox, float oy, float sw, float sh, int W, float u)
+{
+   struct nb_edges e = { 0.0f, (float)H, nb_theme.edge_h[0] * u, nb_theme.edge_h[1] * u };
+   /* the bands outside the frame */
+   float ft = nb_theme.frame.pixels ? nb_theme.slice[0] * u : 0.0f, fb = nb_theme.frame.pixels ? nb_theme.slice[2] * u : 0.0f;
+   float side = fmaxf(ox, W - ox - sw), t = fmaxf(oy - ft, 0.0f), b = fmaxf(H - oy - sh - fb, 0.0f);
+
+   if (side < 20.0f * u)
+   {
+      if (fminf(t, b) >= 26.0f * u)
+      {
+         e.top_h = fminf(e.top_h, t * 0.8f); e.bottom_h = fminf(e.bottom_h, b * 0.34f);
+      }
+      else
+      {
+         float gap = fmaxf(t, b);
+         e.top    = t > b ? 0.0f : oy + sh + fb;
+         e.bottom = t > b ? oy - ft : (float)H;
+         e.top_h  = fminf(e.top_h, gap * 0.34f); e.bottom_h = fminf(e.bottom_h, gap * 0.34f);
+      }
+   }
+   if (!nb_theme.edge[0].pixels) e.top_h = 0.0f;
+   if (!nb_theme.edge[1].pixels) e.bottom_h = 0.0f;
+   return e;
+}
+
+static void nb_edge(uint8_t *out, int W, int H, const struct texture_image *im, float y0, float h,
+      float ox, float oy, float sw, float sh)
+{
+   float sc = h / im->height, wide = im->width * sc;
+   int x, y;
+
+   if (h < 3.0f)
+      return;
+   for (y = (int)fmaxf(floorf(y0), 0.0f); y < (int)ceilf(y0 + h) && y < H; y++)
+      for (x = 0; x < W; x++)
+      {
+         float rgb[3], a, ix, iy = (y - y0) / sc;
+         if (nb_in_picture(x + 0.5f, y + 0.5f, ox, oy, sw, sh))
+            continue;
+         ix = fmodf(x - W * 0.5f + wide * 64.0f, wide) / sc;
+         a  = nb_sample(im, ix, iy, ix + 1.0f / sc, iy + 1.0f / sc, rgb);
+         if (a > 0.0f)
+            nb_put(out + ((size_t)y * W + x) * 4, rgb, a);
+      }
+}
+
 /* Decorations of the sides on a screen with no room there (a GBA game on a
  * square screen: all of it is under the picture): the left one at the left end
  * of the larger band above or below, the right one beside it; the middle of
  * the band for one alone. A strip needs half the room (min) of a side: what is
  * in it is seen at full width. Themes that decorate the top or the bottom say
  * themselves what goes there. */
-static void nb_decors_in_strip(uint8_t *out, int W, float y, float gap, float u)
+static void nb_decors_in_strip(uint8_t *out, int W, float y, float gap, float u, float ground)
 {
    float m = (gap < 60.0f * u ? 4.0f : 8.0f) * u, h = gap - 2.0f * m, x0 = m, x1 = W - m;
    int n = 0, side, i;
@@ -1171,7 +1213,11 @@ static void nb_decors_in_strip(uint8_t *out, int W, float y, float gap, float u)
          w = n > 1 ? fminf(h * im->width / im->height, W * 0.36f) : x1 - x0;
          if (w > x1 - x0)
             continue;
-         nb_image_in(out, W, im, side ? x1 - w : x0, y + m, w, h);
+         if (nb_theme.decor[i].stand)
+            /* its feet in the bottom edge; as tall as the room */
+            nb_image_in(out, W, im, side ? x1 - w : x0, y + m * 0.5f, w, gap - m * 0.5f - ground * 0.3f, true);
+         else
+            nb_image_in(out, W, im, side ? x1 - w : x0, y + m, w, h, false);
          if (side) x1 -= w + m;
          else      x0 += w + m;
       }
@@ -1185,7 +1231,8 @@ static void nb_decors_in_strip(uint8_t *out, int W, float y, float gap, float u)
       }
 }
 
-static void nb_decors(uint8_t *out, int W, int H, float ox, float oy, float sw, float sh, float u)
+static void nb_decors(uint8_t *out, int W, int H, float ox, float oy, float sw, float sh, float u,
+      const struct nb_edges *e)
 {
    const int *s = nb_theme.slice;
    bool fr      = nb_theme.frame.pixels != NULL;
@@ -1200,7 +1247,7 @@ static void nb_decors(uint8_t *out, int W, int H, float ox, float oy, float sw, 
    for (i = 0; i < nb_theme.decors && nb_theme.decor[i].side < 2; i++);
    if (i == nb_theme.decors && fmaxf(l, r) < 2.0f * m + 4.0f * u)
    {
-      nb_decors_in_strip(out, W, t > b ? 0.0f : H - b, fmaxf(t, b), u);
+      nb_decors_in_strip(out, W, t > b ? 0.0f : H - b, fmaxf(t, b), u, e->bottom >= H - 1.0f || t > b ? e->bottom_h : 0.0f);
       return;
    }
    for (i = 0; i < nb_theme.decors; i++)
@@ -1209,6 +1256,7 @@ static void nb_decors(uint8_t *out, int W, int H, float ox, float oy, float sw, 
       float gap = side == 0 ? l : side == 1 ? r : side == 2 ? t : b;
       float bx, by, bw, bh;
 
+      m = (side < 2 && gap < 44.0f * u ? 3.0f : 8.0f) * u;
       if (gap < 2.0f * m + 4.0f * u)
          continue;
       pick = gap >= nb_theme.decor[i].min * u ? 0 : 1;
@@ -1224,7 +1272,11 @@ static void nb_decors(uint8_t *out, int W, int H, float ox, float oy, float sw, 
          by = (side == 2 ? 0.0f : H - b) + m;     bh = gap - 2.0f * m;
       }
       if (what == 1)
-         nb_image_in(out, W, &nb_theme.decor[i].img[pick], bx, by, bw, bh);
+      {
+         bool stand = nb_theme.decor[i].stand && side < 2;
+         nb_image_in(out, W, &nb_theme.decor[i].img[pick], bx, by, bw,
+               stand ? e->bottom - e->bottom_h * 0.3f - by : bh, stand);
+      }
       else if (what == 2)
          nb_logo_in(out, W, side < 2, bx, by, bw, bh, u);
    }
@@ -1286,12 +1338,14 @@ static void nuubos_bezel_render(uint8_t *out, int W, int H,
 {
    float u = H / 480.0f;
    const struct texture_image *full;
+   struct nb_edges e;
 
    if (!nb_theme.parsed)
       nb_theme_parse();
    if (!nb_con.parsed)
       nb_console_parse();
-   if (nb_con.on && !nb_theme.matte && !nb_theme.frame.pixels && !nb_theme.decors)
+   if (nb_con.on && !nb_theme.matte && !nb_theme.frame.pixels && !nb_theme.decors
+         && !nb_theme.edge[0].pixels && !nb_theme.edge[1].pixels)
       nb_console_render(out, W, H, ox, oy, sw, sh);
    else if (nb_theme.matte)
       nb_matte(out, W, H, ox, oy, sw, sh, u);
@@ -1302,9 +1356,12 @@ static void nuubos_bezel_render(uint8_t *out, int W, int H,
       nb_full_draw(out, W, H, full, ox, oy, sw, sh);
       return;
    }
+   e = nb_edges_of(H, ox, oy, sw, sh, W, u);
+   nb_edge(out, W, H, &nb_theme.edge[0], e.top, e.top_h, ox, oy, sw, sh);
+   nb_edge(out, W, H, &nb_theme.edge[1], e.bottom - e.bottom_h, e.bottom_h, ox, oy, sw, sh);
    if (nb_theme.frame.pixels)
       nb_frame(out, W, H, ox, oy, sw, sh, u);
-   nb_decors(out, W, H, ox, oy, sw, sh, u);
+   nb_decors(out, W, H, ox, oy, sw, sh, u, &e);
 }
 
 /* The bezel for a W x H screen with the picture at (x, y, w, h), y from the

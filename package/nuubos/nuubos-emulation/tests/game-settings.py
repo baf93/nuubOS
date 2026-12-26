@@ -961,7 +961,10 @@ try:
         'systems.snes.bezel.frame.slice.0=4\nsystems.snes.bezel.frame.slice.1=5\n'
         'systems.snes.bezel.frame.slice.2=6\nsystems.snes.bezel.frame.slice.3=7\n'
         'systems.snes.bezel.decor.0.at=left\nsystems.snes.bezel.decor.0.image=img/star.png\n'
-        'systems.snes.bezel.decor.0.min_gap=60\nsystems.snes.bezel.decor.0.alt=logo\n'
+        'systems.snes.bezel.decor.0.min_gap=60\nsystems.snes.bezel.decor.0.alt=logo\nsystems.snes.bezel.decor.0.stand=true\n'
+        'systems.snes.bezel.matte.texture=img/star.png\nsystems.snes.bezel.tint=accent\n'
+        'systems.snes.bezel.edge.top.image=img/star.png\nsystems.snes.bezel.edge.top.height=30\n'
+        'systems.snes.bezel.edge.bottom.image=../escape.png\n'
         'systems.snes.bezel.decor.1.at=right\nsystems.snes.bezel.decor.1.logo=true\n'
         'systems.snes.bezel.decor.2.at=top\nsystems.snes.bezel.decor.2.image=../escape.png\n'
         'systems.snes.bezel.full.4:3=img/full.png\n'
@@ -972,8 +975,11 @@ try:
     launch('new')
     tb = open(t + '/theme-bezel').read().splitlines() if wait(lambda: os.path.exists(t + '/theme-bezel')) else []
     check('theme bezel parts', tb == ['matte gradient 0.063 0.125 0.188 1.000 1.000 1.000 180.0',
+                                      'tint 1.000 0.000 0.502',
+                                      'matte texture %s/img/star.png' % th,
+                                      'edge top 30 %s/img/star.png' % th,
                                       'frame %s/img/frame.png 4 5 6 7' % th,
-                                      'decor left 60 %s/img/star.png logo' % th,
+                                      'decor left 60 %s/img/star.png logo stand' % th,
                                       'decor right 0 logo -',
                                       'full 1.3333 %s/img/full.png' % th] or print(tb))
     check('the bezel knows its console', open(t + '/bezel-console').read() == '#97959c|-|plain|dpad|abxy|#6d62ae|-\n')

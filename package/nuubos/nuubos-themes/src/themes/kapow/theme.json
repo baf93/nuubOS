@@ -161,31 +161,10 @@
   "games": {
     "default": {
       "bezel": {
-        "matte": {
-          "texture": "img/bezel-dots.png"
-        },
-        "frame": {
-          "image": "img/bezel-frame.png",
-          "slice": [
-            14,
-            14,
-            14,
-            14
-          ]
-        },
-        "decor": [
-          {
-            "at": "left",
-            "image": "img/bezel-burst.png",
-            "min_gap": 50
-          },
-          {
-            "at": "right",
-            "logo": true,
-            "min_gap": 60,
-            "alt": "img/bezel-burst.png"
-          }
-        ]
+        "matte": { "from": "#3a1d78", "to": "#120d2c", "angle": 180, "texture": "img/bezel-dots.png" },
+        "frame": { "image": "img/bezel-frame.png", "slice": [14, 14, 14, 14] },
+        "edge": { "top": { "image": "img/bezel-fade.png", "height": 34 }, "bottom": { "image": "img/bezel-city.png", "height": 66 } },
+        "decor": [{ "at": "left", "image": "img/bezel-burst.png" }, { "at": "right", "image": "img/bezel-bang.png" }]
       }
     }
   },

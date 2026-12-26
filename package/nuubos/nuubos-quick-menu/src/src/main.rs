@@ -2578,6 +2578,7 @@ const THEME_DEFAULTS: &[(&str, &str)] = &[
     ("text-secondary", "#a8adb5"), ("text-dim", "#8e949d"), ("text-faint", "#7f858e"),
     ("text-disabled", "#555b64"), ("background", "#0d0e10"), ("surface", "#24272d"),
     ("border", "#30343b"), ("border-soft", "#2c3036"), ("warning", "#f2b84b"),
+    ("success", "#43d17a"),
 ];
 
 thread_local! {
@@ -2805,6 +2806,7 @@ macro_rules! apply_theme {
                 "border" => t.set_border(*c),
                 "border-soft" => t.set_border_soft(*c),
                 "warning" => t.set_warning(*c),
+                "success" => t.set_success(*c),
                 _ => {}
             }
         }

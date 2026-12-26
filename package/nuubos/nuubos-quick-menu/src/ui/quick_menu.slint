@@ -24,6 +24,7 @@ export global Theme {
     in-out property <color> border: #30343b;
     in-out property <color> border-soft: #2c3036;
     in-out property <color> warning: #f2b84b;
+    in-out property <color> success: #43d17a;
     /* Text Size (nuubos-systemd text_size, GitHub #64): font sizes x this. */
     in-out property <float> text-scale: 1.0;
 
@@ -459,8 +460,12 @@ component NotificationCard inherits Rectangle {
      * Notifications stay static instead of animating continuously). */
     in property <float> progress: -1;
 
+    /* In a theme whose accent is red (Jingle, Crimson) good news looked like an
+     * error (user, 2026-12-26): green there. */
+    property <bool> red-accent: Theme.accent.red > 150 && Theme.accent.green < Theme.accent.red * 0.42
+        && Theme.accent.blue < Theme.accent.red * 0.5;
     property <color> accent: root.severity == 3 ? #ff6b78
-        : root.severity == 2 ? Theme.warning : Theme.accent;
+        : root.severity == 2 ? Theme.warning : root.red-accent ? Theme.success : Theme.accent;
     property <length> trailing: root.battery >= 0 ? 82px : 0px;
     /* Time needed to scroll the longest line once to its end. */
     out property <duration> scroll-time: max(title-text.scroll-time, root.detail != "" ? detail-text.scroll-time : 0ms);
@@ -481,7 +486,8 @@ component NotificationCard inherits Rectangle {
         height: 40px;
         border-radius: Look.toast-icon == 1 ? Shape.small : 20px;
         visible: Look.toast-icon != 2;
-        background: root.severity == 3 ? #3d1c22 : root.severity == 2 ? #3a2f16 : Theme.primary-container;
+        background: root.severity == 3 ? #3d1c22 : root.severity == 2 ? #3a2f16
+            : root.red-accent ? Theme.success.with-alpha(0.18) : Theme.primary-container;
 
         Image {
             x: (parent.width - self.width) / 2;

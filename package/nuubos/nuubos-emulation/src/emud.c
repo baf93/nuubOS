@@ -4162,9 +4162,12 @@ static bool theme_asset(const struct theme_game *g, const char *rel, char *out, 
 }
 
 /* The theme's bezel for RetroArch (patch 0019), SESSION_BEZEL:
- *   matte solid R G B | matte gradient R G B R G B ANGLE | matte texture PATH
+ *   matte solid R G B | matte gradient R G B R G B ANGLE
+ *   matte texture PATH            (over the colours where transparent)
  *   frame PATH T R B L
- *   decor SIDE MIN_GAP WHAT ALT   (WHAT/ALT: a path, "logo" or "-")
+ *   decor SIDE MIN_GAP WHAT ALT [stand]  (WHAT/ALT: a path, "logo" or "-")
+ *   edge top|bottom HEIGHT PATH
+ *   tint R G B                    (for the images after it)
  *   full ASPECT PATH
  * Returns true when the theme has any bezel part. */
 static bool write_theme_bezel(const struct theme_game *g, const char *out)
@@ -4182,10 +4185,7 @@ static bool write_theme_bezel(const struct theme_game *g, const char *out)
 	snprintf(tmp, sizeof(tmp), "%s.tmp", out);
 	if (!(fp = fopen(tmp, "w")))
 		return false;
-	if (theme_asset(g, theme_get(g, "bezel.matte.texture"), a, sizeof(a))) {
-		fprintf(fp, "matte texture %s\n", a);
-		any = true;
-	} else if (theme_colour(g, theme_get(g, "bezel.matte.from"), c0) &&
+	if (theme_colour(g, theme_get(g, "bezel.matte.from"), c0) &&
 		   theme_colour(g, theme_get(g, "bezel.matte.to"), c1)) {
 		v = theme_get(g, "bezel.matte.angle");
 		fprintf(fp, "matte gradient %.3f %.3f %.3f %.3f %.3f %.3f %.1f\n", c0[0], c0[1], c0[2],
@@ -4193,6 +4193,23 @@ static bool write_theme_bezel(const struct theme_game *g, const char *out)
 		any = true;
 	} else if (theme_colour(g, theme_get(g, "bezel.matte.color"), c0)) {
 		fprintf(fp, "matte solid %.3f %.3f %.3f\n", c0[0], c0[1], c0[2]);
+		any = true;
+	}
+	if (theme_colour(g, theme_get(g, "bezel.tint"), c0))
+		fprintf(fp, "tint %.3f %.3f %.3f\n", c0[0], c0[1], c0[2]);
+	if (theme_asset(g, theme_get(g, "bezel.matte.texture"), a, sizeof(a))) {
+		fprintf(fp, "matte texture %s\n", a);
+		any = true;
+	}
+	for (int i = 0; i < 2; i++) {
+		const char *side = i ? "bottom" : "top";
+
+		snprintf(key, sizeof(key), "bezel.edge.%s.image", side);
+		if (!theme_asset(g, theme_get(g, key), a, sizeof(a)))
+			continue;
+		snprintf(key, sizeof(key), "bezel.edge.%s.height", side);
+		v = theme_get(g, key);
+		fprintf(fp, "edge %s %d %s\n", side, v ? atoi(v) : 40, a);
 		any = true;
 	}
 	if (theme_asset(g, theme_get(g, "bezel.frame.image"), a, sizeof(a)) &&
@@ -4205,7 +4222,7 @@ static bool write_theme_bezel(const struct theme_game *g, const char *out)
 	}
 	for (int i = 0; i < 8; i++) {
 		const char *at, *gap;
-		bool logo;
+		bool logo, stand;
 
 		snprintf(key, sizeof(key), "bezel.decor.%d.at", i);
 		if (!(at = theme_get(g, key)))
@@ -4223,7 +4240,9 @@ static bool write_theme_bezel(const struct theme_game *g, const char *out)
 			copy_text(b, sizeof(b), "logo");
 		else if (!theme_asset(g, v, b, sizeof(b)))
 			copy_text(b, sizeof(b), "-");
-		fprintf(fp, "decor %s %d %s %s\n", at, gap ? atoi(gap) : 0, logo ? "logo" : a, b);
+		snprintf(key, sizeof(key), "bezel.decor.%d.stand", i);
+		stand = (v = theme_get(g, key)) && !strcmp(v, "true");
+		fprintf(fp, "decor %s %d %s %s%s\n", at, gap ? atoi(gap) : 0, logo ? "logo" : a, b, stand ? " stand" : "");
 		any = true;
 	}
 	for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); i++) {

@@ -1,0 +1,93 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] drm/sun4i: program the HDMI controller again after a sleep
+
+HyperSleep takes the power of the HDMI controller and its PHY, and nothing
+gave them their start-up registers back. After the wake every interrupt was
+muted (IH_MUTE 0x3): unplugging the TV with a game open went unseen and the
+panel stayed black. The PHY's REXT_CTRL had its reset value 0xffff0000
+instead of 0x80c00000: the picture came back red on a TV.
+
+Initialise both in resume_early, and compare the connectors once after the
+display's resume, for a cable moved during the sleep.
+
+Signed-off-by: nuubOS
+---
+diff --color -ru a/drivers/gpu/drm/sun4i/sun4i_drv.c b/drivers/gpu/drm/sun4i/sun4i_drv.c
+--- a/drivers/gpu/drm/sun4i/sun4i_drv.c	2026-12-26 20:32:15.500118865 +0100
++++ b/drivers/gpu/drm/sun4i/sun4i_drv.c	2026-12-26 20:32:15.538022264 +0100
+@@ -386,6 +386,9 @@
+ 
+ 	if (ret)
+ 		drm_err(sun4i_resume_drm, "resume failed: %d\n", ret);
++
++	/* A TV plugged or unplugged during the sleep gives no interrupt. */
++	drm_helper_hpd_irq_event(sun4i_resume_drm);
+ }
+ static DECLARE_WORK(sun4i_resume_work, sun4i_drv_drm_resume_work);
+ 
+diff --color -ru a/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.c b/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.c
+--- a/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.c	2026-12-26 20:32:15.499871720 +0100
++++ b/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.c	2026-12-26 20:32:15.532895331 +0100
+@@ -300,11 +300,35 @@
+ };
+ MODULE_DEVICE_TABLE(of, sun8i_dw_hdmi_dt_ids);
+ 
++/*
++ * System sleep may take the power of the controller and its PHY: every
++ * interrupt comes back muted (a cable pulled or plugged goes unseen) and the
++ * PHY has lost its reference resistor setting (wrong colours on the TV).
++ * Early: before the display's own resume sets the mode again.
++ */
++static int __maybe_unused sun8i_dw_hdmi_resume_early(struct device *dev)
++{
++	struct sun8i_dw_hdmi *hdmi = dev_get_drvdata(dev);
++
++	if (!hdmi || IS_ERR_OR_NULL(hdmi->hdmi))
++		return 0;
++
++	sun8i_hdmi_phy_resume(hdmi->phy);
++	dw_hdmi_resume(hdmi->hdmi);
++
++	return 0;
++}
++
++static const struct dev_pm_ops sun8i_dw_hdmi_pm_ops = {
++	SET_LATE_SYSTEM_SLEEP_PM_OPS(NULL, sun8i_dw_hdmi_resume_early)
++};
++
+ static struct platform_driver sun8i_dw_hdmi_pltfm_driver = {
+ 	.probe  = sun8i_dw_hdmi_probe,
+ 	.remove = sun8i_dw_hdmi_remove,
+ 	.driver = {
+ 		.name = "sun8i-dw-hdmi",
++		.pm = &sun8i_dw_hdmi_pm_ops,
+ 		.of_match_table = sun8i_dw_hdmi_dt_ids,
+ 	},
+ };
+diff --color -ru a/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.h b/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.h
+--- a/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.h	2026-12-26 20:32:15.499954078 +0100
++++ b/drivers/gpu/drm/sun4i/sun8i_dw_hdmi.h	2026-12-26 20:32:15.534487779 +0100
+@@ -202,6 +202,7 @@
+ 
+ int sun8i_hdmi_phy_init(struct sun8i_hdmi_phy *phy);
+ void sun8i_hdmi_phy_deinit(struct sun8i_hdmi_phy *phy);
++void sun8i_hdmi_phy_resume(struct sun8i_hdmi_phy *phy);
+ void sun8i_hdmi_phy_set_ops(struct sun8i_hdmi_phy *phy,
+ 			    struct dw_hdmi_plat_data *plat_data);
+ 
+diff --color -ru a/drivers/gpu/drm/sun4i/sun8i_hdmi_phy.c b/drivers/gpu/drm/sun4i/sun8i_hdmi_phy.c
+--- a/drivers/gpu/drm/sun4i/sun8i_hdmi_phy.c	2026-12-26 20:32:15.500032129 +0100
++++ b/drivers/gpu/drm/sun4i/sun8i_hdmi_phy.c	2026-12-26 20:32:15.536088744 +0100
+@@ -622,6 +622,12 @@
+ 	return ret;
+ }
+ 
++/* The clocks and the reset line are back; the registers have reset values. */
++void sun8i_hdmi_phy_resume(struct sun8i_hdmi_phy *phy)
++{
++	phy->variant->phy_init(phy);
++}
++
+ void sun8i_hdmi_phy_deinit(struct sun8i_hdmi_phy *phy)
+ {
+ 	clk_disable_unprepare(phy->clk_mod);

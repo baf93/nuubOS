@@ -278,9 +278,28 @@ here but ask for another look after a new TV Signal):
   uevents; the slow EDID read is on its own thread, no frame waits for it). Its
   preferred mode up to 1080 lines, or 480i/576i from TV Signal.
 - Pictures of at most 720 lines, scaled by the planes: Home, menu and games are
-  drawn at 1280x720 on a 1080p TV. On the TV's pipe the plane above the primary
-  (UI channel 8) cannot scale, VI channel 1 below it can: `scales()` asks with a
-  TEST_ONLY commit and gives it the top `zpos`.
+  drawn at 1280x720 on a 1080p TV. The menu's plane there is UI channel 8, above
+  the primary; it scales since kernel patch 0130 (`scales()` asks with a TEST_ONLY
+  commit). Until 2026-12-26 the menu went on VI channel 1 put on top: it shows a
+  picture's alpha as its red (menu, notifications and closing screen red with
+  lines; the white performance text looked right). The alpha mode, format,
+  scaler mode and filters did not change it, and Allwinner's two-screen
+  table gives the second screen channels 2 and 8 only.
+  **Open** (user, 2026-12-26 evening, kernel #30): on channel 8 the red is gone,
+  but menu and notifications still have still vertical lines; Home and the game
+  (channel 2, XRGB) are clean and the picture in memory is right. Registers of
+  channel 8 as channel 2's (scaler on, 1280x720 -> 1920x1080), so look at the
+  horizontal filter: columns dimmed by phase are what a wrong filter gives
+  (platform.md, VSU8). To try: channel 8 with one tap only, with XRGB, unscaled;
+  compare its bank addresses with `struct vsu8_reg`. Fallback: draw the menu at
+  the TV's own size, not scaled.
+- Also seen at that start: "1920x1080: Permission denied" once before the TV was
+  lit (nuubUI not yet DRM master?), Home on screen at 2.98 s with a TV.
+- A plug that touches more than once, or a TV that goes away for a moment when it
+  gets a picture, changed the display up to three times. `settled()`: a new TV is
+  used once nothing was said for 300 ms and its own modes are read (else a guess
+  after ~1.5 s); in the 6 s after a change a TV that is gone has 2 s to come back.
+  Unplugging later goes to the panel at once.
 - The change happens between two commits. The last pictures are shown again at
   once on the new display; Home and the game get the new size (`wl_output.mode`,
   a new configure) and draw anew. A menu open at that moment stays until it
@@ -289,11 +308,10 @@ here but ask for another look after a new TV Signal):
   clock (platform.md).
 - The video player (app id `nuubos-video`) is told the TV's own size and its
   picture goes to the plane as it is; everything else stays at 720 lines.
-- To check on the console: all of it; does VI channel 1 on top blend the menu
-  well, the cost of CPU drawing at 1280x720, a TV in standby, 480i/576i, a game
+- To check on the console: the cost of CPU drawing at 1280x720, a TV in standby, 480i/576i, a game
   running while the TV comes and goes, sound following it.
 - Test: `nuubos-quick-menu/tests/plug.sh`, screen.c against a made-up H700 (which
-  planes scale, dead framebuffers, displays not there, DRM master).
+  planes scale, bouncing plugs, dead framebuffers, displays not there, DRM master).
 
 **A second plane for the picture on the panel** (`spare` in `screen.c`): the
 panel's primary plane (UI channel) neither scales nor reads NV12, VI channel 0

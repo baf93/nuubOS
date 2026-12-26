@@ -386,5 +386,15 @@
         "font_size": 22
       }
     }
+  },
+  "games": {
+    "default": {
+      "bezel": {
+        "matte": {"from": "surface", "to": "background", "angle": 180, "texture": "img/bezel-paper.png"},
+        "frame": {"image": "img/bezel-frame.png", "slice": [14, 14, 14, 14]},
+        "edge": {"bottom": {"image": "img/bezel-floor.png", "height": 50}},
+        "decor": [{"at": "left", "image": "img/bezel-lamp.png", "stand": true}, {"at": "right", "image": "img/bezel-plant.png", "stand": true}]
+      }
+    }
   }
 }

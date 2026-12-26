@@ -595,6 +595,18 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     for (w, h) in sizes {
         shot(win, w, h, "notif_over_menu");
     }
+    /* A theme with a red accent (Jingle): good news is green, not red. */
+    let menu_theme = qm.global::<QmTheme>();
+    let accent = menu_theme.get_accent();
+    menu_theme.set_accent(slint::Color::from_rgb_u8(0xe6, 0x39, 0x46));
+    qm.set_toast_battery(-1);
+    qm.set_toast_severity(1);
+    qm.set_toast_icon(10);
+    shot(win, 640, 480, "notif_red_theme");
+    menu_theme.set_accent(accent);
+    qm.set_toast_battery(64);
+    qm.set_toast_severity(0);
+    qm.set_toast_icon(2);
     /* A theme's Quick Menu and notification style (components quick_menu,
      * toast, list_row, section_title, focus), then nuubOS's again. */
     let look = qm.global::<QmLook>();

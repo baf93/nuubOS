@@ -53,5 +53,15 @@
     "section_title": { "uppercase": true, "weight": 800, "size": 13, "color": "accent-light" },
     "button": { "radius": "small" },
     "toggle": { "variant": "square" }
+  },
+  "games": {
+    "default": {
+      "bezel": {
+        "matte": {"from": "surface", "to": "background", "angle": 180, "texture": "img/bezel-ribs.png"},
+        "frame": {"image": "img/bezel-frame.png", "slice": [14, 14, 14, 14]},
+        "edge": {"top": {"image": "img/bezel-vents.png", "height": 28}, "bottom": {"image": "img/bezel-slot.png", "height": 42}},
+        "decor": [{"at": "left", "image": "img/bezel-rocket.png", "stand": true}, {"at": "right", "image": "img/bezel-island.png", "stand": true}]
+      }
+    }
   }
 }

@@ -10,6 +10,7 @@
 # Usage: [ONLY=scene,prefix] [TEXT_SCALE=1.25] tools/ui-shot/run.sh [lang ...]   (default: en it)
 # THEME_PREVIEWS="/workspace/<theme dir> ...": Home wearing each compiled
 # theme instead of the scenes (tools/theme-art/previews.sh).
+# SCENES=qm: the Quick Menu's and the notifications' scenes only.
 # FAST=1: quick rebuilds while working on the UI (not for references).
 # THEME_TOUR=1 adds each theme's other screens (tour_<id>_<screen>).
 # TEXT_SCALE renders every scene at that Text Size (a review aid; UI-H
@@ -34,7 +35,7 @@ for L in "${LANGS[@]}"; do
         -e LANG_FILE="/i18n/$L.lang" \
         -e ONLY="${ONLY:-}" \
         -e THEME_PREVIEWS="${THEME_PREVIEWS:-}" \
-        -e THEME_TOUR -e FAST \
+        -e THEME_TOUR -e FAST -e SCENES \
         -e TEXT_SCALE="${TEXT_SCALE:-}" \
         -e CARGO_HOME=/workspace/dl/br-cargo-home \
         -e CARGO_TARGET_DIR=/target \
@@ -52,7 +53,7 @@ for L in "${LANGS[@]}"; do
         -v /usr/share/fonts:/usr/share/fonts:ro \
         -w /shot \
         nuubos-dev:0.5 \
-        sh -c 'if [ -n "$FAST" ]; then P=fast; else P=release; fi; cargo build --offline --profile $P --locked --target-dir /target > /tmp/build.log 2>&1; rc=$?; grep -E "^(error|warning: unused)" -A6 /tmp/build.log; [ "$rc" = 0 ] || exit 1; /target/$P/ui-shot; [ -n "$ONLY$THEME_PREVIEWS" ] || SCENES=qm /target/$P/ui-shot'
+        sh -c 'if [ -n "$FAST" ]; then P=fast; else P=release; fi; cargo build --offline --profile $P --locked --target-dir /target > /tmp/build.log 2>&1; rc=$?; grep -E "^(error|warning: unused)" -A6 /tmp/build.log; [ "$rc" = 0 ] || exit 1; /target/$P/ui-shot; [ -n "$ONLY$THEME_PREVIEWS$SCENES" ] || SCENES=qm /target/$P/ui-shot'
     BUILD=$?
     # A failed build must not report the previous binary's snapshots.
     if [ "$BUILD" -ne 0 ]; then

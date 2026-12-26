@@ -1,6 +1,6 @@
 /* The few of libdrm that screen.c calls, as the H700 with DE33: the panel's
- * pipe has a scaler only on its lowest plane, the TV's on the two lowest. A
- * mistake the real driver refuses, or shows, ends the test. */
+ * pipe has a scaler only on its lowest plane, the TV's on all three ("old": not
+ * on the top one, as before the kernel's patch 0130). A mistake the real driver refuses, or shows, ends the test. */
 #define _GNU_SOURCE
 #include "screen.h"
 #include <drm_fourcc.h>
@@ -21,9 +21,9 @@
 #define DIE(...) do { fprintf(stderr, "FAIL: " __VA_ARGS__); fputc('\n', stderr); printf("FAIL: " __VA_ARGS__); puts(""); fflush(stdout); _exit(1); } while (0)
 #define CK(what, ok) do { if (!(ok)) DIE("%s", what); printf("ok   %s\n", what); } while (0)
 
-enum { FB_ID = 1, CRTC_ID, SX, SY, SW, SH, CX, CY, CW, CH, ZPOS, TYPE, FENCE, GAMMA, GAMMA_N, LINK, SIDE, NPROP };
+enum { FB_ID = 1, CRTC_ID, SX, SY, SW, SH, CX, CY, CW, CH, ZPOS, TYPE, FENCE, GAMMA, GAMMA_N, LINK, SIDE, EDID, NPROP };
 static const char *names[] = { "", "FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H", "zpos", "type",
-	"OUT_FENCE_PTR", "GAMMA_LUT", "GAMMA_LUT_SIZE", "link-status", "panel orientation" };
+	"OUT_FENCE_PTR", "GAMMA_LUT", "GAMMA_LUT_SIZE", "link-status", "panel orientation", "EDID" };
 static struct plane { uint32_t id; int pipe; bool vi, primary; uint64_t v[NPROP]; } planes[] = {
 	{ 40, 0, true, false, { [ZPOS] = 0 } }, { 41, 0, false, true, { [ZPOS] = 1, [TYPE] = 1 } }, { 45, 0, false, false, { [ZPOS] = 2 } },
 	{ 50, 1, true, false, { [ZPOS] = 0 } }, { 51, 1, true, true, { [ZPOS] = 1, [TYPE] = 1 } }, { 52, 1, false, false, { [ZPOS] = 2 } },
@@ -47,8 +47,8 @@ static bool fb_size(uint32_t id, int *w, int *h)
 	return true;
 }
 #endif
-static bool tv, bad_link, master = true, side;
-static int plug_fd[2], commits;
+static bool tv, bad_link, master = true, side, top_scales = true, told = true;
+static int plug_fd[2], commits, mode_sets;
 #ifndef PC
 static int dumbs;
 #endif
@@ -62,6 +62,8 @@ static drmModeModeInfo tv_modes[] = {
 	MODE("1920x1080", 1920, 1080, 50, 0, 0), MODE("1920x1080", 1920, 1080, 60, 0, 0), MODE("1280x720", 1280, 720, 60, 0, 0),
 	MODE("720x576i", 720, 576, 25, 0, DRM_MODE_FLAG_INTERLACE),
 };
+
+static drmModeModeInfo guess_modes[] = { MODE("1024x768", 1024, 768, 60, 0, 0) };	/* no EDID */
 
 int plug_socket(void) { socketpair(AF_UNIX, SOCK_DGRAM, 0, plug_fd); return plug_fd[0]; }
 static void event_now(void)
@@ -112,8 +114,8 @@ drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t id)
 	drmModeConnector *c = calloc(1, sizeof *c);
 	(void)fd;
 	*c = (drmModeConnector){ .connector_id = id, .connector_type = t ? DRM_MODE_CONNECTOR_HDMIA : DRM_MODE_CONNECTOR_DPI,
-		.connection = !t || tv ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED, .count_modes = t ? tv ? 6 : 0 : 1,
-		.modes = t ? tv_modes : side ? side_modes : panel_modes, .count_encoders = 1, .encoders = &e[t] };
+		.connection = !t || tv ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED, .count_modes = t ? tv ? told ? 6 : 1 : 0 : 1,
+		.modes = t ? told ? tv_modes : guess_modes : side ? side_modes : panel_modes, .count_encoders = 1, .encoders = &e[t] };
 	return c;
 }
 drmModeConnectorPtr drmModeGetConnectorCurrent(int fd, uint32_t id) { return drmModeGetConnector(fd, id); }
@@ -140,6 +142,7 @@ int drmModeSetCrtc(int fd, uint32_t id, uint32_t fb, uint32_t x, uint32_t y, uin
 	pthread_mutex_lock(&lock);
 	if (!master) DIE("a mode set without being master");
 	crtcs[pipe].on = mode;
+	if (mode) mode_sets++;
 	if (mode) {
 		crtcs[pipe].mode = *mode;
 		if (n != 1 || (*conn == 11 && !tv)) DIE("lit a display that is not there");
@@ -181,7 +184,7 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t id, uint3
 		uint64_t v = 0;
 		if (p) { if (i > TYPE) continue; v = p->v[i]; }
 		else if (id >= 30) { if (i < FENCE || i >= LINK || (i > FENCE && id == 31)) continue; v = i == GAMMA_N ? 256 : 0; }
-		else { if (i < LINK) continue; v = i == LINK ? id == 11 && bad_link : id == 10 && side; }
+		else { if (i < LINK) continue; v = i == LINK ? id == 11 && bad_link : i == EDID ? id == 11 && tv && told ? 9 : 0 : id == 10 && side; }
 		o->props[o->count_props] = i;
 		o->prop_values[o->count_props++] = v;
 	}
@@ -235,7 +238,7 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr q, uint32_t flags, voi
 		int fw, fh;
 		if (!fb_size((uint32_t)p->v[FB_ID], &fw, &fh)) DIE("a dead framebuffer");
 		if ((p->v[SX] >> 16) + (p->v[SW] >> 16) > (uint64_t)fw || (p->v[SY] >> 16) + (p->v[SH] >> 16) > (uint64_t)fh) DIE("more than the picture has");
-		if (p->v[SW] && !p->vi && (p->v[SW] >> 16 != p->v[CW] || p->v[SH] >> 16 != p->v[CH])) {
+		if (p->v[SW] && !p->vi && !(p->id == 52 && top_scales) && (p->v[SW] >> 16 != p->v[CW] || p->v[SH] >> 16 != p->v[CH])) {
 			if (!test) DIE("plane %u cannot scale", p->id);
 			pthread_mutex_unlock(&lock);
 			return -EINVAL;
@@ -308,7 +311,9 @@ int main(int argc, char **argv)
 	/* The boot splash lights every display it finds. */
 	crtcs[0].on = true; crtcs[0].mode = panel_modes[0];
 	planes[1].v[FB_ID] = new_fb(720, 720); planes[1].v[CRTC_ID] = 30;
-	if (!strcmp(t, "tv")) {
+	if (!strcmp(t, "tv") || !strcmp(t, "old")) {
+		bool old = !strcmp(t, "old");
+		top_scales = !old;
 		tv = true;
 		crtcs[1].on = true; crtcs[1].mode = tv_modes[0];
 		if (!screen_open(3, &w, &h)) DIE("open");
@@ -319,7 +324,8 @@ int main(int argc, char **argv)
 		screen_mode(&w, &h, &hz);
 		CK("tv: only the TV is on, at its refresh rate", lit(1, "1920x1080") && hz > 59000 && hz < 61000);
 		CK("tv: Home fills it", shows(51, home, 0, 0, 1920, 1080));
-		CK("tv: the menu too, on the plane that scales, put on top", shows(50, menu, 0, 0, 1920, 1080) && planes[3].v[ZPOS] == 2);
+		if (old) CK("old: the menu too, on the plane that scales, put on top", shows(50, menu, 0, 0, 1920, 1080) && planes[3].v[ZPOS] == 2);
+		else CK("tv: the menu too, on the top plane, not on the one that shows it red", shows(52, menu, 0, 0, 1920, 1080) && !planes[3].v[FB_ID]);
 		CK("tv: no buffer of ours stays", !dumbs);
 		uint16_t rgb[768] = { 0 };
 		CK("tv: no curve", !screen_curve_size() && !screen_curve(rgb));
@@ -343,13 +349,26 @@ int main(int argc, char **argv)
 	uint32_t game = new_fb(720, 720);
 	screen_show(SCREEN_GAME, game, 720, 720);
 	CK("panel: a game", rung(SCREEN_GAME) && shows(41, game, 0, 0, 720, 720));
-	tv = true;
-	event_now();
+	/* A plug going in: contacts, a list of modes not read yet, a TV that goes
+	 * away for a moment once it gets a picture. */
+	before = mode_sets;
+	tv = true; event_now(); usleep(150000);
+	tv = false; event_now(); usleep(600000);
+	CK("a plug that only touches: still the panel, never dark", mode_sets == before && lit(0, "720x720"));
+	told = false; tv = true; event_now(); usleep(500000);
+	told = true;
+	usleep(900000);
+	CK("plugged in: lit once, with the TV's own mode", mode_sets == before + 1 && lit(1, "1920x1080"));
+	tv = false; event_now(); usleep(700000);
+	told = false; tv = true; event_now(); usleep(300000);
+	told = true;
+	usleep(600000);
+	CK("plugged in: gone for a moment, nothing changes", mode_sets == before + 1 && lit(1, "1920x1080"));
 	CK("plugged in: both are told", rung(SCREEN_HOME) && rung(SCREEN_GAME));
 	screen_mode(&w, &h, &hz);
 	CK("plugged in: the TV is on, the panel off", lit(1, "1920x1080") && w == 1280 && h == 720);
 	CK("plugged in: the game's last picture, in the middle", shows(51, game, 420, 0, 1080, 1080));
-	CK("plugged in: the menu's layer", shows(50, menu, 420, 0, 1080, 1080));
+	CK("plugged in: the menu's layer", shows(52, menu, 420, 0, 1080, 1080));
 	uint32_t big = new_fb(1280, 720), wide = new_fb(640, 360);
 	screen_show(SCREEN_GAME, big, 1280, 720);
 	CK("plugged in: the game at the new size", rung(SCREEN_GAME) && shows(51, big, 0, 0, 1920, 1080));
@@ -362,9 +381,10 @@ int main(int argc, char **argv)
 	CK("the TV wakes up: lit again", rung(SCREEN_GAME) && !bad_link && lit(1, "1920x1080") && shows(51, wide, 0, 0, 1920, 1080));
 	screen_show(SCREEN_GAME, big, 1280, 720);
 	if (!rung(SCREEN_GAME)) DIE("no picture");
+	usleep(5000000);
 	tv = false;
 	event_now();
-	CK("unplugged: the panel again", rung(SCREEN_GAME) && lit(0, "720x720"));
+	CK("unplugged: the panel again, at once", rung(SCREEN_GAME) && lit(0, "720x720"));
 	screen_mode(&w, &h, &hz);
 	CK("unplugged: all of the game's picture, on the plane that scales", w == 720 && h == 720 && shows(40, big, 0, 157, 720, 405) && !planes[1].v[FB_ID]);
 	screen_show(SCREEN_GAME, game, 720, 720);

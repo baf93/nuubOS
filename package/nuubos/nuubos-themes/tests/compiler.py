@@ -91,7 +91,8 @@ d = theme('neon', base(fonts={'ui': 'fonts/Neon.ttf', 'scale': 1.1}, shape={'cor
                        games={'default': {'shader': {'id': 'crt', 'strength': 0.3}},
                               'systems': {'gb': {'bezel': {'matte': {'color': '#202020'},
                                                            'frame': {'image': 'img/frame.png', 'slice': [2, 2, 2, 2]},
-                                                           'decor': [{'at': 'left', 'logo': True, 'min_gap': 60}]}}}}),
+                                                           'edge': {'top': {'image': 'img/star.png', 'height': 30}},
+                                                           'decor': [{'at': 'left', 'logo': True, 'min_gap': 60, 'stand': True}]}}}}),
           ['fonts/Neon.ttf', 'sfx/move.wav', 'music/home.mp3', 'img/star.png', 'img/frame.png'])
 rc, out = build(d)
 check('format 2 theme compiles', rc == 0 and 'OK neon 1.2' in out, out)
@@ -285,6 +286,11 @@ refused('nosticker', base(id='nosticker', components={'game_card': {'sticker': '
 warned('dimcaption', base(id='dimcaption', components={'section_title': {'fill': '#ffd23f', 'color': '#ffe27a'}}), 'contrast')
 refused('textdecor', base(id='textdecor', games={'default': {'bezel': {'decor': [{'at': 'left', 'text': 'Hi'}]}}}), 'games')
 refused('badgap', base(id='badgap', games={'default': {'bezel': {'decor': [{'at': 'left', 'logo': True, 'min_gap': -4}]}}}), 'games')
+refused('badedge', base(id='badedge', games={'default': {'bezel': {'edge': {'left': {'image': 'img/star.png'}}}}}), 'games', ['img/star.png'])
+refused('badtint', base(id='badtint', games={'default': {'bezel': {'tint': 'purplish'}}}), 'games')
+refused('noedge', base(id='noedge', games={'default': {'bezel': {'edge': {'top': {'height': 40}}}}}), 'games')
+refused('talledge', base(id='talledge', games={'default': {'bezel': {'edge': {'top': {'image': 'img/star.png', 'height': 900}}}}}), 'games', ['img/star.png'])
+refused('badstand', base(id='badstand', games={'default': {'bezel': {'decor': [{'at': 'left', 'logo': True, 'stand': 'yes'}]}}}), 'games')
 off = json.loads(json.dumps(GRID)); off['elements'][3]['pos'] = [200, 8]
 warned('offscreen', base(id='offscreen', screens={'game_list': off}), 'offscreen', ['img/star.png'])
 tiny = json.loads(json.dumps(GRID)); tiny['elements'][1]['font_size'] = 8

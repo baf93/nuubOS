@@ -1,0 +1,52 @@
+From: nuubOS <dev@nuubos>
+Subject: [PATCH] drm/sun4i: DE33: scale the TV's top plane
+
+On the TV's mixer the plane above the primary is UI channel 8. It has a VSU8
+scaler like VI channel 2, but the driver did not offer it, so a menu drawn at
+720 lines went through VI channel 1 instead. That channel shows the alpha of
+such a picture as its red: everything but white was red with lines. Neither
+the alpha mode, the format, the scaler's mode nor its filters change it, and
+the vendor's two-screen set-up does not give channel 1 to the second screen
+either: it uses 2 and 8.
+
+The UI layer code already drives the VI scaler on the DE33. What is missing is
+the channel in the mask, and the VSU8's filter for it (patch 0033).
+
+Upstream-Status: Pending
+---
+--- a/drivers/gpu/drm/sun4i/sun50i_planes.c
++++ b/drivers/gpu/drm/sun4i/sun50i_planes.c
+@@ -180,8 +180,11 @@
+ 		 * enable scaling there: the HDMI primary plane is VI
+ 		 * channel 2 and can present a smaller buffer scaled to
+ 		 * the mode without GPU composition.
++		 *
++		 * UI channel 8, above it, has the same scaler: menus and
++		 * notifications over a smaller picture.
+ 		 */
+-		.scaler_mask    = BIT(0) | BIT(1) | BIT(2),
++		.scaler_mask    = BIT(0) | BIT(1) | BIT(2) | BIT(8),
+ 		.scanline_yuv	= 4096,
+ 	},
+ };
+--- a/drivers/gpu/drm/sun4i/sun8i_vi_scaler.c
++++ b/drivers/gpu/drm/sun4i/sun8i_vi_scaler.c
+@@ -919,7 +919,8 @@
+ 
+ /*
+  * DE33 VI channel 2 has a VSU8 scaler (Allwinner BSP de330 feature table:
+- * channel 0 VSU_ED, channel 1 VSU10, channel 2 VSU8): 4 horizontal taps,
++ * channel 0 VSU_ED, channel 1 VSU10, channel 2 VSU8), and so have the UI
++ * channels: 4 horizontal taps,
+  * 2 vertical taps, coefficient banks only at YHCOEFF0, YVCOEFF and
+  * CHCOEFF0, all loaded with the 4-tap lan2 table (BSP de_vsu8_set_para).
+  * The 8-tap left half written by the DE3 path does not sum to 1.0 on a
+@@ -929,7 +930,7 @@
+  */
+ static bool sun8i_vi_scaler_is_vsu8(struct sun8i_layer *layer)
+ {
+-	return layer->cfg->de_type == SUN8I_MIXER_DE33 && layer->channel == 2;
++	return layer->cfg->de_type == SUN8I_MIXER_DE33 && layer->channel >= 2;
+ }
+ 
+ static void sun8i_vi_scaler_set_coeff_vsu8(struct regmap *map, u32 base,

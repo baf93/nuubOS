@@ -419,5 +419,15 @@
         }
       ]
     }
+  },
+  "games": {
+    "default": {
+      "bezel": {
+        "matte": {"from": "background", "to": "border-soft", "angle": 180, "texture": "img/bezel-print.png"},
+        "frame": {"image": "img/bezel-frame.png", "slice": [14, 14, 14, 14]},
+        "edge": {"top": {"image": "img/bezel-head.png", "height": 30}, "bottom": {"image": "img/bezel-foot.png", "height": 30}},
+        "decor": [{"at": "left", "image": "img/bezel-cup.png"}, {"at": "right", "image": "img/bezel-quill.png"}]
+      }
+    }
   }
 }

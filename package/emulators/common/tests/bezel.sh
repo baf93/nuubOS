@@ -1,6 +1,7 @@
 #!/bin/sh
 # Host test: where a theme's border puts its picture and the nuubOS word
-# (nuubos_bezel_render.h). A theme that decorates the sides showed neither on a
+# (nuubos_bezel_render.h), its lights and its ground; nuubOS's own borders carry
+# no word (user, 2026-12-26). A theme that decorates the sides showed neither on a
 # square screen, where all the room is under the picture (2026-12-26).
 # Run: sh package/emulators/common/tests/bezel.sh [OUT_DIR: keep the pictures, .ppm]
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -110,6 +111,23 @@ g = draw('both', M + 'decor left 0 %s -\ndecor right 0 60-60-ff00ff00.box -\n' %
 check('two pictures: one at each end', inside(g['left'], 0, 427, 320, 480) and inside(g['right'], 320, 427, 640, 480), g)
 g = draw('full', two, 640, 480, (0, 0, 640, 480))
 check('a game that fills the screen: nothing', not any(g.values()), g)
+# Edges: repeated from side to side, on the room outside the frame; what stands
+# has its feet in the ground.
+edges = M + 'edge top 40 30-20-ffff0000.box\nedge bottom 50 30-20-ff00ff00.box\n'
+g = draw('edge-sides', edges, 1280, 720, (160, 0, 960, 720))
+check('edges beside a game: top and bottom of the screen, from side to side', g['left'] == (0, 0, 1279, 59) and g['right'] == (0, 645, 1279, 719), g)
+g = draw('edge-under', edges, 720, 720, (0, 0, 720, 480))
+check('... under it: both in the band, a third of it at most', g['left'] == (0, 480, 719, 539) and inside(g['right'], 0, 639, 720, 720) and g['right'][3] == 719, g)
+g = draw('edge-both', edges, 720, 720, (0, 120, 720, 480))
+check('... bands above and below: one in each', inside(g['left'], 0, 0, 720, 120) and inside(g['right'], 0, 600, 720, 720), g)
+g = draw('edge-none', edges, 640, 480, (0, 0, 640, 480))
+check('... none over a game that fills the screen', not any(g.values()), g)
+g = draw('tint', M + 'tint 0 1 0\ndecor left 0 100-150-ffffffff.box -\n', 1280, 720, (160, 0, 960, 720))
+check('a tint: a white picture in the colour of the mood', g['right'] and not g['word'], g)
+g = draw('stand', M + 'edge bottom 50 30-20-ff00ff00.box\ndecor left 0 %s - stand\n' % tree, 1280, 720, (160, 0, 960, 720))
+check('what stands is at the bottom, its feet in the ground', g['left'] and 645 < g['left'][3] < 719, g)
+g = draw('narrow', M + 'decor left 0 %s -\n' % tree, 720, 480, (40, 0, 640, 480))
+check('a narrow side still has its picture', g['left'] and g['left'][2] - g['left'][0] >= 30, g)
 # The systems' own consoles (bezels.conf).
 E2 = os.environ['REPO'] + '/package/nuubos/'
 lines = [l.strip().split('|') for l in open(E2 + 'nuubos-emulation/src/bezels.conf') if l[0] not in '#\n']
@@ -123,14 +141,18 @@ src = open(os.environ['HERE'] + '/../nuubos_bezel_render.h').read()
 bad = [l for l in lines if len(l) != 8 or l[3] not in ('plain', 'ridges', 'wood') or any('"%s"' % p not in src for p in l[4:6])
        or any(c != '-' and not re.fullmatch('#[0-9a-f]{6}', c) for f in (l[1], l[2], *l[6].split(','), *l[7].split(',')) for c in [f])]
 check('every line is understood', not bad, bad)
-def console(line, W, H, pic):
+def console(line, W, H, pic, logo='/logo'):
     out = '%s/c%d.ppm' % (T, threading.get_ident())
-    env = dict(os.environ, NUUBOS_RA_BEZEL='0 0 0 0 - %s/logo 0 0 0 1 1 1 1 1 1' % T, NUUBOS_RA_BEZEL_CONSOLE=line)
+    env = dict(os.environ, NUUBOS_RA_BEZEL='0 0 0 0 - %s 0 0 0 1 1 1 1 1 1' % (T + logo), NUUBOS_RA_BEZEL_CONSOLE=line)
     env.pop('NUUBOS_RA_THEME_BEZEL', None)
     subprocess.run([T + '/t', str(W), str(H)] + [str(v) for v in pic] + [out], env=env, stdout=subprocess.DEVNULL, check=True)
     d = open(out, 'rb').read()
     return d[len(d) - W * H * 3:]
-# Joystick, word and keyboard beside each other, never over each other: between
+open(T + '/nologo', 'wb').write(b'1 1\n' + bytes(4))
+def worded(l):
+    return any(console('|'.join(l[1:]), W, H, p) != console('|'.join(l[1:]), W, H, p, '/nologo') for W, H, p in
+               ((720, 720, (0, 0, 720, 480)), (1280, 720, (160, 0, 960, 720)), (720, 720, (0, 120, 720, 480))))
+# Joystick and keyboard beside each other, never over each other: between
 # them there are columns of plain shell, on an upright screen too.
 def gaps(d, W, y0, y1):
     runs, plain = [], 0
@@ -144,7 +166,11 @@ def crowded(l):
     return not any(480 * 0.25 < x < 480 * 0.62 for x in gaps(d, 480, 380, 632))
 pool = ThreadPoolExecutor(os.cpu_count())
 over = [l[0] for l, bad in zip(lines, pool.map(crowded, lines)) if bad]
-check('the hands leave the word its place on an upright screen', not over, over)
+check('the hands never touch on an upright screen', not over, over)
+said = [l[0] for l, bad in zip(lines, pool.map(worded, lines)) if bad]
+check('no word on a console', not said, said)
+check('... nor on the plain border', not any(console('', W, H, p) != console('', W, H, p, '/nologo') for W, H, p in
+      ((720, 720, (0, 0, 720, 480)), (1280, 720, (160, 0, 960, 720)))), 'the word')
 # Drawn on every screen, and not one point of the game touched (black here).
 SCREENS = ((640, 480, (0, 0, 640, 427)), (720, 720, (0, 120, 720, 480)), (720, 480, (40, 0, 640, 480)), (1280, 720, (160, 0, 960, 720)),
            (480, 640, (0, 140, 480, 360)), (1024, 768, (112, 84, 800, 600)), (480, 320, (0, 24, 480, 272)), (720, 480, (3, 1, 713, 478)))

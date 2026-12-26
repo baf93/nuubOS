@@ -2115,10 +2115,40 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
                         Some("logo") | None => {}
                         Some(img) => drop(assets.check(&format!("{w}.alt"), img, &["png", "jpg", "jpeg"], MAX_PACKAGE, r)),
                     }
+                    if d.get("stand").is_some_and(|x| !x.is_boolean()) {
+                        r.err("games", format!("{w}.stand is true or false"));
+                    }
                     if let Some(g) = d.get("min_gap") {
                         if !num(g).is_some_and(|x| (0.0..=480.0).contains(&x)) {
                             r.err("games", format!("{w}.min_gap is 0..480 (px at 480 lines)"));
                         }
+                    }
+                }
+            }
+            if let Some(t) = b.get("tint") {
+                /* The pictures are multiplied by it: white ones follow the mood. */
+                if !t.as_str().is_some_and(|t| if t.starts_with('#') { parse_hex(t).is_some() } else { first_colors.contains_key(t) }) {
+                    r.err("games", format!("{what}.bezel.tint: {t} is not a colour"));
+                }
+            }
+            if let Some(e) = b.get("edge") {
+                /* A picture repeated from side to side, at the top and the
+                 * bottom of the room around the game. */
+                let sides = e.as_object();
+                if sides.is_none() {
+                    r.err("games", format!("{what}.bezel.edge is {{\"top\": {{...}}, \"bottom\": {{...}}}}"));
+                }
+                for (k, d) in sides.into_iter().flatten() {
+                    let w = format!("{what}.bezel.edge.{k}");
+                    if k != "top" && k != "bottom" {
+                        r.err("games", format!("{w}: top or bottom"));
+                    }
+                    match d.get("image").and_then(Value::as_str) {
+                        Some(i) => drop(assets.check(&w, i, &["png"], MAX_PACKAGE, r)),
+                        None => r.err("games", format!("{w} needs an image")),
+                    }
+                    if d.get("height").is_some_and(|g| !num(g).is_some_and(|x| (4.0..=200.0).contains(&x))) {
+                        r.err("games", format!("{w}.height is 4..200 (px at 480 lines)"));
                     }
                 }
             }
