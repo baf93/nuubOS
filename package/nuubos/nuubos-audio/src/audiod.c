@@ -73,7 +73,6 @@
 #define DEFAULT_VOLUME_HOME_MUSIC 60
 #define DEFAULT_VOLUME_APPLICATIONS 100
 #define DEFAULT_NAVIGATION_SOUNDS true
-#define DEFAULT_POWER_SOUNDS true
 #define DEFAULT_NOTIFY_SOUNDS true
 
 #define AUDIO_SERVICE_NAME "org.nuubOS.Audio"
@@ -148,7 +147,6 @@ struct audio_state {
 	int unmute_applications;
 	int unmute_music;
 	bool navigation_sounds_enabled;
-	bool power_sounds_enabled;
 	/* Home Music On/Off (user request 2026-10-28): off keeps the volume. */
 	bool home_music_enabled;
 	/* Percent per Vol+/Vol- press (GitHub #6): 1, 2, 5 or 10. */
@@ -618,7 +616,7 @@ static int persist_applications_volume(struct audio_state *state,
 	return 0;
 }
 
-enum sound_toggle { TOGGLE_NAVIGATION, TOGGLE_POWER, TOGGLE_NOTIFY };
+enum sound_toggle { TOGGLE_NAVIGATION, TOGGLE_NOTIFY };
 
 static int persist_sound_toggle(struct audio_state *state,
 				DBusConnection *conn,
@@ -626,7 +624,6 @@ static int persist_sound_toggle(struct audio_state *state,
 				bool enabled)
 {
 	const char *key = which == TOGGLE_NAVIGATION ? "AUDIO_SYSTEM_NAVIGATION_ENABLED"
-			: which == TOGGLE_POWER ? "AUDIO_SYSTEM_POWER_ENABLED"
 			: "AUDIO_SYSTEM_NOTIFY_ENABLED";
 
 	if (update_config(key, enabled ? "1" : "0") != 0)
@@ -634,8 +631,6 @@ static int persist_sound_toggle(struct audio_state *state,
 
 	if (which == TOGGLE_NAVIGATION)
 		state->navigation_sounds_enabled = enabled;
-	else if (which == TOGGLE_POWER)
-		state->power_sounds_enabled = enabled;
 	else
 		state->notify_sounds_enabled = enabled;
 
@@ -648,11 +643,6 @@ static bool system_sound_allowed(const struct audio_state *state,
 {
 	if (state->volume_system <= 0)
 		return false;
-
-	if (strcmp(name, "boot") == 0 ||
-	    strcmp(name, "restart") == 0 ||
-	    strcmp(name, "poweroff") == 0)
-		return state->power_sounds_enabled;
 
 	if (strcmp(name, "select") == 0 ||
 	    strcmp(name, "back") == 0 ||
@@ -884,7 +874,6 @@ static void load_config(struct audio_state *state)
 	state->unmute_applications = 0;
 	state->unmute_music = 0;
 	state->navigation_sounds_enabled = DEFAULT_NAVIGATION_SOUNDS;
-	state->power_sounds_enabled = DEFAULT_POWER_SOUNDS;
 	state->home_music_enabled = true;
 	state->volume_step = 1;
 	state->notify_sounds_enabled = DEFAULT_NOTIFY_SOUNDS;
@@ -970,8 +959,6 @@ static void load_config(struct audio_state *state)
 				state->volume_applications = v;
 		} else if (strncmp(line, "AUDIO_SYSTEM_NAVIGATION_ENABLED=", 32) == 0) {
 			state->navigation_sounds_enabled = strcmp(line + 32, "0") != 0;
-		} else if (strncmp(line, "AUDIO_SYSTEM_POWER_ENABLED=", 27) == 0) {
-			state->power_sounds_enabled = strcmp(line + 27, "0") != 0;
 		} else if (strncmp(line, "AUDIO_SYSTEM_NOTIFY_ENABLED=", 28) == 0) {
 			state->notify_sounds_enabled = strcmp(line + 28, "0") != 0;
 		} else if (strncmp(line, "AUDIO_HOME_MUSIC_ENABLED=", 25) == 0) {
@@ -1660,7 +1647,6 @@ static void status_reply(const struct audio_state *state,
 		 "volume.system=%d\n"
 		 "volume.applications=%d\n"
 		 "system.navigation_enabled=%d\n"
-		 "system.power_enabled=%d\n"
 		 "volume.home_music=%d\n"
 		 "home_music.enabled=%d\n"
 		 "home_music.playing=%d\n"
@@ -1681,7 +1667,6 @@ static void status_reply(const struct audio_state *state,
 		 state->volume_system,
 		 state->volume_applications,
 		 state->navigation_sounds_enabled ? 1 : 0,
-		 state->power_sounds_enabled ? 1 : 0,
 		 state->volume_home_music,
 		 state->home_music_enabled ? 1 : 0,
 		 state->music_pid > 0 ? 1 : 0,
@@ -2585,8 +2570,6 @@ static int reset_audio_defaults(struct audio_state *state,
 		rc = -1;
 	if (persist_sound_toggle(state, conn, TOGGLE_NAVIGATION, DEFAULT_NAVIGATION_SOUNDS) != 0)
 		rc = -1;
-	if (persist_sound_toggle(state, conn, TOGGLE_POWER, DEFAULT_POWER_SOUNDS) != 0)
-		rc = -1;
 	if (persist_sound_toggle(state, conn, TOGGLE_NOTIFY, DEFAULT_NOTIFY_SOUNDS) != 0)
 		rc = -1;
 
@@ -2827,23 +2810,6 @@ static void handle_command(struct audio_state *state,
 			       strcasecmp(arg1, "false") != 0;
 		if (persist_sound_toggle(state, dbus_conn, TOGGLE_NAVIGATION, enabled) != 0)
 			snprintf(reply, reply_size, "ERR navigation sound toggle failed\n");
-		else
-			snprintf(reply, reply_size, "OK\n");
-		return;
-	}
-
-	if (strcmp(command, "SYSTEM POWER GET") == 0) {
-		snprintf(reply, reply_size, "%d\n",
-			 state->power_sounds_enabled ? 1 : 0);
-		return;
-	}
-
-	if (sscanf(command, "SYSTEM POWER SET %31s", arg1) == 1) {
-		bool enabled = strcmp(arg1, "0") != 0 &&
-			       strcasecmp(arg1, "off") != 0 &&
-			       strcasecmp(arg1, "false") != 0;
-		if (persist_sound_toggle(state, dbus_conn, TOGGLE_POWER, enabled) != 0)
-			snprintf(reply, reply_size, "ERR power sound toggle failed\n");
 		else
 			snprintf(reply, reply_size, "OK\n");
 		return;
@@ -4010,7 +3976,6 @@ int main(int argc, char **argv)
 	}
 
 	emit_state_changed(dbus_conn, &state);
-	start_system_sound(&state, "boot");
 
 	while (!stop_requested) {
 		struct pollfd fds[7 + MAX_SUBSCRIBERS];

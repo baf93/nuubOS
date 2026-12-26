@@ -3196,6 +3196,11 @@ fn install_core(ui: &HomeWindow, core: String) {
     });
 }
 
+/// The user asked for the scan that is running.
+pub fn scan_asked() -> bool {
+    STATE.with(|st| st.borrow().lib_scan != 0)
+}
+
 /* Every libraryd snapshot: the Scan row follows `scanning`, and the end of a
  * scan the user asked for reports how many games it found. */
 pub fn library_scan_state(ui: &HomeWindow, scanning: bool, found: usize) {

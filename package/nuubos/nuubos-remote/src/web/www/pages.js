@@ -1881,8 +1881,7 @@ page('display', 'settings', () => C(7, 'Display & Audio'), async () => {
   section(C(730, 'SOUNDS'), 'device'), group(
     row({ key: 'sys', title: C(136, 'System Sounds'), slider: { value: Number(a['volume.system']) || 0, set: (v) => act('audio.system', { v }, { quiet: true }) } }),
     row({ key: 'nav', title: C(137, 'Navigation Sounds'), toggle: on01(a['system.navigation_enabled']), set: (v) => act('audio.nav', { v }) }),
-    row({ key: 'notif', title: C(851, 'Notification Sounds'), toggle: a['system.notify_enabled'] === undefined ? true : on01(a['system.notify_enabled']), set: (v) => act('audio.notify', { v }) }),
-    row({ key: 'pow', title: C(138, 'Power Sounds'), toggle: on01(a['system.power_enabled']), set: (v) => act('audio.power', { v }) }))];
+    row({ key: 'notif', title: C(851, 'Notification Sounds'), toggle: a['system.notify_enabled'] === undefined ? true : on01(a['system.notify_enabled']), set: (v) => act('audio.notify', { v }) }))];
   return { title: C(7, 'Display & Audio'), nodes, topics: ['display', 'audio', 'system'] };
 });
 

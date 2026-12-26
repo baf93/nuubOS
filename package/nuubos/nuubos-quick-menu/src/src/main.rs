@@ -6227,7 +6227,7 @@ fn activate_selected(
     Ok(())
 }
 
-/* Restart (or Power Off): sound, picture, then the central lifecycle path. */
+/* Restart (or Power Off): the picture, then the central lifecycle path. */
 fn end_session(
     restart: bool,
     ui: &QuickMenuWindow,
@@ -6239,7 +6239,6 @@ fn end_session(
     conn: &Conn,
 ) -> Result<(), Box<dyn std::error::Error>> {
     flush_brightness(ui, brightness_dirty)?;
-    play_named_sound(if restart { "restart" } else { "poweroff" });
     set_menu_capture(false);
     notifier.clear(ui, conn);
     ui.set_power_osd_open(false);

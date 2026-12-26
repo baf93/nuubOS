@@ -40,6 +40,16 @@ new AUTO $A; debugfs -w -R "ssv state 0" "$T/r/state.img" 2>/dev/null; ck "not c
 new AUTO $A; debugfs -w -R "feature needs_recovery" "$T/r/state.img" >/dev/null 2>&1; ck "journal to replay" "$(go)" no
 new AUTO $A; debugfs -w -R "ssv error_count 3" "$T/r/state.img" 2>/dev/null; ck "errors" "$(go)" no
 new AUTO $A; truncate -s 100 "$T/r/state.img"; ck "no file system" "$(go)" no
+# The user's brightness before anything is on the panel.
+light() # set, max
+{
+	new AUTO $A; L="$T/r/sys/class/backlight/panel"; mkdir -p "$L"; echo "$2" > "$L/max_brightness"; echo "$2" > "$L/brightness"
+	[ -z "$1" ] || echo "DISPLAY_BRIGHTNESS=$1" >> "$T/r/state/config/nuubos.conf"
+	go >/dev/null; cat "$L/brightness"
+}
+ck "brightness 35 %" "$(light 35 100)" 35; ck "brightness of 255 steps" "$(light 50 255)" 128
+ck "1 %: not so low that the panel stays dark" "$(light 1 100)" 2
+ck "brightness never set" "$(light "" 100)" 60; ck "on or off only" "$(light 35 1)" 1
 # Home started here, the supervisor takes it over.
 home() { new AUTO $A; mkdir -p "$T/r/usr/bin"; printf '#!/bin/sh\n%s\n' "$1" > "$T/r/usr/bin/nuubui-home"; chmod +x "$T/r/usr/bin/nuubui-home"; ck "$1" "$(go)" yes; }
 R="$T/r/run/nuubos"

@@ -2210,14 +2210,6 @@ fn set_volume_step(ui: &HomeWindow, value: &str) {
     });
 }
 
-fn set_power_sounds_enabled(ui: &HomeWindow, enabled: bool) {
-    ui.set_power_sounds_enabled(enabled);
-    thread::spawn(move || {
-        let value = if enabled { 1 } else { 0 };
-        let _ = audio_socket_command(&format!("SYSTEM POWER SET {value}"));
-    });
-}
-
 fn parse_audio_policy_int(command: &str, fallback: i32) -> i32 {
     audio_socket_command(command)
         .ok()
@@ -2231,7 +2223,6 @@ fn refresh_audio_policy(ui: &HomeWindow) {
         warm::wait_for(AUDIO_SOCKET);
         let applications = parse_audio_policy_int("APPLICATIONS VOLUME GET", 100).clamp(0, 100);
         let navigation = parse_audio_policy_int("SYSTEM NAVIGATION GET", 1) != 0;
-        let power = parse_audio_policy_int("SYSTEM POWER GET", 1) != 0;
         let notify = parse_audio_policy_int("SYSTEM NOTIFY GET", 1) != 0;
         let music = parse_audio_policy_int("MUSIC ENABLED GET", 1) != 0;
         let volume_step = parse_audio_policy_int("VOLUME STEP GET", 1);
@@ -2240,7 +2231,6 @@ fn refresh_audio_policy(ui: &HomeWindow) {
                 ui.set_applications_volume(applications);
                 ui.set_volume_step(volume_step);
                 ui.set_navigation_sounds_enabled(navigation);
-                ui.set_power_sounds_enabled(power);
                 ui.set_notify_sounds_enabled(notify);
                 ui.set_home_music_enabled(music);
             }
@@ -4829,11 +4819,10 @@ fn update_display_audio_scroll(ui: &HomeWindow, count: i32) {
 /// rows (rows 1-5) exist only when the screen takes a gamma ramp; the rows
 /// below them move up when it does not.
 #[derive(Clone, Copy, PartialEq)]
-enum DaRow { Brightness, ColorTemperature, NightLight, NightLightStrength, NightLightStart, NightLightEnd, TextSize, Output, Volume, VolumeStep, Applications, HomeMusicOn, HomeMusic, TestSound, SystemSounds, NavigationSounds, NotifySounds, PowerSounds,
- }
+enum DaRow { Brightness, ColorTemperature, NightLight, NightLightStrength, NightLightStart, NightLightEnd, TextSize, Output, Volume, VolumeStep, Applications, HomeMusicOn, HomeMusic, TestSound, SystemSounds, NavigationSounds, NotifySounds }
 
 /* Rows without Color Temperature and Night Light. */
-const DA_ROWS: i32 = 13;
+const DA_ROWS: i32 = 12;
 const DA_TEMP_ROWS: i32 = 5;
 
 fn display_audio_count(ui: &HomeWindow) -> i32 {
@@ -4841,9 +4830,9 @@ fn display_audio_count(ui: &HomeWindow) -> i32 {
 }
 
 fn display_audio_row(ui: &HomeWindow) -> DaRow {
-    const ROWS: [DaRow; 18] = [DaRow::Brightness, DaRow::ColorTemperature, DaRow::NightLight, DaRow::NightLightStrength,
+    const ROWS: [DaRow; 17] = [DaRow::Brightness, DaRow::ColorTemperature, DaRow::NightLight, DaRow::NightLightStrength,
         DaRow::NightLightStart, DaRow::NightLightEnd, DaRow::TextSize, DaRow::Output, DaRow::Volume, DaRow::VolumeStep, DaRow::Applications,
-        DaRow::HomeMusicOn, DaRow::HomeMusic, DaRow::TestSound, DaRow::SystemSounds, DaRow::NavigationSounds, DaRow::NotifySounds, DaRow::PowerSounds];
+        DaRow::HomeMusicOn, DaRow::HomeMusic, DaRow::TestSound, DaRow::SystemSounds, DaRow::NavigationSounds, DaRow::NotifySounds];
     let index = ui.get_display_audio_index().clamp(0, display_audio_count(ui) - 1);
     let logical = if ui.get_da_temp() == 0 && index >= 1 { index + DA_TEMP_ROWS } else { index };
     ROWS[logical as usize]
@@ -5943,7 +5932,6 @@ fn handle_settings_action_inner(
                     DaRow::SystemSounds => adjust_system_sounds_volume(ui, step),
                     DaRow::NavigationSounds => set_navigation_sounds_enabled(ui, !ui.get_navigation_sounds_enabled()),
                     DaRow::NotifySounds => set_notify_sounds_enabled(ui, !ui.get_notify_sounds_enabled()),
-                    DaRow::PowerSounds => set_power_sounds_enabled(ui, !ui.get_power_sounds_enabled()),
                     _ => {}
                 },
                 "menu_confirm" => match row {
@@ -5958,7 +5946,6 @@ fn handle_settings_action_inner(
                     DaRow::TestSound => audio_toggle_test_tone(ui),
                     DaRow::NavigationSounds => set_navigation_sounds_enabled(ui, !ui.get_navigation_sounds_enabled()),
                     DaRow::NotifySounds => set_notify_sounds_enabled(ui, !ui.get_notify_sounds_enabled()),
-                    DaRow::PowerSounds => set_power_sounds_enabled(ui, !ui.get_power_sounds_enabled()),
                     _ => {}
                 },
                 _ => {}
@@ -6800,12 +6787,6 @@ fn start_shutdown_transition(ui: &HomeWindow, mode: String) {
     ui.set_lifecycle_on(true);
 }
 
-/* The LEDs play the boot shape (nuubos-lightingd) in step with it. */
-fn start_boot_transition(ui: &HomeWindow) {
-    lighting::lifecycle("boot");
-    run_boot_splash(ui);
-}
-
 fn start_lifecycle_listener(ui: &HomeWindow) {
     let weak = ui.as_weak();
 
@@ -7077,7 +7058,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             Timer::single_shot(Duration::from_millis(100), mark_ready);
                             return;
                         }
-                        start_boot_transition(&ui);
+                        run_boot_splash(&ui);
                     }
                 });
                 BOOT_GATE.with(|g| *g.borrow_mut() = Some(gate));

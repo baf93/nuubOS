@@ -44,6 +44,10 @@ case "${1:-}" in
 			sleep 0.05
 			I=$((I + 1))
 		done
+		# The LEDs open with Home, not five seconds later; S07 and S49 find
+		# both running.
+		/etc/init.d/S07nuubos-rgb start
+		/etc/init.d/S49nuubos-lightingd start
 		;;
 	stop|restart|reload)
 		;;

@@ -72,21 +72,6 @@ fn apply(ui: &HomeWindow, state: State) {
     ui.set_lighting_signals(signals as i32);
 }
 
-/// Lifecycle shape of the LEDs, started when nuubUI starts the matching
-/// splash animation so both run in step ("boot").
-pub fn lifecycle(phase: &'static str) {
-    thread::spawn(move || {
-        let result = (|| -> zbus::Result<()> {
-            let connection = crate::bus::system()?;
-            proxy(&connection)?.call_method("Lifecycle", &(phase,))?;
-            Ok(())
-        })();
-        if let Err(error) = result {
-            eprintln!("home: lighting lifecycle {phase} failed={error}");
-        }
-    });
-}
-
 pub fn refresh(ui: &HomeWindow) {
     let weak = ui.as_weak();
     thread::spawn(move || {

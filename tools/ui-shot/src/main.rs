@@ -1941,13 +1941,13 @@ fn main() {
     })));
     scenes.push(("home_find_results", Box::new(|ui| { ui.set_find_zone(2); ui.set_find_result_index(1); })));
     scenes.push(("home_find_surprise", Box::new(|ui| { ui.set_find_zone(3); ui.set_find_surprise_index(0); })));
-    scenes.push(("home_apps", Box::new(|ui| { ui.set_find_open(false); ui.set_home_sheet_open(false); ui.set_home_row(3); ui.set_home_apps_index(0); ui.set_library_scanning(true); })));
+    scenes.push(("home_apps", Box::new(|ui| { ui.set_find_open(false); ui.set_home_sheet_open(false); ui.set_home_row(3); ui.set_home_apps_index(0); ui.set_library_scanning(true); ui.set_library_scan_told(true); })));
     scenes.push(("home_apps_notice", Box::new(|ui| {
-        ui.set_library_scanning(false);
+        ui.set_library_scanning(false); ui.set_library_scan_told(false);
         ui.set_home_notice(ui.get_i18n_strings().row_data(411).unwrap_or_default());
     })));
     scenes.push(("home_grid", Box::new(move |ui| {
-        ui.set_library_scanning(false); ui.set_home_notice("".into());
+        ui.set_library_scanning(false); ui.set_library_scan_told(false); ui.set_home_notice("".into());
         ui.set_library_card(favorites_tile.clone());
         ui.set_library_games(grid.clone()); ui.set_library_aspect(1.11); ui.set_library_title("Homebrew Favorites".into());
         ui.set_library_detail("7 games".into()); ui.set_library_index(2); ui.set_library_open(true);

@@ -71,7 +71,8 @@ define NUUBOS_AUDIO_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/bin/nuubos-audio-wav-player
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-audio-mp3-player \
 		$(TARGET_DIR)/usr/bin/nuubos-audio-mp3-player
-	for cue in boot poweroff restart select back navigation quick-settings \
+	rm -f $(addprefix $(TARGET_DIR)/usr/share/nuubos/audio/system/,boot.wav restart.wav poweroff.wav)
+	for cue in select back navigation quick-settings \
 		launch error screenshot; do \
 		$(INSTALL) -D -m 0644 $(@D)/assets/system/$$cue.wav \
 			$(TARGET_DIR)/usr/share/nuubos/audio/system/$$cue.wav || exit 1; \

@@ -1492,10 +1492,17 @@ fn build_home(ui: &HomeWindow) {
     ui.set_home_collections_index(ui.get_home_collections_index().clamp(0, (counts[2] - 1).max(0)));
     ui.set_home_apps_index(ui.get_home_apps_index().clamp(0, (counts[3] - 1).max(0)));
     ui.set_library_scanning(snap.scanning);
+    ui.set_library_scan_told(scan_told(snap.scanning, crate::gameui::scan_asked(), snap.systems.is_empty()));
     sync_focus(ui);
     /* The focus may have moved just above (a new first game). */
     for row in [ROW_RECENT, ROW_SYSTEMS, ROW_COLLECTIONS] { refresh_home_row(ui, row); }
     crate::themelists::refresh(ui);
+}
+
+/// "Searching for games" on Home: only for somebody who waits for it. Every
+/// start looks for new files, and said so for a moment (2026-12-26).
+fn scan_told(scanning: bool, asked: bool, empty: bool) -> bool {
+    scanning && (asked || empty)
 }
 
 /* Card focus lives in the models (HomeCard.focused) and changes only on

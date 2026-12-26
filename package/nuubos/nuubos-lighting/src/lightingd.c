@@ -110,14 +110,15 @@
 #define BUILTIN_THEMES "/usr/share/nuubos/themes"
 #define USER_THEMES "/userdata/themes"
 
-/* Lifecycle splash timing: nuubui-home/nuubos-quick-menu src/splash.rs. */
-#define SPLASH_BOOT_FILL_MS 700
-#define SPLASH_BOOT_FADE_MS 320
-/* Restart and Power Off have a still picture and take about a second. */
-#define SPLASH_OUT_FADE_MS 100
-#define SPLASH_RESTART_SWEEP_MS 400
-#define SPLASH_RESTART_SWEEPS 1
-#define SPLASH_POWEROFF_DRAIN_MS 400
+/* Start and end are quick (Home is there about two seconds after the key, an
+ * end has a still picture): the user's own effect opens from the bottom of the
+ * ring, and closes to it again. After a restart's close the lowest light stays
+ * a moment: it comes back. */
+#define OPEN_MS 450
+#define BUS_WAIT_MS 60000
+#define CLOSE_MS 350
+#define RESTART_GLOW_MS 550
+#define OPEN_EDGE 0.14f	/* soft edge, in turns */
 
 /* Ring position at the bottom of the stick, in turns from logical
  * position 0. RG40XX-V (checked 2026-10-10 with nuubos-rgbctl locate 0):
@@ -179,9 +180,9 @@ enum shape {
 	SHAPE_WAKE,     /* light blooms from position 0 */
 	SHAPE_SLEEP,    /* everything fades to dark */
 	SHAPE_FAREWELL, /* full ring drains back to position 0 */
-	SHAPE_BOOT,     /* splash boot: the ring fills from position 0, then the effect */
-	SHAPE_RESTART,  /* splash restart: effect fades, a comet runs two laps */
-	SHAPE_POWEROFF, /* splash power off: full accent ring drains and dims */
+	SHAPE_BOOT,     /* start: the effect opens from the bottom */
+	SHAPE_RESTART,  /* the effect closes, the lowest light glows a moment */
+	SHAPE_POWEROFF, /* the effect closes to the bottom */
 	SHAPE_LINK,     /* two arcs meet; optionally the player number */
 	SHAPE_UNLINK,   /* the ring retracts to position 0 */
 	SHAPE_PULSE,    /* N full-ring pulses */
@@ -950,6 +951,13 @@ static struct rgb effect_pixel(float u, int i, int n, float t)
 /* Signals                                                             */
 /* ------------------------------------------------------------------ */
 
+/* How lit the ring is at u when it is open by k (0 dark, 1 whole), from the
+ * bottom up both sides. */
+static float ring_open(float u, float k)
+{
+	return clamp01((k * (0.5f + OPEN_EDGE) - ring_distance(u, RING_BOTTOM)) / OPEN_EDGE);
+}
+
 /*
  * Signal pixel over the base pixel. Shapes that own the whole ring return
  * alpha 1 with their own darkness; the envelope fades back to the effect.
@@ -995,39 +1003,26 @@ static struct rgb signal_pixel(struct rgb base, float u, int i, int n, float s)
 		out = ring_distance(u, 0.0f) <= r ? c : BLACK;
 		return out;
 	}
-	/* The splash shapes follow splash::frame (nuubUI): same phases, same
-	 * milliseconds (SPLASH_* below). */
+	/* With the effect off, the accent: only its own signal lights the ring. */
 	case SHAPE_BOOT: {
-		/* Lights up from the bottom of the ring along both sides and
-		 * closes at the top (user request 2026-10-10). */
-		float fill = SPLASH_BOOT_FILL_MS / 1000.0f;
-		float e = s < fill ? 1.0f - powf(1.0f - s / fill, 3.0f) : 1.0f;
+		struct rgb own = strcmp(current_effect(), "off") == 0 ? c : base;
 
-		out = ring_distance(u, RING_BOTTOM) <= 0.5f * e + 0.5f / n ? c : BLACK;
-		tail = SPLASH_BOOT_FADE_MS / 1000.0f;
+		out = scale(own, ring_open(u, smooth(s / (OPEN_MS / 1000.0f))));
 		break;
 	}
-	case SHAPE_RESTART: {
-		float fade = SPLASH_OUT_FADE_MS / 1000.0f;
-		float lap = SPLASH_RESTART_SWEEP_MS / 1000.0f;
-		float head, dist;
-
-		if (s < fade)
-			return scale(base, 1.0f - smooth(s / fade));
-		/* Two continuous laps: one ease over the whole run, no stop
-		 * between them (user request 2026-10-10). */
-		head = frac(SPLASH_RESTART_SWEEPS * smooth((s - fade) / (lap * SPLASH_RESTART_SWEEPS)));
-		dist = frac(head - u);
-		return dist < 0.35f ? scale(c, powf(1.0f - dist / 0.35f, 1.5f)) : BLACK;
-	}
+	case SHAPE_RESTART:
 	case SHAPE_POWEROFF: {
-		float fade = SPLASH_OUT_FADE_MS / 1000.0f;
-		float k;
+		struct rgb own = strcmp(current_effect(), "off") == 0 ? c : base;
+		float close = CLOSE_MS / 1000.0f;
+		float k = ring_open(u, 1.0f - smooth(s / close));
 
-		if (s < fade)
-			return mix(base, c, smooth(s / fade));
-		k = smooth((s - fade) / (SPLASH_POWEROFF_DRAIN_MS / 1000.0f));
-		return ring_distance(u, 0.0f) <= 0.5f * (1.0f - k) ? scale(c, 1.0f - 0.6f * k) : BLACK;
+		if (g->shape == SHAPE_RESTART && ring_distance(u, RING_BOTTOM) < 0.5f / n) {
+			float glow = 0.5f * (1.0f - smooth((s - close) / (RESTART_GLOW_MS / 1000.0f)));
+
+			if (k < glow)
+				k = glow;
+		}
+		return scale(own, k);
 	}
 	case SHAPE_LINK: {
 		float r = 0.5f * smooth(s / 0.5f);
@@ -1430,6 +1425,20 @@ static void finish_sleep(void)
 	reply_pending_sleep();
 }
 
+/* The LEDs open with Home, once per boot (not when this service starts again). */
+static void boot_signal(void)
+{
+	int fd;
+
+	if (access(BOOT_MARKER, F_OK) == 0)
+		return;
+	fd = open(BOOT_MARKER, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+	if (fd >= 0)
+		close(fd);
+	if (phase == PHASE_AWAKE && (prefs.signals & SIG_POWER))
+		start_signal(SHAPE_BOOT, "boot", accent(), 9, OPEN_MS, 0, 0, 0);
+}
+
 static void lifecycle(const char *what, DBusMessage *message)
 {
 	if (strcmp(what, "sleep") == 0) {
@@ -1470,18 +1479,7 @@ static void lifecycle(const char *what, DBusMessage *message)
 		if (prefs.signals & SIG_POWER)
 			start_signal(SHAPE_WAKE, "wake", accent(), 9, 1200, 0, 0, 0);
 	} else if (strcmp(what, "boot") == 0) {
-		/* Once per boot (a restarted nuubUI plays its splash again). */
-		if (access(BOOT_MARKER, F_OK) == 0)
-			return;
-		{
-			int fd = open(BOOT_MARKER, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
-
-			if (fd >= 0)
-				close(fd);
-		}
-		if (phase == PHASE_AWAKE && (prefs.signals & SIG_POWER))
-			start_signal(SHAPE_BOOT, "boot", accent(), 9,
-				     SPLASH_BOOT_FILL_MS + SPLASH_BOOT_FADE_MS, 0, 0, 0);
+		boot_signal();
 	} else {
 		/* restart | reboot | poweroff | shutdown. The Quick Menu starts
 		 * the shape with its animation; nuubos-systemd's call that
@@ -1495,10 +1493,10 @@ static void lifecycle(const char *what, DBusMessage *message)
 			sig.shape = SHAPE_NONE;
 			if (restart)
 				start_signal(SHAPE_RESTART, "restart", accent(), 10,
-					     SPLASH_OUT_FADE_MS + SPLASH_RESTART_SWEEP_MS * SPLASH_RESTART_SWEEPS, 0, 0, 0);
+					     CLOSE_MS + RESTART_GLOW_MS, 0, 0, 0);
 			else
 				start_signal(SHAPE_POWEROFF, "poweroff", accent(), 10,
-					     SPLASH_OUT_FADE_MS + SPLASH_POWEROFF_DRAIN_MS, 0, 0, 0);
+					     CLOSE_MS, 0, 0, 0);
 		} else {
 			phase = PHASE_SHUTDOWN;
 			hardware_off_now();
@@ -2221,6 +2219,40 @@ static void update_app_progress(void)
 		schedule_crossfade();
 }
 
+/* Started right behind Home (S05nuubos-ui-first), seconds before the system
+ * bus: the LEDs open now and the effect runs, drawn from here until it answers. */
+static bool wait_for_bus(DBusError *error)
+{
+	const long long give_up = now_ms() + BUS_WAIT_MS;
+	long long next_try = 0;
+	struct rgb accent_then = theme_accent;
+
+	while (running) {
+		const struct timespec frame = { .tv_nsec = 16 * 1000000L };
+
+		if (now_ms() >= next_try) {
+			bus = dbus_bus_get(DBUS_BUS_SYSTEM, error);
+			if (bus)
+				break;
+			dbus_error_free(error);
+			if (now_ms() >= give_up)
+				return false;
+			if (!supported)
+				detect_rgb();
+			next_try = now_ms() + 200;
+		}
+		if (supported)
+			boot_signal();
+		render();
+		nanosleep(&frame, NULL);
+	}
+	/* A theme on the card may have been out of reach until now. */
+	load_theme_accent();
+	if (bus && memcmp(&accent_then, &theme_accent, sizeof(accent_then)) != 0)
+		schedule_crossfade();
+	return bus != NULL;
+}
+
 int main(void)
 {
 	struct sigaction sa;
@@ -2246,8 +2278,7 @@ int main(void)
 	effect_epoch_ms = now_ms();
 
 	dbus_error_init(&error);
-	bus = dbus_bus_get(DBUS_BUS_SYSTEM, &error);
-	if (!bus)
+	if (!wait_for_bus(&error))
 		return 1;
 	if (dbus_bus_request_name(bus, SERVICE_NAME, DBUS_NAME_FLAG_REPLACE_EXISTING, &error) !=
 	    DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER ||
@@ -2273,8 +2304,8 @@ int main(void)
 	screen_off = access(RUNTIME_DIR "/" SCREEN_OFF_NAME, F_OK) == 0;
 	battery_saver = access(RUNTIME_DIR "/" BATTERY_SAVER_NAME, F_OK) == 0;
 	connect_sources();
-	/* The boot greeting is Lifecycle("boot"), sent by nuubUI when its boot
-	 * splash animation starts (once per boot, BOOT_MARKER). */
+	/* Home is on the screen by now, or about to be. */
+	boot_signal();
 	render();
 
 	while (running) {

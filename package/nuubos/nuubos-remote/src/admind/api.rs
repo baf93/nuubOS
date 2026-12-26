@@ -386,7 +386,6 @@ pub fn action(b: &Value) -> R {
         "audio.musicon" => { sock_ok("audiod", &format!("MUSIC ENABLED SET {}", flag(&a("v"))?))?; done("audio") }
         "audio.nav" => { sock_ok("audiod", &format!("SYSTEM NAVIGATION SET {}", flag(&a("v"))?))?; done("audio") }
         "audio.notify" => { sock_ok("audiod", &format!("SYSTEM NOTIFY SET {}", flag(&a("v"))?))?; done("audio") }
-        "audio.power" => { sock_ok("audiod", &format!("SYSTEM POWER SET {}", flag(&a("v"))?))?; done("audio") }
         "audio.musicplay" => { sock_ok("audiod", &format!("MUSIC {}", one_of(&a("v"), &["START", "STOP", "NEXT"])?))?; done("audio") }
         "audio.test" => { sock_ok("audiod", &format!("TEST {}", one_of(&a("v"), &["START", "STOP"])?))?; done("audio") }
 

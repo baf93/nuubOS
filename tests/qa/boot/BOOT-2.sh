@@ -11,4 +11,9 @@ if [ -n "$bad" ]; then
 else
     qa_ok "kernel log clean ($(wc -l < "$QA_RUN/dmesg-boot.txt") lines)"
 fi
+# On (the kernel's default) the first GPU fault takes a copy of the whole job's
+# memory in RAM: with 1 GB the rest of the system may go down with it (2026-12-26).
+if remote '[ -e /sys/module/panfrost/parameters/dump_core ]'; then
+    check "no memory copy at a GPU fault (panfrost dump_core)" test "$(remote 'cat /sys/module/panfrost/parameters/dump_core')" = N
+fi
 qa_done

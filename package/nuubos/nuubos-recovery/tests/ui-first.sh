@@ -24,7 +24,7 @@ P
 prog nuubos-charge <<'P'
 [ -e "$T/charging" ] && exit 10; exit 0
 P
-for f in S47nuubos-inputd S48nuubos-status; do printf '#!/bin/sh\necho %s >> "%s/in"\n' "$f" "$T" > "$T/etc/init.d/$f"; chmod +x "$T/etc/init.d/$f"; done
+for f in S47nuubos-inputd S48nuubos-status S07nuubos-rgb S49nuubos-lightingd; do printf '#!/bin/sh\necho %s >> "%s/in"\n' "$f" "$T" > "$T/etc/init.d/$f"; chmod +x "$T/etc/init.d/$f"; done
 prog labwc <<'P'
 echo "labwc udev=$([ -e "$T/udev" ] && echo 1 || echo 0)" >> "$T/log"
 P
@@ -44,7 +44,7 @@ touch "$T/on"; clean
 first; sleep 0.3
 s S08nuubos-charge
 ck "without labwc: before the services, at full speed" 'grep -qx direct "$T/log" && [ "$(cat "$G")" = performance ]'
-ck "buttons, clock and battery too" '[ "$(cat "$T/in" | tr "\n" " ")" = "S47nuubos-inputd S48nuubos-status " ]'
+ck "buttons, clock and battery before Home shows, the LEDs with it" '[ "$(cat "$T/in" | tr "\n" " ")" = "S47nuubos-inputd S48nuubos-status S07nuubos-rgb S49nuubos-lightingd " ]'
 s S13nuubos-ui-early; s S50nuubos-ui; sleep 0.2
 ck "started once" '[ "$(wc -l < "$T/log")" = 1 ]'
 ck "full speed until Home is there" '[ "$(cat "$G")" = performance ]'

@@ -225,26 +225,6 @@ def main():
     mix_into(sh, mallet(D5, 0.15, amp=0.25, decay=0.05, bright=0.3), 0.07)
     write('system/screenshot.wav', finish(sh, -8, cutoff=3200, wet=0.06, tail=0.08))
 
-    # Boot: the nuubOS motif in the low octave over a warm D major pad,
-    # closing on a soft high D.
-    boot = pad((D3, Fs3, A3, D4), 1.7, amp=0.4, attack=0.4, release=0.8)
-    mix_into(boot, motif(3, 0.14, amp=0.9, decay=0.3, length=0.9), 0.12)
-    mix_into(boot, mallet(D5, 0.8, amp=0.22, decay=0.3, bright=0.5), 0.12 + 0.14 * 3 + 0.04)
-    write('system/boot.wav', finish(boot, -3.5, cutoff=2400, wet=0.22, tail=0.6))
-
-    # Restart: the motif turns back on itself (D4 - A3 - D4).
-    rs = pad((D3, A3), 1.0, amp=0.3, attack=0.15, release=0.5)
-    for k, f in enumerate((D4, A3, D4)):
-        mix_into(rs, mallet(f, 0.5, amp=0.85, decay=0.17, bright=0.7), 0.05 + 0.15 * k)
-    write('system/restart.wav', finish(rs, -4.5, wet=0.2, tail=0.45))
-
-    # Power off: the motif falling to rest (D4 - A3 - F#3 - D3), the pad
-    # fading out.
-    po = pad((D3, Fs3, A3), 1.2, amp=0.35, attack=0.05, release=1.0)
-    for k, f in enumerate((D4, A3, Fs3, D3)):
-        mix_into(po, mallet(f, 0.65, amp=0.85 - 0.06 * k, decay=0.22, bright=0.7 - 0.1 * k), 0.04 + 0.16 * k)
-    write('system/poweroff.wav', finish(po, -4, cutoff=2200, wet=0.22, tail=0.6))
-
     # Test Sound: a 4-bar tune on the motif, lead around D4-D5, chords and
     # a bass doubled an octave up so small speakers still carry it; ~10 s,
     # ending on the boot cadence.

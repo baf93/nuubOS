@@ -605,6 +605,37 @@ static int attach(void)
 	return atoi(read_text(EARLY_CODE, text, sizeof(text)));
 }
 
+/* The user's brightness before the panel lights up: until S08nuubos-displayd it
+ * was the kernel's own, far too bright in a dark room (2026-12-26). Never below
+ * 2 % here: the CubeXX's panel stays dark if it starts lower (displayctl.c
+ * RESTORE_KICK); displayctl restore sets the last bit. */
+static void brightness(void)
+{
+	char text[4096], set[16], full[32];
+	long percent = 60, max;
+	glob_t g;
+
+	value(read_text("/state/config/nuubos.conf", text, sizeof(text)), "DISPLAY_BRIGHTNESS", set, sizeof(set));
+	if (*set)
+		percent = atol(set);
+	percent = percent < 2 ? 2 : percent > 100 ? 100 : percent;
+	if (glob(at("/sys/class/backlight/*"), 0, NULL, &g))
+		return;
+	for (size_t i = 0; i < g.gl_pathc; i++) {
+		const char *folder = g.gl_pathv[i] + strlen(root);
+		char file[256];
+
+		snprintf(file, sizeof(file), "%s/max_brightness", folder);
+		max = atol(read_text(file, full, sizeof(full)));
+		if (max <= 1)
+			continue; /* on or off only */
+		snprintf(file, sizeof(file), "%s/brightness", folder);
+		snprintf(full, sizeof(full), "%ld\n", (percent * max + 50) / 100);
+		write_text(file, full);
+	}
+	globfree(&g);
+}
+
 static int first(void)
 {
 	static const char governor[] = "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor";
@@ -634,6 +665,7 @@ static int first(void)
 	if (read_text(governor, text, sizeof(text))[0] && !write_text("/run/nuubos/boot-governor", text))
 		write_text(governor, "performance");
 	seed_random();
+	brightness();
 	binary = program();
 	prepared = prepare_home() == 0;
 	if (!*root && maybe_charger() && system("/usr/bin/nuubos-charge --check >/dev/null 2>&1"))

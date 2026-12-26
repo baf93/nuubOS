@@ -4718,6 +4718,8 @@ export component HomeWindow inherits Window {
     /* A Home modal (sheet) owns Confirm/Back. */
     property <bool> home-modal: root.home-sheet-open || root.start-sheet-open;
     in-out property <bool> library-scanning: false;
+    /* Told on Home only when the user waits for it: asked for, or no game yet. */
+    in-out property <bool> library-scan-told: false;
     /* Set false by nuubUI at start, true with libraryd's first snapshot. */
     in-out property <bool> library-known: true;
     /* Picks the playful message of empty Home sections (Rust, per session
@@ -5218,7 +5220,6 @@ export component HomeWindow inherits Window {
     in-out property <int> applications-volume: 100;
     in-out property <int> system-sounds-volume: 60;
     in-out property <bool> navigation-sounds-enabled: true;
-    in-out property <bool> power-sounds-enabled: true;
     in-out property <bool> notify-sounds-enabled: true;
     in-out property <int> home-music-volume: 60;
     in-out property <bool> home-music-enabled: true;
@@ -6297,7 +6298,7 @@ export component HomeWindow inherits Window {
              * layout. Every section stays on screen; an empty one shows a
              * playful empty-state card instead of covers or chips. */
             property <int> variant: root.home-empty-variant;
-            property <string> status: root.library-scanning ? root.i18n-strings[410] : "";
+            property <string> status: root.library-scan-told ? root.i18n-strings[410] : "";
 
             Rectangle {
                 x: root.theme-rows-set ? root.theme-rows-x : 0;
@@ -6353,7 +6354,7 @@ export component HomeWindow inherits Window {
                     status: home-view.status;
                     unavailable-label: root.i18n-strings[205];
                     empty-headline: root.i18n-strings[722 + mod(home-view.variant, 3)];
-                    empty-body: root.library-scanning ? root.i18n-strings[410] : root.i18n-strings[2];
+                    empty-body: root.library-scan-told ? root.i18n-strings[410] : root.i18n-strings[2];
                     empty-icon: 1;
                     known: root.library-known;
                 }
@@ -8316,7 +8317,6 @@ export component HomeWindow inherits Window {
                     { pos: root.da-sounds-start, title: root.i18n-strings[136], value: root.system-sounds-volume + "%", enabled: true, toggle: false, on: false, shown: true, slider: true, fraction: root.system-sounds-volume / 100 },
                     { pos: root.da-sounds-start + 1, title: root.i18n-strings[137], value: "", enabled: true, toggle: true, on: root.navigation-sounds-enabled, shown: true, slider: false, fraction: 0 },
                     { pos: root.da-sounds-start + 2, title: root.i18n-strings[851], value: "", enabled: true, toggle: true, on: root.notify-sounds-enabled, shown: true, slider: false, fraction: 0 },
-                    { pos: root.da-sounds-start + 3, title: root.i18n-strings[138], value: "", enabled: true, toggle: true, on: root.power-sounds-enabled, shown: true, slider: false, fraction: 0 },
                 ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
                     y: root.sec-row-y(row.pos, root.display-audio-scroll-offset, root.da-audio-start, root.da-sounds-start, 0);
