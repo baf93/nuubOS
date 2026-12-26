@@ -6,7 +6,7 @@
 
 # PPSSPP's own SDL frontend (docs/dev/emulation.md "Standalone emulators").
 # The same release and source archive as libretro-ppsspp (no second
-# download), the same H700 GL patches (0001-0003, 0006: links to
+# download), the same H700 patches (0001-0003, 0006: links to
 # libretro-ppsspp's) and 0010, the stdin control by nuubos-emud. Its
 # assets are libretro-ppsspp's copy in the image (same release).
 PPSSPP_STANDALONE_VERSION = $(LIBRETRO_PPSSPP_VERSION)
@@ -17,7 +17,7 @@ PPSSPP_STANDALONE_DL_SUBDIR = libretro-ppsspp
 PPSSPP_STANDALONE_SOURCE = libretro-ppsspp-$(PPSSPP_STANDALONE_VERSION)-git4.tar.gz
 PPSSPP_STANDALONE_LICENSE = GPL-2.0+
 PPSSPP_STANDALONE_LICENSE_FILES = LICENSE.TXT
-PPSSPP_STANDALONE_DEPENDENCIES = sdl2 sdl2_ttf libgles libegl libretro-ppsspp wayland
+PPSSPP_STANDALONE_DEPENDENCIES = sdl3 sdl3_ttf libgles libegl libretro-ppsspp wayland
 PPSSPP_STANDALONE_SUPPORTS_IN_SOURCE_BUILD = NO
 PPSSPP_STANDALONE_CONF_OPTS = \
 	-DCMAKE_BUILD_TYPE=Release \
@@ -27,9 +27,9 @@ PPSSPP_STANDALONE_CONF_OPTS = \
 	-DUSE_DISCORD=OFF -DUSE_MINIUPNPC=OFF -DUSE_SYSTEM_FFMPEG=OFF \
 	-DUSE_FFMPEG=ON -DHEADLESS=OFF -DUNITTEST=OFF -DSIMULATOR=OFF \
 	-DUSE_SYSTEM_LIBZIP=OFF -DUSE_SYSTEM_ZSTD=OFF -DUSE_SYSTEM_SNAPPY=OFF \
-	-DUSE_SYSTEM_LIBPNG=OFF -DUSE_SYSTEM_LIBSDL2=ON -DUSE_CCACHE=OFF \
-	-DBUILD_SHARED_LIBS=OFF \
-	-DCMAKE_DISABLE_FIND_PACKAGE_SDL2_ttf=ON # its CMake target name differs: pkg-config instead
+	-DUSE_SYSTEM_LIBPNG=OFF -DUSE_CCACHE=OFF \
+	-DBUILD_SHARED_LIBS=OFF
+PPSSPP_STANDALONE_POST_EXTRACT_HOOKS += LIBRETRO_PPSSPP_TRIM
 
 define PPSSPP_STANDALONE_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(PPSSPP_STANDALONE_BUILDDIR)/PPSSPPSDL \
@@ -53,3 +53,8 @@ $(eval $(cmake-package))
 ifeq ($(BR2_PACKAGE_VULKAN_LOADER),y)
 SDL2_CONF_OPTS += --enable-video-vulkan
 endif
+
+# SDL3 (only PPSSPP uses it): Vulkan windows, and ALSA named, which Buildroot
+# leaves to what happens to be built already.
+SDL3_DEPENDENCIES += alsa-lib
+SDL3_CONF_OPTS += -DSDL_VULKAN=ON -DSDL_ALSA=ON -DSDL_PIPEWIRE=OFF

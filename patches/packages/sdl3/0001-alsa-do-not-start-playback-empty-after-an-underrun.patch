@@ -1,0 +1,67 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] alsa: do not start playback empty after an underrun
+
+RecoverALSADevice() started the device again with nothing written yet. With
+PipeWire's ALSA plugin that is another underrun a period later, ALSA_WaitDevice
+saw one at every check and never returned: PPSSPP was silent in about one start
+in three, until it was closed. Playback starts with the next write (start
+threshold 1), and after a recovery the whole buffer is free: no wait either.
+
+Upstream-Status: Pending
+---
+--- a/src/audio/alsa/SDL_alsa_audio.c
++++ b/src/audio/alsa/SDL_alsa_audio.c
+@@ -357,13 +357,16 @@
+     return pcm_str;
+ }
+ 
+-static int RecoverALSADevice(snd_pcm_t *pcm, int errnum)
++static int RecoverALSADevice(snd_pcm_t *pcm, int errnum, bool recording)
+ {
+     const snd_pcm_state_t prerecovery = ALSA_snd_pcm_state(pcm);
+     const int status = ALSA_snd_pcm_recover(pcm, errnum, 0);  // !!! FIXME: third parameter is non-zero to prevent libasound from printing error messages. Should we do that?
+     if (status == 0) {
+         const snd_pcm_state_t postrecovery = ALSA_snd_pcm_state(pcm);
+-        if ((prerecovery == SND_PCM_STATE_XRUN) && (postrecovery == SND_PCM_STATE_PREPARED)) {
++        // Playback starts by itself with the next write (start threshold 1). Started here, with nothing
++        // written yet, it underruns again at once: with PipeWire's ALSA plugin WaitDevice could then see
++        // an underrun at every check and never return, silent until the program ended.
++        if (recording && (prerecovery == SND_PCM_STATE_XRUN) && (postrecovery == SND_PCM_STATE_PREPARED)) {
+             ALSA_snd_pcm_start(pcm);  // restart the device if it stopped due to an overrun or underrun.
+         }
+     }
+@@ -381,12 +384,15 @@
+     while (!SDL_GetAtomicInt(&device->shutdown)) {
+         const int rc = ALSA_snd_pcm_avail(device->hidden->pcm);
+         if (rc < 0) {
+-            const int status = RecoverALSADevice(device->hidden->pcm, rc);
++            const int status = RecoverALSADevice(device->hidden->pcm, rc, device->recording);
+             if (status < 0) {
+                 // Hmm, not much we can do - abort
+                 SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "ALSA wait failed (unrecoverable): %s", ALSA_snd_strerror(rc));
+                 return false;
+             }
++            if (!device->recording) {
++                continue;  // recovered: the whole buffer is free now, no need to wait.
++            }
+         }
+         if (rc >= sample_frames) {
+             break;
+@@ -409,7 +415,7 @@
+         SDL_assert(rc != 0);  // assuming this can't happen if we used snd_pcm_wait and queried for available space.
+         if (rc < 0) {
+             SDL_assert(rc != -EAGAIN);  // assuming this can't happen if we used snd_pcm_wait and queried for available space. snd_pcm_recover won't handle it!
+-            const int status = RecoverALSADevice(device->hidden->pcm, rc);
++            const int status = RecoverALSADevice(device->hidden->pcm, rc, device->recording);
+             if (status < 0) {
+                 // Hmm, not much we can do - abort
+                 SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "ALSA write failed (unrecoverable): %s", ALSA_snd_strerror(rc));
+@@ -464,7 +470,7 @@
+     SDL_assert(rc != -EAGAIN);  // assuming this can't happen if we used snd_pcm_wait and queried for available space. snd_pcm_recover won't handle it!
+ 
+     if (rc < 0) {
+-        const int status = RecoverALSADevice(device->hidden->pcm, rc);
++        const int status = RecoverALSADevice(device->hidden->pcm, rc, device->recording);
+         if (status < 0) {
+             // Hmm, not much we can do - abort
+             SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "ALSA read failed (unrecoverable): %s", ALSA_snd_strerror(rc));

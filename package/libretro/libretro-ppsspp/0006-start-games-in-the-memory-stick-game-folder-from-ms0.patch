@@ -10,10 +10,12 @@ game's folder there (GitHub #30).
 
 Upstream-Status: Pending
 ---
+diff --git a/Core/PSPLoaders.cpp b/Core/PSPLoaders.cpp
+index 6da1235..40893d2 100644
 --- a/Core/PSPLoaders.cpp
 +++ b/Core/PSPLoaders.cpp
-@@ -365,7 +365,12 @@
- 
+@@ -627,7 +627,12 @@ bool Load_PSP_ELF_PBP(FileLoader *fileLoader, std::string_view discId, bool load
+ 	// TODO: More robust check.
  	size_t pos = path.find("PSP/GAME/");
  	std::string ms_path;
 -	if (pos != std::string::npos) {
@@ -25,4 +27,4 @@ Upstream-Status: Pending
 +	} else if (pos != std::string::npos) {
  		ms_path = "ms0:/" + path.substr(pos) + "/";
  	} else {
- 		// This is wrong, but it's better than not having a working directory at all.
+ 		// We map host0: to the containing directory, see below. This will also be set as the current dir

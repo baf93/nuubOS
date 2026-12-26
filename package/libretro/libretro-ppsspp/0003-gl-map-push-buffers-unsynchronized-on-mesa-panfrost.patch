@@ -1,7 +1,7 @@
 From: nuubOS Project <noreply@nuubos.invalid>
 Subject: [PATCH] GL: map push buffers unsynchronized on Mesa Panfrost
 
-Patch 0001 mapped the push buffers with GL_MAP_INVALIDATE_BUFFER_BIT on
+Patch 0002 mapped the push buffers with GL_MAP_INVALIDATE_BUFFER_BIT on
 Panfrost so that a write never waited for the GPU; Panfrost then gives
 the buffer a new BO at every map, and the emulation thread page-faulted
 into fresh pages every frame (13.8 % of it in the kernel: handle_mm_fault,
@@ -19,50 +19,11 @@ measurable.
 
 Upstream-Status: Pending
 ---
---- a/Common/GPU/OpenGL/GLMemory.h
-+++ b/Common/GPU/OpenGL/GLMemory.h
-@@ -13,6 +13,7 @@
- 
- 	MASK_FLUSH = 0x10,
- 	MASK_INVALIDATE = 0x20,
-+	MASK_UNSYNCHRONIZED = 0x40,
- 
- 	// Map/unmap the buffer each frame.
- 	FRAME_UNMAP = 1,
-@@ -22,6 +23,9 @@
- 	FLUSH_UNMAP = MASK_FLUSH,
- 	// Map/unmap, invalidate on map, and explicit flush.
- 	FLUSH_INVALIDATE_UNMAP = MASK_FLUSH | MASK_INVALIDATE,
-+	// Map/unmap each frame without waiting for the GPU: the frame's buffers
-+	// are its own (nuubOS, Mesa Panfrost).
-+	FRAME_UNMAP_UNSYNCHRONIZED = FRAME_UNMAP | MASK_UNSYNCHRONIZED,
- };
- 
- static inline int operator &(const GLBufferStrategy &lhs, const GLBufferStrategy &rhs) {
---- a/Common/GPU/OpenGL/GLMemory.cpp
-+++ b/Common/GPU/OpenGL/GLMemory.cpp
-@@ -21,6 +21,9 @@
- 	if ((strategy & GLBufferStrategy::MASK_INVALIDATE) != 0) {
- 		access |= GL_MAP_INVALIDATE_BUFFER_BIT;
- 	}
-+	if ((strategy & GLBufferStrategy::MASK_UNSYNCHRONIZED) != 0) {
-+		access |= GL_MAP_UNSYNCHRONIZED_BIT;
-+	}
- 
- 	void *p = nullptr;
- 	bool allowNativeBuffer = strategy != GLBufferStrategy::SUBDATA;
-@@ -30,7 +33,7 @@
- 		if (gl_extensions.ARB_buffer_storage || gl_extensions.EXT_buffer_storage) {
- #if !PPSSPP_PLATFORM(IOS)
- 			if (!hasStorage_) {
--				GLbitfield storageFlags = access & ~(GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_FLUSH_EXPLICIT_BIT);
-+				GLbitfield storageFlags = access & ~(GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_FLUSH_EXPLICIT_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
- #ifdef USING_GLES2
- #ifdef GL_EXT_buffer_storage
- 				glBufferStorageEXT(target_, size_, nullptr, storageFlags);
+diff --git a/Common/GPU/OpenGL/GLFrameData.h b/Common/GPU/OpenGL/GLFrameData.h
+index f82485a..0f3e5da 100644
 --- a/Common/GPU/OpenGL/GLFrameData.h
 +++ b/Common/GPU/OpenGL/GLFrameData.h
-@@ -63,6 +63,9 @@
+@@ -63,6 +63,9 @@ struct GLFrameData {
  	GLDeleter deleter;
  	GLDeleter deleter_prev;
  	std::set<GLPushBuffer *> activePushBuffers;
@@ -72,9 +33,56 @@ Upstream-Status: Pending
  
  	GLQueueProfileContext profile;
  };
+diff --git a/Common/GPU/OpenGL/GLMemory.cpp b/Common/GPU/OpenGL/GLMemory.cpp
+index 71b01e8..c8e0981 100644
+--- a/Common/GPU/OpenGL/GLMemory.cpp
++++ b/Common/GPU/OpenGL/GLMemory.cpp
+@@ -14,6 +14,9 @@ void *GLRBuffer::Map(GLBufferStrategy strategy) {
+ 	if ((strategy & GLBufferStrategy::MASK_INVALIDATE) != 0) {
+ 		access |= GL_MAP_INVALIDATE_BUFFER_BIT;
+ 	}
++	if ((strategy & GLBufferStrategy::MASK_UNSYNCHRONIZED) != 0) {
++		access |= GL_MAP_UNSYNCHRONIZED_BIT;
++	}
+ 
+ 	void *p = nullptr;
+ 	bool allowNativeBuffer = strategy != GLBufferStrategy::SUBDATA;
+@@ -23,7 +26,7 @@ void *GLRBuffer::Map(GLBufferStrategy strategy) {
+ 		if (gl_extensions.ARB_buffer_storage || gl_extensions.EXT_buffer_storage) {
+ #if !PPSSPP_PLATFORM(IOS)
+ 			if (!hasStorage_) {
+-				GLbitfield storageFlags = access & ~(GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_FLUSH_EXPLICIT_BIT);
++				GLbitfield storageFlags = access & ~(GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_FLUSH_EXPLICIT_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+ #ifdef USING_GLES2
+ #ifdef GL_EXT_buffer_storage
+ 				glBufferStorageEXT(target_, size_, nullptr, storageFlags);
+diff --git a/Common/GPU/OpenGL/GLMemory.h b/Common/GPU/OpenGL/GLMemory.h
+index 74ab0bf..f7431a1 100644
+--- a/Common/GPU/OpenGL/GLMemory.h
++++ b/Common/GPU/OpenGL/GLMemory.h
+@@ -13,6 +13,7 @@ enum class GLBufferStrategy {
+ 
+ 	MASK_FLUSH = 0x10,
+ 	MASK_INVALIDATE = 0x20,
++	MASK_UNSYNCHRONIZED = 0x40,
+ 
+ 	// Map/unmap the buffer each frame.
+ 	FRAME_UNMAP = 1,
+@@ -22,6 +23,9 @@ enum class GLBufferStrategy {
+ 	FLUSH_UNMAP = MASK_FLUSH,
+ 	// Map/unmap, invalidate on map, and explicit flush.
+ 	FLUSH_INVALIDATE_UNMAP = MASK_FLUSH | MASK_INVALIDATE,
++	// Map/unmap each frame without waiting for the GPU: the frame's buffers
++	// are its own (nuubOS, Mesa Panfrost).
++	FRAME_UNMAP_UNSYNCHRONIZED = FRAME_UNMAP | MASK_UNSYNCHRONIZED,
+ };
+ 
+ static inline int operator &(const GLBufferStrategy &lhs, const GLBufferStrategy &rhs) {
+diff --git a/Common/GPU/OpenGL/GLRenderManager.cpp b/Common/GPU/OpenGL/GLRenderManager.cpp
+index cf8d7dd..8e6f65c 100644
 --- a/Common/GPU/OpenGL/GLRenderManager.cpp
 +++ b/Common/GPU/OpenGL/GLRenderManager.cpp
-@@ -11,6 +11,10 @@
+@@ -10,6 +10,10 @@
  #include "Common/StringUtils.h"
  
  #include <cstring>
@@ -85,7 +93,7 @@ Upstream-Status: Pending
  #include "Common/Math/math_util.h"
  
  #if 0 // def _DEBUG
-@@ -97,7 +101,7 @@
+@@ -91,7 +95,7 @@ void GLRenderManager::ThreadStart(Draw::DrawContext *draw) {
  			// buffer that the previous frame still reads; an invalidating map
  			// gets a fresh buffer object instead and never waits.
  			if (gl_extensions.gpuVendor == GPU_VENDOR_MESA && strstr(gl_extensions.model, "Mali") != nullptr)
@@ -94,8 +102,8 @@ Upstream-Status: Pending
  			else
  				bufferStrategy_ = GLBufferStrategy::SUBDATA;
  		}
-@@ -347,6 +351,35 @@
- 	queueRunner_.CopyFromReadbackBuffer(nullptr, w, h, Draw::DataFormat::R8G8B8A8_UNORM, destFormat, pixelStride, pixels);
+@@ -369,6 +373,35 @@ void GLRenderManager::CopyImageToMemorySync(GLRTexture *texture, int mipLevel, i
+ 	queueRunner_.CopyFromReadbackBuffer(nullptr, w, h, destFormat, pixelStride, pixels);
  }
  
 +// Unsynchronized push buffers are written again from the start when their frame slot comes
@@ -128,9 +136,9 @@ Upstream-Status: Pending
 +}
 +
  void GLRenderManager::BeginFrame(bool enableProfiling) {
- #ifdef _DEBUG
- 	curProgram_ = nullptr;
-@@ -374,6 +407,7 @@
+ 	_dbg_assert_(!exitNotified_);
+ 	_dbg_assert_(!hitExit_);
+@@ -396,6 +429,7 @@ void GLRenderManager::BeginFrame(bool enableProfiling) {
  		}
  		frameData.readyForFence = false;
  	}
@@ -138,11 +146,11 @@ Upstream-Status: Pending
  
  	insideFrame_ = true;
  }
-@@ -464,6 +498,9 @@
+@@ -489,6 +523,9 @@ bool GLRenderManager::Run(GLRRenderThreadTask &task) {
  		}
  		frameData.hasBegun = false;
  
-+		if ((bufferStrategy_ & GLBufferStrategy::MASK_UNSYNCHRONIZED) && !skipGLCalls_)
++		if (bufferStrategy_ & GLBufferStrategy::MASK_UNSYNCHRONIZED)
 +			FencePushBuffers(frameData);
 +
  		VLOG("  PULL: Frame %d.readyForFence = true", task.frame);

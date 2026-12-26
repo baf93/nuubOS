@@ -20,7 +20,8 @@
  * Frame pacing of any running game: at every vblank, whether the plane
  * scanned out from it holds a new framebuffer. Prints the number of
  * vblanks, new frames, repeated frames (the same buffer shown again) and
- * the longest run of repeats.
+ * the longest run of repeats; stayN = pictures shown for N refreshes (a
+ * steady 30 pictures a second at 60 Hz is stay2 only).
  *        latency-probe audio [TRIALS]
  * Button press -> first sound of the probe core (NUUBOS_PROBE_AUDIO=1) in
  * the PipeWire graph: records the default sink's monitor through ALSA
@@ -321,6 +322,7 @@ int main(int argc, char **argv)
 		double end = now_ms() + atof(argv[2]) * 1e3;
 		uint32_t prev = 0;
 		int vbl = 0, fresh = 0, repeat = 0, run = 0, maxrun = 0;
+		int stay[6] = { 0 }; /* pictures by the refreshes they stayed */
 
 		vblank(1);
 		while (now_ms() < end) {
@@ -342,6 +344,8 @@ int main(int argc, char **argv)
 				continue;
 			}
 			if (fb != prev) {
+				if (fresh)
+					stay[run < 5 ? run : 5]++;
 				fresh++;
 				run = 0;
 			} else {
@@ -351,7 +355,8 @@ int main(int argc, char **argv)
 			}
 			prev = fb;
 		}
-		printf("PACING vblanks=%d new=%d repeated=%d longest_repeat_run=%d\n", vbl - 1, fresh, repeat, maxrun);
+		printf("PACING vblanks=%d new=%d repeated=%d longest_repeat_run=%d stay1=%d stay2=%d stay3=%d stay4=%d stay5=%d more=%d\n",
+		       vbl - 1, fresh, repeat, maxrun, stay[0], stay[1], stay[2], stay[3], stay[4], stay[5]);
 		return 0;
 	}
 	pad = open_pad(pad_name);

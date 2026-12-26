@@ -12,7 +12,7 @@
 # queue in VulkanContext::InitSurface(), only called for a compiled WSI
 # platform (libretro_vulkan.cpp hands it RetroArch's surface); without one
 # the queue stayed NULL and RetroArch crashed in its first vkQueueSubmit.
-LIBRETRO_PPSSPP_VERSION = v1.20.4
+LIBRETRO_PPSSPP_VERSION = v2.0.2
 LIBRETRO_PPSSPP_SITE = https://github.com/hrydgard/ppsspp.git
 LIBRETRO_PPSSPP_SITE_METHOD = git
 LIBRETRO_PPSSPP_GIT_SUBMODULES = YES
@@ -29,8 +29,16 @@ LIBRETRO_PPSSPP_CONF_OPTS = \
 	-DUSE_SYSTEM_LIBPNG=OFF -DUSE_SYSTEM_LIBSDL2=OFF \
 	-DBUILD_SHARED_LIBS=OFF
 
-# Bundled as PPSSPP-nuubOS (ppsspp_nuubos): patches 0001-0002 are nuubOS
-# Panfrost performance work (README "Patched cores"); upstream PPSSPP
+# 2 GB of FFmpeg for other systems and of tests, not built (both packages).
+define LIBRETRO_PPSSPP_TRIM
+	cd $(@D) && rm -rf pspautotests frametests ios SDL/macOS \
+		ffmpeg/Windows ffmpeg/Windows10 ffmpeg/android ffmpeg/ios \
+		ffmpeg/macosx ffmpeg/wiiu
+endef
+LIBRETRO_PPSSPP_POST_EXTRACT_HOOKS += LIBRETRO_PPSSPP_TRIM
+
+# Bundled as PPSSPP-nuubOS (ppsspp_nuubos): patches 0001-0003 are H700
+# (Mali-G31) performance work (README "Patched cores"); upstream PPSSPP
 # remains a download. The core loads its fonts/UI atlas from
 # <system>/PPSSPP: shipped here and copied into /userdata/bios by
 # nuubos-emud when missing.

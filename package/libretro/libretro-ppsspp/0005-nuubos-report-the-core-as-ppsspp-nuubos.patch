@@ -7,9 +7,11 @@ settings) tells them apart by library_name.
 
 Upstream-Status: Inappropriate [nuubOS specific]
 ---
+diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
+index 2bc9921..330c35b 100644
 --- a/libretro/libretro.cpp
 +++ b/libretro/libretro.cpp
-@@ -1329,7 +1329,7 @@
+@@ -1380,7 +1380,7 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
  void retro_get_system_info(struct retro_system_info *info)
  {
     *info = {};

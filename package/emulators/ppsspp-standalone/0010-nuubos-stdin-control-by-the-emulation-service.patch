@@ -14,36 +14,13 @@ picture follows nuubOS's Picture Position (NUUBOS_PICTURE_POSITION) and,
 for the session only, its Aspect, Scaling and Filter (NUUBOS_PICTURE_*): nuubOS's defaults
 give way to a change made in PPSSPP's menu (remembered in
 nuubos-user-changes), nuubOS's explicit choices win; what nuubOS sets is
-put back to the user's values before the ini is saved.
+put back to the user's values before the ini is saved. nuubOS's Video
+Driver (NUUBOS_VIDEO) picks the backend for the session.
 
 Upstream-Status: Inappropriate [nuubOS specific]
 ---
- CMakeLists.txt                    |   2 +
- GPU/Common/PresentationCommon.cpp |  10 +
- UI/EmuScreen.cpp                  |   5 +
- UI/MainScreen.cpp                 |   7 +
- UI/NativeApp.cpp                  |  18 +-
- UI/NuubosControl.cpp              | 692 ++++++++++++++++++++++++++++++
- UI/NuubosControl.h                |  22 +
- 7 files changed, 755 insertions(+), 1 deletion(-)
- create mode 100644 UI/NuubosControl.cpp
- create mode 100644 UI/NuubosControl.h
-
-diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 910f322..742bd8a 100644
---- a/CMakeLists.txt
-+++ b/CMakeLists.txt
-@@ -1620,6 +1620,8 @@ list(APPEND NativeAppSource
- 	UI/DisplayLayoutScreen.h
- 	UI/EmuScreen.h
- 	UI/EmuScreen.cpp
-+	UI/NuubosControl.cpp
-+	UI/NuubosControl.h
- 	UI/GameInfoCache.h
- 	UI/GameInfoCache.cpp
- 	UI/IAPScreen.cpp
 diff --git a/GPU/Common/PresentationCommon.cpp b/GPU/Common/PresentationCommon.cpp
-index 37bf677..1e113e3 100644
+index 8ca8420..298c046 100644
 --- a/GPU/Common/PresentationCommon.cpp
 +++ b/GPU/Common/PresentationCommon.cpp
 @@ -17,6 +17,7 @@
@@ -53,8 +30,8 @@ index 37bf677..1e113e3 100644
 +#include <cstring>
  #include <set>
  #include <cstdint>
- #include "Common/GPU/thin3d.h"
-@@ -178,6 +179,15 @@ void CalculateDisplayOutputRect(const DisplayLayoutConfig &config, FRect *rc, fl
+ #include <cstring>
+@@ -230,6 +231,15 @@ void CalculateDisplayOutputRect(const DisplayLayoutConfig &config, FRect *rc, fl
  		rc->y = floorf(frame.y + frame.h * offsetY - outH * 0.5f);
  		rc->w = floorf(outW);
  		rc->h = floorf(outH);
@@ -70,19 +47,32 @@ index 37bf677..1e113e3 100644
  	}
  }
  
+diff --git a/UI/CMakeLists.txt b/UI/CMakeLists.txt
+index 2d86374..62da585 100644
+--- a/UI/CMakeLists.txt
++++ b/UI/CMakeLists.txt
+@@ -27,6 +27,8 @@ list(APPEND UISource
+ 	DiscordIntegration.cpp
+ 	DiscordIntegration.h
+ 	NativeApp.cpp
++	NuubosControl.cpp
++	NuubosControl.h
+ 	AdhocServerScreen.h
+ 	AdhocServerScreen.cpp
+ 	BackgroundAudio.h
 diff --git a/UI/EmuScreen.cpp b/UI/EmuScreen.cpp
-index b294842..9b90768 100644
+index 390cd43..9220e5a 100644
 --- a/UI/EmuScreen.cpp
 +++ b/UI/EmuScreen.cpp
 @@ -83,6 +83,7 @@ using namespace std::placeholders;
+ #include "UI/GamepadEmu.h"
+ #include "UI/PauseScreen.h"
+ #include "UI/LoadStateConfirmScreen.h"
++#include "UI/NuubosControl.h"
  #include "UI/MainScreen.h"
  #include "UI/Background.h"
  #include "UI/EmuScreen.h"
-+#include "UI/NuubosControl.h"
- #include "UI/DevScreens.h"
- #include "UI/GameInfoCache.h"
- #include "UI/BaseScreens.h"
-@@ -1664,6 +1665,7 @@ ScreenRenderFlags EmuScreen::render(ScreenRenderMode mode) {
+@@ -2025,6 +2026,7 @@ ScreenRenderFlags EmuScreen::render(ScreenRenderMode mode) {
  		}
  		draw->SetViewport(viewport);
  		draw->SetScissorRect(0, 0, g_display.pixel_xres, g_display.pixel_yres);
@@ -90,7 +80,7 @@ index b294842..9b90768 100644
  		darken();
  		return screenRenderFlags;
  	}
-@@ -1715,6 +1717,9 @@ ScreenRenderFlags EmuScreen::render(ScreenRenderMode mode) {
+@@ -2077,6 +2079,9 @@ ScreenRenderFlags EmuScreen::render(ScreenRenderMode mode) {
  	// NOTE: We don't check for powerdown if we're not the top screen.
  	checkPowerDown();
  
@@ -101,18 +91,18 @@ index b294842..9b90768 100644
  		if (clearColor_) {
  			// This is used on the exception bluescreen for example.
 diff --git a/UI/MainScreen.cpp b/UI/MainScreen.cpp
-index 1af913c..09b670f 100644
+index 7ed0c2c..1166ffb 100644
 --- a/UI/MainScreen.cpp
 +++ b/UI/MainScreen.cpp
-@@ -51,6 +51,7 @@
- #include "UI/InstallZipScreen.h"
+@@ -53,6 +53,7 @@
+ #include "UI/InstallPkgScreen.h"
  #include "UI/Background.h"
  #include "UI/GameBrowser.h"
 +#include "UI/NuubosControl.h"
  #include "Core/Config.h"
  #include "Core/Loaders.h"
  #include "Common/Data/Text/I18n.h"
-@@ -582,6 +583,12 @@ void MainScreen::sendMessage(UIMessage message, const char *value) {
+@@ -762,6 +763,12 @@ void MainScreen::sendMessage(UIMessage message, const char *value) {
  
  void MainScreen::update() {
  	UIScreen::update();
@@ -124,20 +114,20 @@ index 1af913c..09b670f 100644
 +	}
  	UpdateUIState(UISTATE_MENU);
  
- 	if (searchChanged_) {
+ #ifdef DARWIN_CLOUD_DOWNLOADS
 diff --git a/UI/NativeApp.cpp b/UI/NativeApp.cpp
-index 4a26924..6dc9104 100644
+index 281ae09..16d3cb0 100644
 --- a/UI/NativeApp.cpp
 +++ b/UI/NativeApp.cpp
 @@ -133,6 +133,7 @@
- #include "UI/OnScreenDisplay.h"
- #include "UI/RemoteISOScreen.h"
- #include "UI/Theme.h"
-+#include "UI/NuubosControl.h"
- #include "UI/UIAtlas.h"
+ #include "Core/WebServer.h"
+ #include "Core/TiltEventProcessor.h"
  
- #if PPSSPP_PLATFORM(UWP)
-@@ -490,6 +491,11 @@ void NativeInit(int argc, const char *argv[], const char *savegame_dir, const ch
++#include "UI/NuubosControl.h"
+ #include "GPU/GPUCommon.h"
+ #include "GPU/Common/PresentationCommon.h"
+ #include "UI/ImDebugger/ImDebugger.h"
+@@ -814,6 +815,11 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
  	}
  #endif
  
@@ -149,10 +139,10 @@ index 4a26924..6dc9104 100644
  	if (g_Config.currentDirectory.empty()) {
  		g_Config.currentDirectory = g_Config.defaultCurrentDirectory;
  	}
-@@ -502,13 +508,20 @@ void NativeInit(int argc, const char *argv[], const char *savegame_dir, const ch
+@@ -836,7 +842,12 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
+ 
  	g_logManager.Init(&g_Config.bEnableLogging);
  
- #if !PPSSPP_PLATFORM(WINDOWS)
 -	g_Config.SetSearchPath(GetSysDirectory(DIRECTORY_SYSTEM));
 +	// nuubOS: ppsspp.ini and controls.ini stay with the user's settings,
 +	// out of the save folder (which may be synced with other devices).
@@ -163,26 +153,38 @@ index 4a26924..6dc9104 100644
  
  	// Note that if we don't have storage permission here, loading the config will
  	// fail and it will be set to the default. Later, we load again when we get permission.
- 	g_Config.Load();
- #endif
+@@ -867,6 +878,19 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
+ 		g_Config.LoadAppendedConfig();
+ 	}
  
++	// nuubOS: the game's Video Driver (Game Settings) for this session only;
++	// the user's own GraphicsBackend in the ini stays as it is.
++	if (const char *video = getenv("NUUBOS_VIDEO")) {
++		if (!strcmp(video, "vulkan") || !strcmp(video, "gl")) {
++			g_Config.iGPUBackend = (int)(!strcmp(video, "gl") ? GPUBackend::OPENGL : GPUBackend::VULKAN);
++			g_Config.bSoftwareRendering = false;
++			g_Config.DoNotSaveSetting(&g_Config.iGPUBackend);
++			g_Config.DoNotSaveSetting(&g_Config.bSoftwareRendering);
++		}
++	}
++
 +	NuubosControl::Init();
 +
- 	const char *fileToLog = nullptr;
- 	Path stateToLoad;
- 
-@@ -979,6 +992,8 @@ static void SendMouseDeltaAxis();
- void NativeFrame(GraphicsContext *graphicsContext) {
- 	PROFILE_END_FRAME();
+ 	// Has to be after the config is loaded: it only starts a service thread if UPnP is enabled,
+ 	// and g_Config.Init() above doesn't read the ini, it just builds a lookup table.
+ 	// Probably an excessive timeout. It only causes delays on shutdown, though.
+@@ -1358,6 +1382,8 @@ void NativeFrame(GraphicsContext *graphicsContext) {
+ 		UpdateUIState(UISTATE_MENU);
+ 	Core_StateProcessed();
  
 +	NuubosControl::Process();
 +
  	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_DESKTOP) {
  		if (g_windowHidden && g_Config.bPauseWhenMinimized) {
  			sleep_ms(16, "window-hidden");
-@@ -1490,6 +1505,7 @@ void NativeShutdown() {
- 		g_screenManager = nullptr;
- 	}
+@@ -2184,6 +2210,7 @@ void NativeShutdown() {
+ 
+ 	System_Notify(SystemNotification::BEFORE_CONFIG_SAVE_ON_EXIT);
  
 +	NuubosControl::BeforeSave();
  	g_Config.Save("NativeShutdown");
@@ -190,7 +192,7 @@ index 4a26924..6dc9104 100644
  	g_i18nrepo.LogMissingKeys();
 diff --git a/UI/NuubosControl.cpp b/UI/NuubosControl.cpp
 new file mode 100644
-index 0000000..6765692
+index 0000000..6b8a719
 --- /dev/null
 +++ b/UI/NuubosControl.cpp
 @@ -0,0 +1,692 @@
@@ -481,7 +483,7 @@ index 0000000..6765692
 +			Reply(cmd + " " + std::to_string(slot) + " FAILED");
 +			return;
 +		}
-+		auto done = [cmd, slot](SaveState::Status status, std::string_view) {
++		auto done = [cmd, slot](SaveState::Status status, std::string_view, std::string_view) {
 +			Reply(cmd + " " + std::to_string(slot) + (status == SaveState::Status::FAILURE ? " FAILED" : " OK"));
 +		};
 +		if (save)

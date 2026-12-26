@@ -18,9 +18,11 @@ War: Chains of Olympus on a Mali-G31: ~10 fps in a fight, ~18 with this):
 
 Upstream-Status: Pending
 ---
+diff --git a/Common/GPU/OpenGL/GLRenderManager.cpp b/Common/GPU/OpenGL/GLRenderManager.cpp
+index 100d1ae..cf8d7dd 100644
 --- a/Common/GPU/OpenGL/GLRenderManager.cpp
 +++ b/Common/GPU/OpenGL/GLRenderManager.cpp
-@@ -9,6 +9,8 @@
+@@ -8,6 +8,8 @@
  #include "Common/TimeUtil.h"
  #include "Common/MemoryUtil.h"
  #include "Common/StringUtils.h"
@@ -29,7 +31,7 @@ Upstream-Status: Pending
  #include "Common/Math/math_util.h"
  
  #if 0 // def _DEBUG
-@@ -91,7 +93,13 @@
+@@ -85,7 +87,13 @@ void GLRenderManager::ThreadStart(Draw::DrawContext *draw) {
  		//	break;
  
  		default:
@@ -44,12 +46,14 @@ Upstream-Status: Pending
  		}
  	} else {
  		bufferStrategy_ = GLBufferStrategy::SUBDATA;
+diff --git a/Common/GPU/OpenGL/thin3d_gl.cpp b/Common/GPU/OpenGL/thin3d_gl.cpp
+index f3fcdca..51753e4 100644
 --- a/Common/GPU/OpenGL/thin3d_gl.cpp
 +++ b/Common/GPU/OpenGL/thin3d_gl.cpp
-@@ -585,6 +585,13 @@
- 	caps_.dualSourceBlend = gl_extensions.ARB_blend_func_extended || gl_extensions.EXT_blend_func_extended;
- 	caps_.anisoSupported = gl_extensions.EXT_texture_filter_anisotropic;
- 	caps_.framebufferCopySupported = gl_extensions.OES_copy_image || gl_extensions.NV_copy_image || gl_extensions.EXT_copy_image || gl_extensions.ARB_copy_image;
+@@ -585,6 +585,13 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
+ #if !defined(USING_GLES2)
+ 	caps_.framebufferCopySupported = gl_extensions.ARB_copy_image || gl_extensions.NV_copy_image;
+ #elif defined(__ANDROID__)
 +	// Mesa's Panfrost (Mali) implements glCopyImageSubData on the CPU
 +	// (util_resource_copy_region): every copy maps both textures and waits
 +	// for the GPU, which stalls each frame of games with many framebuffer
@@ -57,10 +61,10 @@ Upstream-Status: Pending
 +	if (gl_extensions.gpuVendor == GPU_VENDOR_MESA && strstr(gl_extensions.model, "Mali") != nullptr) {
 +		caps_.framebufferCopySupported = false;
 +	}
- 	caps_.framebufferBlitSupported = gl_extensions.NV_framebuffer_blit || gl_extensions.ARB_framebuffer_object || gl_extensions.GLES3;
- 	caps_.framebufferDepthBlitSupported = caps_.framebufferBlitSupported;
- 	caps_.framebufferStencilBlitSupported = caps_.framebufferBlitSupported;
-@@ -1184,10 +1191,18 @@
+ 	// CheckGLExtensions points glCopyImageSubDataOES at the NV or EXT function if needed.
+ 	caps_.framebufferCopySupported = gl_extensions.OES_copy_image || gl_extensions.NV_copy_image || gl_extensions.EXT_copy_image;
+ #else
+@@ -1229,10 +1236,18 @@ void OpenGLContext::UpdateBuffer(Buffer *buffer, const uint8_t *data, size_t off
  		Crash();
  	}
  

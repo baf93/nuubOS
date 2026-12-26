@@ -17,106 +17,101 @@ trace with NUUBOS_PPSSPP_TRACE or /run/nuubos/ppsspp-trace.
 
 Upstream-Status: Inappropriate [nuubOS specific]
 ---
+diff --git a/Core/HLE/scePower.cpp b/Core/HLE/scePower.cpp
+index 160db7b..5b0e517 100644
 --- a/Core/HLE/scePower.cpp
 +++ b/Core/HLE/scePower.cpp
-@@ -68,6 +68,19 @@
- static int pllFreq = 222000000;
- static int busFreq = 111000000;
+@@ -75,6 +75,16 @@ static int busFreq = 111000000;
+ // The lock PowerApplyClocks() last applied, to notice when the setting changes.
+ static int appliedLockMhz = 0;
  
 +// nuubOS: a cap (MHz, 0 = none) on the emulated CPU clock, set by the
 +// libretro frontend when the host cannot keep up (dynamic clock): the CPU
 +// runs at min(the game's clock, cap) while the game keeps seeing its own.
 +static int nuubCapMhz = 0;
-+static int nuubGameCpuMhz = 222;
 +int PowerCpuMhzToHz(int desired, int pllHz);
 +
-+static void ApplyCpuClock(int cpufreq) {
-+	nuubGameCpuMhz = cpufreq;
-+	int mhz = (nuubCapMhz > 0 && nuubCapMhz < cpufreq) ? nuubCapMhz : cpufreq;
-+	CoreTiming::SetClockFrequencyHz(PowerCpuMhzToHz(mhz, pllFreq));
++static int CappedCpuFreq() {
++	return nuubCapMhz > 0 ? std::min(RealcpuFreq, PowerCpuMhzToHz(nuubCapMhz, RealpllFreq)) : RealcpuFreq;
 +}
 +
- int GetLockedCPUSpeedMhz() {
- 	return PSP_CoreParameter().compat.flags().RequireDefaultCPUClock ? 0 : g_Config.iLockedCPUSpeed;
+ int PowerScaleFromDefaultClock(int us) {
+ 	return (int)((s64)us * 222000000 / (pllFreq > 0 ? pllFreq : 222000000));
  }
-@@ -164,6 +177,11 @@
+@@ -140,7 +150,7 @@ static void PowerApplyClocks() {
  	} else {
  		pllFreq = RealpllFreq;
  		busFreq = RealbusFreq;
-+		// the game's clock is its PLL's (a state saved under a cap keeps
-+		// the capped CoreTiming frequency)
-+		nuubGameCpuMhz = RealpllFreq / 1000000;
-+		if (nuubCapMhz > 0)
-+			ApplyCpuClock(nuubGameCpuMhz);
+-		CoreTiming::SetClockFrequencyHz(RealcpuFreq);
++		CoreTiming::SetClockFrequencyHz(CappedCpuFreq());
  	}
- 	DoArray(p, powerCbSlots, ARRAY_SIZE(powerCbSlots));
- 	Do(p, volatileMemLocked);
-@@ -458,7 +476,7 @@
- 		if (GetLockedCPUSpeedMhz() <= 0) {
- 			pllFreq = RealpllFreq;
- 			busFreq = RealbusFreq;
--			CoreTiming::SetClockFrequencyHz(PowerCpuMhzToHz(cpufreq, pllFreq));
-+			ApplyCpuClock(cpufreq);
- 		}
- 
- 		// The delay depends on the source and destination frequency, most are 150ms.
-@@ -472,7 +490,7 @@
- 		return hleDelayResult(hleNoLog(0), "scepower set clockFrequency", usec);
- 	}
- 	if (GetLockedCPUSpeedMhz() <= 0)
--		CoreTiming::SetClockFrequencyHz(PowerCpuMhzToHz(cpufreq, pllFreq));
-+		ApplyCpuClock(cpufreq);
- 	return hleNoLog(0);
  }
  
-@@ -483,7 +501,7 @@
+@@ -534,7 +544,7 @@ static u32 scePowerSetClockFrequency(u32 pllfreq, u32 cpufreq, u32 busfreq) {
+ 	}
+ 	RealcpuFreq = PowerCpuMhzToHz(cpufreq, RealpllFreq);
+ 	if (GetLockedCPUSpeedMhz() <= 0) {
+-		if (CoreTiming::SetClockFrequencyHz(RealcpuFreq)) {
++		if (CoreTiming::SetClockFrequencyHz(CappedCpuFreq())) {
+ 			return hleLogInfo(Log::HLE, 0);
+ 		} else {
+ 			return hleLogDebug(Log::HLE, 0);
+@@ -558,7 +568,7 @@ static u32 scePowerSetCpuClockFrequency(u32 cpufreq) {
  	if (GetLockedCPUSpeedMhz() > 0) {
  		return hleLogDebug(Log::sceMisc, 0, "locked by user config at %i", GetLockedCPUSpeedMhz());
  	}
--	CoreTiming::SetClockFrequencyHz(PowerCpuMhzToHz(cpufreq, pllFreq));
-+	ApplyCpuClock(cpufreq);
+-	CoreTiming::SetClockFrequencyHz(RealcpuFreq);
++	CoreTiming::SetClockFrequencyHz(CappedCpuFreq());
  	return hleLogDebug(Log::sceMisc, 0);
  }
  
-@@ -637,3 +655,15 @@
- void Register_sceSuspendForUser() {
- 	RegisterHLEModule("sceSuspendForUser", ARRAY_SIZE(sceSuspendForUser), sceSuspendForUser);
+@@ -770,3 +780,16 @@ void Register_sceSuspendForUser() {
+ void Register_sceSuspendForKernel() {
+ 	RegisterHLEModule("sceSuspendForKernel", ARRAY_SIZE(sceSuspendForUser), sceSuspendForUser);
  }
 +
 +// nuubOS dynamic clock (see nuubCapMhz).
 +void __PowerSetCpuClockCap(int mhz) {
-+	if (GetLockedCPUSpeedMhz() > 0 || mhz == nuubCapMhz)
++	if (mhz == nuubCapMhz)
 +		return;
 +	nuubCapMhz = mhz;
-+	ApplyCpuClock(nuubGameCpuMhz);
++	if (GetLockedCPUSpeedMhz() <= 0)
++		CoreTiming::SetClockFrequencyHz(CappedCpuFreq());
 +}
 +
 +int __PowerGetGameCpuMhz() {
-+	return nuubGameCpuMhz;
++	return (RealcpuFreq + 500000) / 1000000;
 +}
+diff --git a/Core/HLE/scePower.h b/Core/HLE/scePower.h
+index 2127aef..dcb9c77 100644
 --- a/Core/HLE/scePower.h
 +++ b/Core/HLE/scePower.h
-@@ -30,3 +30,7 @@
+@@ -30,6 +30,10 @@ void Register_sceMePower_driver();
+ void Register_sceSuspendForUser();
+ void Register_sceSuspendForKernel();
  
- // Returns 0 for default.
- int GetLockedCPUSpeedMhz();
 +
 +// nuubOS dynamic clock: a cap on the emulated CPU clock (0 = none).
 +void __PowerSetCpuClockCap(int mhz);
 +int __PowerGetGameCpuMhz();
+ int KernelVolatileMemLock(int type, u32 paddr, u32 psize);
+ int KernelVolatileMemUnlock(int type);
+ 
+diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
+index 3831019..a5f68a5 100644
 --- a/libretro/libretro.cpp
 +++ b/libretro/libretro.cpp
-@@ -485,6 +485,9 @@
-    }
- }
+@@ -554,6 +554,9 @@ static void check_dynamic_variables(CoreParameter &coreParam) {
+ 
+ extern int DefaultDepthRaster();
  
 +// nuubOS dynamic clock (nuubos_clock_governor)
 +static bool nuubos_dynamic_clock = true;
 +
  static void check_variables(CoreParameter &coreParam)
  {
-    check_dynamic_variables(coreParam);
-@@ -590,6 +593,10 @@
+ 
+@@ -671,6 +674,10 @@ static void check_variables(CoreParameter &coreParam)
           g_Config.bForceLagSync = true;
     }
  
@@ -127,18 +122,18 @@ Upstream-Status: Inappropriate [nuubOS specific]
     var.key = "ppsspp_locked_cpu_speed";
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
        g_Config.iLockedCPUSpeed = atoi(var.value);
-@@ -1358,6 +1365,7 @@
+@@ -1465,6 +1472,7 @@ namespace Libretro {
     std::atomic<EmuThreadState> emuThreadState(EmuThreadState::DISABLED);
  
     static std::thread emuThread;
 +   pthread_t EmuThreadHandle() { return emuThread.joinable() ? emuThread.native_handle() : 0; }
-    static void EmuFrame()
-    {
+    static void EmuFrame() {
        ctx->SetRenderTarget();
-@@ -1702,8 +1710,101 @@
-    __CtrlSetAnalogXY(CTRL_STICK_RIGHT, x_right, y_right);
+       Draw::DrawContext *draw = ctx->GetDrawContext();
+@@ -1833,7 +1841,100 @@ static void retro_input(void) {
  }
  
+ // Called every frame by retroarch.
 +#include "Core/HW/Display.h"
 +#include "Core/HLE/scePower.h"
 +#include <pthread.h>
@@ -231,18 +226,20 @@ Upstream-Status: Inappropriate [nuubOS specific]
 +   }
 +}
 +
- void retro_run(void)
- {
+ void retro_run(void) {
 +   nuubos_clock_governor();
-    if (g_pendingBoot) {
-       BootState state = PSP_InitUpdate(&g_bootErrorString);
-       switch (state) {
+    // Hold the graphics context for the frame. SwapBuffers lets go of it before handing the frame over.
+    ctx->BeginFrameAccess();
+    struct FrameAccessEnd {
+diff --git a/libretro/libretro_core_options.h b/libretro/libretro_core_options.h
+index ee48d86..c264da7 100644
 --- a/libretro/libretro_core_options.h
 +++ b/libretro/libretro_core_options.h
-@@ -183,6 +183,20 @@
+@@ -197,6 +197,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+       BOOL_OPTIONS,
        "disabled"
     },
-    {
++   {
 +      "ppsspp_nuubos_dynamic_clock",
 +      "Dynamic CPU Clock (nuubOS)",
 +      NULL,
@@ -256,11 +253,10 @@ Upstream-Status: Inappropriate [nuubOS specific]
 +      },
 +      "enabled"
 +   },
-+   {
+    {
        "ppsspp_locked_cpu_speed",
        "Locked CPU Speed",
-       NULL,
-@@ -191,6 +205,8 @@
+@@ -206,6 +220,8 @@ struct retro_core_option_v2_definition option_defs_us[] = {
        "system",
        {
           { "disabled", NULL },

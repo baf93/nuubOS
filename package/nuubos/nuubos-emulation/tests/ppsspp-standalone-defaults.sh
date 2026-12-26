@@ -20,16 +20,18 @@ run() { NUUBOS_CONFIG="$1" NUUBOS_SAVES="$T/saves" sh "$T/w.sh" game.iso; }
 run "$T/new"
 ck "seeded" 'cmp -s "$T/new/ppsspp.ini" "$SRC/ppsspp.ini"'
 ck "seed has the low latency defaults" 'grep -qx "LowLatencyPresent = True" "$T/new/ppsspp.ini" && grep -qx "InflightFrames = 2" "$T/new/ppsspp.ini"'
-ck "markers" '[ -f "$T/new/.nuubos-defaults-1" ] && [ -f "$T/new/.nuubos-defaults-2" ] && [ -f "$T/new/.nuubos-defaults-3" ]'
+ck "markers" '[ -f "$T/new/.nuubos-defaults-1" ] && [ -f "$T/new/.nuubos-defaults-2" ] && [ -f "$T/new/.nuubos-defaults-3" ] && [ -f "$T/new/.nuubos-defaults-5" ]'
 
 # Existing user before defaults 3: still at PPSSPP's values or missing.
 mkdir -p "$T/old"
-printf '[General]\nX = 1\n[Graphics]\nGraphicsBackend = 0 (OPENGL)\nInflightFrames = 3\n' > "$T/old/ppsspp.ini"
+printf '[General]\nX = 1\n[Graphics]\nGraphicsBackend = 0 (OPENGL)\nInflightFrames = 3\n[Sound]\nAutoAudioDevice = True\n' > "$T/old/ppsspp.ini"
 : > "$T/old/.nuubos-defaults-1"
 run "$T/old"
 ck "backend to Vulkan" 'grep -qx "GraphicsBackend = 3 (VULKAN)" "$T/old/ppsspp.ini"'
 ck "missing line added in [Graphics]" '[ "$(sed -n "/^\[Graphics\]/{n;p;}" "$T/old/ppsspp.ini")" = "LowLatencyPresent = True" ]'
 ck "default value moved" 'grep -qx "InflightFrames = 2" "$T/old/ppsspp.ini"'
+
+ck "the sound card is PipeWire's to choose" 'grep -qx "AutoAudioDevice = False" "$T/old/ppsspp.ini" && grep -qx "AutoAudioDevice = False" "$T/new/ppsspp.ini"'
 
 # A user's own choices stay.
 mkdir -p "$T/mine"

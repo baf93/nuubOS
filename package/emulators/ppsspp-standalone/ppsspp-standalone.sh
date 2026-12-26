@@ -39,11 +39,18 @@ if [ -f "$config/ppsspp.ini" ]; then
 		set_default "InflightFrames" "3" "2"
 		: > "$config/.nuubos-defaults-3"
 	fi
+	# PipeWire moves the sound between the speaker, HDMI and Bluetooth;
+	# PPSSPP on its own went straight to a card it had just seen.
+	if [ ! -f "$config/.nuubos-defaults-5" ]; then
+		sed -i 's/^AutoAudioDevice = .*/AutoAudioDevice = False/' "$config/ppsspp.ini"
+		: > "$config/.nuubos-defaults-5"
+	fi
 else
 	cp /usr/share/nuubos/emulation/standalone/ppsspp.ini "$config/ppsspp.ini"
 	: > "$config/.nuubos-defaults-1"
 	: > "$config/.nuubos-defaults-2"
 	: > "$config/.nuubos-defaults-3"
+	: > "$config/.nuubos-defaults-5"
 fi
 # L and R (beacon nightly 5): PPSSPP's SDL pad sends the shoulders as
 # buttons 193/192, its own default map waits for 194/195, so they did
@@ -57,8 +64,8 @@ fi
 : > "$config/.nuubos-defaults-4"
 export NUUBOS_PPSSPP_CONFIG="$config"
 export NUUBOS_PPSSPP_MEMSTICK="$NUUBOS_SAVES"
-export SDL_AUDIODRIVER=alsa
-export SDL_VIDEODRIVER=wayland
+export SDL_AUDIO_DRIVER=alsa
+export SDL_VIDEO_DRIVER=wayland
 # PanVK on the Mali-G31 (Bifrost): not conformant, so opt-in; index
 # bounds on the CPU (Mesa patch 0012). PPSSPP falls back to OpenGL by
 # itself if Vulkan fails to start.
