@@ -63,6 +63,14 @@ else
 RETROARCH_CONF_OPTS += --disable-pipewire
 endif
 
+# The bezel, one code for every emulator (patches 0018 and 0019 only call it).
+define RETROARCH_COMMON_BEZEL
+	(printf '#include <boolean.h>\n#include <formats/image.h>\n'; \
+		cat $(RETROARCH_PKGDIR)/../../emulators/common/nuubos_bezel_render.h) \
+		> $(@D)/gfx/drivers/nuubos_bezel.h
+endef
+RETROARCH_PRE_BUILD_HOOKS += RETROARCH_COMMON_BEZEL
+
 define RETROARCH_CONFIGURE_CMDS
 	(cd $(@D) && rm -f config.cache && \
 		$(TARGET_MAKE_ENV) $(TARGET_CONFIGURE_OPTS) \

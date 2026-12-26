@@ -28,10 +28,15 @@ define FLYCAST_STANDALONE_SOURCES
 	mkdir -p $(@D)/core/deps/soundtouch
 	$(TAR) -xf $(FLYCAST_STANDALONE_DL_DIR)/$(FLYCAST_STANDALONE_SOUNDTOUCH).tar.gz \
 		--strip-components=1 -C $(@D)/core/deps/soundtouch
+endef
+FLYCAST_STANDALONE_POST_EXTRACT_HOOKS += FLYCAST_STANDALONE_SOURCES
+
+# Copied at every build, so that -rebuild sees our changes.
+define FLYCAST_STANDALONE_OURS
 	cp $(FLYCAST_STANDALONE_PKGDIR)/nuubos/nuubos_* \
 		$(FLYCAST_STANDALONE_PKGDIR)/../common/nuubos_bezel_render.h $(@D)/core/ui/
 endef
-FLYCAST_STANDALONE_POST_EXTRACT_HOOKS += FLYCAST_STANDALONE_SOURCES
+FLYCAST_STANDALONE_PRE_BUILD_HOOKS += FLYCAST_STANDALONE_OURS
 
 # The RK3326 recipe's clang, ThinLTO and profile were 1 % faster than GCC
 # here (Crazy Taxi 48.1 / 47.6 fps, 2026-12-26): not worth a second toolchain.

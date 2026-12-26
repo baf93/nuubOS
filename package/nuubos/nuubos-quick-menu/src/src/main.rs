@@ -1054,14 +1054,23 @@ fn lifecycle_action(action: &'static str) -> Result<(), Box<dyn std::error::Erro
     };
 
     append_action_log(&format!("action={} phase=product-api", action));
-    let mut stream = UnixStream::connect(SYSTEM_SOCKET)?;
+    /* Home is there seconds before the services: a Restart chosen meanwhile was
+     * lost and its picture stayed for ever (user, 2026-12-26). */
+    let until = Instant::now() + Duration::from_secs(if action == "sleep" { 0 } else { 20 });
+    let mut stream = loop {
+        match UnixStream::connect(SYSTEM_SOCKET) {
+            Ok(s) => break s,
+            Err(e) if Instant::now() >= until => return Err(e.into()),
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    };
     stream.write_all(command.as_bytes())?;
     stream.write_all(b"\n")?;
     stream.shutdown(std::net::Shutdown::Write)?;
 
     /* Sleep intentionally blocks until resume. Restart/Power Off are terminal.
-     * There is no client-side platform helper or /sbin action here: the
-     * Product System lifecycle service is the sole owner of all hooks/policy. */
+     * The Product System lifecycle service owns all hooks and policy; init is
+     * asked only when it is not there at all (spawn_lifecycle_action). */
     let mut reply = String::new();
     let _ = stream.read_to_string(&mut reply);
     if reply.starts_with("ERR") {
@@ -1074,6 +1083,9 @@ fn spawn_lifecycle_action(action: &'static str) {
     thread::spawn(move || {
         if let Err(error) = lifecycle_action(action) {
             append_action_log(&format!("action={} phase=error error={}", action, error));
+            /* Nothing to go back to under that picture: init stops the console
+             * in order, its scripts save the game. */
+            let _ = Command::new(if action == "restart" { "/sbin/reboot" } else { "/sbin/poweroff" }).status();
         }
     });
 }
@@ -1125,6 +1137,14 @@ fn refresh_hint_mapping(ui: &QuickMenuWindow) {
 
 
 
+/* The language nuubUI is in, kept from the last start until localizationd is up:
+ * a menu opened in the first seconds was in English (user, 2026-12-26). */
+static LANGUAGE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_language(code: &str) {
+    *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) = code.to_owned();
+}
+
 fn localization_language() -> String {
     let result = (|| -> std::io::Result<String> {
         let mut stream = UnixStream::connect(LOCALIZATION_SOCKET)?;
@@ -1141,7 +1161,9 @@ fn localization_language() -> String {
             }
         }
     }
-    "en".to_owned()
+    let known = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let known = if known.is_empty() { I18N_LOADED.with(|loaded| loaded.borrow().clone()) } else { known };
+    if known.is_empty() { "en".to_owned() } else { known }
 }
 
 fn load_i18n_catalog(code: &str) -> Vec<SharedString> {

@@ -56,6 +56,7 @@ open(emu_share + '/shaders/global.glslp', 'w').write('')
 open(emu_share + '/shaders/global.slangp', 'w').write('shaders = "1"\n')
 open(emu_share + '/shaders/global-1.glslp', 'w').write('shader0 = "old.glsl"\n')
 open(emu_share + '/display.conf', 'w').write('snes|crt\n')
+open(emu_share + '/bezels.conf', 'w').write('# x\nnes|#111111|-|plain|dpad|ab|-|-\nsnes|#97959c|-|plain|dpad|abxy|#6d62ae|-\n')
 open(emu_share + '/libretro.conf', 'w').write('snes|Nintendo - Super Nintendo Entertainment System\nj2me|Mobile - J2ME\n')
 # Core-info: snes9x and a downloaded core for SNES, another for GBA only.
 info = t + '/info'
@@ -150,6 +151,7 @@ done
 T="%s"; echo "$core" > "$T/launched-core.part"; mv "$T/launched-core.part" "$T/launched-core"
 echo "${NUUBOS_RA_RENDER_HEIGHT:-}" > "%s/render-height"
 echo "${NUUBOS_RA_BEZEL:-}" > "%s/bezel"
+echo "${NUUBOS_RA_BEZEL_CONSOLE:-}" > "$T/bezel-console"
 if [ -n "${NUUBOS_RA_THEME_BEZEL:-}" ]; then cp "$NUUBOS_RA_THEME_BEZEL" "%s/theme-bezel"; else rm -f "%s/theme-bezel"; fi
 echo "${NUUBOS_RA_PIXEL_CROP:-}" > "%s/pixel-crop"
 echo "${NUUBOS_RA_FILTER:-}" > "%s/ra-filter"
@@ -974,6 +976,7 @@ try:
                                       'decor left 60 %s/img/star.png logo' % th,
                                       'decor right 0 logo -',
                                       'full 1.3333 %s/img/full.png' % th] or print(tb))
+    check('the bezel knows its console', open(t + '/bezel-console').read() == '#97959c|-|plain|dpad|abxy|#6d62ae|-\n')
     check('nuubOS bezel kept with the theme one', len(open(t + '/bezel').read().split()) == 15)
     # SNES is a TV system with the CRT look on: the theme's shader stays out.
     check('theme shader not over the CRT look', 'CRT_SCANLINES' not in open(run + '/emulation/session.slangp').read())

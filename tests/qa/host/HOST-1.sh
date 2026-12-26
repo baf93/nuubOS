@@ -15,7 +15,7 @@ one() {  # one TEST: runs it, prints "ok|FAIL|SKIP <test> <secs>"
 }
 export -f one
 export REPO QA_RUN
-ls package/nuubos/*/tests/*.py package/nuubos/*/tests/*.sh | grep -v '/range_server.py$' \
+ls package/nuubos/*/tests/*.py package/nuubos/*/tests/*.sh package/emulators/common/tests/*.sh | grep -v '/range_server.py$' \
     | xargs -P "$(nproc)" -I{} bash -c 'one "$@"' _ {} > "$QA_RUN/host-1.txt"
 while read -r r t rest; do
     case "$r" in ok) qa_ok "$t ($rest)" ;; SKIP) qa_log "SKIP $t: $rest" ;; *) qa_bad "$t ($rest)" ;; esac

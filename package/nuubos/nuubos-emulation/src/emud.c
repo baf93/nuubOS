@@ -151,6 +151,7 @@
 #define OSD_FONT "/usr/share/fonts/cantarell/Cantarell-Bold.otf"
 #define OSD_FONT_DIR_NOTO "/usr/share/fonts/noto/"
 #define DISPLAY_CONF SHARE_DIR "/display.conf"
+#define BEZELS_CONF SHARE_DIR "/bezels.conf"
 /* NES releases that exist only as PAL carts (CRC32 without the iNES header). */
 #define NES_PAL_CONF SHARE_DIR "/nes-pal.conf"
 /* Game render height on HDMI: RetroArch (patch 0005) draws a buffer of
@@ -524,6 +525,8 @@ struct session {
 	char core_options[PATH_MAX];
 	/* NUUBOS_RA_BEZEL for RetroArch (patch 0010), "" = no bezel. */
 	char bezel_env[1024];
+	/* NUUBOS_RA_BEZEL_CONSOLE: the system's line of bezels.conf. */
+	char bezel_console[256];
 	/* NUUBOS_RA_FILTER: the CPU's CRT or LCD Grid look (patch 0020). */
 	char filter_env[16];
 	/* SESSION_BEZEL holds the theme's bezel parts (NUUBOS_RA_THEME_BEZEL). */
@@ -2286,14 +2289,20 @@ static bool commit_first_system(const char *system)
  * game was at the full clock (2026-12-25; the steps saved then, cpu_level,
  * are ignored). Launch, state loads, resume from pause and
  * fast-forward run uncapped. power.sh applies the file as one more upper
- * limit next to the profile and the screen-off cap. */
+ * limit next to the profile and the screen-off cap.
+ * The last step holds the full clock ("hold" in the file): schedutil goes down
+ * after every light frame, and the heavy one after it starts at 1032 MHz.
+ * LEGO Star Wars (GBA) took half a core and had 50-55 of 60 fps while moving,
+ * 60 with the clock held (CubeXX, 2026-12-26). */
 #define GAME_CPU_FILE RUN_ROOT "/game-cpu-max"
-#define GAME_CPU_LEVELS 3
+#define GAME_CPU_LEVELS 4
+#define GAME_CPU_FULL 2	/* no limit */
+#define GAME_CPU_HOLD -1
 /* Frames with the audio buffer below 33 % in a one-second check. */
 #define GAME_CPU_LOW_FRAMES 3
 /* Frames presented below this share of the core's nominal rate (0.9 left an
- * NDS game at 55 of 60 for good at 1032 MHz, 2026-12-26). */
-#define GAME_CPU_MIN_FPS_RATIO 0.95
+ * NDS game at 55 of 60 for good at 1032 MHz, 0.95 one at 57, 2026-12-26). */
+#define GAME_CPU_MIN_FPS_RATIO 0.97
 /* A second behind counts 1, one far behind (below this share) 2; five good
  * seconds take 1 away; the limit goes up at GAME_CPU_BEHIND. */
 #define GAME_CPU_FAR_RATIO 0.7
@@ -2302,7 +2311,7 @@ static bool commit_first_system(const char *system)
 #define GAME_CPU_START_GRACE_MS 10000
 #define GAME_CPU_GRACE_MS 3000
 
-static const int game_cpu_caps[GAME_CPU_LEVELS] = { 1032000, 1200000, 0 };
+static const int game_cpu_caps[GAME_CPU_LEVELS] = { 1032000, 1200000, 0, GAME_CPU_HOLD };
 
 /* Systems that need the full clock from the start (PSP: God of War at
  * 20 instead of 30 fps at 1032 MHz). */
@@ -2324,8 +2333,10 @@ static int first_cpu_level(const char *system, const char *remembered)
 {
 	int level = atoi(remembered);
 
-	if (full_clock_system(system) || level >= GAME_CPU_LEVELS)
+	if (level >= GAME_CPU_LEVELS)
 		return GAME_CPU_LEVELS - 1;
+	if (full_clock_system(system) && level < GAME_CPU_FULL)
+		return GAME_CPU_FULL;
 	return level > 0 ? level : 0;
 }
 
@@ -2337,10 +2348,10 @@ static int swap_images(bool vulkan, bool gpu_heavy, const char *system, int cpu_
 		return 3;
 	if (gpu_heavy || !strcmp(system, "nds"))
 		return 4;
-	return cpu_level == GAME_CPU_LEVELS - 1 || !strcmp(filter, "crt") || !strcmp(filter, "custom") ? 3 : 2;
+	return cpu_level >= GAME_CPU_FULL || !strcmp(filter, "crt") || !strcmp(filter, "custom") ? 3 : 2;
 }
 
-/* 0 = no game limit. */
+/* 0 = no game limit, GAME_CPU_HOLD = the full clock all the time. */
 static void game_cpu_apply(int khz)
 {
 	static int applied = -1;
@@ -2349,13 +2360,16 @@ static void game_cpu_apply(int khz)
 	if (khz == applied)
 		return;
 	applied = khz;
-	if (khz > 0) {
+	if (khz) {
 		char tmp[] = GAME_CPU_FILE ".tmp";
 		FILE *f = fopen(tmp, "w");
 
 		if (!f)
 			return;
-		fprintf(f, "%d\n", khz);
+		if (khz == GAME_CPU_HOLD)
+			fputs("hold\n", f);
+		else
+			fprintf(f, "%d\n", khz);
 		if (fclose(f) != 0 || rename(tmp, GAME_CPU_FILE) != 0) {
 			unlink(tmp);
 			return;
@@ -2414,9 +2428,12 @@ static void game_cpu_update(void)
 {
 	int khz = 0;
 
-	if (session.state == SESSION_RUNNING && !session.menu && !session.fast_forward &&
-	    monotonic_ms() >= session.cpu_grace_ms)
+	if (session.state == SESSION_RUNNING && !session.menu && !session.fast_forward)
 		khz = game_cpu_caps[session.cpu_level];
+	/* The full clock held needs no grace, and a game that stands still does
+	 * not need it. */
+	if (khz == GAME_CPU_HOLD ? session.paused : monotonic_ms() < session.cpu_grace_ms)
+		khz = 0;
 	game_cpu_apply(khz);
 }
 
@@ -2473,7 +2490,7 @@ static void game_cpu_check(double fps, unsigned low, double nominal)
 		return;
 	session.cpu_level++;
 	game_cpu_remember();
-	log_msg("emud: %s behind (%.1f of %.2f fps, %u low audio frames), CPU limit %d kHz",
+	log_msg("emud: %s behind (%.1f of %.2f fps, %u low audio frames), CPU limit %d kHz (0 none, -1 full clock held)",
 		session.system, fps, nominal, low, game_cpu_caps[session.cpu_level]);
 	game_cpu_grace(GAME_CPU_GRACE_MS);
 	game_cpu_update();
@@ -3718,6 +3735,27 @@ static void display_field(const char *system, int field, char *out, size_t size)
 			copy_text(out, size, sep);
 		}
 		break;
+	}
+	fclose(fp);
+}
+
+/* The system's line of bezels.conf after its name ("" = none): the console the
+ * bezel draws. */
+static void console_bezel(const char *system, char *out, size_t size)
+{
+	char line[256];
+	size_t n = strlen(system);
+	FILE *fp = fopen(BEZELS_CONF, "r");
+
+	copy_text(out, size, "");
+	if (!fp)
+		return;
+	while (fgets(line, sizeof(line), fp)) {
+		trim(line);
+		if (!strncmp(line, system, n) && line[n] == '|') {
+			copy_text(out, size, line + n + 1);
+			break;
+		}
 	}
 	fclose(fp);
 }
@@ -5186,6 +5224,7 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 
 	shader[0] = '\0';
 	session.bezel_env[0] = '\0';
+	session.bezel_console[0] = '\0';
 	session.filter_env[0] = '\0';
 	session.bezel_theme = false;
 	(void)unlink(SESSION_BEZEL);
@@ -5206,6 +5245,7 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 			 mood.background[0], mood.background[1], mood.background[2],
 			 mood.text[0], mood.text[1], mood.text[2],
 			 mood.accent[0], mood.accent[1], mood.accent[2]);
+		console_bezel(session.system, session.bezel_console, sizeof(session.bezel_console));
 		/* the theme's bezel parts over (or instead of) nuubOS's (0019) */
 		session.bezel_theme = write_theme_bezel(&theme, SESSION_BEZEL);
 	}
@@ -5615,6 +5655,7 @@ static void handle_ra_reply(char *line)
 			session.paused = paused;
 			if (!paused)
 				game_cpu_grace(GAME_CPU_GRACE_MS);
+			game_cpu_update();
 			notify_subscribers();
 		}
 	}
@@ -6484,6 +6525,8 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 		setenv("NUUBOS_RA_FILTER", session.filter_env, 1);
 	if (session.bezel_env[0])
 		setenv("NUUBOS_RA_BEZEL", session.bezel_env, 1);
+	if (session.bezel_console[0])
+		setenv("NUUBOS_RA_BEZEL_CONSOLE", session.bezel_console, 1);
 	if (session.bezel_theme)
 		setenv("NUUBOS_RA_THEME_BEZEL", SESSION_BEZEL, 1);
 	/* PanVK on Bifrost (Mali-G31) is not conformant: Mesa asks for this
@@ -6803,8 +6846,9 @@ static const char *launch_native(bool splore, const char *content)
 	session.fps = 0;
 	session.overlay_tick_ms = monotonic_ms() + OVERLAY_TICK_MS;
 	session.fast_forward = false;
-	session.cpu_level = full_clock_system(session.system) ? GAME_CPU_LEVELS - 1 : 0;
+	session.cpu_level = full_clock_system(session.system) ? GAME_CPU_FULL : 0;
 	game_cpu_grace(GAME_CPU_START_GRACE_MS);
+	game_cpu_update();
 	session.started_ms = monotonic_ms();
 	log_msg("emud: launch game=%s system=%s core=%s pid=%d user=%s native=1 splore=%d",
 		session.game, session.system, session.core, (int)pid, session.user,
@@ -7383,6 +7427,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	session.cpu_level = first_cpu_level(session.system, overrides.cpu_level);
 	session.cpu_behind = session.cpu_good = 0;
 	game_cpu_grace(GAME_CPU_START_GRACE_MS);
+	game_cpu_update();
 	session.started_ms = monotonic_ms();
 	copy_text(session.net_launch, sizeof(session.net_launch), net_address[0] ? "connect" : net);
 	/* The user's cheats for the game (never with netplay or hardcore).

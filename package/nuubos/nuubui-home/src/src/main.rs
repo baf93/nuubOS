@@ -361,6 +361,7 @@ fn load_i18n_catalog(code: &str) -> Vec<SharedString> {
 }
 
 fn apply_language(ui: &HomeWindow, code: &str) {
+    nuubos_quick_menu::set_language(code);
     let values = load_i18n_catalog(code);
     if !values.is_empty() {
         ui.set_i18n_strings(ModelRc::from(Rc::new(VecModel::from(values))));

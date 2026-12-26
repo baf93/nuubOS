@@ -103,7 +103,10 @@ apply_limits()
 	# A running game that keeps its frame rate with less (nuubos-emud,
 	# frame-rate aware limit; the file is gone when no game runs).
 	GAME_CPU_MAX="$(cat "$GAME_CPU_MAX_FILE" 2>/dev/null)"
+	CPU_MIN="$(cat "$CPU_POLICY/cpuinfo_min_freq")"
 	case "$GAME_CPU_MAX" in
+		# A game whose frames come late when the clock goes down between them.
+		hold) [ -e /run/nuubos/screen-off ] || CPU_MIN="$CPU_MAX" ;;
 		''|*[!0-9]*) ;;
 		*)
 			if [ "$GAME_CPU_MAX" -gt 0 ] && [ "$CPU_MAX" -gt "$GAME_CPU_MAX" ]; then
@@ -113,6 +116,7 @@ apply_limits()
 	esac
 
 	echo "$CPU_MAX" > "$CPU_POLICY/scaling_max_freq" || return 1
+	echo "$CPU_MIN" > "$CPU_POLICY/scaling_min_freq" || return 1
 	echo "$GPU_MAX" > "$GPU_DEVFREQ/max_freq" || return 1
 
 	return 0

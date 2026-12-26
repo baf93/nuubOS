@@ -104,6 +104,8 @@ define NUUBOS_EMULATION_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/nuubos/emulation/shaders/bezel-logo.png
 	$(INSTALL) -D -m 0644 $(@D)/display.conf \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/display.conf
+	$(INSTALL) -D -m 0644 $(@D)/bezels.conf \
+		$(TARGET_DIR)/usr/share/nuubos/emulation/bezels.conf
 	$(INSTALL) -D -m 0644 $(@D)/nes-pal.conf \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/nes-pal.conf
 	$(INSTALL) -D -m 0644 "$(@D)/autoconfig/udev/nuubOS Gamepad.cfg" \

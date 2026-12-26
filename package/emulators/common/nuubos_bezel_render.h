@@ -265,6 +265,569 @@ static void nb_default_render(uint8_t *out, int W, int H,
 }
 
 /*
+ * The console of the system around its game: its shell, the glass of its
+ * screen, its stripes, d-pad or stick at the left and buttons at the right,
+ * without any maker's name or logo. Drawn from one line of bezels.conf (what
+ * the fields are is said there), which emud hands over in
+ * NUUBOS_RA_BEZEL_CONSOLE; without it nuubOS's plain bezel above is used.
+ */
+#define NB_COLOURS 6
+static struct
+{
+   bool parsed, on;
+   float body[3], glass[3];
+   bool has_glass;
+   char finish[12], left[12], right[12];
+   int buttons, stripes;
+   float button[NB_COLOURS][3], stripe[NB_COLOURS][3];
+} nb_con;
+
+static bool nb_hex(const char *s, float *c)
+{
+   unsigned v;
+   if (*s != '#' || sscanf(s + 1, "%6x", &v) != 1)
+      return false;
+   c[0] = ((v >> 16) & 0xFF) / 255.0f;
+   c[1] = ((v >> 8) & 0xFF) / 255.0f;
+   c[2] = (v & 0xFF) / 255.0f;
+   return true;
+}
+
+static int nb_hexes(const char *s, float c[NB_COLOURS][3])
+{
+   int n = 0;
+   while (s && n < NB_COLOURS && nb_hex(s, c[n]))
+   {
+      n++;
+      if ((s = strchr(s, ',')))
+         s++;
+   }
+   return n;
+}
+
+static void nb_console_parse(void)
+{
+   const char *env = getenv("NUUBOS_RA_BEZEL_CONSOLE");
+   char f[7][64];
+
+   nb_con.parsed = true;
+   memset(f, 0, sizeof(f));
+   if (!env || sscanf(env, "%63[^|]|%63[^|]|%63[^|]|%63[^|]|%63[^|]|%63[^|]|%63[^|\n]",
+            f[0], f[1], f[2], f[3], f[4], f[5], f[6]) < 6 || !nb_hex(f[0], nb_con.body))
+      return;
+   nb_con.has_glass = nb_hex(f[1], nb_con.glass);
+   snprintf(nb_con.finish, sizeof(nb_con.finish), "%.11s", f[2]);
+   snprintf(nb_con.left, sizeof(nb_con.left), "%.11s", f[3]);
+   snprintf(nb_con.right, sizeof(nb_con.right), "%.11s", f[4]);
+   nb_con.buttons = nb_hexes(f[5], nb_con.button);
+   nb_con.stripes = nb_hexes(f[6], nb_con.stripe);
+   nb_con.on = true;
+}
+
+/* What everything is painted on: the screen without the picture. */
+struct nb_canvas { uint8_t *out; int W, H; float ox, oy, sw, sh, u; };
+
+static bool nb_in_picture(float px, float py, float ox, float oy, float sw, float sh);
+static void nb_put(uint8_t *o, const float *rgb, float a);
+
+/* A rounded box (a disc when hw = hh = r) turned by ROT, from colour A at its
+ * top to B at its bottom; SOFT > 1 blurs its edge (shadows, glows). */
+static void nb_box(const struct nb_canvas *c, float cx, float cy, float hw, float hh, float r,
+      float rot, const float *a, const float *b, float alpha, float soft)
+{
+   float co = cosf(rot), si = sinf(rot), e = soft + 1.0f;
+   float ex = fabsf(hw * co) + fabsf(hh * si) + e, ey = fabsf(hw * si) + fabsf(hh * co) + e;
+   int x0 = (int)fmaxf(cx - ex, 0.0f), x1 = (int)fminf(cx + ex + 1.0f, c->W);
+   int y0 = (int)fmaxf(cy - ey, 0.0f), y1 = (int)fminf(cy + ey + 1.0f, c->H), x, y;
+
+   for (y = y0; y < y1; y++)
+      for (x = x0; x < x1; x++)
+      {
+         float px = x + 0.5f - cx, py = y + 0.5f - cy, rgb[3], d;
+         float lx = px * co + py * si, ly = -px * si + py * co;
+
+         if (nb_in_picture(x + 0.5f, y + 0.5f, c->ox, c->oy, c->sw, c->sh))
+            continue;
+         d = 0.5f - nb_round_box(lx, ly, hw, hh, r) / soft;
+         if (d <= 0.0f)
+            continue;
+         memcpy(rgb, a, sizeof(rgb));
+         nb_mix(rgb, b, nb_clamp(0.5f + py / (2.0f * (ey - e)), 0.0f, 1.0f));
+         nb_put(c->out + ((size_t)y * c->W + x) * 4, rgb, (d < 1.0f ? d : 1.0f) * alpha);
+      }
+}
+
+static const float nb_black[3] = { 0.0f, 0.0f, 0.0f }, nb_white[3] = { 1.0f, 1.0f, 1.0f };
+
+/* C made lighter (K > 0) or darker (K < 0). */
+static void nb_tone(float *out, const float *c, float k)
+{
+   memcpy(out, c, sizeof(float) * 3);
+   nb_mix(out, k > 0.0f ? nb_white : nb_black, fabsf(k));
+}
+
+static float nb_light(const float *c) { return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2]; }
+
+/* A button of radius R standing out of the shell (hw > r: a pill). */
+static void nb_button(const struct nb_canvas *c, float x, float y, float hw, float r, float rot, const float *col)
+{
+   float hi[3], lo[3];
+   nb_tone(hi, col, 0.16f); nb_tone(lo, col, -0.30f);
+   nb_box(c, x, y + r * 0.22f, hw + r * 0.12f, r * 1.12f, r * 1.12f, rot, nb_black, nb_black, 0.45f, r * 0.5f + 1.0f);
+   nb_box(c, x, y, hw + r * 0.10f, r * 1.10f, r * 1.10f, rot, nb_black, nb_black, 0.55f, 1.0f);
+   nb_box(c, x, y, hw, r, r, rot, hi, lo, 1.0f, 1.0f);
+   nb_box(c, x, y, hw - r * 0.16f, r * 0.84f, r * 0.84f, rot, lo, hi, 0.55f, 1.0f);
+   nb_box(c, x - r * 0.18f, y - r * 0.40f, hw - r * 0.62f, r * 0.24f, r * 0.24f, rot, nb_white, nb_white, 0.20f, r * 0.3f + 1.0f);
+}
+
+/* A dent in the shell the buttons stand in. */
+static void nb_dent(const struct nb_canvas *c, float x, float y, float hw, float hh, float r, float rot)
+{
+   nb_box(c, x, y + 1.2f * c->u, hw, hh, r, rot, nb_white, nb_white, 0.10f, 1.0f);
+   nb_box(c, x, y, hw, hh, r, rot, nb_black, nb_black, 0.20f, 1.0f);
+}
+
+static void nb_cross(const struct nb_canvas *c, float x, float y, float s, const float *col)
+{
+   float a = s * 0.46f, w = s * 0.155f, r = w * 0.35f, hi[3], lo[3], k;
+   int i;
+   nb_tone(hi, col, 0.12f); nb_tone(lo, col, -0.25f);
+   nb_dent(c, x, y, s * 0.5f, s * 0.5f, s * 0.5f, 0.0f);
+   k = s * 0.035f;
+   nb_box(c, x, y + k, a, w, r, 0.0f, nb_black, nb_black, 0.6f, k * 2.0f + 1.0f);
+   nb_box(c, x, y + k, w, a, r, 0.0f, nb_black, nb_black, 0.6f, k * 2.0f + 1.0f);
+   nb_box(c, x, y, w, a, r, 0.0f, hi, lo, 1.0f, 1.0f);
+   nb_box(c, x, y, a, w, r, 0.0f, hi, lo, 1.0f, 1.0f);
+   nb_box(c, x, y, w * 0.9f, a * 0.95f, r, 0.0f, hi, lo, 1.0f, 1.0f);
+   /* the middle and a groove on each arm */
+   nb_box(c, x, y, w * 0.62f, w * 0.62f, w * 0.62f, 0.0f, lo, hi, 0.8f, 1.0f);
+   for (i = 0; i < 4; i++)
+   {
+      float dx = i == 0 ? -1.0f : i == 1 ? 1.0f : 0.0f, dy = i == 2 ? -1.0f : i == 3 ? 1.0f : 0.0f;
+      float t = a * 0.72f, l = w * 0.42f, h = fmaxf(w * 0.09f, 0.5f);
+      nb_box(c, x + dx * t, y + dy * t, dx != 0.0f ? h : l, dx != 0.0f ? l : h, h, 0.0f, nb_black, nb_black, 0.45f, 1.0f);
+   }
+}
+
+/* A thumb stick seen from above. */
+static void nb_stick(const struct nb_canvas *c, float x, float y, float s, const float *col)
+{
+   float hi[3], lo[3];
+   nb_tone(hi, col, 0.18f); nb_tone(lo, col, -0.35f);
+   nb_dent(c, x, y, s * 0.5f, s * 0.5f, s * 0.5f, 0.0f);
+   nb_box(c, x, y, s * 0.44f, s * 0.44f, s * 0.44f, 0.0f, nb_black, nb_black, 0.55f, 1.0f);
+   nb_box(c, x, y + s * 0.05f, s * 0.36f, s * 0.36f, s * 0.36f, 0.0f, nb_black, nb_black, 0.6f, s * 0.12f + 1.0f);
+   nb_box(c, x, y, s * 0.33f, s * 0.33f, s * 0.33f, 0.0f, hi, lo, 1.0f, 1.0f);
+   nb_box(c, x, y, s * 0.25f, s * 0.25f, s * 0.25f, 0.0f, lo, hi, 1.0f, 1.0f);
+   nb_box(c, x, y, s * 0.17f, s * 0.17f, s * 0.17f, 0.0f, lo, hi, 0.7f, 1.0f);
+}
+
+/* An arcade ball top on its plate. */
+static void nb_ball(const struct nb_canvas *c, float x, float y, float s, const float *col)
+{
+   float hi[3], lo[3], g[3] = { 0.42f, 0.43f, 0.46f }, d[3] = { 0.10f, 0.10f, 0.12f };
+   nb_tone(hi, col, 0.25f); nb_tone(lo, col, -0.45f);
+   nb_box(c, x, y + s * 0.16f, s * 0.40f, s * 0.30f, s * 0.16f, 0.0f, nb_black, nb_black, 0.35f, s * 0.08f + 1.0f);
+   nb_box(c, x, y + s * 0.14f, s * 0.24f, s * 0.24f, s * 0.24f, 0.0f, d, nb_black, 1.0f, 1.0f);
+   nb_box(c, x, y + s * 0.03f, s * 0.045f, s * 0.16f, s * 0.02f, 0.0f, g, d, 1.0f, 1.0f);
+   nb_box(c, x, y - s * 0.16f, s * 0.225f, s * 0.225f, s * 0.225f, 0.0f, hi, lo, 1.0f, 1.0f);
+   nb_box(c, x - s * 0.07f, y - s * 0.25f, s * 0.07f, s * 0.05f, s * 0.05f, -0.5f, nb_white, nb_white, 0.55f, s * 0.05f + 1.0f);
+}
+
+/* The joystick of the first home consoles: a square base, a black stick, one
+ * button in the corner. */
+static void nb_joystick(const struct nb_canvas *c, float x, float y, float s, const float *col)
+{
+   float hi[3] = { 0.20f, 0.20f, 0.21f }, lo[3] = { 0.07f, 0.07f, 0.08f }, g[3] = { 0.30f, 0.30f, 0.31f };
+   nb_box(c, x, y + s * 0.04f, s * 0.44f, s * 0.44f, s * 0.07f, 0.0f, nb_black, nb_black, 0.5f, s * 0.08f + 1.0f);
+   nb_box(c, x, y, s * 0.42f, s * 0.42f, s * 0.06f, 0.0f, hi, lo, 1.0f, 1.0f);
+   nb_button(c, x - s * 0.28f, y - s * 0.28f, s * 0.075f, s * 0.075f, 0.0f, col);
+   nb_box(c, x + s * 0.05f, y + s * 0.05f, s * 0.24f, s * 0.24f, s * 0.24f, 0.0f, lo, hi, 1.0f, 1.0f);
+   nb_box(c, x + s * 0.05f, y + s * 0.05f, s * 0.17f, s * 0.17f, s * 0.17f, 0.0f, hi, lo, 1.0f, 1.0f);
+   nb_box(c, x + s * 0.05f, y + s * 0.04f, s * 0.085f, s * 0.085f, s * 0.085f, 0.0f, g, lo, 1.0f, 1.0f);
+}
+
+/* A knob to turn. */
+static void nb_knob(const struct nb_canvas *c, float x, float y, float s, const float *col)
+{
+   float hi[3], lo[3], p[3] = { 0.92f, 0.92f, 0.90f };
+   int i;
+   nb_tone(hi, col, 0.2f); nb_tone(lo, col, -0.4f);
+   for (i = -4; i <= 4; i++)
+      nb_box(c, x + s * 0.47f * sinf(i * 0.6f), y - s * 0.47f * cosf(i * 0.6f), s * 0.012f + 0.4f, s * 0.03f, 0.0f, i * 0.6f, p, p, 0.55f, 1.0f);
+   nb_box(c, x, y + s * 0.04f, s * 0.40f, s * 0.40f, s * 0.40f, 0.0f, nb_black, nb_black, 0.5f, s * 0.08f + 1.0f);
+   nb_box(c, x, y, s * 0.38f, s * 0.38f, s * 0.38f, 0.0f, hi, lo, 1.0f, 1.0f);
+   nb_box(c, x, y, s * 0.29f, s * 0.29f, s * 0.29f, 0.0f, lo, hi, 1.0f, 1.0f);
+   nb_box(c, x + s * 0.12f, y - s * 0.17f, s * 0.02f + 0.4f, s * 0.12f, s * 0.02f, 0.62f, p, p, 0.95f, 1.0f);
+}
+
+/* Slots of a loudspeaker, leaning like on the handhelds. */
+static void nb_grille(const struct nb_canvas *c, float x, float y, float s)
+{
+   float t = fmaxf(s * 0.030f, 0.8f);
+   int i;
+   for (i = -3; i <= 3; i++)
+   {
+      float l = s * (0.40f - 0.018f * i * i);
+      nb_box(c, x + i * s * 0.125f + t * 0.5f, y + t * 0.5f, t, l, t, 0.42f, nb_white, nb_white, 0.10f, 1.0f);
+      nb_box(c, x + i * s * 0.125f, y, t, l, t, 0.42f, nb_black, nb_black, 0.60f, 1.0f);
+   }
+}
+
+/* Rows of keys: ROWS x COLS, the function keys in the second colour. */
+static void nb_keys(const struct nb_canvas *c, float x, float y, float w, float h, int cols, int rows,
+      const float *col, const float *fn)
+{
+   float kw = w / cols, kh = h / rows;
+   int i, j;
+   nb_dent(c, x, y, w * 0.5f + kw * 0.12f, h * 0.5f + kh * 0.12f, kw * 0.2f, 0.0f);
+   for (j = 0; j < rows; j++)
+      for (i = 0; i < cols; i++)
+      {
+         const float *k = (cols > 4 && (i == 0 || (i == cols - 1))) ? fn : col;
+         float hi[3], lo[3], kx = x - w * 0.5f + (i + 0.5f) * kw, ky = y - h * 0.5f + (j + 0.5f) * kh;
+         nb_tone(hi, k, 0.10f); nb_tone(lo, k, -0.35f);
+         nb_box(c, kx, ky + kh * 0.04f, kw * 0.44f, kh * 0.44f, kw * 0.12f, 0.0f, nb_black, nb_black, 0.55f, 1.5f);
+         nb_box(c, kx, ky, kw * 0.42f, kh * 0.42f, kw * 0.10f, 0.0f, lo, lo, 1.0f, 1.0f);
+         nb_box(c, kx, ky - kh * 0.05f, kw * 0.32f, kh * 0.31f, kw * 0.09f, 0.0f, k, hi, 1.0f, 1.0f);
+      }
+}
+
+/* A disc, with the colours light makes on it. */
+static void nb_disc(const struct nb_canvas *c, float x, float y, float s)
+{
+   float r = s * 0.46f;
+   int px, py;
+   nb_box(c, x, y + s * 0.03f, r, r, r, 0.0f, nb_black, nb_black, 0.5f, s * 0.08f + 1.0f);
+   for (py = (int)fmaxf(y - r - 1.0f, 0.0f); py < y + r + 1.0f && py < c->H; py++)
+      for (px = (int)fmaxf(x - r - 1.0f, 0.0f); px < x + r + 1.0f && px < c->W; px++)
+      {
+         float dx = px + 0.5f - x, dy = py + 0.5f - y, d = sqrtf(dx * dx + dy * dy), t, l, rgb[3];
+         if (d > r + 0.5f || nb_in_picture(px + 0.5f, py + 0.5f, c->ox, c->oy, c->sw, c->sh))
+            continue;
+         t = 2.0f * atan2f(dy, dx);
+         l = 0.62f + 0.18f * cosf(t + 0.9f) + 0.10f * cosf(2.0f * t + 1.0f);
+         rgb[0] = l + 0.12f * cosf(t + d / r * 3.0f);
+         rgb[1] = l + 0.12f * cosf(t + d / r * 3.0f + 2.1f);
+         rgb[2] = l + 0.12f * cosf(t + d / r * 3.0f + 4.2f) + 0.03f;
+         if (d < r * 0.34f)
+            rgb[0] = rgb[1] = rgb[2] = d < r * 0.13f ? 0.08f : d < r * 0.30f ? 0.70f : 0.45f;
+         nb_put(c->out + ((size_t)py * c->W + px) * 4, rgb, nb_clamp(r + 0.5f - d, 0.0f, 1.0f) * 0.92f);
+      }
+}
+
+/* What stands at one end: NAME in a box S high and at most W wide. */
+static float nb_part_wide(const char *name)
+{
+   return !strcmp(name, "keys") ? 1.95f : !strcmp(name, "arcade6") ? 1.35f : !strcmp(name, "abc") ||
+      !strcmp(name, "abcxyz") || !strcmp(name, "abc64") ? 1.25f : 1.0f;
+}
+
+static void nb_part(const struct nb_canvas *c, const char *name, float x, float y, float s)
+{
+   static const float dark[3] = { 0.13f, 0.13f, 0.15f };
+   int n = nb_con.buttons, i;
+   const float *k[NB_COLOURS];
+
+   for (i = 0; i < NB_COLOURS; i++)
+      k[i] = n ? nb_con.button[i % n] : dark;
+   if (!strcmp(name, "dpad"))
+   {
+      /* seen on a black shell too */
+      float d[3];
+      nb_tone(d, dark, nb_light(nb_con.body) < 0.28f ? 0.17f : 0.0f);
+      nb_cross(c, x, y, s, d);
+   }
+   else if (!strcmp(name, "dpadgrey"))
+   {
+      float g[3] = { 0.42f, 0.42f, 0.45f };
+      nb_cross(c, x, y, s, g);
+   }
+   else if (!strcmp(name, "stick"))
+      nb_stick(c, x, y, s, k[n - 1 > 0 ? n - 1 : 0]);
+   else if (!strcmp(name, "ball"))
+      nb_ball(c, x, y, s, k[0]);
+   else if (!strcmp(name, "joystick"))
+      nb_joystick(c, x, y, s, k[0]);
+   else if (!strcmp(name, "knob"))
+      nb_knob(c, x, y, s, k[0]);
+   else if (!strcmp(name, "grille"))
+      nb_grille(c, x, y, s);
+   else if (!strcmp(name, "disc"))
+      nb_disc(c, x, y, s);
+   else if (!strcmp(name, "keys"))
+      nb_keys(c, x, y, s * 1.85f, s * 0.90f, 7, 4, k[0], k[1]);
+   else if (!strcmp(name, "keypad"))
+      nb_keys(c, x, y, s * 0.72f, s * 0.94f, 3, 4, k[0], k[1]);
+   else if (!strcmp(name, "ab"))
+   {
+      /* two on a slope, in a dent as long as them */
+      nb_dent(c, x, y, s * 0.47f, s * 0.235f, s * 0.235f, -0.42f);
+      nb_button(c, x - s * 0.225f, y + s * 0.10f, s * 0.175f, s * 0.175f, 0.0f, k[0]);
+      nb_button(c, x + s * 0.225f, y - s * 0.10f, s * 0.175f, s * 0.175f, 0.0f, k[1]);
+   }
+   else if (!strcmp(name, "ab2"))
+   {
+      /* two side by side, each in its light square */
+      float g[3] = { 0.72f, 0.71f, 0.68f };
+      for (i = 0; i < 2; i++)
+      {
+         float bx = x + (i ? 0.245f : -0.245f) * s;
+         nb_box(c, bx, y, s * 0.215f, s * 0.215f, s * 0.03f, 0.0f, g, g, 0.95f, 1.0f);
+         nb_button(c, bx, y, s * 0.155f, s * 0.155f, 0.0f, k[i]);
+      }
+   }
+   else if (!strcmp(name, "abxy"))
+   {
+      float d = s * 0.29f, r = s * 0.155f;
+      nb_dent(c, x, y, s * 0.5f, s * 0.5f, s * 0.5f, 0.0f);
+      nb_button(c, x, y - d, r, r, 0.0f, k[0]);
+      nb_button(c, x - d, y, r, r, 0.0f, k[1]);
+      nb_button(c, x + d, y, r, r, 0.0f, k[2]);
+      nb_button(c, x, y + d, r, r, 0.0f, k[3]);
+   }
+   else if (!strcmp(name, "abc") || !strcmp(name, "abcxyz"))
+   {
+      bool six = name[3] != 0;
+      for (i = 0; i < 3; i++)
+      {
+         float bx = x + (i - 1) * s * 0.39f, by = y + (1 - i) * s * 0.11f;
+         nb_button(c, bx, by + (six ? s * 0.17f : 0.0f), s * 0.165f, s * 0.165f, 0.0f, k[i]);
+         if (six)
+            nb_button(c, bx - s * 0.03f, by - s * 0.23f, s * 0.115f, s * 0.115f, 0.0f, k[3 + i]);
+      }
+   }
+   else if (!strcmp(name, "abc64"))
+   {
+      /* two large and four small ones */
+      float d = s * 0.135f, cx = x + s * 0.34f, cy = y - s * 0.16f;
+      nb_button(c, x - s * 0.13f, y + s * 0.24f, s * 0.15f, s * 0.15f, 0.0f, k[0]);
+      nb_button(c, x - s * 0.36f, y + s * 0.02f, s * 0.15f, s * 0.15f, 0.0f, k[1]);
+      for (i = 0; i < 4; i++)
+         nb_button(c, cx + (i == 0 ? -d : i == 1 ? d : 0.0f) * 1.3f, cy + (i == 2 ? -d : i == 3 ? d : 0.0f) * 1.3f,
+               s * 0.095f, s * 0.095f, 0.0f, k[2]);
+   }
+   else if (!strcmp(name, "arcade4"))
+      for (i = 0; i < 4; i++)
+         nb_button(c, x + (i - 1.5f) * s * 0.27f, y + (i == 0 ? 0.14f : i == 3 ? 0.02f : -0.08f) * s, s * 0.115f, s * 0.115f, 0.0f, k[i]);
+   else if (!strcmp(name, "arcade6"))
+      for (i = 0; i < 6; i++)
+         nb_button(c, x + ((i % 3) - 1) * s * 0.40f, y + (i < 3 ? -0.21f : 0.21f) * s - (i % 3 ? 0.04f * s : 0.0f),
+               s * 0.155f, s * 0.155f, 0.0f, k[i]);
+   else if (!strcmp(name, "pills"))
+      for (i = 0; i < 2; i++)
+      {
+         float bx = x + (i ? 0.24f : -0.24f) * s;
+         nb_dent(c, bx, y, s * 0.20f, s * 0.085f, s * 0.085f, -0.42f);
+         nb_box(c, bx, y, s * 0.15f, s * 0.045f, s * 0.045f, -0.42f, dark, nb_black, 0.95f, 1.0f);
+      }
+}
+
+/* The word, dark on a light shell. */
+static void nb_word(const struct nb_canvas *c, bool vertical, float cx, float cy, float maxw, float maxh, float maxk)
+{
+   const float lw = (float)nuubos_bezel.logo.width, lh = (float)nuubos_bezel.logo.height;
+   float text[3], accent[3], k, w, h, lx, ly, body = nb_light(nb_con.body);
+   int x, y;
+
+   if (lw <= 0.0f)
+      return;
+   k = floorf(fminf(fminf(maxw / (vertical ? lh : lw), maxh / (vertical ? lw : lh)), maxk));
+   if (k < 2.0f)
+      return;
+   memcpy(text, nuubos_bezel.text, sizeof(text));
+   memcpy(accent, nuubos_bezel.accent, sizeof(accent));
+   if (body > 0.44f)
+   {
+      nb_tone(nuubos_bezel.text, nb_con.body, -0.72f);
+      if (nb_light(accent) > body - 0.25f)
+         nb_mix(nuubos_bezel.accent, nb_black, 0.45f);
+   }
+   else
+   {
+      if (nb_light(text) < body + 0.25f)
+         nb_tone(nuubos_bezel.text, nb_con.body, 0.72f);
+      if (nb_light(accent) < body + 0.22f)
+         nb_mix(nuubos_bezel.accent, nb_white, 0.40f);
+   }
+   w = (vertical ? lh : lw) * k; h = (vertical ? lw : lh) * k;
+   lx = floorf(cx - w * 0.5f); ly = floorf(cy - h * 0.5f);
+   for (y = (int)fmaxf(ly, 0.0f); y < (int)(ly + h) && y < c->H; y++)
+      for (x = (int)fmaxf(lx, 0.0f); x < (int)(lx + w) && x < c->W; x++)
+      {
+         float px = x + 0.5f, py = y + 0.5f, rgb[3], a;
+         if (nb_in_picture(px, py, c->ox, c->oy, c->sw, c->sh))
+            continue;
+         a = vertical ? nb_logo(ly + h - py, px - lx, k, rgb) : nb_logo(px - lx, py - ly, k, rgb);
+         if (a > 0.0f)
+            nb_put(c->out + ((size_t)y * c->W + x) * 4, rgb, a);
+      }
+   memcpy(nuubos_bezel.text, text, sizeof(text));
+   memcpy(nuubos_bezel.accent, accent, sizeof(accent));
+}
+
+/* The same number for the same place, 0..1. */
+static float nb_noise(int x, int y)
+{
+   unsigned n = (unsigned)x * 374761393u + (unsigned)y * 668265263u;
+   n = (n ^ (n >> 13)) * 1274126177u;
+   return ((n ^ (n >> 16)) & 0xFFFF) / 65535.0f;
+}
+
+static float nb_noise_smooth(float x, float y)
+{
+   int ix = (int)floorf(x), iy = (int)floorf(y);
+   float fx = x - ix, fy = y - iy;
+   float a = nb_noise(ix, iy) * (1.0f - fx) + nb_noise(ix + 1, iy) * fx;
+   float b = nb_noise(ix, iy + 1) * (1.0f - fx) + nb_noise(ix + 1, iy + 1) * fx;
+   return a * (1.0f - fy) + b * fy;
+}
+
+/* The shell and the glass. */
+static void nb_shell(const struct nb_canvas *c, float g)
+{
+   const bool wood = !strcmp(nb_con.finish, "wood"), ridges = !strcmp(nb_con.finish, "ridges");
+   const float u = c->u, cx = c->ox + c->sw * 0.5f, cy = c->oy + c->sh * 0.5f;
+   int x, y;
+
+   for (y = 0; y < c->H; y++)
+   {
+      float py = y + 0.5f, v = py / c->H, row = 1.05f - 0.20f * v;
+      if (ridges)
+      {
+         float t = fmodf(py, 7.0f * u) / u;
+         row *= t < 1.2f ? 0.72f : t < 2.2f ? 1.10f : 1.0f;
+      }
+      for (x = 0; x < c->W; x++)
+      {
+         float px = x + 0.5f, col[3], shade = row, d;
+
+         if (nb_in_picture(px, py, c->ox, c->oy, c->sw, c->sh))
+            continue;
+         if (wood)
+         {
+            float n = nb_noise_smooth(px / (90.0f * u), py / (5.0f * u));
+            shade *= 0.74f + 0.34f * n + 0.10f * nb_noise_smooth(px / (30.0f * u), py / (1.3f * u))
+               - 0.16f * nb_smooth(0.86f, 1.0f, fabsf(sinf((py / u + 14.0f * n) * 0.23f)));
+         }
+         else
+            shade += 0.030f * (nb_noise(x, y) - 0.5f); /* the grain of plastic */
+         col[0] = nb_con.body[0] * shade; col[1] = nb_con.body[1] * shade; col[2] = nb_con.body[2] * shade;
+         d = nb_round_box(px - cx, py - cy, c->sw * 0.5f + g, c->sh * 0.5f + g, g > 0.0f ? g * 0.9f : 1.0f);
+         if (nb_con.has_glass)
+         {
+            /* an edge of light, then the dark glass */
+            nb_mix(col, nb_white, 0.22f * (1.0f - nb_smooth(0.0f, 1.6f * u, fabsf(d - 0.8f * u))));
+            if (d < 1.0f)
+            {
+               float gl[3], in = nb_round_box(px - cx, py - cy, c->sw * 0.5f, c->sh * 0.5f, 0.0f);
+               nb_tone(gl, nb_con.glass, 0.05f * (1.0f - v));
+               nb_mix(gl, nb_black, 0.75f * (1.0f - nb_smooth(0.0f, 3.0f * u, in)));
+               nb_mix(col, gl, nb_clamp(0.5f - d, 0.0f, 1.0f));
+            }
+         }
+         else
+         {
+            /* a slope down to the picture */
+            nb_mix(col, nb_black, 0.50f * (1.0f - nb_smooth(0.0f, 9.0f * u, d)));
+            nb_mix(col, nb_black, 0.85f * (1.0f - nb_smooth(0.0f, 2.0f * u, d)));
+         }
+         nb_put(c->out + ((size_t)y * c->W + x) * 4, col, 1.0f);
+      }
+   }
+}
+
+/* The lines of colour, along the edge of the glass; returns their height. */
+static float nb_lines(const struct nb_canvas *c, bool vertical, float at, float dir, float room)
+{
+   float t = 2.2f * c->u, gap = 1.0f * c->u;
+   int i, n = nb_con.stripes;
+   /* a quarter of the room at most */
+   while (n > 1 && (t + gap) * n > room * 0.25f)
+      n--;
+   for (i = 0; i < n; i++)
+   {
+      float p = at + dir * (gap + (t + gap) * i + t * 0.5f);
+      const float *k = nb_con.stripe[i];
+      if (vertical)
+         nb_box(c, p, c->H * 0.5f, t * 0.5f, c->H * 0.5f + 2.0f, 0.0f, 0.0f, k, k, 0.92f, 1.0f);
+      else
+         nb_box(c, c->W * 0.5f, p, c->W * 0.5f + 2.0f, t * 0.5f, 0.0f, 0.0f, k, k, 0.92f, 1.0f);
+   }
+   return n ? gap + (t + gap) * n : 0.0f;
+}
+
+/* The small keys between the hands: of a pad or a handheld only. */
+static bool nb_has_pills(void)
+{
+   return (!strncmp(nb_con.left, "dpad", 4) || !strcmp(nb_con.left, "stick")) && strncmp(nb_con.right, "key", 3);
+}
+
+static void nb_console_render(uint8_t *out, int W, int H, float ox, float oy, float sw, float sh)
+{
+   const float u = H / 480.0f;
+   struct nb_canvas c = { out, W, H, ox, oy, sw, sh, u };
+   float l = ox > 0.0f ? ox : 0.0f, r = W - ox - sw > 0.0f ? W - ox - sw : 0.0f;
+   float t = oy > 0.0f ? oy : 0.0f, b = H - oy - sh > 0.0f ? H - oy - sh : 0.0f;
+   float side = l < r ? l : r, band = t > b ? t : b, other = t > b ? b : t;
+   float most = side > band ? side : band;
+   float g = nb_con.has_glass ? fminf(9.0f * u, most * 0.14f) : 0.0f;
+
+   nb_shell(&c, g);
+   if (side >= 30.0f * u && side * sh >= band * sw)
+   {
+      /* room at the sides: the two hands of the console */
+      float room = side - g, line, s, w;
+      line = nb_lines(&c, true, l - g, -1.0f, room);
+      nb_lines(&c, true, ox + sw + g, 1.0f, room);
+      room -= line;
+      w = fmaxf(nb_part_wide(nb_con.left), 1.0f);
+      s = fminf(room * 0.86f / w, 120.0f * u);
+      nb_part(&c, nb_con.left, room * 0.5f, oy + sh * 0.36f, s);
+      if (!strcmp(nb_con.right, "keys")) /* too wide to be seen here */
+         strcpy(nb_con.right, "keypad");
+      w = fmaxf(nb_part_wide(nb_con.right), 1.0f);
+      s = fminf(room * 0.86f / w, 120.0f * u);
+      nb_part(&c, nb_con.right, W - room * 0.5f, oy + sh * 0.36f, s);
+      nb_part(&c, "grille", room * 0.5f, oy + sh * 0.78f, fminf(room * 0.62f, 60.0f * u));
+      nb_word(&c, true, W - room * 0.5f, oy + sh * 0.76f, room - 14.0f * u, sh * 0.40f, 5.0f * u);
+   }
+   else if (band >= 24.0f * u)
+   {
+      bool above = t > b;
+      float y0 = above ? 0.0f : oy + sh + g, y1 = above ? oy - g : (float)H;
+      float line = nb_lines(&c, false, above ? oy - g : oy + sh + g, above ? -1.0f : 1.0f, band - g);
+      float m, h, s, cy, wl, wr, edge, mid0, mid1;
+      if (above) y1 -= line; else y0 += line;
+      h  = y1 - y0;
+      cy = (y0 + y1) * 0.5f;
+      m  = h > 60.0f * u ? 7.0f * u : 3.0f * u;
+      s  = fminf(h - 2.0f * m, 132.0f * u);
+      wl = s * nb_part_wide(nb_con.left); wr = s * nb_part_wide(nb_con.right);
+      edge = fminf(m + h * 0.10f + 6.0f * u, 34.0f * u);
+      nb_part(&c, nb_con.left, edge + wl * 0.5f, cy, s);
+      nb_part(&c, nb_con.right, W - edge - wr * 0.5f, cy, s);
+      mid0 = edge + wl; mid1 = W - edge - wr;
+      if (other >= 26.0f * u)
+      {
+         /* room on the other side of the picture too: the word there, the two
+          * small keys between the hands */
+         float oy0 = above ? oy + sh + g : 0.0f, oh = other - g;
+         nb_word(&c, false, W * 0.5f, oy0 + oh * 0.5f, W * 0.5f, oh * 0.62f, 4.0f * u);
+         if (nb_has_pills() && mid1 - mid0 > s * 0.9f)
+            nb_part(&c, "pills", (mid0 + mid1) * 0.5f, cy + s * 0.18f, fminf(s * 0.8f, 80.0f * u));
+      }
+      else
+      {
+         float both = nb_has_pills() && h > 50.0f * u ? h * 0.13f : 0.0f;
+         nb_word(&c, false, (mid0 + mid1) * 0.5f, cy - both, (mid1 - mid0) * 0.86f, h * 0.66f, 4.0f * u);
+         if (both > 0.0f)
+            nb_part(&c, "pills", (mid0 + mid1) * 0.5f, cy + h * 0.24f, fminf(s * 0.55f, 70.0f * u));
+      }
+   }
+}
+
+/*
  * nuubOS theme bezel (patch 0019): the parts of the user's theme, read
  * from the file NUUBOS_RA_THEME_BEZEL names (written by emud for the
  * session, absolute paths, one part a line):
@@ -580,6 +1143,46 @@ static void nb_logo_in(uint8_t *out, int W, bool vertical,
       }
 }
 
+/* Decorations of the sides on a screen with no room there (a GBA game on a
+ * square screen: all of it is under the picture): the left one at the left end
+ * of the larger band above or below, the right one beside it; the middle of
+ * the band for one alone. A strip needs half the room (min) of a side: what is
+ * in it is seen at full width. Themes that decorate the top or the bottom say
+ * themselves what goes there. */
+static void nb_decors_in_strip(uint8_t *out, int W, float y, float gap, float u)
+{
+   float m = (gap < 60.0f * u ? 4.0f : 8.0f) * u, h = gap - 2.0f * m, x0 = m, x1 = W - m;
+   int n = 0, side, i;
+
+   if (h < 4.0f * u)
+      return;
+   for (i = 0; i < nb_theme.decors; i++)
+      n += nb_theme.decor[i].what[gap >= nb_theme.decor[i].min * 0.5f * u ? 0 : 1] != 0;
+   for (side = 0; side < 2; side++)
+      for (i = 0; i < nb_theme.decors; i++)
+      {
+         int pick = gap >= nb_theme.decor[i].min * 0.5f * u ? 0 : 1;
+         const struct texture_image *im = &nb_theme.decor[i].img[pick];
+         float w;
+         if (nb_theme.decor[i].side != side || nb_theme.decor[i].what[pick] != 1)
+            continue;
+         w = n > 1 ? fminf(h * im->width / im->height, W * 0.36f) : x1 - x0;
+         if (w > x1 - x0)
+            continue;
+         nb_image_in(out, W, im, side ? x1 - w : x0, y + m, w, h);
+         if (side) x1 -= w + m;
+         else      x0 += w + m;
+      }
+   for (i = 0; i < nb_theme.decors; i++)
+      if (nb_theme.decor[i].what[gap >= nb_theme.decor[i].min * 0.5f * u ? 0 : 1] == 2)
+      {
+         /* a thin strip: more of its height for the word */
+         float lh = h < 60.0f * u ? h * 1.4f : h;
+         nb_logo_in(out, W, false, x0, y + m + (h - lh) * 0.5f, x1 - x0, lh, u);
+         break;
+      }
+}
+
 static void nb_decors(uint8_t *out, int W, int H, float ox, float oy, float sw, float sh, float u)
 {
    const int *s = nb_theme.slice;
@@ -592,6 +1195,12 @@ static void nb_decors(uint8_t *out, int W, int H, float ox, float oy, float sw, 
    float m = 8.0f * u;
    int i;
 
+   for (i = 0; i < nb_theme.decors && nb_theme.decor[i].side < 2; i++);
+   if (i == nb_theme.decors && fmaxf(l, r) < 2.0f * m + 4.0f * u)
+   {
+      nb_decors_in_strip(out, W, t > b ? 0.0f : H - b, fmaxf(t, b), u);
+      return;
+   }
    for (i = 0; i < nb_theme.decors; i++)
    {
       int side = nb_theme.decor[i].side, pick, what;
@@ -678,7 +1287,11 @@ static void nuubos_bezel_render(uint8_t *out, int W, int H,
 
    if (!nb_theme.parsed)
       nb_theme_parse();
-   if (nb_theme.matte)
+   if (!nb_con.parsed)
+      nb_console_parse();
+   if (nb_con.on && !nb_theme.matte && !nb_theme.frame.pixels && !nb_theme.decors)
+      nb_console_render(out, W, H, ox, oy, sw, sh);
+   else if (nb_theme.matte)
       nb_matte(out, W, H, ox, oy, sw, sh, u);
    else
       nb_default_render(out, W, H, ox, oy, sw, sh);
