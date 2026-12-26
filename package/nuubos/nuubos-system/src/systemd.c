@@ -66,12 +66,13 @@
 #define NBITS(x) (((x) + LONG_BITS - 1) / LONG_BITS)
 #define MAX_CLIENTS 16
 
-#ifndef NUUBOS_PRODUCT_VERSION
-#define NUUBOS_PRODUCT_VERSION "unknown"
+/* Of the installed image (post-build.sh), never of this program: it is not
+ * compiled again for every image, and said "1.1.0, unknown" on a nightly. */
+#ifndef VERSION_LABEL_FILE
+#define VERSION_LABEL_FILE "/usr/share/nuubos/version-label"
 #endif
-
-#ifndef NUUBOS_BUILD_ID
-#define NUUBOS_BUILD_ID "unknown"
+#ifndef BUILD_ID_FILE
+#define BUILD_ID_FILE "/usr/share/nuubos/build-id"
 #endif
 
 enum profile_mode {
@@ -1509,7 +1510,7 @@ static void read_storage(struct storage_view *v)
 
 static void reply_status(int fd, const struct runtime_state *st)
 {
-    char ip[128],model[256],kernel[128];
+    char ip[128],model[256],kernel[128],label[96],build[128];
     struct storage_view sv;
     struct utsname un;
     long long cpu=read_cpu_freq_khz(),gpu=read_gpu_freq_hz();
@@ -1521,6 +1522,8 @@ static void reply_status(int fd, const struct runtime_state *st)
     read_memory_kib(&mem_total_kib,&mem_available_kib);
     read_ipv4(ip,sizeof(ip));
     if(read_text_file("/proc/device-tree/model",model,sizeof(model))!=0)snprintf(model,sizeof(model),"Unknown H700 device");
+    if(read_text_file(VERSION_LABEL_FILE,label,sizeof(label))!=0)snprintf(label,sizeof(label),"unknown");
+    if(read_text_file(BUILD_ID_FILE,build,sizeof(build))!=0)snprintf(build,sizeof(build),"unknown");
     if(uname(&un)==0)snprintf(kernel,sizeof(kernel),"%s",un.release);else snprintf(kernel,sizeof(kernel),"Unknown");
     read_storage(&sv);
     char buf[6144];
@@ -1585,7 +1588,7 @@ static void reply_status(int fd, const struct runtime_state *st)
         "lifecycle.lid=%s\n"
         "diagnostics.boots=%d\n"
         "diagnostics.active=%d\n",
-        NUUBOS_PRODUCT_VERSION,NUUBOS_BUILD_ID,
+        label,build,
         profile_name(st->cfg.requested_profile),
         profile_name(st->effective_profile),
         st->cfg.auto_battery_threshold,

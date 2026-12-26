@@ -18,6 +18,7 @@ mod getappui;
 mod qr;
 mod splash;
 mod splash_core;
+mod splash_words;
 mod steamlink;
 mod studio;
 mod storageui;
@@ -195,7 +196,6 @@ impl Default for BluetoothProductState {
 #[derive(Debug, Clone)]
 struct SystemSnapshot {
     version: String,
-    build: String,
     profile: String,
     effective_profile: String,
     auto_battery_threshold: i32,
@@ -233,7 +233,6 @@ impl Default for SystemSnapshot {
     fn default() -> Self {
         Self {
             version: "Unavailable".into(),
-            build: "Unavailable".into(),
             profile: "auto".into(),
             effective_profile: "auto".into(),
             auto_battery_threshold: 0,
@@ -664,7 +663,6 @@ fn parse_system_snapshot(reply: &str) -> SystemSnapshot {
         };
         match key {
             "nuubos.version" => s.version = value.to_owned(),
-            "nuubos.build" => s.build = value.to_owned(),
             "profile.requested" => s.profile = value.to_owned(),
             "profile.effective" => s.effective_profile = value.to_owned(),
             "auto_battery.threshold" => s.auto_battery_threshold = value.parse().unwrap_or(0),
@@ -712,7 +710,6 @@ fn human_bytes(value: u64) -> String {
 
 fn apply_system_snapshot(ui: &HomeWindow, s: &SystemSnapshot) {
     ui.set_system_version(s.version.clone().into());
-    ui.set_system_build(s.build.clone().into());
     ui.set_system_profile(s.profile.clone().into());
     ui.set_system_effective_profile(s.effective_profile.clone().into());
     ui.set_system_auto_battery_threshold(s.auto_battery_threshold);
@@ -6719,14 +6716,18 @@ fn prepare_splash(ui: &HomeWindow, mode: &str) {
     } else {
         splash::load_palette()
     };
-    ui.set_splash_image(splash::image(if leaving { "leave" } else { "boot" }, size.width, size.height, &palette));
     if leaving {
+        let text = ui.get_i18n_strings().row_data(if mode == "reboot" { 190 } else { 58 }).unwrap_or_default();
+        let (image, dots) = splash::leaving(&text, size.width, size.height, &palette);
+        ui.set_splash_image(image);
+        ui.set_splash_caption(if dots { "".into() } else { text });
         let (y, h, color) = splash::caption(size.width, size.height, &palette);
         ui.set_splash_caption_y(y / scale);
         ui.set_splash_caption_h(h / scale);
         ui.set_splash_caption_color(color);
         return;
     }
+    ui.set_splash_image(splash::image("boot", size.width, size.height, &palette));
     let (x, y, w, h) = splash::track(size.width, size.height);
     ui.set_splash_track_x(x / scale);
     ui.set_splash_track_y(y / scale);

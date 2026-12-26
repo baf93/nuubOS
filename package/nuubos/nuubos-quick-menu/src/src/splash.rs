@@ -12,10 +12,24 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 pub const BOOT_FILL_MS: u64 = 700;
 pub const BOOT_FADE_MS: u64 = 320;
 
-/// The raster for "boot" | "leave" | "reboot" | "poweroff" | "full" at physical size.
+/// The raster for "boot" | "reboot" | "poweroff" | "full" at physical size.
 pub fn image(mode: &str, width: u32, height: u32, palette: &Palette) -> Image {
     let (w, h) = (width.max(1), height.max(1));
-    let px = crate::splash_core::render(w as i32, h as i32, mode, palette);
+    picture(w, h, crate::splash_core::render(w as i32, h as i32, mode, palette))
+}
+
+/// Restart and Power Off: the start's picture with `text` in the motto's place
+/// and letters. false: no dots for this text, the caption has to be written.
+pub fn leaving(text: &str, width: u32, height: u32, palette: &Palette) -> (Image, bool) {
+    let (w, h) = (width.max(1), height.max(1));
+    let _ = std::fs::write(LEAVING_WORD, crate::splash_core::word_file(text).unwrap_or_default());
+    match crate::splash_core::leaving(w as i32, h as i32, text, palette) {
+        Some(px) => (picture(w, h, px), true),
+        None => (image("reboot", w, h, palette), false),
+    }
+}
+
+fn picture(w: u32, h: u32, px: Vec<u32>) -> Image {
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
     for (dst, v) in buffer.make_mut_slice().iter_mut().zip(px) {
         *dst = Rgba8Pixel { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8, a: 255 };
@@ -82,12 +96,14 @@ pub fn frame(t: u64) -> Frame {
     out
 }
 
-/// Restart and Power Off: where the word under the name goes, y and height in
+/// Restart and Power Off in a text without dots: where it goes, y and height in
 /// physical pixels, and its colour (the motto's place and colour at start).
 pub fn caption(width: u32, height: u32, palette: &Palette) -> (f32, f32, slint::Color) {
     let g = crate::splash_core::geometry(width.max(1) as i32, height.max(1) as i32);
-    (g.track_y8 as f32 / 8.0, g.cell as f32 * 3.0, color(crate::splash_core::motto_color(palette)))
+    (g.motto_y8 as f32 / 8.0, g.cell as f32 * 3.0, color(crate::splash_core::motto_color(palette)))
 }
 
+/// The word for nuubos-splash, which draws the very last picture.
+pub const LEAVING_WORD: &str = "/run/nuubos/leaving-word";
 /// Written once that picture is on the screen: nuubos-lifecycle-finalize goes on.
 pub const LEAVING_SHOWN: &str = "/run/nuubos/leaving-shown";

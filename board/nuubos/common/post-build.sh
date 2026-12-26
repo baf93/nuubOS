@@ -110,12 +110,15 @@ case "$NUUBOS_CHANNEL:$NUUBOS_BASE" in
     *) echo "VERSION $NUUBOS_BASE does not fit the $NUUBOS_CHANNEL channel" >&2; exit 1 ;;
 esac
 NUUBOS_BUILD="$(git -C "$NUUBOS_TOP" describe --always --dirty --abbrev=12 2>/dev/null || echo unknown)"
+NUUBOS_CODENAME="$(tr -d ' \n' < "$NUUBOS_TOP/CODENAME")"
+NUUBOS_LABEL="$("$NUUBOS_TOP/scripts/version-label.sh" "$NUUBOS_VERSION" "$NUUBOS_CODENAME")" || exit 1
 # Buildroot's /etc/os-release is a link to /usr/lib/os-release: replace both.
 rm -f "$TARGET_DIR/etc/os-release" "$TARGET_DIR/usr/lib/os-release"
 cat > "$TARGET_DIR/etc/os-release" <<OS_RELEASE_EOF
 NAME="nuubOS"
 ID=nuubos
 VERSION_ID=$NUUBOS_VERSION
+VERSION_CODENAME=$(printf '%s' "$NUUBOS_CODENAME" | tr A-Z a-z)
 BUILD_ID=$NUUBOS_BUILD
 PRETTY_NAME="nuubOS $NUUBOS_VERSION"
 HOME_URL="https://github.com/baf93/nuubOS"
@@ -123,6 +126,7 @@ OS_RELEASE_EOF
 ln -s ../../etc/os-release "$TARGET_DIR/usr/lib/os-release"
 mkdir -p "$TARGET_DIR/usr/share/nuubos"
 printf '%s\n' "$NUUBOS_BUILD" > "$TARGET_DIR/usr/share/nuubos/build-id"
+printf '%s\n' "$NUUBOS_LABEL" > "$TARGET_DIR/usr/share/nuubos/version-label"
 # OTA order (EPIC-048): a release is offered only above the running serial.
 echo "$NUUBOS_SERIAL" > "$TARGET_DIR/usr/share/nuubos/build-serial"
 # The bootloader (SPL + TF-A + U-Boot, one image for every H700 board) goes

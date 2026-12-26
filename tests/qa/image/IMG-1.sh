@@ -14,6 +14,8 @@ case "$LEVEL" in
 esac
 check "version $ver looks like a $LEVEL version" grep -qE -- "$pat" <<<"$ver"
 check "default update channel is $want (got $ch)" test "$ch" = "$want"
+label="$(cat "$T/usr/share/nuubos/version-label" 2>/dev/null)"
+check "the console shows $label" test "$label" = "$("$REPO/scripts/version-label.sh" "$ver" "$(cat "$REPO/CODENAME")")"
 [ -n "${QA_EXPECT_VERSION:-}" ] && check "version is $QA_EXPECT_VERSION" test "$ver" = "$QA_EXPECT_VERSION"
 img="$REPO/output/h700/images/nuubOS-anbernic-h700.img"
 check "image newer than the rootfs tree it was made from" test "$img" -nt "$T/usr/share/nuubos/build-id"

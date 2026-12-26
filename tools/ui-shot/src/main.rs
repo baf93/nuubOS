@@ -770,8 +770,7 @@ fn main() {
     ui.set_connectivity_wifi_active(true);
     ui.set_wifi_current_ssid("MyHome-5G".into());
     ui.set_system_storage_summary("SD1 • SD2".into());
-    ui.set_system_version("0.5".into());
-    ui.set_system_build("2026.10".into());
+    ui.set_system_version("1.1.0-20261224 • \"Beacon\"".into());
     ui.set_system_device_model("Anbernic RG40XX-V".into());
     ui.set_system_kernel("Linux 7.2.8".into());
     ui.set_system_cpu_clock("1.51 GHz".into());

@@ -1152,6 +1152,8 @@ export component QuickMenuWindow inherits Window {
     in-out property <image> splash-image;
     in-out property <float> splash-top-alpha: 0.0;
     /* Restart, Power Off: what is going on, under the name. */
+    /* Restart / Power Off when splash_words.rs has no dots for it. */
+    in-out property <string> splash-caption: "";
     in-out property <length> splash-caption-y;
     in-out property <length> splash-caption-h;
     in-out property <color> splash-caption-color;
@@ -2538,8 +2540,8 @@ export component QuickMenuWindow inherits Window {
             height: root.splash-caption-h;
             horizontal-alignment: center;
             vertical-alignment: center;
-            text: root.lifecycle-mode == "reboot" ? root.i18n-strings[190] : root.i18n-strings[58];
-            visible: root.lifecycle-mode != "" && root.lifecycle-mode != "boot";
+            text: root.splash-caption;
+            visible: root.splash-caption != "";
             color: root.splash-caption-color;
             font-family: Look.font-ui;
             font-size: self.height * 0.8;

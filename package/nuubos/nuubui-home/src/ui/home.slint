@@ -4743,6 +4743,8 @@ export component HomeWindow inherits Window {
     in-out property <float> splash-fill-to: 0.5;
     in-out property <float> splash-fill-alpha: 0.0;
     /* Restart, Power Off: what is going on, under the name. */
+    /* Restart / Power Off when splash_words.rs has no dots for it. */
+    in-out property <string> splash-caption: "";
     in-out property <length> splash-caption-y;
     in-out property <length> splash-caption-h;
     in-out property <color> splash-caption-color;
@@ -5416,7 +5418,6 @@ export component HomeWindow inherits Window {
     out property <int> power-battery-start: 6;
     out property <int> power-devices-start: root.power-battery-start + (root.system-charge-limit-supported ? 3 : 2);
     in-out property <string> system-version: root.i18n-strings[205];
-    in-out property <string> system-build: root.i18n-strings[205];
     in-out property <string> system-profile: "auto";
     in-out property <string> system-effective-profile: "auto";
     in-out property <int> system-auto-battery-threshold: 0;
@@ -8024,7 +8025,7 @@ export component HomeWindow inherits Window {
                 /* Live System Information. All rows are selectable for consistent
                  * controller navigation, but Confirm intentionally performs no action. */
                 for row[k] in root.settings-view == 21 ? [
-                    { title: "nuubOS", value: root.system-version + " • " + root.system-build },
+                    { title: "nuubOS", value: root.system-version },
                     { title: root.i18n-strings[98], value: root.system-device-model },
                     { title: root.i18n-strings[99], value: root.system-kernel },
                     { title: root.i18n-strings[100], value: root.battery-state == "absent" ? root.i18n-strings[1301] : root.battery-percent >= 0 ? root.battery-percent + "% • " + root.battery-state : root.i18n-strings[205] },
@@ -10627,8 +10628,8 @@ export component HomeWindow inherits Window {
             height: root.splash-caption-h;
             horizontal-alignment: center;
             vertical-alignment: center;
-            text: root.transition-mode == "reboot" ? root.i18n-strings[190] : root.i18n-strings[58];
-            visible: root.transition-mode != "" && root.transition-mode != "boot";
+            text: root.splash-caption;
+            visible: root.splash-caption != "";
             color: root.splash-caption-color;
             font-family: Look.font-ui;
             font-size: self.height * 0.8;

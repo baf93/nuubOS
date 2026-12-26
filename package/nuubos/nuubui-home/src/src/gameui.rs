@@ -994,9 +994,7 @@ fn build_rows(ui: &HomeWindow, st: &State, view: i32) -> Vec<(String, GenRow, bo
         }
         63 => {
             let get = |k: &str| st.update.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap_or_default();
-            let build = get("build");
-            rows.push(("info".into(), row(tr(ui, 485, "Version"),
-                if build.is_empty() { get("current") } else { format!("{} • {}", get("current"), build) }, String::new()), false));
+            rows.push(("info".into(), row(tr(ui, 485, "Version"), get("label"), String::new()), false));
 
             if get("provider") != "available" {
                 rows.push(("info".into(), row(tr(ui, 655, "Updates are not available in this build"), String::new(), String::new()), false));
@@ -1011,7 +1009,7 @@ fn build_rows(ui: &HomeWindow, st: &State, view: i32) -> Vec<(String, GenRow, bo
                 rows.push(("update-auto".into(), toggle(tr(ui, 992, "Check Automatically"), get("auto") == "1",
                     tr(ui, 993, "Once a day, when connected to Wi-Fi")), true));
                 let check_value = if st.busy { tr(ui, 488, "Checking…") }
-                    else if available { tr_arg(ui, 652, "nuubOS {0} available", &get("version")) }
+                    else if available { tr_arg(ui, 652, "nuubOS {0} available", &shown_version(&get("version"))) }
                     else if !st.update_result.is_empty() { st.update_result.clone() }
                     else { String::new() };
                 rows.push(("update-check".into(), row(tr(ui, 487, "Check for Updates"), check_value, String::new()), !st.busy));
@@ -3464,6 +3462,11 @@ pub fn open_update(ui: &HomeWindow) {
     refresh_update(ui);
 }
 
+/* A version as scripts/version-label.sh writes it. */
+fn shown_version(v: &str) -> String {
+    v.replace("-nightly.", "-").replace("-rc.", "-rc")
+}
+
 /* Release notes from the manifest (one line, "\n" = new line, "\\" = \):
  * the non-empty lines, bullets dropped. */
 fn release_notes(escaped: &str) -> Vec<String> {
@@ -3712,7 +3715,7 @@ fn page_confirm(ui: &HomeWindow, view: i32, key: &str) {
             let (version, notes) = STATE.with(|st| {
                 let st = st.borrow();
                 let get = |k: &str| st.update.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap_or_default();
-                (get("version"), get("notes"))
+                (shown_version(&get("version")), get("notes"))
             });
             let text = release_notes(&notes).iter().map(|l| format!("•  {l}")).collect::<Vec<_>>().join("\n\n");
             ui.set_notes_title(format!("{} • nuubOS {version}", tr(ui, 1005, "What's New")).into());

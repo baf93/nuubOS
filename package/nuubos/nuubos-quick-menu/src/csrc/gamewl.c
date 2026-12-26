@@ -521,15 +521,21 @@ static void hold_shm(struct surface *s, struct wl_resource *b)
 	wl_resource_add_destroy_listener(b, &s->shm_gone);
 }
 
+/* Upright size of what the CPU draws: the screen's, or the window's when that is
+ * larger (Steam Link's pages do not fit 720 pixels: 868), for the display to
+ * scale down whole (screen_place). */
+static int page_w, page_h;
+
 static struct buf *own_buf(void)
 {
+	int w = screen_turn() & 1 ? page_h : page_w, h = screen_turn() & 1 ? page_w : page_h;
 	for (int i = 0; i < OWN; i++) {
-		if (own[i]) { if (!own[i]->busy) return own[i]; continue; }
+		if (own[i] && own[i]->busy) continue;
+		if (own[i] && own[i]->width == w && own[i]->height == h) return own[i];
+		if (own[i]) { own[i]->keep = false; buf_free(own[i]); own[i] = NULL; }
 		struct buf *b = calloc(1, sizeof *b);
 		uint64_t at, size;
 		if (!b) return NULL;
-		bool side = screen_turn() & 1;
-		int w = side ? height : width, h = side ? width : height;
 		*b = (struct buf){ .fd = -1, .fd2 = -1, .format = DRM_FORMAT_XRGB8888, .width = w, .height = h, .keep = true };
 		if (drmModeCreateDumbBuffer(card, (uint32_t)w, (uint32_t)h, 32, 0, &b->handle, &b->stride, &size)) { free(b); return NULL; }
 		b->size = size;
@@ -554,7 +560,7 @@ static void size_of(struct surface *s, struct wl_shm_buffer *b, int *w, int *h)
 	*h = s->h ? s->h : wl_shm_buffer_get_height(b);
 }
 
-/* Row y of the screen: this surface at (ox, oy), then the ones above it. */
+/* Row y of the page: this surface at (ox, oy), then the ones above it. */
 static void draw_row(struct surface *s, int ox, int oy, int y, uint32_t *line)
 {
 	struct surface *c;
@@ -563,7 +569,7 @@ static void draw_row(struct surface *s, int ox, int oy, int y, uint32_t *line)
 	if (b) size_of(s, b, &w, &h);
 	if (b && y >= oy && y < oy + h) {
 		int bw = wl_shm_buffer_get_width(b), bh = wl_shm_buffer_get_height(b);
-		int x0 = ox < 0 ? 0 : ox, x1 = ox + w > width ? width : ox + w;
+		int x0 = ox < 0 ? 0 : ox, x1 = ox + w > page_w ? page_w : ox + w;
 		bool blend = wl_shm_buffer_get_format(b) == WL_SHM_FORMAT_ARGB8888;
 		/* A client that has cut its file short must not take nuubUI down:
 		 * libwayland turns the fault into that client's error. One pool at
@@ -597,25 +603,31 @@ static void draw(struct surface *root)
 	if (b && game != root) set_game(root);
 	/* A slow client's next one is drawn meanwhile. */
 	if (!b || waiting || (flying && !heavy())) return;
+	size_of(root, b, &w, &h);
+	bool big = (w > width || h > height) && w <= 2 * width && h <= 2 * height;
+	int pw = big ? w : width, ph = big ? h : height;
+	if (pw != page_w || ph != page_h) {
+		page_w = pw; page_h = ph;
+		input_size(page_w, page_h);
+	}
 	struct buf *o = own_buf();
 	int turn = screen_turn();
-	uint32_t *line = o ? malloc((size_t)width * 4) : NULL;
+	uint32_t *line = o ? malloc((size_t)page_w * 4) : NULL;
 	if (!line) return;
 	root->dirty = false;
-	size_of(root, b, &w, &h);
-	ox = (width - w) / 2;
-	oy = (height - h) / 2;
+	ox = (page_w - w) / 2;
+	oy = (page_h - h) / 2;
 	/* In normal memory first: the screen's is slow to read back. */
-	for (int y = 0; y < height; y++) {
-		memset(line, 0, (size_t)width * 4);
+	for (int y = 0; y < page_h; y++) {
+		memset(line, 0, (size_t)page_w * 4);
 		draw_row(root, ox, oy, y, line);
-		if (!turn) { memcpy(o->map + (size_t)y * o->stride, line, (size_t)width * 4); continue; }
+		if (!turn) { memcpy(o->map + (size_t)y * o->stride, line, (size_t)page_w * 4); continue; }
 		int px, py, dx, dy;
-		screen_turned(turn, width, height, 0, y, &px, &py);
-		screen_turned(turn, width, height, 1, y, &dx, &dy);
+		screen_turned(turn, page_w, page_h, 0, y, &px, &py);
+		screen_turned(turn, page_w, page_h, 1, y, &dx, &dy);
 		ptrdiff_t step = (dy - py) * (ptrdiff_t)(o->stride / 4) + dx - px;
 		uint32_t *to = (uint32_t *)(o->map + (size_t)py * o->stride) + px;
-		for (int x = 0; x < width; x++) to[x * step] = line[x];
+		for (int x = 0; x < page_w; x++) to[x * step] = line[x];
 	}
 	free(line);
 	o->busy = true;
@@ -694,6 +706,7 @@ static void follow(void)
 	vblank = 0;
 	SAY("the screen is %dx%d", width, height);
 	drop_own();
+	page_w = page_h = 0;
 	input_size(width, height);
 	wl_resource_for_each(r, &outputs) {
 		send_output(r);

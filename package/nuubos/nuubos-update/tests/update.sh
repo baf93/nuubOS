@@ -48,7 +48,7 @@ cc_updatectl() # OUTPUT [EXTRA...]
     gcc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-format-truncation \
         -DUPDATE_SOURCES='"http://127.0.0.1:9"' -DSOURCE_SCHEME='"http://"' -DSOURCES_FILE="\"$R/state/update/sources\"" \
         -DUPDATE_URL="\"http://127.0.0.1:$PORT\"" -DUPDATE_DIR="\"$U\"" -DUPDATE_LOCK="\"$T/update.lock\"" -DOS_RELEASE="\"$R/etc/os-release\"" \
-        -DBUILD_ID_FILE="\"$R/usr/share/nuubos/build-id\"" -DBUILD_SERIAL_FILE="\"$R/usr/share/nuubos/build-serial\"" \
+        -DVERSION_LABEL_FILE="\"$R/usr/share/nuubos/version-label\"" -DBUILD_ID_FILE="\"$R/usr/share/nuubos/build-id\"" -DBUILD_SERIAL_FILE="\"$R/usr/share/nuubos/build-serial\"" \
         -DCHANNEL_FILE="\"$R/state/update/channel\"" -DAUTO_FILE="\"$R/state/update/auto-off\"" -DUPDATE_DEFAULT_CHANNEL='"nightly"' "$@" \
         "$SRC/updatectl.c" -o "$out" -lcurl -lsodium -lz
 }
@@ -65,6 +65,9 @@ ck "default channel nightly" '[ "$($C channel)" = nightly ] && $C status | grep 
 ck "check finds 0.6" '$C check | grep -q "OK available 0.6" && grep -q "serial=300" "$U/manifest"'
 ck "status with escaped release notes" '$C status | grep -q "available=1" && $C status | grep -qxF "notes=- First item\\n- Second \\\\ item"'
 echo 300 > "$R/usr/share/nuubos/build-serial"
+ck "the version alone without a label" '$C status | grep -qx "label=$($C status | sed -n s/^current=//p)"'
+printf '1.1.0-20261224 • "Beacon"\n' > "$R/usr/share/nuubos/version-label"
+ck "the image's label is shown" '$C status | grep -qx "label=1.1.0-20261224 • \"Beacon\""'
 ck "older serial never offered" '$C check | grep -q "OK current" && $C status | grep -q "available=0" && $C download | grep -q "ERR current"'
 echo 100 > "$R/usr/share/nuubos/build-serial"
 # A manifest published under another channel's name is ignored there.

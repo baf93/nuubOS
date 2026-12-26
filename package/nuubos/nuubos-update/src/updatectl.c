@@ -2,7 +2,7 @@
 /*
  * nuubos-updatectl — OTA updates, network and verification side (EPIC-048).
  *
- *   status        provider=, channel=, auto=, current=, build=, available=,
+ *   status        provider=, channel=, auto=, current=, label=, build=, available=,
  *                 version=, notes= (release notes, escaped), downloaded=
  *   channel [NAME] show or choose the release channel (stable|rc|nightly)
  *   auto [on|off] show or set the daily automatic check (default on;
@@ -86,6 +86,9 @@
 #endif
 #ifndef OS_RELEASE
 #define OS_RELEASE "/etc/os-release"
+#endif
+#ifndef VERSION_LABEL_FILE
+#define VERSION_LABEL_FILE "/usr/share/nuubos/version-label"
 #endif
 #ifndef BUILD_ID_FILE
 #define BUILD_ID_FILE "/usr/share/nuubos/build-id"
@@ -194,6 +197,21 @@ static void current_version(char *version, size_t vsize, char *build, size_t bsi
 			trim(build);
 		fclose(fp);
 	}
+}
+
+/* What the console shows (scripts/version-label.sh); the version without it. */
+static void current_label(char *label, size_t size, const char *version)
+{
+	FILE *fp = fopen(VERSION_LABEL_FILE, "r");
+
+	label[0] = '\0';
+	if (fp) {
+		if (fgets(label, (int)size, fp))
+			trim(label);
+		fclose(fp);
+	}
+	if (!label[0])
+		snprintf(label, size, "%s", version);
 }
 
 /* Build serial (seconds since the epoch at image build time): releases are
@@ -918,17 +936,18 @@ static int cmd_status(void)
 {
 	unsigned char pk[crypto_sign_PUBLICKEYBYTES];
 	static char notes[NOTES_MAX + 1];
-	char cur[64], build[128], channel[32], version[64] = "";
+	char cur[64], label[96], build[128], channel[32], version[64] = "";
 	bool available = manifest_verified() && manifest_offers_update();
 
 	current_version(cur, sizeof(cur), build, sizeof(build));
+	current_label(label, sizeof(label), cur);
 	current_channel(channel, sizeof(channel));
 	if (available) {
 		file_value(UPDATE_DIR "/manifest", "version", version, sizeof(version));
 		file_value(UPDATE_DIR "/manifest", "notes", notes, sizeof(notes));
 	}
-	printf("provider=%s\nchannel=%s\nauto=%d\ncurrent=%s\nbuild=%s\navailable=%d\nversion=%s\nnotes=%s\ndownloaded=%d\nend=1\n",
-	       public_key(pk) ? "available" : "unavailable", channel, access(AUTO_FILE, F_OK) != 0, cur, build, available,
+	printf("provider=%s\nchannel=%s\nauto=%d\ncurrent=%s\nlabel=%s\nbuild=%s\navailable=%d\nversion=%s\nnotes=%s\ndownloaded=%d\nend=1\n",
+	       public_key(pk) ? "available" : "unavailable", channel, access(AUTO_FILE, F_OK) != 0, cur, label, build, available,
 	       version, notes, available && access(UPDATE_DIR "/payload", F_OK) == 0);
 	return 0;
 }

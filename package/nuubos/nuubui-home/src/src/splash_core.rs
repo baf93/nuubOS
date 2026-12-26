@@ -168,17 +168,18 @@ fn word_hit(g: &Geometry, sx: i64, sy: i64) -> u8 {
 
 fn motto_hit(g: &Geometry, sx: i64, sy: i64) -> bool {
     let p8 = g.motto_pitch * 8;
-    let dot8 = (g.motto_pitch - g.motto_pitch / 4) * 8;
-    let r = dot8 / 4;
     let (x, y) = (sx - g.motto_x8, sy - g.motto_y8);
     if x < 0 || y < 0 || x >= p8 * MOTTO_COLS || y >= p8 * LOGO_ROWS {
         return false;
     }
     let (col, row) = (x / p8, y / p8);
-    if MOTTO[row as usize].as_bytes()[col as usize] != b'#' {
-        return false;
-    }
-    let (dx, dy) = (x - col * p8, y - row * p8);
+    MOTTO[row as usize].as_bytes()[col as usize] == b'#' && dot_hit(g.motto_pitch, x - col * p8, y - row * p8)
+}
+
+/// One dot of the small letters, (dx, dy) from its corner in 1/8 px.
+fn dot_hit(pitch: i64, dx: i64, dy: i64) -> bool {
+    let dot8 = (pitch - pitch / 4) * 8;
+    let r = dot8 / 4;
     if dx >= dot8 || dy >= dot8 {
         return false;
     }
@@ -213,16 +214,12 @@ fn mix(from: u32, to: u32, k: i64, n: i64) -> u32 {
 /// The colour of the words under the name.
 pub fn motto_color(p: &Palette) -> u32 { mix(p.background, p.text, 55, 100) }
 
-/// 0x00RRGGBB pixels, width x height, for "boot" | "reboot" | "poweroff" |
-/// "full", and "leave": the name alone, nuubUI writes under it what it does.
+/// 0x00RRGGBB pixels, width x height, for "boot" | "reboot" | "poweroff" | "full".
 pub fn render(width: i32, height: i32, mode: &str, p: &Palette) -> Vec<u32> {
     let (w, h) = (width.max(1), height.max(1));
     let g = geometry(w, h);
-    let dim = mode == "poweroff";
     let full = mode == "full";
-    let track_shown = !dim && mode != "leave";
-    let fg = if dim { mix(p.background, p.text, 35, 100) } else { p.text };
-    let ac = if dim { mix(p.background, p.accent, 35, 100) } else { p.accent };
+    let (fg, ac) = (p.text, p.accent);
     let track = if full { p.accent } else { p.surface };
     let mut px = vec![p.background; (w as usize) * (h as usize)];
     let y0 = (g.word_y8 / 8).max(0) as i32;
@@ -240,7 +237,7 @@ pub fn render(width: i32, height: i32, mode: &str, p: &Palette) -> Vec<u32> {
                         1 => nw += 1,
                         2 => no += 1,
                         _ => {
-                            if track_shown && track_hit(&g, sx, sy) {
+                            if track_hit(&g, sx, sy) {
                                 nt += 1;
                             }
                         }
@@ -282,4 +279,49 @@ pub fn render(width: i32, height: i32, mode: &str, p: &Palette) -> Vec<u32> {
         }
     }
     px
+}
+
+/// The word as nuubos-splash-word.h reads it, for the last picture.
+pub fn word_file(text: &str) -> Option<String> {
+    let (_, first, cols, rows) = crate::splash_words::WORDS.iter().find(|w| w.0 == text)?;
+    let mut out = format!("{first} {cols}\n");
+    for bits in rows.iter() {
+        out.extend((0..*cols).map(|c| if bits >> c & 1 == 1 { '#' } else { ' ' }));
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// A word in the motto's letters where the motto is at start: Restart and Power
+/// Off (table: splash_words.rs). None: no dots for this text, nuubUI writes it.
+pub fn leaving(width: i32, height: i32, text: &str, p: &Palette) -> Option<Vec<u32>> {
+    let (_, first, cols, rows) = crate::splash_words::WORDS.iter().find(|w| w.0 == text)?;
+    let (w, h) = (width.max(1) as i64, height.max(1) as i64);
+    let mut px = render(w as i32, h as i32, "reboot", p);
+    let g = geometry(w as i32, h as i32);
+    let pitch = g.motto_pitch.min((w * 90 / 100 / cols).max(1));
+    let (x0, y0) = ((w - pitch * cols) / 2, g.motto_y8 / 8 + first * pitch);
+    let mc = motto_color(p);
+    for (r, bits) in rows.iter().enumerate() {
+        for c in (0..*cols).filter(|c| bits >> c & 1 == 1) {
+            for y in 0..pitch {
+                for x in 0..pitch {
+                    let (ax, ay) = (x0 + c * pitch + x, y0 + r as i64 * pitch + y);
+                    if ax < 0 || ay < 0 || ax >= w || ay >= h {
+                        continue;
+                    }
+                    let mut n = 0i64;
+                    for j in 0..4i64 {
+                        for i in 0..4i64 {
+                            n += dot_hit(pitch, x * 8 + 1 + 2 * i, y * 8 + 1 + 2 * j) as i64;
+                        }
+                    }
+                    if n > 0 {
+                        px[(ay * w + ax) as usize] = mix(p.background, mc, n, 16);
+                    }
+                }
+            }
+        }
+    }
+    Some(px)
 }

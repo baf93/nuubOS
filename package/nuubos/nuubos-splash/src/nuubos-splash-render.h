@@ -17,12 +17,11 @@
  * below it in the Mood's surface colour, on the Mood's background. The
  * same dot table is the logo everywhere: nuubUI's NuubLogo (home.slint)
  * and the Web administration (www/app.js) keep copies of it. Modes:
- *   boot, reboot   wordmark + empty track
- *   poweroff       wordmark dimmed toward the background, no track
- *   full           wordmark + track filled with the accent (first frame of
- *                  the power-off animation; nuubUI only)
- * The animations (track filling, sweeping, draining; RGB in step) are
- * drawn by nuubUI on top of these rasters and end on one of them.
+ *   boot               wordmark + empty track + motto
+ *   reboot, poweroff   wordmark + empty track; nuubUI writes "Restart" or
+ *                      "Power Off" in the motto's place and letters
+ *                      (splash_words.rs, made by tools/splash-check/words.py)
+ *   full               wordmark + track filled with the accent (nuubUI only)
  *
  * Everything is integer arithmetic (positions in 1/8 px, 4x4 samples per
  * pixel, exact squared-distance tests), so C and Rust agree to the bit.
@@ -246,10 +245,8 @@ static void nuubos_splash_render(uint32_t *px, int stride, int width, int height
 				 const struct nuubos_splash_palette *p)
 {
 	struct nuubos_splash_geometry g;
-	int dim = mode && !strcmp(mode, "poweroff");
 	int full = mode && !strcmp(mode, "full");
-	uint32_t fg = dim ? nuubos_splash_mix(p->background, p->text, 35, 100) : p->text;
-	uint32_t ac = dim ? nuubos_splash_mix(p->background, p->accent, 35, 100) : p->accent;
+	uint32_t fg = p->text, ac = p->accent;
 	uint32_t track = full ? p->accent : p->surface;
 	int y0, y1, x0, x1;
 
@@ -279,7 +276,7 @@ static void nuubos_splash_render(uint32_t *px, int stride, int width, int height
 						nw++;
 					else if (w == 2)
 						no++;
-					else if (!dim && nuubos_splash_track_hit(&g, sx, sy))
+					else if (nuubos_splash_track_hit(&g, sx, sy))
 						nt++;
 				}
 			}

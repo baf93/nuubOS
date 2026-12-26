@@ -7,7 +7,8 @@
  *   nuubos-splash --hold            lifecycle-finalize fallback: keep the device
  *   nuubos-splash --handoff MODE    lifecycle-finalize: final raster on KMS
  *                                   once labwc is gone (kms_handoff)
- *   nuubos-splash --ppm FILE WIDTH HEIGHT MODE [PALETTE]   (host tests)
+ *   nuubos-splash --ppm FILE WIDTH HEIGHT MODE [PALETTE [WORD]]
+ *                                   (host tests)
  *
  * boot: --kms draws the raster through KMS at each connected output's own
  * mode (HDMI: the UI's output policy, at most 1080 lines; the panel: its
@@ -39,6 +40,16 @@
 
 #include "nuubos-splash-render.h"
 #include "nuubos-splash-kms.h"
+#include "nuubos-splash-word.h"
+
+/* The raster; at Restart and Power Off with the word nuubUI left. */
+static void render(uint32_t *px, int stride, int w, int h, const char *mode,
+		   const struct nuubos_splash_palette *palette, const char *word)
+{
+	nuubos_splash_render(px, stride, w, h, mode, palette);
+	if (!strcmp(mode, "reboot") || !strcmp(mode, "poweroff"))
+		nuubos_splash_word(px, stride, w, h, word, palette);
+}
 
 /* The splash on a w x h scan-out buffer seen through transform t: drawn
  * upright at the logical size and rotated into place. */
@@ -50,10 +61,10 @@ static void render_oriented(uint32_t *dst, int stride, int w, int h, int t,
 	uint32_t *buf;
 
 	if (!t || !(buf = malloc((size_t)lw * (size_t)lh * 4))) {
-		nuubos_splash_render(dst, stride, w, h, mode, palette);
+		render(dst, stride, w, h, mode, palette, NUUBOS_SPLASH_WORD);
 		return;
 	}
-	nuubos_splash_render(buf, lw, lw, lh, mode, palette);
+	render(buf, lw, lw, lh, mode, palette, NUUBOS_SPLASH_WORD);
 	nuubos_kms_rotate_copy(dst, stride, w, h, t, buf);
 	free(buf);
 }
@@ -196,7 +207,7 @@ static int kms_handoff(const char *mode)
 	return 0;
 }
 
-static int write_ppm(const char *path, int w, int h, const char *mode, const char *palette)
+static int write_ppm(const char *path, int w, int h, const char *mode, const char *palette, const char *word)
 {
 	struct nuubos_splash_palette p;
 	uint32_t *px = malloc((size_t)w * (size_t)h * 4);
@@ -205,7 +216,7 @@ static int write_ppm(const char *path, int w, int h, const char *mode, const cha
 	if (!px)
 		return 1;
 	nuubos_splash_load_palette(&p, palette ? palette : "/nonexistent");
-	nuubos_splash_render(px, w, w, h, mode, &p);
+	render(px, w, w, h, mode, &p, word ? word : "/nonexistent");
 	fp = fopen(path, "wb");
 	if (!fp)
 		return 1;
@@ -232,7 +243,7 @@ int main(int argc, char **argv)
 	int fd;
 
 	if (argc >= 6 && !strcmp(argv[1], "--ppm"))
-		return write_ppm(argv[2], atoi(argv[3]), atoi(argv[4]), argv[5], argc > 6 ? argv[6] : NULL);
+		return write_ppm(argv[2], atoi(argv[3]), atoi(argv[4]), argv[5], argc > 6 ? argv[6] : NULL, argc > 7 ? argv[7] : NULL);
 	if (argc >= 2 && !strcmp(argv[1], "--hold")) {
 		/* Not master, no drawing: only keeps the device open. */
 		int hfd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);

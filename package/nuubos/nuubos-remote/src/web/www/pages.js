@@ -2060,6 +2060,9 @@ function showNotes(title, lines) {
     button(C(239, 'Close'), () => modalClose(null))), () => {});
 }
 
+/* A version as scripts/version-label.sh writes it. */
+const shownVersion = (v) => (v || '').replace('-nightly.', '-').replace('-rc.', '-rc');
+
 async function updatePage() {
   const u = await get('update', {}, true);
   const available = on01(u.available), downloaded = on01(u.downloaded);
@@ -2071,21 +2074,21 @@ async function updatePage() {
   return {
     title: C(651, 'Software Update'), back: 'system', topics: ['update', 'jobs'],
     nodes: [group(
-      row({ key: 'ver', title: C(485, 'Version'), value: u.build ? u.current + ' • ' + u.build : u.current }),
+      row({ key: 'ver', title: C(485, 'Version'), value: u.label || u.current }),
       u.provider !== 'available' ? row({ key: 'na', title: C(655, 'Updates are not available in this build'), disabled: true }) : [
         row({ key: 'chan', title: C(985, 'Update Channel'), value: channel.label, chevron: true,
           detail: channel.value !== 'stable' ? C(989, 'RC and Nightly get new versions first and may have bugs') : '',
           on: () => pickAndAct(C(985, 'Update Channel'), channels, channel.value, 'update.channel', 'v', ['update']) }),
         row({ key: 'auto', title: C(992, 'Check Automatically'), detail: C(993, 'Once a day, when connected to Wi-Fi'), toggle: on01(u.auto),
           set: (v) => act('update.auto', { v: v ? '1' : '0' }, { topics: ['update'] }) }),
-        row({ key: 'check', title: C(487, 'Check for Updates'), value: available ? C(652, 'nuubOS {0} available', u.version) : '',
+        row({ key: 'check', title: C(487, 'Check for Updates'), value: available ? C(652, 'nuubOS {0} available', shownVersion(u.version)) : '',
           on: async () => { toast(C(488, 'Checking…')); await act('update.check', {}, { topics: ['update'] }); const n = await get('update', {}, true); if (!on01(n.available)) toast(C(489, 'Up to date')); } }),
         available && !downloaded ? row({ key: 'dl', title: C(653, 'Download'), on: () => act('update.download', {}, { topics: ['jobs'] }) }) : null,
         available && downloaded && u.apply_battery === 'low' ? row({ key: 'inst', title: C(654, 'Install and Restart'), detail: C(1012, 'Charge the battery above 30% to install'),
           on: () => toast(C(1012, 'Charge the battery above 30% to install')) }) : null,
         available && downloaded && u.apply_battery !== 'low' ? row({ key: 'inst', title: C(654, 'Install and Restart'), detail: u.apply_battery === 'absent' ? C(1353, 'No battery: keep the power cable connected until the update is complete') : C(657, 'Your games, saves and settings are kept'), arm: { prompt: C(191, 'Press again to confirm') },
           on: async () => { await act('update.install', {}, { topics: ['jobs'] }); toast(C(984, 'Installing update'), T('console_restarts'), false, 0); } }) : null,
-        notes.length ? row({ key: 'notes', title: C(1005, "What's New"), chevron: true, on: () => showNotes(C(1005, "What's New") + ' • nuubOS ' + u.version, notes) }) : null])],
+        notes.length ? row({ key: 'notes', title: C(1005, "What's New"), chevron: true, on: () => showNotes(C(1005, "What's New") + ' • nuubOS ' + shownVersion(u.version), notes) }) : null])],
   };
 }
 
@@ -2093,7 +2096,7 @@ async function infoPage() {
   const s = await get('system', {}, true);
   const up = Number(s.uptime_sec) || 0;
   const info = [
-    [C(98, 'Device'), s['device.model']], ['nuubOS', (s['nuubos.version'] || '') + (s['nuubos.build'] ? ' • ' + s['nuubos.build'] : '')], [C(99, 'Kernel'), s.kernel],
+    [C(98, 'Device'), s['device.model']], ['nuubOS', s['nuubos.version'] || ''], [C(99, 'Kernel'), s.kernel],
     [C(100, 'Battery'), s['battery.percent'] + '%'], [C(101, 'CPU'), (Number(s['cpu.freq_khz']) / 1000).toFixed(0) + ' MHz • ' + (Number(s['temp.cpu_millic']) / 1000).toFixed(1) + ' °C'],
     [C(102, 'GPU'), (Number(s['gpu.freq_hz']) / 1e6).toFixed(0) + ' MHz • ' + (Number(s['temp.gpu_millic']) / 1000).toFixed(1) + ' °C'], [C(103, 'Network'), s.network],
     [C(104, 'RAM'), sizeText((Number(s['mem.total_kib']) - Number(s['mem.available_kib'])) * 1024) + ' / ' + sizeText(Number(s['mem.total_kib']) * 1024)],

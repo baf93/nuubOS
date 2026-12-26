@@ -4,6 +4,7 @@ mod kms;
 pub mod screen;
 mod splash;
 mod splash_core;
+mod splash_words;
 slint::include_modules!();
 
 use slint::platform::{
@@ -6123,7 +6124,10 @@ fn show_leaving(
         let width = (logical_width * scale120 + 60) / 120;
         let height = (logical_height * scale120 + 60) / 120;
         let palette = splash::load_palette();
-        ui.set_splash_image(splash::image("leave", width, height, &palette));
+        let text = ui.get_i18n_strings().row_data(if mode == "reboot" { 190 } else { 58 }).unwrap_or_default();
+        let (image, dots) = splash::leaving(&text, width, height, &palette);
+        ui.set_splash_image(image);
+        ui.set_splash_caption(if dots { "".into() } else { text });
         let (y, h, color) = splash::caption(width, height, &palette);
         let k = 120.0 / scale120 as f32;
         ui.set_splash_caption_y(y * k);

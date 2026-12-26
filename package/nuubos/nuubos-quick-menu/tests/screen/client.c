@@ -287,6 +287,16 @@ int main(int argc, char **argv)
 	s = fake_look();
 	CHECK(releases == before + 1, "the old buffer comes back");
 	CHECK(at(&s, 160, 120) == 0xff00 && at(&s, 0, 0) == 0, "a smaller window is in the middle, on black");
+	/* Steam Link's pages want 868 pixels of a 720 pixel screen: both sides were
+	 * cut (2026-12-26). Now the display gets all of it to scale down. */
+	put(w, paint(&c, FAKE_W + 80, FAKE_H, 0x00ff00ff, WL_SHM_FORMAT_XRGB8888));
+	run(&c, 60);
+	s = fake_look();
+	CHECK(s.w == FAKE_W + 80 && s.h == FAKE_H && !s.dw && at(&s, 0, 0) == 0xff00ff && (s.px[s.w * s.h - 1] & 0xffffff) == 0xff00ff, "a window wider than the screen is handed over whole (%dx%d)", s.w, s.h);
+	put(w, paint(&c, FAKE_W, FAKE_H, 0x000000ff, WL_SHM_FORMAT_XRGB8888));
+	run(&c, 60);
+	s = fake_look();
+	CHECK(s.w == FAKE_W && at(&s, 0, 0) == 0xff && at(&s, 319, 239) == 0xff, "and the next one that fits as before");
 
 	/* A loop on the frame callbacks: one picture per refresh. */
 	moving = w;

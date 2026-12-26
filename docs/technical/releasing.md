@@ -167,5 +167,10 @@ nuubOS uses [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`.
 - Devices order releases by the build serial (`/usr/share/nuubos/build-serial`,
   seconds since 1970 at image build), never by the version text: a nightly built
   after an RC is newer for the nightly channel.
-- Settings → System → Software Update shows the version and the build (`git describe`).
+- What a console shows (System Information, Software Update, Web administration;
+  maintainer decision, 2026-12-26): `1.1.0 • "Beacon"`, `1.1.0-rc1 • "Beacon"`,
+  `1.1.0-20261224 • "Beacon"` for stable, RC and nightly, never the commit (that is
+  in the diagnostic report). `scripts/version-label.sh` makes it from the version and
+  `CODENAME` (the repository's root; change it when a codename branch opens),
+  post-build.sh installs it as `/usr/share/nuubos/version-label`.
 - Before 2026-10-20 every image was `0.5` (tags `v0.5-<serial>`).
