@@ -36,6 +36,7 @@ struct client {
 	struct zwp_input_method_manager_v2 *methods;
 	struct zwlr_gamma_control_manager_v1 *curves;
 	struct zwlr_screencopy_manager_v1 *copies;
+	struct wl_data_device_manager *clips;
 	bool nv12;
 };
 
@@ -63,6 +64,7 @@ static void global(void *data, struct wl_registry *r, uint32_t n, const char *i,
 	TAKE(texts, zwp_text_input_manager_v3_interface, 1);
 	TAKE(methods, zwp_input_method_manager_v2_interface, 1);
 	TAKE(curves, zwlr_gamma_control_manager_v1_interface, 1);
+	TAKE(clips, wl_data_device_manager_interface, 3);
 	TAKE(copies, zwlr_screencopy_manager_v1_interface, 3);
 	if (c->dma && !strcmp(i, zwp_linux_dmabuf_v1_interface.name)) zwp_linux_dmabuf_v1_add_listener(c->dma, &dma_l, c);
 }
@@ -211,6 +213,42 @@ static int k_in;
 static void k_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *w, struct wl_array *a) { (void)d; (void)k; (void)s; (void)w; (void)a; k_in = 1; }
 static const struct wl_keyboard_listener key_l = { k_map, k_enter, (void *)nop, (void *)nop, (void *)nop, (void *)nop };
 
+/* The clipboard: what one program copies another one gets. */
+static struct wl_data_offer *offered, *chosen;
+static char offer_type[32];
+static int called_off;
+static void o_type(void *d, struct wl_data_offer *o, const char *t) { (void)d; (void)o; snprintf(offer_type, sizeof offer_type, "%s", t); }
+static const struct wl_data_offer_listener offer_l = { o_type, (void *)nop, (void *)nop };
+static void c_offer(void *d, struct wl_data_device *v, struct wl_data_offer *o) { (void)d; (void)v; offered = o; wl_data_offer_add_listener(o, &offer_l, NULL); }
+static void c_chosen(void *d, struct wl_data_device *v, struct wl_data_offer *o) { (void)d; (void)v; chosen = o; }
+static const struct wl_data_device_listener clip_l = { .data_offer = c_offer, .enter = (void *)nop, .leave = (void *)nop, .motion = (void *)nop, .drop = (void *)nop, .selection = c_chosen };
+static void s_send(void *d, struct wl_data_source *s, const char *t, int32_t fd) { (void)s; (void)t; if (write(fd, d, strlen(d)) < 0) failed++; close(fd); }
+static void s_off(void *d, struct wl_data_source *s) { (void)d; (void)s; called_off++; }
+static const struct wl_data_source_listener source_l = { .target = (void *)nop, .send = s_send, .cancelled = s_off, .dnd_drop_performed = (void *)nop, .dnd_finished = (void *)nop, .action = (void *)nop };
+
+static struct wl_data_source *copied(struct client *c, struct wl_data_device *v, const char *text)
+{
+	struct wl_data_source *s = wl_data_device_manager_create_data_source(c->clips);
+	wl_data_source_add_listener(s, &source_l, (void *)text);
+	wl_data_source_offer(s, "text/plain");
+	wl_data_device_set_selection(v, s, 1);
+	wl_display_roundtrip(c->d);
+	return s;
+}
+static void pasted(struct client *from, struct client *to, struct wl_data_offer *o, char *into, size_t size)
+{
+	int p[2];
+	ssize_t n;
+	if (pipe(p)) return;
+	wl_data_offer_receive(o, "text/plain", p[1]);
+	close(p[1]);
+	wl_display_roundtrip(to->d);
+	wl_display_roundtrip(from->d);
+	n = read(p[0], into, size - 1);
+	into[n > 0 ? n : 0] = 0;
+	close(p[0]);
+}
+
 int main(int argc, char **argv)
 {
 	(void)argv;
@@ -283,6 +321,29 @@ int main(int argc, char **argv)
 	wl_display_roundtrip(qm.d);
 	wl_display_roundtrip(c.d);
 	CHECK(!strcmp(typed, "è") && erased == 1, "what it types arrives (\"%s\")", typed);
+
+	/* The clipboard: foot does not start without one (2026-12-26). */
+	char got[32];
+	struct wl_data_device *cd = wl_data_device_manager_get_data_device(c.clips, c.seat), *qd = wl_data_device_manager_get_data_device(qm.clips, qm.seat);
+	wl_data_device_add_listener(cd, &clip_l, NULL);
+	struct wl_data_source *s1 = copied(&c, cd, "ciao");
+	CHECK(chosen && !strcmp(offer_type, "text/plain"), "what a program copies is offered back to it");
+	pasted(&c, &c, chosen, got, sizeof got);
+	CHECK(!strcmp(got, "ciao"), "and pasted (\"%s\")", got);
+	chosen = NULL;
+	wl_data_device_add_listener(qd, &clip_l, NULL);
+	wl_display_roundtrip(qm.d);
+	struct wl_data_offer *o1 = chosen;
+	pasted(&c, &qm, o1, got, sizeof got);
+	CHECK(!strcmp(got, "ciao"), "a program that comes later gets it too (\"%s\")", got);
+	struct wl_data_source *s2 = copied(&c, cd, "due");
+	pasted(&c, &qm, o1, got, sizeof got);
+	CHECK(called_off == 1 && !*got, "an old offer gives nothing after a new copy");
+	wl_data_source_destroy(s1);
+	wl_data_source_destroy(s2);
+	wl_display_roundtrip(c.d);
+	wl_display_roundtrip(qm.d);
+	CHECK(!chosen, "what copied it ended: nothing to paste");
 
 	/* The moving window stops. Its last picture may still be on its way: the
 	 * next window, with one picture, must show all the same (2026-12-26). */

@@ -156,11 +156,18 @@ What it took, each found by a wrong version first:
 
 Menu, volume and scrolling over a GBA game: 60.0 fps, no missed refresh.
 
-## Not tested yet on the console
+## Tested on the console, and not yet
 
-Everything under "Written on the host" below; besides: ports, HyperSleep during
-a game, user picker, updates, panels other than 720x720, a crash of the game or
-of gamewl.
+Good on the CubeXX (2026-12-26): games, ports and KOReader (PORT-1, PORT-3),
+sleep (PWR-1), a crashed game, the profile picker, videos (MIN-5), the Terminal
+(TERM-1). Two faults found: the Terminal ended at once, foot wants a clipboard
+(`gameclip.c`, copy and paste between programs, no drag and drop); screenshots
+of a moving picture were torn (`nuubos-screenshot` now copies the whole buffer
+and again if the plane changed picture meanwhile).
+Not yet: HyperSleep during a game, casting and streaming to a real receiver or
+host, HDMI, an update from nightly 4, panels other than 720x720, a crash of
+gamewl. BomberPibe ended by itself once at its first start, then 20 good starts:
+PORT-3 now keeps the port's log.
 
 ## Prototype traps
 

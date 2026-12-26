@@ -128,7 +128,9 @@ try:
     check('play video', pc('play', t + '/movie.mkv', '30').startswith('OK'))
     check('state playing, video', wait(lambda: status().get('state') == 'playing' and status().get('kind') == 'video'))
     args = open(users + '/' + user + '/appdata/media/args').read()
-    check('cedrus decode, gpu output', '--hwdec=v4l2request' in args and '--vo=gpu' in args)
+    check('cedrus decode, gpu output', '--hwdec=v4l2request,v4l2request-copy' in args and '--vo=gpu' in args)
+    # A change while playing began HEVC in the middle of a sequence (green picture).
+    check('decoder never changed while playing', 'hwdec' not in (open(users + '/' + user + '/appdata/media/props').read() if os.path.exists(users + '/' + user + '/appdata/media/props') else ''))
     check('per-user resume', 'watch-later' in args and '--save-position-on-quit=yes' in args and '--start=30' in args)
     check('video resume lists its file', '--write-filename-in-watch-later-config=yes' in args)
     osd = lambda: open(users + '/' + user + '/appdata/media/osd').read() if os.path.exists(users + '/' + user + '/appdata/media/osd') else ''

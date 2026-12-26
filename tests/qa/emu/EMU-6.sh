@@ -19,17 +19,20 @@ check "game runs (fps > 0)" fps_ok
 # The Quick Menu pauses the game: emud then asks RetroArch for the discs.
 remote 'nuubos-emuctl pause' >/dev/null
 check "two discs reported" w discs 2 10
-check "on disc 1" w disc 0 3
+# The disc of the last time is remembered (RetroArch's .ldci): a run before
+# this one leaves the second (2026-12-26).
+from="$(st | kv disc)"; to=$((1 - ${from:-0}))
+check "on one of the two discs (index ${from:-none})" test "${from:-9}" -le 1
 check "an index past the last disc is refused" bash -c "remote 'nuubos-emuctl disc 2' | grep -q '^ERR disc'"
-check "DISC 1 accepted" bash -c "remote 'nuubos-emuctl disc 1' | grep -q '^OK'"
-check "disc 2 shown while the tray is open" w disc 1 3
+check "DISC $to accepted" bash -c "remote 'nuubos-emuctl disc $to' | grep -q '^OK'"
+check "the other disc shown while the tray is open" w disc $to 3
 # The change completes once the game runs with the tray open.
 remote 'nuubos-emuctl resume' >/dev/null
 sleep 4
 remote 'nuubos-emuctl pause' >/dev/null
-check "still on disc 2 after the tray closed" w disc 1 5
+check "still on the other disc after the tray closed" w disc $to 5
 remote 'nuubos-emuctl resume' >/dev/null
-check "game still running on disc 2 (fps > 0)" fps_ok
+check "game still running on the other disc (fps > 0)" fps_ok
 remote 'nuubos-emuctl quit' >/dev/null
 check "quit, back to idle" w state idle 20
 qa_done

@@ -46,7 +46,8 @@ while IFS=$'\t' read -r verb name <&3; do
     check "$name: launch ($out)" grep -q '^OK' <<<"$out" || continue
     # A port whose game files are not there (only the launcher left) ends at once.
     r="$(ui_shot_until "$s-a" "${QA_PORT_WAIT:-45}" port_drawn "$s-a")"
-    check "$name: draws: $r" test $? = 0
+    ok=$?; check "$name: draws: $r" test $ok = 0
+    [ $ok = 0 ] || remote "tail -40 '$root/${dir:-.}/log.txt'; tail -20 /run/nuubos/portsd.log /run/nuubos/ports.log" </dev/null > "$QA_RUN/logs/$s.txt" 2>&1
     check "$name: still running" test "$(ps state)" = running || continue
     for k in 545 544 547 546; do remote "/tmp/evdev-press gpio-keys-gamepad $k 150" </dev/null >/dev/null 2>&1; sleep 0.4; done
     check "$name: runs on after the D-pad" test "$(ps state)" = running

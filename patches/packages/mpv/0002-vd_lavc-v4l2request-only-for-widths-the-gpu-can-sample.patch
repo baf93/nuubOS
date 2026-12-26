@@ -1,0 +1,35 @@
+From: nuubOS <dev@nuubos>
+Subject: [PATCH] vd_lavc: v4l2request only for widths the GPU can sample
+
+Cedrus (Allwinner H700) writes NV12 with a 32-aligned stride and Panfrost
+samples a linear dma-buf only with a 64-aligned one: a 1440 or 1480 wide
+video was a blue screen (GitHub #2). With
+--hwdec=v4l2request,v4l2request-copy such a width now takes the copy, from
+the first picture. Choosing the decoder from outside once the width was known
+meant changing it while playing: when no picture had been shown yet mpv did
+not seek back, and HEVC went on from the middle of a sequence without its
+references (a green still picture).
+
+Upstream-Status: Inappropriate [H700 decoder + GPU pair]
+---
+--- a/video/decode/vd_lavc.c	2026-12-26 15:42:56.560472224 +0100
++++ b/video/decode/vd_lavc.c	2026-12-26 15:42:56.560527861 +0100
+@@ -567,6 +567,18 @@
+                 if (hwdec_auto_safe && !(hwdec->flags & HWDEC_FLAG_WHITELIST))
+                     continue;
+ 
++                /* Cedrus gives NV12 with a 32-aligned stride, Panfrost samples a
++                 * linear dma-buf only with a 64-aligned one. The other widths
++                 * are left to v4l2request-copy, next in the list. */
++                if (strcmp(hwdec->method_name, "v4l2request") == 0 &&
++                    (ctx->codec->disp_w <= 0 ||
++                     ((ctx->codec->disp_w + 31) & ~31) % 64 != 0))
++                {
++                    MP_VERBOSE(vd, "Width %d cannot be shown without a copy.\n",
++                               ctx->codec->disp_w);
++                    continue;
++                }
++
+                 MP_VERBOSE(vd, "Looking at hwdec %s...\n", hwdec->name);
+ 
+                 /*

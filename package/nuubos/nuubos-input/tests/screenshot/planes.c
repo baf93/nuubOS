@@ -36,7 +36,9 @@ drmModeCrtc *drmModeGetCrtc(int fd, uint32_t id) { (void)fd; drmModeCrtc *c = ca
 void drmModeFreeCrtc(drmModeCrtc *p) { free(p); }
 drmModePlaneRes *drmModeGetPlaneResources(int fd) { (void)fd; drmModePlaneRes *r = calloc(1, sizeof *r); static uint32_t p[] = { 40, 41, 42 }; r->count_planes = (uint32_t)nplanes; r->planes = p; return r; }
 void drmModeFreePlaneResources(drmModePlaneRes *p) { free(p); }
-drmModePlane *drmModeGetPlane(int fd, uint32_t id) { (void)fd; drmModePlane *p = calloc(1, sizeof *p); p->plane_id = id; p->fb_id = planes[id - 40].fb; p->crtc_id = p->fb_id ? 30 : 0; return p; }
+static int flips; /* a game that changes picture at each of the next looks */
+int drmCloseBufferHandle(int fd, uint32_t h) { (void)fd; (void)h; return 0; }
+drmModePlane *drmModeGetPlane(int fd, uint32_t id) { (void)fd; if (flips && id == 41) { flips--; planes[1].fb = planes[1].fb == 1 ? 4 : 1; } drmModePlane *p = calloc(1, sizeof *p); p->plane_id = id; p->fb_id = planes[id - 40].fb; p->crtc_id = p->fb_id ? 30 : 0; return p; }
 void drmModeFreePlane(drmModePlane *p) { free(p); }
 drmModeObjectProperties *drmModeObjectGetProperties(int fd, uint32_t id, uint32_t type)
 {
@@ -110,6 +112,14 @@ int main(void)
 	planes[0].fb = 0; planes[2].fb = 0;
 	place(1, 1, 1, 0, 0, 64, 48, -4, -4, 64, 48);
 	CK("partly off the screen", !draw_crtc(0, c, &p) && at(&p, 59, 43) == 0x112233 && at(&p, 60, 10) == 0);
+	free(p.rows);
+
+	/* The game changes picture during the copy: the one on the screen then. */
+	struct buffer *next = make(4, 64, 48, DRM_FORMAT_XRGB8888);
+	fill(next, 0, 0, 64, 48, 0x778899);
+	place(1, 1, 1, 0, 0, 64, 48, 0, 0, 64, 48);
+	flips = 4;
+	CK("a picture that changes meanwhile is copied again", !draw_crtc(0, c, &p) && flips == 0 && at(&p, 9, 9) == (planes[1].fb == 4 ? 0x778899 : 0x112233));
 	free(p.rows);
 
 	/* As screen.h: upright (x, y) is at (y, W - 1 - x) of the panel. */

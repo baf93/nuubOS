@@ -60,7 +60,7 @@ static int mkdir_p(const char *path)
 
 /* One plane: the part src (16.16) of the framebuffer, scaled to dst. */
 struct layer {
-	uint32_t fb;
+	uint32_t fb, plane; /* plane 0: the CRTC's own picture */
 	uint64_t z, alpha;
 	int64_t src[4], dst[4];
 };
@@ -94,14 +94,31 @@ static uint32_t pixel(const uint8_t *row, const uint8_t *uv, uint32_t x, uint32_
 	return p;
 }
 
-static int draw_layer(int fd, const struct layer *l, struct picture *pic)
+/* Another picture took the place of the one just copied: a game draws the next
+ * one into it by now. */
+static bool moved_on(int fd, const struct layer *l)
 {
-	drmModeFB2Ptr fb = drmModeGetFB2(fd, l->fb);
+	drmModePlanePtr p = l->plane ? drmModeGetPlane(fd, l->plane) : NULL;
+	bool other = p && p->fb_id && p->fb_id != l->fb;
+
+	drmModeFreePlane(p);
+	return other;
+}
+
+/* A framebuffer's lines, copied out of it in one go. */
+struct copy {
+	uint8_t *data;
+	size_t size;
+	uint32_t width, height, format, pitch[2], offset[2];
+};
+
+static int copy_fb(int fd, uint32_t id, struct copy *c)
+{
+	drmModeFB2Ptr fb = drmModeGetFB2(fd, id);
 	struct dma_buf_sync sync = { 0 };
 	int dmafd = -1, rc = -1;
-	size_t size = 0, stride = 1 + (size_t)pic->width * 3, len[2] = { 0 };
-	uint8_t *map = MAP_FAILED, *row = NULL;
-	int64_t last = -1;
+	size_t size;
+	uint8_t *map;
 
 	if (!fb) {
 		fprintf(stderr, "nuubos-screenshot: GETFB2: %s\n", strerror(errno));
@@ -115,17 +132,11 @@ static int draw_layer(int fd, const struct layer *l, struct picture *pic)
 	switch (fb->pixel_format) {
 	case DRM_FORMAT_XRGB8888: case DRM_FORMAT_ARGB8888:
 	case DRM_FORMAT_XBGR8888: case DRM_FORMAT_ABGR8888:
-		len[0] = (size_t)fb->width * 4;
-		break;
 	case DRM_FORMAT_RGB565:
-		len[0] = (size_t)fb->width * 2;
 		break;
 	case DRM_FORMAT_NV12:
-		if (fb->handles[0] == fb->handles[1]) {
-			len[0] = fb->width;
-			len[1] = (size_t)(fb->width + 1) & ~(size_t)1;
+		if (fb->handles[0] == fb->handles[1])
 			break;
-		}
 		/* fall through */
 	default:
 		fprintf(stderr, "nuubos-screenshot: format %.4s not supported\n",
@@ -139,65 +150,104 @@ static int draw_layer(int fd, const struct layer *l, struct picture *pic)
 		goto done;
 	}
 	size = (size_t)fb->pitches[0] * fb->height + fb->offsets[0];
-	if (len[1] && (size_t)fb->pitches[1] * ((fb->height + 1) / 2) + fb->offsets[1] > size)
+	if (fb->pixel_format == DRM_FORMAT_NV12 && (size_t)fb->pitches[1] * ((fb->height + 1) / 2) + fb->offsets[1] > size)
 		size = (size_t)fb->pitches[1] * ((fb->height + 1) / 2) + fb->offsets[1];
-	map = mmap(NULL, size, PROT_READ, MAP_SHARED, dmafd, 0);
+	if (c->size < size) {
+		free(c->data);
+		c->data = malloc(size);
+		c->size = c->data ? size : 0;
+		if (!c->data)
+			goto done;
+		memset(c->data, 0, size); /* its pages now, not while copying */
+	}
+	map = mmap(NULL, size, PROT_READ, MAP_SHARED | MAP_POPULATE, dmafd, 0);
 	if (map == MAP_FAILED) {
 		fprintf(stderr, "nuubos-screenshot: mmap: %s\n", strerror(errno));
 		goto done;
 	}
 	sync.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ;
 	(void)ioctl(dmafd, DMA_BUF_IOCTL_SYNC, &sync);
-	/* one plain copy per row out of the (write-combined) buffer first */
-	row = malloc(len[0] + len[1]);
-	if (!row)
-		goto done;
+	memcpy(c->data, map, size);
+	sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+	(void)ioctl(dmafd, DMA_BUF_IOCTL_SYNC, &sync);
+	munmap(map, size);
+	c->width = fb->width;
+	c->height = fb->height;
+	c->format = fb->pixel_format;
+	for (int i = 0; i < 2; i++) {
+		c->pitch[i] = fb->pitches[i];
+		c->offset[i] = fb->offsets[i];
+	}
+	rc = 0;
+done:
+	if (dmafd >= 0)
+		close(dmafd);
+	/* GETFB2 gave handles of our own: closed, or each try keeps one. */
+	for (int i = 0; i < 4; i++)
+		if (fb->handles[i] && (i == 0 || fb->handles[i] != fb->handles[0]))
+			drmCloseBufferHandle(fd, fb->handles[i]);
+	drmModeFreeFB2(fb);
+	return rc;
+}
+
+static struct layer layer_of(int fd, const drmModePlane *p);
+
+static int draw_layer(int fd, struct layer *l, struct picture *pic)
+{
+	struct copy c = { 0 };
+	size_t stride = 1 + (size_t)pic->width * 3;
+
+	/* Copied whole at once, and again if the game changed picture meanwhile:
+	 * read line by line, one at 60 a second came out torn, with black
+	 * bands of the picture being drawn (2026-12-26). */
+	for (int n = 0;; n++) {
+		if (copy_fb(fd, l->fb, &c)) {
+			free(c.data);
+			return -1;
+		}
+		if (n == 9 || !moved_on(fd, l))
+			break;
+		drmModePlanePtr p = drmModeGetPlane(fd, l->plane);
+		if (p && p->fb_id)
+			*l = layer_of(fd, p);
+		drmModeFreePlane(p);
+	}
+	if (l->dst[2] <= 0 || l->dst[3] <= 0) {
+		free(c.data);
+		return 0;
+	}
 	for (int64_t y = l->dst[1] < 0 ? 0 : l->dst[1]; y < l->dst[1] + l->dst[3] && y < pic->height; y++) {
 		int64_t sy = (l->src[1] + (y - l->dst[1]) * l->src[3] / l->dst[3]) >> 16;
+		const uint8_t *row = c.data + c.offset[0] + (size_t)sy * c.pitch[0];
+		const uint8_t *uv = c.data + c.offset[1] + (size_t)(sy / 2) * c.pitch[1];
 		uint8_t *out = pic->rows + (size_t)y * stride + 1;
 
-		if (sy >= fb->height)
+		if (sy >= c.height)
 			break;
-		if (sy != last) {
-			memcpy(row, map + fb->offsets[0] + (size_t)sy * fb->pitches[0], len[0]);
-			if (len[1])
-				memcpy(row + len[0], map + fb->offsets[1] + (size_t)(sy / 2) * fb->pitches[1], len[1]);
-			last = sy;
-		}
 		for (int64_t x = l->dst[0] < 0 ? 0 : l->dst[0]; x < l->dst[0] + l->dst[2] && x < pic->width; x++) {
 			int64_t sx = (l->src[0] + (x - l->dst[0]) * l->src[2] / l->dst[2]) >> 16;
 			uint32_t p, under;
 
-			if (sx >= fb->width)
+			if (sx >= c.width)
 				break;
-			p = pixel(row, row + len[0], (uint32_t)sx, fb->pixel_format);
+			p = pixel(row, uv, (uint32_t)sx, c.format);
 			under = 65535 - (p >> 24) * 257 * (uint32_t)(l->alpha >> 8) / 255;
-			for (int c = 0; c < 3; c++) {
-				uint32_t v = (p >> (16 - 8 * c) & 0xff) * (uint32_t)(l->alpha >> 8) / 255;
+			for (int k = 0; k < 3; k++) {
+				uint32_t v = (p >> (16 - 8 * k) & 0xff) * (uint32_t)(l->alpha >> 8) / 255;
 
-				out[3 * x + c] = clip((int)(v + (out[3 * x + c] * under + 32767) / 65535));
+				out[3 * x + k] = clip((int)(v + (out[3 * x + k] * under + 32767) / 65535));
 			}
 		}
 	}
-	rc = 0;
-done:
-	if (map != MAP_FAILED) {
-		sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
-		(void)ioctl(dmafd, DMA_BUF_IOCTL_SYNC, &sync);
-		munmap(map, size);
-	}
-	free(row);
-	if (dmafd >= 0)
-		close(dmafd);
-	drmModeFreeFB2(fb);
-	return rc;
+	free(c.data);
+	return 0;
 }
 
 /* The plane's place, from its properties. */
 static struct layer layer_of(int fd, const drmModePlane *p)
 {
 	static const char *const names[] = { "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H" };
-	struct layer l = { .fb = p->fb_id, .z = p->plane_id, .alpha = 0xffff };
+	struct layer l = { .fb = p->fb_id, .plane = p->plane_id, .z = p->plane_id, .alpha = 0xffff };
 	drmModeObjectPropertiesPtr all = drmModeObjectGetProperties(fd, p->plane_id, DRM_MODE_OBJECT_PLANE);
 
 	for (uint32_t i = 0; all && i < all->count_props; i++) {

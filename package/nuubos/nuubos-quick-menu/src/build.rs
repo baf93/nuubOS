@@ -30,7 +30,7 @@ fn main() {
     let flags = Command::new(pkg).args(["--cflags", "libdrm", "wayland-server", "xkbcommon"]).output().expect("pkg-config");
     for f in String::from_utf8_lossy(&flags.stdout).split_whitespace() { c.flag(f); }
     c.include(&out).include("csrc").file("csrc/screen.c").file("csrc/gamewl.c")
-        .file("csrc/gameinput.c").file("csrc/gametext.c").file("csrc/gamecurve.c")
+        .file("csrc/gameinput.c").file("csrc/gametext.c").file("csrc/gamecurve.c").file("csrc/gameclip.c")
         .file("csrc/gamecopy.c").file("csrc/gameturn.c").compile("nuubos_screen");
     println!("cargo:rustc-link-lib=wayland-server");
     println!("cargo:rustc-link-lib=xkbcommon");

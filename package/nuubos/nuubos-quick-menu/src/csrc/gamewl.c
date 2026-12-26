@@ -45,6 +45,7 @@
 #include <xf86drmMode.h>
 #include "screen.h"
 #include "gamecopy.h"
+#include "gameclip.h"
 #include "gamecurve.h"
 #include "gameinput.h"
 #include "gametext.h"
@@ -1290,6 +1291,7 @@ static void *run(void *arg)
 	wl_global_create(display, &wp_viewporter_interface, 1, (void *)4, bind_plain);
 	input_start(display, width, height);
 	text_start(display);
+	clip_start(display);
 	curve_start(display);
 	copy_start(display);
 	/* An absolute path: the environment is not touched beside other threads. */

@@ -1,0 +1,48 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] media: cedrus: h265: never leave a missing reference's old
+ addresses in the SRAM
+
+mpv changes from decoding with a copy to decoding without one: a new context
+starts beside frames that name references it never decoded. Their entries were
+skipped, so the engine read the motion vectors of the context before, freed
+already: "sun50i-iommu ... Page fault (master 3, dir rd)", "frame processing
+timed out!", and the picture stood still 2-4 s at the start of nearly every
+HEVC video. The frame being decoded takes their place now: at worst a wrong
+picture, which the player drops.
+
+Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
+---
+--- a/drivers/staging/media/sunxi/cedrus/cedrus_h265.c	2026-12-26 15:37:27.038228399 +0100
++++ b/drivers/staging/media/sunxi/cedrus/cedrus_h265.c	2026-12-26 15:37:27.062095333 +0100
+@@ -146,6 +146,7 @@
+ }
+ 
+ static void cedrus_h265_frame_info_write_dpb(struct cedrus_ctx *ctx,
++					     struct cedrus_run *run,
+ 					     const struct v4l2_hevc_dpb_entry *dpb,
+ 					     u8 num_active_dpb_entries)
+ {
+@@ -160,8 +161,13 @@
+ 			dpb[i].pic_order_cnt_val
+ 		};
+ 
++		/*
++		 * A reference we do not have (decoding began in the middle of
++		 * a stream): its SRAM entry still holds the addresses of an
++		 * earlier frame, maybe of another context and freed by now.
++		 */
+ 		if (!buf)
+-			continue;
++			buf = &run->dst->vb2_buf;
+ 
+ 		cedrus_h265_frame_info_write_single(ctx, i, dpb[i].field_pic,
+ 						    pic_order_cnt,
+@@ -760,7 +766,7 @@
+ 	cedrus_write(dev, VE_DEC_H265_NEIGHBOR_INFO_ADDR, reg);
+ 
+ 	/* Write decoded picture buffer in pic list. */
+-	cedrus_h265_frame_info_write_dpb(ctx, decode_params->dpb,
++	cedrus_h265_frame_info_write_dpb(ctx, run, decode_params->dpb,
+ 					 decode_params->num_active_dpb_entries);
+ 
+ 	/* Output frame. */
