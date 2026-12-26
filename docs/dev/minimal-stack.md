@@ -169,7 +169,8 @@ faults: the DE33 driver listed no NV12 (labwc composed it with the GPU), kernel
 0128 adds it with the planes' colour unit; and gamewl asked for the plane's
 formats before the display was lit, now when a program connects. H.264 720x720
 and 640x480 and HEVC 1280x720 at 60: 900 of 900 pictures, no GPU. Test: MIN-6.
-Screenshots mix the planes in software: the colours on the panel need an eye.
+Screenshots mix the planes in software; the colours on the panel itself were
+checked by eye on the CubeXX (H.264 720x720 bars, 2026-12-26).
 Not yet: HyperSleep during a game, casting and streaming to a real receiver or
 host, HDMI, an update from nightly 4, panels other than 720x720, a crash of
 gamewl. BomberPibe ended by itself once at its first start, then 20 good starts:

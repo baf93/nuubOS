@@ -14,7 +14,7 @@ for s in $QA_SOCKS; do
 done
 # An unclean-start record written during this boot = the previous start
 # did not end cleanly (crash, freeze, power cut).
-unclean="$(remote 'b=$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) )); for f in /state/diagnostics/unclean/*.txt; do [ -e "$f" ] || continue; [ $(stat -c %Y "$f") -ge $b ] && echo "$f"; done')"
+unclean="$(remote 'b=$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) )); for f in /state/diagnostics/unclean/*.txt; do [ -e "$f" ] || continue; [ $(date -r "$f" +%s) -ge $b ] && echo "$f"; done')"
 check "no unclean-start record from this boot${unclean:+ ($unclean)}" test -z "$unclean"
 qa_log "uptime $(remote 'cut -d" " -f1 /proc/uptime')s"
 qa_done
