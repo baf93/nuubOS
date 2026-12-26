@@ -741,7 +741,9 @@ fn main() {
         quick_menu(&win);
         return;
     }
+    engine_fit_checks();
     let ui = HomeWindow::new().unwrap();
+    mood_checks(&ui);
     ui.show().unwrap();
     ui.set_i18n_strings(strings());
     ui.set_lifecycle_on(false);
@@ -2882,6 +2884,64 @@ fn main() {
                 themes::relayout(&ui);
                 shot(&win, w, h, &format!("preview_{id}"));
             }
+            /* THEME_TOUR=1: the theme's other screens too (review aid):
+             * every list of Home focused and scrolled, a system's games,
+             * Game Details, Settings, the login screen. */
+            if std::env::var("THEME_TOUR").is_ok() {
+                let each = |name: &str| for (w, h) in sizes {
+                    if w == 1920 {
+                        continue;
+                    }
+                    win.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: output_scale(w, h) });
+                    win.set_size(slint::PhysicalSize::new(w, h));
+                    themes::relayout(&ui);
+                    shot(&win, w, h, &format!("tour_{id}_{name}"));
+                };
+                let run = |scene: &str| for (name, f) in &scenes {
+                    if *name == scene {
+                        f(&ui);
+                        sync_focus(&ui);
+                    }
+                };
+                if themelists::active() {
+                    for n in 1..5 {
+                        if n > 1 {
+                            themelists::jump_list(&ui, 1);
+                        }
+                        for _ in 0..n {
+                            themelists::move_focus(&ui, "menu_right");
+                            themelists::move_focus(&ui, "menu_down");
+                        }
+                        each(&format!("home{n}"));
+                    }
+                } else {
+                    for n in 1..4 {
+                        ui.set_home_row(n);
+                        sync_focus(&ui);
+                        each(&format!("home{n}"));
+                    }
+                }
+                run("home_grid");
+                each("grid");
+                run("home_grid_scrolled");
+                each("grid2");
+                ui.set_library_open(false);
+                run("game_details");
+                each("details");
+                ui.set_details_active(false);
+                ui.set_settings_open(false);
+                run("start_game");
+                each("start");
+                ui.set_start_sheet_open(false);
+                run("general_preview");
+                each("settings");
+                ui.set_settings_open(false);
+                run("user_picker");
+                each("users");
+                ui.set_user_picker_open(false);
+                run("home");
+                run("home_recent");
+            }
         }
         return;
     }
@@ -2901,6 +2961,69 @@ fn main() {
         ui.set_settings_choice_open(false);
         ui.set_theme_gallery_open(false);
     }
+}
+
+/* The Home engine's lists (themelists.rs fit): whole cards only inside the
+ * screen, tiles filling their list, rows of words never shrunk in height,
+ * room for the focus ring. A wrong number stops the run (UI-H fails). */
+/* What a theme draws on Home has the colours of the mood on screen, not of
+ * the first one (Terminal in Amber was green, 2026-12-26). */
+fn mood_checks(ui: &HomeWindow) {
+    let dir = std::env::temp_dir().join("ui-shot-mood");
+    std::fs::create_dir_all(dir.join("compiled")).unwrap();
+    for class in ["4x3", "3x2", "1x1", "16x9"] {
+        std::fs::write(dir.join(format!("compiled/layout-{class}.tsv")),
+            "E\thome\ta\t\ttext\t10\t60\t100\t20\t0\t1\nP\thome\ta\tcolor\taccent\nE\thome\tb\t\ttext\t10\t90\t100\t20\t0\t2\n").unwrap();
+    }
+    for (accent, text) in [(0xff_ff_b0_00u32, 0xff_33_ff_66u32), (0xff_1f_4e_8c, 0xff_1d_1a_16)] {
+        let hex = |c: u32| format!("#{:06x}", c & 0xff_ffff);
+        themes::apply(ui, &[("dir".into(), dir.to_string_lossy().into_owned()), ("accent".into(), hex(accent)), ("text".into(), hex(text))]);
+        for (id, want) in [("a", accent), ("b", text)] {
+            let got = ui.get_theme_home().iter().find(|e| e.id.as_str() == id).map(|e| e.ink.as_argb_encoded());
+            assert_eq!(got, Some(want), "element {id}: not the mood's colour");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    themes::apply(ui, &themes::load(""));
+}
+
+fn engine_fit_checks() {
+    use themelists::{ListSpec, CAROUSEL, GRID, HERO, LIST, SHELF};
+    let row = |kind: &str| ThemeEl { kind: kind.into(), size: 13.0, h: 48.0, w: 200.0, ..Default::default() };
+    let base = |bind: &str, layout: i32, w: f32, h: f32, iw: f32, ih: f32, gap: f32| ListSpec {
+        id: "l".into(), bind: bind.into(), layout, x: 20.0, y: 50.0, w, h, iw, ih, gap,
+        scale: 1.0, ring: true, covers: true, screen: (640.0, 480.0), ..Default::default() };
+    for w in [180.0, 282.0, 288.0, 371.0, 400.0, 589.0, 600.0] {
+        for iw in [104.0, 112.0, 124.0, 173.0] {
+            for (bind, layout) in [("apps", CAROUSEL), ("systems", CAROUSEL), ("recent", SHELF), ("games", CAROUSEL)] {
+                let l = base(bind, layout, w, 90.0, iw, 60.0, 8.0);
+                let f = l.fit(1.0);
+                let used = f.per as f32 * (f.iw + f.gap) - f.gap;
+                assert!(f.per >= 1, "{bind} {w} {iw}: no card");
+                let next = f.pad + f.per as f32 * (f.iw + f.gap);
+                assert!((w - 2.0 * f.pad - used).abs() < 1.5 || next >= w - 1.0, "{bind} {w} {iw}: {f:?} leaves a cut card");
+                assert!(f.pad >= 8.0, "no room for the focus ring: {f:?}");
+            }
+            /* Up to the screen's edge: the next card may show there. */
+            let mut l = base("games", SHELF, w, 90.0, iw, 60.0, 8.0);
+            l.x = 640.0 - w;
+            assert_eq!((l.fit(1.0).gap, l.fit(1.0).iw), (8.0, l.fit(1.0).iw.min(iw)));
+        }
+    }
+    let mut l = base("systems", LIST, 217.0, 376.0, 266.0, 48.0, 6.0);
+    l.ring = false;
+    l.tmpl = vec![row("rect"), row("text")];
+    let f = l.fit(1.0);
+    assert!(f.ih == 48.0 && f.ky == 1.0 && f.kx < 1.0 && f.iw == 209.0, "rows of words shrunk: {f:?}");
+    assert!((376.0 - 2.0 * f.pad - (f.per as f32 * (f.ih + f.gap) - f.gap)).abs() < 1.5, "a row cut: {f:?}");
+    l.tmpl.push(row("cover"));
+    let f = l.fit(1.0);
+    assert!(f.kx == f.ky && f.ky < 1.0, "a cover squeezed: {f:?}");
+    let f = base("recent", HERO, 280.0, 228.0, 0.0, 0.0, 8.0).fit(1.0);
+    assert!(f.iw <= 264.0 && f.ih <= 212.0 && f.per == 0, "hero without room for its ring: {f:?}");
+    let mut l = base("games", GRID, 370.0, 360.0, 110.0, 160.0, 12.0);
+    l.cols = 3;
+    assert!(l.fit(1.0).per >= 1);
 }
 
 /* TEXT_SCALE=1.25 (review aid, not for UI-H): every scene at that Text

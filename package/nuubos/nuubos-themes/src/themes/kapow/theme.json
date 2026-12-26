@@ -20,9 +20,9 @@
         "text": "#ffffff",
         "text-secondary": "#cfc8f0",
         "background": "#120f2a",
-        "surface": "#241d4a",
+        "surface": "#33296a",
         "border": "#0b0918",
-        "border-soft": "#1c1740",
+        "border-soft": "#2a2158",
         "avatar-fill": "#1a1538"
       }
     },
@@ -37,9 +37,9 @@
         "text": "#ffffff",
         "text-secondary": "#cfc8f0",
         "background": "#120f2a",
-        "surface": "#241d4a",
+        "surface": "#33296a",
         "border": "#0b0918",
-        "border-soft": "#1c1740",
+        "border-soft": "#2a2158",
         "avatar-fill": "#1a1538"
       }
     }
@@ -323,11 +323,11 @@
           "layout": "carousel",
           "pos": [
             "3%",
-            296
+            290
           ],
           "size": [
             "94%",
-            72
+            70
           ],
           "item": [
             120,
@@ -346,11 +346,11 @@
           "layout": "carousel",
           "pos": [
             "3%",
-            374
+            364
           ],
           "size": [
             "94%",
-            60
+            62
           ],
           "item": [
             120,
@@ -437,7 +437,8 @@
           "weight": 900,
           "color": "#0b0918",
           "align": "center",
-          "uppercase": true
+          "uppercase": true,
+          "wrap": true
         },
         {
           "id": "chips",
@@ -448,7 +449,7 @@
           ],
           "size": [
             "56%",
-            30
+            62
           ]
         },
         {
@@ -456,11 +457,11 @@
           "kind": "description",
           "pos": [
             "40%",
-            200
+            232
           ],
           "size": [
             "56%",
-            150
+            112
           ],
           "font_size": 13
         },
@@ -469,7 +470,7 @@
           "kind": "actions",
           "pos": [
             "4%",
-            352
+            348
           ],
           "size": [
             "92%",
@@ -483,7 +484,7 @@
           "kind": "caption",
           "pos": [
             "4%",
-            410
+            402
           ],
           "size": [
             "92%",

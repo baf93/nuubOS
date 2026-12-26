@@ -1243,10 +1243,8 @@ fn layout_elements(ctx: &mut LayoutCtx, elems: &[Value], parent: Rect, parent_id
             }
         }
         for (k, v) in props {
-            let v = match ctx.colors.get(&v) {
-                Some(c) if matches!(k.as_str(), "color" | "fill" | "border" | "fill2" | "text_shadow" | "shadow_color") => c.clone(),
-                _ => v,
-            };
+            /* A colour token stays a name: its value is the mood's on
+             * screen (nuubUI's themes.rs). */
             let _ = writeln!(ctx.tsv, "P\t{}\t{}\t{}\t{}", ctx.screen, id, k, v);
         }
         /* A list's item template: elements inside one item, laid out in
@@ -2173,6 +2171,9 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
     let mut manifest = vec![
         ("format".to_owned(), src.format.to_string()),
         ("id".into(), id.clone()),
+        /* 2: layouts name their colour tokens (themectl compiles older
+         * ones again). */
+        ("layout".into(), "2".into()),
         ("name".into(), s("name")),
         ("author".into(), s("author")),
         ("version".into(), version.clone()),

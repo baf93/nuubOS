@@ -114,7 +114,7 @@ title43, title11 = row(l43, 'title'), row(l11, 'title')
 check('anchor t + 90% at 640x480', title43[5:9] == ['32.00', '12.00', '576.00', '30.00'], str(title43))
 check('1:1 override and u = h/480', title11[6] == '53.33', str(title11))
 check('template laid out in the item', row(l43, 'art')[3] == 'games' and row(l43, 'art')[7:9] == ['120.00', '160.00'])
-check('colour token written as its value', 'P\tgame_list\tbg\tfill\t#0d0e10' in l43)
+check('colour token stays a name (each mood has its value)', 'P\tgame_list\tbg\tfill\tbackground' in l43)
 check('every class compiled', all(os.path.exists(os.path.join(c, f'layout-{k}.tsv')) for k in ('4x3', '3x2', '1x1', '16x9')))
 comp = open(os.path.join(c, 'components.conf')).read().splitlines()
 check('card radius resolved from the corner', 'game_card.radius.px=6' in comp, '\n'.join(comp))
@@ -480,7 +480,7 @@ lay = open(os.path.join(t, 'round4', 'compiled', 'layout-4x3.tsv')).read() if rc
 check('round 4 options compile clean', rc == 0 and 'WARN' not in out, out)
 check('hidden elements are not laid out', '\tgone\t' not in lay and '\tcs\t' not in lay and '\ttx\t' in lay, lay)
 check('round 4 options as P rows', 'P\thome\ttx\tvalign\ttop' in lay and 'P\thome\tcc\tfit\tstretch' in lay and 'P\thome\tpic\tshadow_color\t#ff000080' in lay
-      and 'P\thome\ttx\ttext_shadow\t#0d0e10' in lay, lay)
+      and 'P\thome\ttx\ttext_shadow\tbackground' in lay, lay)
 for k, v in (('fit', 'zoom'), ('valign', 'middle'), ('wrap', 'yes'), ('letter_spacing', 20), ('text_shadow', 'nocolour'), ('hidden', 'no')):
     bad = json.loads(json.dumps(R4)); bad['home']['elements'][3][k] = v
     refused('bad4-' + k, base(id='bad4-' + k, screens=bad), 'value')
@@ -539,6 +539,15 @@ check('format 1 Mood inherits the new colours', rc == 0 and 'notice=#ffc94a' in 
 for b in sorted(os.listdir(builtins)):
     rc, out = build(os.path.join(builtins, b), '--check')
     check(f'built-in {b}', rc == 0 and 'WARN' not in out, out)
+    # What a built-in places stays between nuubOS's bars (50 and 52 units):
+    # Kapow's last row was under the bottom bar (2026-12-26).
+    f = os.path.join(builtins, b, 'theme.json')
+    pages = json.load(open(f)).get('screens', {}) if os.path.exists(f) else {}
+    for page, sc in pages.items():
+        for e in sc.get('elements', []) if 'bars' not in sc else []:
+            if e['kind'] in ('list', 'text', 'actions', 'caption', 'chips', 'description', 'cover') and not isinstance(e['pos'][1], str):
+                end = e['pos'][1] + e['size'][1]
+                check(f"built-in {b}: {page} {e['id']} between the bars", e['pos'][1] >= 40 and end <= 430, f"{e['pos'][1]}..{end}")
 
 shutil.rmtree(t)
 print('theme compiler: %s' % ('FAIL' if fails else 'PASS'))

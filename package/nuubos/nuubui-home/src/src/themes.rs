@@ -146,9 +146,35 @@ fn class(ui: &HomeWindow) -> (&'static str, f32, f32, f32, f32) {
 const PAGES: &[&str] = &["home", "game_list", "game_details", "start_game"];
 
 fn apply_home_layout(ui: &HomeWindow, dir: &str) {
+    /* A colour named by its token has the value of the mood on screen
+     * (until 2026-12-26 the compiler wrote the first mood's: Terminal in
+     * Amber kept a green Home). */
+    let colors = LAYOUT_COLORS.with(|c| c.borrow().clone());
+    let ink0 = colors.iter().find(|(n, _)| n == "text").and_then(|(_, c)| parse_color(c)).or_else(|| parse_color(DEFAULTS[5].1)).unwrap_or_default();
+    let el_prop = |el: &mut ThemeEl, k: &str, v: &str, dir: &str, us: f32| {
+        let named = matches!(k, "color" | "fill" | "fill2" | "border" | "text_shadow" | "shadow_color")
+            .then(|| colors.iter().find(|(n, _)| n == v)).flatten();
+        el_prop(el, k, named.map_or(v, |(_, c)| c.as_str()), dir, us);
+    };
     let (class, cw, ch, w, h) = class(ui);
     let (sx, sy) = (w / cw, h / ch);
     let u = ch / 480.0;
+    /* nuubOS's bars keep their height (50 and 52 px) on a screen shorter
+     * than its class (720x480 is 427 px high): what the theme placed
+     * between them stays between them (Kapow's last row was under the
+     * bottom bar, 2026-12-26). */
+    let down = |y: f32| {
+        let (top, end) = (50.0 * u, ch - 52.0 * u);
+        if sy >= 0.999 || h < 200.0 {
+            y * sy
+        } else if y <= top {
+            y / u
+        } else if y <= end {
+            50.0 + (y - top) * (h - 102.0) / (end - top)
+        } else {
+            h - 52.0 + (y - end) / u
+        }
+    };
     let text = if dir.is_empty() { String::new() } else { std::fs::read_to_string(format!("{dir}/compiled/layout-{class}.tsv")).unwrap_or_default() };
     let mut els: Vec<(String, String, ThemeEl)> = vec![];
     let mut rects: [Option<(f32, f32, f32, f32)>; 4] = [None; 4];
@@ -172,11 +198,11 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
         let page = f.get(1).and_then(|p| PAGES.iter().position(|x| x == p));
         if f.len() >= 11 && f[0] == "E" && f[1] == "home" && f[3].is_empty() && f[4] == "list" {
             let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
-            home_lists.push((f[2].to_owned(), (n(5) * sx, n(6) * sy, n(7) * sx, n(8) * sy), vec![]));
+            home_lists.push((f[2].to_owned(), (n(5) * sx, down(n(6)), n(7) * sx, down(n(6) + n(8)) - down(n(6))), vec![]));
         }
         if f.len() >= 11 && f[0] == "E" && f[1] == "game_list" && f[3].is_empty() && f[4] == "list" && lib_list.is_none() {
             let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
-            lib_list = Some((f[2].to_owned(), (n(5) * sx, n(6) * sy, n(7) * sx, n(8) * sy), vec![]));
+            lib_list = Some((f[2].to_owned(), (n(5) * sx, down(n(6)), n(7) * sx, down(n(6) + n(8)) - down(n(6))), vec![]));
         }
         if f.len() >= 11 && f[0] == "E" && f[1] == "game_list" && !f[3].is_empty() && lib_list.as_ref().is_some_and(|(id, ..)| id == f[3]) {
             let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
@@ -185,7 +211,7 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
                 page: f[1].into(),
                 x: n(5) * sx, y: n(6) * sy, w: n(7) * sx, h: n(8) * sy,
                 rot: n(9),
-                ink: parse_color(DEFAULTS[5].1).unwrap_or_default(),
+                ink: ink0,
                 size: 16.0 * u * sy,
                 id: f[2].into(),
                 ..Default::default()
@@ -209,7 +235,7 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
                 page: f[1].into(),
                 x: n(5) * sx, y: n(6) * sy, w: n(7) * sx, h: n(8) * sy,
                 rot: n(9),
-                ink: parse_color(DEFAULTS[5].1).unwrap_or_default(),
+                ink: ink0,
                 size: 16.0 * u * sy,
                 id: f[2].into(),
                 ..Default::default()
@@ -227,7 +253,7 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
         if f.len() >= 11 && f[0] == "E" && f[3].is_empty() && page.is_some() {
             let pi = page.unwrap_or(0);
             let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
-            let (x, y, ew, eh) = (n(5) * sx, n(6) * sy, n(7) * sx, n(8) * sy);
+            let (x, y, ew, eh) = (n(5) * sx, down(n(6)), n(7) * sx, down(n(6) + n(8)) - down(n(6)));
             if f[4] == "list" {
                 if rects[pi].is_none() {
                     rects[pi] = Some((x, y, ew, eh));
@@ -241,7 +267,7 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
                 x, y, w: ew, h: eh,
                 rot: n(9),
                 front: rects[pi].is_some(),
-                ink: parse_color(DEFAULTS[5].1).unwrap_or_default(),
+                ink: ink0,
                 size: 16.0 * u * sy,
                 gap: -1.0,
                 id: f[2].into(),
@@ -271,7 +297,7 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
             if get("bind").unwrap_or("rows") == "rows" {
                 return None;
             }
-            Some(list_spec(id, *rect, props, tmpl.iter().filter(|(p, ..)| p == id).map(|(.., e)| e.clone()).collect(), us))
+            Some(list_spec(id, *rect, props, tmpl.iter().filter(|(p, ..)| p == id).map(|(.., e)| e.clone()).collect(), us, (w, h)))
         })
         .collect();
     let engine = !specs.is_empty();
@@ -281,7 +307,7 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
     let lib = lib_list.and_then(|(id, rect, props)| {
         let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
         let own = get("layout").is_some_and(|l| l != "grid") || !lib_tmpl.is_empty() || get("item.0").is_some();
-        own.then(|| list_spec(&id, rect, &props, lib_tmpl, us))
+        own.then(|| list_spec(&id, rect, &props, lib_tmpl, us, (w, h)))
     });
     if lib.is_some() {
         rects[1] = None;
@@ -343,7 +369,7 @@ fn apply_home_layout(ui: &HomeWindow, dir: &str) {
 }
 
 /* An engine list from its layout rows (theming.md "Home engine"). */
-fn list_spec(id: &str, (x, y, w, h): (f32, f32, f32, f32), props: &[(String, String)], tmpl: Vec<ThemeEl>, us: f32) -> crate::themelists::ListSpec {
+fn list_spec(id: &str, (x, y, w, h): (f32, f32, f32, f32), props: &[(String, String)], tmpl: Vec<ThemeEl>, us: f32, screen: (f32, f32)) -> crate::themelists::ListSpec {
     let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
     let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok());
     let layout = crate::themelists::ListSpec::layout_of(get("layout").unwrap_or("carousel"));
@@ -366,6 +392,7 @@ fn list_spec(id: &str, (x, y, w, h): (f32, f32, f32, f32), props: &[(String, Str
         wrap: flag("wrap"),
         nav: ["up", "down", "left", "right"].map(|d| get(&format!("nav.{d}")).unwrap_or("").to_owned()),
         tmpl,
+        screen,
     }
 }
 
@@ -452,6 +479,7 @@ fn parse_rgba(v: &str) -> Option<Color> {
 
 thread_local! {
     /* The folder of the theme on screen, for a re-layout on resize. */
+    static LAYOUT_COLORS: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     static LAYOUT_DIR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
@@ -865,6 +893,7 @@ fn apply_background(ui: &HomeWindow, dir: &str) {
 pub fn apply(ui: &HomeWindow, tokens: &[(String, String)]) {
     let dir = tokens.iter().find(|(k, _)| k == "dir").map(|(_, d)| d.clone()).unwrap_or_default();
     LAYOUT_DIR.with(|d| *d.borrow_mut() = dir.clone());
+    LAYOUT_COLORS.with(|c| *c.borrow_mut() = tokens.iter().filter(|(_, v)| v.starts_with('#')).cloned().collect());
     apply_home_layout(ui, &dir);
     apply_components(ui, &dir, tokens);
     apply_home_rows(ui, &dir);

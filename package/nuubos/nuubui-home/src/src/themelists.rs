@@ -53,7 +53,30 @@ pub struct ListSpec {
     /* up, down, left, right: ids of the lists beside it. */
     pub nav: [String; 4],
     pub tmpl: Vec<ThemeEl>,
+    /* The window's size (0 = unknown): a list that reaches the screen's
+     * edge may show part of the next card there, any other one shows
+     * whole cards only. */
+    pub screen: (f32, f32),
 }
+
+/* What a list draws with, worked out from its spec. */
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Fit {
+    pub iw: f32,
+    pub ih: f32,
+    pub cols: i32,
+    pub gap: f32,
+    /* Whole cards along the list (0 = it keeps the focus centred). */
+    pub per: i32,
+    /* Room at the list's edges for the focus ring and the zoom. */
+    pub pad: f32,
+    /* The card template's scale, across and down. */
+    pub kx: f32,
+    pub ky: f32,
+}
+
+/* Focus ring outside the card (home.slint HomeFocusRing). */
+const RING: f32 = 8.0;
 
 impl ListSpec {
     pub fn layout_of(name: &str) -> i32 {
@@ -67,7 +90,7 @@ impl ListSpec {
         }
     }
     /* The card size the layout gives when the theme sets none. */
-    fn card(&self, u: f32) -> (f32, f32, i32) {
+    fn card(&self, u: f32) -> (f32, f32, i32, f32, f32) {
         let gap = self.gap;
         let cols = if self.cols > 0 { self.cols } else { 4 };
         let (w, h) = match self.layout {
@@ -77,7 +100,7 @@ impl ListSpec {
             }
             LIST => (self.w, 56.0 * u),
             WHEEL => (self.w * 0.6, (self.h / 7.0).max(24.0)),
-            HERO => (self.w, self.h),
+            HERO => ((self.w - 2.0 * RING).max(24.0), (self.h - 2.0 * RING).max(24.0)),
             _ if self.vertical => (self.w, 56.0 * u),
             _ => {
                 let h = self.h * 0.9;
@@ -86,6 +109,7 @@ impl ListSpec {
         };
         let mut iw = if self.iw > 0.0 { self.iw } else { w };
         let mut ih = if self.ih > 0.0 { self.ih } else { h };
+        let (mut kx, mut ky) = (1.0, 1.0);
         /* A theme's card size never spills out of its list (a square
          * screen gives a % wide list less room): shrunk, same shape. The
          * room keeps the focus zoom and its ring inside (home.slint pad). */
@@ -93,13 +117,25 @@ impl ListSpec {
             let ring = 16.0;
             let k = match self.layout {
                 GRID if self.cols > 0 => (self.w - ring - gap * (self.cols - 1) as f32) / self.cols as f32 / (iw * self.scale.max(1.0)),
+                LIST if self.words() => (self.w - self.side()) / iw,
                 LIST | WHEEL => (self.w - ring) / (iw * self.scale.max(1.0)),
                 _ if self.vertical => (self.w - ring) / (iw * self.scale.max(1.0)),
                 _ => (self.h - ring) / (ih * self.scale.max(1.0)),
             };
-            if k > 0.0 && k < 1.0 {
-                iw *= k;
-                ih *= k;
+            /* Rows of words fill their list, aligned with what is around. */
+            if k > 0.0 && (k < 1.0 || self.layout == LIST && self.words()) {
+                /* nuubOS's tiles in a low list keep their width: their
+                 * names need it. */
+                if !self.tiles() {
+                    iw *= k;
+                    kx = k;
+                }
+                /* Rows of words: narrower, never lower. Shrunk whole, their
+                 * text was unreadable on a square screen (2026-12-26). */
+                if !(self.layout == LIST && self.words()) {
+                    ih *= k;
+                    ky = k;
+                }
             }
         }
         /* A grid fits as many columns as its card size allows. */
@@ -108,7 +144,76 @@ impl ListSpec {
         } else {
             cols
         };
-        (iw, ih, cols)
+        (iw, ih, cols, kx, ky)
+    }
+    /* Room a list of rows keeps beside them: for the ring, else for the
+     * mark of the chosen row (home.slint led). */
+    fn side(&self) -> f32 {
+        if self.ring { 2.0 * RING } else { 8.0 }
+    }
+    /* nuubOS's own tiles across: they take any width. */
+    fn tiles(&self) -> bool {
+        self.across() && self.tmpl.is_empty() && !matches!(self.bind.as_str(), "games" | "recent")
+    }
+    /* A template of words and shapes only (or none: nuubOS's rows). */
+    fn words(&self) -> bool {
+        self.tmpl.iter().all(|e| e.kind == "text" || e.kind == "rect")
+    }
+    /* The card, its gap and how many whole ones the list shows. A card cut
+     * in half in the middle of the screen looks broken (the user
+     * 2026-12-26): the spare room goes into the tiles or between the
+     * cards, and home.slint scrolls by whole cards. */
+    pub fn fit(&self, u: f32) -> Fit {
+        let (iw, ih, cols, kx, ky) = self.card(u);
+        let zoom = (self.scale - 1.0).max(0.0) / 2.0;
+        let mut f = Fit { iw, ih, cols, gap: self.gap, per: 0, pad: RING, kx, ky };
+        if self.center.unwrap_or(matches!(self.layout, WHEEL | HERO)) || matches!(self.layout, WHEEL | HERO) {
+            return f;
+        }
+        let across = self.across();
+        f.pad = (if self.ring || across || self.layout == GRID { RING } else { 4.0 }) + zoom * (if across { iw } else { ih });
+        let (span, one, end) = if across {
+            (self.w - 2.0 * f.pad, iw, self.screen.0 > 0.0 && self.x + self.w >= self.screen.0 - 1.0)
+        } else {
+            (self.h - 2.0 * f.pad, ih, false)
+        };
+        /* The next card starts outside, beyond the room of the ring. */
+        if !end && self.layout != GRID && !(self.layout == LIST && self.words()) {
+            f.gap = f.gap.max(f.pad + 1.0);
+        }
+        let whole = |span: f32, one: f32| (((span + f.gap) / (one + f.gap) + 0.01).floor() as i32).max(1);
+        f.per = whole(span, one);
+        if self.layout == GRID || end {
+            return f;
+        }
+        /* nuubOS's tiles take any width; covers and the theme's own
+         * cards keep theirs. */
+        if across && self.tiles() {
+            let wide = |n: i32| (span - f.gap * (n - 1) as f32) / n as f32;
+            let n = f.per + 1;
+            if wide(n) >= one * 0.8 {
+                f.per = n;
+            }
+            f.iw = wide(f.per);
+            return f;
+        }
+        /* nuubOS's rows: a little lower when one more fits that way. */
+        if !across && self.tmpl.is_empty() {
+            let n = f.per + 1;
+            let h = (span - f.gap * (n - 1) as f32) / n as f32;
+            if h >= one * 0.85 {
+                f.per = n;
+                f.ih = h;
+                return f;
+            }
+        }
+        if f.per > 1 {
+            f.gap += ((span + f.gap - f.per as f32 * (one + f.gap)) / (f.per - 1) as f32).max(0.0);
+        } else {
+            /* One at a time: the next one waits outside. */
+            f.gap = f.gap.max(span + f.pad - one);
+        }
+        f
     }
     fn across(&self) -> bool {
         matches!(self.layout, CAROUSEL | HERO | SHELF) && !self.vertical
@@ -124,9 +229,18 @@ struct Live {
     first: usize,
     items: Rc<VecModel<HomeCard>>,
     tmpl: ModelRc<ThemeEl>,
-    iw: f32,
-    ih: f32,
-    cols: i32,
+    fit: Fit,
+}
+
+/* A list's card template scaled with its card. */
+fn scaled(tmpl: &[ThemeEl], f: &Fit) -> Vec<ThemeEl> {
+    tmpl.iter().map(|e| {
+        let mut e = e.clone();
+        e.x *= f.kx; e.w *= f.kx;
+        e.y *= f.ky; e.h *= f.ky;
+        e.size *= f.ky; e.radius *= f.ky; e.border_w *= f.ky; e.shadow *= f.ky;
+        e
+    }).collect()
 }
 
 #[derive(Default)]
@@ -156,17 +270,8 @@ pub fn configure(ui: &HomeWindow, specs: Vec<ListSpec>, u: f32) {
         let mut e = e.borrow_mut();
         let old: Vec<Live> = std::mem::take(&mut e.lists);
         for spec in specs {
-            let (iw, ih, cols) = spec.card(u);
-            /* A card shrunk to fit its list: its template with it. */
-            let f = if spec.iw > 0.0 { iw / spec.iw } else { 1.0 };
-            let tmpl = ModelRc::new(VecModel::from(spec.tmpl.iter().map(|e| {
-                let mut e = e.clone();
-                if f != 1.0 {
-                    e.x *= f; e.y *= f; e.w *= f; e.h *= f;
-                    e.size *= f; e.radius *= f; e.border_w *= f; e.shadow *= f;
-                }
-                e
-            }).collect::<Vec<_>>()));
+            let fit = spec.fit(u);
+            let tmpl = ModelRc::new(VecModel::from(scaled(&spec.tmpl, &fit)));
             let prev = old.iter().find(|l| l.spec.id == spec.id && l.spec.bind == spec.bind && l.spec.scope == spec.scope);
             e.lists.push(Live {
                 cards: prev.map(|p| p.cards.clone()).unwrap_or_default(),
@@ -175,9 +280,7 @@ pub fn configure(ui: &HomeWindow, specs: Vec<ListSpec>, u: f32) {
                 first: 0,
                 items: Rc::new(VecModel::default()),
                 tmpl,
-                iw,
-                ih,
-                cols,
+                fit,
                 spec,
             });
         }
@@ -366,10 +469,12 @@ fn publish(ui: &HomeWindow) {
                 w: l.spec.w,
                 h: l.spec.h,
                 layout: l.spec.layout,
-                iw: l.iw,
-                ih: l.ih,
-                gap: l.spec.gap,
-                cols: l.cols,
+                iw: l.fit.iw,
+                ih: l.fit.ih,
+                gap: l.fit.gap,
+                per: l.fit.per,
+                pad: l.fit.pad,
+                cols: l.fit.cols,
                 focus: l.focus as i32,
                 first: first as i32,
                 count: len as i32,
@@ -478,7 +583,7 @@ pub fn move_focus(ui: &HomeWindow, action: &str) -> bool {
         let step: Option<i64> = if len == 0 {
             None
         } else if l.spec.layout == GRID {
-            let cols = l.cols.max(1) as i64;
+            let cols = l.fit.cols.max(1) as i64;
             let f = l.focus as i64;
             match dir {
                 0 if f - cols >= 0 => Some(-cols),
@@ -583,8 +688,8 @@ pub fn page_list(ui: &HomeWindow, delta: i32) -> bool {
             return false;
         }
         let across = l.spec.across();
-        let (span, item) = if across { (l.spec.w, l.iw + l.spec.gap) } else { (l.spec.h, l.ih + l.spec.gap) };
-        let cols = if l.spec.layout == GRID { l.cols.max(1) as usize } else { 1 };
+        let (span, item) = if across { (l.spec.w, l.fit.iw + l.fit.gap) } else { (l.spec.h, l.fit.ih + l.fit.gap) };
+        let cols = if l.spec.layout == GRID { l.fit.cols.max(1) as usize } else { 1 };
         let per = if item > 0.0 { (span / item).floor().max(1.0) as usize } else { 1 } * cols;
         let next = if delta < 0 { l.focus.saturating_sub(per) } else { (l.focus + per).min(len - 1) };
         if next == l.focus {
@@ -664,24 +769,18 @@ pub fn configure_library(ui: &HomeWindow, spec: Option<ListSpec>, u: f32) {
         ui.set_theme_library_on(false);
         return;
     };
-    let (iw, ih, cols) = spec.card(u);
-    let f = if spec.iw > 0.0 { iw / spec.iw } else { 1.0 };
-    let tmpl: Vec<ThemeEl> = spec.tmpl.iter().map(|e| {
-        let mut e = e.clone();
-        if f != 1.0 {
-            e.x *= f; e.y *= f; e.w *= f; e.h *= f;
-            e.size *= f; e.radius *= f; e.border_w *= f; e.shadow *= f;
-        }
-        e
-    }).collect();
+    let fit = spec.fit(u);
+    let tmpl = scaled(&spec.tmpl, &fit);
     let center = spec.center.unwrap_or(matches!(spec.layout, WHEEL | HERO));
     ui.set_theme_library(ThemeList {
         id: spec.id.clone().into(),
         x: spec.x, y: spec.y, w: spec.w, h: spec.h,
         layout: spec.layout,
-        iw, ih,
-        gap: spec.gap,
-        cols,
+        iw: fit.iw, ih: fit.ih,
+        gap: fit.gap,
+        per: fit.per,
+        pad: fit.pad,
+        cols: fit.cols,
         focus: 0, first: 0, count: 0,
         active: true,
         scale: spec.scale,
@@ -694,7 +793,7 @@ pub fn configure_library(ui: &HomeWindow, spec: Option<ListSpec>, u: f32) {
         tmpl: ModelRc::new(VecModel::from(tmpl)),
     });
     ui.set_theme_library_on(true);
-    LIBRARY.with(|l| *l.borrow_mut() = Some((spec, cols)));
+    LIBRARY.with(|l| *l.borrow_mut() = Some((spec, fit.cols)));
 }
 
 /* The index the d-pad goes to in the game list (None: it stays). */

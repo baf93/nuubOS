@@ -67,7 +67,7 @@
       "variant": "image",
       "image": "img/background.jpg",
       "focus": [
-        50,
+        100,
         40
       ],
       "dim": 0.35
@@ -172,6 +172,20 @@
     "home": {
       "elements": [
         {
+          "id": "content",
+          "kind": "list",
+          "bind": "rows",
+          "layout": "carousel",
+          "pos": [
+            0,
+            66
+          ],
+          "size": [
+            "100%",
+            362
+          ]
+        },
+        {
           "id": "garland",
           "kind": "image",
           "image": "img/garland.png",
@@ -182,20 +196,6 @@
           "size": [
             "100%",
             38
-          ]
-        },
-        {
-          "id": "content",
-          "kind": "list",
-          "bind": "rows",
-          "layout": "carousel",
-          "pos": [
-            0,
-            64
-          ],
-          "size": [
-            "100%",
-            372
           ]
         }
       ]

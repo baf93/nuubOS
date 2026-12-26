@@ -74,9 +74,7 @@
       "radius": "tiny",
       "ink": "#1d1a16",
       "ink_width": 1,
-      "caption": true,
-      "caption_fill": "surface",
-      "caption_ink": "#1d1a16"
+      "caption": false
     },
     "focus": {
       "variant": "border",
@@ -144,6 +142,9 @@
       "variant": "list",
       "avatar": "square",
       "radius": "tiny"
+    },
+    "settings_menu": {
+      "font": "title"
     }
   },
   "screens": {
@@ -208,14 +209,16 @@
           "bind": "game.meta",
           "pos": [
             "52%",
-            160
+            158
           ],
           "size": [
             "44%",
-            40
+            44
           ],
           "font_size": 12,
-          "color": "text-secondary"
+          "color": "text-secondary",
+          "wrap": true,
+          "valign": "top"
         },
         {
           "id": "apps",
@@ -296,11 +299,11 @@
           "layout": "carousel",
           "pos": [
             "4%",
-            370
+            368
           ],
           "size": [
             "92%",
-            62
+            60
           ],
           "item": [
             132,
@@ -393,7 +396,9 @@
           ],
           "font_size": 22,
           "font": "title",
-          "color": "text"
+          "color": "text",
+          "wrap": true,
+          "valign": "top"
         },
         {
           "id": "meta",
@@ -408,7 +413,9 @@
             40
           ],
           "font_size": 12,
-          "color": "text-secondary"
+          "color": "text-secondary",
+          "wrap": true,
+          "valign": "top"
         }
       ]
     }

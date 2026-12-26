@@ -16,6 +16,13 @@ export global Theme {
      * text (Gazette) uses that text, or its rows could not be read. */
     out property <color> row-text-default: root.text.to-hsv().value < 0.5 ? root.text : #d0d3d8;
     in-out property <color> text-secondary: #a8adb5;
+    /* A theme with dark text on a light page (Gazette): the applications'
+     * icons, drawn for dark tiles, keep a dark one behind them. */
+    out property <bool> light: root.text.to-hsv().value < 0.5;
+    out property <color> icon-well: #24272d;
+    /* What is written on the accent: white, black on a light one (gold,
+     * phosphor green: the player's number was not readable, 2026-12-26). */
+    out property <color> on-accent: root.accent.red * 0.299 + root.accent.green * 0.587 + root.accent.blue * 0.114 > 155 ? #101114 : #ffffff;
     in-out property <color> text-dim: #8e949d;
     in-out property <color> text-faint: #7f858e;
     in-out property <color> text-disabled: #555b64;

@@ -726,7 +726,10 @@ Wi-Fi's SDIO thread first); GPU clock at 432 MHz with nothing on it, is it off?
 
 "Home shown" in the traces is 0.1 s before the picture is on the display ("first
 frame"); `/run/nuubos/home-shown` and BOOT-7 have the second. From power off the
-boot ROM adds 0.2-0.3 s: still to be measured with the new boot loader.
+boot ROM adds 0.32 s (`spl_dram_start_s` 0.36 instead of 0.04, measured 2026-12-26):
+1.09 + 1.45 = **2.54 s, 0.04 over the limit**; BOOT-7 fails after a start from off and
+passes after a restart (2.2 s). To be won in U-Boot (0.66 s after the DRAM), with
+somebody next to the console. The first start after new files of Home: 0.7 s more, once.
 
 - **SPL 0.61 -> 0.13 s** (U-Boot patches 0017, 0018): data cache and MMU while U-Boot
   is loaded, the known DRAM set-up checked on 4 KiB, the card not started twice.

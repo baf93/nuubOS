@@ -75,14 +75,21 @@
     },
     "top_bar": {
       "variant": "minimal",
-      "text": "accent"
+      "text": "accent",
+      "font": "title",
+      "size": 16
     },
     "bottom_bar": {
-      "variant": "minimal"
+      "variant": "minimal",
+      "font": "title",
+      "size": 13
     },
     "list_row": {
       "variant": "flat",
       "font": "title",
+      "text": "text",
+      "detail": "text-secondary",
+      "value": "text-secondary",
       "border": "border",
       "border_w": 1
     },
@@ -105,7 +112,7 @@
     },
     "toggle": {
       "variant": "square",
-      "off": "#082c16",
+      "off": "border-soft",
       "knob": "#000000",
       "knob_off": "accent-muted"
     },
@@ -121,7 +128,7 @@
     "keyboard": {
       "radius": 0,
       "fill": "#000000",
-      "key": "#04140a",
+      "key": "surface",
       "key_focus": "accent",
       "text": "accent"
     },
@@ -348,7 +355,7 @@
           "kind": "rect",
           "pos": [
             "3%",
-            340
+            339
           ],
           "size": [
             "30%",
@@ -363,11 +370,11 @@
           "layout": "list",
           "pos": [
             "3%",
-            346
+            344
           ],
           "size": [
             "30%",
-            86
+            84
           ],
           "item": [
             140,
@@ -458,7 +465,7 @@
           ],
           "size": [
             "61%",
-            366
+            362
           ],
           "item": [
             280,
@@ -596,7 +603,7 @@
             {
               "id": "ldt",
               "kind": "text",
-              "bind": "item.detail",
+              "bind": "item.last_played",
               "pos": [
                 "68%",
                 "10%"
@@ -608,7 +615,26 @@
               "font_size": 11,
               "color": "text-secondary",
               "align": "right",
-              "font": "title"
+              "font": "title",
+              "visible_when": "unfocused"
+            },
+            {
+              "id": "ldn",
+              "kind": "text",
+              "bind": "item.last_played",
+              "pos": [
+                "68%",
+                "10%"
+              ],
+              "size": [
+                "30%",
+                "80%"
+              ],
+              "font_size": 11,
+              "color": "#000000",
+              "align": "right",
+              "font": "title",
+              "visible_when": "focused"
             }
           ]
         },
@@ -638,7 +664,9 @@
           ],
           "font_size": 15,
           "font": "title",
-          "color": "accent"
+          "color": "accent",
+          "wrap": true,
+          "valign": "top"
         },
         {
           "id": "meta",
@@ -654,7 +682,9 @@
           ],
           "font_size": 11,
           "color": "text-secondary",
-          "font": "title"
+          "font": "title",
+          "wrap": true,
+          "valign": "top"
         }
       ]
     }

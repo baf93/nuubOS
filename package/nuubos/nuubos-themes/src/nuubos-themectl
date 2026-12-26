@@ -78,7 +78,13 @@ validate()
 # compiled the first time it is looked at; one that fails stays unlisted.
 ensure_compiled()
 {
-    compiled "$1" && return 0
+    if compiled "$1"; then
+        # Before 2026-12-26 a layout had the colours of the first mood
+        # written in: once more, for a theme with several.
+        case "$(meta "$1" moods)" in *,*) ;; *) return 0 ;; esac
+        [ "$(meta "$1" layout)" = 2 ] || [ ! -f "$1/theme.json" ] || build "$1" "$1/compiled" >/dev/null 2>&1
+        compiled "$1"; return
+    fi
     [ -f "$1/theme.conf" ] && [ ! -f "$1/theme.json" ] || return 1
     build "$1" "$1/compiled" >/dev/null 2>&1 && compiled "$1"
 }

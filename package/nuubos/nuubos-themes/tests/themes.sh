@@ -91,6 +91,10 @@ ck "zip with .. refused" 'c install "$T/evil.nuubtheme" | grep -qx "ERR archive"
 # A Mood installed by nuubOS 1.0 (no compiled folder) still shows up.
 mkdir -p "$R/userdata/themes/oldie" && printf '%s' "$GOOD" | sed 's/ID=neon/ID=oldie/' > "$R/userdata/themes/oldie/theme.conf"
 ck "old Mood compiled on first use" 'c list | grep -q "^theme=oldie	" && [ -f "$R/userdata/themes/oldie/compiled/tokens.conf" ]'
+# Compiled before 2026-12-26: the layout held the first mood's colours.
+G="$R/userdata/themes/glow/compiled/manifest.conf"
+sed -i /^layout=/d "$G"
+ck "several moods compiled again once" 'c list >/dev/null && grep -qx "layout=2" "$G" && I=$(stat -c %i "$G") && c list >/dev/null && [ "$(stat -c %i "$G")" = "$I" ]'
 # Theme sounds and music for audiod.
 mkdir -p "$T/snd/sfx" && python3 -c 'import struct, sys; d = b"\0\0" * 64; f = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16); open(sys.argv[1], "wb").write(b"RIFF" + struct.pack("<I", 36 + len(d)) + b"WAVE" + b"fmt " + struct.pack("<I", 16) + f + b"data" + struct.pack("<I", len(d)) + d)' "$T/snd/sfx/nav.wav" && printf 'ID3' > "$T/snd/home.mp3"
 printf '{"format":2,"id":"snd","name":"Snd","author":"A","version":"1","min_nuubos":"1.1","sounds":{"navigation":"sfx/nav.wav"},"music":{"home":"home.mp3"}}' > "$T/snd/theme.json"

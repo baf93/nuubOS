@@ -12,3 +12,14 @@ i-slint-core = { version = "=1.18.1", features = ["image-decoders", "svg"] }
 
 [build-dependencies]
 slint-build = "=1.18.1"
+
+# FAST=1 tools/ui-shot/run.sh: quick rebuilds while working on the UI; the
+# libraries stay fully optimised (the software renderer draws the shots).
+[profile.fast]
+inherits = "release"
+opt-level = 0
+codegen-units = 64
+incremental = true
+
+[profile.fast.package."*"]
+opt-level = 3

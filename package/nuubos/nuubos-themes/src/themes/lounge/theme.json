@@ -214,7 +214,7 @@
               "color": "text-secondary"
             }
           ],
-          "center": true,
+          "center": false,
           "gap": 6
         },
         {
@@ -259,7 +259,7 @@
             140
           ],
           "size": [
-            "58%",
+            "60%",
             160
           ],
           "scope": "follow:sys",
@@ -280,10 +280,10 @@
           "layout": "carousel",
           "pos": [
             "40%",
-            306
+            302
           ],
           "size": [
-            "58%",
+            "60%",
             60
           ],
           "item": [
@@ -304,10 +304,10 @@
           "layout": "carousel",
           "pos": [
             "40%",
-            370
+            366
           ],
           "size": [
-            "58%",
+            "60%",
             60
           ],
           "item": [

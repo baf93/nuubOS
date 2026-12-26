@@ -7,7 +7,8 @@
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SRC="$ROOT/package/nuubos/nuubos-themes/src/themes"
-BUILT="output/h700/target/usr/share/nuubos/themes"
+# THEMES_BUILT: another folder of compiled themes (inside the repository).
+BUILT="${THEMES_BUILT:-output/h700/target/usr/share/nuubos/themes}"
 ids=$(ls "$SRC")
 dirs=""
 for id in $ids; do
