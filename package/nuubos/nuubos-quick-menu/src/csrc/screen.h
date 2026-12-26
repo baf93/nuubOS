@@ -55,9 +55,10 @@ static inline void screen_turned(int turn, int W, int H, int x, int y, int *px, 
 void screen_mm(int *w, int *h);
 void screen_native(int *width, int *height);
 
-/* What is on screen, to copy it (screen casting). */
+/* What is on screen, to copy it (screen casting); menu_changes counts the
+ * menu's pictures alone. */
 struct screen_pic { uint32_t fb, format; int width, height, x, y, w, h; bool empty; };
-struct screen_view { uint64_t changes; int width, height, turn; bool base_fits, menu_fits; struct screen_pic base, menu; };
+struct screen_view { uint64_t changes, menu_changes; int width, height, turn; bool base_fits, menu_fits; struct screen_pic base, menu; };
 void screen_look(struct screen_view *v);
 /* The part s of the upright picture that goes to d of a W x H screen. A picture
  * too big (the screen has just changed) is scaled down, or cut to its middle

@@ -254,6 +254,8 @@ int main(int argc, char **argv)
 	(void)argv;
 	gamewl_start(fake_start());
 	if (argc > 1) { sleep(6); struct fake_shot s = fake_look(); printf("pictures %d, %s\n", s.pictures, fake.home ? "Home" : "the client"); return 0; }
+	while (access(RUNTIME "/wayland-0", F_OK)) usleep(1000);
+	fake.lit = true;
 	struct client c = join(), qm = join();
 	CHECK(!access(RUNTIME "/late-frames", F_OK), "emud is told that frames start late");
 	struct fake_shot s;
@@ -481,11 +483,16 @@ int main(int argc, char **argv)
 	struct wl_surface *nw = window(&n);
 	put(nw, paint(&n, FAKE_W, FAKE_H, 0x00112233, WL_SHM_FORMAT_XRGB8888));
 	run(&n, 100);
-	fake_menu();
+	fake_menu(0x80800000);
 	shoot(&qm, false);
 	run(&qm, 100);
 	CHECK(copies == 1 && copy_w == FAKE_W && copy_h == FAKE_H && copy_px[FAKE_W * FAKE_H - 1] == 0x112233, "casting: the window is copied (%dx%d %06x)", copy_w, copy_h, copy_px[1]);
 	CHECK((copy_px[0] & 0xffffff) == 0x881119, "casting: the menu is on it (%06x)", copy_px[0]);
+	fake_menu(0x80008000);
+	shoot(&qm, false);
+	run(&qm, 100);
+	CHECK((copy_px[0] & 0xffffff) == 0x089119, "casting: the menu's next picture too (%06x)", copy_px[0]);
+	copies = 1;
 	fake.menu = 0;
 	shoot(&qm, true);
 	run(&qm, 100);

@@ -74,7 +74,7 @@ static uint32_t lit_fb;			/* the mode was set with it */
 static int lit_w, lit_h;
 static int watch_fd = -1;
 static bool watching;
-static uint64_t changes;
+static uint64_t changes, menu_changes;
 static uint32_t black, black_handle;	/* on the display until its first picture */
 static bool moving;			/* between two displays: no commits */
 static volatile sig_atomic_t leaving;	/* SIGUSR2: the picture stays, the display is another's */
@@ -228,7 +228,7 @@ static void *run(void *arg)
 			fence = -1;
 			if (base.flying || menu.flying) changes++;
 			if (base.flying) { base.on = base.sent; base.shown = base.flying; base.flying = 0; }
-			if (menu.flying) { menu.on = menu.sent; menu.shown = menu.flying; menu.flying = 0; }
+			if (menu.flying) { menu.on = menu.sent; menu.shown = menu.flying; menu.flying = 0; menu_changes++; }
 			if (menu_leaving) { menu.shown = 0; menu_leaving = false; }
 			if (watching) ring(watch_fd);
 			if (moved) drop_black();
@@ -717,7 +717,7 @@ int screen_watch(bool on)
 void screen_look(struct screen_view *v)
 {
 	pthread_mutex_lock(&lock);
-	*v = (struct screen_view){ .changes = changes, .width = width, .height = height, .turn = now.turn, .base = base.on, .menu = menu.on, .base_fits = base_scales, .menu_fits = menu_scales };
+	*v = (struct screen_view){ .changes = changes, .menu_changes = menu_changes, .width = width, .height = height, .turn = now.turn, .base = base.on, .menu = menu.on, .base_fits = base_scales, .menu_fits = menu_scales };
 	if (!base.shown) v->base.fb = 0;
 	if (!menu.shown || menu.on.empty) v->menu.fb = 0;
 	pthread_mutex_unlock(&lock);

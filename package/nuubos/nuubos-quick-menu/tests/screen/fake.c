@@ -62,14 +62,16 @@ int fake_start(void)
 }
 
 /* A menu's layer: half red at its first pixel, the rest transparent. */
-void fake_menu(void)
+static uint64_t menu_changes;
+void fake_menu(uint32_t first)
 {
-	uint32_t handle[4] = { 0 }, pitch[4] = { 0 }, offsets[4] = { 0 }, red = 0x80800000;
+	uint32_t handle[4] = { 0 }, pitch[4] = { 0 }, offsets[4] = { 0 };
 	uint64_t size;
 	drmModeCreateDumbBuffer(card, FAKE_W, FAKE_H, 32, 0, handle, pitch, &size);
-	if (pwrite(card, &red, 4, (off_t)dumb_at[handle[0]]) != 4) abort();
+	if (pwrite(card, &first, 4, (off_t)dumb_at[handle[0]]) != 4) abort();
 	drmModeAddFB2(card, FAKE_W, FAKE_H, DRM_FORMAT_ARGB8888, handle, pitch, offsets, &fake.menu, 0);
 	fake.dumb--; fake.fbs--;
+	menu_changes++;
 }
 
 struct fake_shot fake_look(void)
@@ -85,7 +87,8 @@ void fake_resize(void) { uint64_t one = 1; fake.small = true; if (write(event, &
 int screen_event(int who) { return who == SCREEN_GAME ? event : -1; }
 int screen_owner(void) { return fake.home ? SCREEN_HOME : SCREEN_GAME; }
 void screen_take(int who) { pthread_mutex_lock(&lock); fake.home = who == SCREEN_HOME; want = 0; pthread_mutex_unlock(&lock); }
-bool screen_takes(uint32_t f) { return f == DRM_FORMAT_XRGB8888 || f == DRM_FORMAT_NV12; }
+/* The planes are known once the display is lit, after gamewl_start(). */
+bool screen_takes(uint32_t f) { return fake.lit && (f == DRM_FORMAT_XRGB8888 || f == DRM_FORMAT_NV12); }
 bool screen_busy(void) { pthread_mutex_lock(&lock); bool b = want; pthread_mutex_unlock(&lock); return b; }
 bool screen_idle(uint32_t fb) { pthread_mutex_lock(&lock); bool i = fake.home || (fb != want && fb != shown); pthread_mutex_unlock(&lock); return i; }
 int screen_curve_size(void) { return 256; }
@@ -98,7 +101,7 @@ int screen_watch(bool on) { fake.watching = on; return watch; }
 void screen_look(struct screen_view *v)
 {
 	pthread_mutex_lock(&lock);
-	*v = (struct screen_view){ .changes = fake.changes, .width = FAKE_W, .height = fake.small ? FAKE_H / 2 : FAKE_H, .base_fits = true };
+	*v = (struct screen_view){ .menu_changes = menu_changes, .changes = fake.changes, .width = FAKE_W, .height = fake.small ? FAKE_H / 2 : FAKE_H, .base_fits = true };
 	if (shown) v->base = (struct screen_pic){ shown, fbs[shown].format, fbs[shown].w, fbs[shown].h, fake.shot.x, fake.shot.y, fake.shot.dw, fake.shot.dh, false };
 	if (fake.menu) v->menu = (struct screen_pic){ .fb = fake.menu, .width = fbs[fake.menu].w, .height = fbs[fake.menu].h };
 	pthread_mutex_unlock(&lock);

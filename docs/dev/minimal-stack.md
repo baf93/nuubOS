@@ -164,6 +164,12 @@ sleep (PWR-1), a crashed game, the profile picker, videos (MIN-5), the Terminal
 (`gameclip.c`, copy and paste between programs, no drag and drop); screenshots
 of a moving picture were torn (`nuubos-screenshot` now copies the whole buffer
 and again if the plane changed picture meanwhile).
+Moonlight's video was refused (`tools/moonlight-vdec`: "import failed"), two
+faults: the DE33 driver listed no NV12 (labwc composed it with the GPU), kernel
+0128 adds it with the planes' colour unit; and gamewl asked for the plane's
+formats before the display was lit, now when a program connects. H.264 720x720
+and 640x480 and HEVC 1280x720 at 60: 900 of 900 pictures, no GPU. Test: MIN-6.
+Screenshots mix the planes in software: the colours on the panel need an eye.
 Not yet: HyperSleep during a game, casting and streaming to a real receiver or
 host, HDMI, an update from nightly 4, panels other than 720x720, a crash of
 gamewl. BomberPibe ended by itself once at its first start, then 20 good starts:
@@ -303,8 +309,12 @@ such a panel, as much work as labwc has there today). Checked with the PC's GPU
 **Screen casting** (`gamecopy.c`: wlr-screencopy v3, nuubos-castd unchanged):
 the picture on the plane and the menu's layer are read by the CPU and put
 together on a low-priority thread; the game's buffer is given back only then.
-Nothing is copied while the screen does not change. To measure on the console:
-the time of a copy (display buffers are not cached) and what a game loses.
+Nothing is copied while the screen does not change. Measured on the CubeXX
+(2026-12-26, fake DLNA receiver): 61 ms a picture, 16 fps, with the performance
+line on. Two uncached buffers of 2 MB were read each time (21 ms each with
+`memcpy`; `ldnp` 14.7 ms, `ld1` 51 ms). Now `ldnp`, straight into the client's
+memory, and the menu's layer only when it changed (`menu_changes`): 39 ms, 26 fps
+(labwc: 19). Test: CAST-1.
 
 With this every Wayland interface our programs ask labwc for is there.
 

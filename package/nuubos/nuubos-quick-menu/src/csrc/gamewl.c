@@ -1251,6 +1251,9 @@ static void on_client(struct wl_listener *l, void *client)
 	struct stat s;
 	bool now = !stat(GPU, &s);
 	(void)l; (void)client;
+	/* Asked now: at the start the display is not lit and its planes not known
+	 * (Moonlight was refused until 2026-12-26). */
+	nformats = screen_takes(DRM_FORMAT_NV12) ? 3 : 2;
 	if (offer && now == draws) return;
 	if (offer) wl_global_remove(offer);
 	draws = now;
@@ -1266,7 +1269,6 @@ static void *run(void *arg)
 	(void)arg;
 	pthread_setname_np(pthread_self(), "game screen");
 	screen_mode(&width, &height, &refresh_mhz);
-	if (screen_takes(DRM_FORMAT_NV12)) nformats = 3;
 	table_fd = memfd_create("formats", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 	if (table_fd < 0 || write(table_fd, table, sizeof table) != sizeof table) return NULL;
 	fcntl(table_fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL);

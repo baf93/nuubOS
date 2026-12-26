@@ -2,7 +2,9 @@
  * as labwc. Nothing is ever composed here, so the copy is: the picture on the
  * plane and the menu's layer are read by the CPU and put together, on a thread
  * of its own that yields to the game. Reading a display buffer is slow (it is
- * not cached): each row is read once, into normal memory. */
+ * not cached): each row is read once, 64 bytes at a time, and the menu's layer
+ * (the performance line stays there for hours) only when it changed. 720x720 on
+ * the CubeXX: 61 ms a picture before, see docs/dev/streaming-media.md. */
 #define _GNU_SOURCE
 #include "gamecopy.h"
 #include <drm_fourcc.h>
@@ -44,8 +46,15 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
 static struct screen_view view;	/* the thread's while busy */
 static bool busy, started;
-static uint32_t *picture;
-static size_t room;
+static struct wl_shm_buffer *shared;	/* the client's memory, while busy */
+static void *to;			/* the same; NULL: another size than the screen's */
+/* The menu's layer as last read, and in each row the part that has something. */
+static uint32_t *layer;
+static struct span { int from, to; } *spans;
+static int layer_w, layer_h, layer_turn;
+static uint64_t layer_of;
+static int managers;
+static bool let_go;
 static int card = -1, finished = -1;
 
 /* ---- the thread ---- */
@@ -62,8 +71,21 @@ static void yuv_row(const uint8_t *y, const uint8_t *uv, uint32_t *to, int w, bo
 	}
 }
 
-/* A framebuffer, upright, in normal memory. */
-static uint32_t *fetch(const struct screen_pic *p, int turn, int *w, int *h)
+/* memcpy() from memory that is not cached: on the A53 a third less time than
+ * the C library's (14.7 against 21.1 ms for 2 MB); ld1 takes twice as much. */
+static void read_slow(void *to, const void *from, size_t n)
+{
+	size_t i = 0;
+#ifdef __aarch64__
+	for (; i + 64 <= n; i += 64)
+		__asm__ volatile("ldnp q0, q1, [%0]\n\tldnp q2, q3, [%0, #32]\n\tstp q0, q1, [%1]\n\tstp q2, q3, [%1, #32]"
+			:: "r"((const char *)from + i), "r"((char *)to + i) : "v0", "v1", "v2", "v3", "memory");
+#endif
+	memcpy((char *)to + i, (const char *)from + i, n - i);
+}
+
+/* A framebuffer, upright, in normal memory: in `into` when it is W x H there. */
+static uint32_t *fetch(const struct screen_pic *p, int turn, int *w, int *h, uint32_t *into, int W, int H)
 {
 	if (card < 0 && (card = open(CARD, O_RDWR | O_CLOEXEC)) < 0) return NULL;
 	drmModeFB2 *fb = drmModeGetFB2(card, p->fb);
@@ -80,10 +102,11 @@ static uint32_t *fetch(const struct screen_pic *p, int turn, int *w, int *h)
 	/* Both planes in one buffer, as every video decoder here gives them. */
 	if (!fb->handles[0] || (video && fb->handles[1] != fb->handles[0]) || drmPrimeHandleToFD(card, fb->handles[0], DRM_CLOEXEC, &fd)) goto end;
 	if ((map = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0)) == MAP_FAILED) goto end;
-	out = malloc((size_t)fw * (size_t)fh * 4);
+	if (turn || fw != W || fh != H) into = NULL;
+	out = into ? into : malloc((size_t)fw * (size_t)fh * 4);
 	row = malloc((size_t)fw * 4);
 	luma = malloc((size_t)(fw + 1) * 2);
-	if (!out || !row || !luma) { free(out); out = NULL; goto end; }
+	if (!out || !row || !luma) { if (!into) free(out); out = NULL; goto end; }
 	*w = turn & 1 ? fh : fw;
 	*h = turn & 1 ? fw : fh;
 	ioctl(fd, DMA_BUF_IOCTL_SYNC, &s);
@@ -91,10 +114,10 @@ static uint32_t *fetch(const struct screen_pic *p, int turn, int *w, int *h)
 		const uint8_t *from = map + fb->offsets[0] + (size_t)y * fb->pitches[0];
 		uint32_t *line = turn ? row : out + (size_t)y * (size_t)fw;
 		if (video) {
-			memcpy(luma, from, (size_t)fw);
-			if (!(y & 1)) memcpy(luma + fw + 1, map + fb->offsets[1] + (size_t)(y / 2) * fb->pitches[1], (size_t)((fw + 1) & ~1));
+			read_slow(luma, from, (size_t)fw);
+			if (!(y & 1)) read_slow(luma + fw + 1, map + fb->offsets[1] + (size_t)(y / 2) * fb->pitches[1], (size_t)((fw + 1) & ~1));
 			yuv_row(luma, luma + fw + 1, line, fw, fh >= 720);
-		} else memcpy(line, from, (size_t)fw * 4);
+		} else read_slow(line, from, (size_t)fw * 4);
 		if (!turn) continue;
 		/* The other way of screen_turned(). */
 		for (int x = 0; x < fw; x++) {
@@ -114,29 +137,78 @@ end:
 	return out;
 }
 
-static void add(const struct screen_pic *p, bool fits, bool blend)
+static uint32_t over(uint32_t u, uint32_t c)
+{
+	uint32_t a = 255 - (c >> 24);
+	if (!a) return c;
+	if (!c) return u;
+	uint32_t rb = (u & 0xff00ff) * a, g = (u >> 8 & 0xff) * a;
+	rb = (rb + 0x800080 + (rb >> 8 & 0xff00ff)) >> 8 & 0xff00ff;
+	return (rb | ((g + 0x80 + (g >> 8)) & 0xff00)) + c;
+}
+
+/* p's pixels (w x h, upright) in their place on the screen. */
+static void put(uint32_t *picture, const struct screen_pic *p, const uint32_t *from, int w, int h, bool fits, bool blend)
 {
 	int64_t s[4], d[4];
-	int w = 0, h = 0, W = view.width, H = view.height;
-	uint32_t *from = p->fb ? fetch(p, view.turn, &w, &h) : NULL;
-	if (!from) return;
+	int W = view.width, H = view.height;
 	screen_place(p, W, H, view.turn, fits, s, d);
 	for (int64_t y = d[1] < 0 ? 0 : d[1]; y < d[1] + d[3] && y < H; y++) {
 		int64_t sy = s[1] + (y - d[1]) * s[3] / d[3];
 		uint32_t *line = picture + y * W;
-		if (sy < 0 || sy >= h) continue;
+		if (sy < 0 || sy >= h || (blend && spans[sy].from >= spans[sy].to)) continue;
+		if (blend && w == W && !d[0] && !s[0] && d[2] == W && s[2] == W) {
+			for (int x = spans[sy].from; x < spans[sy].to; x++) line[x] = over(line[x], from[sy * w + x]);
+			continue;
+		}
 		for (int64_t x = d[0] < 0 ? 0 : d[0]; x < d[0] + d[2] && x < W; x++) {
 			int64_t sx = s[0] + (d[2] == s[2] ? x - d[0] : (x - d[0]) * s[2] / d[2]);
 			if (sx < 0 || sx >= w) continue;
-			uint32_t c = from[sy * w + sx], a = blend ? c >> 24 : 255, u = line[x];
-			if (a == 255) { line[x] = c; continue; }
-			if (!c) continue;
-			uint32_t rb = (u & 0xff00ff) * (255 - a), g = (u >> 8 & 0xff) * (255 - a);
-			rb = (rb + 0x800080 + (rb >> 8 & 0xff00ff)) >> 8 & 0xff00ff;
-			line[x] = (rb | ((g + 0x80 + (g >> 8)) & 0xff00)) + c;
+			line[x] = blend ? over(line[x], from[sy * w + sx]) : from[sy * w + sx];
 		}
 	}
-	free(from);
+}
+
+static void forget_layer(void)
+{
+	free(layer);
+	free(spans);
+	layer = NULL;
+	spans = NULL;
+}
+
+/* The menu's layer, read again only when it is another picture. */
+static bool read_layer(void)
+{
+	if (layer && layer_of == view.menu_changes && layer_turn == view.turn) return true;
+	forget_layer();
+	layer = fetch(&view.menu, view.turn, &layer_w, &layer_h, NULL, 0, 0);
+	spans = layer ? malloc((size_t)layer_h * sizeof *spans) : NULL;
+	if (!spans) { forget_layer(); return false; }
+	for (int y = 0; y < layer_h; y++) {
+		const uint32_t *line = layer + (size_t)y * (size_t)layer_w;
+		int a = 0, b = layer_w;
+		while (a < b && !line[a]) a++;
+		while (b > a && !line[b - 1]) b--;
+		spans[y] = (struct span){ a, b };
+	}
+	layer_of = view.menu_changes;
+	layer_turn = view.turn;
+	return true;
+}
+
+static void compose(uint32_t *picture)
+{
+	const struct screen_pic *b = &view.base;
+	int W = view.width, H = view.height, w = 0, h = 0;
+	bool whole = b->w ? !b->x && !b->y && b->w == W && b->h == H : b->width == W && b->height == H;
+	uint32_t *from = b->fb ? fetch(b, view.turn, &w, &h, whole ? picture : NULL, W, H) : NULL;
+	if (from != picture) {
+		memset(picture, 0, (size_t)W * (size_t)H * 4);
+		if (from) put(picture, b, from, w, h, view.base_fits, false);
+		free(from);
+	}
+	if (view.menu.fb && read_layer()) put(picture, &view.menu, layer, layer_w, layer_h, view.menu_fits, true);
 }
 
 static void *run(void *arg)
@@ -149,15 +221,14 @@ static void *run(void *arg)
 		uint64_t one = 1;
 		while (!busy) pthread_cond_wait(&work, &lock);
 		pthread_mutex_unlock(&lock);
-		size_t need = (size_t)view.width * (size_t)view.height * 4;
-		if (need > room) { free(picture); picture = malloc(need); room = picture ? need : 0; }
-		if (picture) {
-			memset(picture, 0, need);
-			add(&view.base, view.base_fits, false);
-			add(&view.menu, view.menu_fits, true);
+		if (to) {
+			wl_shm_buffer_begin_access(shared);
+			compose((uint32_t *)to);
+			wl_shm_buffer_end_access(shared);
 		}
 		pthread_mutex_lock(&lock);
-		busy = false;
+		if (let_go) forget_layer();
+		let_go = busy = false;
 		if (write(finished, &one, sizeof one) < 0) { /* it is readable already */ }
 	}
 	return NULL;
@@ -187,6 +258,8 @@ static void next(void)
 		game_pin(v.base.fb);
 		pthread_mutex_lock(&lock);
 		view = v;
+		shared = s->to;
+		to = v.width == s->width && v.height == s->height ? wl_shm_buffer_get_data(s->to) : NULL;
 		busy = true;
 		pthread_cond_signal(&work);
 		pthread_mutex_unlock(&lock);
@@ -218,12 +291,9 @@ static int on_finished(int fd, uint32_t mask, void *data)
 	game_unpin();
 	current = NULL;
 	if (!s->res) { drop(s); next(); return 0; }
-	if (!picture || view.width != s->width || view.height != s->height) zwlr_screencopy_frame_v1_send_failed(s->res);
+	if (!to) zwlr_screencopy_frame_v1_send_failed(s->res);
 	else {
 		struct timespec t;
-		wl_shm_buffer_begin_access(s->to);
-		memcpy(wl_shm_buffer_get_data(s->to), picture, (size_t)s->width * (size_t)s->height * 4);
-		wl_shm_buffer_end_access(s->to);
 		clock_gettime(CLOCK_MONOTONIC, &t);
 		zwlr_screencopy_frame_v1_send_flags(s->res, 0);
 		if (s->damage) zwlr_screencopy_frame_v1_send_damage(s->res, 0, 0, (uint32_t)s->width, (uint32_t)s->height);
@@ -286,11 +356,23 @@ static void capture_part(struct wl_client *c, struct wl_resource *r, uint32_t id
 }
 static const struct zwlr_screencopy_manager_v1_interface manager_impl = { capture, capture_part, destroy };
 
+/* The last program that casts is gone: its copy of the menu too. */
+static void manager_gone(struct wl_resource *r)
+{
+	(void)r;
+	if (--managers) return;
+	pthread_mutex_lock(&lock);
+	if (busy) let_go = true; else forget_layer();
+	pthread_mutex_unlock(&lock);
+}
+
 static void bind(struct wl_client *c, void *d, uint32_t v, uint32_t id)
 {
 	struct wl_resource *r = wl_resource_create(c, &zwlr_screencopy_manager_v1_interface, (int)v, id);
 	(void)d;
-	if (r) wl_resource_set_implementation(r, &manager_impl, NULL, NULL); else wl_client_post_no_memory(c);
+	if (!r) { wl_client_post_no_memory(c); return; }
+	managers++;
+	wl_resource_set_implementation(r, &manager_impl, NULL, manager_gone);
 }
 
 void copy_start(struct wl_display *d)

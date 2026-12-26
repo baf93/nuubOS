@@ -26,19 +26,25 @@ sleep 4
 check "the standalone Flycast runs it" test "$(remote 'nuubos-emuctl status' | kv core)" = flycast_standalone
 # The console's button (evdev code), then what the Dreamcast sees: buttons and
 # triggers, the same as with the libretro core (tests/qa/expect/pad-map.txt).
+# Held for half a second: while it loads a scene the game stands still for up
+# to 0.4 s ("nuubos: stood still" in the same log) and a short press is lost.
 # L and R are the C and Z of the arcade pads, which few games know.
 for k in B:304:0004_0000 A:305:0002_0000 X:307:0200_0000 Y:308:0400_0000 Start:315:0008_0000 \
          Up:544:0010_0000 Down:545:0020_0000 Left:546:0040_0000 Right:547:0080_0000 \
          L2:312:0000_ff00 R2:313:0000_00ff Select:314:none L:310:0100_0000 R:311:0001_0000; do
     IFS=: read -r name code want <<<"$k"
-    got="$(remote ": > $log; /tmp/evdev-press gpio-keys-gamepad $code 200 >/dev/null 2>&1; sleep 0.2; grep -a '^nuubos: pad' $log | head -n1")"
+    got="$(remote ": > $log; /tmp/evdev-press gpio-keys-gamepad $code 500 >/dev/null 2>&1; sleep 0.4; grep -a '^nuubos: pad' $log | grep -v 'pad 0000 0000' | head -n1")"
     got="${got#nuubos: pad }"; got="${got/ /_}"
     check "$name is ${got:-none}" test "${got:-none}" = "$want"
 done
-# States behind the running game (a second at most to be on the card).
+# States behind the running game (written behind it, 1-3 s to be on the card).
 check "save state" test "$(remote 'nuubos-emuctl save')" = OK
-sleep 2
-f="$(remote "find $sdir -name '*.state*' ! -name '*.png' | head -n1")"
+for _ in $(seq 1 10); do
+    sleep 1
+    f="$(remote "find $sdir -name '*.state*' ! -name '*.png' ! -name '*.tmp' | head -n1")"
+    [ -n "$f" ] && break
+done
+sleep 1
 check "the state is the standalone's" test "$(remote "head -c 8 \"$f\"")" = FLYSAVE1
 check "with its picture" remote "[ -s \"$f.png\" ]"
 check "load state" test "$(remote 'nuubos-emuctl load')" = OK

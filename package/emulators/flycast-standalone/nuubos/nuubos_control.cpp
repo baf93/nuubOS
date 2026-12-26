@@ -483,6 +483,13 @@ bool process() {
 static bool padLog;
 
 static void logPad() {
+	// A game that stood still: the console's button of that moment is lost.
+	static std::chrono::steady_clock::time_point last;
+	const auto now = std::chrono::steady_clock::now();
+	const auto gap = std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count();
+	if (last.time_since_epoch().count() != 0 && gap >= 100)
+		fprintf(stderr, "nuubos: stood still %d ms\n", (int)gap);
+	last = now;
 	static u32 buttons = ~0u, triggers;
 	const u32 trig = (lt[0] >> 8) << 8 | rt[0] >> 8;
 	if (kcode[0] == buttons && trig == triggers)

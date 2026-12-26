@@ -1,0 +1,116 @@
+From: nuubOS <dev@nuubos>
+Subject: [PATCH] drm/sun4i: DE33: NV12 on the video planes
+
+The DE33's video planes read NV12, but the driver did not list it: each
+plane has a colour unit of its own there (0x800 below the channel, three
+differences before the table) and it was not set up. Without it a video
+decoder's pictures go through the GPU, and on the minimal stack, where
+nothing composes, a PC stream (Moonlight) could not be shown at all.
+
+The colour unit is from "drm/sun4i: Add support for DE33 CSC" by Jernej
+Skrabec (dri-devel, May 2026, reviewed by Chen-Yu Tsai). The scaler that the
+chroma needs is there since patches 0031 and 0033.
+
+Upstream-Status: Submitted [dri-devel, the colour unit]
+---
+--- a/drivers/gpu/drm/sun4i/sun8i_csc.c	2026-12-26 17:04:24.342756631 +0100
++++ b/drivers/gpu/drm/sun4i/sun8i_csc.c	2026-12-26 17:04:24.467960830 +0100
+@@ -205,6 +205,44 @@
+ 			   mask, val);
+ }
+ 
++/* extract constant from high word and invert sign if necessary */
++static u32 sun8i_de33_ccsc_get_constant(u32 value)
++{
++	value >>= 16;
++
++	if (value & BIT(15))
++		return 0x400 - (value & 0x3ff);
++
++	return value;
++}
++
++static void sun8i_de33_convert_table(const u32 *src, u32 *dst)
++{
++	dst[0] = sun8i_de33_ccsc_get_constant(src[3]);
++	dst[1] = sun8i_de33_ccsc_get_constant(src[7]);
++	dst[2] = sun8i_de33_ccsc_get_constant(src[11]);
++	memcpy(&dst[3], src, sizeof(u32) * 12);
++	dst[6] &= 0xffff;
++	dst[10] &= 0xffff;
++	dst[14] &= 0xffff;
++}
++
++static void sun8i_de33_ccsc_setup(struct regmap *map, int channel,
++				  enum sun8i_csc_mode mode,
++				  enum drm_color_encoding encoding,
++				  enum drm_color_range range)
++{
++	u32 base = DE33_CCSC_BASE + channel * DE33_CH_SIZE, csc[15];
++
++	/* The planes of the DE33 list no YVU format */
++	if (mode == SUN8I_CSC_MODE_YUV2RGB) {
++		sun8i_de33_convert_table(yuv2rgb_de3[range][encoding], csc);
++		regmap_bulk_write(map, SUN50I_CSC_COEFF(base, 0), csc, 15);
++	}
++	regmap_write(map, SUN8I_CSC_CTRL(base),
++		     mode == SUN8I_CSC_MODE_YUV2RGB ? SUN8I_CSC_CTRL_EN : 0);
++}
++
+ static u32 sun8i_csc_get_mode(struct drm_plane_state *state)
+ {
+ 	const struct drm_format_info *format;
+@@ -240,6 +278,13 @@
+ 		return;
+ 	}
+ 
++	if (layer->cfg->de_type == SUN8I_MIXER_DE33) {
++		sun8i_de33_ccsc_setup(layer->regs, layer->channel,
++				      mode, state->color_encoding,
++				      state->color_range);
++		return;
++	}
++
+ 	base = ccsc_base[layer->cfg->ccsc][layer->channel];
+ 
+ 	sun8i_csc_setup(layer->regs, base,
+--- a/drivers/gpu/drm/sun4i/sun8i_csc.h	2026-12-26 17:04:24.344847044 +0100
++++ b/drivers/gpu/drm/sun4i/sun8i_csc.h	2026-12-26 17:04:24.467638877 +0100
+@@ -18,9 +18,15 @@
+ #define CCSC10_OFFSET 0xA0000
+ #define CCSC11_OFFSET 0xF0000
+ 
++/* DE33: each plane has its own, below the channel's registers */
++#define DE33_CCSC_BASE 0x800
++
+ #define SUN8I_CSC_CTRL(base)		((base) + 0x0)
+ #define SUN8I_CSC_COEFF(base, i)	((base) + 0x10 + 4 * (i))
+ 
++/* DE33: 3 differences, then the table of the DE3 */
++#define SUN50I_CSC_COEFF(base, i)	((base) + 0x04 + 4 * (i))
++
+ #define SUN8I_CSC_CTRL_EN		BIT(0)
+ 
+ void sun8i_csc_config(struct sun8i_layer *layer,
+--- a/drivers/gpu/drm/sun4i/sun8i_vi_layer.c	2026-12-26 17:04:24.346929450 +0100
++++ b/drivers/gpu/drm/sun4i/sun8i_vi_layer.c	2026-12-26 17:04:24.468256764 +0100
+@@ -453,8 +453,8 @@
+ };
+ 
+ /*
+- * TODO: DE33 VI planes naturally support YUV formats but
+- * driver needs improvements in order to support them.
++ * The video decoder's format is the only YUV one: the others the DE33 knows
++ * are not tried.
+  */
+ static const u32 sun8i_vi_layer_de33_formats[] = {
+ 	DRM_FORMAT_ABGR1555,
+@@ -481,6 +481,8 @@
+ 	DRM_FORMAT_RGBX8888,
+ 	DRM_FORMAT_XBGR8888,
+ 	DRM_FORMAT_XRGB8888,
++
++	DRM_FORMAT_NV12,
+ };
+ 
+ static const uint64_t sun8i_layer_modifiers[] = {
