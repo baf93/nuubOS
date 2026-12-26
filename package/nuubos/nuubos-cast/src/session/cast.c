@@ -114,9 +114,12 @@ static int connect_to(struct cast *c, const char *source, const char *dest)
 {
 	char json[512];
 
-	/* CONNECT as libcast's MakeConnectMessage() builds it. */
+	/* CONNECT as libcast's MakeConnectMessage() builds it, but offering
+	 * only CASTV2_1_0: later versions add chunked messages (1_1, 1_2) and
+	 * binary payloads for text (1_3), and a receiver uses the highest
+	 * version offered. */
 	snprintf(json, sizeof(json),
-		 "{\"type\":\"CONNECT\",\"protocolVersionList\":[0,1,2,3],"
+		 "{\"type\":\"CONNECT\",\"protocolVersionList\":[0],"
 		 "\"userAgent\":\"nuubOS\",\"connType\":0,\"origin\":{},"
 		 "\"senderInfo\":{\"sdkType\":2,\"version\":\"nuubOS\",\"browserVersion\":\"nuubOS\","
 		 "\"platform\":6,\"connectionType\":1}}");
