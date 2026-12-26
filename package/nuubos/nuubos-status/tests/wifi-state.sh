@@ -24,6 +24,7 @@ EOC
 } > "$T/t.c.body"
 {
     echo "#define USER_DISCONNECT_FILE \"$T/marker\""
+    echo "#define WIFI_ASLEEP_FILE \"$T/asleep\""
     cat "$T/t.c.body"
 } > "$T/t.c"
 cc -o "$T/t" "$T/t.c" || { echo "[FAIL] build"; exit 1; }
@@ -43,6 +44,9 @@ run DISCONNECTED disconnected
 run SCANNING disconnected
 run COMPLETED connected
 run INTERFACE_DISABLED off
+# Waking up: the card is still starting, not turned off.
+rm "$T/marker"; : > "$T/asleep"
+run INTERFACE_DISABLED connecting
 WIFID="$HERE/../../nuubos-wifi/src/wifid.c"
 MARKER="$(grep '^#define USER_DISCONNECT_FILE ' "$SRC")"
 [ -n "$MARKER" ] && [ "$MARKER" = "$(grep '^#define USER_DISCONNECT_FILE ' "$WIFID")" ] ||

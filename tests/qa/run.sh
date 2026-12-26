@@ -111,7 +111,7 @@ teardown() {
         bash -c "source '$QA_ROOT/lib/qa.sh'; source '$QA_ROOT/lib/profile.sh'; source '$QA_ROOT/lib/fixtures.sh'; qa_profile_teardown" \
             >>"$QA_RUN/logs/qa-profile.log" 2>&1 || echo "QA profile teardown FAILED (see logs/qa-profile.log)" | tee -a "$QA_RUN/touched.txt"
     fi
-    [ "$NEED_DEVICE" = 1 ] && remote 'rm -f /tmp/qa-sock /tmp/uinput-nav /tmp/drm-grab /tmp/evdev-press /tmp/qa-nav /tmp/qa-nav.log /tmp/qa-shot-*' </dev/null >/dev/null 2>&1
+    [ "$NEED_DEVICE" = 1 ] && remote 'rm -f /tmp/qa-sock /tmp/uinput-nav /tmp/drm-grab /tmp/evdev-press /tmp/latency-probe /tmp/qa-nav /tmp/qa-nav.log /tmp/qa-shot-*' </dev/null >/dev/null 2>&1
     rm -f "$QA_RUN/.credential"
     [ "$NEED_DEVICE" = 1 ] && remote -O exit >/dev/null 2>&1
 }
@@ -125,7 +125,7 @@ trap 'echo; echo "interrupted"; exit 130' INT TERM
 # WEB-3 with "/tmp/qa-sock: not found").
 push_tools() {
     local tool
-    for tool in qa-sock uinput-nav drm-grab evdev-press; do
+    for tool in qa-sock uinput-nav drm-grab evdev-press latency-probe; do
         [ -x "$REPO/.cache/nuubos/$tool" ] || continue
         remote "[ -x /tmp/$tool ] || { cat > /tmp/$tool && chmod 755 /tmp/$tool; }" < "$REPO/.cache/nuubos/$tool"
     done
@@ -161,7 +161,7 @@ EOF
     # Console-side test tools (tests/qa/device/build.sh), in /tmp for this run only.
     # A tool older than its source is rebuilt first (2026-12-18: UI-10 failed
     # with a uinput-nav from before its new "P" chord, which it ignored).
-    for src in tests/qa/device/qa-sock.c tests/qa/device/evdev-press.c tools/uinput-nav/uinput-nav.c tools/drm-grab/drm-grab.c; do
+    for src in tests/qa/device/qa-sock.c tests/qa/device/evdev-press.c tools/uinput-nav/uinput-nav.c tools/drm-grab/drm-grab.c tools/latency/latency-probe.c; do
         bin="$REPO/.cache/nuubos/$(basename "$src" .c)"
         if [ -x "$bin" ] && [ "$REPO/$src" -nt "$bin" ]; then
             echo "rebuilding the console test tools ($(basename "$bin") is older than its source)"
@@ -170,7 +170,7 @@ EOF
         fi
     done
     push_tools
-    for tool in qa-sock uinput-nav drm-grab evdev-press; do
+    for tool in qa-sock uinput-nav drm-grab evdev-press latency-probe; do
         [ -x "$REPO/.cache/nuubos/$tool" ] && QA_HAVE="$QA_HAVE $tool"
     done
     export QA_DMESG_START="$(echo "$INFO" | kv dmesg_lines)"

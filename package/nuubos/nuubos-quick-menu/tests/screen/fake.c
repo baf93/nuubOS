@@ -29,7 +29,11 @@ static void *vblanks(void *a)
 		uint64_t one = 1;
 		usleep(16667);
 		pthread_mutex_lock(&lock);
-		if (want) {
+		fake.stood++;
+		if (want && fake.late > 0) fake.late--; /* the GPU is still at it */
+		else if (want) {
+			fake.stay[fake.stood < 7 ? fake.stood : 7]++;
+			fake.stood = 0;
 			struct fb *f = &fbs[want];
 			fake.shot = wanted;
 			fake.shot.format = f->format;

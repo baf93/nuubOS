@@ -95,6 +95,19 @@ PY
   # (doukutsu-rs overflowed its stack, 2026-12-12).
   LD_LIBRARY_PATH="$d/gl4es.aarch64" python3 -I -c 'import ctypes; ctypes.CDLL("'"$d"'/gl4es.aarch64/libEGL.so.1"); m = open("/proc/self/maps").read(); print("egl_redirect=" + ("mesa" if "/usr/lib/libEGL.so.1" in m and "gl4es" not in m else "gl4es"))' 2>/dev/null ||
     echo "egl_redirect=failed"
+  # SDL2 loaded for itself only, as Python does for its modules (Pyxel ports):
+  # GL functions the shim does not wrap were "not loaded" (Megaball, 2026-12-25).
+  LD_PRELOAD=libgl_nuubos_shim.so SDL_VIDEODRIVER=wayland python3 -I -c '
+import ctypes as c
+s = c.CDLL("libSDL2-2.0.so.0", mode=2)
+s.SDL_CreateWindow.restype = s.SDL_GL_CreateContext.restype = c.c_void_p
+s.SDL_CreateWindow.argtypes = [c.c_char_p] + [c.c_int] * 4 + [c.c_uint32]; s.SDL_GL_CreateContext.argtypes = [c.c_void_p]
+s.SDL_Init(32); s.SDL_GL_SetAttribute(21, 4); s.SDL_GL_SetAttribute(17, 2)
+s.SDL_GL_CreateContext(s.SDL_CreateWindow(b"qa", 0, 0, 64, 64, 2))
+g = c.CDLL("libgl_nuubos_shim.so").SDL_GL_GetProcAddress; g.restype = c.c_void_p; g.argtypes = [c.c_char_p]
+print("sdl_local=" + ("ok" if g(b"glUniform2f") else "missing"))' 2>/dev/null || echo "sdl_local=failed"
+  printf 'runtime="pyxel_2.2.8_python_3.11"\necho ${NUUBOS_SHIM_DESKTOP_GL:-unset}\n' > "$d/pyxel.sh"
+  [ "$(BASH_ENV=/usr/lib/nuubos/ports/bash-env.sh bash "$d/pyxel.sh")" = "0" ] && echo "pyxel_quirk=ok" || echo "pyxel_quirk=missing"
   # Shim quirk: doukutsu-rs keeps the gl4es redirect without the desktop GL identity.
   [ "$(BASH_ENV=/usr/lib/nuubos/ports/bash-env.sh bash "$d/Doukutsu-rs.sh")" = "0" ] && echo "douk_quirk=ok" || echo "douk_quirk=missing"
 } > "$d/result" 2>&1
@@ -125,6 +138,8 @@ check "X11 port: GLX on EGL draws into an X window ($(grep -o '^glx=.*' <<<"$res
 check "X11 port: GLX through glvnd's libGLX.so.0 + libOpenGL.so.0 ($(grep -o '^glvnd=.*' <<<"$res"))" grep -q '^glvnd=ok' <<<"$res"
 check "GL shim: gl4es libEGL redirected to Mesa's, not found again in LD_LIBRARY_PATH" grep -q '^egl_redirect=mesa' <<<"$res"
 check "GL shim: doukutsu-rs without the desktop GL identity (bash-env.sh)" grep -q '^douk_quirk=ok' <<<"$res"
+check "GL shim: SDL2 loaded for itself only still gives its GL functions ($(grep -o '^sdl_local=.*' <<<"$res"))" grep -q '^sdl_local=ok' <<<"$res"
+check "GL shim: Pyxel ports without the desktop GL identity (bash-env.sh)" grep -q '^pyxel_quirk=ok' <<<"$res"
 remote 'nuubos-portsctl pause' >/dev/null;  check "pause (cgroup frozen)" w paused 1 5
 remote 'nuubos-portsctl resume' >/dev/null; check "resume" w paused 0 5
 remote 'nuubos-portsctl quit' >/dev/null;   check "quit, back to idle" w state idle 15

@@ -28,6 +28,12 @@ print(h[3][(t // 2 * w + w // 2 + 20) * 3])
 P
 }
 check "black with nothing held" test "$(middle psp-none)" -lt 60
+# PPSSPP shows the game's black picture a moment before it reads the pad: the
+# first button waits for it, all are then judged alike (A was the first, 2026-12-26).
+t0=$(date +%s); for _ in 1 2 3 4 5 6; do
+    remote "(/tmp/evdev-press gpio-keys-gamepad 314 800 >/dev/null 2>&1 &) ; sleep 0.3"; [ "$(middle psp-first)" -gt 200 ] && break; sleep 1
+done
+qa_log "the game answers to a button $(( $(date +%s) - t0 )) s after the first press"; sleep 1
 for k in A:305 B:304 X:307 Y:308 L:310 R:311 Up:544 Down:545 Left:546 Right:547 Start:315 Select:314; do
     remote "(/tmp/evdev-press gpio-keys-gamepad ${k#*:} 1500 >/dev/null 2>&1 &) ; sleep 0.3"
     m="$(middle "psp-${k%:*}")"; check "${k%:*} reaches the game ($m)" test "$m" -gt 200

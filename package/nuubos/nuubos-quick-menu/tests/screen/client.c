@@ -115,6 +115,15 @@ static struct wl_buffer *paint(struct client *c, int w, int h, uint32_t color, u
 	return b;
 }
 
+static void given_back(void *d, struct wl_buffer *b) { (void)b; *(bool *)d = false; }
+static const struct wl_buffer_listener free_l = { given_back };
+static void next_one(void *d, struct wl_callback *c, uint32_t t) { (void)t; *(bool *)d = false; wl_callback_destroy(c); }
+static const struct wl_callback_listener paced_l = { next_one };
+/* As SDL3's window: asks again at each callback, and never waits for it. */
+static void once_more(void *d, struct wl_callback *c, uint32_t t);
+static const struct wl_callback_listener sdl_l = { once_more };
+static void once_more(void *d, struct wl_callback *c, uint32_t t) { (void)t; wl_callback_destroy(c); wl_callback_add_listener(wl_surface_frame(d), &sdl_l, d); }
+
 static int conf_w, conf_h, scaled, conf_scaled;
 static void on_output(void *d, struct wl_surface *s, struct wl_output *o) { (void)d; (void)s; (void)o; }
 static void on_scale(void *d, struct wl_surface *s, int32_t v) { (void)d; (void)s; scaled = v; }
@@ -149,6 +158,7 @@ static void frame(void *d, struct wl_callback *cb, uint32_t t)
 {
 	(void)d; (void)t;
 	wl_callback_destroy(cb);
+	if (!moving) return;
 	wl_callback_add_listener(wl_surface_frame(moving), &frame_l, NULL);
 	put(moving, turn[frames++ & 1]);
 }
@@ -274,6 +284,10 @@ int main(int argc, char **argv)
 	wl_display_roundtrip(c.d);
 	CHECK(!strcmp(typed, "è") && erased == 1, "what it types arrives (\"%s\")", typed);
 
+	/* The moving window stops. Its last picture may still be on its way: the
+	 * next window, with one picture, must show all the same (2026-12-26). */
+	moving = NULL;
+	wl_display_roundtrip(c.d);
 	/* A video: NV12 in a subsurface over one black pixel, as Moonlight. */
 	struct client v = join();
 	CHECK(v.nv12, "NV12 is offered to version 3 clients");
@@ -285,7 +299,6 @@ int main(int argc, char **argv)
 	wp_viewport_set_destination(vv, 320, 180);
 	wl_subsurface_set_position(vs, 0, 30);
 	put(bg, paint(&v, 1, 1, 0x123456, WL_SHM_FORMAT_XRGB8888));
-	moving = NULL; /* the first window stops: its client is not run any more */
 	run(&v, 100);
 	s = fake_look();
 	CHECK(at(&s, 0, 0) == 0x123456 && at(&s, 319, 239) == 0x123456, "one pixel stretched over the screen");
@@ -320,6 +333,68 @@ int main(int argc, char **argv)
 	s = fake_look();
 	CHECK(s.w == 480 && s.h == 360 && s.dw == FAKE_W && s.dh == FAKE_H && !s.x && !s.y, "and its picture fills the screen (%dx%d at %d,%d %dx%d)", s.w, s.h, s.x, s.y, s.dw, s.dh);
 	wl_display_disconnect(f.d);
+
+	/* A 30 fps game whose GPU is late now and then: every picture is shown,
+	 * two refreshes each but for the late ones (God of War, 2026-12-25). */
+	for (int sdl = 0; sdl < 2; sdl++) {
+	const char *who = sdl ? " of SDL3, that asks for callbacks it does not wait for" : "";
+	struct client h = join();
+	struct wl_surface *hs = window(&h);
+	if (sdl) wl_callback_add_listener(wl_surface_frame(hs), &sdl_l, hs);
+	struct wl_buffer *hb[6];
+	for (int i = 0; i < 6; i++) {
+		struct zwp_linux_buffer_params_v1 *hp = zwp_linux_dmabuf_v1_create_params(h.dma);
+		zwp_linux_buffer_params_v1_add(hp, memfd_create("h", 0), 0, 0, FAKE_W * 4, 0, 0);
+		hb[i] = zwp_linux_buffer_params_v1_create_immed(hp, FAKE_W, FAKE_H, DRM_FORMAT_XRGB8888, 0);
+	}
+	int from = 0, drawn = 0;
+	struct timespec beat;
+	clock_gettime(CLOCK_MONOTONIC, &beat);
+	for (int i = 0; i < 190; i++) {
+		if (i == 40) { from = fake_look().pictures; memset(fake.stay, 0, sizeof fake.stay); }
+		if (i >= 40) drawn++;
+		if (i > 40 && i % 12 == 0) fake.late = 2;
+		put(hs, hb[i % 6]);
+		beat.tv_nsec += 33333333 + (i % 2 ? 5000000 : -5000000);
+		if (beat.tv_nsec >= 1000000000) { beat.tv_nsec -= 1000000000; beat.tv_sec++; }
+		struct timespec u;
+		clock_gettime(CLOCK_MONOTONIC, &u);
+		int64_t left = (beat.tv_sec - u.tv_sec) * 1000 + (beat.tv_nsec - u.tv_nsec) / 1000000;
+		run(&h, left > 0 ? (int)left : 0);
+	}
+	int seen = fake_look().pictures - from;
+	CHECK(seen >= drawn - 3, "a 30 fps game%s: no picture is lost when the GPU is late (%d of %d; 1/2/3/4 refreshes %d/%d/%d/%d)", who, seen, drawn, fake.stay[1], fake.stay[2], fake.stay[3], fake.stay[4]);
+	CHECK(fake.stay[2] >= drawn * 2 / 3, "and most stay two refreshes%s (%d)", who, fake.stay[2]);
+	wl_display_disconnect(h.d);
+	}
+
+	/* A 60 fps game that waits for our callback, with two pictures (RetroArch,
+	 * Vulkan), slow for its first second: it gets back to every refresh. Taken
+	 * for a 30 fps game it was held there for good (2026-12-26). */
+	struct client g60 = join();
+	struct wl_surface *gs = window(&g60);
+	struct wl_buffer *gb[2];
+	bool taken[2] = { false, false };
+	for (int i = 0; i < 2; i++) {
+		struct zwp_linux_buffer_params_v1 *gp = zwp_linux_dmabuf_v1_create_params(g60.dma);
+		zwp_linux_buffer_params_v1_add(gp, memfd_create("g", 0), 0, 0, FAKE_W * 4, 0, 0);
+		gb[i] = zwp_linux_buffer_params_v1_create_immed(gp, FAKE_W, FAKE_H, DRM_FORMAT_XRGB8888, 0);
+		wl_buffer_add_listener(gb[i], &free_l, &taken[i]);
+	}
+	int first = 0;
+	for (int i = 0; i < 280; i++) {
+		bool wait_cb = true;
+		if (i == 160) { first = fake_look().pictures; memset(fake.stay, 0, sizeof fake.stay); }
+		for (int k = 0; k < 100 && taken[i % 2]; k++) run(&g60, 1);
+		usleep(i < 50 ? 20000 : 9000); /* at first too slow for every refresh */
+		taken[i % 2] = true;
+		wl_callback_add_listener(wl_surface_frame(gs), &paced_l, &wait_cb);
+		put(gs, gb[i % 2]);
+		for (int k = 0; k < 100 && wait_cb; k++) run(&g60, 1);
+	}
+	int every = fake.stay[1];
+	CHECK(every >= 100, "a 60 fps game slow at its start: back to every refresh (%d of %d; 1/2/3 refreshes %d/%d/%d)", every, fake_look().pictures - first, fake.stay[1], fake.stay[2], fake.stay[3]);
+	wl_display_disconnect(g60.d);
 
 	/* The night light. */
 	struct zwlr_gamma_control_v1 *g = zwlr_gamma_control_manager_v1_get_gamma_control(qm.curves, qm.out);

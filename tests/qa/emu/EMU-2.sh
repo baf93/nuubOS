@@ -56,7 +56,7 @@ while IFS='|' read -r sys list <&3; do
             esac
             check "$sys: commit-first swap ${want:-off} (got ${swap:-off})" test "$swap" = "$want"
             # Vulkan swap chain (emud gpu_heavy_core, docs/dev/input.md): two
-            # images, four on Flycast/PPSSPP, three on Amiga and on games that
+            # images, four on Flycast/PPSSPP/NDS, three on Amiga and on games that
             # needed the full clock before; GL sessions RetroArch's 3 (with
             # 2 its Wayland GL context waits every frame: no fast-forward).
             imgs="$(remote "sed -n 's/^video_max_swapchain_images = //p' /run/nuubos/emulation/session.cfg" | tail -n1)"
@@ -64,7 +64,10 @@ while IFS='|' read -r sys list <&3; do
             case "$drv:$core" in
                 '"vulkan"':flycast*|'"vulkan"':ppsspp*) want='"4"' ;;
                 '"vulkan"':puae*) want='"3"' ;;
-                '"vulkan"':*) want='"2"'; remote "grep -qx cpu_step=2 /userdata/users/$(qa_profile_id)/appdata/nuubos-emulation/games/$g.conf 2>/dev/null" && want='"3"' ;;
+                '"vulkan"':melonds*) want='"4"' ;; # uneven pictures from the video thread
+                '"vulkan"':*) want='"2"'; remote "grep -qx cpu_step=2 /userdata/users/$(qa_profile_id)/appdata/nuubos-emulation/games/$g.conf 2>/dev/null" && want='"3"'
+                    # CRT look or a shader of the user's: 3 too (30 fps with 2, EMU-1).
+                    remote 'tr "\0" "\n" < /proc/$(pidof retroarch | cut -d" " -f1)/environ' | grep -qxE 'NUUBOS_PICTURE_FILTER=(crt|custom)' && want='"3"' ;;
                 *) want='"3"' ;;
             esac
             check "$sys: swap chain images ${want:-none} (got ${imgs:-none})" test "$imgs" = "$want"

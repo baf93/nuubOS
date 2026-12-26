@@ -8,7 +8,7 @@
 # docs/dev/gl-shim.md). Only the aarch64 build is in the image; the armhf
 # build ships in the downloadable 32-bit runtime (tools/armhf-runtime), so
 # the image build needs no second compiler.
-GL_NUUBOS_SHIM_VERSION = 0.1.0
+GL_NUUBOS_SHIM_VERSION = 0.1.1
 GL_NUUBOS_SHIM_SITE = $(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/gl-nuubos-shim/src
 GL_NUUBOS_SHIM_SITE_METHOD = local
 GL_NUUBOS_SHIM_LICENSE = GPL-3.0+

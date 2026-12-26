@@ -601,7 +601,10 @@ static const struct pad_layout {
 	  "menu_back:A,menu_confirm:B,face_north:X,face_west:Y,l1:L,r1:R,select:,settings:" },
 	{ " gb gbc megaduck ", "menu_back:A,menu_confirm:B,select:,settings:" },
 	{ " gba ", "menu_back:A,menu_confirm:B,l1:L,r1:R,select:,settings:" },
-	{ " n64 ", "menu_confirm:A,face_west:B,l2:Z,l1:L,r1:R,settings:" },
+	/* The cores' independent C buttons (alt-map, our default since
+	 * 2026-10-21): test EMU-12 holds the table against the cores. */
+	{ " n64 ", "menu_confirm:A,face_west:B,menu_back:C \u2193,face_north:C \u2191,l1:C \u2190,"
+		   "r1:C \u2192,l2:Z,r2:R,select:L,settings:" },
 	{ " megadrive segacd sega32x ",
 	  "face_west:A,menu_confirm:B,menu_back:C,l1:X,face_north:Y,r1:Z,select:Mode,settings:" },
 	{ " mastersystem gamegear sg1000 ", "menu_confirm:1,menu_back:2,settings:" },
@@ -610,6 +613,8 @@ static const struct pad_layout {
 	{ " psp ", "menu_confirm:#1459,menu_back:#1460,face_north:#1461,face_west:#1462,l1:L,r1:R,select:,settings:" },
 	{ " saturn ", "menu_confirm:A,menu_back:B,l1:C,face_west:X,face_north:Y,r1:Z,l2:L,r2:R,settings:" },
 	{ " dreamcast ", "menu_confirm:A,menu_back:B,face_west:X,face_north:Y,l2:L,r2:R,settings:" },
+	{ " ngp ", "menu_confirm:A,menu_back:B,settings:Option" },
+	{ " pico8 ", "menu_confirm:O,menu_back:X,settings:" },
 	{ " pcengine pcecd ", "menu_back:I,menu_confirm:II,select:,settings:Run" },
 };
 
@@ -856,6 +861,15 @@ static pid_t fork_child(void)
 	}
 	sigprocmask(SIG_SETMASK, &old, NULL);
 	return pid;
+}
+
+/* PPSSPP (its own program and RetroArch's core) counts its running copies in
+ * shared memory and mutes every one after the first. A copy that crashed or
+ * was killed stays on the count: all PSP games were silent until the next
+ * restart. emud runs one game at a time, so nobody else is using it. */
+static void forget_ppsspp_copies(void)
+{
+	(void)unlink("/dev/shm/PPSSPP_ID");
 }
 
 static void copy_text(char *dst, size_t size, const char *src)
@@ -2274,8 +2288,9 @@ static bool commit_first_system(const char *system)
 #define GAME_CPU_LEVELS 3
 /* Frames with the audio buffer below 33 % in a one-second check. */
 #define GAME_CPU_LOW_FRAMES 3
-/* Frames presented below this share of the core's nominal rate. */
-#define GAME_CPU_MIN_FPS_RATIO 0.9
+/* Frames presented below this share of the core's nominal rate (0.9 left an
+ * NDS game at 55 of 60 for good at 1032 MHz, 2026-12-26). */
+#define GAME_CPU_MIN_FPS_RATIO 0.95
 /* A second behind counts 1, one far behind (below this share) 2; five good
  * seconds take 1 away; the limit goes up at GAME_CPU_BEHIND. */
 #define GAME_CPU_FAR_RATIO 0.7
@@ -2309,6 +2324,17 @@ static int first_cpu_level(const char *system, const char *remembered)
 	if (full_clock_system(system) || level >= GAME_CPU_LEVELS)
 		return GAME_CPU_LEVELS - 1;
 	return level > 0 ? level : 0;
+}
+
+/* Pictures RetroArch may have in hand (write_session_cfg says why). FILTER is
+ * the look on the screen: sharp, grid, crt, custom... */
+static int swap_images(bool vulkan, bool gpu_heavy, const char *system, int cpu_level, const char *filter)
+{
+	if (!vulkan)
+		return 3;
+	if (gpu_heavy || !strcmp(system, "nds"))
+		return 4;
+	return cpu_level == GAME_CPU_LEVELS - 1 || !strcmp(filter, "crt") || !strcmp(filter, "custom") ? 3 : 2;
 }
 
 /* 0 = no game limit. */
@@ -6169,11 +6195,23 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 	 * 3 for a game that needs the full clock: its frames have no room to
 	 * spare, and with 2 images one that ends late waits a whole refresh
 	 * more (2026-12-25, Amiga 1200 games on the CubeXX: 30 fps with 2, 38
-	 * with 3, 50 in the light parts). */
+	 * with 3, 50 in the light parts).
+	 * 4 for NDS too: its pictures come unevenly from the video thread
+	 * (LEGO Harry Potter, 60 fps emulated, 2026-12-26: 49 pictures a
+	 * second reach the screen with 2, 54 with 3, 56 with 4; press to
+	 * picture 31, 42, 44 ms).
+	 * 3 with the CRT look or a shader of the user's: the CPU at the game
+	 * limit and that shader together no longer fit in a refresh, and with 2
+	 * images the game falls to 30 of 50 or 60 and stays there, the limit
+	 * lifted or not (Addams Family Values, SNES, 2026-12-26: the first
+	 * launch only, the next ones had learnt the full clock and with it 3).
+	 * Not for all: SNES press to picture 15 ms with 2, 25 with 3. The LCD
+	 * Grid keeps 60 fps with 2. */
+	*shader = write_presentation(fp, o, ra_dir);
 	remember_key("video_max_swapchain_images");
-	fprintf(fp, "video_max_swapchain_images = \"%s\"\n",
-		!session.vulkan ? "3" : gpu_heavy_core(session.core) ? "4" :
-		first_cpu_level(session.system, o->cpu_level) == GAME_CPU_LEVELS - 1 ? "3" : "2");
+	fprintf(fp, "video_max_swapchain_images = \"%d\"\n",
+		swap_images(session.vulkan, gpu_heavy_core(session.core), session.system,
+			    first_cpu_level(session.system, o->cpu_level), session.picture_filter));
 	/* Port N is reserved for nuubOS game gamepad N (product id N), so
 	 * player order always follows nuubOS player assignment. */
 	for (player = 1; player <= MAX_PLAYERS; player++)
@@ -6181,7 +6219,6 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 			"input_player%d_device_reservation_type = \"2\"\n"
 			"input_player%d_reserved_device = \"0000:%04x\"\n",
 			player, player, player);
-	*shader = write_presentation(fp, o, ra_dir);
 	/* Threaded video for CPU-bound systems (2026-10-17, Mario Kart DS on the
 	 * CubeXX 39 -> 44 fps): the emulation thread no longer waits in
 	 * eglSwapBuffers for the display (3.6 -> 0.8 ms a frame), at the cost
@@ -6684,6 +6721,7 @@ static const char *launch_native(bool splore, const char *content)
 		log_msg("emud: inputd game gamepads unavailable");
 	send_hotkeys();
 
+	forget_ppsspp_copies();
 	pid = fork_child();
 	if (pid < 0)
 		return "spawn";
@@ -7187,6 +7225,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 
 	render_height = game_render_height(session.system);
 	overscan = tv_overscan(session.system, &overrides);
+	forget_ppsspp_copies();
 	pid = fork_child();
 	if (pid < 0) {
 		close(in_pipe[0]);

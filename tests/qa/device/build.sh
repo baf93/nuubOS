@@ -12,6 +12,9 @@ for t in uinput-nav drm-grab; do
     docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace nuubos-dev:0.5 \
         output/h700/host/bin/aarch64-buildroot-linux-gnu-gcc -O2 $extra -o ".cache/nuubos/$t" "tools/$t/$t.c" $([ "$t" = drm-grab ] && echo -ldrm)
 done
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace nuubos-dev:0.5 \
+    output/h700/host/bin/aarch64-buildroot-linux-gnu-gcc -O2 -Wall -Wextra -I/workspace/output/h700/staging/usr/include/libdrm \
+    -o .cache/nuubos/latency-probe tools/latency/latency-probe.c -ldrm -lasound
 # qa-armhf (PORT-2): a 32-bit ARM program for the downloadable 32-bit
 # runtime; its cross compiler is installed in this throw-away container only.
 docker run --rm -v "$PWD:/workspace" -w /workspace nuubos-dev:0.5 sh -c \

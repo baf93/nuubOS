@@ -183,7 +183,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 ### Emulation (D, QA profile)
 | ID | Level | Check |
 |---|---|---|
-| EMU-1 | N | one game per smoke system from the console's catalog: running, fps > 0, quit clean |
+| EMU-1 | N | one game per smoke system from the console's catalog, CRT look on, what the console had learnt about the game forgotten first: running, full speed (50 or 60) in 5 seconds of 6 with the CPU limit on, no need of the full clock, quit clean |
 | EMU-2 | R | every bundled core runs a real game (per-game core override), running core = the one asked |
 | EMU-3 | R | pause/resume, slots, save/load state, fast forward, reset, screenshot, states list |
 | EMU-4 | R | every test game (downloads + self-built ROMs) runs; self-built ones: the picture changes; catalog identical after |
@@ -193,6 +193,8 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | EMU-8 | N | Preemptive Frames saved as on: the game plane is the panel's size, not larger (RetroArch patch 0017), snes9x and Beetle Supafaust when installed; QA profile |
 | EMU-10 | N | Nintendo 3DS through Pocket Native (2026-12-22): manifest/launcher/system in the image; with a game the user built (never shipped): emud picks Pocket Native, Video Driver Auto = OpenGL ES, launch = portsd emulator session, env (commit-first, NUUBOS_VIDEO, saves in the profile, shared caches in /cache (zakuro + mesa_shader_cache) filled), settings.toml renderer + 60 fps default marker, OpenGL ES in the log, quit clean; QA profile |
 | EMU-11 | N | PSP buttons: the pad probe (`tools/latency/psp-probe`, built by `fixtures/src/build.sh` in PSPSDK's container) in PPSSPP standalone sees every button, from a profile with nightly 4's wrong L/R map |
+| EMU-12 | R | Buttons of every system: RetroArch's button descriptors of every core with a game or BIOS on the console against the approved table (`expect/pad-map.txt`, 57 cores 2026-12-25), and the names of the Controls page against them (N64 was wrong) |
+| EMU-13 | N | PSP sound and 30 fps: the beat probe (`tools/latency/psp-beat`: 30 pictures a second and a hum) is heard at 6 starts of 6, one after a crash (kill -9); 95 % of its pictures stay exactly two refreshes |
 | (planned) | S | 1 h soak per heavy core (PSP, N64, NDS, DC): no crash, temperature and fps logged |
 
 ### UI on the device (U)
@@ -222,6 +224,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 |---|---|---|
 | PORT-1 | R | portsd sandbox starts a harmless fixture port (shipped by the runner in a QA folder, removed after) |
 | PORT-2 | R | 32-bit ports: ERR armhf without the runtime, real runtime download (SourceForge), a 32-bit test program loads SDL2/EGL/GLES from it, unmounted after, removed (a user's runtime set aside and put back) |
+| PORT-3 | R | every port on the console, KOReader and the external applications: starts, draws a picture of its own (not Home's, not one colour), takes the D-pad, quits, Home is back |
 | SCR-1 | N | scraper host test incl. failing sources (exists: `scraper.py`) |
 | MED-1 | S | media player: play a fixture video and audio file |
 | STR-1 | S | Moonlight/Steam Link/cast: daemons present; manual session on the maintainer's setup |

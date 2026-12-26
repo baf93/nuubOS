@@ -113,3 +113,7 @@ nuubOS has no GLX (Mesa is built without X11). `nuubos_glx.c`, included at the e
   (ports-armhf.md).
 - buffgwen validated it with Mesa 26.2.7 (PR #54); Beacon still has Mesa
   25.0.6: re-check the MonoGame ports on it before 1.1.
+
+## Libraries loaded for themselves only (2026-12-25)
+- Python loads its modules with `RTLD_LOCAL`, and with them their libSDL2: `dlsym(RTLD_NEXT, "SDL_GL_GetProcAddress")` found nothing, and every GL function the shim does not wrap was "not loaded" (Pyxel ports; Megaball ended at `glUniform2f`). `next_sym()` then asks the library already in memory (`RTLD_NOLOAD`: libSDL2, libSDL3, libEGL).
+- Pyxel asks for desktop GL 2.1 first and takes GLES if refused; through the shim the picture stayed black. `bash-env.sh` sets `NUUBOS_SHIM_DESKTOP_GL=0` for launchers with `runtime="pyxel_...`. Tests PORT-1 (`sdl_local`, `pyxel_quirk`) and PORT-3.

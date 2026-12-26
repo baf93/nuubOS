@@ -29,6 +29,7 @@ func() # NAME: the definition (not a prototype) of one function of wifid.c
 #define WIFI_IFACE "wlan0"
 #define WPA_KEY_MGMT_PERSONAL "x"
 #define USER_DISCONNECT_FILE "$T/marker"
+#define WIFI_ASLEEP_FILE "$T/asleep"
 EOC
     cat <<'EOC'
 struct wifi_state { bool enabled; char state[24]; char ssid[128]; char ipv4[16]; };
@@ -46,7 +47,8 @@ static int run_quiet(char *const argv[]) { (void)argv; return 0; }
 static int write_resolv_conf(const char *s) { (void)s; return 0; }
 static bool write_enabled_preference(bool e) { (void)e; return true; }
 static bool read_enabled_preference(void) { return true; }
-static bool interface_up(const char *i) { (void)i; return true; }
+static bool up = true;
+static bool interface_up(const char *i) { (void)i; return up; }
 static bool ensure_wpa_running(void) { return true; }
 static void apply_sae_pwe(void) {}
 static void refresh_signal_strength(struct wifi_state *s) { (void)s; }
@@ -106,6 +108,12 @@ int main(void)
     wpa_ok = false;
     disconnect();
     check("refused Disconnect does not mark", !marked());
+    wpa_ok = true;
+    set_enabled(true, err, sizeof(err));
+    up = false;
+    check("card gone: off", shows("INTERFACE_DISABLED", "off"));
+    fclose(fopen(WIFI_ASLEEP_FILE, "w"));
+    check("waking up, card still starting: connecting", shows("INTERFACE_DISABLED", "connecting"));
     return fails != 0;
 }
 EOC

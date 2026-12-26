@@ -18,7 +18,10 @@
  *
  * A client that steadily draws every second refresh (a 30 fps game) also gets
  * a cadence: no picture stays less than two refreshes, or a little jitter in
- * its timing would show as 1 + 3.
+ * its timing would show as 1 + 3. Only one that goes at its own pace: a client
+ * that waits for our callback (RetroArch) draws as often as we let it, and held
+ * back once it would look like a 30 fps game for ever. A picture that comes while the one before
+ * still waits is queued, not swapped in: nothing the game drew is lost.
  */
 #define _GNU_SOURCE
 #include <drm_fourcc.h>
@@ -56,7 +59,7 @@
 #endif
 #define SOCKET_NAME "wayland-0"
 #define MARGIN "/run/nuubos/gamewl-margin"	/* us, to compare */
-#define CADENCE "/run/nuubos/gamewl-cadence"	/* 1: on (off by default: +8 ms of input delay) */
+#define CADENCE "/run/nuubos/gamewl-cadence"	/* 0: off */
 #define MARK RUNTIME "/late-frames"	/* emud: frames start late here already */
 #define SAY(...) do { fprintf(stderr, "gamewl: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 
@@ -86,6 +89,8 @@ struct surface {
 	struct wl_listener next_gone;
 	bool attached, configured;
 	struct wl_list pending, frames; /* frame callbacks: before, after commit */
+	int64_t asked; /* when it asked for the last one */
+	int own_pace; /* 0..OWN_PACE_MAX: how sure that it does not wait for them */
 	struct surface *parent; /* a subsurface's */
 	struct wl_resource *sub, *view;
 	struct wl_list subs, sub_link; /* bottom to top, all above the parent */
@@ -109,14 +114,15 @@ static struct surface *game;
 static struct wl_event_source *idle, *drop, *ready_source;
 static int clock_fd = -1;	/* when the next callback goes out */
 static struct buf *drawing;	/* the last committed, its GPU work watched */
+static struct buf *later;	/* came while a picture of a 30 fps client still waited: shown after it */
 static struct buf *held;	/* off screen, given back with the next callback */
 static int64_t margin = 2000, period, vblank, called, ready_at, cost;
 #define OWN 3
 static struct buf *own[OWN];	/* what the CPU draws goes in these */
-#define TURNED 4
+#define TURNED 5	/* shown, flying, waiting, later and one to turn into */
 static struct buf *turned[TURNED];	/* what the GPU turns for a panel on its side */
 static struct buf *old[4];	/* on screen until nuubUI's own picture is */
-static struct { int64_t since, prev, asked, lat, worst; int frames, missed, stay[4]; } st;
+static struct { int64_t since, prev, lat, worst; int frames, missed, stay[4]; } st;
 
 
 /* The cadence of a 30 fps client: decided on its last STEPS commit intervals. */
@@ -242,6 +248,10 @@ static bool beat_hold(struct buf *b, int64_t t)
 {
 	struct itimerspec i = { 0 };
 	int64_t next = vblank + period, at = next + 1000;
+	/* The next one is here already (this one was late, the GPU was at it):
+	 * go now. Pushed on by a refresh each time, one had to be dropped at the
+	 * end and the one before it stayed four refreshes. */
+	if (later) { beat.holding = false; beat.calm = 0; return false; }
 	if (beat.off || !beat.two || !vblank || t >= next) {
 		if (!beat.holding) beat.calm = 0; /* no refresh to spare */
 		else {
@@ -291,7 +301,10 @@ static void watch(struct buf *b)
 	if (ready_source) { /* two at once: this one's cost would be a guess */
 		return;
 	}
-	if (ioctl(b->fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &e)) return;
+	if (ioctl(b->fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &e)) { /* no fence: its CPU part alone */
+		if (b->start && b->commit - b->start < 3 * period) learn(b->commit - b->start, 0);
+		return;
+	}
 	drawing = b;
 	ready_source = wl_event_loop_add_fd(loop, e.fd, WL_EVENT_READABLE, on_ready, NULL);
 }
@@ -307,7 +320,7 @@ static void compare(void)
 	margin = f && fscanf(f, "%ld", &us) == 1 ? us : 2000;
 	if (f) fclose(f);
 	f = fopen(CADENCE, "r");
-	beat.off = !f || fscanf(f, "%ld", &on) != 1 || !on;
+	beat.off = f && fscanf(f, "%ld", &on) == 1 && !on;
 	if (f) fclose(f);
 }
 
@@ -337,7 +350,7 @@ static int on_shown(int fd, uint32_t mask, void *data)
 	held = NULL;
 	if (prev != shown) { if (heavy() || waiting) buf_release(prev); else held = prev; }
 	st.frames++;
-	st.lat += t - st.asked;
+	st.lat += t - shown->commit;
 	if (st.prev && t - st.prev > st.worst) st.worst = t - st.prev;
 	st.prev = t;
 	if (vblank && t - vblank > period * 3 / 2) st.missed++;
@@ -374,7 +387,8 @@ static void flip(void)
 		compare();
 		SAY("the screen is the game's, margin %d us", (int)margin);
 	}
-	waiting = NULL;
+	waiting = later;
+	later = NULL;
 	flying = b;
 	screen_show_at(SCREEN_GAME, b->fb, b->format, b->width, b->height, b->x, b->y, b->w, b->h);
 	/* Not on screen just after the coming vblank: missed, the GPU is still at
@@ -448,6 +462,8 @@ static void give_back(void)
 	buf_release(held);
 	held = NULL;
 	if (waiting) buf_release(waiting);
+	if (later) buf_release(later);
+	later = NULL;
 	keep(shown);
 	if (flying != shown) keep(flying);
 	waiting = shown = flying = NULL;
@@ -574,7 +590,11 @@ static void draw(struct surface *root)
 	struct wl_shm_buffer *b = root->shm ? wl_shm_buffer_get(root->shm) : NULL;
 	int ox = 0, oy = 0, w, h;
 	root->dirty = true;
-	/* on_shown comes back. A slow client's next one is drawn meanwhile. */
+	/* on_shown comes back, for the window that has the screen: this one from now
+	 * on. Taken only once drawn, a window with one picture that came while the
+	 * last one's was on its way was never shown (2026-12-26). */
+	if (b && game != root) set_game(root);
+	/* A slow client's next one is drawn meanwhile. */
 	if (!b || waiting || (flying && !heavy())) return;
 	struct buf *o = own_buf();
 	int turn = screen_turn();
@@ -597,9 +617,8 @@ static void draw(struct surface *root)
 		for (int x = 0; x < width; x++) to[x * step] = line[x];
 	}
 	free(line);
-	if (game != root) set_game(root);
 	o->busy = true;
-	o->commit = o->ready = st.asked = now_us();
+	o->commit = o->ready = now_us();
 	/* What it cost, our copy included: the next callback leaves room for it
 	 * (without, every CPU window ran at half the screen's rate). */
 	if (called && o->commit - called < 3 * period) learn(o->commit - called, 0);
@@ -641,6 +660,7 @@ static void surface_frame(struct wl_client *c, struct wl_resource *r, uint32_t i
 	if (!cb) { wl_client_post_no_memory(c); return; }
 	wl_resource_set_implementation(cb, NULL, NULL, unlink_resource);
 	wl_list_insert(s->pending.prev, wl_resource_get_link(cb));
+	s->asked = now_us();
 }
 
 static const struct wl_buffer_interface buffer_impl;
@@ -701,9 +721,26 @@ static struct buf *turned_buf(void)
 	return NULL;
 }
 
+/* Does this client wait for our callback to draw the next picture? Then it
+ * asks for it together with the picture (Mesa's swap, RetroArch). SDL3 asks
+ * again as soon as it got the last one, long before its picture, and waits for
+ * none (PPSSPP 2.0.2: its cadence was off, 2026-12-26). A few pictures decide:
+ * one that happens to come just after must not. */
+#define OWN_PACE_MAX 8
+static bool waits_for_us(struct surface *s)
+{
+	bool with_it = !wl_list_empty(&s->pending) && now_us() - s->asked < 3000;
+	if (!s->attached) return s->own_pace < OWN_PACE_MAX / 2;
+	s->own_pace += with_it ? -1 : 1;
+	if (s->own_pace < 0) s->own_pace = 0;
+	if (s->own_pace > OWN_PACE_MAX) s->own_pace = OWN_PACE_MAX;
+	return s->own_pace < OWN_PACE_MAX / 2;
+}
+
 static void surface_commit(struct wl_client *c, struct wl_resource *r)
 {
 	struct surface *s = wl_resource_get_user_data(r);
+	bool asks = waits_for_us(s);
 	(void)c;
 	wl_list_insert_list(s->frames.prev, &s->pending);
 	wl_list_init(&s->pending);
@@ -763,9 +800,10 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
 		b->x = b->x * width / nw; b->y = b->y * height / nh;
 		b->w = x1 - b->x; b->h = y1 - b->y;
 	}
+	if (asks) { beat.two = false; beat.n = 0; }
 	int turn = screen_turn();
 	if (turn) {
-		if (waiting) { buf_release(waiting); waiting = NULL; }
+		if (waiting && (!beat.two || beat.off)) { buf_release(waiting); waiting = NULL; }
 		struct buf *o = turned_buf();
 		bool done = o && turn_picture(&(struct turn_job){ .from = { b->fd, b->fd2 }, .format = b->format, .width = b->width, .height = b->height,
 			.offset = { b->offsets[0], b->offsets[1] }, .stride = { b->strides[0], b->strides[1] }, .tex = &b->tex,
@@ -775,14 +813,20 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
 		if (!done) { wl_event_source_timer_update(idle, 16); return; }
 		b = o;
 	}
-	if (waiting && waiting != b) buf_release(waiting);
+	bool queue = waiting && waiting != b && beat.two && !beat.off;
+	if (queue && later && later != b) { buf_release(waiting); waiting = later; }
+	if (!queue) {
+		if (waiting && waiting != b) buf_release(waiting);
+		if (later && later != b) buf_release(later);
+		later = NULL;
+	}
 	b->busy = true;
-	b->commit = st.asked = now_us();
+	b->commit = now_us();
 	b->start = called;
 	b->ready = 0;
-	beat_commit(b->commit);
+	if (!asks) beat_commit(b->commit);
 	called = 0;
-	waiting = b;
+	if (queue) later = b; else waiting = b;
 	watch(b);
 	flip();
 }

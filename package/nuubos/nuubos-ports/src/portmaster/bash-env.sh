@@ -38,3 +38,9 @@ esac
 case "${0##*/}" in
   [Dd]oukutsu*) export NUUBOS_SHIM_DESKTOP_GL=0 ;;
 esac
+# Pyxel (every port on its runtime) asks for desktop GL 2.1 first and takes
+# GLES if refused: through the shim the picture stays black (Megaball,
+# 2026-12-25), on GLES it is right.
+if [ -z "${NUUBOS_SHIM_DESKTOP_GL:-}" ] && grep -q '^runtime="pyxel_' "$0" 2>/dev/null; then
+  export NUUBOS_SHIM_DESKTOP_GL=0
+fi

@@ -1335,6 +1335,31 @@ static void *real_sym(void *handle, const char *name)
     return shim_owns(p) ? NULL : p;
 }
 
+/* The real function of a library behind the shim. RTLD_NEXT only sees the
+   global scope: Python loads its modules with RTLD_LOCAL, and with them
+   their libSDL2 (Pyxel ports: every GL function the shim does not wrap was
+   "not loaded", Megaball 2026-12-25). Then the library already in memory. */
+static void *next_sym(const char *name, const char *const *libs)
+{
+    void *(*dsym)(void *, const char *) = real_dlsym_fn;
+    void *p = dsym(RTLD_NEXT, name);
+    for (size_t i = 0; !p && libs[i]; i++) {
+        void *h = ((void *(*)(const char *, int))real_dlopen_fn)(
+            libs[i], RTLD_NOLOAD | RTLD_LAZY);
+        if (!h)
+            continue;
+        p = dsym(h, name);
+        if (shim_owns(p))
+            p = NULL;
+    }
+    return p;
+}
+
+static const char *const sdl_libs[] = {
+    "libSDL2-2.0.so.0", "libSDL3.so.0", NULL
+};
+static const char *const egl_libs[] = { "libEGL.so.1", NULL };
+
 __attribute__((visibility("default")))
 void *dlsym(void *handle, const char *name)
 {
@@ -1390,8 +1415,7 @@ void *shim_SDL_GL_GetProcAddress(const char *proc)
     if (fn)
         return fn;
     if (!real_sdl_getproc)
-        real_sdl_getproc = ((void *(*)(void *, const char *))real_dlsym_fn)(
-            RTLD_NEXT, "SDL_GL_GetProcAddress");
+        real_sdl_getproc = next_sym("SDL_GL_GetProcAddress", sdl_libs);
     if (real_sdl_getproc) {
         fn = ((void *(*)(const char *))real_sdl_getproc)(proc);
         if (fn)
@@ -1412,8 +1436,7 @@ void *shim_eglGetProcAddress(const char *procname)
     if (fn)
         return fn;
     if (!real_egl_getproc)
-        real_egl_getproc = ((void *(*)(void *, const char *))real_dlsym_fn)(
-            RTLD_NEXT, "eglGetProcAddress");
+        real_egl_getproc = next_sym("eglGetProcAddress", egl_libs);
     if (!real_egl_getproc)
         return NULL;
     return ((void *(*)(const char *))real_egl_getproc)(procname);
@@ -1424,7 +1447,7 @@ static int ensure_egl_real(const char *name, void **slot)
     shim_ensure_init();
     if (*slot)
         return 1;
-    *slot = ((void *(*)(void *, const char *))real_dlsym_fn)(RTLD_NEXT, name);
+    *slot = next_sym(name, egl_libs);
     if (!*slot && real_egl_getproc)
         *slot = ((void *(*)(const char *))real_egl_getproc)(name);
     return *slot != NULL;
