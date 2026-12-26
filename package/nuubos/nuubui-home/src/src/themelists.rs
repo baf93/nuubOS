@@ -21,9 +21,6 @@ pub const WHEEL: i32 = 3;
 pub const HERO: i32 = 4;
 pub const SHELF: i32 = 5;
 
-/* Cards given to Slint around the focus (a system may have thousands). */
-const WINDOW_BEFORE: usize = 24;
-const WINDOW_AFTER: usize = 40;
 /* Covers decoded around the focus of a games list. */
 const COVER_AROUND: usize = 14;
 
@@ -232,6 +229,20 @@ struct Live {
     fit: Fit,
 }
 
+impl Live {
+    /* Cards on each side of the focus that may come in sight. */
+    fn around(&self) -> usize {
+        let (span, one) = if self.spec.across() { (self.spec.w, self.fit.iw + self.fit.gap) } else { (self.spec.h, self.fit.ih + self.fit.gap) };
+        let seen = match self.spec.layout {
+            WHEEL => 6,
+            HERO => 1,
+            _ if one > 0.0 => (span / one).ceil().clamp(1.0, 40.0) as usize,
+            _ => 12,
+        };
+        (seen + 2) * if self.spec.layout == GRID { self.fit.cols.max(1) as usize } else { 1 }
+    }
+}
+
 /* A list's card template scaled with its card. */
 fn scaled(tmpl: &[ThemeEl], f: &Fit) -> Vec<ThemeEl> {
     tmpl.iter().map(|e| {
@@ -255,6 +266,20 @@ struct Engine {
 
 thread_local! {
     static ENGINE: RefCell<Engine> = RefCell::new(Engine::default());
+}
+
+/* A row of Home as the theme's lists show it: the focus, how far from it a
+ * card gets its pictures (-1 = no list shows this row), and how many cover
+ * previews a card draws (only nuubOS's rows of systems and collections do,
+ * one: ThemeRowCard). */
+pub fn row_window(bind: &str) -> (i32, i32, usize) {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        let lists: Vec<&Live> = e.lists.iter().filter(|l| l.spec.bind == bind).collect();
+        let Some(l) = lists.first() else { return (0, -1, 0) };
+        let previews = lists.iter().any(|l| l.spec.covers && l.spec.tmpl.is_empty() && (matches!(l.spec.layout, LIST | WHEEL) || (l.spec.layout == CAROUSEL && l.spec.vertical)));
+        (l.focus as i32, if lists.len() > 1 { i32::MAX } else { COVER_AROUND as i32 }, usize::from(previews))
+    })
 }
 
 pub fn active() -> bool {
@@ -425,17 +450,14 @@ fn publish(ui: &HomeWindow) {
         let mut rows = vec![];
         for (i, l) in e.lists.iter_mut().enumerate() {
             let len = l.cards.len();
-            /* The window moves only when the focus nears its ends (the
-             * user 2026-12-24, lists' animations): a step inside it keeps
-             * the cards in place, so they slide instead of being rebuilt
-             * at every press. */
-            let span = WINDOW_BEFORE + WINDOW_AFTER + 1;
-            let mut first = l.first.min(len);
-            let end = (first + span).min(len);
-            if l.focus < first || l.focus >= end || (first > 0 && l.focus < first + 8) || (end < len && l.focus + 8 >= end) {
-                first = l.focus.saturating_sub(WINDOW_BEFORE);
-            }
-            let last = (first + span).min(len);
+            /* Cards given to Slint (a system may have thousands): a screen
+             * of them before and after the focus and two more, so a page
+             * slides too. Each one costs at every picture: 65 were 53
+             * pictures a second (Lounge, 2026-12-26). */
+            let around = l.around();
+            let cols = if l.spec.layout == GRID { l.fit.cols.max(1) as usize } else { 1 };
+            let first = l.focus.saturating_sub(around) / cols * cols;
+            let last = (l.focus + around + 1).min(len);
             let games = l.spec.bind == "games";
             let window: Vec<HomeCard> = l.cards[first.min(len)..last]
                 .iter()
@@ -449,17 +471,7 @@ fn publish(ui: &HomeWindow) {
                     }
                 })
                 .collect();
-            /* Same cards in place: Slint keeps the card items (and
-             * animates them) instead of rebuilding them. */
-            if l.first == first && l.items.row_count() == window.len() {
-                for (k, c) in window.into_iter().enumerate() {
-                    if l.items.row_data(k).is_none_or(|o| !same(&o, &c)) {
-                        l.items.set_row_data(k, c);
-                    }
-                }
-            } else {
-                l.items.set_vec(window);
-            }
+            move_window(&l.items, l.first, first, window);
             l.first = first;
             let center = l.spec.center.unwrap_or(matches!(l.spec.layout, WHEEL | HERO));
             rows.push(ThemeList {
@@ -494,8 +506,9 @@ fn publish(ui: &HomeWindow) {
     let model = ENGINE.with(|e| e.borrow().model.clone());
     match model {
         Some(m) if m.row_count() == rows.len() => {
+            /* Only the lists that changed: all their cards are looked at. */
             for (i, r) in rows.into_iter().enumerate() {
-                m.set_row_data(i, r);
+                if m.row_data(i).is_none_or(|o| o != r) { m.set_row_data(i, r); }
             }
         }
         _ => {
@@ -532,6 +545,26 @@ fn publish(ui: &HomeWindow) {
             ui.set_theme_focus_valid(true);
         }
         None => ui.set_theme_focus_valid(false),
+    }
+}
+
+/* The cards of a list from `first` on in place of those from `was` on: the
+ * ones in both stay the same items of Slint (they slide, nothing is built
+ * again), the others are given to the new cards. */
+pub fn move_window(items: &VecModel<HomeCard>, was: usize, first: usize, cards: Vec<HomeCard>) {
+    let kept = |i: usize, at: usize| items.row_data(at).zip(cards.get(i)).is_some_and(|(o, c)| o.key == c.key);
+    if first > was && kept(0, first - was) {
+        for _ in 0..first - was { items.remove(0); }
+    } else if first < was && kept(was - first, 0) {
+        for c in cards[..was - first].iter().rev() { items.insert(0, c.clone()); }
+    }
+    while items.row_count() > cards.len() { items.remove(items.row_count() - 1); }
+    for (k, c) in cards.into_iter().enumerate() {
+        match items.row_data(k) {
+            None => items.push(c),
+            Some(o) if !same(&o, &c) => items.set_row_data(k, c),
+            _ => {}
+        }
     }
 }
 
@@ -632,6 +665,7 @@ pub fn move_focus(ui: &HomeWindow, action: &str) -> bool {
         }
     });
     if moved {
+        crate::library::refresh_theme_rows(ui);
         /* A follower list shows the games of the new focus. */
         refresh(ui);
     }
@@ -699,6 +733,7 @@ pub fn page_list(ui: &HomeWindow, delta: i32) -> bool {
         true
     });
     if moved {
+        crate::library::refresh_theme_rows(ui);
         refresh(ui);
     }
     moved

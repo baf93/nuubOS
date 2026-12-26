@@ -18,6 +18,8 @@ mod library {
     pub(crate) const KIND_COLLECTION: i32 = 2;
     pub(crate) const KIND_SYSTEM: i32 = 3;
     pub fn relocalize(_ui: &HomeWindow) {}
+    pub(crate) fn drop_covers(_ui: &HomeWindow) {}
+    pub(crate) fn refresh_theme_rows(_ui: &HomeWindow) {}
     pub fn follow_background(_ui: &HomeWindow) {}
     /* Any scope: the scene's recent games (no libraryd here). */
     pub(crate) fn fetch_scope_cards(ui: &HomeWindow, scope: String, done: fn(&HomeWindow, String, Vec<HomeCard>)) {
@@ -742,6 +744,7 @@ fn main() {
         return;
     }
     engine_fit_checks();
+    window_checks();
     let ui = HomeWindow::new().unwrap();
     mood_checks(&ui);
     ui.show().unwrap();
@@ -2966,6 +2969,20 @@ fn main() {
 /* The Home engine's lists (themelists.rs fit): whole cards only inside the
  * screen, tiles filling their list, rows of words never shrunk in height,
  * room for the focus ring. A wrong number stops the run (UI-H fails). */
+/* A list's window follows the focus without building its cards again: the
+ * model keeps the ones in both, in order, whatever the step. */
+fn window_checks() {
+    let cards = |first: usize, n: usize| (first..first + n).map(|i| HomeCard { key: format!("g{i}").into(), ..Default::default() }).collect::<Vec<_>>();
+    let m = VecModel::default();
+    let mut was = 0;
+    for (first, n) in [(0, 9), (1, 9), (3, 9), (2, 9), (0, 9), (40, 9), (41, 7), (38, 12), (0, 0), (5, 4)] {
+        themelists::move_window(&m, was, first, cards(first, n));
+        was = first;
+        let got: Vec<String> = m.iter().map(|c| c.key.to_string()).collect();
+        assert_eq!(got, (first..first + n).map(|i| format!("g{i}")).collect::<Vec<_>>(), "window at {first}");
+    }
+}
+
 /* What a theme draws on Home has the colours of the mood on screen, not of
  * the first one (Terminal in Amber was green, 2026-12-26). */
 fn mood_checks(ui: &HomeWindow) {

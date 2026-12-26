@@ -1200,8 +1200,11 @@ const PREVIEWS: usize = 3;
  * comes from the cover pack when the focus gets near. A theme's own lists
  * have their own focus: they get them all. */
 fn row_span(ui: &HomeWindow, row: i32) -> i32 {
-    if crate::themelists::active() || row == ROW_APPS {
+    if row == ROW_APPS {
         return i32::MAX;
+    }
+    if crate::themelists::active() {
+        return crate::themelists::row_window(bind_of(row)).1;
     }
     let (height, aspect) = if row == ROW_RECENT { (1.0, 0.66) } else { (0.5, SHELF_ASPECT) };
     let card = (ui.get_home_cover_h() * height * aspect).max(1.0);
@@ -1209,7 +1212,54 @@ fn row_span(ui: &HomeWindow, row: i32) -> i32 {
     (width / card).ceil().clamp(2.0, 12.0) as i32
 }
 
+/* What a theme's list of this row is bound to. */
+fn bind_of(row: i32) -> &'static str {
+    match row {
+        ROW_RECENT => "recent",
+        ROW_SYSTEMS => "systems",
+        ROW_COLLECTIONS => "collections",
+        _ => "apps",
+    }
+}
+
+/* Cover previews a card of this row shows: nuubOS's tiles three, a theme's
+ * lists what they draw. With a theme's Home every system had its three
+ * decoded, seen or not (15 MB, 2026-12-26). */
+fn row_previews(row: i32) -> usize {
+    if crate::themelists::active() { crate::themelists::row_window(bind_of(row)).2 } else { PREVIEWS }
+}
+
+/* The focus moved in one of the theme's lists: covers near it. */
+pub(crate) fn refresh_theme_rows(ui: &HomeWindow) {
+    for row in [ROW_RECENT, ROW_SYSTEMS, ROW_COLLECTIONS] { refresh_home_row(ui, row); }
+}
+
+/* Another theme cuts covers to another shape: the old ones go at once, from
+ * the cards too, before the new ones come. */
+pub(crate) fn drop_covers(ui: &HomeWindow) {
+    STATE.with(|st| {
+        let mut st = st.borrow_mut();
+        for key in st.covers.keys() { cover_wanted(key, false); }
+        st.covers.clear();
+        st.lru.clear();
+    });
+    for model in [ui.get_home_recent(), ui.get_home_systems(), ui.get_home_collections(), ui.get_home_apps()] {
+        for i in 0..model.row_count() {
+            let Some(c) = model.row_data(i) else { continue };
+            if c.has_cover || c.previews > 0 {
+                model.set_row_data(i, HomeCard {
+                    cover: Default::default(), p0: Default::default(), p1: Default::default(), p2: Default::default(),
+                    has_cover: false, previews: 0, ..c
+                });
+            }
+        }
+    }
+}
+
 fn row_index(ui: &HomeWindow, row: i32) -> i32 {
+    if row != ROW_APPS && crate::themelists::active() {
+        return crate::themelists::row_window(bind_of(row)).0;
+    }
     match row {
         ROW_RECENT => ui.get_home_recent_index(),
         ROW_SYSTEMS => ui.get_home_systems_index(),
@@ -1251,7 +1301,7 @@ fn refresh_home_row(ui: &HomeWindow, row: i32) {
             let paths = STATE.with(|st| {
                 let st = st.borrow();
                 let paths = if row == ROW_SYSTEMS { st.snap.systems.get(i).map(|s| &s.previews) } else { st.snap.collections.get(i).map(|c| &c.previews) };
-                paths.map(|p| p[..p.len().min(PREVIEWS)].to_vec()).unwrap_or_default()
+                paths.map(|p| p[..p.len().min(row_previews(row))].to_vec()).unwrap_or_default()
             });
             let before = (card.previews, card.has_cover);
             let mut card = card;
@@ -1377,7 +1427,7 @@ fn build_home(ui: &HomeWindow) {
                     has_logo: crate::themes::system_logo(&s.id).is_some(),
                     logo: crate::themes::system_logo(&s.id).unwrap_or_default(),
                     ..Default::default()
-                }, if inside(i) { &s.previews } else { &[] })
+                }, if inside(i) { &s.previews[..s.previews.len().min(row_previews(ROW_SYSTEMS))] } else { &[] })
             })
             .collect(),
     );
@@ -1396,7 +1446,7 @@ fn build_home(ui: &HomeWindow) {
                 accent: parse_color("#2d3f66"),
                 available: true,
                 ..Default::default()
-            }, if inside(i) { &c.previews } else { &[] })
+            }, if inside(i) { &c.previews[..c.previews.len().min(row_previews(ROW_COLLECTIONS))] } else { &[] })
         })
         .collect();
     /* The row always ends with New Collection: never empty. */
@@ -1657,8 +1707,8 @@ fn keep_visible_covers(ui: &HomeWindow) {
     let collections = shown(ROW_COLLECTIONS, ui.get_home_collections().row_count());
     STATE.with(|st| {
         let st = st.borrow();
-        for p in st.snap.systems.iter().enumerate().filter(|(i, _)| systems(*i)).flat_map(|(_, s)| s.previews.iter().take(PREVIEWS))
-            .chain(st.snap.collections.iter().enumerate().filter(|(i, _)| collections(*i)).flat_map(|(_, c)| c.previews.iter().take(PREVIEWS)))
+        for p in st.snap.systems.iter().enumerate().filter(|(i, _)| systems(*i)).flat_map(|(_, s)| s.previews.iter().take(row_previews(ROW_SYSTEMS)))
+            .chain(st.snap.collections.iter().enumerate().filter(|(i, _)| collections(*i)).flat_map(|(_, c)| c.previews.iter().take(row_previews(ROW_COLLECTIONS))))
         {
             keep.insert(cover_key(p, small));
         }

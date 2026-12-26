@@ -4625,9 +4625,12 @@ component ThemeListView inherits Rectangle {
         property <int> d: self.i - root.f;
         property <bool> on: self.d == 0;
         property <bool> lit: self.on && root.l.active;
-        /* A system's game list hands over every game: only the cards
-         * near the focus are built. */
-        property <bool> near: abs(self.d) <= 60;
+        /* Built: the cards in view and one more on each side. All 65 of
+         * the window were, and gone through at every picture: 53 a second
+         * on Lounge (2026-12-26). */
+        property <bool> near: self.lay == 3 ? abs(self.d) <= 6 : self.lay == 4 ? abs(self.d) <= 2
+            : self.lay == 1 || self.down ? self.by > 0px - 3 * root.sy && self.by < root.height + 2 * root.sy
+            : self.bx > 0px - 3 * root.sx && self.bx < root.width + 2 * root.sx;
         property <int> lay: root.l.layout;
         /* carousel / shelf / hero go across, list and wheel down; a
          * "vertical" carousel is a list. */
@@ -6426,13 +6429,15 @@ export component HomeWindow inherits Window {
             property <int> variant: root.home-empty-variant;
             property <string> status: root.library-scan-told ? root.i18n-strings[410] : "";
 
-            Rectangle {
+            /* Not built at all under a theme's own lists: only invisible,
+             * its rows were worked out again at every step (10 ms). */
+            if !root.theme-engine: Rectangle {
                 x: root.theme-rows-set ? root.theme-rows-x : 0;
                 y: root.theme-rows-set ? root.theme-rows-y - home-view.y : root.home-top-pad;
                 width: root.theme-rows-set ? root.theme-rows-w : parent.width;
                 height: root.home-rows-h;
                 clip: true;
-                visible: !root.library-open && !root.find-open && !root.theme-engine;
+                visible: !root.library-open && !root.find-open;
 
               /* The column glides to the selected section. */
               home-column := Rectangle {

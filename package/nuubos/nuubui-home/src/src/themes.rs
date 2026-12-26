@@ -521,7 +521,7 @@ pub fn cover_radius_tag() -> u32 {
 /* The theme's components (compiled/components.conf): card corners, the
  * focus look, the background and the top bar. Colours may name a token of
  * the mood on screen. Missing file or key = nuubOS's. */
-fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
+fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) -> bool {
     let text = if dir.is_empty() { String::new() } else { std::fs::read_to_string(format!("{dir}/compiled/components.conf")).unwrap_or_default() };
     let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('='))).map(str::trim);
     let color = |k: &str| {
@@ -748,9 +748,8 @@ fn apply_components(ui: &HomeWindow, dir: &str, tokens: &[(String, String)]) {
         }
         !same
     });
-    if cover_radius_tag() != before || logos_changed {
-        crate::library::relocalize(ui);
-    }
+    if cover_radius_tag() != before { crate::library::drop_covers(ui); }
+    cover_radius_tag() != before || logos_changed
 }
 
 thread_local! {
@@ -894,9 +893,11 @@ pub fn apply(ui: &HomeWindow, tokens: &[(String, String)]) {
     let dir = tokens.iter().find(|(k, _)| k == "dir").map(|(_, d)| d.clone()).unwrap_or_default();
     LAYOUT_DIR.with(|d| *d.borrow_mut() = dir.clone());
     LAYOUT_COLORS.with(|c| *c.borrow_mut() = tokens.iter().filter(|(_, v)| v.starts_with('#')).cloned().collect());
+    /* The covers' shape first: the lists ask for them. */
+    let cards = apply_components(ui, &dir, tokens);
     apply_home_layout(ui, &dir);
-    apply_components(ui, &dir, tokens);
     apply_home_rows(ui, &dir);
+    if cards { crate::library::relocalize(ui); }
     let t = ui.global::<Theme>();
     let shape = ui.global::<Shape>();
     for (k, v) in tokens {

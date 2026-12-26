@@ -292,6 +292,8 @@ impl Platform for Kms {
         /* Late: pictures more than a refresh after the one before while
          * something moves. Logic: the longest turn before drawing. */
         let (mut late, mut logic, mut flipped) = (0u32, Duration::ZERO, None::<Instant>);
+        /* What the slowest picture drew. */
+        let mut at_worst = String::new();
         /* An animation runs, as of the last try to draw. */
         let mut moving = false;
         let boot_trace = std::env::var_os("NUUBOS_UI_TRACE").is_some();
@@ -342,6 +344,7 @@ impl Platform for Kms {
                     let region = r.render(&mut out.pixels, width);
                     let t1 = Instant::now();
                     area += region.iter().map(|(_, s)| s.width as u64 * s.height as u64).sum::<u64>();
+                    if stats && t1 - t0 > worst { at_worst = format!("{:.0?}", rects(&region)); }
                     /* Held: drawn (that is what asks for the covers), not shown;
                      * the first picture shown is copied whole. */
                     if out.flipping {
@@ -374,7 +377,7 @@ impl Platform for Kms {
                 }
             }
             if stats && frames > 0 && since.elapsed() > Duration::from_secs(1) {
-                eprintln!("nuubui-home: kms: up {} frames {frames} in {:.2}s draw {:.1} ms copy {:.1} ms worst {:.1} ms area {:.0}% late {late} logic {:.1} ms", uptime(),
+                eprintln!("nuubui-home: kms: up {} frames {frames} in {:.2}s draw {:.1} ms copy {:.1} ms worst {:.1} ms area {:.0}% late {late} logic {:.1} ms worst at {at_worst}", uptime(),
                     since.elapsed().as_secs_f32(), draw.as_secs_f32() * 1e3 / frames as f32, show.as_secs_f32() * 1e3 / frames as f32,
                     worst.as_secs_f32() * 1e3, area as f64 * 100.0 / (frames as f64 * (out.at.width * out.at.height) as f64), logic.as_secs_f32() * 1e3);
                 late = 0; logic = Duration::ZERO;

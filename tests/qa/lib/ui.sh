@@ -11,7 +11,17 @@ ui_direct() { remote 'nuubos-ui-direct running 2>/dev/null' </dev/null; }
 qm_pid() { if ui_direct; then ui_pid; else remote 'pidof nuubos-quick-menu' </dev/null; fi; }
 ui_compositor() { ui_direct || remote 'pidof labwc >/dev/null' </dev/null; }
 
+# The tests' key paths are those of nuubOS's own rows: with a theme that has a
+# Home of its own chosen, "up, up, down" ends elsewhere (UI-8, 2026-12-26).
+# ui_theme ID [MOOD]: chosen for this test, the profile's own comes back.
+ui_theme() {
+    local id was; id="$(qa_profile_id)"; was="$(remote "nuubos-themectl selected $id" </dev/null)"
+    [ "$(kv id <<<"$was") $(kv mood <<<"$was")" = "$1 ${2:-$(kv mood <<<"$was")}" ] && return 0
+    [ -n "${QA_THEME_WAS:-}" ] || { QA_THEME_WAS=1; qa_restore "nuubos-themectl select $id $(kv id <<<"$was") $(kv mood <<<"$was") >/dev/null"; }
+    remote "nuubos-themectl select $id $1 ${2:-}" </dev/null >/dev/null; sleep "${QA_THEME_S:-4}"
+}
 ui_pad_start() {
+    [ -n "${QA_THEME_KEEP:-}" ] || ui_theme nuubos
     remote 'rm -f /tmp/qa-nav; mkfifo /tmp/qa-nav; (sleep 100000 > /tmp/qa-nav &) ; (/tmp/uinput-nav @ < /tmp/qa-nav > /tmp/qa-nav.log 2>&1 &)' </dev/null
     sleep 2   # the pad appears, its toast goes
 }

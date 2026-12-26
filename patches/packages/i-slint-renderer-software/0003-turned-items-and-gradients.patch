@@ -166,7 +166,7 @@ diff -ruN -x '*.orig' a/draw_functions.rs b/draw_functions.rs
 diff -ruN -x '*.orig' a/layer.rs b/layer.rs
 --- a/layer.rs
 +++ b/layer.rs
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,184 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +//! nuubOS: transform-rotation and transform-scale. What is inside is drawn
 +//! straight on a layer of its own, by the same code as everything else; the part
@@ -247,14 +247,15 @@ diff -ruN -x '*.orig' a/layer.rs b/layer.rs
 +        let mut pixels = Vec::with_capacity(from.width() as usize * from.height() as usize);
 +        for y in from.y_range() {
 +            let row = target_pixel_buffer::TargetPixelBuffer::line_slice(&mut self.pixels, y as usize);
-+            pixels.extend_from_slice(&row[from.min_x() as usize..from.max_x() as usize]);
++            pixels.extend(row[from.min_x() as usize..from.max_x() as usize].iter().map(|c| bytemuck::cast::<_, u32>(*c)));
 +        }
 +        Some(Turned { pixels, width: from.width() as i32, height: from.height() as i32, to, back })
 +    }
 +}
 +
 +pub(super) struct Turned {
-+    pixels: Vec<PremultipliedRgbaColor>,
++    /// Red in the lowest byte in memory, alpha in the last.
++    pixels: Vec<u32>,
 +    width: i32,
 +    height: i32,
 +    pub to: PhysicalRect,
@@ -262,12 +263,11 @@ diff -ruN -x '*.orig' a/layer.rs b/layer.rs
 +}
 +
 +impl Turned {
-+    fn at(&self, x: i32, y: i32) -> [u32; 4] {
++    fn at(&self, x: i32, y: i32) -> u32 {
 +        if x < 0 || y < 0 || x >= self.width || y >= self.height {
-+            return [0; 4];
++            return 0;
 +        }
-+        let p = self.pixels[(y * self.width + x) as usize];
-+        [p.red as u32, p.green as u32, p.blue as u32, p.alpha as u32]
++        self.pixels[(y * self.width + x) as usize]
 +    }
 +
 +    /// Pixels `extra..` of row `line`: the four nearest pixels of the layer, mixed.
@@ -304,20 +304,52 @@ diff -ruN -x '*.orig' a/layer.rs b/layer.rs
 +        let (du, dv) = ((du * ONE) as i32, (dv * ONE) as i32);
 +        for p in buffer.iter_mut().take(end).skip(begin) {
 +            let (x, y) = (u >> 16, v >> 16);
-+            let (fx, fy) = ((u as u32 >> 8) & 255, (v as u32 >> 8) & 255);
++            let (fx, fy) = ((u >> 8) as u16 & 255, (v >> 8) as u16 & 255);
 +            (u, v) = (u.wrapping_add(du), v.wrapping_add(dv));
-+            let four = [self.at(x, y), self.at(x + 1, y), self.at(x, y + 1), self.at(x + 1, y + 1)];
-+            let mix = |n: usize| {
-+                let top = four[0][n] * (256 - fx) + four[1][n] * fx;
-+                let bottom = four[2][n] * (256 - fx) + four[3][n] * fx;
-+                ((top * (256 - fy) + bottom * fy + 0x8000) >> 16) as u8
++            let [a, b, c, d] = if x >= 0 && y >= 0 && x + 1 < self.width && y + 1 < self.height {
++                let i = (y * self.width + x) as usize;
++                let (top, bottom) = (&self.pixels[i..i + 2], &self.pixels[i + self.width as usize..][..2]);
++                [top[0], top[1], bottom[0], bottom[1]]
++            } else {
++                [self.at(x, y), self.at(x + 1, y), self.at(x, y + 1), self.at(x + 1, y + 1)]
 +            };
-+            let alpha = mix(3);
-+            if alpha > 0 {
-+                p.blend(PremultipliedRgbaColor { red: mix(0), green: mix(1), blue: mix(2), alpha });
++            // Most of a card is empty or one colour: nothing to mix.
++            let c = if a == b && a == c && a == d { a } else { mixed([a, b, c, d], fx, fy) };
++            let c: PremultipliedRgbaColor = bytemuck::cast(c);
++            match c.alpha {
++                0 => {}
++                255 => *p = TargetPixel::from_rgb(c.red, c.green, c.blue),
++                _ => p.blend(c),
 +            }
 +        }
 +    }
++}
++
++/// Four pixels (top two, bottom two) mixed, `fx` and `fy` 256ths of the way.
++#[cfg(target_arch = "aarch64")]
++#[allow(unsafe_code)]
++#[inline(always)]
++fn mixed([a, b, c, d]: [u32; 4], fx: u16, fy: u16) -> u32 {
++    use core::arch::aarch64::*;
++    // SAFETY: every aarch64 processor has these, no memory is touched.
++    unsafe {
++        let left = vmovl_u8(vcreate_u8(a as u64 | (c as u64) << 32));
++        let right = vmovl_u8(vcreate_u8(b as u64 | (d as u64) << 32));
++        let rows = vmlaq_n_u16(vmulq_n_u16(left, 256 - fx), right, fx);
++        let sum = vmlal_n_u16(vmull_n_u16(vget_low_u16(rows), 256 - fy), vget_high_u16(rows), fy);
++        let c = vrshrn_n_u32::<16>(sum);
++        vget_lane_u32::<0>(vreinterpret_u32_u8(vmovn_u16(vcombine_u16(c, c))))
++    }
++}
++#[cfg(not(target_arch = "aarch64"))]
++fn mixed(four: [u32; 4], fx: u16, fy: u16) -> u32 {
++    let (fx, fy) = (fx as u32, fy as u32);
++    let [a, b, c, d] = four.map(u32::to_ne_bytes);
++    u32::from_ne_bytes(core::array::from_fn(|n| {
++        let top = a[n] as u32 * (256 - fx) + b[n] as u32 * fx;
++        let bottom = c[n] as u32 * (256 - fx) + d[n] as u32 * fx;
++        ((top * (256 - fy) + bottom * fy + 0x8000) >> 16) as u8
++    }))
 +}
 diff -ruN -x '*.orig' a/lib.rs b/lib.rs
 --- a/lib.rs
