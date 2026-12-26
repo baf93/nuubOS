@@ -61,6 +61,7 @@ struct mice {
 	int cseq;
 	int expect_cseq;
 	struct bytes in;
+	size_t skip; /* rest of an oversized message still to drop */
 	char session_id[16];
 	char local_ip[64];
 	int sink_rtp_port;
@@ -157,7 +158,7 @@ struct rtsp_msg {
 	char session[64];
 	char transport[160];
 	char *body; /* NUL terminated, inside the input buffer copy */
-	char raw[4096];
+	char raw[16384]; /* sinks may add parameters we did not ask for */
 };
 
 static const char *header(const char *headers, const char *name, char *out, size_t size)
@@ -188,6 +189,14 @@ static bool rtsp_next(struct mice *m, struct rtsp_msg *msg)
 	char *end, value[32];
 	size_t head_len, body_len = 0, total;
 
+	if (m->skip) {
+		size_t n = m->skip < m->in.len ? m->skip : m->in.len;
+
+		bytes_consume(&m->in, n);
+		m->skip -= n;
+		if (m->skip)
+			return false;
+	}
 	if (!m->in.len || !memchr(m->in.data, '\n', m->in.len))
 		return false;
 	if (bytes_append(&m->in, "", 1) != 0)
@@ -202,8 +211,14 @@ static bool rtsp_next(struct mice *m, struct rtsp_msg *msg)
 	if (header(msg->raw, "Content-Length", value, sizeof(value)))
 		body_len = (size_t)atol(value);
 	total = head_len + body_len;
-	if (m->in.len < total || total >= sizeof(msg->raw))
-		return m->in.len >= sizeof(msg->raw) ? (m->in.len = 0, false) : false;
+	if (total >= sizeof(msg->raw)) {
+		/* Drop this message only; the next one still parses. */
+		log_msg("skipping an oversized RTSP message (%zu bytes)", total);
+		m->skip = total;
+		return rtsp_next(m, msg);
+	}
+	if (m->in.len < total)
+		return false;
 	memcpy(msg->raw, m->in.data, total);
 	msg->raw[total] = '\0';
 	msg->body = msg->raw + head_len;
@@ -406,7 +421,11 @@ static int handle_rtsp(struct session *s, struct rtsp_msg *msg)
 		if (msg->cseq != m->expect_cseq)
 			return 0;
 		if (msg->status != 200) {
-			session_fail(s, m->phase == PH_PLAYING ? "network" : "refused");
+			/* While playing we only send keep-alives: a sink that
+			 * does not like them keeps the picture. */
+			if (m->phase == PH_PLAYING)
+				return 0;
+			session_fail(s, "refused");
 			return -1;
 		}
 		switch (m->phase) {

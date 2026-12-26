@@ -19,6 +19,7 @@ struct castv2 {
 	SSL_CTX *ctx;
 	SSL *ssl;
 	struct bytes in;
+	size_t skip; /* rest of an oversized frame still to drop */
 	char *payload;
 };
 
@@ -225,15 +226,27 @@ static bool get_varint(const uint8_t **p, const uint8_t *end, uint64_t *out)
 
 bool castv2_next(struct castv2 *ch, struct castv2_message *out)
 {
-	while (ch->in.len >= 4) {
-		uint32_t len = get_be32(ch->in.data);
-		const uint8_t *p, *end;
+	for (;;) {
+		const uint8_t *p, *end, *utf8 = NULL, *binary = NULL, *data;
+		size_t utf8_len = 0, binary_len = 0, data_len;
+		uint32_t len;
 		bool ok = true;
 
-		if (len > MAX_MESSAGE) {
-			/* Corrupt stream: drop everything. */
-			ch->in.len = 0;
+		if (ch->skip) {
+			size_t n = ch->skip < ch->in.len ? ch->skip : ch->in.len;
+
+			bytes_consume(&ch->in, n);
+			ch->skip -= n;
+		}
+		if (ch->skip || ch->in.len < 4)
 			return false;
+		len = get_be32(ch->in.data);
+		if (len > MAX_MESSAGE) {
+			/* Not ours to read: drop this frame only, so the next
+			 * one still starts where expected. */
+			log_msg("skipping an oversized message (%u bytes)", len);
+			ch->skip = 4 + (size_t)len;
+			continue;
 		}
 		if (ch->in.len < 4 + (size_t)len)
 			return false;
@@ -265,12 +278,12 @@ bool castv2_next(struct castv2 *ch, struct castv2_message *out)
 					snprintf(out->destination, sizeof(out->destination), "%.*s", (int)v, (const char *)p);
 				else if (field == 4)
 					snprintf(out->ns, sizeof(out->ns), "%.*s", (int)v, (const char *)p);
-				else if (field == 6 && !ch->payload) {
-					ch->payload = malloc(v + 1);
-					if (ch->payload) {
-						memcpy(ch->payload, p, v);
-						ch->payload[v] = '\0';
-					}
+				else if (field == 6) {
+					utf8 = p;
+					utf8_len = (size_t)v;
+				} else if (field == 7) {
+					binary = p;
+					binary_len = (size_t)v;
 				}
 				p += v;
 			} else if (wire == 5) {
@@ -281,13 +294,28 @@ bool castv2_next(struct castv2 *ch, struct castv2_message *out)
 				ok = false;
 			}
 		}
+		/* JSON normally comes as payload_utf8, but receivers speaking
+		 * CASTV2_1_3 put it in payload_binary (some keep payload_type
+		 * STRING). Other binary payloads (deviceauth) are not used. */
+		data = utf8;
+		data_len = utf8_len;
+		if (!data && binary_len && binary[0] == '{') {
+			data = binary;
+			data_len = binary_len;
+		}
+		if (ok && data) {
+			ch->payload = malloc(data_len + 1);
+			if (ch->payload) {
+				memcpy(ch->payload, data, data_len);
+				ch->payload[data_len] = '\0';
+			}
+		}
 		bytes_consume(&ch->in, 4 + (size_t)len);
 		if (!ok || !ch->payload)
-			continue; /* binary payloads (deviceauth) are not used */
+			continue;
 		out->payload = ch->payload;
 		if (strcmp(out->ns, NS_HEARTBEAT))
 			log_msg("cast < %s %s %.300s", out->source, short_ns(out->ns), out->payload);
 		return true;
 	}
-	return false;
 }

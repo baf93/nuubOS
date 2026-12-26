@@ -112,9 +112,13 @@ def pb_string(field, s):
     return bytes([field << 3 | 2]) + varint(len(s)) + s
 
 
-def cast_message(source, dest, ns, payload):
+def cast_message(source, dest, ns, payload, binary=False):
+    """binary: JSON in payload_binary with payload_type still STRING, as some
+    TVs send it, plus a field this protocol version does not define."""
     body = b"\x08\x00" + pb_string(2, source) + pb_string(3, dest) + pb_string(4, ns) + b"\x28\x00" + \
-        pb_string(6, json.dumps(payload))
+        pb_string(7 if binary else 6, json.dumps(payload))
+    if binary:
+        body += pb_string(15, "unknown")
     return struct.pack(">I", len(body)) + body
 
 
@@ -164,8 +168,10 @@ def aes_ctr(key, nonce, data):
 
 
 class FakeCast:
-    def __init__(self, mirroring=True, bind="127.0.0.1"):
+    def __init__(self, mirroring=True, bind="127.0.0.1", extras=False):
         self.mirroring = mirroring
+        self.extras = extras
+        self.offered_versions = None
         self.srv, self.ctx = tls_server(bind)
         self.port = self.srv.getsockname()[1]
         self.events = []
@@ -181,7 +187,7 @@ class FakeCast:
         threading.Thread(target=self.serve, daemon=True).start()
 
     def send(self, conn, source, dest, ns, payload):
-        conn.sendall(cast_message(source, dest, ns, payload))
+        conn.sendall(cast_message(source, dest, ns, payload, binary=self.extras))
 
     def serve(self):
         raw, _ = self.srv.accept()
@@ -204,7 +210,16 @@ class FakeCast:
     def handle(self, conn, src, dst, ns, msg):
         t = msg.get("type")
         self.events.append((ns.split(".")[-1], t))
+        if t == "CONNECT" and dst == "receiver-0":
+            self.offered_versions = msg.get("protocolVersionList")
         if t == "LAUNCH":
+            if self.extras:
+                # What the sender must get past: a message over 64 KiB and a
+                # binary one that is not JSON.
+                conn.sendall(cast_message("receiver-0", "*", ns, {"type": "BIG", "data": "x" * 70000}))
+                conn.sendall(cast_message("receiver-0", "*", ns, {"type": "NEW_THING"}, binary=True))
+                body = b"\x08\x00" + pb_string(4, ns) + pb_string(7, "\x01\x02")
+                conn.sendall(struct.pack(">I", len(body)) + body)
             app = msg["appId"]
             if app == "0F5096E8" and not self.mirroring:
                 self.send(conn, "receiver-0", src, ns, {"type": "LAUNCH_ERROR", "requestId": msg["requestId"],
@@ -347,6 +362,15 @@ def test_fallback():
     streams = ffprobe(os.path.join(TMP, "fallback.webm"))
     check(any(s.get("codec_name") == "vp8" for s in streams), "fallback: WebM carries VP8")
     check(decoded_frames(os.path.join(TMP, "fallback.webm")) >= 30, "fallback: frames decode")
+
+
+def test_cast_extras():
+    rx = FakeCast(extras=True)
+    lines = run_session(["cast", "127.0.0.1", str(rx.port), "New TV"], stop_after=4)
+    check("@info delay=low" in lines and "@state casting" in lines,
+          "extras: mirroring with JSON in payload_binary, unknown and oversized messages")
+    check(rx.offered_versions == [0], "extras: only CASTV2_1_0 offered")
+    check(len(rx.complete) >= 60, "extras: %d frames received complete" % len(rx.complete))
 
 
 # --------------------------------------------------------------------------
@@ -492,7 +516,8 @@ def test_mice():
         text, body = read_msg()        # M3
         reply(text, "wfd_video_formats: 00 00 01 01 0001FFFF 1FFFFFFF 00000FFF 00 0000 0000 00 none none\r\n"
                     "wfd_audio_codecs: AAC 00000001 00\r\n"
-                    "wfd_client_rtp_ports: RTP/AVP/UDP;unicast %d 0 mode=play\r\n" % rtp_port)
+                    "wfd_client_rtp_ports: RTP/AVP/UDP;unicast %d 0 mode=play\r\n" % rtp_port +
+                    "vendor_extension: %s\r\n" % ("x" * 6000))
         text, body = read_msg()        # M4
         info["m4"] = body
         reply(text)
@@ -648,7 +673,7 @@ if __name__ == "__main__":
         serve_dlna()
         sys.exit(0)
     only = sys.argv[1:]
-    for name, fn in [("cast", test_cast), ("fallback", test_fallback), ("dlna", test_dlna), ("mice", test_mice)]:
+    for name, fn in [("cast", test_cast), ("extras", test_cast_extras), ("fallback", test_fallback), ("dlna", test_dlna), ("mice", test_mice)]:
         if not only or name in only:
             fn()
     print("logs in", TMP)
