@@ -57,12 +57,19 @@ rm -f \
 # Files of removed features: an incremental build never deletes what an
 # older package version installed in TARGET_DIR (found before the first
 # nightly, 2026-10-16). Per-profile backup (removed 2026-10-12, console
-# backup replaces it), lifecycle-display (screensaver, removed 2026-10-10).
+# backup replaces it), lifecycle-display (screensaver, removed 2026-10-10),
+# Home's image in its first format, start and shutdown sounds (2026-12-26).
 rm -f \
     "$TARGET_DIR/usr/bin/nuubos-backupctl" \
     "$TARGET_DIR/usr/share/nuubos/jobs/backup-user.job" \
     "$TARGET_DIR/usr/share/nuubos/jobs/restore-user.job" \
-    "$TARGET_DIR/usr/lib/nuubos/lifecycle-display"
+    "$TARGET_DIR/usr/lib/nuubos/lifecycle-display" \
+    "$TARGET_DIR/usr/lib/nuubos/nuubui-home.sqfs" \
+    "$TARGET_DIR/usr/share/nuubos/audio/system/boot.wav" \
+    "$TARGET_DIR/usr/share/nuubos/audio/system/poweroff.wav" \
+    "$TARGET_DIR/usr/share/nuubos/audio/system/restart.wav"
+# PPSSPP 2 has no tables of its own any more.
+rm -rf "$TARGET_DIR/usr/share/nuubos/emulation/system/PPSSPP/vfpu"
 
 #
 # Modules of earlier kernel versions stay in TARGET_DIR after a kernel bump
