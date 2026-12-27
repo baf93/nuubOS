@@ -42,6 +42,8 @@
 #define PLUG_READS 5
 #define PLUG_FRESH_US 6000000
 #define PLUG_BACK_MS 2000
+/* At the start, for the splash to let the display go. */
+#define MASTER_WAIT_MS 3000
 #define MOVING_US 50000
 
 struct layer {
@@ -653,6 +655,11 @@ bool screen_start(uint32_t fb, int w, int h)
 {
 	pthread_condattr_t a;
 	pthread_t t;
+	/* The boot splash may still be at it: with a TV it reads the TV's modes
+	 * and draws at 1080p while Home gets ready. */
+	int busy = 0;
+	while (drmSetMaster(card) && busy < MASTER_WAIT_MS) { usleep(2000); busy += 2; }
+	if (busy) SAY("the display was another's for %d ms more", busy);
 	if (!light(&now, fb, w, h) || !aim()) return false;
 	wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	event[0] = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);

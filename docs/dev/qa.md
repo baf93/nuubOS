@@ -147,7 +147,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 ### Boot and base system (D)
 | ID | Level | Check |
 |---|---|---|
-| BOOT-1 | N | clean boot: Home reached within the budget, no unclean-start record, every service running (`S*` list per device profile) |
+| BOOT-1 | N | clean boot: Home reached within the budget, no unclean-start record, Home up at the first try (with a TV too), every service running (`S*` list per device profile) |
 | BOOT-2 | N | dmesg after boot: no oops/WARN/BUG, no panfrost faults, no iommu page faults, no new error lines vs. the device's baseline |
 | BOOT-3 | N | slot status: running slot confirmed, `result=ok` |
 | BOOT-5 | N | STATE checked by e2fsck before the mount (`/run/nuubos/state-fsck` rc 0/1), no "mounting fs with errors" |

@@ -99,6 +99,8 @@ static void to_vblank(void) { usleep(8000); }
 int drmSetClientCap(int fd, uint64_t c, uint64_t v) { (void)fd; (void)c; (void)v; return 0; }
 #endif
 int drmDropMaster(int fd) { (void)fd; master = false; return 0; }
+static bool splash;	/* another has the display */
+int drmSetMaster(int fd) { (void)fd; if (splash) { errno = EBUSY; return -1; } master = true; return 0; }
 drmModeResPtr drmModeGetResources(int fd)
 {
 	static uint32_t c[] = { 30, 31 }, n[] = { 10, 11 };
@@ -287,6 +289,8 @@ static bool shows(uint32_t id, uint32_t fb, int x, int y, int w, int h)
 static bool rung(int who) { uint64_t n; usleep(400000); return read(screen_event(who), &n, 8) == 8; }
 static bool lit(int pipe, const char *mode) { return crtcs[pipe].on && !crtcs[1 - pipe].on && !strcmp(crtcs[pipe].mode.name, mode); }
 
+static void *splash_ends(void *arg) { usleep(200000); splash = false; return arg; }
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -318,11 +322,16 @@ int main(int argc, char **argv)
 		crtcs[1].on = true; crtcs[1].mode = tv_modes[0];
 		if (!screen_open(3, &w, &h)) DIE("open");
 		CK("tv: 4K gets 1080p, pictures of 720 lines", w == 1280 && h == 720);
+		/* The splash still lights the TV when Home is ready. */
+		pthread_t s;
+		splash = true; master = false;
+		pthread_create(&s, NULL, splash_ends, NULL);
 		uint32_t home = new_fb(w, h), menu = new_fb(w, h);
 		if (!screen_start(home, w, h) || !screen_menu(menu, w, h, false)) DIE("start");
 		usleep(100000);
 		screen_mode(&w, &h, &hz);
 		CK("tv: only the TV is on, at its refresh rate", lit(1, "1920x1080") && hz > 59000 && hz < 61000);
+		CK("tv: Home waited for the splash", !pthread_join(s, NULL) && master);
 		CK("tv: Home fills it", shows(51, home, 0, 0, 1920, 1080));
 		if (old) CK("old: the menu too, on the plane that scales, put on top", shows(50, menu, 0, 0, 1920, 1080) && planes[3].v[ZPOS] == 2);
 		else CK("tv: the menu too, on the top plane, not on the one that shows it red", shows(52, menu, 0, 0, 1920, 1080) && !planes[3].v[FB_ID]);

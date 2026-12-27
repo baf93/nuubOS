@@ -292,9 +292,10 @@ here but ask for another look after a new TV Signal):
   registers. Likely left over from those writes, not proven; if it comes back,
   look at the horizontal filter before unplugging. TOP 0x144 bit 8 and TV0 0x04 =
   c8001000 are no sign of it: set in a good start too.
-- Also seen at that start: "1920x1080: Permission denied" once before the TV was
-  lit (nuubUI not yet DRM master?), Home on screen at 2.98 s with a TV
-  (2.53 s on 2026-12-27, limit 2.5).
+- Start with a TV attached: the splash reads the TV's modes and draws at 1080p, and
+  still had the display when Home was ready. Home ended ("Permission denied", "not
+  lit") and was started again: 2.53 s. `screen_start()` waits for the display (3 s
+  at the most): 1.65-1.94 s, three starts, 2026-12-27. Tests: plug.sh, BOOT-1.
 - A plug that touches more than once, or a TV that goes away for a moment when it
   gets a picture, changed the display up to three times. `settled()`: a new TV is
   used once nothing was said for 300 ms and its own modes are read (else a guess
