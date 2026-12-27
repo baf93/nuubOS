@@ -15,9 +15,12 @@ dreamcast	flycast_nuubos	menu_confirm=A	menu_back=B	face_north=Y	face_west=X	l2=
 fbneo	fbneo
 gamegear	genesis_plus_gx	menu_confirm=B	menu_back=C	face_north=Y	face_west=A	l1=X	r1=Z	settings=Start	select=Mode
 gamegear	picodrive	menu_confirm=Button 1 Start	menu_back=Button 2	settings=Button Pause
+gb	arq_gba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Stretch (Game Boy Advance Model)	r1=Stretch (Game Boy Advance Model)	l2=Fast-Forward	r2=Fast-Forward	l3=Fast-Forward Toggle	settings=Start	select=Select
 gb	gambatte	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Prev. Internal Palette	r1=Next Internal Palette	r2=Fast Forward	settings=Start	select=Select
 gb	mgba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=L	r1=R	l2=Turbo L	r2=Turbo R	l3=Darken Solar Sensor	r3=Brighten Solar Sensor	settings=Start	select=Select
+gba	arq_gba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=L	r1=R	l2=Fast-Forward	r2=Fast-Forward	l3=Fast-Forward Toggle	settings=Start	select=Select
 gba	mgba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=L	r1=R	l2=Turbo L	r2=Turbo R	l3=Darken Solar Sensor	r3=Brighten Solar Sensor	settings=Start	select=Select
+gbc	arq_gba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Stretch (Game Boy Advance Model)	r1=Stretch (Game Boy Advance Model)	l2=Fast-Forward	r2=Fast-Forward	l3=Fast-Forward Toggle	settings=Start	select=Select
 gbc	gambatte	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Prev. Internal Palette	r1=Next Internal Palette	r2=Fast Forward	settings=Start	select=Select
 gbc	mgba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=L	r1=R	l2=Turbo L	r2=Turbo R	l3=Darken Solar Sensor	r3=Brighten Solar Sensor	settings=Start	select=Select
 j2me	freej2me_plus	menu_confirm=Num 7	menu_back=Num 9	face_north=Num 0	face_west=OK/Fire	l1=Num 1	r1=Num 3	l2=Num *	r2=Num #	l3=Num 5/Pointer Press	r3=CLR	settings=Right Softkey	select=Left Softkey
@@ -33,6 +36,7 @@ msx	bluemsx	menu_confirm=2 / Coleco but.2	menu_back=1 / Coleco but.1	face_north=
 n64	mupen64plus_next_nuubos	menu_confirm=A Button	menu_back=C-Down	face_north=C-Up	face_west=B Button	l1=C-Left	r1=C-Right	l2=Z Trigger	r2=R Shoulder	settings=Start	select=L Shoulder
 n64	parallel_n64	menu_confirm=A Button	menu_back=C-Down	face_north=C-Up	face_west=B Button	l1=C-Left	r1=C-Right	l2=Z Trigger	r2=R Shoulder	settings=Start	select=L Shoulder
 nds	melonds_nuubos	menu_confirm=B / ---	menu_back=A / ---	face_north=X / ---	face_west=Y / Close Lid	l1=L	r1=R	l2=Speedup/Slowdown Pointer+Enable Alternate Controls	r2=Touch Joystick	l3=Microphone	r3=Next Screen Layout	settings=Start	select=Select
+nes	arq_nes	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Zapper Trigger Off Screen	r1=Zapper Trigger	l2=Zapper Fine Aim	r2=Fast-Forward	l3=Disk System: Swap Disk; VS. System: Service; Cabinets: Coin or Game Select; Datach, Barcode Battler: Swipe Barcode	r3=Zapper: Center Crosshair	settings=Start	select=Select (VS. System: Coin)
 nes	fceumm	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=(FDS) Disk Side Change	r1=(FDS) Insert/Eject Disk	l2=Switch Palette (+ Left/Right)	r2=(VSSystem) Insert Coin	l3=A+B	r3=Turbo A+B	settings=Start	select=Select
 nes	nestopia	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=(FDS) Disk Side Change	r1=(FDS) Eject Disk	l2=(VSSystem) Coin 1	r2=(VSSystem) Coin 2	l3=(Famicom) Microphone	settings=Start	select=Select
 ngp	mednafen_ngp	menu_confirm=A	menu_back=B	settings=Option
