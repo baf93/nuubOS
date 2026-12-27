@@ -263,4 +263,30 @@ static inline void battery_learn_format(const struct learn_state *st, const char
         snprintf(out + o, size - o, "\n");
 }
 
+#define BATTERY_CURVE_FILE "/state/battery-curve.conf"
+
+/* The learned state for this model from the file's text (NULL: none), kept
+ * within the bound around the model's curve (`base`, mV for 0, 5, ... 100 %;
+ * an update may have brought a newer one). For statusd and the charge screen. */
+static inline void battery_learn_open(const char *text, const char *model, const int base[LEARN_POINTS],
+                                      struct learn_state *st)
+{
+    int k;
+
+    memset(st, 0, sizeof(*st));
+    memcpy(st->curve, base, sizeof(st->curve));
+    if (text && !battery_learn_parse(text, model, st)) {
+        memset(st, 0, sizeof(*st));
+        memcpy(st->curve, base, sizeof(st->curve));
+    }
+    for (k = 0; k < LEARN_POINTS; k++) {
+        if (st->curve[k] > base[k] + LEARN_BOUND_MV)
+            st->curve[k] = base[k] + LEARN_BOUND_MV;
+        if (st->curve[k] < base[k] - LEARN_BOUND_MV)
+            st->curve[k] = base[k] - LEARN_BOUND_MV;
+        if (k > 0 && st->curve[k] <= st->curve[k - 1])
+            st->curve[k] = st->curve[k - 1] + 1;
+    }
+}
+
 #endif

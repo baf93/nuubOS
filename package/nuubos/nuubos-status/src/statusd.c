@@ -35,7 +35,6 @@
 #define USER_DIR RUNTIME_DIR "/user"
 #define ACTIVE_USER USER_DIR "/active"
 #define MAX_SUBSCRIBERS 8
-#define GAUGE_ONLY_FILE "/state/battery-gauge-only"
 /*
  * Battery log (user decision 2026-12-17, Beacon nightly 3): one line a
  * minute, awake only (the minute timer does not run in sleep), so a
@@ -404,21 +403,13 @@ static void refresh_battery(struct topbar_state *state)
     snprintf(path, sizeof(path), "%s/current_now", best_base);
     if (!read_int_file(path, &current_ua))
         current_ua = 0;
-    if (strcasecmp(status, "Charging") == 0)
-        flow = BATTERY_CHARGING;
-    else if (strcasecmp(status, "Full") == 0)
-        flow = BATTERY_FULL;
-    else if (strcasecmp(status, "Discharging") == 0)
-        flow = BATTERY_DISCHARGING;
-    else
-        flow = BATTERY_IDLE;
-    /* "Full" under the charge limit: battery_flow_with_limit(). */
-    if (flow == BATTERY_FULL) {
+    {
         int end = 100;
+
         snprintf(path, sizeof(path), "%s/charge_control_end_threshold", best_base);
         if (!read_int_file(path, &end))
             end = 100;
-        flow = battery_flow_with_limit(flow, end);
+        flow = battery_flow_from(status, end);
     }
     clock_gettime(CLOCK_BOOTTIME, &now);
 
@@ -864,7 +855,6 @@ static void refresh_all(struct topbar_state *next)
 /* Self-learning battery curve (battery-learn.h): the model's curve, then
  * what complete rundowns of this console taught it, learned once per run
  * at start from the battery log (rotated part first). */
-#define BATTERY_CURVE_FILE "/state/battery-curve.conf"
 static int battery_learned[LEARN_POINTS][2];
 
 static char *read_whole(const char *path, size_t *len)
@@ -900,23 +890,9 @@ static void battery_learn_at_start(const char *model)
         return;
     for (k = 0; k < LEARN_POINTS; k++)
         base[k] = c[k][0];
-    memset(&st, 0, sizeof(st));
-    memcpy(st.curve, base, sizeof(base));
     old = read_whole(BATTERY_CURVE_FILE, &a);
-    if (!old || !battery_learn_parse(old, model, &st)) {
-        memset(&st, 0, sizeof(st));
-        memcpy(st.curve, base, sizeof(base));
-    }
+    battery_learn_open(old, model, base, &st);
     free(old);
-    /* A newer model curve (an update) bounds what was learned before. */
-    for (k = 0; k < LEARN_POINTS; k++) {
-        if (st.curve[k] > base[k] + LEARN_BOUND_MV)
-            st.curve[k] = base[k] + LEARN_BOUND_MV;
-        if (st.curve[k] < base[k] - LEARN_BOUND_MV)
-            st.curve[k] = base[k] - LEARN_BOUND_MV;
-        if (k > 0 && st.curve[k] <= st.curve[k - 1])
-            st.curve[k] = st.curve[k - 1] + 1;
-    }
     rot = read_whole(BATTERY_LOG ".1", &a);
     cur = read_whole(BATTERY_LOG, &b);
     log = malloc(a + b + 1);

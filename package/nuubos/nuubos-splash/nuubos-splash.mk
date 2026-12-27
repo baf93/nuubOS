@@ -19,6 +19,7 @@ define NUUBOS_SPLASH_BUILD_CMDS
 		-o $(@D)/nuubos-splash
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-I$(STAGING_DIR)/usr/include/libdrm \
+		-I$(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/nuubos-status/src \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror \
 		$(@D)/nuubos-charge.c -ldrm -lm \
 		-o $(@D)/nuubos-charge

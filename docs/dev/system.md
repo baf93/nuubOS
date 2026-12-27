@@ -23,6 +23,8 @@ Sleep, Restart and Power Off use ONE central lifecycle/power path for every call
 ## Media and idle Sleep (2026-10-12)
 - `operation_running()` also holds idle Sleep while `/run/nuubos/media-playing` exists (nuubos-mediad, playing, not paused): music with the screen off or a film has no input for a long time. After a Sleep taken with the Media Screen Off active, systemd runs `nuubos-displayctl screen on`.
 
+- What counts as using the console (2026-12-27, GitHub #73): `nuubos-system/src/idle-input.h` reads inputd's raw stream. A button always counts, an axis only after it moved 15 of 100 from where it last was. Every raw line counted before: a stick that flickers at rest, or a wireless pad with a little drift, kept the console awake for ever and drained it (reproduced on the CubeXX with a virtual pad of +-2 %). Tests: `nuubos-system/tests/idle-input.sh`, PWR-10.
+
 ## Idle wakeup discipline (§37.9)
 - Services must sleep with no timeout when idle; timers are armed only while work is pending (deadline computed, not a fixed tick). Measured 2026-10-05: lightingd/audiod/wifid/bluetoothd/statusd went from ~20 to ~0 wakeups/s.
 - Measure on target via `voluntary_ctxt_switches` in `/proc/<pid>/status` over 30 s.

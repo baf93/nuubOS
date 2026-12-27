@@ -4887,8 +4887,12 @@ export component HomeWindow inherits Window {
      * there: its places are scaled, the bar is not, and a strip of the
      * background showed between the fade and the bar. */
     property <length> home-bar-y: root.height - 52px;
+    /* A theme leaves out the bar as drawn for 480 lines, larger on a larger
+     * screen, while nuubOS's bar keeps its 52 px: 17 px were left on a
+     * square screen and 26 on a TV, and the rows faded above the bar. */
+    property <length> home-bar-near: 16px + max(0px, root.height * 52 / 480 - 52px);
     property <length> home-rows-h: !root.theme-rows-set ? root.home-area-h
-        : !root.theme-bars-now && abs(root.theme-rows-y + root.theme-rows-h - root.home-bar-y) <= 16px
+        : !root.theme-bars-now && abs(root.theme-rows-y + root.theme-rows-h - root.home-bar-y) <= root.home-bar-near
             ? root.home-bar-y - root.theme-rows-y : root.theme-rows-h;
     in-out property <bool> theme-rows-set: false;
     in-out property <length> theme-rows-x: 0;

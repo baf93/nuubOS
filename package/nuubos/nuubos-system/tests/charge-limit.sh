@@ -9,7 +9,7 @@ trap 'rm -rf "$T"' EXIT
     echo '#include <stdbool.h>'
     echo '#include <stdio.h>'
     echo '#include <string.h>'
-    sed -n '/^static int charge_threshold_for(/,/^}$/p' "$HERE/../src/systemd.c"
+    sed -n '/^static inline int charge_threshold_for(/,/^}$/p' "$HERE/../../nuubos-status/src/battery-estimate.h"
     cat <<'EOC'
 static int fails;
 static void t(const char *what, int limit, int shown, int gauge, const char *state, int want)

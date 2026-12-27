@@ -10,6 +10,7 @@ NUUBOS_SYSTEM_DEPENDENCIES = nuubos-input nuubos-status nuubos-notify
 
 define NUUBOS_SYSTEM_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
+		-I$(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/nuubos-status/src \
 		-Wall -Wextra -Werror $(@D)/systemd.c -o $(@D)/nuubos-systemd
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
 		-Wall -Wextra -Werror $(@D)/systemctl.c -o $(@D)/nuubos-systemctl

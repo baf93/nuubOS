@@ -32,6 +32,9 @@
 
 #include <nuubos/notify.h>
 
+#include "battery-estimate.h"
+#include "idle-input.h"
+
 #ifndef CLOCK_BOOTTIME_ALARM
 #define CLOCK_BOOTTIME_ALARM 9
 #endif
@@ -1190,38 +1193,6 @@ static int apply_charge_limit(int limit)
 }
 
 /*
- * The charge limit on the shown percentage (nightly 2, user decision
- * 2026-12-13). statusd shows a voltage-based percentage, the driver
- * (0102) stops and resumes charging on the gauge's: its threshold is
- * steered so the two meet. At or above the limit: the gauge's value now,
- * on the charger and on battery alike (the driver holds charging;
- * statusd's value does not fall while resting on the charger, so it stays
- * held until unplugged; on battery so that plugging in does not charge at
- * all: nightly 3, a limit lowered below the shown value still charged on
- * the next plug-in); below it: the gauge plus the distance still to go,
- * so a charge in sleep or power off (nobody steering) also ends near the
- * limit. Off (100) and without a shown or gauge value: the limit itself,
- * as before.
- */
-static int charge_threshold_for(int limit, int shown, int gauge)
-{
-    int t;
-
-    if (limit >= 100 || shown < 0 || gauge < 0)
-        return limit;
-    if (shown >= limit)
-        t = gauge;
-    else {
-        t = gauge + (limit - shown);
-        if (t <= gauge)
-            t = gauge + 1;
-    }
-    /* 100 is "no limit" for the driver: a gauge re-learned to 100 % while
-     * held would start charging again (nightly 3). */
-    return t < 50 ? 50 : t > 99 ? 99 : t;
-}
-
-/*
  * HDMI 5 V on battery (Discord K1aus 2026-12-13, RG40XX-V v2: an HDMI to
  * composite adapter for a CRT went dark when the charger was unplugged;
  * a TV kept working). Kernel patch 0116 exposes the AXP717 boost as the
@@ -2028,10 +1999,10 @@ int main(void)
             if(map[j]==-1){accept_clients(listen_fd);continue;}
             if(map[j]==-3){
                 if(pf[j].revents&(POLLHUP|POLLERR)){close(input_fd);input_fd=-1;continue;}
-                char b[512];ssize_t r=read(input_fd,b,sizeof(b)-1);
-                if(r<=0){close(input_fd);input_fd=-1;continue;}
-                b[r]='\0';
-                if(strstr(b,"RAW ")) mark_activity(&st);
+                static struct idle_input idle_in;
+                char b[512];ssize_t r=read(input_fd,b,sizeof(b));
+                if(r<=0){close(input_fd);input_fd=-1;idle_in.used=0;continue;}
+                if(idle_input_feed(&idle_in,b,(size_t)r)) mark_activity(&st);
                 continue;
             }
             if(map[j]==-6){if(display_event(event_fd))st.hdmi_look_ms=boottime_ms()+HDMI_LOOK_MS;continue;}

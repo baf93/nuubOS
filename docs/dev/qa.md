@@ -130,6 +130,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | IMG-3 | N | final rootfs (`rootfs.tar`): our overrides of upstream files survive a reinstall of that package (BlueZ `main.conf`, no `/etc/ssh`, no `S50lighttpd`), kernel interface names kept (`80-net-name-slot.rules` override), every NEEDED library of the target ELFs present |
 | KER-1 | N | kernel config guards: KFENCE off, debug options off, required drivers built (list committed) |
 | KER-2 | N | kernel patches/DT: SDIO speed mode and other "known dangerous" settings match the committed expectation |
+| KER-3 | N | A 32-bit program with CP15 barriers runs, on the processor itself (`abi.cp15_barrier` = 2) |
 | L10N-1 | N | every string id used by UI/web/daemons exists in the catalog; no language missing ids (or the gap is listed and accepted) |
 | IMG-3 | R | sizes: image, payload, legal-info under budget (budget committed, a jump = fail) |
 | IMG-4 | R | release artefacts: manifest format, signature verifies with the public key, payload sha256 / image sha256 match |
@@ -215,6 +216,8 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | PWR-7 | N | The seconds before the services are up: Restart from the Quick Menu waits and is not lost, the closing picture in the profile's language (user, 2026-12-26) |
 | PWR-8 | N | A GBA game that needs the full clock all the time (`cpu_step=3`): held while played, free when paused, with the screen off and at Home (user, 2026-12-26) |
 | PWR-9 | N | The HDMI controller is set up again after a sleep (its registers are spoilt first, no TV needed): red picture and unplugged TV unseen, kernel patch 0129 (user, 2026-12-26) |
+| PWR-10 | N | The console sleeps by itself after the set time, also with a pad whose stick flickers at rest (GitHub #73) |
+| PWR-11 | N | The charging screen's percentage (`nuubos-charge --level` on a copy of the supply's values) is Home's, not the gauge's (Discord, 2026-12-27) |
 | PWR-2 | S | sleep/wake x20, HyperSleep, overnight drain (super standby baseline) |
 | AUD-4 | N | volume key held then released: the volume stops with it (0.25 s) |
 | SRC-1 | N | host: fixes that need a commercial game or a BIOS to see are still in the sources, for the renderer in use too (Flycast overlays, Mesa streamed textures, Saturn BIOS, NES borders) |

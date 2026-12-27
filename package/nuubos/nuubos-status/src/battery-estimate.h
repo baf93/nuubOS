@@ -27,6 +27,8 @@
 #include <stdbool.h>
 #include <string.h>
 
+/* The gauge's own value everywhere instead (no UI, for testers). */
+#define GAUGE_ONLY_FILE "/state/battery-gauge-only"
 #define BATTERY_R_MOHM 80
 #define BATTERY_LOAD_COMP_UV 30000
 #define BATTERY_UNPLUG_HOLD_S 180
@@ -250,6 +252,50 @@ static inline int battery_estimate_update(struct battery_estimate *e,
             e->shown = pct;
     }
     return e->shown;
+}
+
+/* The power_supply status line as a flow; end_threshold as above. */
+static inline enum battery_flow battery_flow_from(const char *status, int end_threshold)
+{
+    if (!strcmp(status, "Charging"))
+        return BATTERY_CHARGING;
+    if (!strcmp(status, "Discharging"))
+        return BATTERY_DISCHARGING;
+    if (!strcmp(status, "Full"))
+        return battery_flow_with_limit(BATTERY_FULL, end_threshold);
+    return BATTERY_IDLE;
+}
+
+/*
+ * The charge limit on the shown percentage (nightly 2, user decision
+ * 2026-12-13). statusd shows a voltage-based percentage, the driver
+ * (0102) stops and resumes charging on the gauge's: its threshold is
+ * steered so the two meet. At or above the limit: the gauge's value now,
+ * on the charger and on battery alike (the driver holds charging;
+ * statusd's value does not fall while resting on the charger, so it stays
+ * held until unplugged; on battery so that plugging in does not charge at
+ * all: nightly 3, a limit lowered below the shown value still charged on
+ * the next plug-in); below it: the gauge plus the distance still to go,
+ * so a charge in sleep or power off (nobody steering) also ends near the
+ * limit. Off (100) and without a shown or gauge value: the limit itself,
+ * as before.
+ */
+static inline int charge_threshold_for(int limit, int shown, int gauge)
+{
+    int t;
+
+    if (limit >= 100 || shown < 0 || gauge < 0)
+        return limit;
+    if (shown >= limit)
+        t = gauge;
+    else {
+        t = gauge + (limit - shown);
+        if (t <= gauge)
+            t = gauge + 1;
+    }
+    /* 100 is "no limit" for the driver: a gauge re-learned to 100 % while
+     * held would start charging again (nightly 3). */
+    return t < 50 ? 50 : t > 99 ? 99 : t;
 }
 
 #endif

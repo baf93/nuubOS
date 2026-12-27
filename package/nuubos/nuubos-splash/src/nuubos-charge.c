@@ -54,12 +54,16 @@
 #include "nuubos-splash-render.h"
 #include "nuubos-splash-kms.h"
 #include "nuubos-charge-font.h"
+/* nuubos-status: the percentage nuubOS shows while it runs */
+#include "battery-estimate.h"
+#include "battery-learn.h"
 
 #define SYSTEM_CONFIG "/state/config/nuubos-system.conf"
 #define RGB_SOCKET "/run/nuubos/rgbd.sock"
 #define UI_READY "/run/nuubos/ui-ready"
 #define SCREEN_TIMEOUT_S 20
 #define REFRESH_S 5
+#define DARK_REFRESH_S 60
 #define MAX_OUTPUTS 4
 #define MAX_KEYS 16
 #define MAX_LEDS 32
@@ -295,11 +299,13 @@ static void load_strings(const char *lang_file)
 	(void)read_key(f, "903", msg_hint, sizeof(msg_hint));
 }
 
-/* The user's charge limit (nuubos-systemd's setting) into the kernel. */
-static void apply_charge_limit(void)
+static int user_limit = 100, steered = -1; /* steered: in the driver */
+
+/* The user's charge limit (nuubos-systemd's setting). */
+static void load_charge_limit(void)
 {
 	FILE *fp = fopen(SYSTEM_CONFIG, "r");
-	char line[128], path[320];
+	char line[128];
 	int limit = -1;
 
 	if (!fp)
@@ -308,30 +314,101 @@ static void apply_charge_limit(void)
 		if (!strncmp(line, "CHARGE_LIMIT=", 13))
 			limit = atoi(line + 13);
 	fclose(fp);
-	if (limit < 80 || limit > 100)
+	if (limit >= 80 && limit <= 100)
+		user_limit = limit;
+}
+
+/*
+ * The percentage nuubOS shows (voltage and the learned curve, statusd's
+ * code), not the gauge's: the two are far apart on these cells, 80 % on
+ * Home was 50 % here (Discord 2026-12-27). Charging stops on the gauge in
+ * the driver, so its threshold is steered as nuubos-systemd does.
+ */
+static struct battery_estimate level;
+static int level_curve[LEARN_POINTS][2];
+static long long level_settle_s; /* until then each reading starts afresh */
+
+static void level_open(const char *model_file, const char *curve_file)
+{
+	char model[128] = "", text[512] = "";
+	const int (*c)[2] = battery_ocv_curve;
+	int base[LEARN_POINTS];
+	struct learn_state st;
+	FILE *fp = fopen(model_file, "r");
+	bool learned = false;
+
+	if (fp) {
+		model[fread(model, 1, sizeof(model) - 1, fp)] = '\0';
+		fclose(fp);
+	}
+	fp = fopen(curve_file, "r");
+	if (fp) {
+		text[fread(text, 1, sizeof(text) - 1, fp)] = '\0';
+		learned = true;
+		fclose(fp);
+	}
+	memset(&level, 0, sizeof(level));
+	battery_curve_for_model(&level, model);
+	if (level.curve)
+		c = level.curve;
+	for (int k = 0; k < LEARN_POINTS; k++)
+		base[k] = c[k][0];
+	battery_learn_open(learned ? text : NULL, model, base, &st);
+	if (st.runs <= 0)
+		return;
+	for (int k = 0; k < LEARN_POINTS; k++) {
+		level_curve[k][0] = st.curve[k];
+		level_curve[k][1] = k * 5;
+	}
+	level.curve = level_curve;
+	level.curve_n = LEARN_POINTS;
+}
+
+static void write_threshold(int t)
+{
+	char path[320];
+	FILE *fp;
+
+	if (t == steered)
 		return;
 	snprintf(path, sizeof(path), "%s/charge_control_end_threshold", battery_dir);
 	fp = fopen(path, "w");
 	if (!fp)
 		return;
-	fprintf(fp, "%d\n", limit);
-	fclose(fp);
+	fprintf(fp, "%d\n", t);
+	if (fclose(fp) == 0)
+		steered = t;
 }
 
-static void read_battery(struct battery *b)
+static void read_battery(struct battery *b, long long now_s)
 {
 	char path[320], status[32];
+	int gauge = read_int(battery_dir, "capacity", -1), uv = read_int(battery_dir, "voltage_now", -1);
+	enum battery_flow flow;
 
-	b->percent = read_int(battery_dir, "capacity", -1);
-	b->voltage_mv = read_int(battery_dir, "voltage_now", -1000) / 1000;
-	b->limit = read_int(battery_dir, "charge_control_end_threshold", 100);
-	if (b->limit < 50 || b->limit > 100)
-		b->limit = 100;
+	/* memcmp()ed by the caller */
+	memset(b, 0, sizeof(*b));
+	b->voltage_mv = uv > 0 ? uv / 1000 : -1;
+	b->limit = user_limit;
 	snprintf(path, sizeof(path), "%s/status", battery_dir);
 	if (read_line(path, status, sizeof(status)) != 0)
 		status[0] = '\0';
 	b->external = charger_online();
-	b->full = !strcmp(status, "Full") || (b->percent >= 100 && b->external);
+	flow = battery_flow_from(status, user_limit);
+	/* The charge has just begun: voltage and current still rise, and the
+	 * value never falls on the charger. */
+	if (!level_settle_s)
+		level_settle_s = now_s + 15;
+	if (now_s < level_settle_s)
+		level.started = false;
+	b->percent = battery_estimate_update(&level, flow, access(GAUGE_ONLY_FILE, F_OK) == 0 ? -1 : uv,
+					     abs(read_int(battery_dir, "current_now", 0)), gauge, now_s);
+	b->full = !strcmp(status, "Full") || (gauge >= 100 && b->external);
+	if (b->full && user_limit >= 100)
+		b->percent = 100;
+	else if (user_limit < 100 && b->external && b->percent >= user_limit)
+		b->full = true;
+	write_threshold(charge_threshold_for(user_limit, b->percent, gauge));
 }
 
 /* Charge relative to the limit, 0..1. */
@@ -1025,6 +1102,18 @@ int main(int argc, char **argv)
 		fclose(fp);
 		return 0;
 	}
+	/* --level SUPPLIES MODEL CURVE LIMIT SECONDS: host test, what would be
+	 * shown and written. */
+	if (argc == 7 && !strcmp(argv[1], "--level")) {
+		snprintf(battery_dir, sizeof(battery_dir), "%s/battery", argv[2]);
+		snprintf(usb_dir, sizeof(usb_dir), "%s/usb", argv[2]);
+		user_limit = atoi(argv[5]);
+		level_open(argv[3], argv[4]);
+		for (int i = 0; i <= atoi(argv[6]); i += REFRESH_S)
+			read_battery(&b, 100 + i);
+		printf("%d %d %d %d\n", b.percent, b.full, b.limit, steered);
+		return 0;
+	}
 	/* --force: show the screen whatever started the console (testing). */
 	pwron = argc > 1 && !strcmp(argv[1], "--force") ? AXP717_PWRON_VBUS : pmic_read(AXP717_PWRON_STATUS);
 	if (pwron < 0 || !(pwron & AXP717_PWRON_VBUS) || (pwron & AXP717_PWRON_KEY))
@@ -1040,7 +1129,7 @@ int main(int argc, char **argv)
 	if (argc > 1 && !strcmp(argv[1], "--check"))
 		return 10;
 
-	apply_charge_limit();
+	load_charge_limit();
 	load_strings(NULL);
 	nuubos_splash_load_palette(&palette, NULL);
 	if (setup_outputs() != 0)
@@ -1053,7 +1142,8 @@ int main(int argc, char **argv)
 
 	anim_timer = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
 
-	read_battery(&b);
+	level_open("/proc/device-tree/model", BATTERY_CURVE_FILE);
+	read_battery(&b, now_ms() / 1000);
 	draw_outputs(&b, NULL);
 	screen_on();
 	arm(screen_timer, SCREEN_TIMEOUT_S, 0);
@@ -1087,7 +1177,8 @@ int main(int argc, char **argv)
 				/* Dark with the screen, except a complete charge. */
 				on = false;
 				screen_off();
-				arm(refresh_timer, 0, 0);
+				/* slowly: the charge limit still follows */
+				arm(refresh_timer, DARK_REFRESH_S, DARK_REFRESH_S);
 				leds_show(&b, b.full, 0);
 				update_anim(anim_timer, on, &b);
 			}
@@ -1137,7 +1228,7 @@ int main(int argc, char **argv)
 		if (changed) {
 			struct battery next;
 
-			read_battery(&next);
+			read_battery(&next, now_ms() / 1000);
 			if (!next.external)
 				power_off();
 			if (memcmp(&next, &b, sizeof(b)) != 0) {

@@ -10,6 +10,10 @@ ZRAM_SIZE=384M
 
 case "${1:-}" in
 	start|restart)
+		# The old barrier instructions of 32-bit programs (Unity games
+		# ended with SIGILL): the processor still has them, 2 = let it
+		# run them instead of a trap into the kernel for each.
+		[ ! -w /proc/sys/abi/cp15_barrier ] || echo 2 > /proc/sys/abi/cp15_barrier
 		[ -d "$ZRAM" ] || exit 0
 		grep -qs '^/dev/zram0 ' /proc/swaps && exit 0
 		echo lz4 > "$ZRAM/comp_algorithm" 2>/dev/null
