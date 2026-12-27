@@ -104,6 +104,9 @@ on the wiki.
 - A game switcher: press the Menu button twice to see your most recent games, each with
   its latest save, and jump straight into another one without closing the current game
   and opening the new one yourself.
+- A built-in [RomM](https://romm.app) client: browse and download the games of your own
+  server, and sync saves with it. Until then a client can be added as an external
+  application.
 - To be evaluated: optional support for [retroshelf](https://retroshelf.org), a journal of
   what you play across your handhelds. Off unless you link your own account.
 
