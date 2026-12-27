@@ -44,9 +44,6 @@
 #define PLUG_BACK_MS 2000
 /* At the start, for the splash to let the display go. */
 #define MASTER_WAIT_MS 3000
-/* The DE33 may read a picture for a frame more after the one that replaced it
- * was said to be on: freed at once it was an IOMMU fault. */
-#define FREE_AFTER_US 60000
 #define MOVING_US 50000
 
 struct layer {
@@ -88,7 +85,6 @@ static int watch_fd = -1;
 static bool watching;
 static uint64_t changes, menu_changes;
 static uint32_t black, black_handle;	/* on the display until its first picture */
-static int64_t black_end;		/* then freed at this time */
 static bool moving;			/* between two displays: no commits */
 static volatile sig_atomic_t leaving;	/* SIGUSR2: the picture stays, the display is another's */
 static bool left;
@@ -219,7 +215,6 @@ static void *run(void *arg)
 	pthread_mutex_lock(&lock);
 	for (;;) {
 		int64_t t = now_us(), until = -1;
-		if (black_end && t >= black_end) { drop_black(); black_end = 0; }
 		kick();
 		if (leaving && !left && fence < 0) {
 			left = true;
@@ -230,7 +225,6 @@ static void *run(void *arg)
 			until = retry_at > t ? retry_at : menu.want ? menu.asked + SHARE_US : t + 1000;
 			if (until <= t) until = t + 1000;
 		}
-		if (black_end && (until < 0 || until > black_end)) until = black_end;
 		struct pollfd p[2] = { { .fd = wake, .events = POLLIN }, { .fd = fence, .events = POLLIN } };
 		pthread_mutex_unlock(&lock);
 		poll(p, 2, until < 0 ? -1 : (int)((until - t + 999) / 1000));
@@ -246,7 +240,7 @@ static void *run(void *arg)
 			if (menu.flying) { menu.on = menu.sent; menu.shown = menu.flying; menu.flying = 0; menu_changes++; }
 			if (menu_leaving) { menu.shown = 0; menu_leaving = false; }
 			if (watching) ring(watch_fd);
-			if (moved && black && !black_end) black_end = now_us() + FREE_AFTER_US;
+			if (moved) drop_black();
 			/* The other one only when its last picture has just left the
 			 * screen: Home must not wake at every frame of a game. */
 			if (moved) ring(event[owner]);
@@ -416,7 +410,6 @@ static bool light(const struct out *o, uint32_t fb, int w, int h)
 	uint64_t size;
 	uint32_t was = black, was_handle = black_handle;
 	black = 0;
-	black_end = 0;
 	if (!fb || w != mode.hdisplay || h != mode.vdisplay) {
 		if (drmModeCreateDumbBuffer(card, mode.hdisplay, mode.vdisplay, 32, 0, &black_handle, &pitch, &size)) return false;
 		if (drmModeAddFB(card, mode.hdisplay, mode.vdisplay, 24, 32, pitch, black_handle, &black)) {

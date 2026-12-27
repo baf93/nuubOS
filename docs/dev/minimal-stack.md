@@ -296,8 +296,12 @@ here but ask for another look after a new TV Signal):
   still had the display when Home was ready. Home ended ("Permission denied", "not
   lit") and was started again: 2.53 s. `screen_start()` waits for the display (3 s
   at the most): 1.65-1.94 s, three starts, 2026-12-27. Tests: plug.sh, BOOT-1.
-- The black first picture on a TV is freed 60 ms after Home's: the DE33 read it for
-  a frame more (one IOMMU page fault at each start with a TV). Tests: plug.sh, BOOT-2.
+- An IOMMU page fault (`master 0, dir rd`) exactly at the end of a 720p buffer, at a
+  start with a TV or when a 1080p video ends: the DE33 takes sizes at once and the
+  address a frame later, and the smaller picture was read with the bigger one's
+  size. Kernel 0131 (2026-12-27); not on the panel, where a picture does not end at
+  a page. Not the cause: buffers freed too early, the IOMMU's read-ahead. Tests:
+  BOOT-2, MIN-5.
 - A plug that touches more than once, or a TV that goes away for a moment when it
   gets a picture, changed the display up to three times. `settled()`: a new TV is
   used once nothing was said for 300 ms and its own modes are read (else a guess

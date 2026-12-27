@@ -1,0 +1,71 @@
+From: nuubOS <dev@nuubos>
+Subject: [PATCH] drm/sun4i: DE33: no reading past a smaller picture
+
+The DE33 takes sizes at once and the address at the next frame's start. Patches
+0032 and 0035 write the new address, wait for the vertical blank and then write
+the sizes. When the commit's thread wakes up after the blank (0.7 ms at 1080p)
+the new address is read with the old sizes for a while. For a picture smaller
+than the one before that is past its end:
+
+  sun50i-iommu 30f0000.iommu: Page fault for 0x00000000ff784000 (master 0, dir rd)
+
+exactly 1280x720x4 bytes after a buffer, when a 1080p picture gives way to a
+720p one on a TV; the fault also resets the display's IOMMU port. Write the
+address early only when the picture is not smaller.
+
+Upstream-Status: Inappropriate [on top of 0032 and 0035]
+---
+--- a/drivers/gpu/drm/sun4i/sun8i_ui_layer.c
++++ b/drivers/gpu/drm/sun4i/sun8i_ui_layer.c
+@@ -246,10 +246,18 @@
+ 		return;
+ 
+ 	ch_base = sun8i_channel_base(layer);
+-	regmap_write(layer->regs,
+-		     SUN8I_MIXER_CHAN_UI_LAYER_TOP_LADDR(ch_base, layer->overlay),
+-		     lower_32_bits(drm_fb_dma_get_gem_addr(new_state->fb,
+-							    new_state, 0)));
++	/*
++	 * The address first only for a picture that is not smaller: when this
++	 * thread wakes up after the blank, a smaller one was read with the old
++	 * size, past its end (IOMMU page fault, 1080 -> 720 lines on HDMI). For
++	 * a smaller one everything is written in the blank after the wait.
++	 */
++	if (drm_rect_height(&new_state->src) * (u64)new_state->fb->pitches[0] >=
++	    drm_rect_height(&old_state->src) * (u64)old_state->fb->pitches[0])
++		regmap_write(layer->regs,
++			     SUN8I_MIXER_CHAN_UI_LAYER_TOP_LADDR(ch_base, layer->overlay),
++			     lower_32_bits(drm_fb_dma_get_gem_addr(new_state->fb,
++								    new_state, 0)));
+ 	drm_crtc_wait_one_vblank(new_state->crtc);
+ }
+ 
+--- a/drivers/gpu/drm/sun4i/sun8i_vi_layer.c
++++ b/drivers/gpu/drm/sun4i/sun8i_vi_layer.c
+@@ -320,12 +320,20 @@
+ 		return;
+ 
+ 	ch_base = sun8i_channel_base(layer);
+-	for (i = 0; i < new_state->fb->format->num_planes; i++)
+-		regmap_write(layer->regs,
+-			     SUN8I_MIXER_CHAN_VI_LAYER_TOP_LADDR(ch_base,
+-								 layer->overlay, i),
+-			     lower_32_bits(drm_fb_dma_get_gem_addr(new_state->fb,
+-								    new_state, i)));
++	/*
++	 * The address first only for a picture that is not smaller: when this
++	 * thread wakes up after the blank, a smaller one was read with the old
++	 * size, past its end (IOMMU page fault, 1080 -> 720 lines on HDMI). For
++	 * a smaller one everything is written in the blank after the wait.
++	 */
++	if (drm_rect_height(&new_state->src) * (u64)new_state->fb->pitches[0] >=
++	    drm_rect_height(&old_state->src) * (u64)old_state->fb->pitches[0])
++		for (i = 0; i < new_state->fb->format->num_planes; i++)
++			regmap_write(layer->regs,
++				     SUN8I_MIXER_CHAN_VI_LAYER_TOP_LADDR(ch_base,
++									 layer->overlay, i),
++				     lower_32_bits(drm_fb_dma_get_gem_addr(new_state->fb,
++									    new_state, i)));
+ 	drm_crtc_wait_one_vblank(new_state->crtc);
+ }
+ 
