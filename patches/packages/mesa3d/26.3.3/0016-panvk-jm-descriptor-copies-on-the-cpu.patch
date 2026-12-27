@@ -1,0 +1,109 @@
+From: nuubOS
+Subject: [PATCH] panvk/jm: descriptor copies on the CPU
+
+PPSSPP changes a dynamic offset for every draw: one or two compute jobs a draw,
+in series with its vertices. GTA Liberty City Stories, driving: 28 ms of
+vertex/tiler work a picture, 14 in OpenGL.
+
+---
+--- a/src/panfrost/vulkan/panvk_cmd_desc_state.h	2026-12-27 19:56:22.032597247 +0100
++++ b/src/panfrost/vulkan/panvk_cmd_desc_state.h	2026-12-27 19:56:22.045947285 +0100
+@@ -30,6 +30,7 @@
+ struct panvk_shader_desc_state {
+ #if PAN_ARCH < 9
+    uint64_t tables[PANVK_BIFROST_DESC_TABLE_COUNT];
++   void *host_tables[PANVK_BIFROST_DESC_TABLE_COUNT];
+    uint64_t img_attrib_table;
+    uint64_t dyn_ssbos;
+ #else
+--- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c	2026-12-27 19:56:22.031544511 +0100
++++ b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c	2026-12-27 19:56:22.046079354 +0100
+@@ -200,6 +200,7 @@
+          return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ 
+       shader_desc_state->tables[i] = ptr.gpu;
++      shader_desc_state->host_tables[i] = ptr.cpu;
+ 
+       if (i == PANVK_BIFROST_DESC_TABLE_UBO)
+          panvk_cmd_fill_dyn_ubos(desc_state, desc_info, ptr.cpu, desc_count);
+--- a/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c	2026-12-27 19:56:22.018217994 +0100
++++ b/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c	2026-12-27 19:56:22.046243174 +0100
+@@ -391,6 +391,68 @@
+    return rsd;
+ }
+ 
++/* nuubOS: the copy on the CPU. An application that changes a dynamic offset
++ * for every draw (PPSSPP) had one or two compute jobs per draw in front of its
++ * vertices, in series on the vertex/tiler slot. What a draw's sets hold is
++ * final when the draw is recorded, unless their layout says otherwise
++ * (UPDATE_AFTER_BIND), and is a handful of descriptors: false = the GPU copies
++ * (images, large tables, sets that may still change). */
++#define DESC_COPY_CPU_MAX 32
++
++static bool
++panvk_copy_descs_cpu(const struct panvk_shader_desc_info *desc_info,
++                     const struct panvk_descriptor_state *desc_state,
++                     const struct panvk_shader_desc_state *shader_desc_state)
++{
++   static const uint8_t sizes[PANVK_BIFROST_DESC_TABLE_COUNT] = {
++      [PANVK_BIFROST_DESC_TABLE_UBO] = sizeof(struct mali_attribute_packed),
++      [PANVK_BIFROST_DESC_TABLE_TEXTURE] = sizeof(struct mali_texture_packed),
++      [PANVK_BIFROST_DESC_TABLE_SAMPLER] = sizeof(struct mali_sampler_packed),
++   };
++   const uint32_t *map = panvk_priv_mem_host_addr(desc_info->others.map);
++   uint32_t handles[DESC_COPY_CPU_MAX], total = 0;
++
++   if (!map || desc_info->others.count[PANVK_BIFROST_DESC_TABLE_IMG])
++      return false;
++   for (uint32_t t = 0; t < PANVK_BIFROST_DESC_TABLE_COUNT; t++) {
++      total += desc_info->others.count[t];
++      if (desc_info->others.count[t] && !shader_desc_state->host_tables[t])
++         return false;
++   }
++   if (total > DESC_COPY_CPU_MAX)
++      return false;
++   memcpy(handles, map, total * sizeof(*map));
++
++   for (uint32_t i = 0; i < total; i++) {
++      uint32_t set_idx = COPY_DESC_HANDLE_EXTRACT_TABLE(handles[i]);
++      const struct panvk_descriptor_set *set =
++         set_idx < MAX_SETS ? desc_state->sets[set_idx] : NULL;
++
++      if (!set || !set->descs.host || !set->layout ||
++          (set->layout->flags &
++           VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT))
++         return false;
++   }
++
++   for (uint32_t t = 0, i = 0; t < PANVK_BIFROST_DESC_TABLE_COUNT; t++) {
++      uint8_t *dst = shader_desc_state->host_tables[t];
++
++      for (uint32_t n = 0; n < desc_info->others.count[t]; n++, i++) {
++         const struct panvk_descriptor_set *set =
++            desc_state->sets[COPY_DESC_HANDLE_EXTRACT_TABLE(handles[i])];
++         uint32_t idx = COPY_DESC_HANDLE_EXTRACT_INDEX(handles[i]);
++
++         if (idx < set->desc_count)
++            memcpy(dst + n * sizes[t],
++                   (const uint8_t *)set->descs.host + idx * PANVK_DESCRIPTOR_SIZE,
++                   sizes[t]);
++         else
++            memset(dst + n * sizes[t], 0, sizes[t]);
++      }
++   }
++   return true;
++}
++
+ VkResult
+ panvk_per_arch(meta_get_copy_desc_job)(
+    struct panvk_cmd_buffer *cmdbuf,
+@@ -407,6 +469,9 @@
+    if (!copy_table)
+       return VK_SUCCESS;
+ 
++   if (panvk_copy_descs_cpu(desc_info, desc_state, shader_desc_state))
++      return VK_SUCCESS;
++
+    struct pan_nir_desc_copy_info copy_info = {
+       .img_attrib_table = shader_desc_state->img_attrib_table,
+       .desc_copy =

@@ -170,3 +170,16 @@ Results (2026-12-26, CubeXX, QA profile, PPSSPP 2.0.2 with the GE thread, 1x, Vu
 - `ppsspp_nuubos` (RetroArch core, Need for Speed): full speed in the menus, dips to 26 while loading.
 - Latency (`psp-probe`, 25 presses a run): 60 ms on average with the GE thread (five runs, 55-65), 53 without (three runs, 52-54); 1.20.4 had 50-56. InflightFrames 1 changes nothing. Kept: the thread is what makes heavy games full speed.
 - Flycast 2.7 standalone with the RK3326 patches against `flycast_nuubos` (with the stuck pictures fixed), 1416 MHz, attract demos: ADOPTED (user, 2026-12-26: "less slowdowns and smoother"). Different pictures a second / CPU / memory of the process: Tokyo Xtreme Racer 2 29.0 / 121 % / 265 MB against 28.1 / 115 % / 244 MB; Crazy Taxi 45.5 / 132 % / 272 MB against 42.2 / 134 % / 204 MB. Sonic Adventure 2 and Power Stone showed different scenes: no comparison. A first run had measured our core while the game hung (two pictures in turn, 60 fps on every counter): `latency-probe order` counts the different pictures. Details in emulation.md "Standalone emulators".
+
+## PSP: GPU-bound driving scene (2026-12-27, CubeXX, GTA Liberty City Stories, a state while driving, Vulkan, 1x)
+The overlay's 60 is the speed of the emulation; with automatic frame skip a GPU-bound game keeps it and loses pictures. Read `gamewl` in Home's log (pictures a second) and panfrost's fdinfo with `profiling` = 1.
+| | GPU ms a picture (fragment + vertex/tiler) | pictures a second |
+|---|---|---|
+| before | 48 (20 + 28) | 16-19 |
+| Mesa 0016 | 39 | 20-23 |
+| Mesa 0016 + `UberShaderVertex = False` | 33-35 | 19-28 |
+- Mesa `0016-panvk-jm-descriptor-copies-on-the-cpu.patch`: PPSSPP changes a dynamic offset for every draw, each one a compute job (two with the fragment's) in series with the vertices. The few descriptors are copied while recording; images, more than 32 of them and UPDATE_AFTER_BIND sets stay on the GPU.
+- `UberShaderVertex` (PPSSPP's default: one vertex shader with every branch) off in the seed, once for existing settings (`.nuubos-defaults-6`).
+- No gain: OpenGL (GPU 54 % busy, but 16-21 pictures: no GE thread), software transform, no software skinning, `InflightFrames` 3. The bezel costs 0.5 ms, the overlay 0.3.
+- Left: vertex and fragment work never overlap between pictures (PanVK's JM queue chains every submit; one tiler heap). That overlap is what would give 30 steady here.
+- The same report had another cause first: the user's `ppsspp.ini` had gone back to PPSSPP's own defaults (OpenGL, no frame skip). PPSSPP emptied the file before writing it; now a new file and a rename (`0011`), and the launcher puts lost settings back.

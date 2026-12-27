@@ -16,7 +16,7 @@ set_default()
 		sed -i "/^\[Graphics\]\$/a $1 = $3" "$config/ppsspp.ini"
 	fi
 }
-if [ -f "$config/ppsspp.ini" ]; then
+if [ -s "$config/ppsspp.ini" ]; then
 	# Defaults added after the first seed, once (the user may change them
 	# afterwards in PPSSPP's menu): smooth audio playback (beacon nightly 4;
 	# the classic mode sped the sound up after every slowdown).
@@ -45,12 +45,33 @@ if [ -f "$config/ppsspp.ini" ]; then
 		sed -i 's/^AutoAudioDevice = .*/AutoAudioDevice = False/' "$config/ppsspp.ini"
 		: > "$config/.nuubos-defaults-5"
 	fi
+	# Vertex shaders made for each kind of draw: the one for all is too heavy
+	# for the G31 (beacon nightly 5; GTA, docs/dev/perf-power.md).
+	if [ ! -f "$config/.nuubos-defaults-6" ]; then
+		set_default "UberShaderVertex" "True" "False"
+		: > "$config/.nuubos-defaults-6"
+	fi
+	# Settings lost: before patch 0011 (beacon nightly 5) a session ended
+	# while PPSSPP wrote the file left it empty, and PPSSPP made a new one with
+	# its own defaults: OpenGL, no GE thread, no frame skip (GTA at 80 % of its
+	# speed; user, 2026-12-27). All of these together are never somebody's
+	# choice: the seed's values come back, the rest of the file stays.
+	if grep -q '^CheckForNewVersion = True' "$config/ppsspp.ini" &&
+	   grep -q '^AudioSyncMode = 1' "$config/ppsspp.ini" &&
+	   grep -q '^LowLatencyPresent = False' "$config/ppsspp.ini" &&
+	   grep -q '^GraphicsBackend = 0' "$config/ppsspp.ini"; then
+		sed -n 's/^\([A-Za-z]*\) = \(.*\)$/s~^\1 = .*~\1 = \2~/p' \
+			/usr/share/nuubos/emulation/standalone/ppsspp.ini > "$config/.seed.sed"
+		sed -i -f "$config/.seed.sed" "$config/ppsspp.ini"
+		rm -f "$config/.seed.sed"
+	fi
 else
 	cp /usr/share/nuubos/emulation/standalone/ppsspp.ini "$config/ppsspp.ini"
 	: > "$config/.nuubos-defaults-1"
 	: > "$config/.nuubos-defaults-2"
 	: > "$config/.nuubos-defaults-3"
 	: > "$config/.nuubos-defaults-5"
+	: > "$config/.nuubos-defaults-6"
 fi
 # L and R (beacon nightly 5): PPSSPP's SDL pad sends the shoulders as
 # buttons 193/192, its own default map waits for 194/195, so they did

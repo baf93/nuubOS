@@ -1,0 +1,42 @@
+From: nuubOS
+Subject: [PATCH] Write settings through a new file
+
+The ini was emptied, then written: a session ended in between lost every
+setting, and the next one started with the defaults (OpenGL, no frame skip).
+
+---
+--- a/Common/Data/Format/IniFile.cpp	2026-12-27 19:32:01.060919058 +0100
++++ b/Common/Data/Format/IniFile.cpp	2026-12-27 19:32:01.075603041 +0100
+@@ -4,6 +4,7 @@
+ 
+ #include <cstdlib>
+ #include <cstdio>
++#include <unistd.h>
+ #include <algorithm>  // for sort
+ 
+ #include <inttypes.h>
+@@ -517,7 +518,10 @@
+ 
+ bool IniFile::Save(const Path &filename)
+ {
+-	FILE *file = File::OpenCFile(filename, "w");
++	// nuubOS: into a new file first. A session ended halfway left an empty
++	// file, and with it every setting of the user back at its default.
++	const Path newFile = filename.WithExtraExtension(".new");
++	FILE *file = File::OpenCFile(newFile, "w");
+ 	if (!file) {
+ 		return false;
+ 	}
+@@ -537,6 +541,11 @@
+ 		}
+ 	}
+ 
+-	fclose(file);
++	bool written = fflush(file) == 0 && !ferror(file) && fsync(fileno(file)) == 0;
++	written = fclose(file) == 0 && written;
++	if (!written || rename(newFile.c_str(), filename.c_str()) != 0) {
++		File::Delete(newFile);
++		return false;
++	}
+ 	return true;
+ }

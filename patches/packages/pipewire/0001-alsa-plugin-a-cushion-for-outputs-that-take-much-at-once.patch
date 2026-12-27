@@ -1,0 +1,276 @@
+From: nuubOS
+Subject: [PATCH] alsa plugin: a cushion for outputs that take much at once
+
+An output whose cycle is longer than half of the ALSA buffer (Bluetooth: 1024
+frames; games and interface sounds have 512 to 720) underran at every cycle.
+Its frames go through a ring that fills evenly during the cycle. Other outputs
+keep the direct path and its latency.
+
+---
+--- a/pipewire-alsa/alsa-plugins/pcm_pipewire.c	2026-12-27 19:46:36.599861942 +0100
++++ b/pipewire-alsa/alsa-plugins/pcm_pipewire.c	2026-12-27 19:47:08.722139576 +0100
+@@ -82,8 +82,33 @@
+ 
+ 	struct spa_audio_info requested;
+ 	struct spa_audio_info format;
++
++	/*
++	 * nuubOS: the cushion. A driver can take more at a time than twice the
++	 * ALSA buffer holds (Bluetooth: 1024 frames, a game's buffer 512): each
++	 * cycle then ended in an underrun. The frames go through this ring
++	 * instead, a few milliseconds' worth at a time (cushion_tick()), so the
++	 * application sees a steady device with its own small periods. Only the
++	 * data loop touches it, except cushion_restart and cushion_fill (read).
++	 */
++	struct pw_loop *cushion_loop;
++	struct spa_source *cushion_timer;
++	uint8_t *cushion;
++	uint32_t cushion_stride;
++	uint64_t cushion_read, cushion_write;
++	int cushion_fill;
++	int cushion_restart;
++	bool cushion_on;
++	bool cushion_priming;
++	int64_t cushion_cycle;		/* pw_time.now of the cycle */
++	uint64_t cushion_since;		/* when it was first served */
++	uint32_t cushion_quantum;
+ } snd_pcm_pipewire_t;
+ 
++#define CUSHION_FRAMES	8192u		/* a power of two */
++#define CUSHION_MARGIN	512u		/* late application, late timer */
++#define CUSHION_TICK	(3 * SPA_NSEC_PER_MSEC)
++
+ static inline int res_to_error(int res)
+ {
+ 	switch (res) {
+@@ -136,6 +161,166 @@
+ 	return active;
+ }
+ 
++static uint32_t cushion_level(snd_pcm_pipewire_t *pw)
++{
++	return (uint32_t)(pw->cushion_write - pw->cushion_read);
++}
++
++static void cushion_arm(snd_pcm_pipewire_t *pw, bool on)
++{
++	struct timespec value = { 0, on ? 1 : 0 }, interval = { 0, on ? CUSHION_TICK : 0 };
++
++	if (pw->cushion_timer != NULL)
++		pw_loop_update_timer(pw->cushion_loop, pw->cushion_timer, &value, &interval, false);
++}
++
++/* From the ALSA buffer into the ring: up to "level" frames in it. */
++static void cushion_take(snd_pcm_pipewire_t *pw, uint32_t level)
++{
++	snd_pcm_ioplug_t *io = &pw->io;
++	const snd_pcm_channel_area_t *areas;
++	snd_pcm_uframes_t avail, hw_ptr = pw->hw_ptr;
++	uint32_t have = cushion_level(pw), n;
++
++	if (io->state != SND_PCM_STATE_RUNNING && io->state != SND_PCM_STATE_DRAINING)
++		return;
++	if (have >= level || (areas = snd_pcm_ioplug_mmap_areas(io)) == NULL)
++		return;
++	avail = snd_pcm_ioplug_hw_avail(io, hw_ptr, io->appl_ptr);
++	n = SPA_MIN(level - have, (uint32_t)SPA_MIN(avail, io->buffer_size));
++	SPA_SEQ_WRITE(pw->seq);
++	while (n > 0) {
++		uint32_t to = pw->cushion_write % CUSHION_FRAMES;
++		snd_pcm_uframes_t from = hw_ptr % io->buffer_size;
++		uint32_t c = SPA_MIN(n, CUSHION_FRAMES - to);
++
++		c = SPA_MIN(c, (uint32_t)(io->buffer_size - from));
++		memcpy(pw->cushion + to * pw->stride,
++				(uint8_t *)areas[0].addr + areas[0].first / 8 + from * pw->stride,
++				c * pw->stride);
++		pw->cushion_write += c;
++		hw_ptr += c;
++		if (hw_ptr >= pw->boundary)
++			hw_ptr -= pw->boundary;
++		n -= c;
++	}
++	pw->hw_ptr = hw_ptr;
++	SPA_ATOMIC_STORE(pw->cushion_fill, (int)cushion_level(pw));
++	SPA_SEQ_WRITE(pw->seq);
++}
++
++/* Through a cycle the ring fills evenly, to a whole one and the margin. */
++static void cushion_tick(void *data, uint64_t expirations)
++{
++	snd_pcm_pipewire_t *pw = data;
++	snd_pcm_ioplug_t *io = &pw->io;
++	uint64_t past = pw_stream_get_nsec(pw->stream) - pw->cushion_since;
++	uint64_t cycle = (uint64_t)pw->cushion_quantum * SPA_NSEC_PER_SEC / io->rate;
++	uint32_t level = pw->cushion_quantum;
++
++	/* No cycles any more: stopped, or another output that needs no cushion. */
++	if (!pw->cushion_on || cycle == 0 || past > 4 * cycle) {
++		cushion_arm(pw, false);
++		return;
++	}
++	if (!pw->cushion_priming && io->state != SND_PCM_STATE_DRAINING && past < cycle)
++		level = (uint32_t)(level * past / cycle);
++	cushion_take(pw, SPA_MIN(level + CUSHION_MARGIN, CUSHION_FRAMES));
++	update_active(io, false);
++}
++
++static int cushion_free(struct spa_loop *loop, bool async, uint32_t seq,
++		const void *data, size_t size, void *user_data)
++{
++	snd_pcm_pipewire_t *pw = user_data;
++
++	if (pw->cushion_timer != NULL)
++		pw_loop_destroy_source(pw->cushion_loop, pw->cushion_timer);
++	pw->cushion_timer = NULL;
++	pw->cushion_on = false;
++	return 0;
++}
++
++/* At the start of a cycle of "want" frames: is the cushion needed? */
++static void cushion_begin(snd_pcm_pipewire_t *pw, snd_pcm_uframes_t want)
++{
++	snd_pcm_ioplug_t *io = &pw->io;
++
++	pw->cushion_since = pw_stream_get_nsec(pw->stream);
++	if (SPA_ATOMIC_XCHG(pw->cushion_restart, 0)) {
++		pw->cushion_read = pw->cushion_write = 0;
++		SPA_ATOMIC_STORE(pw->cushion_fill, 0);
++		pw->cushion_on = false;
++	}
++	if (want * 2 <= io->buffer_size || want > CUSHION_FRAMES / 2) {
++		/* What is left in the ring goes first, then straight again. */
++		if (cushion_level(pw) == 0)
++			pw->cushion_on = false;
++		pw->cushion_priming = false;
++		pw->cushion_quantum = 0;
++		return;
++	}
++	if (pw->cushion_on) {
++		pw->cushion_quantum = want;
++		pw->cushion_priming = false;
++		return;
++	}
++	if (pw->blocks != 1 || pw->format.media_subtype != SPA_MEDIA_SUBTYPE_raw)
++		return;
++	if (pw->cushion == NULL || pw->cushion_stride != pw->stride) {
++		free(pw->cushion);
++		pw->cushion = malloc((size_t)CUSHION_FRAMES * pw->stride);
++		pw->cushion_stride = pw->stride;
++		pw->cushion_read = pw->cushion_write = 0;
++	}
++	if (pw->cushion_timer == NULL) {
++		pw->cushion_loop = pw_stream_get_data_loop(pw->stream);
++		pw->cushion_timer = pw_loop_add_timer(pw->cushion_loop, cushion_tick, pw);
++	}
++	if (pw->cushion == NULL || pw->cushion_timer == NULL)
++		return;
++	/* One cycle of silence, in which the ring takes all it is given. */
++	pw->cushion_on = pw->cushion_priming = true;
++	pw->cushion_quantum = want;
++}
++
++/* A buffer from the ring, then from what the application has written. */
++static snd_pcm_uframes_t cushion_process(snd_pcm_pipewire_t *pw, struct pw_buffer *b,
++		snd_pcm_uframes_t want)
++{
++	snd_pcm_ioplug_t *io = &pw->io;
++	struct spa_data *d = &b->buffer->datas[0];
++	snd_pcm_uframes_t done = 0;
++
++	want = SPA_MIN(want, SPA_MIN(d->maxsize, pw->min_avail * pw->stride) / pw->stride);
++	d->chunk->offset = 0;
++	d->chunk->size = want * pw->stride;
++	d->chunk->stride = pw->stride;
++
++	if (!pw->cushion_priming || io->state == SND_PCM_STATE_DRAINING) {
++		if (cushion_level(pw) < want)
++			cushion_take(pw, want);
++		while (done < want && cushion_level(pw) > 0) {
++			uint32_t from = pw->cushion_read % CUSHION_FRAMES;
++			uint32_t c = SPA_MIN((uint32_t)(want - done), cushion_level(pw));
++
++			c = SPA_MIN(c, CUSHION_FRAMES - from);
++			memcpy(SPA_PTROFF(d->data, done * pw->stride, void),
++					pw->cushion + from * pw->stride, c * pw->stride);
++			pw->cushion_read += c;
++			done += c;
++		}
++		SPA_ATOMIC_STORE(pw->cushion_fill, (int)cushion_level(pw));
++	}
++	if (done < want) {
++		snd_pcm_format_set_silence(io->format, SPA_PTROFF(d->data, done * pw->stride, void),
++				(want - done) * io->channels);
++		if (io->state == SND_PCM_STATE_RUNNING && !pw->cushion_priming)
++			snd_pcm_ioplug_set_state(io, SND_PCM_STATE_XRUN);
++	}
++	return want;
++}
++
+ static void snd_pcm_pipewire_free(snd_pcm_pipewire_t *pw)
+ {
+ 	if (pw == NULL)
+@@ -144,6 +329,8 @@
+ 	pw_log_debug("%p: free", pw);
+ 	if (pw->main_loop)
+ 		pw_thread_loop_stop(pw->main_loop);
++	if (pw->cushion_loop)
++		pw_loop_invoke(pw->cushion_loop, cushion_free, 0, NULL, 0, true, pw);
+ 	if (pw->stream)
+ 		pw_stream_destroy(pw->stream);
+ 	if (pw->context)
+@@ -155,6 +342,7 @@
+ 	pw_properties_free(pw->props);
+ 	snd_output_close(pw->output);
+ 	fclose(pw->log_file);
++	free(pw->cushion);
+ 	free(pw);
+ }
+ 
+@@ -235,7 +423,7 @@
+ 			delay += SPA_MIN(elapsed, (int64_t)io->buffer_size);
+ 	}
+ 
+-	*delayp = delay + avail;
++	*delayp = delay + avail + SPA_ATOMIC_LOAD(pw->cushion_fill);
+ 
+ 	pw_log_trace("avail:%"PRIi64" filled %"PRIi64" elapsed:%"PRIi64" delay:%ld hw:%lu appl:%lu",
+ 			avail, delay, elapsed, *delayp, pw->hw_ptr, io->appl_ptr);
+@@ -443,6 +631,12 @@
+ 
+ 	want = b->requested ? b->requested : hw_avail;
+ 
++	if (io->stream == SND_PCM_STREAM_PLAYBACK && b->requested &&
++	    pw->cushion_cycle != pwt.now) {
++		pw->cushion_cycle = pwt.now;
++		cushion_begin(pw, want);
++	}
++
+ 	SPA_SEQ_WRITE(pw->seq);
+ 
+ 	if (pw->now != pwt.now) {
+@@ -450,7 +644,15 @@
+ 		pw->buffered = 0;
+ 	}
+ 
+-	xfer = snd_pcm_pipewire_process(pw, b, &hw_avail, want);
++	if (pw->cushion_on) {
++		SPA_SEQ_WRITE(pw->seq);
++		xfer = cushion_process(pw, b, want);
++		hw_avail = snd_pcm_ioplug_hw_avail(io, pw->hw_ptr, io->appl_ptr) + cushion_level(pw);
++		cushion_arm(pw, pw->cushion_quantum != 0);
++		SPA_SEQ_WRITE(pw->seq);
++	} else {
++		xfer = snd_pcm_pipewire_process(pw, b, &hw_avail, want);
++	}
+ 
+ 	pw->delay = delay;
+ 	/* the buffer is now queued in the stream and consumed */
+@@ -587,6 +789,7 @@
+ 		pw->error = res_to_error(res);
+ 
+ done:
++	SPA_ATOMIC_STORE(pw->cushion_restart, 1);
+ 	pw->hw_ptr = 0;
+ 	pw->now = 0;
+ 	pw->drained = false;

@@ -28,7 +28,8 @@ printf '[General]\nX = 1\n[Graphics]\nGraphicsBackend = 0 (OPENGL)\nInflightFram
 : > "$T/old/.nuubos-defaults-1"
 run "$T/old"
 ck "backend to Vulkan" 'grep -qx "GraphicsBackend = 3 (VULKAN)" "$T/old/ppsspp.ini"'
-ck "missing line added in [Graphics]" '[ "$(sed -n "/^\[Graphics\]/{n;p;}" "$T/old/ppsspp.ini")" = "LowLatencyPresent = True" ]'
+ck "missing line added in [Graphics]" '[ "$(sed -n "/^\[Graphics\]/,/^\[/p" "$T/old/ppsspp.ini" | grep -cx "LowLatencyPresent = True")" = 1 ]'
+ck "vertex shaders per kind of draw" 'grep -qx "UberShaderVertex = False" "$T/old/ppsspp.ini"'
 ck "default value moved" 'grep -qx "InflightFrames = 2" "$T/old/ppsspp.ini"'
 
 ck "the sound card is PipeWire's to choose" 'grep -qx "AutoAudioDevice = False" "$T/old/ppsspp.ini" && grep -qx "AutoAudioDevice = False" "$T/new/ppsspp.ini"'
@@ -44,6 +45,20 @@ ck "user's inflight kept" 'grep -qx "InflightFrames = 1" "$T/mine/ppsspp.ini"'
 sed -i 's/^LowLatencyPresent = .*/LowLatencyPresent = False/' "$T/mine/ppsspp.ini"
 run "$T/mine"
 ck "applied only once" 'grep -qx "LowLatencyPresent = False" "$T/mine/ppsspp.ini"'
+
+# Settings lost (PPSSPP's own defaults in every key, markers there): the
+# seed's values again, the rest stays. An empty file: the seed.
+mkdir -p "$T/lost" "$T/empty"
+printf '\357\273\277[General]\nFirstRun = False\nRunCount = 3\nCheckForNewVersion = True\n[Graphics]\nGraphicsBackend = 0 (OPENGL)\nFrameSkip = 0\nAutoFrameSkip = False\nLowLatencyPresent = False\nInflightFrames = 3\nUberShaderVertex = True\n[Sound]\nAudioSyncMode = 1\nFillAudioGaps = True\nAutoAudioDevice = True\n' > "$T/lost/ppsspp.ini"
+: > "$T/empty/ppsspp.ini"
+for n in 1 2 3 4 5 6; do : > "$T/lost/.nuubos-defaults-$n"; : > "$T/empty/.nuubos-defaults-$n"; done
+run "$T/lost"
+for line in "GraphicsBackend = 3 (VULKAN)" "FrameSkip = 1" "AutoFrameSkip = True" "LowLatencyPresent = True" "InflightFrames = 2" "UberShaderVertex = False" "AudioSyncMode = 0" "AutoAudioDevice = False" "RunCount = 3"; do
+	ck "lost settings: $line" 'grep -qx "$line" "$T/lost/ppsspp.ini"'
+done
+ck "nothing left behind" '[ ! -e "$T/lost/.seed.sed" ]'
+run "$T/empty"
+ck "empty file seeded" 'cmp -s "$T/empty/ppsspp.ini" "$SRC/ppsspp.ini"'
 
 # L and R: the seed for who has no map, PPSSPP's wrong default corrected
 # once (its file starts with a BOM), a user's own mapping stays.
