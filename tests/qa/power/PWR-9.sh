@@ -51,7 +51,7 @@ if 'spoil' in sys.argv:
             ctypes.c_uint32.from_address(v).value |= 0x10
         rt.value = 1
         time.sleep(.06)
-        ahub = ctypes.c_uint32.from_address(libc.mmap(None, 0x1000, 3, 1, fd, 0x3001000) + 0xa5c)
+        ahub = ctypes.c_uint32.from_address(libc.mmap(None, 0x1000, 3, 1, fd, 0x3001000) + 0xa6c)
         was = ahub.value
         ahub.value = was & ~0x10000
         time.sleep(.001)
@@ -69,9 +69,13 @@ print('scalers=%s' % (','.join(wrong) or 'ok'), end=' ')
 # With a TV: its mixer runs and the PHY has its lock, so a picture goes out.
 rt = ctypes.c_uint32.from_address(libc.mmap(None, 0x1000, 1, 1, fd, 0x1008000) + 0x140).value & 1
 print('picture=%s' % ('ok' if not tv or rt and b(0x3004).value & 1 else 'none'), end=' ')
+# The codec's Line Out: both switches on, volume 31 (0xa5c, next to the AHUB's
+# 0xa6c, is its reset: the console's own speaker went silent, 2026-12-27).
+codec = ctypes.c_uint32.from_address(libc.mmap(None, 0x1000, 1, 1, fd, 0x5096000) + 0x310).value
+print('speaker=%s' % ('ok' if codec & 0x281f == 0x281f else '%x' % codec), end=' ')
 print('mute=%x plug=%x/%x phy=%04x' % (b(0x1ff).value, b(0x184).value & 1, b(0x3006).value & 2, rext.value >> 16))
 P
-good='scalers=ok picture=ok mute=0 plug=0/0 phy=80c0'
+good='scalers=ok picture=ok speaker=ok mute=0 plug=0/0 phy=80c0'
 was="$(remote 'python3 /tmp/qa-hdmi.py')"
 check "the HDMI controller is set up ($was)" test "$was" = "$good" || qa_done
 tv="$(remote 'cat /sys/class/drm/card0-HDMI-A-1/enabled')"
