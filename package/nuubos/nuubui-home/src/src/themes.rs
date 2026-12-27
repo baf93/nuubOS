@@ -1426,12 +1426,19 @@ fn gallery_store_entries(weak: slint::Weak<HomeWindow>, ids: Vec<String>) {
     });
 }
 
+/* Closed: its pictures go (about 1 MB each). */
+fn close_gallery(ui: &HomeWindow) {
+    ui.set_theme_gallery_open(false);
+    ui.set_theme_gallery(slint::ModelRc::default());
+    VARIANTS.with(|v| v.borrow_mut().clear());
+}
+
 /* Input while the gallery is open. */
 pub fn gallery_action(ui: &HomeWindow, action: &str) {
     let count = ui.get_theme_gallery().row_count() as i32;
     let index = ui.get_theme_gallery_index();
     match action {
-        "menu_back" if !STORE_BUSY.load(Ordering::SeqCst) => ui.set_theme_gallery_open(false),
+        "menu_back" if !STORE_BUSY.load(Ordering::SeqCst) => close_gallery(ui),
         "menu_up" => gallery_variant(ui, index.max(0) as usize, -1),
         "menu_down" => gallery_variant(ui, index.max(0) as usize, 1),
         "menu_left" | "page_prev" if index > 0 => {
@@ -1445,12 +1452,12 @@ pub fn gallery_action(ui: &HomeWindow, action: &str) {
         "menu_confirm" => {
             let Some(card) = ui.get_theme_gallery().row_data(index.max(0) as usize) else { return };
             if card.current {
-                ui.set_theme_gallery_open(false);
+                close_gallery(ui);
             } else if card.store {
                 gallery_get(ui, card.value.to_string());
             } else {
                 let mood = VARIANTS.with(|v| v.borrow().get(index.max(0) as usize).map(|(g, s)| g[*s].mood.clone()));
-                ui.set_theme_gallery_open(false);
+                close_gallery(ui);
                 select(ui, card.value.to_string(), mood.unwrap_or_default());
             }
         }
@@ -1481,7 +1488,7 @@ fn gallery_get(ui: &HomeWindow, value: String) {
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             if ok {
-                ui.set_theme_gallery_open(false);
+                close_gallery(&ui);
                 apply_active(&ui);
             } else {
                 ui.set_theme_gallery_status(tr(&ui, 1601, "Not available right now").into());

@@ -16,7 +16,7 @@ wait_for() { local want="$1" i; shift; for i in $(seq 1 16); do [ "$("$@")" = "$
 press() { remote "/tmp/evdev-press gpio-keys-gamepad 316 $1" >/dev/null 2>&1; sleep 0.6; }
 guides() { remote "grep -c '^316 1' '$log'" | head -n1; }
 had_home=0; remote "[ -e '$root/.nuubos' ]" && had_home=1
-clean="nuubos-portsctl status | grep -q '^port=QA Menu Test' && nuubos-portsctl quit; rm -rf '$root/$name' '$root/qa-menu'; f='$root/.nuubos/menu-button'; [ -f \"\$f\" ] && { grep -vxF '$name' \"\$f\" > \"\$f.qa\"; if [ -s \"\$f.qa\" ]; then mv \"\$f.qa\" \"\$f\"; else rm -f \"\$f\" \"\$f.qa\"; fi; }; [ $had_home = 1 ] || rm -rf '$root/.nuubos'; true"
+clean="nuubos-portsctl status | grep -q '^port=QA Menu Test' && nuubos-portsctl quit; rm -rf '$root/$name' '$root/qa-menu'; f='$root/.nuubos/menu-button'; [ -f \"\$f\" ] && { grep -vxF '$name' \"\$f\" > \"\$f.qa\"; if [ -s \"\$f.qa\" ]; then mv \"\$f.qa\" \"\$f\"; else rm -f \"\$f\" \"\$f.qa\"; fi; }; [ $had_home = 1 ] || rm -rf '$root/.nuubos'; for id in \$(grep -F 'ports/$name' /userdata/library/catalog.tsv | cut -f1); do nuubos-libraryctl delete \$id confirm; done; true"
 qa_restore "$clean"
 qa_touched "test port '$name' in $root, removed after"
 remote "mkdir -p '$root/qa-menu' && cat > '$root/$name'" <<'PORT'

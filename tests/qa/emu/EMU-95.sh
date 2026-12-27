@@ -42,7 +42,9 @@ a=$(g); s=0; for i in 1 2 3 4 5 6; do sleep 1; s="$s+$(nuubos-emuctl status | se
 echo "busy=$(( (b - a) / 60000000 ))"; awk "BEGIN { printf \"fps=%.1f\\n\", ($s) / 6 }"')"
 busy="$(kv busy <<<"$out")"; fps="$(kv fps <<<"$out")"
 qa_log "GPU fragment busy $busy %, $fps fps"
-check "the GPU is kept busy ($busy % fragment; ~79 % when frames are lost)" test "${busy:-0}" -ge 88
+# At full speed there is nothing left to be busy with (on a 1080p TV: 62 %
+# at 60 fps, 2026-12-27).
+check "the GPU is kept busy, or the speed is full ($busy % fragment, $fps fps; ~79 % when frames are lost)" python3 -c "import sys; sys.exit(0 if ${busy:-0} >= 88 or ${fps:-0} >= 59 else 1)"
 check "no frames lost to the vblank deadline ($fps fps; 41 without the fix on the CubeXX)" python3 -c "import sys; sys.exit(0 if ${fps:-0} >= 47 else 1)"
 remote 'nuubos-emuctl quit' >/dev/null
 for _ in $(seq 1 20); do qa_idle && break; sleep 1; done

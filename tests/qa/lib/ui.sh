@@ -146,4 +146,4 @@ ui_shot_until() {
     done
     printf '%s\n' "$out"; return "$rc"
 }
-export -f ui_shot_region ui_shot_until ui_ctx ui_pid ui_press ui_wait_ctx ui_shot ui_shot_check ui_shot_same ui_shot_pixels
+export -f ui_direct ui_png2ppm ui_shot_region ui_shot_until ui_ctx ui_pid ui_press ui_wait_ctx ui_shot ui_shot_check ui_shot_same ui_shot_pixels

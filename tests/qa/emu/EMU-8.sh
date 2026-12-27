@@ -58,7 +58,8 @@ for core in snes9x mednafen_supafaust; do
     ok=1 plane=""
     for _ in 1 2 3 4 5; do
         state="$(remote 'cat /sys/kernel/debug/dri/0/state 2>/dev/null')"
-        plane="$(sed -n 's/^\tcrtc-pos=\([0-9]*x[0-9]*\)+.*/\1/p' <<<"$state" | grep -v '^0x0$' | sort -u | tr '\n' ' ' | sed 's/ $//')"
+        # Only the planes that are on: one that is off keeps its last place.
+        plane="$(sed -n '/^plane/,/^crtc\[/p' <<<"$state" | awk '/^plane/{on=0} /^\tcrtc=/{on=!/null/} on && /^\tcrtc-pos=/{sub(/.*crtc-pos=/,""); sub(/\+.*/,""); print}' | grep -v '^0x0$' | sort -u | tr '\n' ' ' | sed 's/ $//')"
         [ -n "$screen" ] && [ "$plane" = "$screen" ] || ok=0
         sleep 1
     done
