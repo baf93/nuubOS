@@ -7,7 +7,7 @@
  * the selected one when it is closed without a choice.
  */
 
-use crate::{open_settings_choice, tr, HomeWindow, Look, Motion, Shape, Theme, ThemeCardData, ThemeEl, ThemeRect};
+use crate::{tr, HomeWindow, Look, Motion, Shape, Theme, ThemeCardData, ThemeEl, ThemeRect};
 use slint::{Model, VecModel};
 use slint::{Color, ComponentHandle};
 use std::process::Command;
@@ -1067,151 +1067,17 @@ pub fn apply_active(ui: &HomeWindow) {
     });
 }
 
-/* General → Theme: installed themes; moving through them previews. */
-pub fn open_choice(ui: &HomeWindow) {
-    let user = ui.get_active_user_id().to_string();
-    let weak = ui.as_weak();
-    thread::spawn(move || {
-        let list = tool(&["list"]);
-        let current = tool(&["selected", &user]);
-        let current = current.lines().find_map(|l| l.strip_prefix("id=")).unwrap_or("nuubos").to_owned();
-        let options: Vec<(String, String)> = list
-            .lines()
-            .filter_map(|l| l.strip_prefix("theme="))
-            .filter_map(|v| {
-                let f: Vec<&str> = v.split('\t').collect();
-                (f.len() >= 6).then(|| (f[5].to_owned(), format!("{}  •  {}", f[1], f[2])))
-            })
-            .collect();
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let current_path = options
-                .iter()
-                .map(|(p, _)| p.clone())
-                .find(|p| p.ends_with(&format!("/{current}")))
-                .unwrap_or_default();
-            open_settings_choice(&ui, "theme", &tr(&ui, 194, "Theme"), options, &current_path);
-            store_entries(&ui);
-        });
-    });
-}
-
 const THEMESTORE: &str = "/usr/bin/nuubos-themestore";
 /* A theme of the catalogue is downloading (one at a time). */
 static STORE_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/* The catalogue's themes not installed yet, appended to the open Theme
- * dropdown once nuubos-themestore has fetched and verified it (offline:
- * its last verified copy, else nothing): value store:<id>. */
-fn store_entries(ui: &HomeWindow) {
-    let weak = ui.as_weak();
-    thread::spawn(move || {
-        let installed = tool(&["list"]);
-        let ids: Vec<String> = installed
-            .lines()
-            .filter_map(|l| l.strip_prefix("theme="))
-            .filter_map(|v| v.split('\t').next().map(str::to_owned))
-            .collect();
-        let out = Command::new(THEMESTORE)
-            .arg("list")
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
-        let entries: Vec<(String, String, String)> = out
-            .lines()
-            .filter_map(|l| l.strip_prefix("theme="))
-            .filter_map(|v| {
-                let f: Vec<&str> = v.split('\t').collect();
-                (f.len() >= 8 && !ids.iter().any(|i| i == f[0])).then(|| (f[0].to_owned(), f[2].to_owned(), f[3].to_owned()))
-            })
-            .collect();
-        if entries.is_empty() {
-            return;
-        }
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = weak.upgrade() else { return };
-            if !ui.get_settings_choice_open() || ui.get_settings_choice_context() != "theme" {
-                return;
-            }
-            let model = ui.get_settings_choice_options();
-            let mut rows: Vec<crate::SettingsChoiceEntry> = (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
-            let download = tr(&ui, 653, "Download");
-            for (id, name, author) in entries {
-                rows.push(crate::SettingsChoiceEntry {
-                    value: format!("store:{id}").into(),
-                    label: format!("{name}  •  {author}  •  {download}").into(),
-                });
-            }
-            ui.set_settings_choice_options(slint::ModelRc::new(VecModel::from(rows)));
-        });
-    });
-}
-
-/* A catalogue theme confirmed in the dropdown: download, install and
- * select it; the dropdown stays open meanwhile and its row says so. */
-pub fn get(ui: &HomeWindow, value: &str) {
-    let Some(id) = value.strip_prefix("store:").map(str::to_owned) else { return };
-    if STORE_BUSY.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let index = ui.get_settings_choice_index().max(0) as usize;
-    let model = ui.get_settings_choice_options();
-    let label = |ui: &HomeWindow, i: usize, text: String| {
-        let model = ui.get_settings_choice_options();
-        if let Some(mut e) = model.row_data(i) {
-            let name = e.label.split("  •  ").next().unwrap_or("").to_owned();
-            e.label = format!("{name}  •  {text}").into();
-            model.set_row_data(i, e);
-        }
-    };
-    if model.row_data(index).is_some() {
-        label(ui, index, tr(ui, 1600, "Downloading…"));
-    }
-    let user = ui.get_active_user_id().to_string();
-    let weak = ui.as_weak();
-    thread::spawn(move || {
-        let out = Command::new(THEMESTORE)
-            .args(["get", &id])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
-        let ok = out.lines().any(|l| l == "ok=1");
-        if ok {
-            let _ = tool(&["select", &user, &id]);
-        }
-        STORE_BUSY.store(false, Ordering::SeqCst);
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = weak.upgrade() else { return };
-            if ok {
-                if ui.get_settings_choice_context() == "theme" {
-                    ui.set_settings_choice_open(false);
-                }
-                apply_active(&ui);
-            } else if ui.get_settings_choice_open() && ui.get_settings_choice_context() == "theme" {
-                label(&ui, index, tr(&ui, 1601, "Not available right now"));
-            }
-        });
-    });
-}
-
-/* Dropdown focus moved: show that theme on the real UI. */
-pub fn preview(ui: &HomeWindow, path: &str) {
-    /* Not installed yet: nothing to show. */
-    if path.starts_with("store:") {
-        return;
-    }
-    if !safe_mode() {
-        apply(ui, &load(&tokens_file(path)));
-    }
-}
-
 /* Confirmed: the theme folder's id becomes the user's selection. */
-pub fn select(ui: &HomeWindow, path: String) {
+pub fn select(ui: &HomeWindow, path: String, mood: String) {
     let user = ui.get_active_user_id().to_string();
     let id = path.rsplit('/').next().unwrap_or("").to_owned();
     let weak = ui.as_weak();
     thread::spawn(move || {
-        let _ = tool(&["select", &user, &id]);
+        let _ = tool(&["select", &user, &id, &mood]);
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
                 apply_active(&ui);
@@ -1221,6 +1087,51 @@ pub fn select(ui: &HomeWindow, path: String) {
 }
 
 /* ------------------------------------------------------------ gallery */
+
+/* One colour variant of a card: a mood of the theme or, on nuubOS's card,
+ * one of the built-in colour themes (their own ids since 1.0). */
+#[derive(Clone)]
+struct Variant {
+    path: String,
+    /* "" = the theme's first mood. */
+    mood: String,
+    name: String,
+    accent: Color,
+    background: Color,
+}
+
+thread_local! {
+    /* The colour variants of the gallery's cards, card by card, and the one
+     * shown on each (none for the catalogue's). */
+    static VARIANTS: std::cell::RefCell<Vec<(Vec<Variant>, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/* The tokens of one mood of a compiled theme ("" = its first). */
+fn mood_tokens(path: &str, mood: &str) -> String {
+    let own = format!("{path}/compiled/tokens-{mood}.conf");
+    if !mood.is_empty() && std::path::Path::new(&own).is_file() { own } else { tokens_file(path) }
+}
+
+/* A theme's moods in its own order. */
+fn variants_of(path: &str, manifest: &str) -> Vec<Variant> {
+    let moods = kv(manifest, "moods").unwrap_or_default();
+    moods
+        .split(',')
+        .filter(|m| !m.is_empty())
+        .map(|m| {
+            let tokens = std::fs::read_to_string(mood_tokens(path, m)).unwrap_or_default();
+            let col = |k: &str, d: u8| kv(&tokens, k).and_then(|v| parse_color(v.trim())).unwrap_or(Color::from_rgb_u8(d, d, d));
+            let name = kv(manifest, &format!("mood.{m}.name")).unwrap_or_else(|| m.to_owned());
+            Variant {
+                path: path.to_owned(),
+                mood: m.to_owned(),
+                name: name.strip_prefix("nuubOS ").unwrap_or(&name).to_owned(),
+                accent: col("accent", 0x90),
+                background: col("background", 0x10),
+            }
+        })
+        .collect()
+}
 
 /* What a gallery card needs, read off the UI thread (pictures decoded and
  * scaled to the card's size there too). */
@@ -1261,9 +1172,10 @@ fn card_image(p: &Option<(u32, u32, Vec<u8>)>) -> (slint::Image, bool) {
     }
 }
 
-fn card_source(path: &str, class: &str, current: bool) -> Option<CardSource> {
+fn card_source(path: &str, mood: &str, class: &str, current: bool) -> Option<CardSource> {
     let manifest = std::fs::read_to_string(format!("{path}/compiled/manifest.conf")).ok()?;
-    let tokens = load(&tokens_file(path));
+    let tokens = load(&mood_tokens(path, mood));
+    let first = kv(&manifest, "moods").is_none_or(|m| mood.is_empty() || m.split(',').next() == Some(mood));
     let tok = |k: &str| {
         tokens.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
             .or_else(|| DEFAULTS.iter().find(|(n, _)| *n == k).map(|(_, v)| (*v).to_owned()))
@@ -1277,9 +1189,11 @@ fn card_source(path: &str, class: &str, current: bool) -> Option<CardSource> {
     /* A picture of Home wearing the theme: the built-ins carry one per
      * screen shape (tools/theme-art/previews.sh), else the theme's own
      * preview; without either the card draws a miniature from its colours. */
-    let preview = card_picture(&format!("{path}/previews/{class}.jpg"), 720)
+    let preview = if first { format!("{path}/previews/{class}.jpg") } else { format!("{path}/previews/{class}-{mood}.jpg") };
+    let preview = card_picture(&preview, 720)
         .or_else(|| {
             kv(&manifest, "preview")
+                .filter(|_| first)
                 .filter(|p| !p.is_empty())
                 .and_then(|rel| card_picture(&format!("{path}/{rel}"), 480))
         });
@@ -1298,7 +1212,14 @@ fn card_source(path: &str, class: &str, current: bool) -> Option<CardSource> {
     })
 }
 
-fn card_data(ui: &HomeWindow, c: &CardSource) -> ThemeCardData {
+fn card_data(ui: &HomeWindow, c: &CardSource, variants: &[Variant], shown: usize) -> ThemeCardData {
+    let several = variants.len() > 1;
+    let swatches: Vec<crate::ThemeSwatch> = variants
+        .iter()
+        .filter(|_| several)
+        .enumerate()
+        .map(|(i, v)| crate::ThemeSwatch { accent: v.accent, bg: v.background, shown: i == shown })
+        .collect();
     let (preview, has_preview) = card_image(&c.preview);
     let (picture, has_picture) = card_image(&c.picture);
     let badge = if c.current {
@@ -1314,6 +1235,8 @@ fn card_data(ui: &HomeWindow, c: &CardSource) -> ThemeCardData {
         author: c.author.clone().into(),
         description: c.description.clone().into(),
         badge: badge.into(),
+        variant: variants.get(shown).filter(|_| several).map(|v| v.name.clone()).unwrap_or_default().into(),
+        swatches: slint::ModelRc::new(VecModel::from(swatches)),
         current: c.current,
         store: c.store,
         preview,
@@ -1331,7 +1254,10 @@ fn card_data(ui: &HomeWindow, c: &CardSource) -> ThemeCardData {
 }
 
 /* General → Theme: the gallery, opened on the user's theme; the
- * catalogue's themes not installed join at the end when it arrives. */
+ * catalogue's themes not installed join at the end when it arrives. One
+ * card per theme: up/down go through its colour variants (Discord
+ * crathiin 2026-12), and nuubOS's card has the built-in
+ * colour themes as its own. */
 pub fn open_gallery(ui: &HomeWindow) {
     let user = ui.get_active_user_id().to_string();
     let (class, ..) = class(ui);
@@ -1339,31 +1265,120 @@ pub fn open_gallery(ui: &HomeWindow) {
     let weak = ui.as_weak();
     thread::spawn(move || {
         let list = tool(&["list"]);
-        let current = tool(&["selected", &user]);
-        let current = current.lines().find_map(|l| l.strip_prefix("id=")).unwrap_or("nuubos").to_owned();
+        let current = CurrentTheme::of(&user);
         let mut ids = Vec::new();
-        let cards: Vec<CardSource> = list
-            .lines()
-            .filter_map(|l| l.strip_prefix("theme="))
-            .filter_map(|v| {
-                let f: Vec<&str> = v.split('\t').collect();
-                if f.len() < 6 {
-                    return None;
-                }
-                ids.push(f[0].to_owned());
-                card_source(f[5], class, f[0] == current)
+        let mut groups: Vec<Vec<Variant>> = Vec::new();
+        let mut colours: Vec<Variant> = Vec::new();
+        let mut base = None;
+        for v in list.lines().filter_map(|l| l.strip_prefix("theme=")) {
+            let f: Vec<&str> = v.split('\t').collect();
+            if f.len() < 6 {
+                continue;
+            }
+            ids.push(f[0].to_owned());
+            let manifest = std::fs::read_to_string(format!("{}/compiled/manifest.conf", f[5])).unwrap_or_default();
+            let variants = variants_of(f[5], &manifest);
+            if variants.is_empty() {
+                continue;
+            }
+            /* Built in and colours only: a variant of nuubOS's look. */
+            if f[4] == "1" && kv(&manifest, "format").as_deref() == Some("1") {
+                colours.extend(variants);
+                continue;
+            }
+            if f[0] == "nuubos" {
+                base = Some(groups.len());
+            }
+            groups.push(variants);
+        }
+        match base {
+            Some(i) => groups[i].extend(colours),
+            None => groups.extend(colours.into_iter().map(|v| vec![v])),
+        }
+        let groups: Vec<(Vec<Variant>, usize)> = groups
+            .into_iter()
+            .map(|g| {
+                let shown = g.iter().position(|v| current.is(v)).unwrap_or(0);
+                (g, shown)
             })
             .collect();
+        let (groups, cards): (Vec<_>, Vec<_>) = groups
+            .into_iter()
+            .filter_map(|(g, shown)| {
+                let c = card_source(&g[shown].path, &g[shown].mood, class, current.is(&g[shown]))?;
+                Some(((g, shown), c))
+            })
+            .unzip();
         let shown = weak.clone();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = shown.upgrade() else { return };
             let index = cards.iter().position(|c| c.current).unwrap_or(0);
-            let rows: Vec<ThemeCardData> = cards.iter().map(|c| card_data(&ui, c)).collect();
+            let rows: Vec<ThemeCardData> = cards.iter().zip(&groups).map(|(c, (g, shown))| card_data(&ui, c, g, *shown)).collect();
+            VARIANTS.with(|v| *v.borrow_mut() = groups);
             ui.set_theme_gallery(slint::ModelRc::new(VecModel::from(rows)));
             ui.set_theme_gallery_index(index as i32);
             ui.set_theme_gallery_open(true);
         });
         gallery_store_entries(weak, ids);
+    });
+}
+
+/* The theme and mood the user wears. */
+struct CurrentTheme {
+    path: String,
+    mood: String,
+}
+
+impl CurrentTheme {
+    fn of(user: &str) -> Self {
+        let out = tool(&["selected", user]);
+        CurrentTheme { path: kv(&out, "path").unwrap_or_default(), mood: kv(&out, "mood").unwrap_or_default() }
+    }
+
+    /* No mood chosen is the theme's first. */
+    fn is(&self, v: &Variant) -> bool {
+        let first = || {
+            let m = std::fs::read_to_string(format!("{}/compiled/manifest.conf", v.path)).unwrap_or_default();
+            kv(&m, "moods").and_then(|m| m.split(',').next().map(str::to_owned)).unwrap_or_default()
+        };
+        v.path == self.path && (v.mood == self.mood || (self.mood.is_empty() && v.mood == first()))
+    }
+}
+
+/* Up/down: the next or previous colour variant of the card in the middle.
+ * Its name and dot change at once, its picture when it is decoded. */
+fn gallery_variant(ui: &HomeWindow, index: usize, step: isize) {
+    let Some((variants, shown)) = VARIANTS.with(|v| {
+        let mut v = v.borrow_mut();
+        let (g, shown) = v.get_mut(index)?;
+        let next = shown.checked_add_signed(step).filter(|n| *n < g.len())?;
+        *shown = next;
+        Some((g.clone(), next))
+    }) else { return };
+    let model = ui.get_theme_gallery();
+    if let Some(mut card) = model.row_data(index) {
+        card.variant = variants[shown].name.clone().into();
+        for i in 0..card.swatches.row_count() {
+            if let Some(mut s) = card.swatches.row_data(i) {
+                s.shown = i == shown;
+                card.swatches.set_row_data(i, s);
+            }
+        }
+        model.set_row_data(index, card);
+    }
+    let (class, ..) = class(ui);
+    let user = ui.get_active_user_id().to_string();
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let v = &variants[shown];
+        let Some(card) = card_source(&v.path, &v.mood, class, CurrentTheme::of(&user).is(v)) else { return };
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            /* Another press came meanwhile: its own card follows. */
+            if VARIANTS.with(|v| v.borrow().get(index).map(|(_, s)| *s)) == Some(shown) && ui.get_theme_gallery_open() {
+                ui.get_theme_gallery().set_row_data(index, card_data(&ui, &card, &variants, shown));
+            }
+        });
     });
 }
 
@@ -1407,7 +1422,7 @@ fn gallery_store_entries(weak: slint::Weak<HomeWindow>, ids: Vec<String>) {
         }
         let model = ui.get_theme_gallery();
         let mut rows: Vec<ThemeCardData> = (0..model.row_count()).filter_map(|i| model.row_data(i)).collect();
-        rows.extend(cards.iter().map(|c| card_data(&ui, c)));
+        rows.extend(cards.iter().map(|c| card_data(&ui, c, &[], 0)));
         ui.set_theme_gallery(slint::ModelRc::new(VecModel::from(rows)));
     });
 }
@@ -1418,11 +1433,13 @@ pub fn gallery_action(ui: &HomeWindow, action: &str) {
     let index = ui.get_theme_gallery_index();
     match action {
         "menu_back" if !STORE_BUSY.load(Ordering::SeqCst) => ui.set_theme_gallery_open(false),
-        "menu_left" | "menu_up" | "page_prev" if index > 0 => {
+        "menu_up" => gallery_variant(ui, index.max(0) as usize, -1),
+        "menu_down" => gallery_variant(ui, index.max(0) as usize, 1),
+        "menu_left" | "page_prev" if index > 0 => {
             ui.set_theme_gallery_index(index - 1);
             ui.set_theme_gallery_status("".into());
         }
-        "menu_right" | "menu_down" | "page_next" if index + 1 < count => {
+        "menu_right" | "page_next" if index + 1 < count => {
             ui.set_theme_gallery_index(index + 1);
             ui.set_theme_gallery_status("".into());
         }
@@ -1433,8 +1450,9 @@ pub fn gallery_action(ui: &HomeWindow, action: &str) {
             } else if card.store {
                 gallery_get(ui, card.value.to_string());
             } else {
+                let mood = VARIANTS.with(|v| v.borrow().get(index.max(0) as usize).map(|(g, s)| g[*s].mood.clone()));
                 ui.set_theme_gallery_open(false);
-                select(ui, card.value.to_string());
+                select(ui, card.value.to_string(), mood.unwrap_or_default());
             }
         }
         _ => {}

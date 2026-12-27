@@ -199,6 +199,8 @@ static const char *in_ports(const char *sub)
 #define HOME_DIR in_ports("/.nuubos/home")
 #define PREVIOUS_DIR in_ports("/.nuubos/previous")
 #define PORTS_CONF in_ports("/.nuubos/nuubos.conf")
+/* Script names of the ports whose Menu button is the game's (MENU_KEY). */
+#define MENU_KEY_FILE in_ports("/.nuubos/menu-button")
 /* The SD2 card is mounted noexec: a session's view of its ports folder is
  * a bind of it here with exec (still nosuid, nodev), for the sandbox only. */
 #define SD2_PORTS_MOUNT RUN_ROOT "/ports-sd2"
@@ -334,6 +336,7 @@ struct session {
 	char port[256];     /* script name of the port */
 	char game[17];      /* its library game id, "" for LAUNCH by name */
 	bool paused;
+	bool menu_key;      /* the Menu button is the port's (MENU_KEY) */
 	bool user_quit;
 	long long kill_ms;  /* cgroup.kill after SIGTERM, 0 when none */
 	long long battery_ms; /* next BATTERY_FILE refresh, 0 when none */
@@ -637,6 +640,47 @@ static int save_conf(void)
 	return 0;
 }
 
+static bool menu_key_get(const char *port)
+{
+	char line[300];
+	bool on = false;
+	FILE *fp = fopen(MENU_KEY_FILE, "r");
+
+	if (!fp)
+		return false;
+	while (!on && fgets(line, sizeof(line), fp)) {
+		line[strcspn(line, "\n")] = '\0';
+		on = !strcmp(line, port);
+	}
+	fclose(fp);
+	return on;
+}
+
+static int menu_key_set(const char *port, bool on)
+{
+	char tmp[PATH_MAX], line[300];
+	FILE *in, *out;
+
+	snprintf(tmp, sizeof(tmp), "%s.tmp", MENU_KEY_FILE);
+	if (!ports_root[0] || mkdir_p(STATE_DIR) != 0 || !(out = fopen(tmp, "w")))
+		return -1;
+	in = fopen(MENU_KEY_FILE, "r");
+	while (in && fgets(line, sizeof(line), in)) {
+		line[strcspn(line, "\n")] = '\0';
+		if (line[0] && strcmp(line, port))
+			fprintf(out, "%s\n", line);
+	}
+	if (in)
+		fclose(in);
+	if (on)
+		fprintf(out, "%s\n", port);
+	if (fclose(out) != 0 || rename(tmp, MENU_KEY_FILE) != 0) {
+		unlink(tmp);
+		return -1;
+	}
+	return 0;
+}
+
 /* The PortMaster page's Ports on SD2 (GitHub #21). */
 static bool location_sd2(void)
 {
@@ -929,6 +973,7 @@ static char *build_status(size_t *len_out)
 	APPEND("session_port=%s\n", session.state == SESSION_IDLE ? "" : session.port);
 	APPEND("session_game=%s\n", session.state == SESSION_IDLE ? "" : session.game);
 	APPEND("paused=%d\n", session.paused ? 1 : 0);
+	APPEND("menu_key=%d\n", session.state != SESSION_IDLE && session.menu_key ? 1 : 0);
 	APPEND("portmaster=%s\n", pm_version[0] ? "installed" : "absent");
 	APPEND("portmaster_version=%s\n", pm_version);
 	APPEND("portmaster_latest=%s\n", pm_latest);
@@ -1144,6 +1189,15 @@ static int input_gamepads_on(bool guide)
 	}
 	(void)fcntl(fd, F_SETFL, O_NONBLOCK);
 	return fd;
+}
+
+/* Its OK line is skipped by process_input_link(). */
+static void input_menu_key(void)
+{
+	const char *line = session.menu_key ? "MENUKEY game\n" : "MENUKEY system\n";
+
+	if (session.input_fd >= 0)
+		(void)write_all(session.input_fd, line, strlen(line));
 }
 
 /* One request to libraryd, its first line back ("" on failure). */
@@ -2251,6 +2305,9 @@ static const char *launch_session(const char *port)
 	}
 	session.portmaster = port == NULL;
 	copy_text(session.port, sizeof(session.port), port ? port : "");
+	session.menu_key = port && menu_key_get(port);
+	if (session.menu_key)
+		input_menu_key();
 	log_msg("portsd: session %s pid=%d", port ? port : "PortMaster", (int)pid);
 	return NULL;
 }
@@ -2635,6 +2692,8 @@ static void process_input_link(void)
 		close(session.input_fd);
 		used = 0;
 		session.input_fd = input_gamepads_on(input_guide);
+		if (session.menu_key)
+			input_menu_key();
 		return;
 	}
 	/* Quit (H + Start) ends the port like a game; the other emulation
@@ -3585,6 +3644,22 @@ static void handle_command(struct client *c, char *line)
 		usleep(120000);
 		(void)write_all(session.input_fd, "PADPRESS 0\n", 11);
 		reply(c, "OK\n");
+	} else if (!strcmp(line, "MENU_KEY") && argc == 1) {
+		/* The running port's Menu button: 1 a short press is the game's
+		 * own menu button and holding opens the Quick Menu, 0 the Quick
+		 * Menu as everywhere. Kept for the port, on its card. */
+		if (session.state != SESSION_RUNNING || !session.port[0]) {
+			reply(c, "ERR no-session\n");
+			return;
+		}
+		if (menu_key_set(session.port, args[0][0] == '1') != 0) {
+			reply(c, "ERR write\n");
+			return;
+		}
+		session.menu_key = args[0][0] == '1';
+		input_menu_key();
+		reply(c, "OK\n");
+		notify_subscribers();
 	} else if (!strcmp(line, "QUIT")) {
 		if (session.state != SESSION_RUNNING) {
 			reply(c, "ERR no-session\n");

@@ -211,6 +211,7 @@
 #endif
 #define DOWNLOADED_CORES USERDATA "/retroarch/cores"
 #define BIOS_DIR USERDATA "/bios"
+#define USER_SHADERS USERDATA "/shaders" /* user_filter() */
 #define CHEATS_DIR USERDATA "/cheats"
 /* The libretro cheat collection (nuubos-libretroctl cheats update): an
  * archive with an index of its files; the files of a game played are
@@ -659,7 +660,7 @@ struct game_overrides {
 	 * factor, a modest crop instead of a bigger margin) or "off" (no
 	 * integer snapping). */
 	char scaling[16];
-	char filter[16];
+	char filter[128]; /* valid_filter() */
 	char accuracy[16];
 	char cheat_file[PATH_MAX];
 	char cheats[512];
@@ -3288,8 +3289,86 @@ static bool valid_scaling(const char *v)
 	       !strcmp(v, "off");
 }
 
+/*
+ * The user's own shaders (Discord K1aus 2026-12): RetroArch presets copied
+ * into USER_SHADERS, folders included, are Video Filters named "user:<path
+ * without extension>"; .slangp is Vulkan's, .glslp GL's.
+ */
+#define USER_FILTER "user:"
+#define USER_FILTER_MAX 200
+
+static bool user_filter(const char *v)
+{
+	return !strncmp(v, USER_FILTER, strlen(USER_FILTER));
+}
+
+static bool user_filter_file(const char *v, bool vulkan, char *out, size_t size)
+{
+	int n = snprintf(out, size, USER_SHADERS "/%s.%s", v + strlen(USER_FILTER),
+			 vulkan ? "slangp" : "glslp");
+
+	return n > 0 && (size_t)n < size && file_exists(out);
+}
+
+struct user_filters {
+	char *names[USER_FILTER_MAX];
+	int count;
+	bool slang;
+};
+
+/* sub is "" or "<folder>/". */
+static void user_filters_add(struct user_filters *l, const char *sub, int depth)
+{
+	char path[PATH_MAX], rel[PATH_MAX];
+	struct dirent *de;
+	struct stat st;
+	DIR *dir;
+
+	snprintf(path, sizeof(path), USER_SHADERS "/%s", sub);
+	dir = opendir(path);
+	while (dir && (de = readdir(dir)) != NULL) {
+		size_t len = strlen(de->d_name);
+		const char *dot = strrchr(de->d_name, '.');
+		int i = 0;
+
+		if (de->d_name[0] == '.' ||
+		    snprintf(rel, sizeof(rel), "%s%s", sub, de->d_name) >= (int)sizeof(rel) ||
+		    snprintf(path, sizeof(path), USER_SHADERS "/%s", rel) >= (int)sizeof(path) ||
+		    stat(path, &st) != 0)
+			continue;
+		if (S_ISDIR(st.st_mode)) {
+			len = strlen(rel);
+			if (depth < 3 && len + 1 < sizeof(rel)) {
+				memcpy(rel + len, "/", 2);
+				user_filters_add(l, rel, depth + 1);
+			}
+			continue;
+		}
+		if (!dot || !(!strcasecmp(dot, ".glslp") || (l->slang && !strcasecmp(dot, ".slangp"))))
+			continue;
+		rel[strlen(rel) - (len - (size_t)(dot - de->d_name))] = '\0';
+		if (strlen(rel) + strlen(USER_FILTER) >= sizeof(((struct game_overrides *)0)->filter))
+			continue;
+		for (; i < l->count && strcasecmp(l->names[i], rel) < 0; i++)
+			;
+		/* The same preset for the other driver is one filter. */
+		if (l->count == USER_FILTER_MAX || (i < l->count && !strcmp(l->names[i], rel)))
+			continue;
+		memmove(&l->names[i + 1], &l->names[i], (size_t)(l->count - i) * sizeof(l->names[0]));
+		l->names[i] = strdup(rel);
+		if (!l->names[i])
+			abort();
+		l->count++;
+	}
+	if (dir)
+		closedir(dir);
+}
+
 static bool valid_filter(const char *v)
 {
+	if (user_filter(v))
+		return v[strlen(USER_FILTER)] && v[strlen(USER_FILTER)] != '/' && !strstr(v, "..") &&
+		       strlen(v) < sizeof(((struct game_overrides *)0)->filter);
 	return !strcmp(v, "sharp") || !strcmp(v, "smooth") || !strcmp(v, "pixel") ||
 	       !strcmp(v, "grid");
 }
@@ -4267,7 +4346,7 @@ static bool theme_shader(const struct theme_game *g, char *out, size_t size, flo
 	const char *s = theme_get(g, "shader.strength");
 
 	*strength = s ? (float)atof(s) : -1.0f;
-	if (!id || !(valid_filter(id) || !strcmp(id, "crt")))
+	if (!id || user_filter(id) || !(valid_filter(id) || !strcmp(id, "crt")))
 		return false;
 	copy_text(out, size, id);
 	return true;
@@ -5059,7 +5138,15 @@ static bool session_vulkan(const char *ra_dir, const char *core, const char *con
 {
 	if (!vulkan_core(core) || !strcmp(video, "gl"))
 		return false;
-	if (!strcmp(video, "vulkan") || filter[0])
+	if (!strcmp(video, "vulkan"))
+		return true;
+	if (user_filter(filter)) {
+		char path[PATH_MAX];
+
+		return user_filter_file(filter, true, path, sizeof(path)) ||
+		       !user_filter_file(filter, false, path, sizeof(path));
+	}
+	if (filter[0])
 		return true;
 	return session_wants_vulkan(ra_dir, core, content);
 }
@@ -5153,7 +5240,8 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	static struct theme_game theme;
 	char theme_filter[16] = "";
 	float theme_strength = -1.0f;
-	const char *filter = o->filter;
+	const char *filter;
+	struct game_overrides fallback;
 	/* Always nuubOS's: the axis and Picture Position. The others are
 	 * preferences (pref_key). */
 	static const char *const keys[] = {
@@ -5175,6 +5263,16 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 
 	for (int i = 0; keys[i]; i++)
 		remember_key(keys[i]);
+	/* A preset of the user's gone from the card, or for the other driver:
+	 * as if no filter was chosen. */
+	if (user_filter(o->filter) &&
+	    (!has_gpu() || !user_filter_file(o->filter, session.vulkan, user_preset, sizeof(user_preset)))) {
+		log_msg("emud: no shader for %s here", o->filter);
+		fallback = *o;
+		fallback.filter[0] = '\0';
+		o = &fallback;
+	}
+	filter = o->filter;
 	system_screen(session.system, screen, sizeof(screen));
 	crt = session.settings.crt && !strcmp(screen, "crt") && !o->filter[0];
 	/* The theme's shader stands in for nuubOS's default one only: never
@@ -5267,7 +5365,10 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	 * 0.55 used there since 2026-10-17 answered scanlines that were missing
 	 * because crt.glsl dropped them at exactly 2x (user, 2026-10-24: 0.25 at
 	 * 540 lines "ora meglio decisamente"). */
-	if (!o->filter[0] && user_shader_preset(ra_dir, session.core, session.content, o->video,
+	if (user_filter(filter)) {
+		copy_text(shader, sizeof(shader), user_preset);
+		custom = true;
+	} else if (!o->filter[0] && user_shader_preset(ra_dir, session.core, session.content, o->video,
 						 user_preset, sizeof(user_preset))) {
 		log_msg("emud: the user's RetroArch shader preset %s", user_preset);
 		copy_text(shader, sizeof(shader), user_preset);
@@ -8323,7 +8424,8 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 	}
 	available_cores(system, cores, sizeof(cores));
 	if (!strcmp(verb, "GAME_SETTINGS") || !strcmp(verb, "SYSTEM_SETTINGS")) {
-		char out[4096];
+		static char out[4096 + USER_FILTER_MAX * 160];
+		struct user_filters own = { 0 };
 		char remap[512], system_remap[512];
 		char accuracy_default[16];
 		char fs_default[16] = "", exe[PATH_MAX];
@@ -8419,7 +8521,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       "system_core=%s\nsystem_aspect=%s\nsystem_scaling=%s\nsystem_filter=%s\nsystem_accuracy=%s\n"
 			       "system_pak=%s\nsystem_resolution=%s\nsystem_frameskip=%s\nsystem_video=%s\n"
 			       "games=%d\n"
-			       "pad=%s\nremap=%s\nsystem_remap=%s\n%send=1\n",
+			       "pad=%s\nremap=%s\nsystem_remap=%s\n%s",
 			       effective, def_core, o.core, cores, o.aspect, o.scaling, o.filter,
 			       filter_default,
 			       !strcmp(effective, MELONDS_NUUBOS) || flycast_core(effective),
@@ -8433,6 +8535,18 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       sys.accuracy, sys.n64_pak, sys.resolution, sys.frameskip, sys.video,
 			       scope_system ? system_games(user, system, false) : 0,
 			       system_pad(system), remap, system_remap, names);
+		if (has_gpu() && !native_core(effective) && !standalone_core(effective, exe, sizeof(exe)) &&
+		    strncmp(effective, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX))) {
+			own.slang = vulkan_core(effective);
+			user_filters_add(&own, "", 0);
+		}
+		for (int i = 0; i < own.count; i++) {
+			if (len > 0 && (size_t)len < sizeof(out))
+				len += snprintf(out + len, sizeof(out) - (size_t)len, "user_filter=%s\n", own.names[i]);
+			free(own.names[i]);
+		}
+		if (len > 0 && (size_t)len < sizeof(out))
+			len += snprintf(out + len, sizeof(out) - (size_t)len, "end=1\n");
 		if (len > 0 && write_all(c->fd, out, (size_t)len) != 0)
 			close_client(c);
 		return;
@@ -9563,6 +9677,7 @@ int main(void)
 	}
 	log_msg("emud: started pid=%ld", (long)getpid());
 	sync_low_latency(); /* a mark left by a crashed emud */
+	(void)mkdir_p(USER_SHADERS);
 	if (mkdir_p(BIOS_DIR) == 0) {
 		ensure_pico8_folder();
 		start_system_seed();

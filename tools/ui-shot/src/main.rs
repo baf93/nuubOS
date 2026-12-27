@@ -458,14 +458,18 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     /* PortMaster port (EPIC-058): Resume and Quit Game; PortMaster's own
      * interface: Quit PortMaster. */
     qm.set_port_section_visible(true);
-    for (name, sel, portmaster) in [("qm_port", 44, false), ("qm_portmaster", 45, true)] {
+    for (name, sel, portmaster) in [("qm_port", 57, false), ("qm_portmaster", 45, true)] {
         qm.set_port_portmaster(portmaster);
+        qm.set_port_game_menu(!portmaster);
+        qm.set_port_menu_key(!portmaster);
         qm.set_selected_index(sel);
         for (w, h) in sizes {
             shot(win, w, h, name);
         }
     }
     qm.set_port_portmaster(false);
+    qm.set_port_game_menu(false);
+    qm.set_port_menu_key(false);
     qm.set_port_section_visible(false);
     /* RetroArch's own menu without a game (the RetroArch app). */
     qm.set_ra_section_visible(true);
@@ -2829,6 +2833,7 @@ fn main() {
         let card = |name: &str, author: &str, desc: &str, badge: &str, cur: bool, store: bool, pic: Option<slint::Image>, bg: u32, sf: u32, ac: u32, r: f32| ThemeCardData {
             value: name.into(), name: name.into(), author: author.into(), description: desc.into(), badge: badge.into(),
             current: cur, store, preview: slint::Image::default(), has_preview: false,
+            variant: Default::default(), swatches: Default::default(),
             has_picture: pic.is_some(), picture: pic.unwrap_or_default(), dim: 0.15,
             bg: c(bg), surface: c(sf), accent: c(ac), text: c(0xf5f6f8), text_dim: c(0x8e949d), radius: r,
         };
@@ -2843,12 +2848,25 @@ fn main() {
         for (i, id) in [(0usize, "nuubos"), (1, "jingle"), (2, "ember")] {
             if let (Some(mut c), Ok(img)) = (model.row_data(i), slint::Image::load_from_path(std::path::Path::new(
                 &format!("/workspace/package/nuubos/nuubos-themes/src/themes/{id}/previews/4x3.jpg")))) {
+                /* Colour variants: nuubOS's own twelve, Jingle's two. */
+                let v: &[(u32, u32)] = match id {
+                    "nuubos" => &[(0x3a86ff, 0x0d0e10), (0xa06bff, 0x0e0c12), (0xff6f61, 0x110d0d), (0xe5484d, 0x100b0c),
+                        (0xff7a2f, 0x100d0c), (0xf2b84b, 0x100e0a), (0x9aa0a8, 0x0d0d0e), (0x5b6cff, 0x0c0d13),
+                        (0x2bb8c4, 0x0a0f11), (0x8bbf5a, 0x0c0f0a), (0x4fd1a5, 0x0a100e), (0xf08bb4, 0x110d0f)],
+                    "jingle" => &[(0xe63946, 0x0b1424), (0x3fb37f, 0x0b1a14)],
+                    _ => &[],
+                };
+                c.variant = if id == "jingle" { "Snow".into() } else { "nuubOS".into() };
+                c.swatches = ModelRc::from(Rc::new(VecModel::from(v.iter().enumerate().map(|(i, (a, b))| ThemeSwatch {
+                    accent: slint::Color::from_rgb_u8((a >> 16) as u8, (a >> 8) as u8, *a as u8),
+                    bg: slint::Color::from_rgb_u8((b >> 16) as u8, (b >> 8) as u8, *b as u8), shown: i == 0,
+                }).collect::<Vec<_>>())));
                 c.preview = img;
                 c.has_preview = true;
                 model.set_row_data(i, c);
             }
         }
-        ui.set_theme_gallery_index(1);
+        ui.set_theme_gallery_index(0);
         ui.set_settings_open(true);
         ui.set_theme_gallery_open(true);
     })));
@@ -2862,13 +2880,17 @@ fn main() {
         }
         let base = list.split_whitespace().find(|d| d.ends_with("/nuubos")).unwrap_or("").to_owned();
         let original: Vec<HomeCard> = ui.get_home_recent().iter().collect();
-        for dir in list.split_whitespace() {
-            let id = dir.rsplit('/').next().unwrap_or("theme");
+        /* "<dir>#<mood>": a colour variant, preview_<id>-<mood>. */
+        for entry in list.split_whitespace() {
+            let (dir, mood) = entry.split_once('#').unwrap_or((entry, ""));
+            let id = &dir.rsplit('/').next().unwrap_or("theme").to_owned();
+            let id = if mood.is_empty() { id.clone() } else { format!("{id}-{mood}") };
+            let file = if mood.is_empty() { themes::tokens_file(dir) } else { format!("{dir}/compiled/tokens-{mood}.conf") };
             /* nuubOS's own look first: what a theme leaves out is the default. */
             if !base.is_empty() {
                 themes::apply(&ui, &themes::load(&themes::tokens_file(&base)));
             }
-            themes::apply(&ui, &themes::load(&themes::tokens_file(dir)));
+            themes::apply(&ui, &themes::load(&file));
             /* The theme may give every game card one shape (library.rs
              * game_card): the Recently Played cards again, laid out anew. */
             let mut cards = original.clone();

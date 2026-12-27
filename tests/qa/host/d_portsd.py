@@ -10,7 +10,7 @@ missing ports or games refused; the third-party applications of the image
 failure, launch checks (absent, profile, its config folder), remove. Real
 port sessions (sandbox, mounts,
 pause/resume) are the console's (PORT-1)."""
-# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER daemon:portsd:RT_INSTALL daemon:portsd:RT_CANCEL daemon:portsd:RT_REMOVE daemon:portsd:LAUNCH_APP daemon:portsd:LAUNCH_EMULATOR daemon:portsd:APP_CHECK daemon:portsd:APP_INSTALL daemon:portsd:APP_CANCEL daemon:portsd:APP_REMOVE daemon:portsd:GAME_MENU
+# covers: daemon:portsd:STATUS daemon:portsd:SUBSCRIBE daemon:portsd:MEDIA_ACCESS daemon:portsd:PM_CHECK daemon:portsd:PM_INSTALL daemon:portsd:PM_CANCEL daemon:portsd:PM_REMOVE daemon:portsd:PM_ROLLBACK daemon:portsd:PM_AUTO_UPDATE daemon:portsd:LOCATION daemon:portsd:REFRESH daemon:portsd:PRE_POWER daemon:portsd:RT_INSTALL daemon:portsd:RT_CANCEL daemon:portsd:RT_REMOVE daemon:portsd:LAUNCH_APP daemon:portsd:LAUNCH_EMULATOR daemon:portsd:APP_CHECK daemon:portsd:APP_INSTALL daemon:portsd:APP_CANCEL daemon:portsd:APP_REMOVE daemon:portsd:GAME_MENU daemon:portsd:MENU_KEY
 import os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lib'))
 import sandbox  # noqa: E402
@@ -106,6 +106,8 @@ try:
     check('LOCATION sd2 without a card refused', c('LOCATION', 'sd2').startswith('ERR card'))
     check('LOCATION bad value refused', c('LOCATION', 'moon').startswith('ERR location'))
     check('REFRESH', c('REFRESH') == 'OK\n')
+    check('MENU_KEY without a session refused', c('MENU_KEY', '1').startswith('ERR no-session')
+          and kv(c('STATUS'), 'menu_key') == '0')
     for cmd in ('PAUSE', 'RESUME', 'QUIT', 'GAME_MENU'):
         check('%s without a session refused' % cmd, c(cmd).startswith('ERR no-session'))
     check('LAUNCH a missing port refused', c('LAUNCH', 'nope.sh').startswith('ERR'))

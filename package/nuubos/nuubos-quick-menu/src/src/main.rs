@@ -85,8 +85,11 @@ const PORT_QUIT_ROW: i32 = 45;
  * the Quick Menu's, so this row taps the game's own menu button (the
  * gamepad's guide, portsd GAME_MENU) after the port resumes. */
 const PORT_MENU_ROW: i32 = 56;
+/* Hold Menu for Quick Menu: a short press is then the port's (portsd
+ * MENU_KEY). */
+const PORT_MENU_KEY_ROW: i32 = 57;
 fn is_port_row(index: i32) -> bool {
-    (PORT_RESUME_ROW..=PORT_QUIT_ROW).contains(&index) || index == PORT_MENU_ROW
+    (PORT_RESUME_ROW..=PORT_QUIT_ROW).contains(&index) || index == PORT_MENU_ROW || index == PORT_MENU_KEY_ROW
 }
 const WEB_SOCKET: &str = "/run/nuubos/webd.sock";
 
@@ -4194,6 +4197,7 @@ struct PortState {
     portmaster: bool,
     /* A PortMaster port: its pads have the guide button (Game Menu row) */
     game_menu: bool,
+    menu_key: bool,
 }
 
 fn port_state_from(reply: &str) -> PortState {
@@ -4202,6 +4206,7 @@ fn port_state_from(reply: &str) -> PortState {
         running,
         portmaster: running && reply.lines().any(|line| line == "session=portmaster"),
         game_menu: running && reply.lines().any(|line| line == "session=port"),
+        menu_key: reply.lines().any(|line| line == "menu_key=1"),
     }
 }
 
@@ -4247,11 +4252,12 @@ fn apply_port_running(ui: &QuickMenuWindow, port: PortState) {
     }
     if !port.running && is_port_row(ui.get_selected_index()) {
         ui.set_selected_index(3);
-    } else if !port.game_menu && ui.get_selected_index() == PORT_MENU_ROW {
+    } else if !port.game_menu && matches!(ui.get_selected_index(), PORT_MENU_ROW | PORT_MENU_KEY_ROW) {
         ui.set_selected_index(PORT_RESUME_ROW);
     }
     ui.set_port_portmaster(port.portmaster);
     ui.set_port_game_menu(port.game_menu);
+    ui.set_port_menu_key(port.menu_key);
     ui.set_port_section_visible(port.running);
 }
 
@@ -5434,7 +5440,7 @@ fn selectable_menu_indices(ui: &QuickMenuWindow) -> Vec<i32> {
     }
     if ui.get_port_section_visible() {
         if ui.get_port_game_menu() {
-            indices.extend_from_slice(&[PORT_RESUME_ROW, PORT_MENU_ROW, PORT_QUIT_ROW]);
+            indices.extend_from_slice(&[PORT_RESUME_ROW, PORT_MENU_ROW, PORT_MENU_KEY_ROW, PORT_QUIT_ROW]);
         } else {
             indices.extend_from_slice(&[PORT_RESUME_ROW, PORT_QUIT_ROW]);
         }
@@ -6805,6 +6811,17 @@ fn handle_event(
             && ui.get_selected_index() == 24 =>
         {
             web_command(if event.action == "menu_left" { "ZOOM_OUT" } else { "ZOOM_IN" });
+        }
+        "menu_confirm" if *mapped
+            && !ui.get_lifecycle_active()
+            && ui.get_port_section_visible()
+            && ui.get_selected_index() == PORT_MENU_KEY_ROW =>
+        {
+            let on = !ui.get_port_menu_key();
+            ui.set_port_menu_key(on);
+            if let Err(error) = port_command(if on { "MENU_KEY\t1" } else { "MENU_KEY\t0" }) {
+                eprintln!("quick-menu: port MENU_KEY failed={error}");
+            }
         }
         "menu_confirm" if *mapped
             && !ui.get_lifecycle_active()

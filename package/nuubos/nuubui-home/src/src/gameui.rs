@@ -113,6 +113,9 @@ struct Details {
     scaling: String,
     filter: String,
     filter_default: String,
+    /* The user's own shader presets (/userdata/shaders), path without
+     * extension. */
+    user_filters: Vec<String>,
     /* Emulation accuracy (melonDS-nuubOS only): override and default. */
     accuracy_supported: bool,
     accuracy: String,
@@ -408,7 +411,11 @@ fn parse_game_settings(reply: &str, d: &mut Details) {
             "aspect" => d.aspect = value.into(),
             "scaling" => d.scaling = value.into(),
             "filter" => d.filter = value.into(),
-            "filter_default" => d.filter_default = value.into(),
+            "filter_default" => {
+                d.filter_default = value.into();
+                d.user_filters.clear();
+            }
+            "user_filter" => d.user_filters.push(value.into()),
             "accuracy_supported" => d.accuracy_supported = value == "1",
             "accuracy" => d.accuracy = value.into(),
             "accuracy_default" => d.accuracy_default = value.into(),
@@ -605,7 +612,7 @@ fn filter_label(ui: &HomeWindow, v: &str) -> String {
         "crt" => tr(ui, 777, "CRT Effect"),
         /* A RetroArch shader preset the user saved (emud filter_default). */
         "custom" => tr(ui, 1515, "Custom"),
-        _ => String::new(),
+        _ => v.strip_prefix("user:").map(|p| p.rsplit('/').next().unwrap_or(p).to_owned()).unwrap_or_default(),
     }
 }
 
@@ -2151,6 +2158,8 @@ fn open_filter_choice(ui: &HomeWindow) {
     for v in ["sharp", "grid", "smooth", "pixel"] {
         options.push((v.to_owned(), filter_label(ui, v)));
     }
+    /* With its folder: packs have presets of the same name. */
+    options.extend(d.user_filters.iter().map(|p| (format!("user:{p}"), p.replace('/', "  •  "))));
     open_settings_choice(ui, "game-filter", &tr(ui, 527, "Video Filter"), options, &d.filter);
 }
 

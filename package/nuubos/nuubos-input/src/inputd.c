@@ -1806,6 +1806,14 @@ static bool gamepads_on;
  * row taps it through portsd. Only PADPRESS sends it: the physical Menu
  * button stays the Quick Menu's. */
 static bool vpad_guide;
+/* MENUKEY game (a port's option, Discord TraceFractal 2026-12): a short
+ * press of the physical Menu button is the game's guide button, holding it
+ * opens the Quick Menu. Chords work as ever. */
+#define MENU_HOLD_MS 600
+#define MENU_TAP_MS 100
+static bool menu_key_game;
+static long long menu_hold_at; /* when the held button opens the menu, 0 no */
+static long long menu_tap_end; /* when the tapped guide is let go, 0 no */
 static bool vpad_stream_keys;
 /* PADPRESS: buttons the owner holds on player 1 on top of the controller
  * (Steam button sequences sent by nuubos-streamd). */
@@ -2443,6 +2451,8 @@ static void set_gamepads(bool enabled)
 	pad_inject = 0;
 	hotkey_held = false;
 	hotkey_used = false;
+	menu_key_game = false;
+	menu_hold_at = menu_tap_end = 0;
 	ui_mod_held = false;
 	/* Every session starts with its controls as they are (REMAP). */
 	reset_game_remap();
@@ -2690,15 +2700,57 @@ static bool game_modifier_event(const struct input_dev *input,
 		hotkey_used = false;
 		memset(hotkey_axis_down, 0, sizeof(hotkey_axis_down));
 		release_all_vpads();
+		menu_hold_at = menu_key_game && vpad_guide ? monotonic_ms() + MENU_HOLD_MS : 0;
 	} else if (ev->value == 0 && hotkey_held) {
 		hotkey_held = false;
-		if (!hotkey_used) {
+		menu_hold_at = 0;
+		if (!hotkey_used && menu_key_game && vpad_guide) {
+			mapped_press_count++;
+			set_pad_inject(pad_inject | PADPRESS_MODE);
+			menu_tap_end = monotonic_ms() + MENU_TAP_MS;
+		} else if (!hotkey_used) {
 			mapped_press_count++;
 			emit_action_state("quick_menu", "pressed");
 			emit_action_state("quick_menu", "released");
 		}
 	}
 	return true;
+}
+
+/* Milliseconds to the next step of the Menu button in MENUKEY game, -1 none. */
+static int menu_key_timeout_ms(void)
+{
+	long long at = menu_hold_at && (!menu_tap_end || menu_hold_at < menu_tap_end) ?
+		       menu_hold_at : menu_tap_end;
+	long long left;
+
+	if (!at)
+		return -1;
+	left = at - monotonic_ms();
+	return left <= 0 ? 0 : (int)left;
+}
+
+static void menu_key_tick(void)
+{
+	long long now;
+
+	if (!menu_hold_at && !menu_tap_end)
+		return;
+	now = monotonic_ms();
+	if (menu_tap_end && now >= menu_tap_end) {
+		menu_tap_end = 0;
+		set_pad_inject(pad_inject & ~(unsigned int)PADPRESS_MODE);
+	}
+	if (menu_hold_at && now >= menu_hold_at) {
+		menu_hold_at = 0;
+		if (hotkey_held && !hotkey_used && !menu_open) {
+			/* The menu gets the release: nothing stays held. */
+			hotkey_held = false;
+			mapped_press_count++;
+			emit_action_state("quick_menu", "pressed");
+			emit_action_state("quick_menu", "released");
+		}
+	}
 }
 
 /* "stylus <control>": the control of this controller that moves the
@@ -3371,6 +3423,7 @@ static void status_reply(int fd)
 		 "menu_back=%d\n"
 		 "power=%d\n"
 		 "gamepads=%d\n"
+		 "menu_key=%s\n"
 		 "web=%d\n"
 		 "padmaps=%zu\n"
 		 "stylus_control=%s\n",
@@ -3395,6 +3448,7 @@ static void status_reply(int fd)
 		 binding_by_name("menu_back")->code,
 		 binding_by_name("power")->code,
 		 gamepads_on ? 1 : 0,
+		 menu_key_game ? "game" : "system",
 		 web_on ? 1 : 0,
 		 padmap_count,
 		 last_controller[0] && padmap_for(last_controller)
@@ -3514,6 +3568,15 @@ static void handle_command(struct client *client, const char *line)
 	if (strncmp(line, "PADPRESS ", 9) == 0 && client->owns_gamepads) {
 		set_pad_inject((unsigned int)strtoul(line + 9, NULL, 16) &
 			       (PADPRESS_MODE | PADPRESS_SOUTH | PADPRESS_NORTH));
+		(void)write_all(client->fd, "OK\n");
+		return;
+	}
+
+	/* MENUKEY game|system: whose the physical Menu button is. */
+	if ((strcmp(line, "MENUKEY game") == 0 || strcmp(line, "MENUKEY system") == 0) &&
+	    client->owns_gamepads) {
+		menu_key_game = line[8] == 'g';
+		menu_hold_at = 0;
 		(void)write_all(client->fd, "OK\n");
 		return;
 	}
@@ -4528,6 +4591,9 @@ int main(int argc, char **argv)
 		if (web_timeout_ms() >= 0 &&
 		    (timeout < 0 || web_timeout_ms() < timeout))
 			timeout = web_timeout_ms();
+		if (menu_key_timeout_ms() >= 0 &&
+		    (timeout < 0 || menu_key_timeout_ms() < timeout))
+			timeout = menu_key_timeout_ms();
 		rc = poll(pfds, count, timeout);
 		if (rc < 0) {
 			if (errno == EINTR)
@@ -4537,6 +4603,7 @@ int main(int argc, char **argv)
 
 		navigation_repeat_tick();
 		web_tick();
+		menu_key_tick();
 
 		for (i = 0; i < (size_t)count; i++) {
 			if (pfds[i].revents == 0)

@@ -849,6 +849,28 @@ try:
     launch('new')
     check('lcd grid preset', '--set-shader %s/shaders/lcd-grid.slangp -L' % emu_share in args())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    # The user's own shaders (Discord 2026-12): presets of /userdata/shaders,
+    # folders included, are Video Filters; .slangp is Vulkan's, .glslp GL's.
+    shaders = ud + '/shaders'
+    os.makedirs(shaders + '/crt', exist_ok=True)
+    for f in ('crt/Royale.slangp', 'crt/Royale.glslp', 'Dots.glslp', 'Only VK.slangp', 'notes.txt', '.hid.slangp'):
+        open(shaders + '/' + f, 'w').write('shaders = "1"\n')
+    own = lambda s: [l[12:] for l in cmd('emud.sock', 'GAME_SETTINGS\t%s\t%s' % (game, s)).splitlines() if l.startswith('user_filter=')]
+    check('own shaders listed once, in order', own('snes') == ['crt/Royale', 'Dots', 'Only VK'])
+    check('a GL core lists the GL ones', own('n64') == ['crt/Royale', 'Dots'])
+    check('the list ends the reply', cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game).endswith('user_filter=Only VK\nend=1\n'))
+    for bad in ('user:', 'user:../x', 'user:/etc/x'):
+        check('refused: %s' % bad, cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\t%s' % (game, bad)).startswith('ERR'))
+    for value, preset, driver in (('user:crt/Royale', 'crt/Royale.slangp', 'vulkan'), ('user:Dots', 'Dots.glslp', 'gl')):
+        check('own shader set', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\t%s' % (game, value)).startswith('OK'))
+        launch('new')
+        check('own shader %s with %s' % (value, driver), '--set-shader %s/%s -L' % (shaders, preset) in args()
+              and 'video_driver = "%s"' % driver in session())
+        cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    os.remove(shaders + '/Dots.glslp')
+    launch('new')
+    check('a shader gone from the card: the default', '--set-shader %s/shaders/global.' % emu_share in args())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\t' % game)
     cmd('emud.sock', 'GAME_SET\t%s\tsnes\tscaling\t' % game)
     cmd('emud.sock', 'SET\tposition\tcenter')

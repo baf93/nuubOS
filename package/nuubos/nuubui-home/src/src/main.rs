@@ -2907,18 +2907,12 @@ fn apply_settings_choice(ui: &HomeWindow) {
     };
     let context = ui.get_settings_choice_context().to_string();
     let value = entry.value.to_string();
-    /* A theme of the catalogue downloads first: the dropdown stays. */
-    if context == "theme" && value.starts_with("store:") {
-        themes::get(ui, &value);
-        return;
-    }
     if context.as_str() != "timezone-region" {
         ui.set_settings_choice_open(false);
     }
 
     match context.as_str() {
         c if c.starts_with("moonlight-") => moonlight::apply_choice(c, &value),
-        "theme" => themes::select(ui, value),
         "text-size" => set_text_size(ui, value.parse().unwrap_or(0)),
         "night-light" => set_night_light_mode(ui, &value),
         "tv-signal" => refresh_tv_signal(ui, Some(value.to_string())),
@@ -5238,14 +5232,9 @@ fn handle_settings_action_inner(
     }
     if ui.get_settings_choice_open() {
         let context = ui.get_settings_choice_context().to_string();
-        let theme_choice = context == "theme";
         let lighting_choice = context.starts_with("lighting-");
         if action == "menu_back" {
             ui.set_settings_choice_open(false);
-            if theme_choice {
-                /* Preview ended without a choice. */
-                themes::apply_active(ui);
-            }
             if lighting_choice {
                 lighting::end_preview();
             }
@@ -5269,13 +5258,9 @@ fn handle_settings_action_inner(
             "menu_confirm" if count > 0 => apply_settings_choice(ui),
             _ => {}
         }
-        if (theme_choice || lighting_choice) && matches!(action, "menu_up" | "menu_down") {
+        if lighting_choice && matches!(action, "menu_up" | "menu_down") {
             if let Some(e) = ui.get_settings_choice_options().row_data(ui.get_settings_choice_index().max(0) as usize) {
-                if theme_choice {
-                    themes::preview(ui, e.value.as_str());
-                } else {
-                    lighting::preview_choice(ui, &context, e.value.as_str());
-                }
+                lighting::preview_choice(ui, &context, e.value.as_str());
             }
         }
         return;
