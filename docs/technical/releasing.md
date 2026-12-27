@@ -85,10 +85,11 @@ automated actions on release day).
 ## 5. After publishing
 
 - Check from a device on the channel: Settings → System → Software Update → Check.
-- Update the wiki pages that changed (Known Issues, Release Notes).
-- A nightly: add its notes at the top of the wiki's Nightly Builds page, which
-  lists only the nightlies of the version in progress. A stable: sum the
-  nightlies up in Release Notes, then empty that list for the next version.
+- Update the wiki pages that changed (Known Issues, Releases).
+- Release notes are on two wiki pages: a stable version goes at the top of Release
+  Notes (it sums up its nightlies and release candidates); a nightly or a release
+  candidate goes at the top of its version in Nightly and RC Notes, which keeps them
+  all.
 
 ## Legal-info of older releases
 
