@@ -31,4 +31,20 @@ check "Saturn: the US/EU BIOS under the usual name is accepted (GitHub #43)" gre
 for k in fceumm_overscan_h_left fceumm_overscan_h_right nestopia_overscan_h_left nestopia_overscan_h_right; do
     check "NES: $k 8 for new and for existing users" bash -c "grep -qx '$k = \"8\"' package/nuubos/nuubos-emulation/src/retroarch-core-options.cfg && grep -q '|$k|0|8' package/nuubos/nuubos-emulation/src/core-option-updates.conf"
 done
+# A patch that two packages share is a relative link: legal-info keeps it dead,
+# the release needs the file (nightly 5: add-image.sh stopped there).
+check "Legal-info: patches shared by two packages become files" python3 -I - "$REPO" <<'PY'
+import importlib.util, os, sys, tempfile
+repo = sys.argv[1]
+spec = importlib.util.spec_from_file_location("ls", os.path.join(repo, "tools/ota/legal-sources.py"))
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+pkgdir = os.path.join(repo, "package/emulators/ppsspp-standalone")
+links = [n for n in os.listdir(pkgdir) if os.path.islink(os.path.join(pkgdir, n))]
+with tempfile.TemporaryDirectory() as d:
+    for n in links:
+        os.symlink(os.readlink(os.path.join(pkgdir, n)), os.path.join(d, n))
+        assert os.path.isfile(m.real_file("ppsspp-standalone", os.path.join(d, n))), n
+assert links
+PY
 qa_done

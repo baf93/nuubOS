@@ -40,6 +40,7 @@ built now may differ from the one already shared (1.0.0, libretro-vice).
 tools/ota/publish-sf.sh checks that every listed archive is on SourceForge.
 """
 import csv
+import glob
 import hashlib
 import os
 import re
@@ -140,6 +141,20 @@ def compat_reason(name):
     return None
 
 
+def real_file(package, path):
+    """path, or the file it means when legal-info holds a dead link: a patch
+    shared between two packages is a relative link in the package's folder,
+    and Buildroot copies the link as it is."""
+    if os.path.exists(path) or not os.path.islink(path):
+        return path
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+    pattern = os.path.join(glob.escape(root), "package", "**", package, os.path.basename(path))
+    found = [f for f in glob.glob(pattern, recursive=True) if os.path.isfile(f)]
+    if len(found) != 1:
+        sys.exit(f"{path}: dead link, {len(found)} files for it in package/")
+    return os.path.realpath(found[0])
+
+
 def link_or_copy(src, dst):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     if os.path.exists(dst):
@@ -178,7 +193,7 @@ def main():
             continue
         local = row["SOURCE SITE"].startswith("/")
         for name in sorted(os.listdir(src)):
-            path = os.path.join(src, name)
+            path = real_file(row["PACKAGE"], os.path.join(src, name))
             size = os.path.getsize(path)
             if local or PATCH_NAMES.search(name):
                 link_or_copy(path, os.path.join(stage, "sources", pkg, name))
