@@ -109,24 +109,31 @@ thumbs = ['Super Metroid (Europe)', 'Super Metroid (Japan, USA)', 'Super Metroid
           'Phoenix Wright - Ace Attorney - Justice for All (USA)', 'Phoenix Wright - Ace Attorney - Justice for All (Europe)',
           'Phoenix Wright - Ace Attorney (USA)', 'Justice League Heroes (USA)']
 gone = False
+connections, requests = set(), 0
 class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
+    def answer(self, code, body=b''):
+        self.send_response(code); self.send_header('Content-Length', str(len(body))); self.end_headers()
+        self.wfile.write(body)
     def do_GET(self):
+        global requests
+        requests += 1
+        connections.add(self.client_address)
         p = unquote(self.path)
         if p.endswith('/Named_Boxarts/') and gone:
-            self.send_response(404); self.end_headers(); return
+            return self.answer(404)
         if p == '/%s/Named_Boxarts/' % folder:
-            body = '<html>' + ''.join('<a href="%s.png">x</a>' % quote(n) for n in thumbs) + '</html>'
-            self.send_response(200); self.end_headers(); self.wfile.write(body.encode()); return
+            return self.answer(200, ('<html>' + ''.join('<a href="%s.png">x</a>' % quote(n) for n in thumbs) + '</html>').encode())
         if p.endswith('/Named_Boxarts/'):
             # Other systems' folders (the PSP ports): no thumbnails.
-            self.send_response(200); self.end_headers(); self.wfile.write(b'<html></html>'); return
+            return self.answer(200, b'<html></html>')
         for kind in ('Named_Boxarts', 'Named_Snaps'):
             pre = '/%s/%s/' % (folder, kind)
             if p.startswith(pre) and p[len(pre):-4] in thumbs:
-                self.send_response(200); self.end_headers(); self.wfile.write(PNG); return
-        self.send_response(404); self.end_headers()
-srv = http.server.HTTPServer(('127.0.0.1', 0), H); port = srv.server_address[1]
+                return self.answer(200, PNG)
+        self.answer(404)
+srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H); port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 common = ['-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-DRUN_ROOT="%s"' % run]
@@ -383,6 +390,10 @@ try:
     sc('region', 'set', 'auto')
     out = job('bulk', 'missing')
     check('bulk missing runs', '@result' in out)
+    # One connection for the whole job, not one (with its TLS handshake) per cover.
+    connections.clear(); requests = 0
+    out = job('bulk', 'all')
+    check('requests of one job share one connection', requests >= 2 and len(connections) == 1)
 
     check('reject', sc('reject', ids['Zelda']).startswith('OK') and os.path.exists(ud + '/library/metadata/snes/Zelda.rejected'))
     check('clear removes scraped media', sc('clear', ids['Mario']).startswith('OK')

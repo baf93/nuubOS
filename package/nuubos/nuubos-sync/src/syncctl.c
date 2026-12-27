@@ -153,9 +153,18 @@ int main(int argc, char **argv)
 			snprintf(line, sizeof(line), "DECLINE\t%s", argv[2]);
 		return request(line, false);
 	}
+	if ((argc >= 3 && argc <= 4 && !strcmp(argv[1], "extra-add")) || (argc == 3 && !strcmp(argv[1], "extra-remove"))) {
+		for (int i = 2; i < argc; i++)
+			if (strpbrk(argv[i], "\t\n\r") || strlen(argv[i]) > (i == 2 ? 259 : 199))
+				return puts("ERR value"), 1;
+		snprintf(line, sizeof(line), "%s\t%s%s%s", argv[1][6] == 'a' ? "EXTRA_ADD" : "EXTRA_REMOVE", argv[2],
+			 argc == 4 ? "\t" : "", argc == 4 ? argv[3] : "");
+		return request(line, false);
+	}
 	fprintf(stderr, "Usage: nuubos-syncctl status | enable | disable | folder KIND on|off | internet on|off | relays on|off |\n"
 			"       wait-wake on|off | wake | skip-wait |\n"
 			"       add DEVICE [NAME] | ignore DEVICE | remove DEVICE |\n"
-			"       folder-id KIND ID|- | use FOLDER KIND | decline FOLDER\n");
+			"       folder-id KIND ID|- | use FOLDER KIND | decline FOLDER |\n"
+			"       extra-add PLACE [ID] | extra-remove PLACE\n");
 	return 2;
 }

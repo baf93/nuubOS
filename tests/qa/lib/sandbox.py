@@ -59,7 +59,9 @@ def build(name):
                 srcs = [os.path.join(os.path.dirname(src), f) for f in re.findall(r'\$\(@D\)/([\w.-]+\.c)\b', line)]
                 libs = re.findall(r'(?<!\S)(-l[\w+.-]+)', line)
                 break
-    cmd = ['gcc', '-std=gnu11', '-O1', '-D_GNU_SOURCE', '-w', '-I' + os.path.dirname(shim), '-I' + os.path.dirname(src)] + \
+    cmd = ['gcc', '-std=gnu11', '-O1', '-D_GNU_SOURCE', '-w', '-I' + os.path.dirname(shim), '-I' + os.path.dirname(src),
+           # Headers the package's .mk copies from another package.
+           '-iquote', os.path.join(REPO, 'package/nuubos/nuubos-status/src')] + \
           srcs + ['-o', exe, '-lm', '-lpthread'] + libs + flags
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:

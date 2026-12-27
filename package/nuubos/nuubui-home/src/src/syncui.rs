@@ -30,7 +30,12 @@
  * saves and states): section AVAILABLE FOLDERS lists the folders paired
  * devices share that this console does not sync yet (name, folder ID,
  * device); pressing one asks what it syncs as here: saves, states or
- * screenshots not linked to such a folder yet, or ignore it.
+ * screenshots not linked to such a folder yet, any folder, or ignore it.
+ *
+ * Folders of the user's choice (Discord 2026-12: the saves of some systems
+ * only, a port's folder): Add a Folder walks down from the places syncd
+ * offers (place=) to one folder, with nuubOS's own share or an offered one
+ * (EXTRA_ADD); pressing its row stops it, the files stay.
  */
 
 use crate::gameui::{apply_rows_sections3, nav, notice, row, toggle};
@@ -121,6 +126,10 @@ struct Snapshot {
     /* (kind, Syncthing folder id, an existing folder chosen) */
     folder_ids: Vec<(String, String, bool)>,
     offers: Vec<Offer>,
+    /* (place, Syncthing folder id, state) */
+    extras: Vec<(String, String, String)>,
+    /* (name, folder on the console) */
+    places: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -176,6 +185,8 @@ fn parse(text: &str) -> Snapshot {
             "pending" => s.pending.push(Device { id: field(0), name: field(1), addr: field(2), pct: -1, ..Default::default() }),
             "nearby" => s.nearby.push(Device { id: field(0), addr: field(1), pct: -1, ..Default::default() }),
             "folderid" => s.folder_ids.push((field(0), field(1), field(2) == "1")),
+            "extra" => s.extras.push((field(0), field(1), field(2))),
+            "place" => s.places.push((field(0), field(1))),
             "offer" => s.offers.push(Offer { folder: field(0), label: field(1), device: field(2), device_name: field(3) }),
             _ => {}
         }
@@ -269,6 +280,8 @@ fn command(ui: &HomeWindow, line: String, done: fn(&HomeWindow, String)) {
 fn error_text(ui: &HomeWindow, reply: &str) -> String {
     if reply.contains("not-running") {
         tr(ui, 1085, "Syncthing is still starting. Try again in a moment.")
+    } else if reply.contains("overlap") {
+        tr(ui, 1611, "Another folder that already syncs contains it, or is inside it. Turn that one off first.")
     } else {
         tr(ui, 93, "Failed")
     }
@@ -404,6 +417,18 @@ pub fn render_page(ui: &HomeWindow) {
             };
             rows.push((format!("sync-folder:{kind}"), toggle(tr(ui, idx, fallback), on, detail), true));
         }
+        for (place, id, state) in &s.extras {
+            let detail = match state.as_str() {
+                "syncing" | "sync-preparing" | "sync-waiting" => tr(ui, 323, "Syncing…"),
+                "scanning" | "scan-waiting" => tr(ui, 488, "Checking…"),
+                "error" => tr(ui, 1084, "Cannot sync"),
+                _ => tr_arg(ui, 1324, "Folder ID {0}", id),
+            };
+            rows.push((format!("sync-extra:{place}"), row(place_name(ui, place), String::new(), detail), true));
+        }
+        let mut add = nav(tr(ui, 1607, "Add a Folder"), String::new());
+        add.detail = tr(ui, 1608, "The saves of one system, a port's folder, your music…").into();
+        rows.push(("sync-extra-add".into(), add, true));
         rows.push(("sync-internet".into(), toggle(tr(ui, 1035, "Sync Away from Home"), s.internet,
             tr(ui, 1036, "Finds your devices over the Internet; your data still goes straight between them")), true));
         /* Relays carry the encrypted data: a separate choice, only
@@ -446,6 +471,71 @@ fn custom_id(s: &Snapshot, kind: &str) -> String {
     s.folder_ids.iter().find(|f| f.0 == kind && f.2).map(|f| f.1.clone()).unwrap_or_default()
 }
 
+/* What a place is called: its first part in the user's language. */
+fn place_name(ui: &HomeWindow, place: &str) -> String {
+    let (top, rest) = place.split_once('/').map_or((place, ""), |(t, r)| (t, r));
+    let name = match top {
+        "saves" => tr(ui, 673, "Saves"),
+        "states" => tr(ui, 674, "Save States"),
+        "screenshots" => tr(ui, 675, "Screenshots"),
+        "roms" => tr(ui, 1414, "Games"),
+        "sd2" => tr(ui, 64, "SD2"),
+        "music" => tr(ui, 1098, "Music"),
+        "videos" => tr(ui, 1096, "Videos"),
+        "bios" => tr(ui, 576, "BIOS Files"),
+        "shaders" => "Shaders".to_owned(),
+        _ => top.to_owned(),
+    };
+    if rest.is_empty() { name } else { format!("{name} › {}", rest.replace('/', " › ")) }
+}
+
+/* One level of Add a Folder: the folders in a place ("" = the places
+ * themselves), with "use this one" first. offer = the share to join, ""
+ * nuubOS's own. Read off the UI thread: a folder may hold thousands of
+ * files. */
+fn open_places(ui: &HomeWindow, offer: String, place: String) {
+    let context = format!("sync-place:{offer}\t{place}");
+    let places = STATE.with(|st| st.borrow().snap.places.clone());
+    if place.is_empty() {
+        let options: Vec<(String, String)> = places.iter().map(|(p, _)| (p.clone(), place_name(ui, p))).collect();
+        if !options.is_empty() {
+            open_settings_choice(ui, &context, &tr(ui, 1607, "Add a Folder"), options, "");
+        }
+        return;
+    }
+    let (top, rest) = place.split_once('/').map_or((place.as_str(), ""), |(t, r)| (t, r));
+    let Some((_, base)) = places.iter().find(|(p, _)| p == top) else { return };
+    let dir = std::path::Path::new(base).join(rest);
+    /* A whole folder nuubOS syncs has its own row. */
+    let whole = !rest.is_empty() || matches!(top, "music" | "videos" | "bios" | "shaders");
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .map(|d| {
+                d.flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|n| !n.starts_with('.') && !n.contains(['\t', '\n']))
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort_by_key(|n| n.to_lowercase());
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut options: Vec<(String, String)> = Vec::new();
+            if whole {
+                options.push((String::new(), tr(&ui, 1609, "Use This Folder")));
+            }
+            options.extend(names.into_iter().map(|n| (format!("{place}/{n}"), n)));
+            if options.is_empty() {
+                notice(&ui, tr(&ui, 621, "Empty folder"));
+            } else {
+                open_settings_choice(&ui, &context, &place_name(&ui, &place), options, "");
+            }
+        });
+    });
+}
+
 pub fn page_confirm(ui: &HomeWindow, key: &str) {
     let s = STATE.with(|st| st.borrow().snap.clone());
     match key {
@@ -454,6 +544,9 @@ pub fn page_confirm(ui: &HomeWindow, key: &str) {
         "sync-enabled" if s.devices.is_empty() => open_guide(ui),
         "sync-enabled" => command(ui, "ENABLE".into(), page_done),
         "sync-add" => open_guide(ui),
+        "sync-extra-add" => open_places(ui, String::new(), String::new()),
+        k if k.starts_with("sync-extra:") => open_settings_choice(ui, k, &place_name(ui, &k[11..]),
+            vec![("remove".into(), tr(ui, 1612, "Stop syncing (the files stay)"))], "remove"),
         "sync-me" => open_id(ui),
         "sync-internet" => command(ui, format!("INTERNET\t{}", u8::from(!s.internet)), page_done),
         "sync-relays" if s.internet => command(ui, format!("RELAYS\t{}", u8::from(!s.relays)), page_done),
@@ -492,6 +585,7 @@ pub fn page_confirm(ui: &HomeWindow, key: &str) {
                 let mut options: Vec<(String, String)> = CUSTOM_KINDS.iter()
                     .filter(|(kind, _, _)| custom_id(&s, kind).is_empty())
                     .map(|(kind, idx, fallback)| ((*kind).to_owned(), tr(ui, *idx, fallback))).collect();
+                options.push(("folder".into(), tr(ui, 1610, "Another Folder…")));
                 options.push(("decline".into(), tr(ui, 1034, "Ignore")));
                 let first = options[0].0.clone();
                 open_settings_choice(ui, k, &tr_arg(ui, 1344, "Sync {0} as", &offer_label(o)), options, &first);
@@ -503,7 +597,7 @@ pub fn page_confirm(ui: &HomeWindow, key: &str) {
 
 pub fn owns_choice(context: &str) -> bool {
     context.starts_with("sync-req:") || context.starts_with("sync-dev:") || context.starts_with("sync-offer:")
-        || context.starts_with("sync-linked:")
+        || context.starts_with("sync-linked:") || context.starts_with("sync-place:") || context.starts_with("sync-extra:")
 }
 
 pub fn apply_choice(ui: &HomeWindow, context: &str, value: String) {
@@ -513,7 +607,25 @@ pub fn apply_choice(ui: &HomeWindow, context: &str, value: String) {
         command(ui, line, page_done);
         return;
     }
+    if let Some(place) = context.strip_prefix("sync-extra:") {
+        command(ui, format!("EXTRA_REMOVE\t{place}"), page_done);
+        return;
+    }
+    if let Some((offer, place)) = context.strip_prefix("sync-place:").and_then(|c| c.split_once('\t')) {
+        if !value.is_empty() {
+            open_places(ui, offer.to_owned(), value);
+        } else if offer.is_empty() {
+            command(ui, format!("EXTRA_ADD\t{place}"), page_done);
+        } else {
+            command(ui, format!("EXTRA_ADD\t{place}\t{offer}"), page_done);
+        }
+        return;
+    }
     if let Some(folder) = context.strip_prefix("sync-offer:") {
+        if value == "folder" {
+            open_places(ui, folder.to_owned(), String::new());
+            return;
+        }
         let line = if value == "decline" { format!("DECLINE\t{folder}") } else { format!("USE\t{folder}\t{value}") };
         command(ui, line, page_done);
         return;

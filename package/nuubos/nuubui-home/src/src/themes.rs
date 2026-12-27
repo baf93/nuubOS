@@ -3,8 +3,7 @@
  * tokens of home.slint. nuubos-themectl owns packages, validation and the
  * per-user selection; this module only reads the selected package's color
  * tokens. Anything invalid keeps the built-in values; safe mode always uses
- * them (EPIC-050). The theme dropdown previews each theme live and restores
- * the selected one when it is closed without a choice.
+ * them (EPIC-050).
  */
 
 use crate::{tr, HomeWindow, Look, Motion, Shape, Theme, ThemeCardData, ThemeEl, ThemeRect};

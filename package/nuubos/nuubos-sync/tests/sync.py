@@ -93,6 +93,9 @@ class H(http.server.BaseHTTPRequestHandler):
         if not self.auth(): return
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query); p = u.path
         dev = q.get("device", [""])[0]
+        if p == "/rest/config/folders":
+            b = self.body(); st["folders"][b["id"]] = b; st["offers"].pop(b["id"], None)
+            save(); emit("ConfigSaved", {}); return self.out(200)
         if p not in ("/rest/system/pause", "/rest/system/resume") or dev not in st["devices"]: return self.out(404)
         # Pause closes the device's connections, resume dials it at once.
         open(home + "/kicks", "a").write(p.rpartition("/")[2] + " " + dev + "\n")
@@ -104,8 +107,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.out(200)
     def do_PUT(self):
         if not self.auth(): return
-        p = urllib.parse.urlparse(self.path).path; kind, _, ident = p.rpartition("/"); b = self.body()
-        ident = urllib.parse.unquote(ident)
+        p = urllib.parse.urlparse(self.path).path; b = self.body()
+        # Syncthing decodes the address first: an id with a "/" is not found.
+        kind, _, ident = urllib.parse.unquote(p).rpartition("/")
         if kind == "/rest/config/folders":
             st["folders"][ident] = b
             if st["offers"].pop(ident, None): emit("PendingFoldersChanged", {})
@@ -113,6 +117,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 emit("StateChanged", {"folder": "nuubos-covers", "from": "syncing", "to": "idle"})
         elif kind == "/rest/config/devices":
             st["devices"][ident] = b; st["pending"].pop(ident, None); emit("PendingDevicesChanged", {})
+        elif p == "/rest/config/folders": st["folders"] = {x["id"]: x for x in b}
         elif p == "/rest/config": st["ignored"] = b.get("remoteIgnoredDevices", [])
         else: return self.out(404)
         save(); emit("ConfigSaved", {}); self.out(200)
@@ -131,7 +136,8 @@ class H(http.server.BaseHTTPRequestHandler):
             st["pending"].pop(q.get("device", [""])[0], None); save(); emit("PendingDevicesChanged", {}); return self.out(200)
         if p == "/rest/cluster/pending/folders":
             st["offers"].pop(q.get("folder", [""])[0], None); save(); emit("PendingFoldersChanged", {}); return self.out(200)
-        kind, _, ident = p.rpartition("/"); ident = urllib.parse.unquote(ident)
+        kind, _, ident = urllib.parse.unquote(p).rpartition("/")
+        if kind not in ("/rest/config/folders", "/rest/config/devices"): return self.out(404)
         tbl = st["folders" if kind.endswith("folders") else "devices"]
         code = 200 if tbl.pop(ident, None) is not None else 404
         save(); emit("ConfigSaved", {}); self.out(code)
@@ -372,6 +378,45 @@ try:
     check('decline offer -> device ignoredFolders', ctl('decline', 'zz-music').startswith('OK')
           and any(x['id'] == 'zz-music' for x in fstate()['devices'][PEER].get('ignoredFolders', []))
           and wait(lambda: 'offer=zz-music' not in last()))
+    # Folders of the user's choice (Discord 2026-12: only some systems'
+    # saves, a port's folder). Never two shares over the same files.
+    mine = users + '/' + U1
+    check('inside the saves while all the saves sync: refused', ctl('extra-add', 'saves/gba').startswith('ERR overlap')
+          and 'EXTRA' not in conf())
+    check('saves off', ctl('folder', 'saves', 'off').startswith('OK'))
+    os.makedirs(mine + '/saves/gba', exist_ok=True)
+    open(mine + '/saves/gba/Game.srm', 'w').write('save')
+    check('one system of the saves', ctl('extra-add', 'saves/gba').startswith('OK')
+          and 'EXTRA=\tsaves/gba' in conf())
+    check('an id with "/" chosen elsewhere: added and removed', ctl('extra-add', 'roms/qa', 'my music/all').startswith('OK')
+          and fstate()['folders'].get('my music/all', {}).get('path') == t + '/ud/roms/qa'
+          and ctl('extra-remove', 'roms/qa').startswith('OK') and 'my music/all' not in fstate()['folders'])
+    x = fstate()['folders'].get('nuubos-mario-x-saves:gba', {})
+    check('its folder: path, shared, replaced files kept', x.get('path') == mine + '/saves/gba'
+          and any(d['deviceID'] == PEER for d in x['devices']) and x.get('versioning', {}).get('type') == 'trashcan'
+          and x.get('type') == 'sendreceive')
+    check('where places start', 'place=saves\t%s/saves\n' % mine in last() and 'place=sd2\t%s/sd2\n' % t in last()
+          and 'place=music' not in last())
+    check('in the snapshot', wait(lambda: 'extra=saves/gba\tnuubos-mario-x-saves:gba\t' in last()))
+    check('all the saves again: refused while one system syncs', ctl('folder', 'saves', 'on').startswith('ERR overlap')
+          and 'nuubos-mario-saves' not in fstate()['folders'])
+    check('a folder inside an extra one refused', ctl('extra-add', 'saves/GBA/x').startswith('ERR overlap'))
+    check('a folder beside with the same start accepted', ctl('extra-add', 'saves/gbc').startswith('OK')
+          and ctl('extra-add', 'saves/gba2').startswith('OK') and ctl('extra-remove', 'saves/gba2').startswith('OK'))
+    check('an existing share on a port\'s folder', ctl('extra-add', 'roms/ports/Some Port/saves', 'port-saves').startswith('OK')
+          and fstate()['folders'].get('port-saves', {}).get('path') == t + '/ud/roms/ports/Some Port/saves')
+    for bad in ('users', '../state', 'saves/../../x', 'saves', 'roms', 'library/covers', '/etc', 'sd2', 'sd2/roms', 'saves/', 'saves/.stversions', 'appdata/x', 'saves/a//b'):
+        check('refused: ' + bad, ctl('extra-add', bad).startswith('ERR value'))
+    check('a second folder with the same id refused', ctl('extra-add', 'music', 'port-saves').startswith('ERR value'))
+    check('on the SD2 card', ctl('extra-add', 'sd2/roms/gba').startswith('OK')
+          and fstate()['folders'].get('nuubos-mario-x-sd2:roms:gba', {}).get('path') == t + '/sd2/roms/gba')
+    check('roms-sd2 as a whole refused with it', ctl('folder', 'roms-sd2', 'on').startswith('ERR overlap'))
+    check('removed: no longer syncs, the existing share too, files stay',
+          ctl('extra-remove', 'roms/ports/Some Port/saves').startswith('OK') and 'port-saves' not in fstate()['folders']
+          and all(ctl('extra-remove', p).startswith('OK') for p in ('saves/gba', 'saves/gbc', 'sd2/roms/gba'))
+          and not any('-x-' in k for k in fstate()['folders'])
+          and open(mine + '/saves/gba/Game.srm').read() == 'save' and 'EXTRA' not in conf())
+    check('saves on again', ctl('folder', 'saves', 'on').startswith('OK') and 'nuubos-mario-saves' in fstate()['folders'])
     check('states back to own', ctl('folder-id', 'states', '-').startswith('OK') and ctl('folder', 'states', 'off').startswith('OK'))
     check('ignore', ctl('ignore', NEAR).startswith('OK') and any(x['deviceID'] == NEAR for x in fstate()['ignored']))
     check('remove', ctl('remove', PEER).startswith('OK') and PEER not in fstate()['devices'])

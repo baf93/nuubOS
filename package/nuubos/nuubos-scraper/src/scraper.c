@@ -971,15 +971,22 @@ static int progress_cb(void *p, curl_off_t a, curl_off_t b, curl_off_t c, curl_o
  * A slow link is not a failure (Discord report 2026-11-25: sessions on a
  * weak connection stopped as failed): no total timeout, only a stalled
  * transfer (below 512 B/s for 30 s, or 5 min in all) gives up, and a
- * transport error, 429 or 5xx is tried up to three times. */
+ * transport error, 429 or 5xx is tried up to three times. One handle for
+ * the whole run: the connection stays open, a cover does not cost a TLS
+ * handshake of its own (GitHub #70). */
 static long http_get(const char *url, struct buffer *b)
 {
 	static const unsigned waits[] = { 2, 5 };
 	long status = -1;
 
 	for (unsigned attempt = 0;; attempt++) {
-		CURL *curl = curl_easy_init();
+		static CURL *curl;
 		CURLcode res;
+
+		if (curl)
+			curl_easy_reset(curl);
+		else
+			curl = curl_easy_init();
 
 		if (!curl)
 			return -1;
@@ -1002,7 +1009,6 @@ static long http_get(const char *url, struct buffer *b)
 		res = curl_easy_perform(curl);
 		if (res == CURLE_OK)
 			curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-		curl_easy_cleanup(curl);
 		/* A write error is the size limit or no memory: no retry. */
 		if (cancelled || res == CURLE_WRITE_ERROR || (status >= 0 && status != 429 && status < 500) ||
 		    attempt >= sizeof(waits) / sizeof(waits[0]))

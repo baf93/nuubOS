@@ -2263,20 +2263,22 @@ fn main() {
             (&s(ui, 675), "", "", false, 0),
             (&s(ui, 1089), "", &s(ui, 1090), false, 1),
             (&s(ui, 1091), "", &s(ui, 1092), false, 1),
+            ("ROMS / GBA", "nuubos-roms-gba", "", false, -1),
+            (&s(ui, 1607), "", &s(ui, 1608), true, -1),
             (&s(ui, 1035), "", &s(ui, 1036), false, 1),
             (&s(ui, 1087), "", &s(ui, 1088), false, 0),
             ("RetroArch Saves", "retro-saves", &s(ui, 1325).replace("{0}", "DESKTOP-NAS"), false, -1),
             ("Screenshots", "x7k2p-shots", &s(ui, 1325).replace("{0}", "Pixel 8"), false, -1)]));
-        ui.set_gen_split3(13);
+        ui.set_gen_split3(15);
         ui.set_gen_split3_label(s(ui, 1343).into());
     })));
-    scenes.push(("sync_page_bottom", Box::new(|ui| { ui.set_gen_index(6); ui.set_gen_scroll(3);
+    scenes.push(("sync_page_bottom", Box::new(|ui| { ui.set_gen_index(11); ui.set_gen_scroll(6);
     })));
     /* AVAILABLE FOLDERS (2026-10-21) and what one syncs as. */
-    scenes.push(("sync_page_offers", Box::new(|ui| { ui.set_gen_index(13); ui.set_gen_scroll(9);
+    scenes.push(("sync_page_offers", Box::new(|ui| { ui.set_gen_index(15); ui.set_gen_scroll(11);
     })));
     scenes.push(("sync_page_offer_choice", Box::new(|ui| {
-        let o: Vec<SettingsChoiceEntry> = [(674, "states"), (675, "screenshots"), (1034, "decline")].iter()
+        let o: Vec<SettingsChoiceEntry> = [(674, "states"), (675, "screenshots"), (1610, "other"), (1034, "decline")].iter()
             .map(|(i, v)| SettingsChoiceEntry { value: (*v).into(), label: s(ui, *i).into() }).collect();
         ui.set_settings_choice_title(s(ui, 1344).replace("{0}", "RetroArch Saves").into());
         ui.set_settings_choice_options(ModelRc::from(Rc::new(VecModel::from(o)))); ui.set_settings_choice_index(0);

@@ -1462,8 +1462,36 @@ async function btPage() {
   };
 }
 
+/* The name of a place Syncthing can take folders from (syncui.rs
+ * place_name). */
+const placeName = (p) => {
+  const [top, ...rest] = p.split('/');
+  const names = { saves: C(673, 'Saves'), states: C(674, 'Save States'), screenshots: C(675, 'Screenshots'), roms: C(1414, 'Games'), sd2: 'SD2',
+    music: C(1098, 'Music'), videos: C(1096, 'Videos'), bios: C(576, 'BIOS Files'), shaders: 'Shaders' };
+  return [names[top] || top, ...rest].join(' › ');
+};
+
+/* A folder of the user's choice: down from the places syncd offers, until
+ * "Use This Folder"; id = an existing share, '' = nuubOS's own. */
+async function addSyncFolder(places, id) {
+  let place = await choose(C(1607, 'Add a Folder'), Object.keys(places).map((value) => ({ value, label: placeName(value) })));
+  while (place) {
+    const [top, ...rest] = place.split('/');
+    const r = await get('files', { path: [places[top], ...rest].join('/') }, true).catch(() => ({}));
+    const names = rows(r.entry).filter((e) => e[0] === 'd' && !e[3].startsWith('.')).map((e) => e[3]).sort((a, b) => a.localeCompare(b, LANG, { numeric: true }));
+    const use = rest.length || ['music', 'videos', 'bios', 'shaders'].includes(top) ? [{ value: '', label: C(1609, 'Use This Folder') }] : [];
+    if (!use.length && !names.length) { toast(C(621, 'Empty folder'), placeName(place), true); return; }
+    const v = await choose(placeName(place), [...use, ...names.map((n) => ({ value: '/' + n, label: n }))]);
+    if (v === null) return;
+    if (v) { place += v; continue; }
+    await act('sync.extra', { place, id, v: 1 });
+    return;
+  }
+}
+
 async function syncPage() {
   const s = await get('sync', {}, true);
+  const places = Object.fromEntries(rows(s.place)), extras = rows(s.extra);
   const enabled = on01(s.enabled), ready = on01(s.ready);
   const folders = Object.fromEntries(rows(s.folder).map((f) => [f[0], f]));
   const pending = rows(s.pending), devices = rows(s.device), nearby = rows(s.nearby), offers = rows(s.offer);
@@ -1519,6 +1547,11 @@ async function syncPage() {
       /* Linked to another device's folder: back to nuubOS's own. */
       KINDS3.filter(([k]) => custom[k]).map(([k, title]) => row({ key: 'own:' + k, title: C(1346, 'Use the nuubOS Folder'), detail: title + ' · ' + custom[k],
         icon: 'folder', arm: { prompt: C(191, 'Press again to confirm') }, on: () => act('sync.folder_id', { kind: k, id: '' }) })),
+      extras.map((x) => row({ key: 'x:' + x[0], title: placeName(x[0]), icon: 'folder',
+        detail: syncing(x) ? C(323, 'Syncing…') : x[2] === 'error' ? C(1084, 'Cannot sync') : C(1324, 'Folder ID {0}', x[1]),
+        arm: { prompt: C(1612, 'Stop syncing (the files stay)') }, on: () => act('sync.extra', { place: x[0], id: '', v: 0 }) })),
+      row({ key: 'addfolder', title: C(1607, 'Add a Folder'), detail: C(1608, "The saves of one system, a port's folder, your music…"), icon: 'plus',
+        on: () => addSyncFolder(places, '') }),
       row({ key: 'internet', title: C(1035, 'Sync Away from Home'), detail: C(1036, 'Finds your devices over the Internet; your data still goes straight between them'),
         toggle: on01(s.internet), set: (v) => act('sync.internet', { v }) }),
       row({ key: 'relays', title: C(1087, 'Allow Relays'), detail: C(1088, 'If a direct connection is impossible, the encrypted data may pass through public Syncthing servers'),
@@ -1532,8 +1565,9 @@ async function syncPage() {
         value: o[0], icon: 'folder', detail: C(1325, 'Shared by {0}', o[3] || C(1059, 'Device {0}', code(o[2]))),
         on: async () => {
           const kinds = KINDS3.filter(([k]) => !custom[k]).map(([value, label]) => ({ value, label }));
-          const v = await choose(C(1344, 'Sync {0} as', o[1] || o[0]), [...kinds, { value: 'decline', label: C(1034, 'Ignore') }], kinds.length ? kinds[0].value : 'decline');
-          if (v) await act(v === 'decline' ? 'sync.decline' : 'sync.use', v === 'decline' ? { folder: o[0] } : { folder: o[0], kind: v });
+          const v = await choose(C(1344, 'Sync {0} as', o[1] || o[0]), [...kinds, { value: 'folder', label: C(1610, 'Another Folder…') }, { value: 'decline', label: C(1034, 'Ignore') }], kinds.length ? kinds[0].value : 'decline');
+          if (v === 'folder') await addSyncFolder(places, o[0]);
+          else if (v) await act(v === 'decline' ? 'sync.decline' : 'sync.use', v === 'decline' ? { folder: o[0] } : { folder: o[0], kind: v });
         } }))));
     }
   }

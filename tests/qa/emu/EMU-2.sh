@@ -25,6 +25,7 @@ while IFS='|' read -r sys list <&3; do
         if [ -z "$g" ]; then untested="$untested $core($sys)"; continue; fi
         if qa_bios_missing "$sys"; then untested="$untested $core($sys:no-BIOS)"; continue; fi
         case " $tested " in *" $core "*) continue ;; esac
+        [ -z "${QA_CORES:-}" ] || grep -qw "$core" <<<"$QA_CORES" || continue   # only these, by hand
         qa_require_idle
         remote "nuubos-emuctl game-set $g $sys core $core" >/dev/null
         out="$(remote "nuubos-emuctl launch $g new")"

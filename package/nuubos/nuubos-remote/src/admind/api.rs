@@ -514,6 +514,16 @@ pub fn action(b: &Value) -> R {
             svc::reply_ok(&sock_timeout("syncd", &format!("USE\t{folder}\t{kind}"), Duration::from_secs(30))?)?;
             done("sync")
         }
+        /* A folder of the user's choice (syncd checks the place). */
+        "sync.extra" => {
+            let place = plain(&a("place"), 259)?;
+            let id = plain(a("id").trim(), 199)?;
+            let line = if flag(&a("v"))? == "0" { format!("EXTRA_REMOVE\t{place}") }
+                else if id.is_empty() { format!("EXTRA_ADD\t{place}") }
+                else { format!("EXTRA_ADD\t{place}\t{id}") };
+            svc::reply_ok(&sock_timeout("syncd", &line, Duration::from_secs(30))?)?;
+            done("sync")
+        }
         "sync.decline" => {
             let folder = plain(&a("folder"), 199)?;
             svc::reply_ok(&sock_timeout("syncd", &format!("DECLINE\t{folder}"), Duration::from_secs(30))?)?;

@@ -12,6 +12,8 @@
  *   ID_saves=<folder id>  ID_states=  ID_screenshots=  ID_roms=  ID_roms-sd2=
  *   (optional: an existing share of the user's other devices used instead
  *   of nuubOS's own folder)
+ *   EXTRA=<folder id><TAB><place>  (one line each) folders of the user's
+ *   choice, see EXTRA_ADD
  * Switching users never exposes another user's configuration.
  *
  * Syncthing is reached only through a root-only unix socket
@@ -57,12 +59,20 @@
  *                                existing folder id (- = nuubOS's own)
  *   USE <folder> <kind>          take a folder another device offers as
  *                                that kind (FOLDER_ID + FOLDER on)
+ *   EXTRA_ADD <place> [<id>]     sync one folder more (Discord 2026-12: only
+ *                                some systems' saves, a port's folder):
+ *                                saves/gba, states/.., screenshots/.. (the
+ *                                user's), roms/.., music, videos, bios,
+ *                                shaders, sd2/..; with <id> an existing
+ *                                share. ERR overlap inside or around a
+ *                                folder that already syncs
+ *   EXTRA_REMOVE <place>         stop syncing it; its files stay
  *   DECLINE <folder>             refuse an offered folder (does not come back)
  *   WAIT_WAKE 0|1                Wait for Sync After Sleep (below)
  *   WAKE                         the console woke up (post-wake hook)
  *   SKIP_WAIT                    the user does not wait for this wake's sync
  * Replies: OK | ERR <reason> (no-user, not-running, device, syncthing,
- * storage, value, unknown).
+ * storage, value, overlap, full, unknown).
  *
  * Wait for Sync After Sleep (WAIT_WAKE=1, user request 2026-12-19, off by
  * default): after a sleep Home starts a game only once the saves are in
@@ -102,6 +112,8 @@
  *   nearby=<id>\t<address>            Syncthing seen on the local network
  *   folderid=<kind>\t<id>\t<custom 0|1>  saves, states, screenshots, roms,
  *                                     roms-sd2
+ *   extra=<place>\t<id>\t<state>\t<custom 0|1>  folders of the user's choice
+ *   place=<name>\t<folder>            where EXTRA_ADD places start, there now
  *   offer=<folder>\t<label>\t<device>\t<device name>  a configured device
  *                                     shares a folder this console does not use
  *
@@ -234,11 +246,28 @@ static bool custom_kind(int kind)
 
 #define FOLDER_ID_MAX 200
 
+/* Folders of the user's choice (EXTRA_ADD), after nuubOS's in every table
+ * below: entry FOLDERS + n is cur.extra[n]. */
+#define EXTRA_MAX 12
+#define PLACE_MAX 260
+#define TOTAL (FOLDERS + EXTRA_MAX)
+
 struct conf {
+	struct {
+		char place[PLACE_MAX];
+		char id[FOLDER_ID_MAX]; /* "" = nuubOS's own */
+	} extra[EXTRA_MAX];
+	int extras;
 	bool enabled, internet, relays, wait_wake, folder[KINDS];
 	char key[64];
 	char custom[KINDS][FOLDER_ID_MAX];
 };
+
+/* Does table entry i sync? */
+static bool folder_on(const struct conf *c, int i)
+{
+	return i < FOLDERS ? c->folder[FOLDER[i].kind] : i - FOLDERS < c->extras;
+}
 
 struct client {
 	int fd;
@@ -264,14 +293,14 @@ static pthread_cond_t ev_cond = PTHREAD_COND_INITIALIZER;
 static unsigned ev_gen;
 static bool ev_active;
 /* Syncthing ids and labels of FOLDER for the running user (folder_ids). */
-static char folder_id[FOLDERS][FOLDER_ID_MAX], folder_label[FOLDERS][FOLDER_ID_MAX];
+static char folder_id[TOTAL][FOLDER_ID_MAX], folder_label[TOTAL][FOLDER_ID_MAX];
 static char ev_key[64];
-static char folder_state[FOLDERS][24];
+static char folder_state[TOTAL][24];
 /* Covers or metadata arrived: libraryd rescans (its metadata index). */
 static bool library_changed;
 static struct {
 	char id[ID_MAX];
-	int pct[FOLDERS];
+	int pct[TOTAL];
 } completion[MAX_DEVICES];
 /* Devices whose ClusterConfig came since the WAKE (settling), and the
  * time of the last ClusterConfig, index update or folder state change. */
@@ -318,6 +347,37 @@ static bool read_line(const char *path, char *out, size_t size)
 		out[strcspn(out, "\r\n")] = '\0';
 	fclose(fp);
 	return out[0] != '\0';
+}
+
+/*
+ * A place of EXTRA_ADD: relative, inside one of the folders a user sees.
+ * Never the account, library or application data, nor a whole folder nuubOS
+ * already offers to sync.
+ */
+static bool valid_place(const char *p)
+{
+	static const char *const inside[] = { "saves/", "states/", "screenshots/", "roms/", "sd2/" };
+	static const char *const whole[] = { "music", "videos", "bios", "shaders" };
+	size_t len = strlen(p);
+	bool ok = false;
+
+	if (!len || len >= PLACE_MAX || p[len - 1] == '/' || strstr(p, "//"))
+		return false;
+	for (const char *c = p; *c; c++)
+		if ((unsigned char)*c < 0x20 || *c == 0x7f || *c == '\\')
+			return false;
+	for (const char *c = p; c; c = strchr(c, '/')) {
+		c += *c == '/';
+		if (!strncmp(c, "./", 2) || !strncmp(c, "../", 3) || !strcmp(c, ".") || !strcmp(c, "..") ||
+		    !strncmp(c, ".st", 3))
+			return false;
+	}
+	for (size_t i = 0; i < sizeof(inside) / sizeof(inside[0]); i++)
+		ok = ok || !strncmp(p, inside[i], strlen(inside[i]));
+	for (size_t i = 0; i < sizeof(whole) / sizeof(whole[0]); i++)
+		ok = ok || (!strncmp(p, whole[i], strlen(whole[i])) &&
+			    (!p[strlen(whole[i])] || p[strlen(whole[i])] == '/'));
+	return ok && strcasecmp(p, "sd2/roms");
 }
 
 /* key=value of a small config file. */
@@ -397,6 +457,24 @@ static void conf_load(const char *user, struct conf *c)
 		if (custom_kind(i) && file_value(path, k, v, sizeof(v)))
 			snprintf(c->custom[i], sizeof(c->custom[i]), "%s", v);
 	}
+	{
+		char line[FOLDER_ID_MAX + PLACE_MAX + 16];
+		FILE *fp = fopen(path, "r");
+
+		while (fp && c->extras < EXTRA_MAX && fgets(line, sizeof(line), fp)) {
+			char *tab = strchr(line, '\t');
+
+			line[strcspn(line, "\r\n")] = '\0';
+			if (strncmp(line, "EXTRA=", 6) || !tab || !valid_place(tab + 1))
+				continue;
+			*tab = '\0';
+			snprintf(c->extra[c->extras].id, FOLDER_ID_MAX, "%.*s", FOLDER_ID_MAX - 1, line + 6);
+			snprintf(c->extra[c->extras].place, PLACE_MAX, "%.*s", PLACE_MAX - 1, tab + 1);
+			c->extras++;
+		}
+		if (fp)
+			fclose(fp);
+	}
 }
 
 static int conf_save(const char *user, const struct conf *c)
@@ -424,6 +502,8 @@ static int conf_save(const char *user, const struct conf *c)
 	for (int i = 0; i < KINDS; i++)
 		if (c->custom[i][0])
 			fprintf(fp, "ID_%s=%s\n", KIND[i], c->custom[i]);
+	for (int i = 0; i < c->extras; i++)
+		fprintf(fp, "EXTRA=%s\t%s\n", c->extra[i].id, c->extra[i].place);
 	if (fflush(fp) || fsync(fileno(fp))) {
 		fclose(fp);
 		unlink(tmp);
@@ -641,6 +721,8 @@ static bool apply_options(void)
 	return ok;
 }
 
+#define EXTRA_LABEL "nuubOS Folder · "
+
 /* Per-user folder ids carry a key of the profile name, so a PC or NAS that
  * several profiles sync with keeps each person's saves apart (with fixed
  * ids every profile of every console met in one folder; user report
@@ -650,8 +732,8 @@ static bool apply_options(void)
  * bytes of name: URL-safe and the same on every console. A renamed profile
  * gets new folders (the other devices accept them again). An existing
  * folder id chosen for saves, states or screenshots replaces nuubOS's. */
-static void compute_ids(const char *user, const struct conf *c, char ids[FOLDERS][FOLDER_ID_MAX],
-			char labels[FOLDERS][FOLDER_ID_MAX])
+static void compute_ids(const char *user, const struct conf *c, char ids[TOTAL][FOLDER_ID_MAX],
+			char labels[TOTAL][FOLDER_ID_MAX])
 {
 	char path[PATH_MAX], name[96] = "", key[160] = "";
 	size_t n = 0;
@@ -683,6 +765,26 @@ static void compute_ids(const char *user, const struct conf *c, char ids[FOLDERS
 		else
 			snprintf(labels[i], FOLDER_ID_MAX, "%s", FOLDER[i].label);
 	}
+	/* The same place on two consoles of the same person meets too. The
+	 * label says "nuubOS" as all the others (apply_folders). */
+	for (int i = 0; i < EXTRA_MAX; i++) {
+		char *id = ids[FOLDERS + i], *label = labels[FOLDERS + i];
+
+		id[0] = label[0] = '\0';
+		if (i >= c->extras)
+			continue;
+		if (c->extra[i].id[0])
+			snprintf(id, FOLDER_ID_MAX, "%s", c->extra[i].id);
+		else {
+			/* ':' for '/': Syncthing finds no folder with a '/' in its
+			 * id at an address of its API, and no file name has a ':'. */
+			snprintf(id, FOLDER_ID_MAX, "nuubos-%.80s-x-%.100s", key, c->extra[i].place);
+			for (char *p = id; *p; p++)
+				if (*p == '/')
+					*p = ':';
+		}
+		snprintf(label, FOLDER_ID_MAX, EXTRA_LABEL "%.100s · %.80s", c->extra[i].place, name[0] ? name : key);
+	}
 }
 
 /* Syncthing ids and labels of the running user. Caller holds ev_lock. */
@@ -713,15 +815,68 @@ static bool sd2_roms(char *dir, size_t size)
 	return !strcmp(state, "ready");
 }
 
-/* Where FOLDER[i] lives for the running user. */
-static void folder_dir(int i, char *dir, size_t size)
+/* The folder of a place (valid_place) for a user; false while its card is
+ * not ready. */
+static bool place_dir(const char *user, const char *place, char *dir, size_t size)
 {
-	if (FOLDER[i].kind == KIND_ROMS_SD2)
+	if (!strncmp(place, "sd2/", 4)) {
+		char roms[PATH_MAX];
+		bool usable = sd2_roms(roms, sizeof(roms));
+
+		roms[strlen(roms) - strlen("/roms")] = '\0';
+		snprintf(dir, size, "%s/%s", roms, place + 4);
+		return usable;
+	}
+	if (!strncmp(place, "saves/", 6) || !strncmp(place, "states/", 7) || !strncmp(place, "screenshots/", 12))
+		snprintf(dir, size, USERDATA_USERS "/%s/%s", user, place);
+	else
+		snprintf(dir, size, USERDATA_ROOT "/%s", place);
+	return true;
+}
+
+/* Where table entry i lives for a user. */
+static void folder_dir_of(const char *user, const struct conf *c, int i, char *dir, size_t size)
+{
+	if (i >= FOLDERS)
+		(void)place_dir(user, c->extra[i - FOLDERS].place, dir, size);
+	else if (FOLDER[i].kind == KIND_ROMS_SD2)
 		sd2_roms(dir, size);
 	else if (FOLDER[i].per_user)
-		snprintf(dir, size, USERDATA_USERS "/%s/%s", child_user, FOLDER[i].path);
+		snprintf(dir, size, USERDATA_USERS "/%s/%s", user, FOLDER[i].path);
 	else
 		snprintf(dir, size, USERDATA_ROOT "/%s", FOLDER[i].path);
+}
+
+static void folder_dir(int i, char *dir, size_t size)
+{
+	folder_dir_of(child_user, &cur, i, dir, size);
+}
+
+/* One of two folders is the other or inside it (exFAT: any case). */
+static bool nested(const char *a, const char *b)
+{
+	size_t la = strlen(a), lb = strlen(b), n = la < lb ? la : lb;
+
+	return !strncasecmp(a, b, n) && ((la > n ? a[n] : '/') == '/') && ((lb > n ? b[n] : '/') == '/');
+}
+
+/* Two folders of a configuration that would sync the same files: two
+ * shares over one file could put an old save back. */
+static bool overlapping(const char *user, const struct conf *c)
+{
+	char a[PATH_MAX], b[PATH_MAX];
+
+	for (int i = FOLDERS; i < FOLDERS + c->extras; i++) {
+		folder_dir_of(user, c, i, a, sizeof(a));
+		for (int j = 0; j < i; j++) {
+			if (!folder_on(c, j))
+				continue;
+			folder_dir_of(user, c, j, b, sizeof(b));
+			if (nested(a, b))
+				return true;
+		}
+	}
+	return false;
 }
 
 /* An id another device may have chosen: printable, no separators of the
@@ -736,6 +891,48 @@ static bool valid_folder_id(const char *id)
 		if ((unsigned char)*id < 0x20 || *id == 0x7f)
 			return false;
 	return true;
+}
+
+/* Folders of Syncthing's configuration by id. An id chosen elsewhere may
+ * hold a '/', which its API decodes before it looks for the address (404):
+ * those are written through the list. */
+static bool folder_put(const char *id, cJSON *f)
+{
+	char path[FOLDER_ID_MAX * 3 + 32];
+
+	if (strchr(id, '/'))
+		return rest_ok("POST", "/rest/config/folders", f);
+	folder_url(path, sizeof(path), "/rest/config/folders/", id);
+	return rest_ok("PUT", path, f);
+}
+
+/* True also when there is no such folder. */
+static bool folder_delete(const char *id)
+{
+	char path[FOLDER_ID_MAX * 3 + 32];
+	cJSON *list, *x;
+	long status;
+	bool ok;
+	int i = 0;
+
+	if (!strchr(id, '/')) {
+		folder_url(path, sizeof(path), "/rest/config/folders/", id);
+		cJSON_Delete(rest("DELETE", path, NULL, &status));
+		return status == 200 || status == 404;
+	}
+	list = rest("GET", "/rest/config/folders", NULL, &status);
+	ok = status == 200;
+	cJSON_ArrayForEach(x, list) {
+		if (!strcmp(jstr(x, "id"), id))
+			break;
+		i++;
+	}
+	if (ok && x) {
+		cJSON_DeleteItemFromArray(list, i);
+		ok = rest_ok("PUT", "/rest/config/folders", list);
+	}
+	cJSON_Delete(list);
+	return ok;
 }
 
 /* Every nuubOS folder exactly as the user's FOLDERS says, shared with all
@@ -755,36 +952,38 @@ static bool apply_folders(void)
 	 * would overlap the current ones' paths. */
 	cJSON_ArrayForEach(x, listed) {
 		const char *id = jstr(x, "id"), *where = jstr(x, "path");
-		bool current = false, ours = !strncmp(id, "nuubos-", 7);
-		char path[FOLDER_ID_MAX * 3 + 32], dir[PATH_MAX];
+		bool current = false, ours = !strncmp(id, "nuubos-", 7) ||
+		     !strncmp(jstr(x, "label"), EXTRA_LABEL, strlen(EXTRA_LABEL));
+		char dir[PATH_MAX];
 
-		for (int i = 0; i < FOLDERS; i++) {
+		for (int i = 0; i < TOTAL; i++) {
+			if (i >= FOLDERS && !folder_on(&cur, i))
+				continue;
 			current = current || !strcmp(id, folder_id[i]);
 			folder_dir(i, dir, sizeof(dir));
 			ours = ours || !strcmp(where, dir);
 		}
 		if (current || !ours || !id[0])
 			continue;
-		folder_url(path, sizeof(path), "/rest/config/folders/", id);
-		cJSON_Delete(rest("DELETE", path, NULL, &status));
-		fprintf(stderr, "syncd: folder %s removed (replaced)\n", id);
+		if (folder_delete(id))
+			fprintf(stderr, "syncd: folder %s removed (replaced)\n", id);
 	}
 	cJSON_Delete(folders);
-	for (int i = 0; ok && i < FOLDERS; i++) {
-		char path[FOLDER_ID_MAX * 3 + 32], dir[PATH_MAX];
+	for (int i = 0; ok && i < FOLDERS + cur.extras; i++) {
+		char dir[PATH_MAX];
 
-		folder_url(path, sizeof(path), "/rest/config/folders/", folder_id[i]);
-		if (!cur.folder[FOLDER[i].kind]) {
+		if (!folder_on(&cur, i)) {
 			/* The folder stops syncing; its files stay on the console. */
-			cJSON_Delete(rest("DELETE", path, NULL, &status));
-			ok = status == 200 || status == 404;
+			ok = folder_delete(folder_id[i]);
 			continue;
 		}
 		cJSON *f = cJSON_CreateObject(), *list = cJSON_AddArrayToObject(f, "devices");
 		bool usable = true;
 
 		folder_dir(i, dir, sizeof(dir));
-		if (FOLDER[i].kind == KIND_ROMS_SD2)
+		if (i >= FOLDERS)
+			usable = place_dir(child_user, cur.extra[i - FOLDERS].place, dir, sizeof(dir));
+		else if (FOLDER[i].kind == KIND_ROMS_SD2)
 			usable = sd2_roms(dir, sizeof(dir));
 		/* No SD2 card: the folder waits (paused) at the card's path; it
 		 * is never created on SD1's mount point. */
@@ -803,18 +1002,40 @@ static bool apply_folders(void)
 			cJSON_AddStringToObject(e, "deviceID", jstr(d, "deviceID"));
 			cJSON_AddItemToArray(list, e);
 		}
-		if (FOLDER[i].versioned) {
+		if (i >= FOLDERS || FOLDER[i].versioned) {
 			/* A save another device replaced stays recoverable. */
 			cJSON *v = cJSON_AddObjectToObject(f, "versioning");
 
 			cJSON_AddStringToObject(v, "type", "trashcan");
 			cJSON_AddStringToObject(cJSON_AddObjectToObject(v, "params"), "cleanoutDays", "30");
 		}
-		ok = rest_ok("PUT", path, f);
+		ok = folder_put(folder_id[i], f);
 		cJSON_Delete(f);
 	}
 	cJSON_Delete(devices);
 	return ok;
+}
+
+/* Where the folders from entry first on stand now; StateChanged events
+ * follow it. */
+static void read_states(int first)
+{
+	long status;
+
+	for (int i = first; i < TOTAL; i++) {
+		char q[FOLDER_ID_MAX * 3 + 32];
+		cJSON *st;
+
+		if (!folder_on(&cur, i))
+			continue;
+		folder_url(q, sizeof(q), "/rest/db/status?folder=", folder_id[i]);
+		st = rest("GET", q, NULL, &status);
+		pthread_mutex_lock(&ev_lock);
+		if (status == 200 && !folder_state[i][0])
+			snprintf(folder_state[i], sizeof(folder_state[i]), "%s", jstr(st, "state"));
+		pthread_mutex_unlock(&ev_lock);
+		cJSON_Delete(st);
+	}
 }
 
 /* Syncthing answers: identity, policy, then follow its events. */
@@ -853,21 +1074,7 @@ static void on_ready(void)
 	}
 	if (!apply_options() || !apply_folders())
 		fprintf(stderr, "syncd: policy not fully applied\n");
-	/* Where each folder stands now; StateChanged events follow it. */
-	for (int i = 0; i < FOLDERS; i++) {
-		char q[FOLDER_ID_MAX * 3 + 32];
-		cJSON *st;
-
-		if (!cur.folder[FOLDER[i].kind])
-			continue;
-		folder_url(q, sizeof(q), "/rest/db/status?folder=", folder_id[i]);
-		st = rest("GET", q, NULL, &status);
-		pthread_mutex_lock(&ev_lock);
-		if (status == 200 && !folder_state[i][0])
-			snprintf(folder_state[i], sizeof(folder_state[i]), "%s", jstr(st, "state"));
-		pthread_mutex_unlock(&ev_lock);
-		cJSON_Delete(st);
-	}
+	read_states(0);
 	fprintf(stderr, "syncd: syncthing ready (%s)\n", my_id);
 }
 
@@ -877,7 +1084,7 @@ static void on_ready(void)
 
 static int folder_of(const char *id)
 {
-	for (int i = 0; i < FOLDERS; i++)
+	for (int i = 0; i < TOTAL; i++)
 		if (folder_id[i][0] && !strcmp(id, folder_id[i]))
 			return i;
 	return -1;
@@ -918,7 +1125,8 @@ static void record_event(const cJSON *e)
 			}
 	} else if (!strcmp(type, "StateChanged") && k >= 0) {
 		/* Covers, metadata or ROMs pulled from another device. */
-		if ((FOLDER[k].kind == KIND_LIBRARY || FOLDER[k].kind == KIND_ROMS || FOLDER[k].kind == KIND_ROMS_SD2) &&
+		if ((k >= FOLDERS || FOLDER[k].kind == KIND_LIBRARY || FOLDER[k].kind == KIND_ROMS ||
+		     FOLDER[k].kind == KIND_ROMS_SD2) &&
 		    !strcmp(jstr(data, "from"), "syncing") && !strcmp(jstr(data, "to"), "idle"))
 			library_changed = true;
 		snprintf(folder_state[k], sizeof(folder_state[k]), "%s", jstr(data, "to"));
@@ -934,7 +1142,7 @@ static void record_event(const cJSON *e)
 			if (!completion[i].id[0]) {
 				slot = i;
 				snprintf(completion[i].id, sizeof(completion[i].id), "%s", dev);
-				for (int j = 0; j < FOLDERS; j++)
+				for (int j = 0; j < TOTAL; j++)
 					completion[i].pct[j] = 100;
 			}
 		if (slot >= 0 && cJSON_IsNumber(c))
@@ -1137,9 +1345,17 @@ static const char *kind_state(int kind)
  * existing one chosen (custom 1). */
 static void print_folder_ids(FILE *out, const char *user, const struct conf *c)
 {
-	char ids[FOLDERS][FOLDER_ID_MAX], labels[FOLDERS][FOLDER_ID_MAX];
+	char ids[TOTAL][FOLDER_ID_MAX], labels[TOTAL][FOLDER_ID_MAX];
 
 	compute_ids(user, c, ids, labels);
+	for (int i = 0; i < c->extras; i++) {
+		char id[FOLDER_ID_MAX];
+
+		snprintf(id, sizeof(id), "%s", ids[FOLDERS + i]);
+		clean(id);
+		fprintf(out, "extra=%s\t%s\t%s\t%d\n", c->extra[i].place, id,
+			child > 0 && ready ? folder_state[FOLDERS + i] : "", c->extra[i].id[0] != '\0');
+	}
 	for (int i = 0; i < FOLDERS; i++) {
 		int k = FOLDER[i].kind;
 		char id[FOLDER_ID_MAX];
@@ -1164,7 +1380,7 @@ static void print_offers(FILE *out, const cJSON *offers, const cJSON *devices)
 
 		if (!f->string || !valid_folder_id(f->string))
 			continue;
-		for (int i = 0; i < FOLDERS; i++)
+		for (int i = 0; i < TOTAL; i++)
 			used = used || !strcmp(f->string, folder_id[i]);
 		if (used)
 			continue;
@@ -1186,6 +1402,25 @@ static void print_offers(FILE *out, const cJSON *offers, const cJSON *devices)
 			clean(name);
 			fprintf(out, "offer=%s\t%s\t%s\t%s\n", id, label, d->string, name);
 		}
+	}
+}
+
+/* The folders EXTRA_ADD takes places from, for the user interfaces. */
+static void print_places(FILE *out, const char *user)
+{
+	static const char *const top[] = { "saves", "states", "screenshots", "roms", "sd2",
+					   "music", "videos", "bios", "shaders" };
+	char dir[PATH_MAX], place[40];
+	struct stat st;
+
+	for (size_t i = 0; i < sizeof(top) / sizeof(top[0]); i++) {
+		bool usable;
+
+		snprintf(place, sizeof(place), "%s/x", top[i]);
+		usable = place_dir(user, place, dir, sizeof(dir));
+		dir[strlen(dir) - 2] = '\0';
+		if (usable && !stat(dir, &st) && S_ISDIR(st.st_mode))
+			fprintf(out, "place=%s\t%s\n", top[i], dir);
 	}
 }
 
@@ -1239,8 +1474,8 @@ static char *build_snapshot(void)
 				continue;
 			for (int i = 0; i < MAX_DEVICES; i++)
 				if (!strcmp(completion[i].id, id))
-					for (int k = 0; k < FOLDERS; k++)
-						if (c.folder[FOLDER[k].kind] && (pct < 0 || completion[i].pct[k] < pct))
+					for (int k = 0; k < TOTAL; k++)
+						if (folder_on(&c, k) && (pct < 0 || completion[i].pct[k] < pct))
 							pct = completion[i].pct[k];
 			if (connected)
 				strip_port(jstr(conn, "address"), host, sizeof(host));
@@ -1283,6 +1518,8 @@ static char *build_snapshot(void)
 		if (!running)
 			notify_requests(NULL);
 	}
+	if (c.enabled)
+		print_places(out, user);
 	fputs("end=1\n", out);
 	fclose(out);
 	return text;
@@ -1652,8 +1889,8 @@ static int settle_check(void)
 				away_due = kick_at + SETTLE_AWAY_MS - now;
 		}
 	}
-	for (int i = 0; i < FOLDERS && done; i++)
-		if (cur.folder[FOLDER[i].kind] && folder_state[i][0] && strcmp(folder_state[i], "idle"))
+	for (int i = 0; i < TOTAL && done; i++)
+		if (folder_on(&cur, i) && folder_state[i][0] && strcmp(folder_state[i], "idle"))
 			done = false;
 	pthread_mutex_unlock(&ev_lock);
 	cJSON_Delete(devices);
@@ -1664,12 +1901,12 @@ static int settle_check(void)
 		return -1;
 	}
 	/* Nothing left to pull from the devices. */
-	for (int i = 0; i < FOLDERS && done; i++) {
+	for (int i = 0; i < TOTAL && done; i++) {
 		char q[FOLDER_ID_MAX * 3 + 32];
 		const cJSON *need;
 		cJSON *st;
 
-		if (!cur.folder[FOLDER[i].kind] || !folder_id[i][0])
+		if (!folder_on(&cur, i) || !folder_id[i][0])
 			continue;
 		folder_url(q, sizeof(q), "/rest/db/status?folder=", folder_id[i]);
 		st = rest("GET", q, NULL, &status);
@@ -1771,6 +2008,8 @@ static const char *cmd_conf(const char *what, const char *arg, const char *value
 		if (k < 0)
 			return "value";
 		c.folder[k] = value[0] == '1';
+		if (overlapping(user, &c))
+			return "overlap";
 	} else if (!strcmp(what, "RELAYS")) {
 		c.relays = value[0] == '1';
 	} else if (!strcmp(what, "WAIT_WAKE")) {
@@ -1793,12 +2032,76 @@ static const char *cmd_conf(const char *what, const char *arg, const char *value
 	return NULL;
 }
 
+static bool same_ids(const char *user, const struct conf *c)
+{
+	char ids[TOTAL][FOLDER_ID_MAX], labels[TOTAL][FOLDER_ID_MAX];
+
+	compute_ids(user, c, ids, labels);
+	for (int i = 0; i < TOTAL; i++)
+		for (int j = i + 1; j < TOTAL; j++)
+			if (ids[i][0] && !strcmp(ids[i], ids[j]))
+				return true;
+	return false;
+}
+
+/* EXTRA_ADD (id: an existing share, "" = nuubOS's own) / EXTRA_REMOVE (id
+ * NULL). A place already in the list only changes its id. */
+static const char *cmd_extra(const char *place, const char *id)
+{
+	char user[64];
+	struct conf c;
+	int n;
+
+	if (!valid_place(place) || (id && id[0] && !valid_folder_id(id)))
+		return "value";
+	if (!active_user(user, sizeof(user)))
+		return "no-user";
+	conf_load(user, &c);
+	for (n = 0; n < c.extras && strcasecmp(c.extra[n].place, place); n++)
+		;
+	if (!id) {
+		if (n == c.extras)
+			return "value";
+		c.extras--;
+		memmove(&c.extra[n], &c.extra[n + 1], (size_t)(c.extras - n) * sizeof(c.extra[0]));
+		memset(&c.extra[c.extras], 0, sizeof(c.extra[0]));
+	} else {
+		if (n == EXTRA_MAX)
+			return "full";
+		if (n == c.extras)
+			snprintf(c.extra[c.extras++].place, PLACE_MAX, "%s", place);
+		snprintf(c.extra[n].id, FOLDER_ID_MAX, "%s", id);
+		if (same_ids(user, &c))
+			return "value";
+		if (overlapping(user, &c))
+			return "overlap";
+	}
+	if (conf_save(user, &c))
+		return "storage";
+	if (child > 0 && !strcmp(child_user, user)) {
+		cur = c;
+		pthread_mutex_lock(&ev_lock);
+		folder_ids(user);
+		for (int i = FOLDERS; i < TOTAL; i++)
+			folder_state[i][0] = '\0';
+		for (int i = 0; i < MAX_DEVICES; i++)
+			for (int k = FOLDERS; k < TOTAL; k++)
+				completion[i].pct[k] = 0;
+		pthread_mutex_unlock(&ev_lock);
+		if (ready && !apply_folders())
+			return "syncthing";
+		if (ready)
+			read_states(FOLDERS);
+	}
+	return NULL;
+}
+
 /* FOLDER_ID / USE: saves, states or screenshots on an existing folder id
  * ("-" = back to nuubOS's own); USE also turns the kind on. The folder
  * that had that path before stops syncing (apply_folders), files stay. */
 static const char *cmd_folder_id(const char *kind, const char *id, bool use)
 {
-	char user[64], ids[FOLDERS][FOLDER_ID_MAX], labels[FOLDERS][FOLDER_ID_MAX];
+	char user[64];
 	struct conf c;
 	int k = -1;
 	bool reset = !strcmp(id, "-");
@@ -1813,13 +2116,12 @@ static const char *cmd_folder_id(const char *kind, const char *id, bool use)
 	conf_load(user, &c);
 	snprintf(c.custom[k], sizeof(c.custom[k]), "%s", reset ? "" : id);
 	/* One folder per kind: never the id of another kind. */
-	compute_ids(user, &c, ids, labels);
-	for (int i = 0; i < FOLDERS; i++)
-		for (int j = i + 1; j < FOLDERS; j++)
-			if (!strcmp(ids[i], ids[j]))
-				return "value";
+	if (same_ids(user, &c))
+		return "value";
 	if (use)
 		c.folder[k] = true;
+	if (overlapping(user, &c))
+		return "overlap";
 	if (conf_save(user, &c))
 		return "storage";
 	if (child > 0 && !strcmp(child_user, user)) {
@@ -1983,6 +2285,10 @@ static void command(struct client *c, char *line)
 		err = cmd_folder_id(f[1], f[2], false);
 	else if (n == 3 && !strcmp(f[0], "USE"))
 		err = cmd_folder_id(f[2], f[1], true);
+	else if ((n == 2 || n == 3) && !strcmp(f[0], "EXTRA_ADD"))
+		err = cmd_extra(f[1], n == 3 ? f[2] : "");
+	else if (n == 2 && !strcmp(f[0], "EXTRA_REMOVE"))
+		err = cmd_extra(f[1], NULL);
 	else if (n == 2 && !strcmp(f[0], "DECLINE"))
 		err = cmd_decline(f[1]);
 	if (err) {
@@ -2230,7 +2536,11 @@ int main(void)
 			failed = false;
 			changed = true;
 		}
-		if (sd2_changed && ready && cur.folder[KIND_ROMS_SD2]) {
+		bool on_card = cur.folder[KIND_ROMS_SD2];
+
+		for (int i = 0; i < cur.extras; i++)
+			on_card = on_card || !strncmp(cur.extra[i].place, "sd2/", 4);
+		if (sd2_changed && ready && on_card) {
 			if (!apply_folders())
 				fprintf(stderr, "syncd: SD2 ROM folder not updated\n");
 			changed = true;

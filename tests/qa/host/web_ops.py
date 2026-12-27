@@ -125,6 +125,7 @@ def expected(arm, op):
     # theme_duplicate, studio_view).
     own = {'theme.edit': ('tool', 'nuubos-themectl', 'edit qa'), 'theme.duplicate': ('tool', 'nuubos-themectl', 'list'),
            'studio.view': ('tool', 'nuubos-screenshot', '--quiet')}
+    own['sync.extra'] = ('sock', 'syncd', 'EXTRA_ADD\tqa\tqa')  # v=0: EXTRA_REMOVE
     if op in own:
         return own[op]
     if op == 'remote.set':  # svc=ssh: tool; svc=web v=0: later()
