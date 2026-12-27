@@ -31,7 +31,8 @@ static struct plane { uint32_t id; int pipe; bool vi, primary; uint64_t v[NPROP]
 #define NP 6
 static struct { drmModeModeInfo mode; bool on; } crtcs[2];	/* ids 30, 31 */
 #ifndef PC
-static struct { int w, h; bool live; } fbs[300];
+static struct { int w, h; bool live; int64_t off_at; } fbs[300];
+static int64_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 static uint32_t nfb = 1;
 static bool fb_size(uint32_t id, int *w, int *h) { *w = fbs[id].w; *h = fbs[id].h; return fbs[id].live; }
 #else
@@ -247,6 +248,9 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr q, uint32_t flags, voi
 		}
 	}
 	if (!test) {
+#ifndef PC
+		for (int i = 0; i < NP; i++) if (planes[i].v[FB_ID] != want[i].v[FB_ID]) fbs[planes[i].v[FB_ID]].off_at = ms();
+#endif
 		memcpy(planes, want, sizeof want);
 		commits++;
 		if (out) { pthread_t t; int e = eventfd(0, 0); *out = dup(e); pthread_create(&t, NULL, vblank, (void *)(intptr_t)e); pthread_detach(t); }
@@ -269,6 +273,7 @@ int drmModeRmFB(int fd, uint32_t id)
 	(void)fd;
 	pthread_mutex_lock(&lock);
 	for (int i = 0; i < NP; i++) if (planes[i].v[FB_ID] == id) DIE("the picture on screen was removed");
+	if (ms() - fbs[id].off_at < 40) DIE("a picture removed while the display may still read it");
 	fbs[id].live = false;
 	pthread_mutex_unlock(&lock);
 	return 0;

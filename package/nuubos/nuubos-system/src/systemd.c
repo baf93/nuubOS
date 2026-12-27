@@ -10,6 +10,7 @@
 #include <linux/i2c-dev.h>
 #include <linux/if_link.h>
 #include <linux/input.h>
+#include <linux/netlink.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -46,7 +47,12 @@
 #define LIFECYCLE_PRE_POWER "/usr/lib/nuubos/lifecycle-pre-power"
 #define LIFECYCLE_POST_WAKE "/usr/lib/nuubos/lifecycle-post-wake"
 #define INPUT_DIR "/dev/input"
-#define HDMI_ENABLED "/sys/class/drm/card0-HDMI-A-1/enabled"
+#ifndef HDMI_DIR	/* the host test has its own */
+#define HDMI_DIR "/sys/class/drm/card0-HDMI-A-1"
+#endif
+#define HDMI_ENABLED HDMI_DIR "/enabled"
+/* A new TV is read by the interface first (about 1 s with its settling). */
+#define HDMI_LOOK_MS 3000
 /* Back-to-back sleeps while the lid stays closed (a key pressed in a bag
  * wakes the device): bounded so a wake source that fires at once cannot
  * keep the service in a suspend loop. */
@@ -107,6 +113,8 @@ struct runtime_state {
     int battery_gauge;          /* the fuel gauge's own %, -1 unknown */
     int charge_threshold;       /* last value written to the driver, -1 none */
     int hdmi_5v_on;             /* last state written to hdmi-5v, -1 none */
+    bool hdmi_mute;             /* what is plugged in does not say what it is without the 5 V */
+    long long hdmi_look_ms;     /* when to look again after a plug, 0 = no need */
     char battery_state[32];
     enum idle_stage idle_stage;
     long long stage_enter_ms;
@@ -763,6 +771,7 @@ static void enter_sleep_mode(struct runtime_state *st, bool by_lid)
     mark_activity(st);
     refresh_battery(st);
     (void)steer_hdmi_5v(st);
+    st->hdmi_look_ms = boottime_ms() + HDMI_LOOK_MS; /* perhaps another TV by now */
     notify_subscribers();
 }
 
@@ -1220,8 +1229,67 @@ static int charge_threshold_for(int limit, int shown, int gauge)
  * no longer detects a charger, CubeXX 2026-12-17). Setting off by
  * default; on: powered while awake on battery, off on the charger (it
  * gives the 5 V then) and in sleep.
+ *
+ * By itself, whatever the setting, for what is plugged in but whose list of
+ * modes (EDID) cannot be read on battery: some TVs keep it on a chip that
+ * lives on the 5 V, and gave 1024x768 without sound (Reddit, RG35XX H,
+ * 2026-12-25). It stays until the plug is out: with the 5 V it can be read.
  */
+#ifndef HDMI_5V_STATE
 #define HDMI_5V_STATE "/sys/devices/platform/hdmi-5v/state"
+#endif
+
+static bool hdmi_read_nothing(void)
+{
+    char b[8];
+    int fd = open(HDMI_DIR "/edid", O_RDONLY | O_CLOEXEC);
+    ssize_t n;
+
+    if (fd < 0)
+        return false;
+    n = read(fd, b, sizeof(b));
+    close(fd);
+    return n == 0;
+}
+
+static void hdmi_look(struct runtime_state *st)
+{
+    char v[32];
+    bool there = read_text_file(HDMI_DIR "/status", v, sizeof(v)) == 0 && !strncmp(v, "connected", 9);
+
+    st->hdmi_look_ms = 0;
+    if (!there)
+        st->hdmi_mute = false;
+    else if (!strcmp(st->battery_state, "discharging") && hdmi_read_nothing())
+        st->hdmi_mute = true;
+}
+
+/* The kernel's events; only the display's matter. */
+static int open_uevents(void)
+{
+    struct sockaddr_nl a = { .nl_family = AF_NETLINK, .nl_groups = 1 };
+    int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT);
+
+    if (fd >= 0 && bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0) {
+        close(fd);
+        fd = -1;
+    }
+    return fd;
+}
+
+static bool display_event(int fd)
+{
+    char m[4096];
+    bool ours = false;
+    ssize_t n;
+
+    while ((n = recv(fd, m, sizeof(m) - 1, 0)) > 0) {
+        m[n] = '\0';
+        for (ssize_t i = 0; i < n; i += (ssize_t)strlen(m + i) + 1)
+            ours |= !strcmp(m + i, "SUBSYSTEM=drm");
+    }
+    return ours;
+}
 
 static bool hdmi_5v_supported(void)
 {
@@ -1233,7 +1301,7 @@ static bool hdmi_5v_wanted(const struct runtime_state *st)
     bool plugged = !strcmp(st->battery_state, "charging") || !strcmp(st->battery_state, "full") ||
                    !strcmp(st->battery_state, "not-charging");
 
-    return st->cfg.hdmi_5v && !plugged && st->idle_stage != IDLE_SLEEPING;
+    return (st->cfg.hdmi_5v || st->hdmi_mute) && !plugged && st->idle_stage != IDLE_SLEEPING;
 }
 
 static int set_hdmi_5v(struct runtime_state *st, bool on)
@@ -1544,6 +1612,7 @@ static void reply_status(int fd, const struct runtime_state *st)
         "hdmi_5v=%d\n"
         "hdmi_5v.supported=%d\n"
         "hdmi_5v.on=%d\n"
+        "hdmi_5v.asked=%d\n"
         "power_on_hold=%d\n"
         "text_size=%d\n"
         "battery.percent=%d\n"
@@ -1602,6 +1671,7 @@ static void reply_status(int fd, const struct runtime_state *st)
         st->cfg.hdmi_5v ? 1 : 0,
         hdmi_5v_supported() ? 1 : 0,
         st->hdmi_5v_on == 1 ? 1 : 0,
+        st->hdmi_mute ? 1 : 0,
         st->cfg.power_on_hold,
         st->cfg.text_size,
         st->battery_percent,st->battery_state,
@@ -1874,6 +1944,12 @@ static int next_policy_timeout_ms(const struct runtime_state *st)
         if (timeout < 0 || remaining < timeout)
             timeout = remaining;
     }
+    if (st->hdmi_look_ms) {
+        long long remaining = st->hdmi_look_ms - boottime_ms();
+        if (remaining < 0) remaining = 0;
+        if (timeout < 0 || remaining < timeout)
+            timeout = remaining;
+    }
 
     return timeout < 0 ? -1 : (int)timeout;
 }
@@ -1887,13 +1963,16 @@ static void write_pidfile(void)
 int main(void)
 {
     struct runtime_state st;
-    int listen_fd,input_fd=-1,status_fd=-1;
+    int listen_fd,input_fd=-1,status_fd=-1,event_fd;
     signal(SIGPIPE,SIG_IGN); signal(SIGTERM,signal_handler); signal(SIGINT,signal_handler);
     for(int i=0;i<MAX_CLIENTS;i++)clients[i].fd=-1;
     mkdir("/run/nuubos",0755);
     load_config(&st.cfg);
     st.charge_threshold=-1;
     st.hdmi_5v_on=-1;
+    st.hdmi_mute=false;
+    st.hdmi_look_ms=boottime_ms()+HDMI_LOOK_MS;
+    event_fd=hdmi_5v_supported()?open_uevents():-1;
     refresh_battery(&st);
     (void)steer_charge_limit(&st,true);
     (void)apply_power_on_hold(st.cfg.power_on_hold);
@@ -1922,11 +2001,12 @@ int main(void)
         }
         if(status_fd<0) status_fd=connect_unix(STATUS_SOCKET);
 
-        struct pollfd pf[4+MAX_CLIENTS];
-        int map[4+MAX_CLIENTS],n=0;
+        struct pollfd pf[5+MAX_CLIENTS];
+        int map[5+MAX_CLIENTS],n=0;
         pf[n]=(struct pollfd){listen_fd,POLLIN,0};map[n++]=-1;
         if(input_fd>=0){pf[n]=(struct pollfd){input_fd,POLLIN|POLLHUP|POLLERR,0};map[n++]=-3;}
         if(status_fd>=0){pf[n]=(struct pollfd){status_fd,POLLIN|POLLHUP|POLLERR,0};map[n++]=-4;}
+        if(event_fd>=0){pf[n]=(struct pollfd){event_fd,POLLIN,0};map[n++]=-6;}
         if(st.lid_fd>=0){pf[n]=(struct pollfd){st.lid_fd,POLLIN,0};map[n++]=-5;}
         for(int i=0;i<MAX_CLIENTS;i++)if(clients[i].fd>=0){
             pf[n]=(struct pollfd){clients[i].fd,POLLIN|POLLHUP|POLLERR,0};map[n++]=i;
@@ -1935,6 +2015,10 @@ int main(void)
         if(rc<0){if(errno==EINTR)continue;break;}
         /* Every wake, not only timeouts: other sockets may keep poll busy. */
         lid_music_tick(&st);
+        if(st.hdmi_look_ms && boottime_ms()>=st.hdmi_look_ms){
+            hdmi_look(&st);
+            (void)steer_hdmi_5v(&st);
+        }
         if(rc==0){
             idle_policy_tick(&st);
             continue;
@@ -1950,6 +2034,7 @@ int main(void)
                 if(strstr(b,"RAW ")) mark_activity(&st);
                 continue;
             }
+            if(map[j]==-6){if(display_event(event_fd))st.hdmi_look_ms=boottime_ms()+HDMI_LOOK_MS;continue;}
             if(map[j]==-5){lid_policy(&st);continue;}
             if(map[j]==-4){
                 if(pf[j].revents&(POLLHUP|POLLERR)){close(status_fd);status_fd=-1;continue;}
