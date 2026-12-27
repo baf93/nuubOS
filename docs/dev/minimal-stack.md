@@ -841,7 +841,8 @@ unpack + all patches, for every file they touch.
   start. It now waits for the users (`home_deadline`, main.rs); the splash stays.
 - "Which button confirms?" went back to the language with the D-pad's Up or Left,
   which is what one presses in front of two cards side by side. Now Select, as its
-  hint says; the D-pad does nothing there. Test: `nuubui-home/tests/start.sh`.
+  hint says; the D-pad marks a card and either button takes it, or the button wanted
+  is pressed right away (`oob_swaps`). Test: `nuubui-home/tests/start.sh`.
 - KOReader ignored every button: SDL gives the gamepad only to a window with the
   keyboard focus, and the seat announced a keyboard only with one attached.
   `gameinput.c` always announces it. Tests: `tests/screen.sh`, PORT-3.

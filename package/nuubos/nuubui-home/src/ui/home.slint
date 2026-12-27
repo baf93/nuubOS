@@ -9551,7 +9551,7 @@ export component HomeWindow inherits Window {
                     height: 128px * oob-buttons.type-scale;
                     border-radius: 16px;
                     background: Theme.surface;
-                    border-width: card.pos == root.select-face-position ? 2px : 0px;
+                    border-width: card.pos == (root.oob-index == 0 ? root.select-face-position : 3 - root.oob-index) ? 2px : 0px;
                     border-color: Theme.accent;
 
                     /* The four face buttons, this one filled. */

@@ -6548,6 +6548,11 @@ fn oob_finish(ui:&HomeWindow){
  * draws two buttons side by side, and whoever moved to one of them with the
  * D-pad was thrown back to the language, for ever (user, 2026-12-27). */
 fn oob_to_language(action:&str)->bool{action=="select"}
+/* The Confirm button chosen there is not the one of now. index 0: nothing
+ * chosen with the D-pad, the button just pressed becomes Confirm; 1 or 2: the
+ * card of the bottom (face position 2) or right (1) button is marked, and
+ * either button takes it. */
+fn oob_swaps(index:i32,confirm_position:i32,action:&str)->bool{if index==0{action=="menu_back"}else{confirm_position!=3-index}}
 
 fn handle_oob_action(ui:&HomeWindow,action:&str,settings_active:&Arc<AtomicBool>){
     /* Dropdowns and the avatar picker behave exactly as in Settings. */
@@ -6563,10 +6568,10 @@ fn handle_oob_action(ui:&HomeWindow,action:&str,settings_active:&Arc<AtomicBool>
             "menu_right"|"menu_down" if step==0=>oob_step_language(ui,1),
             "menu_confirm" if step==0=>oob_go(ui,1),
             _ if step==1&&oob_to_language(action)=>oob_go(ui,0),
+            "menu_left"|"menu_up" if step==1=>ui.set_oob_index(1),
+            "menu_right"|"menu_down" if step==1=>ui.set_oob_index(2),
             "menu_confirm"|"menu_back" if step==1=>{
-                /* The button just pressed becomes Confirm: Back was the
-                 * other one, so that press asks for the swap. */
-                if action=="menu_back"{toggle_action_button_swap(ui);}
+                if oob_swaps(ui.get_oob_index(),ui.get_select_face_position(),action){toggle_action_button_swap(ui);}
                 oob_go(ui,2);
             }
             "menu_confirm"=>oob_finish(ui),
@@ -7137,6 +7142,18 @@ mod start_tests {
             assert!(!super::oob_to_language(a), "{a}");
         }
         assert!(super::oob_to_language("select"));
+    }
+    #[test]
+    fn the_confirm_button_is_pressed_or_chosen() {
+        /* The marked card counts, whichever button takes it. */
+        for now in [2, 1] {
+            assert!(!super::oob_swaps(0, now, "menu_confirm"));
+            assert!(super::oob_swaps(0, now, "menu_back"));
+            for a in ["menu_confirm", "menu_back"] {
+                assert_eq!(super::oob_swaps(1, now, a), now != 2, "bottom");
+                assert_eq!(super::oob_swaps(2, now, a), now != 1, "right");
+            }
+        }
     }
     use super::home_deadline;
     use std::time::{Duration, Instant};
