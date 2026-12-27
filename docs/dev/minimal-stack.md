@@ -834,3 +834,15 @@ unpack + all patches, for every file they touch.
 - Whose pace (gamewl.c `waits_for_us`, 2026-12-26): the 30 fps cadence is for clients that do not wait for our frame callback. SDL3 asks for one all the time without waiting (again as soon as it got the last), so PPSSPP 2.0.2 was taken for RetroArch and lost its cadence (GTA: pictures of 1 and 3 refreshes). One that waits asks together with its picture (within 3 ms); a majority of the last pictures decides.
 - A CPU-drawn window takes the screen when its picture comes, not once drawn: with one picture only, come while another window's was on its way, it was never shown (found by a test that failed one run in ten, 2026-12-26).
 - The first seconds: Home is there about 3 s before the services. What a user chooses meanwhile must not be lost: Restart and Power Off wait for `systemd.sock` (20 s, then `/sbin/reboot`), the Quick Menu takes its language from Home when localizationd does not answer yet (it was English; both reported by the user, 2026-12-26). Test PWR-7.
+
+## A new card and KOReader (2026-12-27, first test of the nightly 5 image)
+- An empty Home for ~30 s before the initial setup: with nothing kept and usersd not
+  up yet (the first start makes the partitions), Home was shown 1.5 s after its own
+  start. It now waits for the users (`home_deadline`, main.rs); the splash stays.
+- "Which button confirms?" went back to the language with the D-pad's Up or Left,
+  which is what one presses in front of two cards side by side. Now Select, as its
+  hint says; the D-pad does nothing there. Test: `nuubui-home/tests/start.sh`.
+- KOReader ignored every button: SDL gives the gamepad only to a window with the
+  keyboard focus, and the seat announced a keyboard only with one attached.
+  `gameinput.c` always announces it. Tests: `tests/screen.sh`, PORT-3.
+- Open: a short green flash at the start of the CubeXX, seen with the new card only.

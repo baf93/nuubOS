@@ -47,6 +47,9 @@ static const struct zwp_linux_dmabuf_v1_listener dma_l = { format, (void *)nop }
 static int mm_w, mm_h;
 static void on_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sub, const char *a, const char *b, int32_t t) { (void)d; (void)o; (void)x; (void)y; (void)sub; (void)a; (void)b; (void)t; mm_w = w; mm_h = h; }
 static const struct wl_output_listener out_l = { .geometry = on_geometry, .mode = (void *)nop, .done = (void *)nop, .scale = (void *)nop };
+static uint32_t seat_caps;
+static void on_caps(void *d, struct wl_seat *s, uint32_t v) { (void)d; (void)s; seat_caps = v; }
+static const struct wl_seat_listener seat_l = { .capabilities = on_caps, .name = (void *)nop };
 static void global(void *data, struct wl_registry *r, uint32_t n, const char *i, uint32_t v)
 {
 	struct client *c = data;
@@ -55,6 +58,7 @@ static void global(void *data, struct wl_registry *r, uint32_t n, const char *i,
 	TAKE(comp, wl_compositor_interface, 6);
 	TAKE(shm, wl_shm_interface, 1);
 	TAKE(seat, wl_seat_interface, 5);
+	if (c->seat && !strcmp(i, wl_seat_interface.name)) wl_seat_add_listener(c->seat, &seat_l, c);
 	TAKE(out, wl_output_interface, 3);
 	if (c->out && !strcmp(i, wl_output_interface.name)) wl_output_add_listener(c->out, &out_l, c);
 	TAKE(subs, wl_subcompositor_interface, 1);
@@ -312,6 +316,7 @@ int main(int argc, char **argv)
 	CHECK(fake.dumb <= 3, "with three buffers at most (%d)", fake.dumb);
 
 	/* Text and focus. */
+	CHECK(seat_caps & WL_SEAT_CAPABILITY_KEYBOARD, "the seat has a keyboard with none attached: SDL ignores the gamepad of a window without focus (%u)", seat_caps);
 	struct wl_keyboard *k = wl_seat_get_keyboard(c.seat);
 	wl_keyboard_add_listener(k, &key_l, NULL);
 	struct zwp_text_input_v3 *ti = zwp_text_input_manager_v3_get_text_input(c.texts, c.seat);

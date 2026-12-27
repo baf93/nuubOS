@@ -132,9 +132,11 @@ static void moved(struct device *d)
 
 static void capabilities(struct wl_resource *seat)
 {
-	uint32_t caps = 0;
-	for (int i = 0; i < DEVICES; i++) if (devices[i].fd >= 0)
-		caps |= (devices[i].keys ? WL_SEAT_CAPABILITY_KEYBOARD : 0) | (devices[i].mouse ? WL_SEAT_CAPABILITY_POINTER : 0);
+	/* Always a keyboard, also with none attached: its focus is how a program
+	 * knows that its window is the one in use, and SDL ignores the gamepad of
+	 * a window without it (KOReader, 2026-12-27). */
+	uint32_t caps = WL_SEAT_CAPABILITY_KEYBOARD;
+	for (int i = 0; i < DEVICES; i++) if (devices[i].fd >= 0 && devices[i].mouse) caps |= WL_SEAT_CAPABILITY_POINTER;
 	wl_seat_send_capabilities(seat, caps);
 }
 

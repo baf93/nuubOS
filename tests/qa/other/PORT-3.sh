@@ -33,6 +33,10 @@ ui_shot port-home
     remote 'cat /userdata/applications/*.app 2>/dev/null' | sed -n 's/^ID=//p' | tr -d '"' | sed 's/^/launch-app\t/'
     remote '[ -d /userdata/apps/koreader ] && echo koreader' | sed 's/^/launch-app\t/'
 } > "$QA_RUN/ports.list"
+# KOReader's selection needs something to move on.
+books="mkdir -p /userdata/books; cd /userdata/books"
+grep -q koreader "$QA_RUN/ports.list" && remote "$books && echo a > qa-port-3-a.txt && echo b > qa-port-3-b.txt"
+trap 'remote "$books && rm -f qa-port-3-a.txt qa-port-3-b.txt"' EXIT
 [ -s "$QA_RUN/ports.list" ] || qa_skip "no port and no application on this console"
 n=0
 while IFS=$'\t' read -r verb name <&3; do
@@ -50,6 +54,12 @@ while IFS=$'\t' read -r verb name <&3; do
     [ $ok = 0 ] || remote "tail -40 '$root/${dir:-.}/log.txt'; tail -20 /run/nuubos/portsd.log /run/nuubos/ports.log" </dev/null > "$QA_RUN/logs/$s.txt" 2>&1
     check "$name: still running" test "$(ps state)" = running || continue
     for k in 545 544 547 546; do remote "/tmp/evdev-press gpio-keys-gamepad $k 150" </dev/null >/dev/null 2>&1; sleep 0.4; done
+    # KOReader's file list: the selection moves (its buttons were dead when the
+    # seat had no keyboard: SDL gives a window without focus no gamepad).
+    if [ "$name" = koreader ]; then
+        ui_shot "$s-b"
+        check "$name: the D-pad changes the picture" bash -c "! cmp -s '$QA_RUN/shots/$s-a.ppm' '$QA_RUN/shots/$s-b.ppm'"
+    fi
     check "$name: runs on after the D-pad" test "$(ps state)" = running
     t0="$(date +%s%N)"; remote 'nuubos-portsctl quit' </dev/null >/dev/null
     for _ in $(seq 1 40); do [ "$(ps state)" = idle ] && break; sleep 0.5; done

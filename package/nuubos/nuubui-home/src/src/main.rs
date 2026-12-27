@@ -496,6 +496,22 @@ fn round_avatar(src:&Image)->Option<Image>{
 }
 fn avatar_image(p:&str)->Image{if p.is_empty(){return Image::default();}warm::reach(p);let img=Image::load_from_path(Path::new(p)).unwrap_or_default();round_avatar(&img).unwrap_or(img)}
 fn parse_users(r:&str)->USnap{let mut o=USnap{mode:"select".into(),setup:true,..Default::default()};for l in r.lines(){if let Some(v)=l.strip_prefix("active="){o.active=v.into();}else if let Some(v)=l.strip_prefix("login_mode="){o.mode=v.into();}else if let Some(v)=l.strip_prefix("default_user="){o.default_user=v.into();}else if let Some(v)=l.strip_prefix("last_user="){o.last_user=v.into();}else if let Some(v)=l.strip_prefix("setup_complete="){o.setup=v!="0";}else if let Some(v)=l.strip_prefix("selection_required="){o.selection=v=="1";}else if let Some(v)=l.strip_prefix("switch_requested="){o.switch_requested=v=="1";}else if let Some(v)=l.strip_prefix("user="){let f:Vec<&str>=v.split('\t').collect();if f.len()>=6{o.users.push(UEntry{id:f[0].into(),name:f[1].into(),spec:f[2].into(),path:f[3].into(),active:f[4]=="1",default_user:f[5]=="1"});}}}o}
+/* Who uses the console, or that it still has to be set up, is known: from the
+ * kept block or from usersd. */
+static USERS_KNOWN: AtomicBool = AtomicBool::new(false);
+/* When Home may be shown although its covers are not all there: 1.5 s after
+ * the users are known. Before that there is nothing to show: on a new card
+ * (nothing kept, usersd not up yet) an empty Home came before the initial
+ * setup, and at the first start after an update before the user's own. */
+fn home_deadline(users_known: bool, booting: bool, now: std::time::Instant, began: std::time::Instant, known_at: &std::cell::Cell<Option<std::time::Instant>>) -> bool {
+    if users_known && known_at.get().is_none() { known_at.set(Some(now)); }
+    match known_at.get() {
+        Some(at) => now.duration_since(at) >= Duration::from_millis(1500),
+        /* The services come 30 s into the first start of a new card (its
+         * partitions are made first): the splash stays until they are up. */
+        None => !booting && now.duration_since(began) >= Duration::from_secs(20),
+    }
+}
 fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
     let rows:Vec<UserProfileEntry>=s.users.iter().map(|u|UserProfileEntry{
         id:u.id.clone().into(),
@@ -548,6 +564,7 @@ fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
 
     /* Initial setup gates the session: no user picker while the OOB runs. */
     let oob=!s.setup;
+    if oob||!s.users.is_empty(){USERS_KNOWN.store(true,Ordering::SeqCst);}
     if oob!=ui.get_oob_active(){
         if oob{enter_oob(ui);}else{leave_oob(ui);}
     }
@@ -6093,7 +6110,7 @@ fn route_input_action(
         if matches!(
             action,
             "menu_up" | "menu_down" | "menu_left" | "menu_right" |
-            "menu_confirm" | "menu_back" | "face_west" | "face_north"
+            "menu_confirm" | "menu_back" | "face_west" | "face_north" | "select"
         ) {
             let action = action.to_owned();
             let weak = weak.clone();
@@ -6104,6 +6121,9 @@ fn route_input_action(
                      * 2026-12-05: it did nothing in the setup); the other
                      * setup pages keep ignoring it. */
                     if action == "face_north" && ui.get_settings_view() != 6 {
+                        return;
+                    }
+                    if action == "select" && ui.get_oob_step() != 1 {
                         return;
                     }
                     handle_oob_action(&ui, &action, &settings_active);
@@ -6524,6 +6544,11 @@ fn oob_finish(ui:&HomeWindow){
     });
 }
 
+/* From "Which button confirms?" back to the language: Select only. The page
+ * draws two buttons side by side, and whoever moved to one of them with the
+ * D-pad was thrown back to the language, for ever (user, 2026-12-27). */
+fn oob_to_language(action:&str)->bool{action=="select"}
+
 fn handle_oob_action(ui:&HomeWindow,action:&str,settings_active:&Arc<AtomicBool>){
     /* Dropdowns and the avatar picker behave exactly as in Settings. */
     if ui.get_avatar_picker_open()||ui.get_settings_choice_open()||ui.get_datetime_picker_open(){
@@ -6537,7 +6562,7 @@ fn handle_oob_action(ui:&HomeWindow,action:&str,settings_active:&Arc<AtomicBool>
             "menu_left"|"menu_up" if step==0=>oob_step_language(ui,-1),
             "menu_right"|"menu_down" if step==0=>oob_step_language(ui,1),
             "menu_confirm" if step==0=>oob_go(ui,1),
-            "menu_left"|"menu_up" if step==1=>oob_go(ui,0),
+            _ if step==1&&oob_to_language(action)=>oob_go(ui,0),
             "menu_confirm"|"menu_back" if step==1=>{
                 /* The button just pressed becomes Confirm: Back was the
                  * other one, so that press asks for the swap. */
@@ -7016,17 +7041,22 @@ fn main() -> Result<(), slint::PlatformError> {
                  * the animation also waits for the first library snapshot
                  * and its covers (decoded from the cover pack), at most
                  * 1.5 s. */
-                let deadline = std::time::Instant::now() + Duration::from_millis(1500);
+                let began = std::time::Instant::now();
+                let known_at = std::cell::Cell::new(None);
                 let gate = Rc::new(Timer::default());
                 let gate_ref = Rc::downgrade(&gate);
                 let weak = weak.clone();
                 gate.start(slint::TimerMode::Repeated, Duration::from_millis(20), move || {
-                    let ready = if warm::on() {
+                    let users = USERS_KNOWN.load(Ordering::SeqCst);
+                    let late = home_deadline(users, !users && std::path::Path::new("/run/nuubos/booting").exists(), std::time::Instant::now(), began, &known_at);
+                    let ready = users && if OOB_ACTIVE.load(Ordering::SeqCst) {
+                        true
+                    } else if warm::on() {
                         weak.upgrade().map(|ui| library::first_covers_ready(&ui)).unwrap_or(true)
                     } else {
                         library::home_covers_settled()
                     };
-                    if !ready && std::time::Instant::now() < deadline {
+                    if !ready && !late {
                         return;
                     }
                     if let Some(gate) = gate_ref.upgrade() {
@@ -7097,4 +7127,28 @@ fn main() -> Result<(), slint::PlatformError> {
     stop_home_music_session();
     clear_ready();
     result
+}
+
+#[cfg(test)]
+mod start_tests {
+    #[test]
+    fn the_dpad_does_not_leave_the_button_choice() {
+        for a in ["menu_up", "menu_down", "menu_left", "menu_right", "menu_confirm", "menu_back"] {
+            assert!(!super::oob_to_language(a), "{a}");
+        }
+        assert!(super::oob_to_language("select"));
+    }
+    use super::home_deadline;
+    use std::time::{Duration, Instant};
+    #[test]
+    fn home_waits_for_the_users() {
+        let (t, known) = (Instant::now(), std::cell::Cell::new(None));
+        let at = |ms| t + Duration::from_millis(ms);
+        assert!(!home_deadline(false, true, at(40_000), t, &known), "a new card: the splash, not an empty Home");
+        assert!(!home_deadline(false, false, at(19_000), t, &known));
+        assert!(home_deadline(false, false, at(20_000), t, &known), "never for ever");
+        assert!(!home_deadline(true, false, at(30_000), t, &known));
+        assert!(!home_deadline(true, false, at(31_400), t, &known), "the covers have their time from here");
+        assert!(home_deadline(true, false, at(31_500), t, &known));
+    }
 }
