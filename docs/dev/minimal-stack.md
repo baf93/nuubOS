@@ -285,16 +285,16 @@ here but ask for another look after a new TV Signal):
   lines; the white performance text looked right). The alpha mode, format,
   scaler mode and filters did not change it, and Allwinner's two-screen
   table gives the second screen channels 2 and 8 only.
-  **Open** (user, 2026-12-26 evening, kernel #30): on channel 8 the red is gone,
-  but menu and notifications still have still vertical lines; Home and the game
-  (channel 2, XRGB) are clean and the picture in memory is right. Registers of
-  channel 8 as channel 2's (scaler on, 1280x720 -> 1920x1080), so look at the
-  horizontal filter: columns dimmed by phase are what a wrong filter gives
-  (platform.md, VSU8). To try: channel 8 with one tap only, with XRGB, unscaled;
-  compare its bank addresses with `struct vsu8_reg`. Fallback: draw the menu at
-  the TV's own size, not scaled.
+  On its first start (2026-12-26, a warm restart right after live tests that wrote
+  scaler and mixer registers through /dev/mem) channel 8 showed still vertical
+  lines in menu and notifications. Gone on 2026-12-27 after a power off: right
+  with the TV plugged in later and with a restart with the TV attached, same
+  registers. Likely left over from those writes, not proven; if it comes back,
+  look at the horizontal filter before unplugging. TOP 0x144 bit 8 and TV0 0x04 =
+  c8001000 are no sign of it: set in a good start too.
 - Also seen at that start: "1920x1080: Permission denied" once before the TV was
-  lit (nuubUI not yet DRM master?), Home on screen at 2.98 s with a TV.
+  lit (nuubUI not yet DRM master?), Home on screen at 2.98 s with a TV
+  (2.53 s on 2026-12-27, limit 2.5).
 - A plug that touches more than once, or a TV that goes away for a moment when it
   gets a picture, changed the display up to three times. `settled()`: a new TV is
   used once nothing was said for 300 ms and its own modes are read (else a guess
