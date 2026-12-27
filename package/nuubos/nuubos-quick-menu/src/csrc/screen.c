@@ -42,6 +42,10 @@
 #define PLUG_READS 5
 #define PLUG_FRESH_US 6000000
 #define PLUG_BACK_MS 2000
+#define PLUG_WAKE_MS 4000	/* the same after a sleep: the TV wakes up too */
+#ifndef ASLEEP_US	/* the host test has its own */
+#define ASLEEP_US() (clock_us(CLOCK_BOOTTIME) - clock_us(CLOCK_MONOTONIC))
+#endif
 /* At the start, for the splash to let the display go. */
 #define MASTER_WAIT_MS 3000
 #define MOVING_US 50000
@@ -91,12 +95,13 @@ static bool left;
 static int64_t base_at, retry_at;
 static bool taken, handing;	/* the new owner has shown nothing yet; its first picture is on its way */
 
-static int64_t now_us(void)
+static int64_t clock_us(clockid_t c)
 {
 	struct timespec t;
-	clock_gettime(CLOCK_MONOTONIC, &t);
+	clock_gettime(c, &t);
 	return t.tv_sec * 1000000LL + t.tv_nsec / 1000;
 }
+static int64_t now_us(void) { return clock_us(CLOCK_MONOTONIC); }
 
 static void ring(int fd)
 {
@@ -596,7 +601,12 @@ static void hush(int fd, int quiet, int most)
 /* What `o` is once the plug and the TV have settled. False: no display. */
 static bool settled(int fd, struct out *o)
 {
-	static int64_t moved_at;
+	static int64_t moved_at, asleep;
+	/* The first word after a sleep (it takes the HDMI's power): the TV is not
+	 * back yet. The panel lit up and gave way again, two changes for none. */
+	int64_t a = ASLEEP_US();
+	bool woke = a - asleep > 100000;
+	asleep = a;
 	if (o->tv && !now.tv) {
 		/* A mode without the TV's own list is a guess that the next look
 		 * would replace: wait for the list, not for ever. */
@@ -605,8 +615,8 @@ static bool settled(int fd, struct out *o)
 			if (!choose(o, true)) return false;
 		}
 		moved_at = now_us();
-	} else if (now.tv && (o->tv ? now.told && !o->told : now_us() - moved_at < PLUG_FRESH_US)) {
-		for (int64_t end = now_us() + PLUG_BACK_MS * 1000LL; !(o->tv && o->told) && now_us() < end;) {
+	} else if (now.tv && (o->tv ? now.told && !o->told : woke || now_us() - moved_at < PLUG_FRESH_US)) {
+		for (int64_t end = now_us() + (woke ? PLUG_WAKE_MS : PLUG_BACK_MS) * 1000LL; !(o->tv && o->told) && now_us() < end;) {
 			hush(fd, 100, 100);
 			if (!choose(o, true)) return false;
 		}

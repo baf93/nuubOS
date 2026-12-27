@@ -135,5 +135,5 @@ else:
     fixture({"30": node("alsa_output.usb-Headset.analog-stereo")})
     subprocess.run([str(binary)], env=env, check=True, timeout=20)
     stalls = (root / "audio-stalls").read_text().splitlines()
-    assert len(stalls) == 1 and stalls[0].endswith(" card=0 pcm=0p hw_ptr=89000"), stalls
+    assert len(stalls) == 2 and stalls[0].endswith(" card=0 pcm=0p hw_ptr=89000"), stalls
     assert "set-volume 30 23%\n" in log.read_text()

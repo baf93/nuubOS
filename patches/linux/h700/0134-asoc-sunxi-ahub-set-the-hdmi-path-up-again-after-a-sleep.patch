@@ -1,0 +1,23 @@
+From: nuubOS <dev@nuubos>
+Subject: [PATCH] ASoC: sunxi: AHUB: set the HDMI path up again after a sleep
+
+HyperSleep takes the AHUB's power. The driver had runtime PM only: with a PCM
+open across the sleep its registers stayed at their reset values and every
+start ended in an XRUN with no byte played.
+
+Format and channels are written by hw_params: nuubos-audiod opens the PCM
+again after a wake.
+
+Upstream-Status: Inappropriate [on top of 0004]
+---
+--- a/sound/soc/sunxi/sun50i-h616-ahub.c	2026-12-27 18:31:37.941690492 +0100
++++ b/sound/soc/sunxi/sun50i-h616-ahub.c	2026-12-27 18:33:21.812509287 +0100
+@@ -264,6 +264,8 @@
+ static const struct dev_pm_ops h616_ahub_pm_ops = {
+ 	RUNTIME_PM_OPS(h616_ahub_runtime_suspend,
+ 		       h616_ahub_runtime_resume, NULL)
++	/* A sleep may take the power: the path is set up again after it. */
++	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+ };
+ 
+ static int h616_ahub_startup(struct snd_pcm_substream *substream,

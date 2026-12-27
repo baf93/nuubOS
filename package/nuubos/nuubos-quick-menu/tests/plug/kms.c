@@ -287,6 +287,7 @@ static bool shows(uint32_t id, uint32_t fb, int x, int y, int w, int h)
 	return ok;
 }
 static bool rung(int who) { uint64_t n; usleep(400000); return read(screen_event(who), &n, 8) == 8; }
+int64_t asleep_us;
 static bool lit(int pipe, const char *mode) { return crtcs[pipe].on && !crtcs[1 - pipe].on && !strcmp(crtcs[pipe].mode.name, mode); }
 
 static void *splash_ends(void *arg) { usleep(200000); splash = false; return arg; }
@@ -406,6 +407,12 @@ int main(int argc, char **argv)
 	screen_show(SCREEN_GAME, big, 1280, 720);
 	if (!rung(SCREEN_GAME)) DIE("no picture");
 	usleep(5000000);
+	/* A sleep takes the TV away until it is awake too (user, 2026-12-27). */
+	before = mode_sets;
+	asleep_us += 3600000000LL;
+	tv = false; event_now(); usleep(2600000);
+	tv = true; event_now(); usleep(500000);
+	CK("after a sleep: the TV is waited for, the panel stays dark", mode_sets == before && lit(1, "1920x1080"));
 	tv = false;
 	event_now();
 	CK("unplugged: the panel again, at once", rung(SCREEN_GAME) && lit(0, "720x720"));

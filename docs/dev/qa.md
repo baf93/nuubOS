@@ -215,7 +215,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | PWR-6 | N | Hold Power to Turn On: each value in the AXP717 (REG 26 bits 1:0), the other key times untouched, kept in the settings |
 | PWR-7 | N | The seconds before the services are up: Restart from the Quick Menu waits and is not lost, the closing picture in the profile's language (user, 2026-12-26) |
 | PWR-8 | N | A GBA game that needs the full clock all the time (`cpu_step=3`): held while played, free when paused, with the screen off and at Home (user, 2026-12-26) |
-| PWR-9 | N | The HDMI controller is set up again after a sleep (its registers are spoilt first, no TV needed): red picture and unplugged TV unseen, kernel patch 0129 (user, 2026-12-26) |
+| PWR-9 | N | The HDMI controller is set up again after a sleep (its registers are spoilt first, no TV needed): red picture and unplugged TV unseen, kernel patch 0129 (user, 2026-12-26); the scalers get their coefficients back (red menu, 0133) and the sound goes on (0134), with a TV (2026-12-27) |
 | PWR-10 | N | The console sleeps by itself after the set time, also with a pad whose stick flickers at rest (GitHub #73) |
 | PWR-11 | N | The charging screen's percentage (`nuubos-charge --level` on a copy of the supply's values) is Home's, not the gauge's (Discord, 2026-12-27) |
 | PWR-2 | S | sleep/wake x20, HyperSleep, overnight drain (super standby baseline) |
@@ -239,3 +239,5 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | STR-1 | S | Moonlight/Steam Link/cast: daemons present; manual session on the maintainer's setup |
 - EMU-95 (nightly, 2026-12-18): a GPU-heavy user core preset (synthetic, `EMU-95.glsl`) on the Game Boy: GPU fragment busy >= 88 % and >= 47 fps, i.e. labwc's late commit does not lose frames when the GPU work runs past the deadline (input.md "Late commit and GPU-heavy frames"). The synthetic shader averages its taps: the picture is blurred on purpose while it runs.
 - Battery guard (run.sh, 2026-12-18): 30 % on battery / 10 % charging, on the percentage the console shows (statusd `battery.percent`, the per-model curve); the gauge's `capacity` is the fallback and is logged as `battery_gauge` in device.txt (it reads ~20 points low on the CubeXX).
+
+- Taking the TV away by software (2026-12-27): `echo off > /sys/class/drm/card0-HDMI-A-1/status; echo change > /sys/class/drm/card0/uevent`, back with `echo on`, then `echo detect` and the uevent. Never `off` then `detect` alone: dw-hdmi keeps its own copy of the force (`dw_hdmi_connector_force()`, not called by `detect`), so its PHY stays off: Home, DRM and the mixer all say the TV is on, both screens are dark. After `on` it no longer watches the receiver sense: restart the console before a hand test. Quick look: `picture=` of PWR-9 (PHY lock 0x6003004 bit 0).

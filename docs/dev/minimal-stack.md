@@ -289,8 +289,8 @@ here but ask for another look after a new TV Signal):
   scaler and mixer registers through /dev/mem) channel 8 showed still vertical
   lines in menu and notifications. Gone on 2026-12-27 after a power off: right
   with the TV plugged in later and with a restart with the TV attached, same
-  registers. Likely left over from those writes, not proven; if it comes back,
-  look at the horizontal filter before unplugging. TOP 0x144 bit 8 and TV0 0x04 =
+  registers. It came back red after a HyperSleep: the scaler's
+  coefficients were lost (platform.md, kernel 0133), likely the same here. TOP 0x144 bit 8 and TV0 0x04 =
   c8001000 are no sign of it: set in a good start too.
 - Start with a TV attached: the splash reads the TV's modes and draws at 1080p, and
   still had the display when Home was ready. Home ended ("Permission denied", "not
@@ -321,6 +321,9 @@ here but ask for another look after a new TV Signal):
   used once nothing was said for 300 ms and its own modes are read (else a guess
   after ~1.5 s); in the 6 s after a change a TV that is gone has 2 s to come back.
   Unplugging later goes to the panel at once.
+  After a sleep the TV is not back yet at the first look: Home went to the panel
+  and then to the TV again (user, 2026-12-27). The first event after a sleep
+  (boot time ran ahead of monotonic time) waits 4 s for it. Test plug.sh.
 - The change happens between two commits. The last pictures are shown again at
   once on the new display; Home and the game get the new size (`wl_output.mode`,
   a new configure) and draw anew. A menu open at that moment stays until it

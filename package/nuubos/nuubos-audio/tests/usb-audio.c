@@ -241,6 +241,17 @@ static void write_pcm(int card, const char *state, unsigned long long hw_ptr)
 	fclose(fp);
 }
 
+static void write_id(int card, const char *id)
+{
+	char path[512];
+	FILE *fp;
+
+	snprintf(path, sizeof(path), ASOUND_DIR "/card%d/id", card);
+	assert((fp = fopen(path, "w")) != NULL);
+	fprintf(fp, "%s\n", id);
+	fclose(fp);
+}
+
 static int recover_calls(void)
 {
 	FILE *fp = fopen(getenv("PW_CLI_LOG"), "r");
@@ -296,6 +307,23 @@ static void test_pcm_watch(void)
 	watch_pcms(&state);
 	usleep(300000);
 	assert(recover_calls() == 1);                 /* paused, then a sleep: never */
+	/* HyperSleep: only the HDMI's, only an open one; stuck in XRUN counts. */
+	write_id(0, "Codec");
+	write_id(1, "HDMI");
+	reopen_hdmi_pcms();
+	usleep(300000);
+	assert(recover_calls() == 1);
+	write_pcm(1, "SUSPENDED", 1024);
+	reopen_hdmi_pcms();
+	assert(wait_recover(2) == 2);
+	write_pcm(0, "closed", 0);
+	write_pcm(1, "XRUN", 1024);
+	forget_pcm_pointers(&state);
+	state.pcm_watch_due = 0;
+	watch_pcms(&state);
+	state.pcm_watch_due = 0;
+	watch_pcms(&state);
+	assert(wait_recover(3) == 3);
 	FILE *fp = fopen(getenv("PW_CLI_LOG"), "r");
 	char line[128] = "";
 	assert(fp && fgets(line, sizeof(line), fp));

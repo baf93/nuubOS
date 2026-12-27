@@ -2006,7 +2006,10 @@ static int pcm_status(int card, int device, unsigned long long *hw_ptr)
 		return -1;
 	while (fgets(line, sizeof(line), fp)) {
 		if (strncmp(line, "state:", 6) == 0)
-			running = strstr(line + 6, "RUNNING") != NULL;
+			/* XRUN with a pointer that stays: started again and
+			 * again for nothing (HDMI after a HyperSleep). */
+			running = strstr(line + 6, "RUNNING") != NULL ||
+				  strstr(line + 6, "XRUN") != NULL;
 		else if (sscanf(line, "hw_ptr : %llu", hw_ptr) == 1)
 			have_ptr = true;
 	}
@@ -2089,6 +2092,37 @@ static void watch_pcms(struct audio_state *state)
 			w->running = rc == 1;
 			w->hw_ptr = hw_ptr;
 		}
+}
+
+/*
+ * HyperSleep takes the power of the HDMI's sound (AHUB and controller). Its
+ * drivers set the format and the clock only when a PCM is opened, so one open
+ * across the sleep had no sound any more and stopped the game that waited for
+ * it (user, 2026-12-27): open it again.
+ */
+static void reopen_hdmi_pcms(void)
+{
+	for (int card = 0; card < PCM_WATCH_CARDS; card++) {
+		char path[128], line[32] = "";
+		FILE *fp;
+
+		snprintf(path, sizeof(path), ASOUND_DIR "/card%d/id", card);
+		fp = fopen(path, "re");
+		if (!fp)
+			continue;
+		if (!fgets(line, sizeof(line), fp) || strncmp(line, "HDMI", 4) != 0)
+			line[0] = '\0';
+		fclose(fp);
+		if (!line[0])
+			continue;
+		snprintf(path, sizeof(path), ASOUND_DIR "/card%d/pcm0p/sub0/status", card);
+		fp = fopen(path, "re");
+		if (!fp)
+			continue;
+		if (fgets(line, sizeof(line), fp) && strncmp(line, "closed", 6) != 0)
+			recover_pcm(card);
+		fclose(fp);
+	}
 }
 
 /* A sleep stops every PCM: the pointers from before it say nothing. */
@@ -2687,6 +2721,7 @@ static void handle_command(struct audio_state *state,
 	if (strcmp(command, "LIFECYCLE RESUME") == 0) {
 		state->lifecycle_parked = false;
 		forget_pcm_pointers(state);
+		reopen_hdmi_pcms();
 		reconcile_speaker_park(state);
 		snprintf(reply, reply_size, "OK\n");
 		return;
