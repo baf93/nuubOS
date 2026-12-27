@@ -134,9 +134,18 @@ load_status()
     PROMPT="$(value "$SD2_STATUS" SD2_PROMPT)"
 }
 
+# File sharing (SMB) and USB file transfer show the card too; "release"
+# lets go of it before it is unmounted.
+shares()
+{
+    [ -x /usr/sbin/nuubos-remotectl ] && /usr/sbin/nuubos-remotectl card "$@" >/dev/null 2>&1
+    return 0
+}
+
 announce()
 {
     [ -n "$MOVING" ] || apply_data
+    shares
     # The backup status depends on the card too; it pokes nuubos-systemd.
     if [ -x /usr/sbin/nuubos-sd2-backup ]; then
         /usr/sbin/nuubos-sd2-backup refresh >/dev/null 2>&1
@@ -339,8 +348,10 @@ eject()
     case "$state" in ready|readonly) ;; *) echo "ERR not-mounted"; return 1 ;; esac
     sync
     data_release || { echo "ERR busy"; return 1; }
+    shares release
     if ! umount "$MOUNT" 2>/dev/null; then
         apply_data
+        shares
         echo "ERR busy"
         return 1
     fi
@@ -358,7 +369,8 @@ ignore()
     if mounted; then
         sync
         data_release || { echo "ERR busy"; return 1; }
-        umount "$MOUNT" 2>/dev/null || { apply_data; echo "ERR busy"; return 1; }
+        shares release
+        umount "$MOUNT" 2>/dev/null || { apply_data; shares; echo "ERR busy"; return 1; }
     fi
     remember "$CID"
     set_ignored "$CID" 1
@@ -412,7 +424,8 @@ format_card()
     if mounted; then
         sync
         data_release || fail busy
-        umount "$MOUNT" 2>/dev/null || { apply_data; fail busy; }
+        shares release
+        umount "$MOUNT" 2>/dev/null || { apply_data; shares; fail busy; }
     fi
     write_status checking
     announce rescan

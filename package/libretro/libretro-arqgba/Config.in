@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQGBA
+	bool "libretro-arqgba"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqGBA: Game Boy Advance, Game Boy and Game Boy Color, ARM64 recompiler

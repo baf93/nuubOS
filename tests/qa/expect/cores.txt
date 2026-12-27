@@ -1,4 +1,6 @@
 a5200_libretro.so
+arq_gba_libretro.so
+arq_nes_libretro.so
 atari800_libretro.so
 bluemsx_libretro.so
 cap32_libretro.so

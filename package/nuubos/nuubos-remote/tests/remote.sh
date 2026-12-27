@@ -52,6 +52,21 @@ ck "enable ADB" '[ "$(ctl set adb 1)" = OK ] && ctl status | grep -q "^adb=1"'
 ck "bad USB value rejected" '! ctl set adb 2 >/dev/null'
 ck "USB connection reported" 'ctl status | grep -q "^usb_connected=0"'
 ck "MTP shares the user storage over FunctionFS" 'c="$(ctl mtp-conf)"; echo "$c" | grep -qx "storage \"/userdata\" \"nuubOS\" \"rw\"" && echo "$c" | grep -qx "usb_functionfs_mode 0x1" && echo "$c" | grep -qx "sync_when_close 0x1" && [ -s "$R/run/nuubos/umtprd.conf" ]'
+# The second card in SMB and MTP: there while mounted, gone before an eject.
+export NUUBOS_MOUNTS="$T/mounts" NUUBOS_KSMBD_CONF="$HERE/../src/ksmbd.conf"
+echo '/dev/mmcblk0p6 /userdata exfat rw 0 0' > "$T/mounts"
+SC="$R/run/nuubos/ksmbd.conf"; MC="$R/run/nuubos/umtprd.conf"
+ctl set smb 1 >/dev/null
+ck "SMB: only the user storage without a second card" 'ctl smb-conf | grep -c "^\[" | grep -qx 2 && grep -q "path = /userdata" "$SC"'
+echo '/dev/mmcblk2p1 /media/sd2 exfat rw 0 0' >> "$T/mounts"
+ctl card >/dev/null
+ck "SMB: SD2 when the card comes, same login" '[ "$(sed -n "/^\[SD2\]/,\$p" "$SC" | grep -c "path = /media/sd2\|valid users = root\|guest ok = no")" = 3 ]'
+ck "MTP: SD2 when the card comes after the start" 'grep -q "^storage \"/media/sd2\"" "$MC"'
+ctl card release >/dev/null
+ck "both let go of the card before it is ejected" '! grep -q "sd2" "$SC" && ! grep -q "sd2" "$MC" && grep -q "/userdata" "$SC"'
+ctl card >/dev/null
+ck "the card is back when it was not ejected" 'grep -q "^\[SD2\]" "$SC" && grep -q sd2 "$MC"'
+ctl set smb 0 >/dev/null
 ck "MTP and ADB off again" '[ "$(ctl set mtp 0)" = OK ] && [ "$(ctl set adb 0)" = OK ] && ctl status | grep -q "^mtp=0"'
 ctl credential regenerate >/dev/null
 PW2="$(ctl credential show)"

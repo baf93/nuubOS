@@ -4941,11 +4941,10 @@ static const char *default_shader_preset(bool vulkan)
  * the next vertical factor when that crops at most 8 of the game's
  * pixels a side (SNES 3x on 720x720 = 768x672, 720 wide) — that allowance
  * is Smart-specific, Integer/Overscale use their own plain floor/ceiling
- * either way. Overscale already crops a little to reach its bigger clean
- * factor, so it also turns off RetroArch's own global Crop Overscan
- * (video_crop_overscan, every core's standard RETRO_ENVIRONMENT_GET_OVERSCAN
- * answer) for the session, so a core does not crop twice; every other
- * choice leaves it on, RetroArch's own default. A bezel (only with both choices at their default) leaves
+ * either way. RetroArch's own Crop Overscan (video_crop_overscan, every
+ * core's standard RETRO_ENVIRONMENT_GET_OVERSCAN answer) is off: the whole
+ * picture (Discord K1aus, nightly 5), the user's own change wins; with
+ * Overscale always, or a core would crop twice. A bezel (only with both choices at their default) leaves
  * the picture as it is: RetroArch (patch 0010) draws it into the rest of
  * the screen from NUUBOS_RA_BEZEL (session.bezel_env); the CRT look
  * applies to TV systems (display.conf) unless the game has its own
@@ -5205,15 +5204,11 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	/* else "core" or unset: index stays 22, the core's own aspect. */
 
 	/* Scaling policy. Overscale already crops a little of the picture to
-	 * reach a bigger integer factor: RetroArch's Crop Overscan (read at
-	 * start, so a session value is enough) is off with it, so a core does
-	 * not crop twice. */
-	const char *crop_overscan = "true";
+	 * reach a bigger integer factor. */
 	if (!strcmp(o->scaling, "integer")) {
 		scaling = "0"; /* VIDEO_SCALE_INTEGER_SCALING_UNDERSCALE */
 	} else if (!strcmp(o->scaling, "overscale")) {
 		scaling = "1"; /* VIDEO_SCALE_INTEGER_SCALING_OVERSCALE */
-		crop_overscan = "false";
 	} else if (!strcmp(o->scaling, "off")) {
 		integer = false;
 	} else if (!o->scaling[0] && !session.pixel_crop &&
@@ -5231,7 +5226,7 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	pref_key(fp, "aspect_ratio_index", number, o->aspect[0]);
 	pref_key(fp, "video_scale_integer", integer ? "true" : "false", o->scaling[0] || session.pixel_crop);
 	pref_key(fp, "video_scale_integer_scaling", scaling, o->scaling[0] || session.pixel_crop);
-	pref_key(fp, "video_crop_overscan", crop_overscan, o->scaling[0]);
+	pref_key(fp, "video_crop_overscan", "false", !strcmp(o->scaling, "overscale"));
 	pref_key(fp, "video_smooth", !strcmp(filter, "smooth") ? "true" : "false", o->filter[0]);
 	fprintf(fp,
 		"video_scale_integer_axis = \"0\"\n"

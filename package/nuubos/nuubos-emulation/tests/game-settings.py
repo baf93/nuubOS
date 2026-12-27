@@ -823,7 +823,7 @@ try:
     launch('new')
     check('4:3 shape with integer policy', 'aspect_ratio_index = "0"' in session()
           and 'video_scale_integer = "true"' in session() and 'video_scale_integer_scaling = "0"' in session()
-          and 'video_crop_overscan = "true"' in session())
+          and 'video_crop_overscan = "false"' in session())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     check('set core shape + overscale', cmd('emud.sock', 'GAME_SET\t%s\tsnes\taspect\t' % game).startswith('OK')
           and cmd('emud.sock', 'GAME_SET\t%s\tsnes\tscaling\toverscale' % game).startswith('OK'))

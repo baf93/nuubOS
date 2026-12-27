@@ -18,9 +18,11 @@ the game does not start.
 |---|---|---|---|
 | NES, FDS | FCEUmm | GPL-2.0+ | FDS: BIOS `disksys.rom` |
 | NES, FDS (second core, nightly 3) | Nestopia UE | GPL-2.0+ | a Core choice in Game/System Settings; FDS: BIOS `disksys.rom` |
+| NES, FDS (third core, nightly 5) | arqNES | GPL-2.0 (parts MIT) | a Core choice; FDS: BIOS `disksys.rom` |
 | SNES, Satellaview, Sufami Turbo | Snes9x | **non-commercial** | BS-X / Sufami: BIOS |
 | Game Boy / Color | Gambatte | GPL-2.0 | |
 | Game Boy Advance | mGBA | MPL-2.0 | |
+| Game Boy / Color, Game Boy Advance (second core, nightly 5) | arqGBA | GPL-2.0 (parts MPL-2.0, MIT) | a Core choice; ARM64 recompiler, its own free BIOS built in |
 | Nintendo 64 | ParaLLEl N64 (`parallel_n64`: upstream source, built for GLES with gln64 at 320x240; no GLideN64, no Vulkan; the buildbot build crashes with GLES and is not offered) | GPL-2.0 | full speed on the CubeXX for every tested title; Yoshi's Story draws wrong with gln64 (switch the game to Mupen64Plus-Next) |
 | Nintendo 64 (alternative, per game) | Mupen64Plus-Next-nuubOS (`mupen64plus_next_nuubos`: GLES3 GLideN64, 320x240, extra 400x300/480x360 options; upstream downloadable) | GPL-2.0 | more accurate, slower on Mali-G31 (F-Zero X, Doom 64, MK4 below full speed); libdragon IPL3 (2023+) homebrew does not boot |
 | Nintendo DS | melonDS-nuubOS (`melonds_nuubos`: melonDS DS on melonDS 1.x + nuubOS H700 patches, ARM64 JIT, stylus mode and screen layouts on hotkeys; package libretro-melondsds since nightly 3; upstream melonDS and melonDS DS downloadable) | GPL-3.0 | partial |

@@ -225,12 +225,56 @@ stop_ssh()
     rm -f /var/run/dropbear.pid
 }
 
+# What SMB shares: the user storage and, while a second card is in, SD2
+# (Discord 2026-12-23). With "release" SD2 is left out: a share keeps its
+# folder open and the card could not be ejected.
+SMB_CONF="$R/run/nuubos/ksmbd.conf"
+SMB_BASE="${NUUBOS_KSMBD_CONF:-/etc/nuubos/ksmbd.conf}"
+MOUNTS="${NUUBOS_MOUNTS:-/proc/mounts}"
+
+sd2_mounted() { grep -q ' /media/sd2 ' "$MOUNTS" 2>/dev/null; }
+
+smb_conf()
+{
+    mkdir -p "${SMB_CONF%/*}" || return 1
+    {
+        cat "$SMB_BASE"
+        if [ "${1:-}" != release ] && sd2_mounted; then
+            printf '\n[SD2]\n\tcomment = second SD card\n\tpath = /media/sd2\n'
+            sed -n '/^\[nuubOS\]/,$p' "$SMB_BASE" | sed -n '/^\t\(read only\|browseable\|guest ok\|valid users\|force user\)/p'
+        fi
+    } > "$SMB_CONF.tmp" && mv "$SMB_CONF.tmp" "$SMB_CONF"
+}
+
+# The second card came, went or is about to be ejected ("release"): the
+# services that list it start again, only when what they show changes.
+card_changed()
+{
+    if [ "${1:-}" != release ] && sd2_mounted; then now=1; else now=0; fi
+    if enabled smb && [ -f "$SMB_CONF" ]; then
+        had=0; grep -q '^\[SD2\]' "$SMB_CONF" && had=1
+        if [ "$had" != "$now" ]; then
+            [ "$NO_DAEMONS" = 1 ] || stop_smb
+            smb_conf "${1:-}"
+            [ "$NO_DAEMONS" = 1 ] || start_smb "${1:-}"
+        fi
+    fi
+    if enabled mtp && [ -f "$MTP_CONF" ]; then
+        had=0; grep -q '"/media/sd2"' "$MTP_CONF" && had=1
+        if [ "$had" != "$now" ]; then
+            MTP_SD2="$now"
+            if [ "$NO_DAEMONS" = 1 ]; then mtp_conf; else start_usb; fi
+        fi
+    fi
+}
+
 start_smb()
 {
     pidof ksmbd.mountd >/dev/null 2>&1 && return 0
     modprobe ksmbd 2>/dev/null
     [ -s "$KSMBD_DIR/ksmbdpwd.db" ] || apply_password "$(cat "$CRED")"
-    ksmbd.mountd -C /etc/nuubos/ksmbd.conf -P "$KSMBD_DIR/ksmbdpwd.db" >/dev/null 2>&1
+    smb_conf "${1:-}" || return 1
+    ksmbd.mountd -C "$SMB_CONF" -P "$KSMBD_DIR/ksmbdpwd.db" >/dev/null 2>&1
 }
 
 stop_smb()
@@ -319,7 +363,7 @@ mtp_conf()
         # (a cable pulled right after must not lose a game).
         echo 'sync_when_close 0x1'
         echo 'storage "/userdata" "nuubOS" "rw"'
-        if grep -q ' /media/sd2 ' /proc/mounts 2>/dev/null; then
+        if [ "${MTP_SD2:-1}" = 1 ] && sd2_mounted; then
             echo 'storage "/media/sd2" "SD2" "rw,removable"'
         fi
     } > "$MTP_CONF.tmp" && mv "$MTP_CONF.tmp" "$MTP_CONF"
@@ -497,10 +541,15 @@ case "${1:-}" in
     usb-watch)
         usb_watch
         ;;
-    usb-restart)
-        # A second SD card came or went: MTP lists the storages it saw at start.
-        [ "$NO_DAEMONS" = 1 ] || { enabled mtp && start_usb; }
+    card)
+        # nuubos-storagectl: a second card came or went; "card release"
+        # just before it is unmounted.
+        card_changed "${2:-}"
         echo OK
+        ;;
+    smb-conf)
+        # The SMB configuration as it would be now (host test).
+        smb_conf && cat "$SMB_CONF"
         ;;
     credential)
         prepare || { echo "ERR prepare"; exit 1; }
@@ -530,7 +579,7 @@ case "${1:-}" in
         esac
         ;;
     *)
-        echo "Usage: nuubos-remotectl start|stop|status|set ssh|smb|web|mtp|adb 0|1|usb-restart|credential show|regenerate|keys list|add|remove FP" >&2
+        echo "Usage: nuubos-remotectl start|stop|status|set ssh|smb|web|mtp|adb 0|1|card [release]|credential show|regenerate|keys list|add|remove FP" >&2
         exit 2
         ;;
 esac

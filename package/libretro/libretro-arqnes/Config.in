@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQNES
+	bool "libretro-arqnes"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqNES: NES, Famicom and Famicom Disk System
