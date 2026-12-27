@@ -18,6 +18,8 @@
  * placeGames) so both behave alike:
  *   - a folder named like a system (id, folder, name or alias) gives its
  *     files that system; the path below it is kept;
+ *   - a folder with the data files of a ScummVM game goes to scummvm as a
+ *     whole (libraryd makes its .scummvm entry);
  *   - a disc set is an index and the files it names: .cue -> tracks,
  *     .gdi -> tracks, .ccd -> .img/.sub, .m3u (multi-disc games such as
  *     PS1, floppy sets) -> discs, nested (.m3u -> .cue -> .bin) and in
@@ -374,6 +376,64 @@ static void place_by_folder(struct file *f)
 	}
 }
 
+/*
+ * A file only the folder of a ScummVM game has (pages.js SCUMM_FILES, the
+ * same list). A numbered pair ("monkey.000" + "monkey.001") is looked up by
+ * the caller: split archives use one of the two names.
+ */
+static bool scummvm_file(const char *name)
+{
+	static const char *const names[] = {
+		"resource.map", "words.tok", "00.lfl", "000.lfl", "monster.sou", "sky.dsk", "sky.dnr",
+		"queen.1", "queen.1c", "intro.stk", "swordres.rif", "general.clu", "discwld.scn",
+		"dw.scn", "simon.gme", "simon2.gme", "gsptr30", "dreamweb.r00",
+	};
+	static const char *const exts[] = { "scummvm", "la0", "sm0", "he0" };
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		if (!strcasecmp(name, names[i]))
+			return true;
+	for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); i++)
+		if (!strcasecmp(ext_of(name), exts[i]))
+			return true;
+	return false;
+}
+
+static int file_by_key(const char *key);
+
+/* Folder of a ScummVM game: it and everything below goes to scummvm. */
+static void place_scummvm(int i, int sys)
+{
+	size_t len = strlen(files[i].rel);
+	const char *last = strrchr(files[i].rel, '/');
+	size_t cut = last ? (size_t)(last + 1 - files[i].rel) : 0;
+	char dir[PATH_MAX];
+
+	if (files[i].placed || !len || len >= sizeof(dir))
+		return;
+	if (!scummvm_file(files[i].name)) {
+		char pair[PATH_MAX];
+		size_t n = strlen(files[i].key);
+
+		if (strcasecmp(ext_of(files[i].name), "000") || n >= sizeof(pair))
+			return;
+		memcpy(pair, files[i].key, n + 1);
+		pair[n - 1] = '1';
+		if (file_by_key(pair) < 0)
+			return;
+	}
+	memcpy(dir, files[i].rel, len + 1);
+	for (int k = 0; k < file_count; k++) {
+		struct file *f = &files[k];
+
+		if (f->placed || strncmp(f->rel, dir, len) || (f->rel[len] && f->rel[len] != '/'))
+			continue;
+		f->sys = sys;
+		f->placed = true;
+		memmove(f->rel, f->rel + cut, strlen(f->rel + cut) + 1);
+	}
+}
+
 /* dir + a path from an index ('.', '..', backslashes), lower case. */
 static void join_ref(char *out, size_t size, const char *dir, const char *ref)
 {
@@ -646,6 +706,10 @@ static void plan_files(void)
 	}
 	for (int i = 0; i < file_count; i++)
 		place_by_folder(&files[i]);
+	int scummvm = system_by_id("scummvm");
+
+	for (int i = 0; i < file_count && scummvm >= 0; i++)
+		place_scummvm(i, scummvm);
 	for (int i = 0; i < file_count; i++)
 		if (!files[i].placed && IS_INDEX(files[i].name))
 			claim_index_refs(i);

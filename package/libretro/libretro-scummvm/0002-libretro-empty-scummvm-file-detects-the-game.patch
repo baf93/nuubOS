@@ -1,0 +1,43 @@
+From: nuubOS <noreply@nuubos.invalid>
+Subject: [PATCH] libretro: an empty .scummvm file detects the game beside it
+
+A .scummvm file had to hold a target id. The nuubOS library writes empty
+ones into game folders copied as they are; the core already detects the
+game of a folder when any other file is loaded, so an empty .scummvm file
+does the same.
+
+Upstream-Status: Pending
+---
+--- a/backends/platform/libretro/src/libretro-core.cpp	2026-12-27 15:25:58.503077358 +0100
++++ b/backends/platform/libretro/src/libretro-core.cpp	2026-12-27 15:25:58.517165161 +0100
+@@ -1183,23 +1183,19 @@
+ 			}
+ 
+ 			// Load the file data.
+-			if (filestream_gets(gamefile, target_id, sizeof(target_id)) == NULL) {
+-				filestream_close(gamefile);
+-				retro_log_cb(RETRO_LOG_ERROR, "[scummvm] Failed to load contents of game file '%s'.\n", game->path);
+-				return false;
+-			}
++			if (filestream_gets(gamefile, target_id, sizeof(target_id)) == NULL)
++				target_id[0] = '\0';
+ 			filestream_close(gamefile);
+ 
+ 			Common::String tmp = target_id;
+ 			tmp.trim();
+ 			strcpy(target_id, tmp.c_str());
+ 
+-			if (strlen(target_id) == 0) {
+-				retro_log_cb(RETRO_LOG_ERROR, "[scummvm] Game file '%s' does not contain any target id.\n", game->path);
+-				return false;
+-			}
+-
+-			test_game_status = LIBRETRO_G_SYSTEM->testGame(target_id, false);
++			// An empty file: the game is the one beside it.
++			if (strlen(target_id) == 0)
++				test_game_status = LIBRETRO_G_SYSTEM->testGame(parent_dir.getPath().toString().c_str(), true);
++			else
++				test_game_status = LIBRETRO_G_SYSTEM->testGame(target_id, false);
+ 		} else {
+ 			if (detect_target.isDirectory()) {
+ 				parent_dir = detect_target;

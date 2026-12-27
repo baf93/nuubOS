@@ -99,6 +99,19 @@ w(usb + '/DC/track01.bin'); w(usb + '/DC/track 02.raw')
 head, place, asks = plan(usb + '/DC')
 check('gdi set on dreamcast', asks == [] and place == {'dreamcast': 3})
 
+# ScummVM: the folder of a game as a whole, its subfolders and discs' names
+# included; one half of the numbered pair (a split archive) is no game.
+w(usb + '/Adventures/Monkey/MONKEY.000'); w(usb + '/Adventures/Monkey/MONKEY.001'); w(usb + '/Adventures/Monkey/track1.wav')
+w(usb + '/Adventures/Monkey/extra/readme.txt')
+w(usb + '/Adventures/Quest/RESOURCE.MAP'); w(usb + '/Adventures/Quest/RESOURCE.001')
+w(usb + '/Adventures/Split/a.zip.001')
+w(usb + '/Adventures/loose.txt')
+head, place, asks = plan(usb + '/Adventures')
+check('ScummVM folders whole', place == {'scummvm': 6} and head['skipped'] == '2')
+run(usb + '/Adventures', '', t + '/roms4')
+check('ScummVM: under the game\'s own name', os.path.isfile(t + '/roms4/scummvm/Monkey/extra/readme.txt') and
+      os.path.isfile(t + '/roms4/scummvm/Quest/RESOURCE.MAP') and not os.path.exists(t + '/roms4/scummvm/Adventures'))
+
 # A single file.
 head, place, asks = plan(usb + '/Mixed/zelda.gba')
 check('single file', place == {'gba': 1} and head['files'] == '1')

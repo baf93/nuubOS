@@ -1693,6 +1693,73 @@ static int classify(const char *rel, const char *name, int folder_sys)
 	return -1;
 }
 
+/*
+ * ScummVM games are folders of data files and the library lists files: a
+ * game copied as it is into roms/scummvm (web, network, card) was never
+ * shown (Discord KakkoWojtylla 2026-12). Each folder with files and no
+ * .scummvm entry gets an empty "<Game>/<Game>.scummvm"; the core finds the
+ * game of an empty entry from the files beside it (libretro-scummvm patch
+ * 0002). Folders that only hold folders are looked into. A card that
+ * cannot be written stays as it is.
+ */
+#define SCUMMVM_DEPTH 3
+
+static void scummvm_entry(const char *dir_path, const char *name, int depth)
+{
+	char path[PATH_MAX];
+	struct dirent *de;
+	struct stat st;
+	bool file = false, entry = false;
+	DIR *dir = opendir(dir_path);
+
+	if (!dir)
+		return;
+	while (!entry && (de = readdir(dir)) != NULL) {
+		if (de->d_name[0] == '.' || !pathf(path, sizeof(path), "%s/%s", dir_path, de->d_name) ||
+		    stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+			continue;
+		file = true;
+		entry = has_suffix(de->d_name, "scummvm", 7);
+	}
+	if (!entry && name && file) {
+		int fd = pathf(path, sizeof(path), "%s/%s.scummvm", dir_path, name) ?
+			 open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644) : -1;
+
+		if (fd >= 0) {
+			close(fd);
+			log_msg("scan: ScummVM game folder %s", dir_path);
+		}
+	} else if (!entry && depth < SCUMMVM_DEPTH && (!name || !file)) {
+		rewinddir(dir);
+		while ((de = readdir(dir)) != NULL)
+			if (!skip_directory(de->d_name) && tsv_safe(de->d_name) &&
+			    pathf(path, sizeof(path), "%s/%s", dir_path, de->d_name) &&
+			    stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+				scummvm_entry(path, de->d_name, depth + 1);
+	}
+	closedir(dir);
+}
+
+/* The system's folder itself: entries kept there (the RetroPie layout,
+ * "<Game>.scummvm" with the game's id) mean a list made by hand. */
+static void scummvm_entries(const char *root)
+{
+	char path[PATH_MAX];
+	struct dirent *de;
+	DIR *dir = opendir(root);
+
+	if (!dir)
+		return;
+	while ((de = readdir(dir)) != NULL) {
+		int sys = de->d_name[0] == '.' ? -1 : system_by_folder(de->d_name);
+
+		if (sys >= 0 && !strcmp(BASE_ID(sys), "scummvm") &&
+		    pathf(path, sizeof(path), "%s/%s", root, de->d_name))
+			scummvm_entry(path, NULL, 0);
+	}
+	closedir(dir);
+}
+
 static void walk(struct scan_ctx *ctx, const char *sub, int depth, int folder_sys)
 {
 	char path[PATH_MAX];
@@ -1724,7 +1791,9 @@ static void walk(struct scan_ctx *ctx, const char *sub, int depth, int folder_sy
 
 			if (depth >= MAX_SCAN_DEPTH || skip_directory(de->d_name) || is_ports(folder_sys))
 				continue;
-			here = system_by_folder(de->d_name);
+			/* A ScummVM game's own folders ("DOS", "CD32") name no system. */
+			here = folder_sys >= 0 && !strcmp(BASE_ID(folder_sys), "scummvm") ?
+			       -1 : system_by_folder(de->d_name);
 			walk(ctx, rel, depth + 1, here >= 0 ? here : folder_sys);
 			continue;
 		}
@@ -1931,6 +2000,9 @@ static void *scan_main(void *arg)
 	size_t port_count = 0;
 	struct port_info *ports = NULL;
 
+	scummvm_entries(ROMS_ROOT);
+	if (sd2_roms[0])
+		scummvm_entries(sd2_roms);
 	walk(&ctx, "", 0, -1);
 	if (sd2_roms[0])
 		walk(&ctx, SD2_PREFIX, 0, -1);
@@ -3626,12 +3698,28 @@ static void append_metadata(struct strbuf *b, const struct game *g)
 	fclose(fp);
 }
 
-/* The catalog path of a "<Folder>/EBOOT.PBP" game's folder (rom_name). */
+/* "<Game>/<Game>.scummvm" (scummvm_entries()): the folder is the game. */
+static bool scummvm_folder(const char *rel)
+{
+	const char *name = rel_name(rel);
+	const char *start = name - 1;
+	size_t len = strlen(name);
+
+	if (!has_suffix(name, "scummvm", 7) || name == rel || name[-1] != '/')
+		return false;
+	while (start > rel && start[-1] != '/' && start[-1] != ':')
+		start--;
+	len -= strlen(".scummvm");
+	return (size_t)(name - 1 - start) == len && !strncasecmp(start, name, len);
+}
+
+/* The catalog path of the folder a game has for itself: "<Folder>/EBOOT.PBP"
+ * (rom_name) or a ScummVM game's. */
 static bool game_folder(const char *rel, char *out, size_t size)
 {
 	const char *name = rel_name(rel);
 
-	if (rom_name(rel) == name)
+	if (rom_name(rel) == name && !scummvm_folder(rel))
 		return false;
 	snprintf(out, size, "%.*s", (int)(name - 1 - rel), rel);
 	return true;

@@ -293,6 +293,17 @@ async function discSets(items) {
   return sets;
 }
 
+/* Files only the folder of a ScummVM game has (library-import.c
+ * scummvm_file(), the same list), and the numbered pair of the LucasArts
+ * games: split archives use one of the two names. */
+const SCUMM_FILES = /^(resource\.map|words\.tok|0?00\.lfl|monster\.sou|sky\.(dsk|dnr)|queen\.1c?|intro\.stk|swordres\.rif|general\.clu|discwld\.scn|dw\.scn|simon2?\.gme|gsptr30|dreamweb\.r00|.+\.(scummvm|la0|sm0|he0))$/i;
+function scummFolders(items) {
+  const paths = new Set(items.map((x) => pathOf(x).toLowerCase()));
+  const pair = (x) => extOf(x.file.name) === '000' && paths.has(pathOf(x).toLowerCase().slice(0, -1) + '1');
+  const dirs = [...new Set(items.filter((x) => x.rel && (SCUMM_FILES.test(x.file.name) || pair(x))).map((x) => x.rel))];
+  return dirs.filter((d) => !dirs.some((o) => d.startsWith(o + '/')));
+}
+
 /* Where dropped games go: a folder named like a system (id, folder, name
  * or alias, at any depth) gives its system, the path below it is kept; a disc set goes as a whole to the one system
  * that takes its index and its discs, else the user picks it once; any
@@ -313,6 +324,15 @@ async function placeGames(items, registry, root) {
     if (at >= 0) placed.push({ x, sys: named.get(parts[at].toLowerCase()), rel: parts.slice(at + 1).join('/') });
     else loose.push(x);
   }
+  /* The folder of a ScummVM game goes there whole, under its own name. */
+  const scumm = registry.find((s) => s.id === 'scummvm');
+  for (const d of scumm ? scummFolders(loose) : [])
+    for (let i = loose.length; i--;) {
+      const x = loose[i];
+      if (x.rel !== d && !String(x.rel || '').startsWith(d + '/')) continue;
+      placed.push({ x, sys: scumm, rel: x.rel.slice(d.lastIndexOf('/') + 1) });
+      loose.splice(i, 1);
+    }
   const inSet = new Set();
   for (const [ix, files] of await discSets(loose)) {
     files.forEach((x) => inSet.add(x));
@@ -427,7 +447,8 @@ async function systemPage(id) {
   const list = rows(games.game);
   const exts = sys.extensions.split(',').filter(Boolean);
   const nodes = [dropZone(T('upload_to', sys.name), T('file_types', exts.map((e) => '.' + e).join(' ')), (items) => {
-    const ok = (x) => exts.includes(extOf(x.file.name)) || DISC_INDEX.includes(extOf(x.file.name)) || DISC_TRACKS.includes(extOf(x.file.name));
+    /* ScummVM games are folders of data files (libraryd makes the entry). */
+    const ok = (x) => (id === 'scummvm' && x.rel) || exts.includes(extOf(x.file.name)) || DISC_INDEX.includes(extOf(x.file.name)) || DISC_TRACKS.includes(extOf(x.file.name));
     const bad = items.filter((x) => !ok(x));
     if (bad.length) toast(T('not_for_system', bad.length), bad.slice(0, 3).map((x) => x.file.name).join(', '), true, 6000);
     const root = lib.games_root || ROMS;
