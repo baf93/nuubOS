@@ -336,6 +336,21 @@ int main(int argc, char **argv)
 		if (old) CK("old: the menu too, on the plane that scales, put on top", shows(50, menu, 0, 0, 1920, 1080) && planes[3].v[ZPOS] == 2);
 		else CK("tv: the menu too, on the top plane, not on the one that shows it red", shows(52, menu, 0, 0, 1920, 1080) && !planes[3].v[FB_ID]);
 		CK("tv: no buffer of ours stays", !dumbs);
+		/* Home hands over a second picture and goes on drawing: it follows by
+		 * itself, and the first is not lost. */
+		uint32_t one = new_fb(w, h), two = new_fb(w, h);
+		int seen = commits;
+		screen_show(SCREEN_HOME, one, w, h);
+		CK("tv: one picture on its way, none waits", !screen_waiting() && !screen_idle(one));
+		screen_show(SCREEN_HOME, two, w, h);
+		CK("tv: the second waits, its buffer is taken", screen_waiting() && !screen_idle(two));
+		usleep(100000);
+		CK("tv: both shown, one after the other", commits == seen + 2 && planes[4].v[FB_ID] == two && screen_idle(one) && !screen_waiting() && !screen_busy());
+		screen_late(true);
+		screen_show(SCREEN_HOME, one, w, h); usleep(80000);
+		CK("tv: from rest nothing is late", screen_late(false) == 0);
+		screen_show(SCREEN_HOME, two, w, h); usleep(80000);
+		CK("tv: a picture 80 ms after the last is late, told once", screen_late(false) == 1 && screen_late(false) == 0);
 		uint16_t rgb[768] = { 0 };
 		CK("tv: no curve", !screen_curve_size() && !screen_curve(rgb));
 		return 0;

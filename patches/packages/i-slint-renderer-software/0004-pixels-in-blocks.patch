@@ -1,0 +1,62 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] pixels in blocks
+
+What a step of a scroll on a TV spends its time on (2026-12-27), a nanosecond
+count a pixel on the H700: a theme's background copied a byte at a time (10.8
+-> 2.3), a gradient that is not opaque (16.3 -> 8-10) and the edges of pictures
+(12.4 -> 7.3) blended a pixel at a time. The same pixels as before.
+
+Signed-off-by: nuubOS
+---
+diff --color -ruN a/draw_functions.rs b/draw_functions.rs
+--- a/draw_functions.rs	2026-12-27 13:48:36.975192738 +0100
++++ b/draw_functions.rs	2026-12-27 13:48:36.990435040 +0100
+@@ -228,6 +228,16 @@
+                     }
+                 } else if premultiplied {
+                     if texels.iter().fold(0, |a, t| a | u32::from_ne_bytes(*t)) != 0 {
++                        if let (Ok(block), Ok(texels)) = (
++                            <&mut [_; BLOCK]>::try_from(&mut *block),
++                            <&[[u8; 4]; BLOCK]>::try_from(texels),
++                        ) {
++                            for i in 0..BLOCK {
++                                let [red, green, blue, alpha] = texels[i];
++                                block[i].blend(PremultipliedRgbaColor { alpha, red, green, blue });
++                            }
++                            continue;
++                        }
+                         for (pix, t) in block.iter_mut().zip(texels) {
+                             pix.blend(PremultipliedRgbaColor {
+                                 alpha: t[3],
+@@ -281,6 +291,13 @@
+             return;
+         }
+         match format {
++            // nuubOS: a theme's background, read straight through.
++            TexturePixelFormat::Rgb if unscaled && alpha == 0xff => {
++                let (from, n) = (pos(3).0, line_buffer.len() * 3);
++                for (pix, p) in line_buffer.iter_mut().zip(data[from..from + n].chunks_exact(3)) {
++                    *pix = TargetPixel::from_rgb(p[0], p[1], p[2]);
++                }
++            }
+             TexturePixelFormat::Rgb => {
+                 for pix in line_buffer {
+                     let pos = pos(3).0;
+@@ -659,7 +676,16 @@
+             TargetPixel::from_rgb(c.red, c.green, c.blue)
+         });
+     } else {
+-        buffer.iter_mut().for_each(|p| p.blend(color()));
++        // nuubOS: the colors first, then the pixels, sixteen at a time.
++        const BLOCK: usize = 16;
++        let mut blocks = buffer.chunks_exact_mut(BLOCK);
++        for block in &mut blocks {
++            let colors: [_; BLOCK] = core::array::from_fn(|_| color());
++            for i in 0..BLOCK {
++                block[i].blend(colors[i]);
++            }
++        }
++        blocks.into_remainder().iter_mut().for_each(|p| p.blend(color()));
+     }
+ }
+ 

@@ -144,7 +144,7 @@ def jpeg_size(path):
         m, n = b[i + 1], struct.unpack('>H', b[i + 2:i + 4])[0]
         if m in (0xc0, 0xc2): return struct.unpack('>HH', b[i + 5:i + 9])[::-1]
         i += 2 + n
-check('picture at the class size', jpeg_size(os.path.join(cb, 'background-16x9.jpg')) == (1920, 1080) and jpeg_size(os.path.join(cb, 'background-1x1.jpg')) == (720, 720))
+check('picture at the class size', jpeg_size(os.path.join(cb, 'background-16x9.jpg')) == (1280, 720) and jpeg_size(os.path.join(cb, 'background-1x1.jpg')) == (720, 720))
 light = theme('light', base(id='light', components={'background': {'variant': 'image', 'image': 'img/bg.png'}}))
 os.makedirs(os.path.join(light, 'img'), exist_ok=True)
 png(os.path.join(light, 'img', 'bg.png'), 40, 40, b'\xf0\xf0\xf0\xff')

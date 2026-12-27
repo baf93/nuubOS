@@ -88,17 +88,22 @@ struct Output {
     next: usize,
     lit: bool,
     flipping: bool,
+    /* The last picture before a restart is drawn (tell_shown). */
+    leaving: bool,
     pixels: Vec<Xrgb>,
     /* Of the pictures, upright, and how their buffers are turned. */
     at: Turn,
 }
 
-/* Two buffers of the display's, mapped until give_away(). */
+/* The display's buffers, mapped until give_away(): two, and on a TV a third,
+ * where a finished picture waits for its turn. Without it the next one could
+ * only be begun once the last was on screen: 25 ms for the picture of a step
+ * of a scroll, that takes 25-34 there (Kapow 23 late in 5 s, 2026-12-27). */
 fn targets(card: &Card, at: Turn) -> Result<Vec<Target>, String> {
     let (w, h) = at.buffer();
     let err = |what: &str, e: std::io::Error| format!("{what}: {e}");
     let mut targets = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..if at.width * at.height > PANEL_PIXELS { 3 } else { 2 } {
         let mut dumb: DumbBuffer = card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Xrgb8888, 32).map_err(|e| err("buffer", e))?;
         let fb = card.add_framebuffer(&dumb, 24, 32).map_err(|e| err("framebuffer", e))?;
         let stride = dumb.pitch() as usize / 4;
@@ -109,6 +114,9 @@ fn targets(card: &Card, at: Turn) -> Result<Vec<Target>, String> {
     }
     Ok(targets)
 }
+
+/* The largest panel. */
+const PANEL_PIXELS: usize = 720 * 720;
 
 fn idle(targets: &[Target]) -> bool { targets.iter().all(|t| unsafe { screen::screen_idle(t.fb.into()) }) }
 
@@ -164,7 +172,7 @@ impl Output {
         if !unsafe { screen::screen_open(card.0.as_raw_fd(), &mut w, &mut h) } { return Err("no display".into()); }
         let at = Turn::now();
         let targets = targets(&card, at)?;
-        Ok(Self { card, targets, old: Vec::new(), next: 0, lit: false, flipping: false,
+        Ok(Self { card, targets, old: Vec::new(), next: 0, lit: false, flipping: false, leaving: false,
             pixels: vec![Xrgb::default(); at.width * at.height], at })
     }
 
@@ -175,29 +183,53 @@ impl Output {
         });
     }
 
-    /* Copies the frame just drawn (plus what this buffer missed) and shows it. */
-    fn present(&mut self, drawn: PhysicalRegion) -> std::io::Result<()> {
+    /* The frame just drawn, plus what the next buffer missed. */
+    fn fill(&mut self, drawn: PhysicalRegion) -> usize {
         let n = self.next;
-        let (w, h) = self.at.buffer();
         let drawn = rects(&drawn);
-        let whole = [(0, 0, self.at.width as i32, self.at.height as i32)];
-        if self.lit {
-            let t = &self.targets[n];
-            if t.used { self.copy(t, &[&t.stale[..], &drawn].concat()); } else { self.copy(t, &whole); }
-            /* False: a game has just taken the screen. */
-            self.flipping = unsafe { screen::screen_show(screen::HOME, t.fb.into(), w as i32, h as i32) };
+        let t = &self.targets[n];
+        if self.lit && t.used {
+            self.copy(t, &[&t.stale[..], &drawn].concat());
         } else {
-            self.copy(&self.targets[n], &whole);
-            let fb = self.targets[n].fb.into();
-            if !unsafe { screen::screen_start(fb, w as i32, h as i32) } { return Err(std::io::Error::other("not lit")); }
+            self.copy(t, &[(0, 0, self.at.width as i32, self.at.height as i32)]);
+        }
+        for t in &mut self.targets { t.stale.extend_from_slice(&drawn); }
+        self.targets[n].stale.clear();
+        self.targets[n].used = true;
+        self.next = (n + 1) % self.targets.len();
+        n
+    }
+
+    fn show(&mut self, n: usize) {
+        let (w, h) = self.at.buffer();
+        /* False: a game has just taken the screen. */
+        self.flipping = unsafe { screen::screen_show(screen::HOME, self.targets[n].fb.into(), w as i32, h as i32) };
+    }
+
+    /* While a picture is on its way: the frame just drawn goes to the display's
+     * thread, that shows it by itself after that one, also while the next is
+     * being drawn here. Given back if there is no free buffer. */
+    fn queue(&mut self, drawn: PhysicalRegion) -> Option<PhysicalRegion> {
+        if self.targets.len() < 3 || unsafe { screen::screen_waiting() || !screen::screen_idle(self.targets[self.next].fb.into()) } {
+            return Some(drawn);
+        }
+        let n = self.fill(drawn);
+        self.show(n);
+        None
+    }
+
+    /* Copies the frame just drawn and shows it. */
+    fn present(&mut self, drawn: PhysicalRegion) -> std::io::Result<()> {
+        let n = self.fill(drawn);
+        if self.lit {
+            self.show(n);
+        } else {
+            let (w, h) = self.at.buffer();
+            if !unsafe { screen::screen_start(self.targets[n].fb.into(), w as i32, h as i32) } { return Err(std::io::Error::other("not lit")); }
             self.lit = true;
             /* On a TV it is not there yet: black was first. */
             self.flipping = unsafe { screen::screen_busy() };
         }
-        if TELL_SHOWN.swap(false, Ordering::SeqCst) { let _ = std::fs::write(crate::splash::LEAVING_SHOWN, "1\n"); }
-        self.targets[n].used = true;
-        self.next = 1 - n;
-        self.targets[1 - n].stale = drawn;
         Ok(())
     }
 }
@@ -291,7 +323,7 @@ impl Platform for Kms {
         let (mut frames, mut draw, mut show, mut worst, mut area) = (0u32, Duration::ZERO, Duration::ZERO, Duration::ZERO, 0u64);
         /* Late: pictures more than a refresh after the one before while
          * something moves. Logic: the longest turn before drawing. */
-        let (mut late, mut logic, mut flipped) = (0u32, Duration::ZERO, None::<Instant>);
+        let (mut late, mut logic) = (0, Duration::ZERO);
         /* What the slowest picture drew. */
         let mut at_worst = String::new();
         /* An animation runs, as of the last try to draw. */
@@ -333,6 +365,8 @@ impl Platform for Kms {
             /* Lent: nothing is drawn, the CPU is the game's. */
             if !lent && (!out.flipping || ((slow || moving) && ahead.is_none())) {
                 let mut failed = None;
+                /* From rest: what came before is no picture to be late after. */
+                if stats && !moving && !out.flipping { unsafe { screen::screen_late(true) }; }
                 let shown = self.window.draw_if_needed(|r| {
                     let t0 = Instant::now();
                     let width = out.at.width;
@@ -343,12 +377,13 @@ impl Platform for Kms {
                     }
                     let region = r.render(&mut out.pixels, width);
                     let t1 = Instant::now();
+                    out.leaving |= TELL_SHOWN.swap(false, Ordering::SeqCst);
                     area += region.iter().map(|(_, s)| s.width as u64 * s.height as u64).sum::<u64>();
                     if stats && t1 - t0 > worst { at_worst = format!("{:.0?}", rects(&region)); }
                     /* Held: drawn (that is what asks for the covers), not shown;
                      * the first picture shown is copied whole. */
                     if out.flipping {
-                        ahead = Some(region);
+                        ahead = out.queue(region);
                     } else if !HOLD.load(Ordering::SeqCst) {
                         if let Err(e) = out.present(region) { failed = Some(e); }
                     }
@@ -375,6 +410,10 @@ impl Platform for Kms {
                         let _ = std::io::Write::write_all(&mut f, format!("{}\n", uptime()).as_bytes());
                     }
                 }
+            }
+            if out.leaving && ahead.is_none() {
+                out.leaving = false;
+                let _ = std::fs::write(crate::splash::LEAVING_SHOWN, "1\n");
             }
             if stats && frames > 0 && since.elapsed() > Duration::from_secs(1) {
                 eprintln!("nuubui-home: kms: up {} frames {frames} in {:.2}s draw {:.1} ms copy {:.1} ms worst {:.1} ms area {:.0}% late {late} logic {:.1} ms worst at {at_worst}", uptime(),
@@ -414,16 +453,19 @@ impl Platform for Kms {
                 let changed = lent != game;
                 lent = game;
                 out.flipping = !game && unsafe { screen::screen_busy() };
-                if stats && !out.flipping {
-                    let now = Instant::now();
-                    if moving && flipped.is_some_and(|f| now - f > Duration::from_millis(25)) { late += 1; }
-                    flipped = Some(now);
+                if stats {
+                    let n = unsafe { screen::screen_late(false) };
+                    if moving { late += n; }
                 }
                 /* Both copy or draw it all again. */
                 if lent || resized { ahead = None; }
-                if !out.flipping { if let Some(drawn) = ahead.take() {
-                    out.present(drawn).map_err(|e| PlatformError::Other(format!("display: {e}")))?;
-                } }
+                if let Some(drawn) = ahead.take() {
+                    if out.flipping {
+                        ahead = out.queue(drawn);
+                    } else {
+                        out.present(drawn).map_err(|e| PlatformError::Other(format!("display: {e}")))?;
+                    }
+                }
                 let size = PhysicalSize::new(out.at.width as u32, out.at.height as u32);
                 drop(out);
                 if resized {

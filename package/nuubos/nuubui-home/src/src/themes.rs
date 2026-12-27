@@ -817,6 +817,32 @@ pub fn underlay_ready(ui: &HomeWindow) {
     apply_background(ui, &dir);
 }
 
+/* A picture larger than the window is made smaller once, not at each drawing
+ * (4 times slower than a copy): themes compiled before 2026-12-27 have
+ * 1920x1080 for a TV, where Home is 1280x720. */
+fn fit_background(img: image::RgbImage, w: u32, h: u32) -> image::RgbImage {
+    let (iw, ih) = img.dimensions();
+    let scale = (w as f32 / iw as f32).max(h as f32 / ih as f32);
+    if w == 0 || h == 0 || scale >= 1.0 {
+        return img;
+    }
+    let to = |v: u32, least: u32| ((v as f32 * scale).round() as u32).max(least);
+    image::imageops::thumbnail(&img, to(iw, w), to(ih, h))
+}
+
+#[cfg(test)]
+mod background_tests {
+    #[test]
+    fn a_background_is_never_larger_than_it_has_to_be() {
+        let size = |iw, ih, w, h| super::fit_background(image::RgbImage::new(iw, ih), w, h).dimensions();
+        assert_eq!(size(1920, 1080, 1280, 720), (1280, 720));
+        assert_eq!(size(720, 720, 720, 720), (720, 720));
+        assert_eq!(size(640, 480, 1280, 720), (640, 480));
+        assert_eq!(size(1920, 1080, 720, 480), (853, 480));
+        assert_eq!(size(1920, 1080, 0, 0), (1920, 1080));
+    }
+}
+
 /* The background of this window's class: drawn by the OpenGL underlay
  * when there is one (underlay.rs: a FemtoVG fill of the window costs the
  * Mali-G31 ~5 ms a frame), else by Home's own elements (Look). */
@@ -848,7 +874,8 @@ fn apply_background(ui: &HomeWindow, dir: &str) {
              * Studio save) keeps its path but not its picture. */
             let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-            let key = format!("{path}|{gl}|{stamp}");
+            let size = ui.window().size();
+            let key = format!("{path}|{gl}|{stamp}|{}x{}", size.width, size.height);
             if key == shown {
                 return;
             }
@@ -868,9 +895,10 @@ fn apply_background(ui: &HomeWindow, dir: &str) {
                     Err(_) => false,
                 }
             } else {
-                match slint::Image::load_from_path(std::path::Path::new(&path)) {
+                match image::open(&path).map(|i| fit_background(i.to_rgb8(), size.width, size.height)) {
                     Ok(img) => {
-                        look.set_background_image(img);
+                        let (w, h) = img.dimensions();
+                        look.set_background_image(slint::Image::from_rgb8(slint::SharedPixelBuffer::clone_from_slice(img.as_raw(), w, h)));
                         true
                     }
                     Err(_) => false,

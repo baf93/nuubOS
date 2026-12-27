@@ -296,6 +296,20 @@ here but ask for another look after a new TV Signal):
   still had the display when Home was ready. Home ended ("Permission denied", "not
   lit") and was started again: 2.53 s. `screen_start()` waits for the display (3 s
   at the most): 1.65-1.94 s, three starts, 2026-12-27. Tests: plug.sh, BOOT-1.
+- Scrolling on a TV (2026-12-27, MIN-4, pictures late in 5-6 s before -> now):
+  Kapow 30 -> 0, Lounge 20 -> 0, nuubOS 5 -> 0. The picture of each step draws almost
+  the whole screen, 25-35 ms. Not the clock (the same at `performance`). What it took:
+  - a third buffer on a TV only (3.7 MB; `kmsui.rs` `queue()`): a finished picture is
+    handed to the display's thread (`screen_waiting()`), that shows it by itself. The
+    same with Home showing it changed nothing: Home is busy drawing just then.
+  - the theme's background compiled at 1280x720, not 1920x1080: it was scaled at each
+    drawing (10.8 against 2.3 ns a pixel) and took 6.2 MB instead of 2.7. Themes
+    installed before are made smaller once (`fit_background`).
+  - backgrounds, gradients and edges in blocks (i-slint-renderer-software 0004).
+  The copy to the display (3.8 ms for 1280x720) is bound by the memory: four threads
+  make it 2.6. Home's own memory with a TV: 39 MB (covers are 1.8 times larger), limit
+  44 in MIN-1; in a game the panel's limit holds. `late` is counted by the display's
+  thread now (`screen_late()`): Home saw a flip only after its drawing.
 - An IOMMU page fault (`master 0, dir rd`) exactly at the end of a 720p buffer, at a
   start with a TV or when a 1080p video ends: the DE33 takes sizes at once and the
   address a frame later, and the smaller picture was read with the bigger one's

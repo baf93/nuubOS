@@ -30,6 +30,8 @@ bool screen_show(int who, uint32_t fb, int width, int height);
 bool screen_show_at(int who, uint32_t fb, uint32_t format, int width, int height, int x, int y, int w, int h);
 bool screen_takes(uint32_t format);	/* can the primary plane read it? */
 bool screen_busy(void);			/* a picture is still on its way */
+bool screen_waiting(void);		/* a picture waits for the one on its way: shown after it by itself */
+int screen_late(bool afresh);		/* late pictures since the last call; afresh: the next one has none before it */
 bool screen_idle(uint32_t fb);		/* not on screen, not on its way */
 
 /* The menu's full-screen ARGB layer; returns once it is on screen. empty: it

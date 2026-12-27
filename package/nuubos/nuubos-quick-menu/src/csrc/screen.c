@@ -161,6 +161,11 @@ static void put(drmModeAtomicReq *q, struct layer *l)
 }
 
 /* Locked. Sends what is wanted unless a commit is on its way. */
+/* Pictures more than a refresh and a half after the one before (screen_late). */
+#define LATE_US 25000
+static int64_t base_shown_at;
+static int base_late;
+
 static void kick(void)
 {
 	int64_t t = now_us();
@@ -236,7 +241,12 @@ static void *run(void *arg)
 			close(fence);
 			fence = -1;
 			if (base.flying || menu.flying) changes++;
-			if (base.flying) { base.on = base.sent; base.shown = base.flying; base.flying = 0; }
+			if (base.flying) {
+				base.on = base.sent; base.shown = base.flying; base.flying = 0;
+				t = now_us();
+				if (base_shown_at && t - base_shown_at > LATE_US) base_late++;
+				base_shown_at = t;
+			}
 			if (menu.flying) { menu.on = menu.sent; menu.shown = menu.flying; menu.flying = 0; menu_changes++; }
 			if (menu_leaving) { menu.shown = 0; menu_leaving = false; }
 			if (watching) ring(watch_fd);
@@ -841,6 +851,24 @@ bool screen_busy(void)
 	bool b = base.want || base.flying;
 	pthread_mutex_unlock(&lock);
 	return b;
+}
+
+bool screen_waiting(void)
+{
+	pthread_mutex_lock(&lock);
+	bool b = base.want;
+	pthread_mutex_unlock(&lock);
+	return b;
+}
+
+int screen_late(bool afresh)
+{
+	pthread_mutex_lock(&lock);
+	int n = base_late;
+	base_late = 0;
+	if (afresh) base_shown_at = 0;
+	pthread_mutex_unlock(&lock);
+	return n;
 }
 
 bool screen_idle(uint32_t fb)

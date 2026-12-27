@@ -2235,11 +2235,11 @@ fn compile(src: &Source, roots: &[PathBuf], strip: &str, r: &mut Report) -> Opti
     Some(Compiled { files, images, id, version })
 }
 
-/* A background picture for each class, at the largest physical size the
- * class is shown at, cropped around `focus` (0..1), darkened by `dim` and
+/* A background picture for each class, at the size nuubUI draws the class at
+ * (1280x720 on every TV: a larger one was scaled at each drawing), cropped around `focus` (0..1), darkened by `dim` and
  * stored as JPEG: nuubUI only draws it (one image, no scaling work). Also
  * its average colour, for the contrast check. */
-const BACKGROUND_SIZES: &[(&str, u32, u32)] = &[("4x3", 640, 480), ("3x2", 720, 480), ("1x1", 720, 720), ("16x9", 1920, 1080)];
+const BACKGROUND_SIZES: &[(&str, u32, u32)] = &[("4x3", 640, 480), ("3x2", 720, 480), ("1x1", 720, 720), ("16x9", 1280, 720)];
 
 fn background_images(path: &Path, focus: (f64, f64), dim: f64) -> Option<(Vec<(String, Vec<u8>)>, [u8; 4])> {
     let src = image::open(path).ok()?.to_rgb8();
