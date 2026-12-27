@@ -32,8 +32,10 @@ int capture_dispatch(struct capture *c, bool readable);
  * only once the screen changed (no work while it is static). */
 int capture_request(struct capture *c, bool damage);
 bool capture_busy(const struct capture *c);
-/* Sends queued requests now (a request made between two polls). */
-void capture_flush(struct capture *c);
+/* Waits (a moment) for the size of the frame just requested and lets its copy
+ * start: it then runs while the caller works on the picture before. Without
+ * it the copy starts only at the next poll. */
+int capture_start(struct capture *c);
 /* A finished frame: valid until the second capture_request() after it
  * (double buffering: request the next frame first, then process this one). */
 bool capture_take(struct capture *c, struct capture_image *out);

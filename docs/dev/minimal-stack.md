@@ -348,7 +348,7 @@ game's picture is turned once by the GPU (`gameturn.c`; EGL is loaded only on
 such a panel, as much work as labwc has there today). Checked with the PC's GPU
 (`tests/turn.sh`); the way through `gamewl.c` needs an RG28XX.
 
-**Screen casting** (`gamecopy.c`: wlr-screencopy v3, nuubos-castd unchanged):
+**Screen casting** (`gamecopy.c`: wlr-screencopy v3, nuubos-cast's session):
 the picture on the plane and the menu's layer are read by the CPU and put
 together on a low-priority thread; the game's buffer is given back only then.
 Nothing is copied while the screen does not change. Measured on the CubeXX
@@ -356,7 +356,12 @@ Nothing is copied while the screen does not change. Measured on the CubeXX
 line on. Two uncached buffers of 2 MB were read each time (21 ms each with
 `memcpy`; `ldnp` 14.7 ms, `ld1` 51 ms). Now `ldnp`, straight into the client's
 memory, and the menu's layer only when it changed (`menu_changes`): 39 ms, 26 fps
-(labwc: 19). Test: CAST-1.
+(labwc: 19). On a TV (1280x720) it stayed at 13 fps until 2026-12-27: the copy
+takes 31 ms and converting + encoding 42, but one after the other. The session
+asked for the next frame, then encoded, and only at its next poll read the size
+and sent the buffer. `capture_start()` (nuubos-cast) now sends it at once, so
+both run together: 22.5 fps. "capture" in its pipeline line is the whole wait,
+not the copy. Test: CAST-1.
 
 With this every Wayland interface our programs ask labwc for is there.
 

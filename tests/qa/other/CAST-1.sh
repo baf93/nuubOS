@@ -14,7 +14,7 @@ game="$(remote 'nuubos-libraryctl games system:snes; nuubos-libraryctl games sys
 [ -n "$game" ] || qa_skip "no SNES or NES game"
 port=$((20000 + RANDOM % 20000))
 mkdir -p "$QA_RUN/cast"
-qa_restore 'pkill -f "[n]uubos-cast-session dlna http://127.0.0.1:"; kill -9 $(pidof retroarch) 2>/dev/null; rm -f /tmp/qa-cast.log; true'
+qa_restore 'pkill -f "[n]uubos-cast-session dlna http://127.0.0.1:"; kill -9 $(pidof retroarch) 2>/dev/null; rm -f /tmp/qa-cast.log /tmp/qa-cast.in; true'
 DLNA_PORT=$port ADVERTISE_HOST=127.0.0.1 CONSOLE_IP="$(qa_host)" TMPDIR="$QA_RUN/cast" \
     python3 -u "$REPO/package/nuubos/nuubos-cast/tests/cast.py" serve-dlna >"$QA_RUN/cast/rx.log" 2>&1 </dev/null & rx=$!
 trap 'kill $rx 2>/dev/null' EXIT
@@ -22,14 +22,15 @@ check "launch" test "$(remote "nuubos-emuctl launch $game new")" = OK
 sleep 5
 # -S none: a connection of its own, the shared one has no tunnel.
 ${NUUBOS_QA_SSH:-ssh} -S none -R "$port:127.0.0.1:$port" "$QA_TARGET" "export XDG_RUNTIME_DIR=/run/nuubos/wayland-runtime WAYLAND_DISPLAY=/run/nuubos/wayland-runtime/wayland-0 PIPEWIRE_RUNTIME_DIR=/run/nuubos/pipewire
-    /usr/lib/nuubos/nuubos-cast-session dlna http://127.0.0.1:$port/desc.xml QA --audio >/tmp/qa-cast.log 2>&1 </dev/zero & c=\$!; sleep 16; kill \$c; sleep 1" </dev/null
+    rm -f /tmp/qa-cast.in; mkfifo /tmp/qa-cast.in; sleep 20 >/tmp/qa-cast.in & # quiet, as castd: /dev/zero keeps a core busy
+    /usr/lib/nuubos/nuubos-cast-session dlna http://127.0.0.1:$port/desc.xml QA --audio >/tmp/qa-cast.log 2>&1 </tmp/qa-cast.in & c=\$!; sleep 16; kill \$c; sleep 1" </dev/null
 log="$(remote 'cat /tmp/qa-cast.log')"
 check "the receiver took the stream" grep -qx '@state casting' <<<"$log"
 fps="$(sed -n 's/.*pipeline: \([0-9]*\)\..*/\1/p' <<<"$log" | head -n1)"
 qa_log "$(grep -m1 pipeline: <<<"$log")"
-# With a TV attached the copied picture is 1280x720, 1.8 times the panel's,
-# and the copy is what takes the time (74 ms for 40, open-items.md).
-min=20; remote '[ "$(cat /sys/class/drm/card0-HDMI-A-1/enabled 2>/dev/null)" = enabled ]' && min=11
+# With a TV attached the picture is 1280x720, 1.8 times the panel's: 22 a
+# second (13 when the copy waited for the encoder, minimal-stack.md).
+min=20; remote '[ "$(cat /sys/class/drm/card0-HDMI-A-1/enabled 2>/dev/null)" = enabled ]' && min=18
 check "at least $min pictures a second (${fps:-none})" test "${fps:-0}" -ge $min
 check "the game still runs" test "$(remote 'nuubos-emuctl status' | kv state)" = running
 remote 'kill -9 $(pidof retroarch)'

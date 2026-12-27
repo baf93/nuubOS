@@ -208,7 +208,10 @@ static void handle_capture(struct session *s)
 		if (capture_request(s->capture, !no_damage) == 0) {
 			s->capture_started_us = t0;
 			s->next_capture_us = t0 + 1000000 / fps;
-			capture_flush(s->capture);
+			if (capture_start(s->capture) != 0) {
+				session_fail(s, "capture");
+				return;
+			}
 		}
 	}
 	capture_logical_size(&img, &s->screen_w, &s->screen_h);

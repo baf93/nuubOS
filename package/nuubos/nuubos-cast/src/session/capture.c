@@ -26,6 +26,7 @@
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #define MAX_OUTPUTS 4
+#define START_US 5000 /* capture_start(): at most this long; the answer takes under 1 ms */
 
 struct output {
 	struct wl_output *wl;
@@ -51,13 +52,15 @@ struct capture {
 	bool have_shm_format;
 	uint32_t flags;
 	bool ready;
-	bool done;
+	bool copying;   /* the pending frame has its buffer */
 	int64_t ready_time_us;
 	int frame_transform;
 
 	struct wl_buffer *buffer[2];
 	void *data;     /* both buffers, one mapping */
 	size_t size;    /* one buffer */
+	void *old_data; /* buffers of the size before: the last picture taken may be there */
+	size_t old_size;
 	int cur;        /* buffer the pending copy writes */
 	int done_index; /* buffer of the last finished frame */
 	int buf_width, buf_height, buf_stride;
@@ -264,7 +267,13 @@ static int ensure_buffer(struct capture *c)
 	if (c->buffer[0]) {
 		wl_buffer_destroy(c->buffer[0]);
 		wl_buffer_destroy(c->buffer[1]);
-		munmap(c->data, c->size * 2);
+		if (c->old_data) {
+			munmap(c->data, c->size * 2);
+		} else {
+			c->old_data = c->data;
+			c->old_size = c->size * 2;
+		}
+		c->data = NULL;
 		c->buffer[0] = c->buffer[1] = NULL;
 	}
 	fd = memfd_create("nuubos-cast", MFD_CLOEXEC);
@@ -310,6 +319,7 @@ static void frame_buffer_done(void *data, struct zwlr_screencopy_frame_v1 *frame
 		zwlr_screencopy_frame_v1_copy_with_damage(frame, c->buffer[c->cur]);
 	else
 		zwlr_screencopy_frame_v1_copy(frame, c->buffer[c->cur]);
+	c->copying = true;
 }
 
 static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
@@ -415,6 +425,8 @@ void capture_close(struct capture *c)
 	}
 	if (c->data)
 		munmap(c->data, c->size * 2);
+	if (c->old_data)
+		munmap(c->old_data, c->old_size);
 	for (int i = 0; i < c->output_count; i++)
 		wl_output_destroy(c->outputs[i].wl);
 	if (c->manager)
@@ -502,6 +514,7 @@ int capture_request(struct capture *c, bool damage)
 		return -1;
 	c->have_shm_format = false;
 	c->ready = false;
+	c->copying = false;
 	c->flags = 0;
 	c->frame_damage = damage && c->buffer[0] != NULL;
 	c->frame_transform = c->outputs[c->target].transform;
@@ -510,10 +523,23 @@ int capture_request(struct capture *c, bool damage)
 	return 0;
 }
 
-void capture_flush(struct capture *c)
+int capture_start(struct capture *c)
 {
+	int64_t end = now_us() + START_US, left;
+
+	while (!c->fake && c->frame && !c->copying && (left = end - now_us()) > 0) {
+		struct pollfd pfd = { wl_display_get_fd(c->display), POLLIN, 0 };
+		int rc;
+
+		if (capture_prepare(c) != 0)
+			return -1;
+		rc = poll(&pfd, 1, (int)(left + 999) / 1000);
+		if (capture_dispatch(c, rc > 0 && (pfd.revents & POLLIN)) != 0)
+			return -1;
+	}
 	if (!c->fake)
 		wl_display_flush(c->display);
+	return 0;
 }
 
 bool capture_busy(const struct capture *c)
@@ -526,6 +552,10 @@ bool capture_take(struct capture *c, struct capture_image *out)
 	if (!c->ready)
 		return false;
 	c->ready = false;
+	if (c->old_data) {
+		munmap(c->old_data, c->old_size);
+		c->old_data = NULL;
+	}
 	out->data = c->fake ? c->data : (const uint8_t *)c->data + c->size * (size_t)c->done_index;
 	out->width = c->buf_width;
 	out->height = c->buf_height;
