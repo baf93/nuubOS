@@ -119,6 +119,12 @@ carry_over()
     umount "$dir"
 }
 
+# DIR of the power supplies is the console's battery, not a controller's.
+console_battery()
+{
+    [ "$(cat "$1/type" 2>/dev/null)" = Battery ] && [ "$(cat "$1/scope" 2>/dev/null)" != Device ]
+}
+
 # Battery above $1 % (default MIN_BATTERY).
 battery_ok()
 {
@@ -129,7 +135,8 @@ battery_ok()
         ''|-*|*[!0-9]*) ;;
         *) [ "$p" -gt "$min" ]; return ;;
     esac
-    for b in "$BATTERY_DIR"/axp20x-battery "$BATTERY_DIR"/battery; do
+    for b in "$BATTERY_DIR"/*; do
+        console_battery "$b" || continue
         [ -r "$b/capacity" ] || continue
         [ "$(cat "$b/present" 2>/dev/null || echo 1)" = 1 ] || continue
         [ "$(cat "$b/capacity" 2>/dev/null || echo 0)" -gt "$min" ]
@@ -142,7 +149,8 @@ battery_ok()
 # keep the power connected until the update is complete.
 battery_absent()
 {
-    for b in "$BATTERY_DIR"/axp20x-battery "$BATTERY_DIR"/battery; do
+    for b in "$BATTERY_DIR"/*; do
+        console_battery "$b" || continue
         [ -r "$b/capacity" ] || [ -r "$b/present" ] || continue
         [ "$(cat "$b/present" 2>/dev/null || echo 1)" = 1 ] && return 1
     done

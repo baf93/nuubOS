@@ -31,6 +31,7 @@
 #include <unistd.h>
 
 #include <nuubos/notify.h>
+#include <nuubos/platform.h>
 
 #include "battery-estimate.h"
 #include "idle-input.h"
@@ -50,10 +51,6 @@
 #define LIFECYCLE_PRE_POWER "/usr/lib/nuubos/lifecycle-pre-power"
 #define LIFECYCLE_POST_WAKE "/usr/lib/nuubos/lifecycle-post-wake"
 #define INPUT_DIR "/dev/input"
-#ifndef HDMI_DIR	/* the host test has its own */
-#define HDMI_DIR "/sys/class/drm/card0-HDMI-A-1"
-#endif
-#define HDMI_ENABLED HDMI_DIR "/enabled"
 /* A new TV is read by the interface first (about 1 s with its settling). */
 #define HDMI_LOOK_MS 3000
 /* Back-to-back sleeps while the lid stays closed (a key pressed in a bag
@@ -851,7 +848,7 @@ static bool hdmi_active(void)
 {
     char v[32];
 
-    return read_text_file(HDMI_ENABLED, v, sizeof(v)) == 0 && !strncmp(v, "enabled", 7);
+    return read_text_file(nuubos_hdmi("enabled"), v, sizeof(v)) == 0 && !strncmp(v, "enabled", 7);
 }
 
 /* Closing the lid sleeps through the same path as Sleep in the Power OSD;
@@ -1088,7 +1085,7 @@ static long long read_cpu_freq_khz(void)
 static long long read_gpu_freq_hz(void)
 {
     long long v=-1;
-    (void)read_int_file("/sys/class/devfreq/1800000.gpu/cur_freq",&v);
+    (void)read_int_file(nuubos_gpu_clock("cur_freq"),&v);
     return v;
 }
 
@@ -1134,28 +1131,23 @@ static int read_cpu_load_pct(void)
 /* Battery power draw in mW (voltage x current), -1 when unknown. */
 static long long read_battery_power_mw(void)
 {
-    static const char *const bases[] = {
-        "/sys/class/power_supply/axp20x-battery",
-        "/sys/class/power_supply/battery",
-    };
-    for (size_t i = 0; i < sizeof(bases) / sizeof(bases[0]); i++) {
-        char p[128];
-        long long uv, ua, uw;
+    char dir[256], p[288];
+    long long uv, ua, uw;
 
-        snprintf(p, sizeof(p), "%s/power_now", bases[i]);
-        if (read_int_file(p, &uw) == 0)
-            return (uw < 0 ? -uw : uw) / 1000;
-        snprintf(p, sizeof(p), "%s/voltage_now", bases[i]);
-        if (read_int_file(p, &uv) != 0)
-            continue;
-        snprintf(p, sizeof(p), "%s/current_now", bases[i]);
-        if (read_int_file(p, &ua) != 0)
-            continue;
-        if (ua < 0)
-            ua = -ua;
-        return uv / 1000 * (ua / 1000) / 1000;
-    }
-    return -1;
+    if (!nuubos_battery(dir, sizeof(dir)))
+        return -1;
+    snprintf(p, sizeof(p), "%s/power_now", dir);
+    if (read_int_file(p, &uw) == 0)
+        return (uw < 0 ? -uw : uw) / 1000;
+    snprintf(p, sizeof(p), "%s/voltage_now", dir);
+    if (read_int_file(p, &uv) != 0)
+        return -1;
+    snprintf(p, sizeof(p), "%s/current_now", dir);
+    if (read_int_file(p, &ua) != 0)
+        return -1;
+    if (ua < 0)
+        ua = -ua;
+    return uv / 1000 * (ua / 1000) / 1000;
 }
 
 /* The console battery's charge limit (power_supply ABI; AXP717: kernel
@@ -1163,13 +1155,14 @@ static long long read_battery_power_mw(void)
  * driver has no limit: Settings then hides it. */
 static const char *charge_limit_path(void)
 {
-    static const char *const paths[] = {
-        "/sys/class/power_supply/axp20x-battery/charge_control_end_threshold",
-        "/sys/class/power_supply/battery/charge_control_end_threshold",
-    };
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
-        if (access(paths[i], W_OK) == 0)
-            return paths[i];
+    static char path[320];
+    char dir[256];
+
+    if (nuubos_battery(dir, sizeof(dir))) {
+        snprintf(path, sizeof(path), "%s/charge_control_end_threshold", dir);
+        if (access(path, W_OK) == 0)
+            return path;
+    }
     return NULL;
 }
 
@@ -1213,7 +1206,7 @@ static int apply_charge_limit(int limit)
 static bool hdmi_read_nothing(void)
 {
     char b[8];
-    int fd = open(HDMI_DIR "/edid", O_RDONLY | O_CLOEXEC);
+    int fd = open(nuubos_hdmi("edid"), O_RDONLY | O_CLOEXEC);
     ssize_t n;
 
     if (fd < 0)
@@ -1226,7 +1219,7 @@ static bool hdmi_read_nothing(void)
 static void hdmi_look(struct runtime_state *st)
 {
     char v[32];
-    bool there = read_text_file(HDMI_DIR "/status", v, sizeof(v)) == 0 && !strncmp(v, "connected", 9);
+    bool there = read_text_file(nuubos_hdmi("status"), v, sizeof(v)) == 0 && !strncmp(v, "connected", 9);
 
     st->hdmi_look_ms = 0;
     if (!there)

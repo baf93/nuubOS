@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#include "platform.h"	/* nuubos-notify */
 
 /* Wayland transform (0 normal, 1 = 90, 2 = 180, 3 = 270) of a connector's
  * "panel orientation" property, mapped exactly as wlroots does: the RG28XX
@@ -54,7 +55,7 @@ static inline int builtin_panel_transform(void)
 {
 	drmModeRes *res;
 	int t = 0;
-	int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+	int fd = nuubos_display_open();
 
 	if (fd < 0)
 		return 0;

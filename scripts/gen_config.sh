@@ -4,8 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 BR="$ROOT/external/buildroot"
-OUT="$ROOT/output/h700"
-DEFCONFIG="nuubos_rg35xx_pro_defconfig"
+PLATFORM="${NUUBOS_PLATFORM:-h700}"
+OUT="$ROOT/output/$PLATFORM"
+DEFCONFIG="$("$ROOT/scripts/defconfig.sh" "$PLATFORM")"
 
 "$ROOT/scripts/prepare-buildroot.sh" apply
 
@@ -19,4 +20,5 @@ trap cleanup EXIT
 make -C "$BR" \
     O="$OUT" \
     BR2_EXTERNAL="$ROOT" \
-    "$DEFCONFIG"
+    BR2_DEFCONFIG="$DEFCONFIG" \
+    defconfig

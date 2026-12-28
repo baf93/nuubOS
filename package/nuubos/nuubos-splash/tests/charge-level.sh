@@ -6,7 +6,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 FAIL=0
-cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror $(pkg-config --cflags libdrm) -I"$HERE/../../nuubos-status/src" \
+cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror $(pkg-config --cflags libdrm) -I"$HERE/../../nuubos-status/src" -I"$HERE/../../nuubos-notify/src" \
     "$HERE/../src/nuubos-charge.c" -o "$T/charge" $(pkg-config --libs libdrm) -lm || exit 1
 mkdir -p "$T/s/battery" "$T/s/usb"; echo 1 > "$T/s/usb/online"
 ck() { # NAME WANT("percent full limit threshold") LIMIT SECONDS [CURVE]

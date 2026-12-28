@@ -27,8 +27,10 @@
 #include "screen.h"
 #include "wlr-screencopy-unstable-v1.h"
 
-#ifndef CARD
-#define CARD "/dev/dri/card0"
+#ifdef CARD	/* the host test has its own */
+#define OPEN_CARD() open(CARD, O_RDWR | O_CLOEXEC)
+#else
+#define OPEN_CARD() screen_card()
 #endif
 
 struct shot {
@@ -87,7 +89,7 @@ static void read_slow(void *to, const void *from, size_t n)
 /* A framebuffer, upright, in normal memory: in `into` when it is W x H there. */
 static uint32_t *fetch(const struct screen_pic *p, int turn, int *w, int *h, uint32_t *into, int W, int H)
 {
-	if (card < 0 && (card = open(CARD, O_RDWR | O_CLOEXEC)) < 0) return NULL;
+	if (card < 0 && (card = OPEN_CARD()) < 0) return NULL;
 	drmModeFB2 *fb = drmModeGetFB2(card, p->fb);
 	uint32_t *out = NULL, *row = NULL;
 	uint8_t *luma = NULL;

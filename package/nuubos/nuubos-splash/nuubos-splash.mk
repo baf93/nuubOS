@@ -14,11 +14,13 @@ NUUBOS_SPLASH_DEPENDENCIES = libdrm
 define NUUBOS_SPLASH_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-I$(STAGING_DIR)/usr/include/libdrm \
+		-I$(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/nuubos-notify/src \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror \
 		$(@D)/nuubos-splash.c -ldrm \
 		-o $(@D)/nuubos-splash
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-I$(STAGING_DIR)/usr/include/libdrm \
+		-I$(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/nuubos-notify/src \
 		-I$(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/nuubos-status/src \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror \
 		$(@D)/nuubos-charge.c -ldrm -lm \

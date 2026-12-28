@@ -23,6 +23,8 @@ endef
 define NUUBOS_NOTIFY_INSTALL_STAGING_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/notify.h \
 		$(STAGING_DIR)/usr/include/nuubos/notify.h
+	$(INSTALL) -D -m 0644 $(@D)/platform.h \
+		$(STAGING_DIR)/usr/include/nuubos/platform.h
 endef
 
 define NUUBOS_NOTIFY_INSTALL_TARGET_CMDS

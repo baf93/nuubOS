@@ -3,19 +3,10 @@
 POWER_CONFIG=/state/config/nuubos.conf
 
 CPU_POLICY=/sys/devices/system/cpu/cpufreq/policy0
-GPU_DEVFREQ=/sys/class/devfreq/1800000.gpu
+for GPU_DEVFREQ in /sys/class/devfreq/*.gpu; do break; done
+# The clocks of this console's SoC (AUTO_CPU_MAX, ...).
+. /usr/lib/nuubos/platform.conf
 
-AUTO_CPU_MAX=1416000
-AUTO_GPU_MAX=600000000
-
-BATTERY_SAVER_CPU_MAX=1200000
-BATTERY_SAVER_GPU_MAX=504000000
-# With the screen off the CPU stays at or below 1032 MHz, the OPP at the
-# idle voltage (900 mV): background music needs no more, and the
-# schedutil 1032 <-> 1416 MHz ping-pong of an idle system (each step a
-# vdd-cpu change over I2C, ~30/s on the CubeXX) stops (battery audit
-# 2026-10-14).
-SCREEN_OFF_CPU_MAX=1032000
 # Written by nuubos-emud while a game runs (docs/dev/perf-power.md 3.1).
 GAME_CPU_MAX_FILE=/run/nuubos/game-cpu-max
 
@@ -52,14 +43,14 @@ apply_thermal_policy()
 
 	#
 	# Switching governor initializes the kernel default PID values.
-	# Do it only when necessary, then apply the validated H700 tuning.
+	# Do it only when necessary, then apply the tuning of platform.conf.
 	#
 	if [ "$(cat "$TZ/policy")" != "power_allocator" ]; then
 		echo power_allocator > "$TZ/policy" || return 1
 	fi
 
-	echo 20 > "$TZ/k_po" || return 1
-	echo 40 > "$TZ/k_pu" || return 1
+	echo "$THERMAL_K_PO" > "$TZ/k_po" || return 1
+	echo "$THERMAL_K_PU" > "$TZ/k_pu" || return 1
 	echo 0  > "$TZ/k_i" || return 1
 	echo 0  > "$TZ/k_d" || return 1
 	echo 0  > "$TZ/integral_cutoff" || return 1

@@ -721,7 +721,7 @@ static int setup_outputs(void)
 	drmModeRes *res;
 	uint32_t used = 0;
 
-	drm_fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+	drm_fd = nuubos_display_open();
 	if (drm_fd < 0)
 		return -1;
 	res = drmModeGetResources(drm_fd);

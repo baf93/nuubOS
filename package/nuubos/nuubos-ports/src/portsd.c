@@ -122,6 +122,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <nuubos/platform.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/loop.h>
@@ -177,6 +178,17 @@ static bool move_to_sd2;
 static int move_conflicts = -1;
 
 /* A path in the ports folder; a few at once are valid (rotating). */
+/* The battery's level as the kernel names it on this console ("" without). */
+static const char *battery_source(void)
+{
+	static char path[300];
+	char dir[256];
+
+	if (!path[0] && nuubos_battery(dir, sizeof(dir)))
+		snprintf(path, sizeof(path), "%s/capacity", dir);
+	return path;
+}
+
 static const char *in_ports(const char *sub)
 {
 	static char buf[4][PATH_MAX];
@@ -233,9 +245,8 @@ static const char *in_ports(const char *sub)
 #define REMOVE_TIMEOUT_MS 60000
 #define KILL_TIMEOUT_MS 3000
 /* What PortMaster reads about the console (session_info()): the battery
- * level (its pugwash knows /tmp/battery.percent, not axp20x-battery) and
+ * level (its pugwash knows /tmp/battery.percent, not every kernel's name) and
  * an os-release with VERSION= (else "nuubOS (0.0.0)"). */
-#define BATTERY_SOURCE "/sys/class/power_supply/axp20x-battery/capacity"
 /* The percentage the top bar shows (voltage-based, nuubos-status). */
 #define BATTERY_STATUS "/run/nuubos/statusd.state"
 #define BATTERY_FILE RUN_ROOT "/ports-battery.percent"
@@ -1397,8 +1408,8 @@ static void sandbox_exec(const char *script)
 	/* An application reads the gauge itself there (report 2026-12-27: Pocket
 	 * Native 23 %, nuubOS 59 %): it gets nuubOS's level. Not "try": without
 	 * the gauge's file there is nothing to cover. */
-	if (access(BATTERY_SOURCE, F_OK) == 0 && access(BATTERY_FILE, R_OK) == 0)
-		ARG3("--ro-bind", BATTERY_FILE, BATTERY_SOURCE);
+	if (access(battery_source(), F_OK) == 0 && access(BATTERY_FILE, R_OK) == 0)
+		ARG3("--ro-bind", BATTERY_FILE, battery_source());
 	ARG2("--tmpfs", "/run");
 	ARG3("--ro-bind-try", "/run/udev", "/run/udev");
 	ARG2("--dir", SB_RUNTIME);
@@ -1603,7 +1614,7 @@ static void battery_refresh(void)
 		}
 		fclose(fp);
 	}
-	fp = level[0] ? NULL : fopen(BATTERY_SOURCE, "r");
+	fp = level[0] ? NULL : fopen(battery_source(), "r");
 	if (fp) {
 		if (!fgets(level, sizeof(level), fp))
 			level[0] = '\0';

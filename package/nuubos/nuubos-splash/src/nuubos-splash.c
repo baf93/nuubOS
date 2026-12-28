@@ -146,7 +146,7 @@ static int kms_splash(const char *mode)
 {
 	struct kms_out outs[KMS_MAX_OUTS];
 	int n;
-	int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+	int fd = nuubos_display_open();
 
 	if (fd < 0)
 		return 1;
@@ -177,7 +177,7 @@ static int kms_handoff(const char *mode)
 {
 	struct kms_out outs[KMS_MAX_OUTS];
 	int n;
-	int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+	int fd = nuubos_display_open();
 
 	if (fd < 0)
 		return 1;
@@ -248,7 +248,7 @@ int main(int argc, char **argv)
 		return write_ppm(argv[2], atoi(argv[3]), atoi(argv[4]), argv[5], argc > 6 ? argv[6] : NULL, argc > 7 ? argv[7] : NULL);
 	if (argc >= 2 && !strcmp(argv[1], "--hold")) {
 		/* Not master, no drawing: only keeps the device open. */
-		int hfd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+		int hfd = nuubos_display_open();
 
 		if (hfd < 0)
 			return 1;

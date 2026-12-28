@@ -128,9 +128,8 @@ Menu opens RetroArch's own menu for advanced users. Cores and their licenses:
 |---|---|
 | `package/nuubos/` | nuubOS packages: services, UI, data |
 | `package/libretro/`, `package/streaming/`, `package/thirdparty/` | RetroArch and cores, Moonlight and Steam Link runtime, other third-party packages |
-| `board/nuubos/` | Rootfs overlays, init scripts, post-build/post-image scripts, kernel and U-Boot configuration |
+| `board/nuubos/` | Rootfs overlays, init scripts, post-build/post-image scripts, kernel and U-Boot configuration; `common/nuubos.config` and `platform/<name>/platform.config` are the Buildroot configuration |
 | `patches/` | Patches to Linux, U-Boot, TF-A, Buildroot and packages |
-| `configs/` | Buildroot defconfig |
 | `scripts/` | Build entry point and build-time helpers |
 | `tools/` | Developer tools: UI screenshots (`ui-shot`), deploy, OTA release |
 | `docs/dev/` | Detailed engineering notes per area (the development log) |

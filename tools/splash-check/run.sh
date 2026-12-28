@@ -8,7 +8,7 @@ T="$ROOT/.cache/nuubos/splash-check"
 mkdir -p "$T" || exit 1
 RUSTC="${RUSTC:-$(command -v rustc || echo "$ROOT/output/h700/host/bin/rustc")}"
 FAIL=0
-cc -O2 -Wall -Wextra -Werror -D_GNU_SOURCE $(pkg-config --cflags libdrm) -o "$T/c" "$ROOT/package/nuubos/nuubos-splash/src/nuubos-splash.c" $(pkg-config --libs libdrm) || exit 1
+cc -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -I"$ROOT/package/nuubos/nuubos-notify/src" $(pkg-config --cflags libdrm) -o "$T/c" "$ROOT/package/nuubos/nuubos-splash/src/nuubos-splash.c" $(pkg-config --libs libdrm) || exit 1
 "$RUSTC" -O --edition 2021 -o "$T/r" "$ROOT/tools/splash-check/main.rs" || exit 1
 cmp -s "$ROOT/package/nuubos/nuubui-home/src/src/splash_core.rs" "$ROOT/package/nuubos/nuubos-quick-menu/src/src/splash_core.rs" ||
     { echo "[FAIL] nuubui-home and nuubos-quick-menu splash_core.rs differ"; FAIL=1; }

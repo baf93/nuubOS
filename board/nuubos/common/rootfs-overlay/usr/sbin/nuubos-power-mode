@@ -48,7 +48,7 @@ show_status()
 			cpufreq-*)
 				CPU_CDEV="$DEV"
 				;;
-			devfreq-1800000.gpu)
+			devfreq-*.gpu)
 				GPU_CDEV="$DEV"
 				;;
 		esac

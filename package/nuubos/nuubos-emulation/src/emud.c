@@ -108,6 +108,7 @@
 #include <zlib.h>
 
 #include <nuubos/notify.h>
+#include <nuubos/platform.h>
 
 /* Roots are overridable at build time for host tests. */
 #ifndef RUN_ROOT
@@ -166,7 +167,10 @@
  * uses it. */
 #define GAME_HDMI_LINES 720
 #ifndef HDMI_ENABLED
-#define HDMI_ENABLED "/sys/class/drm/card0-HDMI-A-1/enabled"
+#define HDMI_ENABLED nuubos_hdmi("enabled")
+#endif
+#ifndef PLATFORM_CONF
+#define PLATFORM_CONF NUUBOS_PLATFORM_CONF
 #endif
 #ifndef DRM_CLASS
 #define DRM_CLASS "/sys/class/drm"
@@ -2317,7 +2321,26 @@ static bool commit_first_system(const char *system)
 #define GAME_CPU_START_GRACE_MS 10000
 #define GAME_CPU_GRACE_MS 3000
 
-static const int game_cpu_caps[GAME_CPU_LEVELS] = { 1032000, 1200000, 0, GAME_CPU_HOLD };
+/* The first two from platform.conf; without it a game is never limited. */
+static int game_cpu_caps[GAME_CPU_LEVELS] = { 0, 0, 0, GAME_CPU_HOLD };
+
+static void load_game_cpu_caps(void)
+{
+	char line[256];
+	FILE *f = fopen(PLATFORM_CONF, "re");
+
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		int low, high;
+
+		if (sscanf(line, "GAME_CPU_STEPS=\"%d %d\"", &low, &high) == 2 && low > 0 && high >= low) {
+			game_cpu_caps[0] = low;
+			game_cpu_caps[1] = high;
+		}
+	}
+	fclose(f);
+}
 
 /* Systems that need the full clock from the start (PSP: God of War at
  * 20 instead of 30 fps at 1032 MHz). */
@@ -3945,7 +3968,7 @@ static bool square_panel(void)
 		unsigned w = 0, h = 0;
 		FILE *fp;
 
-		if (strncmp(e->d_name, "card0-", 6) || strstr(e->d_name, "HDMI"))
+		if (strncmp(e->d_name, "card", 4) || !strchr(e->d_name, '-') || strstr(e->d_name, "HDMI"))
 			continue;
 		snprintf(path, sizeof(path), DRM_CLASS "/%s/enabled", e->d_name);
 		if (!(fp = fopen(path, "r")))
@@ -9732,6 +9755,7 @@ int main(void)
 		perror("nuubos-emud: init");
 		return 1;
 	}
+	load_game_cpu_caps();
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_handler = handle_sigchld;
 	sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;

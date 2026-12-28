@@ -15,6 +15,7 @@ F="$HERE/../src/systemd.c"
 #include <string.h>
 #include <unistd.h>
 #define HDMI_DIR "$T/tv"
+#define nuubos_hdmi(name) HDMI_DIR "/" name
 enum { IDLE_ACTIVE, IDLE_SLEEPING };
 struct { int x; } unused;
 struct runtime_state { struct { bool hdmi_5v; } cfg; bool hdmi_mute; long long hdmi_look_ms; char battery_state[32]; int idle_stage; };

@@ -62,8 +62,11 @@ run_device_hook()
 	fi
 }
 
+# POWER_KEY_IRQ
+. /usr/lib/nuubos/platform.conf
+
 # Interrupt count of one /proc/interrupts line, matched by its name
-# (e.g. "Key Start", "axp20x-pek-dbf"); empty when the line is missing.
+# (e.g. "Key Start"); empty when the line is missing.
 read_irq_count()
 {
 	awk -v name="$1" '
@@ -186,7 +189,7 @@ run_device_hook prepare || {
 mkdir -p "$INPUT_RUNTIME"
 
 START_IRQ_BEFORE="$(read_irq_count "Key Start")"
-POWER_IRQ_BEFORE="$(read_irq_count "axp20x-pek-dbf")"
+POWER_IRQ_BEFORE="$(read_irq_count "${POWER_KEY_IRQ:-no power key}")"
 printf '%s\n' "${START_IRQ_BEFORE:-unknown}" > "$SUPPRESS_START"
 printf '%s\n' "${POWER_IRQ_BEFORE:-unknown}" > "$SUPPRESS_POWER"
 
@@ -261,7 +264,7 @@ wake_wifi
 resolve_wake_guard START "$SUPPRESS_START" "$START_IRQ_BEFORE" \
 	"$(read_irq_count "Key Start")"
 resolve_wake_guard POWER "$SUPPRESS_POWER" "$POWER_IRQ_BEFORE" \
-	"$(read_irq_count "axp20x-pek-dbf")"
+	"$(read_irq_count "${POWER_KEY_IRQ:-no power key}")"
 
 if ! run_device_hook resume; then
 	suspend_log "device resume handling failed" >&2

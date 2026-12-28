@@ -2,6 +2,7 @@
 #include "screen.h"
 #include <drm_fourcc.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <linux/netlink.h>
 #include <pthread.h>
@@ -657,6 +658,22 @@ static void on_leave(int sig)
 	leaving = 1;
 	ring(wake);
 	errno = e;
+}
+
+int screen_card(void)
+{
+	for (int i = 0; i < 8; i++) {
+		char path[32];
+		snprintf(path, sizeof(path), "/dev/dri/card%d", i);
+		int fd = open(path, O_RDWR | O_CLOEXEC);
+		if (fd < 0) continue;
+		drmModeRes *res = drmModeGetResources(fd);
+		int connectors = res ? res->count_connectors : 0;
+		if (res) drmModeFreeResources(res);
+		if (connectors > 0) return fd;
+		close(fd);
+	}
+	return -1;
 }
 
 bool screen_open(int fd, int *w, int *h)

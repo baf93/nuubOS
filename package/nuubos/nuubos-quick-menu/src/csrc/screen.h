@@ -8,6 +8,8 @@
 
 enum { SCREEN_HOME = 0, SCREEN_GAME = 1 };
 
+/* The card with the display (the GPU may be another one), opened; -1: none. */
+int screen_card(void);
 /* Picks the display: a TV if one is plugged in, else the panel; gives the size
  * of the pictures, which a TV's planes scale up. card stays the caller's. */
 bool screen_open(int card, int *width, int *height);

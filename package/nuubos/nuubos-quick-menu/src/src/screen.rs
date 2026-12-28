@@ -1,5 +1,6 @@
 //! csrc/screen.h: the display's only hand, and csrc/gamewl.c.
 extern "C" {
+    pub fn screen_card() -> i32;
     pub fn screen_open(card: i32, width: *mut i32, height: *mut i32) -> bool;
     pub fn screen_start(fb: u32, width: i32, height: i32) -> bool;
     pub fn screen_mode(width: *mut i32, height: *mut i32, refresh_mhz: *mut i32);

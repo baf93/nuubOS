@@ -33,7 +33,7 @@ not suggest that it is an official release.
 |---|---|
 | `package/nuubos/nuubui-home` (nuubUI) and `package/nuubos/nuubos-quick-menu` | GPL-3.0-only. Both are built with the [Slint](https://slint.dev) toolkit, which a console OS can use for free only under the GPL-3.0. |
 | `patches/linux/`, `patches/u-boot/`, `patches/buildroot/`, `patches/packages/` | The license of the project each patch applies to (Linux: GPL-2.0; see each patch's SPDX lines) |
-| Buildroot recipes (`*.mk`, `Config.in`, `external.*`, `configs/*_defconfig`) | GPL-2.0-or-later, like Buildroot |
+| Buildroot recipes (`*.mk`, `Config.in`, `external.*`, `board/nuubos/**/*.config`) | GPL-2.0-or-later, like Buildroot |
 | `package/nuubos/labwc` (patched labwc) | GPL-2.0-or-later |
 | Third-party assets inside nuubOS packages (icons, fonts, avatars, music, OpenH264 headers) | As stated in the package's `LICENSE_FILES` and the `ATTRIBUTION`/`LICENSE` files next to them (CC-BY-4.0, CC0-1.0, OFL-1.1, BSD-2-Clause, ...) |
 | Every other program in a nuubOS image (Linux, U-Boot, RetroArch, libretro cores, Syncthing, Mesa, ...) | Its own license, listed in the image's `legal-info` |

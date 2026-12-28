@@ -15,7 +15,7 @@ use slint::{EventLoopError, PhysicalSize, PlatformError};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd};
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -165,8 +165,9 @@ impl Output {
     }
 
     fn open() -> Result<Self, String> {
-        let err = |what: &str, e: std::io::Error| format!("{what}: {e}");
-        let card = Card(std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/card0").map_err(|e| err("card0", e))?);
+        let fd = unsafe { screen::screen_card() };
+        if fd < 0 { return Err("no card with a display".into()); }
+        let card = Card(unsafe { std::fs::File::from_raw_fd(fd) });
         /* The TV if there is one, else the panel. */
         let (mut w, mut h) = (0, 0);
         if !unsafe { screen::screen_open(card.0.as_raw_fd(), &mut w, &mut h) } { return Err("no display".into()); }

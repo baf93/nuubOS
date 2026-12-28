@@ -40,8 +40,14 @@ heartbeat()
     for z in /sys/class/thermal/thermal_zone*; do
         temps="$temps $(cat "$z/type" 2>/dev/null | cut -d- -f1)=$(sysval "$z/temp")"
     done
-    bat=/sys/class/power_supply/axp20x-battery
-    usb=/sys/class/power_supply/axp20x-usb
+    bat=none; usb=none
+    for p in /sys/class/power_supply/*; do
+        [ "$(cat "$p/scope" 2>/dev/null)" = Device ] && continue
+        case "$(cat "$p/type" 2>/dev/null)" in
+            Battery) bat="$p" ;;
+            USB|Mains) usb="$p" ;;
+        esac
+    done
     set -- $(cat /proc/loadavg 2>/dev/null)
     load="$1 $2 $3"
     mem="$(awk '/^MemAvailable:/ { a = $2 } /^SwapFree:/ { s = $2 } /^SwapTotal:/ { t = $2 }

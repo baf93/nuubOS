@@ -144,7 +144,10 @@ echo "root=/dev/mmcblk0p1 nuubos.slot=a rootwait" > "$T/cmdline"
 printf '#!/bin/sh\necho "$@" >> "%s/notified.log"\n' "$T" > "$T/notifyctl"; chmod +x "$T/notifyctl"
 # SD2 backup stand-in: progress, a marker, then success or the failure in sd2.fail.
 printf '#!/bin/sh\n[ "$1 $2" = "run update" ] || exit 2\necho "@progress 50"\n[ -f "%s/sd2.fail" ] && { echo "@error card"; exit 1; }\ndate > "%s/sd2.backup"\necho "@progress 100"\n' "$T" "$T" > "$T/sd2backup"; chmod +x "$T/sd2backup"
-mkdir -p "$T/ps/axp20x-battery"; echo 1 > "$T/ps/axp20x-battery/present"; echo 80 > "$T/ps/axp20x-battery/capacity"
+mkdir -p "$T/ps/a-pad" "$T/ps/axp20x-battery"; echo Battery > "$T/ps/axp20x-battery/type"
+# A controller's battery, first in the folder, empty: never the console's.
+echo Battery > "$T/ps/a-pad/type"; echo Device > "$T/ps/a-pad/scope"; echo 1 > "$T/ps/a-pad/present"; echo 3 > "$T/ps/a-pad/capacity"
+echo 1 > "$T/ps/axp20x-battery/present"; echo 80 > "$T/ps/axp20x-battery/capacity"
 A() { NUUBOS_STATUS_STATE="$T/statusd.state" NUUBOS_ROOT="$R" NUUBOS_UPDATECTL="$C" NUUBOS_SD2_BACKUP="$T/sd2backup" NUUBOS_BATTERY_DIR="$T/ps" NUUBOS_NOTIFYCTL="$T/notifyctl" NUUBOS_PARTITIONS="$PARTS" NUUBOS_CMDLINE="$T/cmdline" \
       NUUBOS_TEST_SLOTS="$T/slots" NUUBOS_TEST_BOOTPART="$T/boot" sh "$SRC/nuubos-update-apply" "$@"; }
 ck "write rejects a corrupt payload" 'cp "$U/payload" "$T/p"; echo x >> "$U/payload"; $C write "$T/slots/b.img" | grep -q "ERR checksum"; R1=$?; cp "$T/p" "$U/payload"; [ $R1 = 0 ]'

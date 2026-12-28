@@ -111,7 +111,8 @@ open(ud + '/cheats/libretro/index.txt', 'w').write(''.join(
     for n in ('Mario (USA).cht', 'Mario (USA) (Game Genie).cht', 'Mario (Demo).cht', 'Zelda (USA).cht'))
     + 'Nintendo - Game Boy/Mario (USA).cht\n')
 open(ud + '/cheats/snes/Mario.cht', 'w').write(cht)
-open(t + '/inc/nuubos/notify.h', 'w').write(open(notify_h).read())
+for h in ('notify.h', 'platform.h'):
+    open(t + '/inc/nuubos/' + h, 'w').write(open(os.path.join(os.path.dirname(notify_h), h)).read())
 
 # A standalone emulator (nightly 4): speaks RetroArch's stdin commands,
 # gets the session's folders in NUUBOS_* (emud exec_session).
@@ -189,6 +190,7 @@ subprocess.check_call(['gcc'] + common + ['-DUSERDATA="%s"' % ud, '-DSTATE_USERS
                        '-DSHARE_DIR="%s"' % emu_share, '-DBUNDLED_CORES="%s"' % cores,
                        '-DCORE_INFO_DIR="%s"' % info, '-DSTANDALONE_DIR="%s"' % sa_dir,
                        '-DRETROARCH_BIN="%s"' % fake, '-DHDMI_ENABLED="%s/hdmi-enabled"' % t,
+                       '-DPLATFORM_CONF="%s"' % os.path.join(here, '../../../../board/nuubos/platform/h700/rootfs-overlay/usr/lib/nuubos/platform.conf'),
                        '-DTHEMES_BUILTIN="%s/builtin-themes"' % t, '-DRENDER_NODE="%s/render-node"' % t,
                        pkg + '/emud.c', '-o', t + '/emud', '-lz'])
 

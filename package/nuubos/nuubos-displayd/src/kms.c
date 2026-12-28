@@ -26,7 +26,7 @@ struct output {
 static uint32_t cached_fb_id;
 static int persistent_drm_fd = -1;
 
-static int open_sun4i_drm(void)
+static int open_display_drm(void)
 {
 	char path[64];
 	int i;
@@ -35,7 +35,8 @@ static int open_sun4i_drm(void)
 		return persistent_drm_fd;
 
 	for (i = 0; i < MAX_DRM_CARDS; i++) {
-		drmVersionPtr version;
+		drmModeRes *resources;
+		int connectors;
 		int fd;
 
 		snprintf(path, sizeof(path), "/dev/dri/card%d", i);
@@ -44,17 +45,15 @@ static int open_sun4i_drm(void)
 		if (fd < 0)
 			continue;
 
-		version = drmGetVersion(fd);
-		if (version &&
-		    version->name &&
-		    strcmp(version->name, "sun4i-drm") == 0) {
-			drmFreeVersion(version);
+		/* The GPU may be a card too: only the display has connectors. */
+		resources = drmModeGetResources(fd);
+		connectors = resources ? resources->count_connectors : 0;
+		if (resources)
+			drmModeFreeResources(resources);
+		if (connectors > 0) {
 			persistent_drm_fd = fd;
 			return persistent_drm_fd;
 		}
-
-		if (version)
-			drmFreeVersion(version);
 
 		close(fd);
 	}
@@ -518,7 +517,7 @@ int nuubos_kms_apply(bool use_hdmi, char *mode_desc, size_t mode_desc_size)
 	int saved_errno = 0;
 	const char *stage = "open-drm";
 
-	fd = open_sun4i_drm();
+	fd = open_display_drm();
 	if (fd < 0)
 		goto out;
 
@@ -691,7 +690,7 @@ out:
 		drmDropMaster(fd);
 
 	/*
-	 * Keep the sun4i DRM file open for the lifetime of the daemon.
+	 * Keep the display's DRM file open for the lifetime of the daemon.
 	 * Closing the last DRM file lets fbdev lastclose restore its
 	 * own console configuration, undoing our atomic routing.
 	 */

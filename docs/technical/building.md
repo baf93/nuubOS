@@ -31,8 +31,9 @@ scraper), RetroArch and every core, so it takes several hours. Results:
 | `Image`, `*.dtb` | Kernel and device trees |
 
 `compile.sh` applies nuubOS's Buildroot patches (`scripts/prepare-buildroot.sh`),
-runs the defconfig `configs/nuubos_rg35xx_pro_defconfig` (the name is historical:
-the image covers the whole H700 family) and forwards its arguments to Buildroot's
+joins the two halves of the configuration (`board/nuubos/common/nuubos.config`, the
+product, and `board/nuubos/platform/h700/platform.config`, the hardware; the image
+covers the whole H700 family) and forwards its arguments to Buildroot's
 `make`. It restores Buildroot to its pristine state on exit.
 
 Without the interactive shell:
