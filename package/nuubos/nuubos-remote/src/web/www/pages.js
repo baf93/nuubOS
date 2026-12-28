@@ -850,6 +850,7 @@ page('bios', 'manage', () => C(576, 'BIOS Files'), async (path) => {
  * good version. Assets go into the theme's working folder. */
 const THEMES_EDIT = '/userdata/themes-edit';
 const TE = { id: '', json: '', tab: 'quick', lines: [], ok: true, busy: false, timer: null };
+const THEMES_INBOX = '/userdata/themes/inbox';
 const THEME_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 function teObj() {
@@ -879,22 +880,49 @@ function teSchedule(render, now) {
   }
   TE.pending = false;
   if (typeof tsPaintSync === 'function') tsPaintSync();
-  TE.timer = setTimeout(async () => {
+  TE.dirty = true;
+  const job = { id: TE.id, json: TE.json };
+  TE.timer = setTimeout(() => teSave(job, render), now ? 0 : 700);
+}
+
+/* One save at a time, in order; job = the theme as it was when it was
+ * changed (another one may be open by then). */
+function teSave(job, render) {
+  TE.dirty = false;
+  const mine = () => TE.id === job.id;
+  const run = async () => {
     TE.busy = true;
     if (render) render();
+    let ok = false, lines = [];
     try {
-      const r = await act('theme.edit', { id: TE.id, json: TE.json }, { quiet: true });
-      TE.ok = !!r.ok;
-      TE.lines = list(r.lines).filter((l) => /^(ERR|WARN) /.test(l));
+      const r = await act('theme.edit', job, { quiet: true });
+      ok = !!r.ok;
+      lines = list(r.lines).filter((l) => /^(ERR|WARN) /.test(l));
     } catch (e) {
-      TE.ok = false;
-      TE.lines = [reason(e.code) || C(507, 'The operation failed')];
+      lines = [reason(e.code) || C(507, 'The operation failed')];
     }
     TE.busy = false;
+    if (mine()) Object.assign(TE, { ok, lines });
     if (render) render();
     /* The Theme Studio's live view takes the console's new picture. */
-    if (TE.ok && typeof tsAfterSave === 'function') tsAfterSave();
-  }, now ? 0 : 700);
+    if (ok && typeof tsAfterSave === 'function') tsAfterSave();
+    return ok;
+  };
+  TE.saving = (TE.saving || Promise.resolve()).then(run, run);
+  return TE.saving;
+}
+
+/* Everything changed so far is on the console: true, or false when it
+ * was refused (TE.lines says why). */
+async function teFlush() {
+  if (TE.dirty || TE.pending) {
+    clearTimeout(TE.timer);
+    TE.pending = false;
+    if (typeof tsPaintSync === 'function') tsPaintSync();
+    return teSave({ id: TE.id, json: TE.json }, tsPaintStatus);
+  }
+  if (TE.saving) await TE.saving;
+  return TE.ok;
 }
 
 function teChange(fn, render) {
@@ -908,7 +936,8 @@ function teChange(fn, render) {
 function teStatus() {
   const box = h('div', { class: 'te-status' + (TE.ok ? '' : ' bad') });
   const paint = () => {
-    box.className = 'te-status' + (TE.ok ? '' : ' bad');
+    box.className = 'te-status' + (TE.ok ? (TE.busy ? '' : ' fine') : ' bad');
+    box.title = TE.ok && !TE.busy ? T('te_applied') : '';
     box.replaceChildren(
       TE.busy ? icon('circle-notch', 'busy') : icon(TE.ok ? 'check' : 'circle-info'),
       h('span', { text: TE.busy ? T('te_saving') : TE.ok ? T('te_applied') : T('te_failed') }),
@@ -922,17 +951,11 @@ function teEditor() {
   const o = teObj();
   const status = teStatus();
   tsStatusBox = status;
-  const tabs = h('div', { class: 'te-tabs' },
-    button(T('ts_studio'), () => { TE.tab = 'quick'; }, { cls: TE.tab === 'quick' ? 'primary' : '', key: 'te-tab-quick', icon: 'palette' }),
-    button(T('te_code'), () => { TE.tab = 'code'; }, { cls: TE.tab === 'code' ? 'primary' : '', key: 'te-tab-code' }),
-    button(T('te_export'), () => {
-      const a = h('a', { href: URL.createObjectURL(new Blob([TE.json], { type: 'application/json' })), download: 'theme.json' });
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    }, { icon: 'download', key: 'te-export' }),
-    status.box);
-  const nodes = [tabs];
+  /* The Studio has one bar of its own; the code view its way back. */
+  const nodes = [];
   if (TE.tab === 'code' || !o) {
+    nodes.push(h('div', { class: 'te-tabs' },
+      button(T('ts_studio'), () => { TE.tab = 'quick'; }, { key: 'te-tab-quick', icon: 'palette', cls: 'primary' }), status.box));
     const area = h('textarea', { class: 'te-code', spellcheck: 'false', autocapitalize: 'off', 'aria-label': T('te_code') });
     area.value = TE.json;
     area.addEventListener('input', () => {
@@ -959,7 +982,7 @@ page('themes', 'manage', () => T('te_title'), async (path) => {
     /* #/themes/<id>/scene/<scene> opens on that scene. */
     if (path[1] === 'scene' && path[2]) TS.wantScene = path[2];
     if (TE.id !== path[0]) {
-      const src = await get('theme_source', { id: path[0] }, true);
+      const src = await get('theme_source', { id: path[0], open: '1' }, true);
       Object.assign(TE, { id: path[0], json: src.json, tab: 'quick', lines: [], ok: true });
     }
     await tsLoadBase(teObj());
@@ -996,10 +1019,29 @@ page('themes', 'manage', () => T('te_title'), async (path) => {
     if (!r.ok || !r.id) { toast(T('te_failed'), (r.lines || []).join(' · '), true); return; }
     TE.id = null;
     go('themes/' + r.id);
+    return r.id;
   };
-  const scratch = async () => {
-    const name = await named(T('te_scratch'), '');
-    if (!name) return;
+  /* The new theme sheet's choices: a copy of the base (its pictures and
+   * fonts with it) or an empty screen, then the palette and the font. */
+  const create = async (v) => {
+    let id;
+    if (v.base) {
+      const r = await act('theme.duplicate', { id: v.base, name: v.name }, { topics: ['themes'] });
+      if (!r.ok || !r.id) { toast(T('te_failed'), (r.lines || []).join(' · '), true); throw new Error('theme'); }
+      id = r.id;
+      Object.assign(TE, { id, json: (await get('theme_source', { id, open: '1' }, true)).json, tab: 'quick', lines: [], ok: true });
+    } else id = await scratch(v.name);
+    TS.id = id;
+    TS.root = null;
+    const o = teObj();
+    if (v.colors) teMood(o).colors = { ...v.colors };
+    if (v.font) {
+      try { const f = await tsCopyFont(tsFontSrc(v.font)); o.fonts = { ...(o.fonts || {}), ui: f, title: f }; } catch (e) { toast(T('upload_failed', v.font), reason(e.code), true); }
+    }
+    if (v.colors || v.font || !v.base) { TE.json = JSON.stringify(o, null, 2); teSchedule(null, true); }
+    go('themes/' + id);
+  };
+  const scratch = async (name) => {
     let id = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'my-theme';
     while (all.some((t) => t[0] === id)) id = (id.slice(0, 29) + '-' + Math.floor(Math.random() * 90 + 10));
     if (!THEME_ID.test(id)) { toast(T('te_id_bad'), '', true); return; }
@@ -1017,8 +1059,7 @@ page('themes', 'manage', () => T('te_title'), async (path) => {
     }
     const json = { format: 2, id, name, author: (me && me[1]) || 'nuubOS', version: '1.0', min_nuubos: '1.1', extends: 'nuubos', moods: { main: { name, colors: {} } }, screens };
     Object.assign(TE, { id, json: JSON.stringify(json, null, 2), tab: 'quick', lines: [], ok: true });
-    teSchedule(null);
-    go('themes/' + id);
+    return id;
   };
   const card = (t) => {
     const own = !builtin(t);
@@ -1033,13 +1074,17 @@ page('themes', 'manage', () => T('te_title'), async (path) => {
         own && !used ? button(T('te_delete'), async () => { await act('mood.remove', { id: t[0] }, { topics: ['themes'] }); },
           { icon: 'trash-can', key: 'tg-del-' + t[0], arm: { prompt: C(191, 'Press again to confirm') } }) : null));
   };
+  const inbox = rows((await get('theme_inbox', {}, true).catch(() => ({}))).inbox);
   const order = [...mine, ...all.filter(builtin)];
   const nodes = [
     h('div', { class: 'notice', text: T('te_start_hint') }),
     h('div', { class: 'tg' },
-      h('button', { class: 'tg-card tg-new', type: 'button', data: { key: 'te-new' }, on: { click: () => scratch().catch(() => {}) } },
-        h('div', { class: 'tg-pic' }, icon('plus')), h('div', { class: 'tg-name' }, h('b', { text: T('te_scratch') }), h('span', { text: T('te_scratch_hint') }))),
+      h('button', { class: 'tg-card tg-new', type: 'button', data: { key: 'te-new' }, on: { click: () => themeWizard(all.filter(builtin), picture, create).catch(() => {}) } },
+        h('div', { class: 'tg-pic' }, icon('plus')), h('div', { class: 'tg-name' }, h('b', { text: T('te_new') }), h('span', { text: T('te_new_hint') }))),
+      h('button', { class: 'tg-card tg-new', type: 'button', data: { key: 'te-import' }, on: { click: themeImportPick } },
+        h('div', { class: 'tg-pic' }, icon('upload')), h('div', { class: 'tg-name' }, h('b', { text: T('te_import') }), h('span', { text: '.nuubtheme' }))),
       ...order.map(card)),
+    ...themeInboxRows(inbox),
   ];
   return { title: T('te_title'), nodes, topics: ['themes'] };
 });

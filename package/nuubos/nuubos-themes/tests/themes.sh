@@ -12,6 +12,19 @@ BUILD="${1:-$OUT}"
 CTL="$HERE/../src/nuubos-themectl"
 T="$(mktemp -d)"
 trap 'rm -rf "${T:?}"' EXIT
+# A PC without zip (the console has it): the one call nuubos-themectl makes.
+if ! command -v zip >/dev/null; then
+    mkdir -p "$T/bin"
+    cat > "$T/bin/zip" <<'Z'
+#!/usr/bin/env python3
+import sys, zipfile
+assert sys.argv[1:4] == ['-q', '-X', '-@'], sys.argv
+with zipfile.ZipFile(sys.argv[4], 'w', zipfile.ZIP_DEFLATED) as z:
+    for n in sys.stdin.read().splitlines():
+        z.write(n)
+Z
+    chmod +x "$T/bin/zip"; PATH="$T/bin:$PATH"; export PATH
+fi
 FAIL=0
 ck() { if eval "$2"; then :; else echo "[FAIL] $1"; FAIL=1; fi; }
 R="$T/r"; U=11111111-1111-1111-1111-111111111111
@@ -108,6 +121,50 @@ ck "editor saves again (same version)" 'printf "%s" "$E" | sed "s/#ff8800/#ff990
 ck "editor shows the compiler error, keeps the theme" 'printf "%s" "$E" | sed "s/#ff9900/#zz/;s/#ff8800/#zz/" | c edit mine $U | grep -q "^ERR" && grep -q "accent=#ff9900" "$R/userdata/themes/mine/compiled/tokens.conf"'
 ck "editor refuses a built-in id" 'printf "%s" "$E" | c edit nuubos $U | grep -qx "ERR builtin"'
 ck "source of a theme" 'c source mine | grep -q "\"id\":\"mine\"" && c source jingle | grep -q "\"id\": \"jingle\""'
+# One file with everything the theme uses, and back.
+PNG='import base64, sys; open(sys.argv[1], "wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))'
+TH="$R/userdata/themes"; ED="$R/userdata/themes-edit/mine"; mkdir -p "$ED/img"
+python3 -c "$PNG" "$ED/img/bg.png"; python3 -c "$PNG" "$ED/img/replaced.png"
+P="$(printf '%s' "$E" | sed 's/"moods"/"components":{"background":{"variant":"image","image":"img\/bg.png"}},"moods"/')"
+ck "editor with a picture" 'printf "%s" "$P" | c edit mine $U | tail -n 1 | grep -qx OK'
+ck "export: one file with the pictures in use" 'X="$(c export mine | sed -n "s/^OK //p")" && [ "$X" = "$TH/exports/mine-1.nuubtheme" ] && unzip -Z1 "$X" | sort | tr "\n" " " | grep -qx "img/bg.png theme.json "'
+ck "export of a built-in refused" 'c export nuubos | grep -qx "ERR builtin"'
+ck "export of a theme on a user theme refused" 'c export glowx | grep -qx "ERR base glow"'
+ck "our folders are no themes" 'c export exports | grep -qx "ERR id" && ! c list | grep -Eq "^theme=(exports|versions|inbox)	"'
+cp "$TH/exports/mine-1.nuubtheme" "$TH/inbox/mine.nuubtheme"
+ck "removing a theme takes its versions" 'c version-save mine "By hand" | grep -q "^OK " && [ "$(c remove mine)" = OK ] && [ ! -e "$TH/versions/mine" ]'
+ck "import: the same theme, selected, the file gone" 'c import mine.nuubtheme $U | grep -qx "OK mine" && c selected $U | grep -qx "id=mine" && [ -f "$TH/mine/img/bg.png" ] && [ ! -e "$TH/inbox/mine.nuubtheme" ]'
+ck "opened in the editor with its pictures" 'c open mine | grep -q "\"id\":\"mine\"" && [ -f "$ED/img/bg.png" ] && [ ! -e "$ED/compiled" ]'
+# Found 2026-12-28: the colour themes (theme.conf) had no source, so Edit
+# and Duplicate failed on 11 of the 18 built-in themes.
+for d in "$R/usr/share/nuubos/themes"/*; do
+    t="${d##*/}"; mkdir -p "$T/src/$t"; c source "$t" > "$T/src/$t/theme.json"
+    ck "source of $t compiles to the same colours" '"$BUILD" --themes "$R/usr/share/nuubos/themes" "$T/src/$t" "$T/src/$t/compiled" >/dev/null 2>&1; [ -f "$d/theme.json" ] || cmp -s "$T/src/$t/compiled/tokens.conf" "$d/compiled/tokens.conf"'
+done
+ck "import outside the inbox refused" 'c import ../mine.nuubtheme $U | grep -qx "ERR source"'
+printf "%s" "$P" | sed 's/"version":"1"/"version":"3"/' | c edit mine $U >/dev/null
+cp "$TH/exports/mine-1.nuubtheme" "$TH/inbox/mine.nuubtheme"
+ck "import of an older one asks first" 'c import mine.nuubtheme $U | grep -qx "ERR older 3" && [ -f "$TH/inbox/mine.nuubtheme" ]'
+N0="$(c versions mine | grep -c "	auto	")"
+ck "forced: replaced, the editor starts from it, the other kept" 'c import --force mine.nuubtheme $U | grep -qx "OK mine" && c source mine | grep -q "\"version\":\"1\"" && [ "$(c versions mine | grep -c "	auto	")" = $((N0 + 1)) ]'
+python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED); z.writestr("theme.json", "{}"); z.writestr("img/big.png", b"\0" * (97 * 1024 * 1024)); z.close()' "$TH/inbox/big.nuubtheme"
+ck "a package that unpacks to too much refused" 'c import big.nuubtheme $U | grep -qx "ERR size"'
+# Versions: one by itself before the first change, by hand with a name.
+c remove mine >/dev/null
+printf "%s" "$P" > "$T/first.json"; mkdir -p "$ED/img"; python3 -c "$PNG" "$ED/img/bg.png"
+c edit mine $U < "$T/first.json" >/dev/null
+sed 's/#ff8800/#00aa00/' "$T/first.json" | c edit mine $U >/dev/null
+sed 's/#ff8800/#0000aa/' "$T/first.json" | c edit mine $U >/dev/null
+ck "one version kept by itself for a run of changes" '[ "$(c versions mine | grep -c "^version=.*	auto	$")" = 1 ]'
+ck "a version by hand has its name" 'c version-save mine "Blue one" | grep -q "^OK " && c versions mine | grep -q "	named	Blue one$"'
+A="$(c versions mine | sed -n 's/^version=\([0-9]*\)	auto.*/\1/p')"
+B="$(c versions mine | sed -n 's/^version=\([0-9]*\)	named.*/\1/p')"
+mv "$ED/img/bg.png" "$T/away.png"
+ck "restore: colours and pictures back on the console" 'c version-restore mine $A $U | tail -n 1 | grep -qx OK && grep -q "accent=#ff8800" "$TH/mine/compiled/tokens.conf" && [ -f "$TH/mine/img/bg.png" ]'
+ck "and what was there is kept too" '[ "$(c versions mine | grep -c "	auto	")" = 2 ] && c version-restore mine $B $U | tail -n 1 | grep -qx OK && grep -q "accent=#0000aa" "$TH/mine/compiled/tokens.conf"'
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do c version-save mine >/dev/null; done
+ck "ten by themselves at most, the named one stays" '[ "$(c versions mine | grep -c "	auto	")" = 10 ] && c versions mine | grep -q "	named	Blue one$"'
+ck "a version removed" '[ "$(c version-remove mine $B)" = OK ] && ! c versions mine | grep -q named && c version-restore mine $B | grep -qx "ERR missing"'
 ck "no staging left" '! ls -a "$R/userdata/themes" | grep -q "^\.stage"'
 [ "$FAIL" = 0 ] && echo "[PASS] themes"
 exit "$FAIL"

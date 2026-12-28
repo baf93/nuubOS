@@ -165,6 +165,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | NET-3 | S | Wi-Fi soak (`tools/wifi-soak.sh`) 30 min + reconnect after an AP drop (manual) |
 | WEB-1 | N | web admin: enable (state saved), 80 -> 308, 443 TLS answers, certificate valid, sign-in with the device credential, restore state |
 | WEB-2 | N | web API: GET every topic, SSE stream sends a first snapshot, static assets load (status 200, CSP header) |
+| WEB-4 | N | Theme Studio round trip on the console: duplicate a colour theme, upload a picture, save, version saved/restored/removed, export holds the picture, delete, import again; the user's theme selected again |
 | WEB-3 | R | web actions that are safe to toggle and restore (a setting round trip), session ends after Regenerate is NOT tested (changes the user's password) |
 | WEB-4 | R | web from a second LAN host (not only from the console itself) |
 | SSH-1 | N | SSH with the credential (implicit), SFTP lands in /userdata |

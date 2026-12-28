@@ -208,8 +208,15 @@ pub fn topic(t: &str, q: &dyn Fn(&str) -> String) -> R {
             let sel = if u.is_empty() { json!({}) } else { kv(&tool_ok("nuubos-themectl", &["selected", &u]).unwrap_or_default()) };
             json!({ "list": list["theme"], "selected": sel["id"], "tokens": mood() })
         }
-        /* The theme editor's start: a theme's theme.json (format 2). */
-        "theme_source" => json!({ "json": tool_ok("nuubos-themectl", &["source", &token(&q("id"))?])? }),
+        /* The theme editor's start: a theme's theme.json (format 2); open=1
+         * also puts its pictures, fonts and sounds into the working copy. */
+        "theme_source" => {
+            let verb = if q("open") == "1" { "open" } else { "source" };
+            json!({ "json": tool_ok("nuubos-themectl", &[verb, &token(&q("id"))?])? })
+        }
+        "theme_versions" => kv(&tool_ok("nuubos-themectl", &["versions", &token(&q("id"))?])?),
+        /* .nuubtheme files dropped into the themes/inbox folder. */
+        "theme_inbox" => kv(&tool_ok("nuubos-themectl", &["inbox"])?),
         "display" => {
             let d = svc::bin("nuubos-displayctl");
             let b = tool(&d, &["brightness"], None).unwrap_or_default();
@@ -436,6 +443,33 @@ pub fn action(b: &Value) -> R {
             if name.is_empty() { return Err("value".into()); }
             theme_duplicate(&src, &name)
         }
+        /* The whole theme as one file to share; back as a file of the inbox
+         * (uploaded there first); the editor's versions. The reply carries
+         * the tool's lines: an older version asks before it replaces. */
+        "theme.export" => {
+            let r = themectl(&["export", &token(&a("id"))?], None)?;
+            let path = r["lines"][0].as_str().and_then(|l| l.strip_prefix("OK ")).unwrap_or("").to_owned();
+            Ok(json!({ "ok": r["ok"], "lines": r["lines"], "path": path }))
+        }
+        "theme.import" => {
+            let file = plain(&a("file"), 160)?;
+            if !files::valid_name(&file) { return Err("name".into()); }
+            let u = svc::active_user();
+            let mut args = vec!["import"];
+            if a("force") == "1" { args.push("--force"); }
+            args.extend([file.as_str(), u.as_str()]);
+            themes_changed(themectl(&args, None)?)
+        }
+        "theme.version_save" => {
+            let name = plain(a("name").trim(), 60)?;
+            if name.is_empty() { return Err("value".into()); }
+            themectl(&["version-save", &token(&a("id"))?, &name], None)
+        }
+        "theme.version_restore" => {
+            let u = svc::active_user();
+            themes_changed(themectl(&["version-restore", &token(&a("id"))?, &token(&a("stamp"))?, &u], None)?)
+        }
+        "theme.version_remove" => themectl(&["version-remove", &token(&a("id"))?, &token(&a("stamp"))?], None),
 
         /* Theme Studio's live view (theming.md "Theme Studio, live"): a
          * menu button pressed from the page (inputd TAP, routed like the
@@ -762,21 +796,30 @@ pub fn studio_dir() -> String {
  * for the active user; the compiler's lines come back either way. */
 fn theme_edit(id: &str, text: &str) -> R {
     let u = svc::active_user();
+    themes_changed(themectl(&["edit", id, &u], Some(text))?)
+}
+
+/* One nuubos-themectl call: whether it did it, and what it said. */
+fn themectl(args: &[&str], input: Option<&str>) -> R {
+    use std::process::Stdio;
     let mut c = std::process::Command::new(svc::bin("nuubos-themectl"));
-    c.args(["edit", id, &u]).stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    c.args(args).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = c.spawn().map_err(|_| "tool".to_owned())?;
-    if let Some(mut w) = child.stdin.take() {
+    if let (Some(text), Some(mut w)) = (input, child.stdin.take()) {
         use std::io::Write;
         let _ = w.write_all(text.as_bytes());
     }
     let out = child.wait_with_output().map_err(|_| "tool".to_owned())?;
     let lines: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect();
-    let saved = out.status.success();
-    if saved {
+    Ok(json!({ "ok": out.status.success(), "lines": lines }))
+}
+
+fn themes_changed(r: Value) -> R {
+    if r["ok"] == json!(true) {
         changed("themes");
     }
-    Ok(json!({ "ok": saved, "lines": lines }))
+    Ok(r)
 }
 
 /* A free theme id from a name: lowercase letters, digits and dashes. */

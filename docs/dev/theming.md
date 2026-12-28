@@ -347,6 +347,22 @@ Everything above ships in nightly 4 (no nightly 5): a big nightly, then RCs to f
 
 - system_list (2026-12-23): nuubOS has no systems page of its own (systems are a list of Home, which the engine lays out freely); a theme's `system_list` screen warns instead of being silently ignored.
 
+## Studio tools, sharing and versions (user 2026-12-28, exception to the RC1 freeze)
+
+Web side `themetools.js` (loaded before pages.js), console side `nuubos-themectl`, between them `api.rs` (`theme.export`, `theme.import`, `theme.version_*`, topics `theme_versions`, `theme_inbox`, `theme_source&open=1`).
+
+- **Export** = one `.nuubtheme` (zip: theme.json + the files it names + licences) in `/userdata/themes/exports`, then downloaded. Before 2026-12-28 it was the bare theme.json: a theme with pictures could not be shared. The dialog asks name, author, version and proposes the next version when that one was already exported.
+- **Import**: button in the gallery (upload to `/userdata/themes/inbox`, then `import`), or a file dropped into that folder by hand (listed in the gallery). An older version answers `ERR older V` and the page asks before `--force`. Unpack limit 96 MB. The theme that is replaced is kept as a version.
+- **Versions**: `/userdata/themes/versions/ID/<epoch>-<auto|named>.nuubtheme`. One by itself at the first change after 10 min (10 kept), by hand with a name (20 at most). Restoring keeps what was there; Undo in the page also goes back.
+- **Working copy**: opening the Studio (`open`) puts an installed theme's files into `/userdata/themes-edit/ID`; without it the first edit of a theme installed from a file lost its pictures. Uploaded pictures and sounds get a name of their own each time (`tsFileName`), because `/api/img` is cached 5 minutes and versions keep theirs.
+- **Colour themes** (`theme.conf`, 11 of the 18 built-in): `source` writes the theme.json they stand for. Until 2026-12-28 it answered `ERR missing`, so Edit and Duplicate failed on all of them.
+- **Canvas**: starts in the console's shape (`studio.view`), with the console's own recent games, systems, collections and apps (`tsLoadGames`; sample names when there are none). On a shape other than 4:3 a move is for every shape by default ("Applies to"), for that one only when chosen or when the element already has its own place there. This replaces the earlier rule (always an override).
+- **Several elements**: Shift/Ctrl+click, drag together, align to each other (one alone: to the screen), space evenly, Ctrl+C/X/V/D/A, lock (kept in the browser, not in the theme).
+- **Panels**: rare options are marked with `tsAdv()` and gathered by `tsFold()` in one closed "Advanced" group; part panels fold what is not in `TL_COMMON` when they have more than six options. An unset value says "Automatic"; the 20 colours have translated names (`TS_TOKEN_NAMES`).
+- **New theme**: base (themes that are only colours are offered as palettes instead), palette, font.
+- Bar: whole-theme actions (details, versions, export, code, guide) in one menu; full screen = body class `ts-wide`, remembered in the browser.
+- Tests: `themes.sh` (tool), WEB-OPS (ops), WEB-H + `lib/studio/tools.js` (the page driven by hand), WEB-4 (the whole round trip on a console).
+
 ## Feasibility PoC (2026-12-22)
 Prototype in the session scratchpad (`themepoc`: `ui/poc.slint`, `src/main.rs`, four themes carousel/grid/comics/showcase). A theme JSON (anchors, pivot, pos/size in u or %, per-aspect-class overrides by element id) is compiled in Rust into a flat `[El]` model plus a list item template `[TEl]` with a normal and a focused state. Slint draws it with `for` + `if kind == …`; `transform-rotation` works on any element; state changes animate. Host: built with the ui-shot docker recipe, target dir `.cache/nuubos/themepoc-target*` (the scratchpad tmpfs fills up). Device build: host cargo `--target aarch64-unknown-linux-gnu`, linker `aarch64-buildroot-linux-gnu-gcc`, the sysroot's pkg-config; run as a second Wayland client with `SLINT_FULLSCREEN=1 SLINT_BACKEND=winit-femtovg`.
 - Compile time: 0.05-0.2 ms per resolution (host and CubeXX). The compiled form costs nothing at start.

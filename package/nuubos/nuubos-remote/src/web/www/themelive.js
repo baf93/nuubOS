@@ -96,6 +96,7 @@ const TL_BAR_START = {
   top_bar: { left: ['user'], center: ['clock'], right: ['controllers', 'wifi', 'battery'] },
   bottom_bar: { left: ['confirm', 'back'], center: [], right: ['find', 'settings', 'menu'] },
 };
+const TL_COMMON = new Set(['variant', 'zones', 'radius', 'fill', 'focus_fill', 'color', 'text', 'size', 'font', 'position', 'side', 'show', 'avatar', 'width', 'caption', 'frame']);
 const TL_CORNERS = ['tiny', 'small', 'medium', 'large', 'huge'];
 const TL_SOUNDS = ['navigation', 'select', 'back', 'error', 'launch', 'quick-settings', 'screenshot'];
 const TL_HOME_ROWS = ['recent', 'systems', 'collections', 'apps'];
@@ -415,7 +416,7 @@ function tlCornerField(label, cur, onSet) {
   const named = typeof cur === 'string' ? cur : '';
   return h('div', { class: 'tl-corner' },
     tlSeg(label, TL_CORNERS.map((c) => [c, tlWord(c)]), named, onSet, 'tl-cn-'),
-    tsSlider(T('tl_exact'), px === null ? 0 : px, 0, 48, (v) => onSet(v)));
+    tsSlider(T('tl_exact'), px === null ? undefined : px, 0, 48, (v) => onSet(v), 12));
 }
 
 function tlZones(name, comp, colors) {
@@ -457,9 +458,9 @@ function tlZones(name, comp, colors) {
 function tlTokenChips(tokens, colors) {
   const setColor = (tok, v) => tsEdit((x) => { teMood(x).colors[tok] = v; });
   return h('div', { class: 'ts-palette' }, ...tokens.map((tok) => {
-    const input = h('input', { type: 'color', value: (colors[tok] || '#000000').slice(0, 7), 'aria-label': tok });
+    const input = h('input', { type: 'color', value: (colors[tok] || '#808080').slice(0, 7), 'aria-label': tsTokenName(tok) });
     input.addEventListener('change', () => setColor(tok, input.value));
-    return h('label', { class: 'ts-chip', title: tok }, h('i', { style: `background:${colors[tok]}` }, input), h('span', { text: tok }));
+    return h('label', { class: 'ts-chip', title: tsTokenName(tok) + ' (' + tok + ')' }, h('i', { class: colors[tok] ? '' : 'unset', style: colors[tok] ? `background:${colors[tok]}` : '' }, input), h('span', { text: tsTokenName(tok) }));
   }));
 }
 
@@ -486,12 +487,13 @@ function tlPartPanel(o, colors) {
     for (const [key, type, a, b, step, def] of schema) {
       if (barParts.includes(part) && !native && (key === 'variant' || key === 'zones')) continue;
       if (TL_HIDE[part] && TL_HIDE[part][key] && TL_HIDE[part][key](comp.cur, o)) continue;
+      const from = nodes.length;
       const cur = comp.cur[key];
       const set = (v) => tlSetComp(part, (c) => { c[key] = v; });
       if (type === 'enum') nodes.push(tlSeg(tlWord(key), a.map((v) => [v, tlWord(v)]), cur, set, 'tl-' + part + key));
       else if (type === 'color') nodes.push(tsSwatch(tlWord(key), cur, colors, set));
       else if (type === 'corner') nodes.push(tlCornerField(tlWord(key), cur, set));
-      else if (type === 'num') nodes.push(tsSlider(tlWord(key), cur === undefined || cur === '' ? (def !== undefined ? def : Math.max(a, 0)) : Number(cur), a, b, set));
+      else if (type === 'num') nodes.push(tsSlider(tlWord(key), cur === undefined || cur === '' ? undefined : Number(cur), a, b, set, def !== undefined ? def : Math.max(a, 0)));
       else if (type === 'image') nodes.push(tlImageField(part, key, cur, set));
       else if (type === 'window') nodes.push(...tlWindowField(cur, set));
       else if (type === 'aspect') {
@@ -501,6 +503,8 @@ function tlPartPanel(o, colors) {
       }
       else if (type === 'bool') nodes.push(tlSeg(tlWord(key), [[true, T('tl_on')], [false, T('tl_off')]], cur, set, 'tl-' + part + key));
       else if (type === 'zones') nodes.push(...tlZones(part, comp, colors));
+      /* Past the first six options, those of detail go under Advanced. */
+      if (schema.length > 6 && !TL_COMMON.has(key)) nodes.slice(from).forEach(tsAdv);
     }
     if (part === 'game_card') nodes.push(...tlSystemArt('logo'));
     if (Object.keys(comp.own).length) {
@@ -529,7 +533,7 @@ function tlImageField(part, key, cur, set) {
     input.addEventListener('change', async () => {
       const f = input.files[0];
       if (!f) return;
-      const name = 'img/' + part + '-' + key + '.png';
+      const name = tsFileName('img/' + part + '-' + key, 'png');
       try { await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true }); } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
       set(name);
     });
@@ -585,8 +589,7 @@ function tlSystemArt(kind) {
     input.addEventListener('change', async () => {
       const f = input.files[0];
       if (!f) return;
-      const ext = /\.jpe?g$/i.test(f.name) ? '.jpg' : '.png';
-      const name = (kind === 'background' ? 'img/bg-' : 'img/logo-') + sys + ext;
+      const name = tsFileName((kind === 'background' ? 'img/bg-' : 'img/logo-') + sys, /\.jpe?g$/i.test(f.name) ? 'jpg' : 'png');
       try { await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true }); } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
       set(name);
     });
@@ -693,7 +696,7 @@ function tlThemePanel(o, colors) {
         input.addEventListener('change', async () => {
           const f = input.files[0];
           if (!f) return;
-          const name = 'sfx/' + cue + '.wav';
+          const name = tsFileName('sfx/' + cue, 'wav');
           try { await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true }); } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
           tsEdit((x) => { x.sounds = x.sounds || {}; x.sounds[cue] = name; });
         });
@@ -721,7 +724,7 @@ function tlElementPanel(o, colors) {
     extra.push(tlSeg(T('ts_visible'), [[true, T('tl_on')], [false, T('tl_off')]], !e0.hidden,
       (v) => v !== undefined && set((t) => { if (v) delete t.hidden; else t.hidden = true; }), 'tl-vis-'));
   }
-  extra.push(tsSlider(T('tl_opacity'), Math.round((e0.opacity === undefined ? 1 : Number(e0.opacity)) * 100), 5, 100, (v) => set((t) => { if (v >= 100) delete t.opacity; else t.opacity = v / 100; })));
+  extra.push(tsAdv(tsSlider(T('tl_opacity'), Math.round((e0.opacity === undefined ? 1 : Number(e0.opacity)) * 100), 5, 100, (v) => set((t) => { if (v >= 100) delete t.opacity; else t.opacity = v / 100; }))));
   if (e0.kind === 'rect') extra.push(...tsRectStyle(e0, set, colors));
   if (['text', 'clock'].includes(e0.kind)) {
     extra.push(tlSeg(tlWord('weight'), [[400, T('tl_regular')], [700, T('tl_bold')], [900, T('tl_black')]], e0.weight, (v) => set((t) => { if (v) t.weight = v; else delete t.weight; }), 'tl-w'),
@@ -739,7 +742,7 @@ function tlElementPanel(o, colors) {
   if (e0.kind === 'cover') extra.push(tsFitSeg(e0, set, 'tl-cv', 'contain'));
   if (e0.kind === 'backdrop') extra.push(tsFitSeg(e0, set, 'tl-bd', 'cover'));
   if (e0.kind === 'cover') {
-    extra.push(tsSwatch(T('tl_border'), e0.border, colors, (v) => set((t) => { t.border = v; if (!t.border_w) t.border_w = 2; })),
+    extra.push(tsSwatch(T('tl_border'), e0.border, colors, (v) => set((t) => { if (!v) { delete t.border; delete t.border_w; return; } t.border = v; if (!t.border_w) t.border_w = 2; })),
       tsSlider(T('tl_border_w'), Number(e0.border_w) || 0, 0, 16, (v) => set((t) => { if (v) t.border_w = v; else { delete t.border_w; delete t.border; } })));
   }
   /* The words of a bar piece or a button hint: colour, size, weight,
@@ -763,7 +766,7 @@ function tlElementPanel(o, colors) {
       input.addEventListener('change', async () => {
         const f = input.files[0];
         if (!f) return;
-        const name = 'img/' + e0.id + '-icon.' + (/\.jpe?g$/i.test(f.name) ? 'jpg' : 'png');
+        const name = tsFileName('img/' + e0.id + '-icon', /\.jpe?g$/i.test(f.name) ? 'jpg' : 'png');
         try { await upload(THEMES_EDIT + '/' + TS.id, f, { name, replace: true, mkdirs: true }); } catch (e) { toast(T('upload_failed', f.name), reason(e.code), true); return; }
         set((t) => { t.icon = name; });
       });
@@ -792,7 +795,7 @@ function tlElementPanel(o, colors) {
   }
   if (e0.kind === 'text') {
     extra.push(h('div', { class: 'ts-style' }, h('span', { text: T('tl_bind') }),
-      h('div', { class: 'ts-seg' }, ...TS_TEXT_BINDS.map(([v, key]) => h('button', {
+      h('div', { class: 'ts-seg wrap' }, ...TS_TEXT_BINDS.map(([v, key]) => h('button', {
         type: 'button', class: (e0.bind || '') === v ? 'on' : '', text: T(key), data: { key: 'tl-bind-' + v },
         on: { click: () => set((x) => { if (v) x.bind = v; else delete x.bind; if (!v && !x.text) x.text = T('ts_text'); }) } })))));
     if (['game.year', 'game.genre', 'game.players'].includes(e0.bind)) extra.push(h('p', { class: 'ts-hint', text: T('ts_b_details_only') }));
@@ -863,7 +866,7 @@ function tlPaint() {
   let panel = null;
   if (TL.part && TL.part.startsWith('el:')) panel = tlElementPanel(o, colors);
   else if (TL.part) panel = tlPartPanel(o, colors);
-  root.querySelector('.ts-right').replaceChildren(...(panel || tlThemePanel(o, colors)));
+  root.querySelector('.ts-right').replaceChildren(...tsFold(panel || tlThemePanel(o, colors)));
   tlPaintStatus();
 }
 

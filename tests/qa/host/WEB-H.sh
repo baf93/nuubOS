@@ -17,10 +17,21 @@ sleep 1
 pages=$(grep -oE "^page\('[a-z_-]+'" "$www/pages.js" | cut -d"'" -f2)
 want=$(printf '%s\n' $pages | grep -c .)
 [ "$want" -gt 0 ] || qa_bad "no page() found in pages.js"
+# The pages load side by side, four browsers at a time, each with a
+# profile of its own; the checks read their files in order.
+shoot() { # NAME ROUTE
+    timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=5000 --enable-logging=stderr --v=0 \
+        --user-data-dir="$QA_RUN/web-h-profile-$1" --dump-dom "http://127.0.0.1:$port/#/$2" > "$QA_RUN/logs/web-h-$1.html" 2> "$QA_RUN/logs/web-h-$1.log"
+}
+scenes="settings quick_menu toast osd keyboard login app_page style"
+shots=0
+shot() { shoot "$@" & shots=$(( shots + 1 )); pids="$pids $!"; if [ $(( shots % 4 )) -eq 0 ]; then wait $pids; pids=""; fi; }
+pids=""
+for id in $pages; do shot "$id" "$id"; done
+for sc in $scenes; do shot "scene-$sc" "themes/qa/scene/$sc"; done
+wait $pids
 for id in $pages; do
     out="$QA_RUN/logs/web-h-$id"
-    timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=4000 --enable-logging=stderr --v=0 \
-        --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/$id" > "$out.html" 2> "$out.log"
     errs=$(grep -E 'CONSOLE.*"(Uncaught|Unhandled)|Content Security Policy' "$out.log")
     rail=$(grep -o 'data-route="' "$out.html" | grep -c .)
     if [ -n "$errs" ]; then qa_bad "#/$id: $(printf '%s' "$errs" | head -1 | sed 's/.*CONSOLE[^"]*//')"
@@ -66,10 +77,8 @@ elif [ "$els" -lt 3 ] || ! grep -q 'class="ts-layer' "$out.html" || ! grep -q 't
 elif ! grep -q 'data-key="ts-sc-settings"' "$out.html" || ! grep -q 'data-key="ts-sc-style"' "$out.html" || ! grep -q 'data-key="ts-pre-sec-systems"' "$out.html" || ! grep -q 'data-key="ts-pre-sec-systems-wheel"' "$out.html" || ! grep -q 'data-key="ts-pre-text"' "$out.html" || ! grep -q 'data-key="tl-mode-live"' "$out.html"; then qa_bad "#/themes/qa: scene buttons, library or Try on the Console missing"
 else qa_ok "#/themes/qa: Theme Studio draws $els elements, layers, shapes, scenes and library"; fi
 # A style scene drawn from the theme's components: Settings' parts.
-for sc in settings quick_menu toast osd keyboard login app_page style; do
+for sc in $scenes; do
   out="$QA_RUN/logs/web-h-scene-$sc"
-  timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=5000 --enable-logging=stderr --v=0 \
-      --user-data-dir="$QA_RUN/web-h-profile" --dump-dom "http://127.0.0.1:$port/#/themes/qa/scene/$sc" > "$out.html" 2> "$out.log"
   errs=$(grep -E 'CONSOLE.*"(Uncaught|Unhandled)|Content Security Policy' "$out.log")
   mp=$(grep -o 'class="ts-mp' "$out.html" | grep -c .)
   if [ -n "$errs" ]; then qa_bad "#/themes/qa/scene/$sc: $(printf '%s' "$errs" | head -1 | sed 's/.*CONSOLE[^"]*//')"
@@ -84,22 +93,33 @@ done
 tb="$QA_ROOT/../../output/h700/host/bin/nuubos-theme-build"
 if [ -x "$tb" ]; then
   dw="$QA_RUN/web-h-decompose"; rm -rf "$dw"; mkdir -p "$dw/www" "$dw/webh"
-  cp -r "$www/." "$dw/www/"; cp "$QA_ROOT/lib/studio/decompose.html" "$QA_ROOT/lib/studio/decompose.js" "$QA_ROOT/lib/studio/interact.js" "$QA_ROOT/lib/studio/probe.js" "$dw/www/"
+  cp -r "$www/." "$dw/www/"; cp "$QA_ROOT/lib/studio/decompose.html" "$QA_ROOT/lib/studio/decompose.js" "$QA_ROOT/lib/studio/interact.js" "$QA_ROOT/lib/studio/probe.js" "$QA_ROOT/lib/studio/tools.js" "$dw/www/"
   sed 's|</body>|<script src="interact.js"></script></body>|' "$www/index.html" > "$dw/www/interact.html"
   sed 's|</body>|<script src="probe.js"></script></body>|' "$www/index.html" > "$dw/www/probe.html"
   dport=$(( port + 1 ))
+  sed 's|</body>|<script src="tools.js"></script></body>|' "$www/index.html" > "$dw/www/tools.html"
   python3 -I "$QA_ROOT/lib/fake_web.py" "$dw/www" "$dport" & dsrv=$!
   sleep 1
   timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=4000 --user-data-dir="$QA_RUN/web-h-profile" \
       --dump-dom "http://127.0.0.1:$dport/decompose.html" > "$dw/out.html" 2>/dev/null
-  timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=6000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile" \
-      --dump-dom "http://127.0.0.1:$dport/interact.html#/themes/qa2" > "$dw/interact.html" 2>/dev/null
-  timeout 120 "$ch" --no-sandbox --headless --virtual-time-budget=60000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile" \
-      --dump-dom "http://127.0.0.1:$dport/probe.html#/themes/qa2" > "$dw/probe.html" 2>/dev/null
+  pids=""
+  timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=6000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile-i" \
+      --dump-dom "http://127.0.0.1:$dport/interact.html#/themes/qa2" > "$dw/interact.html" 2>/dev/null & pids="$pids $!"
+  timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=20000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile-t" \
+      --dump-dom "http://127.0.0.1:$dport/tools.html#/themes/qa2" > "$dw/tools.html" 2>/dev/null & pids="$pids $!"
+  timeout 120 "$ch" --no-sandbox --headless --virtual-time-budget=60000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile-p" \
+      --dump-dom "http://127.0.0.1:$dport/probe.html#/themes/qa2" > "$dw/probe.html" 2>/dev/null & pids="$pids $!"
+  wait $pids
   kill "$dsrv" 2>/dev/null
   ilines=$(python3 -I -c 'import html,re,sys; m=re.search(r"<pre id=\"qa-out\">(.*?)</pre>", open(sys.argv[1]).read(), re.S); print(html.unescape(m.group(1)) if m else "BAD no result")' "$dw/interact.html")
   if [ -n "$ilines" ] && ! printf '%s\n' "$ilines" | grep -q '^BAD'; then qa_ok "Studio by hand: $(printf '%s\n' "$ilines" | grep -c '^ok') steps (guide, section in, stored, undo, card editor, Settings switch, Overall Style)"
   else qa_bad "Studio by hand: $(printf '%s\n' "$ilines" | grep '^BAD' | head -2 | tr '\n' ' ')"; fi
+  # Theme Studio's tools (lib/studio/tools.js): the console's shape and
+  # games, several at once, align, copy, lock, versions, details, export,
+  # import, the new theme sheet.
+  tlines=$(python3 -I -c 'import html,re,sys; m=re.search(r"<pre id=\"qa-out\">(.*?)</pre>", open(sys.argv[1]).read(), re.S); print(html.unescape(m.group(1)) if m else "BAD no result")' "$dw/tools.html")
+  if [ -n "$tlines" ] && ! printf '%s\n' "$tlines" | grep -q '^BAD'; then qa_ok "Studio tools: $(printf '%s\n' "$tlines" | grep -c '^ok') steps"
+  else qa_bad "Studio tools: $(printf '%s\n' "$tlines" | grep '^BAD' | head -4 | tr '\n' ' ')"; fi
   # Every field of every scene changes its canvas (lib/studio/probe.js).
   plines=$(python3 -I -c 'import html,re,sys; m=re.search(r"<pre id=\"qa-out\">(.*?)</pre>", open(sys.argv[1]).read(), re.S); print(html.unescape(m.group(1)) if m else "BAD no result")' "$dw/probe.html")
   if printf '%s\n' "$plines" | grep -q '^ok'; then qa_ok "Studio fields: $(printf '%s' "$plines" | sed 's/^ok //')"

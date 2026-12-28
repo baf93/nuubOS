@@ -375,7 +375,69 @@ body:not(.kbd) .card:hover, body.kbd .card:focus { outline-color: var(--primary)
 body.studio #page { max-width: none; }
 .ts { display: flex; flex-direction: column; gap: 12px; }
 .ts-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ts-pages { display: flex; gap: 4px; padding: 4px; border-radius: 24px; background: var(--sc-low); flex-wrap: wrap; }
+.ts-scenepick { position: relative; }
+.ts-scenepick summary { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 16px; border-radius: 20px; cursor: pointer; list-style: none;
+  background: var(--secondary-container); color: var(--on-secondary-container); font-size: 14.5px; }
+.ts-more summary { width: 40px; padding: 0; justify-content: center; background: var(--sc); color: var(--text); }
+.ts-more .ts-pages { left: auto; right: 0; grid-template-columns: 1fr; }
+.ts-more .ts-page { display: flex; align-items: center; gap: 12px; }
+.ts-more .ts-page .icon { width: 15px; height: 15px; }
+.ts-scenepick summary::-webkit-details-marker { display: none; }
+.ts-scenepick summary .icon { width: 14px; height: 14px; }
+.ts-pages { position: absolute; z-index: 20; top: 46px; left: 0; width: max-content; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px; border-radius: var(--lg);
+  background: var(--sc-high); box-shadow: 0 12px 40px rgba(0, 0, 0, .55); }
+.ts-pages .ts-page { text-align: left; }
+.icon.flip { transform: scaleX(-1); }
+.ts-top .te-status { padding: 0 6px; background: none; font-size: 13px; }
+.ts-top .te-status.bad { padding: 8px 12px; background: var(--error-container); }
+.ts-zoom, .ts-align { flex: none; }
+.ts-top .te-status.fine span { display: none; }
+.ts-top .ts-seg.ts-zoom button { flex: none; min-width: 32px; padding: 0 8px; font-variant-numeric: tabular-nums; }
+.ts-zoom[hidden] { display: none; }
+.ts-classes button.mine::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 3px; background: var(--primary); vertical-align: middle; }
+.ts-aicon { width: 16px; height: 16px; fill: currentColor; stroke: currentColor; stroke-width: 1; display: block; margin: auto; }
+.ts-align button { padding: 0 4px; }
+.ts-el.locked { pointer-events: none; }
+.ts-lock .icon { width: 11px; height: 11px; opacity: .35; }
+.ts-lock.on .icon { opacity: 1; color: var(--primary); }
+.ts-tok.auto { display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--text-secondary); background: var(--sc-high); }
+input.unset, .ts-chip i.unset { background: repeating-conic-gradient(var(--sc-highest) 0 25%, var(--sc) 0 50%) 0 0 / 10px 10px; }
+input[type=color].unset::-webkit-color-swatch { opacity: 0; }
+input[type=color].unset::-moz-color-swatch { opacity: 0; }
+.ts-slider.auto b { font-weight: 500; font-size: 11.5px; color: var(--text-dim); }
+.ts-adv { border-top: 1px solid var(--border-soft); padding-top: 8px; }
+.ts-adv summary { cursor: pointer; padding: 6px 0; font-size: 13px; font-weight: 700; color: var(--text-secondary); }
+.ts-adv[open] { display: flex; flex-direction: column; gap: 10px; }
+.ts-adv > * + * { margin-top: 10px; }
+.ts .ts-gart, #ts-cardfull .ts-gart { object-fit: cover; }
+.ts-gart { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.ts-gtile { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6%; padding: 6%; border-radius: inherit; color: #fff; text-align: center; overflow: hidden; }
+.ts .ts-gtile img { width: 62%; height: 46%; object-fit: contain; }
+.ts-gtile b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ts-zoomed .ts-view { display: block; overflow: auto; max-height: calc(100vh - 230px); }
+.ts-zoomed .ts-stagewrap { width: max-content; margin: auto; }
+.ts-ver { display: flex; align-items: center; gap: 8px; }
+.ts-ver .rt { flex: 1; min-width: 0; }
+.ts-ver-new { display: flex; gap: 8px; margin: 6px 0 10px; }
+.ts-ver-new .input { flex: 1; min-width: 0; }
+body.ts-wide #top, body.ts-wide #railwrap, body.ts-wide #hints, body.ts-wide .page-title { display: none; }
+body.ts-wide { --top: 0px; --bottom: 0px; }
+body.ts-wide #app { display: block; padding-top: 10px; }
+body.ts-wide #pane { height: 100vh; }
+body.ts-wide .ts-left, body.ts-wide .ts-right { max-height: calc(100vh - 90px); }
+.dialog.tw { width: min(860px, 94vw); max-width: none; }
+.tw-steps { max-height: 56vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.tw-steps h3 { margin: 6px 0 0; font-size: 13px; color: var(--text-secondary); }
+.tw-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.tw-pick { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 8px 12px; border-radius: var(--md); background: var(--sc); color: var(--text); font-size: 13px; }
+.tw-pick:hover { background: var(--sc-highest); }
+.tw-pick.on { box-shadow: inset 0 0 0 2px var(--primary); }
+.tw-pic { width: 104px; height: 78px; border-radius: 8px; overflow: hidden; display: grid; place-items: center; background: #000; }
+.tw-pic img { width: 100%; height: 100%; object-fit: cover; }
+.tw-pal { display: flex; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px var(--border); }
+.tw-pal i { width: 18px; height: 22px; }
+.tw-font { font-size: 17px; }
+.ts-pages[hidden] { display: none; }
 .ts-page { height: 36px; padding: 0 16px; border-radius: 18px; color: var(--text-secondary); font-weight: 600; font-size: 14px; }
 .ts-page:hover { color: var(--text); background: var(--sc); }
 .ts-page.on { background: var(--secondary-container); color: var(--on-secondary-container); }
@@ -486,7 +548,7 @@ body.studio #page { max-width: none; }
 
 /* Theme Studio, live (themelive.js): the console's own screen, its parts
  * outlined under the pointer, the remote on the left. */
-.ts.tl-live .ts-pages, .ts.tl-live .ts-classes, .ts.tl-live .ts-try, .ts:not(.tl-live) .ts-back { display: none; }
+.ts.tl-live .ts-scenepick, .ts.tl-live .ts-zoom, .ts.tl-live .ts-classes, .ts.tl-live .ts-try, .ts:not(.tl-live) .ts-back { display: none; }
 .ts-classes[hidden] { display: none; }
 /* Scenes (themescenes.js): the overall style apart from the screens. */
 .ts-page.general { margin-left: 8px; box-shadow: inset 0 0 0 1px var(--border); }
@@ -652,6 +714,7 @@ body.studio #page { max-width: none; }
 .ts-sync .icon { width: 16px; height: 16px; }
 .ts-sync.on { background: var(--primary-container, var(--sc-high)); color: var(--text); }
 .ts-sync:not(.on) .icon { opacity: .5; }
+@media (max-width: 1700px) { .ts-sync span { display: none; } }
 .ts-send[hidden] { display: none; }
 .ts.tl-live .ts-sync, .ts.tl-live .ts-send { display: none; }
 

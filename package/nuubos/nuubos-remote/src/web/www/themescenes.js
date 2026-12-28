@@ -518,7 +518,7 @@ function tsPaintGeneral(root, sc, o, colors) {
   root.querySelector('.ts-minis').replaceChildren();
   root.querySelector('.ts-left').replaceChildren(h('h3', { text: sc.label() }), tsPartList(sc));
   /* The theme panel without its "click the screen" hint. */
-  root.querySelector('.ts-right').replaceChildren(...(TL.part ? tlPartPanel(o, colors) : tlThemePanel(o, colors).slice(1)));
+  root.querySelector('.ts-right').replaceChildren(...tsFold(TL.part ? tlPartPanel(o, colors) : tlThemePanel(o, colors).slice(1)));
 }
 
 /* First visit: how the Studio works in three steps (the user, after

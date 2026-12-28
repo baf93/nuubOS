@@ -110,6 +110,11 @@ def build_args(arm, root):
         'zt.leave': {'network': '8056c2e21c000001'},
         'theme.edit': {'id': 'qa', 'json': '{}'},
         'theme.duplicate': {'id': 'qa', 'name': 'QA copy'},
+        'theme.export': {'id': 'qa'},
+        'theme.import': {'file': 'qa.nuubtheme', 'force': '1'},
+        'theme.version_save': {'id': 'qa', 'name': 'Before'},
+        'theme.version_restore': {'id': 'qa', 'stamp': '1767000000'},
+        'theme.version_remove': {'id': 'qa', 'stamp': '1767000000'},
         'studio.key': {'key': 'menu_up'},
     }
     args.update(special.get(op, {}))
@@ -124,6 +129,10 @@ def expected(arm, op):
     # Theme Studio: the arm calls a function of its own (api.rs theme_edit,
     # theme_duplicate, studio_view).
     own = {'theme.edit': ('tool', 'nuubos-themectl', 'edit qa'), 'theme.duplicate': ('tool', 'nuubos-themectl', 'list'),
+           'theme.export': ('tool', 'nuubos-themectl', 'export qa'), 'theme.import': ('tool', 'nuubos-themectl', 'import --force qa.nuubtheme'),
+           'theme.version_save': ('tool', 'nuubos-themectl', 'version-save qa Before'),
+           'theme.version_restore': ('tool', 'nuubos-themectl', 'version-restore qa 1767000000'),
+           'theme.version_remove': ('tool', 'nuubos-themectl', 'version-remove qa 1767000000'),
            'studio.view': ('tool', 'nuubos-screenshot', '--quiet')}
     own['sync.extra'] = ('sock', 'syncd', 'EXTRA_ADD\tqa\tqa')  # v=0: EXTRA_REMOVE
     if op in own:

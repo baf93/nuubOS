@@ -3,7 +3,7 @@
 # layer: D
 # timeout: 120
 # changes: web
-# covers: web.topic:status web.topic:system web.topic:audio web.topic:users web.topic:localization web.topic:regional web.topic:library web.topic:jobs web.topic:emu web.topic:emu_settings web.topic:remote web.topic:update web.topic:display web.topic:wifi web.topic:bluetooth web.topic:controllers web.topic:lighting web.topic:rumble web.topic:storage web.topic:themes web.topic:sync web.topic:scraper web.topic:bios web.topic:media web.topic:recovery web.topic:timezones web.topic:keyboards web.topic:filters web.topic:systems web.topic:wifi_ip web.topic:deadzones
+# covers: web.topic:status web.topic:system web.topic:audio web.topic:users web.topic:localization web.topic:regional web.topic:library web.topic:jobs web.topic:emu web.topic:emu_settings web.topic:remote web.topic:update web.topic:display web.topic:wifi web.topic:bluetooth web.topic:controllers web.topic:lighting web.topic:rumble web.topic:storage web.topic:themes web.topic:sync web.topic:scraper web.topic:bios web.topic:media web.topic:recovery web.topic:timezones web.topic:keyboards web.topic:filters web.topic:systems web.topic:wifi_ip web.topic:theme_versions web.topic:theme_inbox web.topic:deadzones
 check "Web Administration running" web_on
 check "sign-in" web_login || qa_done
 for f in / /app.js /pages.js /app.css /i18n.js /api/public /api/i18n; do
@@ -13,7 +13,7 @@ done
 csp="$(web_curl / -D - -o /dev/null | grep -i '^content-security-policy:')"
 check "Content-Security-Policy header" test -n "$csp"
 # Every read topic the pages use (not "password": it returns the secret).
-for t in status system audio users localization regional library jobs emu emu_settings remote update display wifi bluetooth controllers lighting rumble storage themes sync scraper bios media recovery timezones keyboards filters systems; do
+for t in status system audio users localization regional library jobs emu emu_settings remote update display wifi bluetooth controllers lighting rumble storage themes sync scraper bios media recovery timezones keyboards filters systems theme_inbox 'theme_versions&id=nuubos'; do
     body="$(web_curl "/api/get?t=$t" -w '\n%{http_code}')"
     code="$(tail -n1 <<<"$body")"
     if [ "$code" = 200 ] && head -n -1 <<<"$body" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then

@@ -8,11 +8,20 @@
 #                             refused unless --force
 #   inbox                     inbox=<file>\t<id>\t<name>\t<version>\t<OK|ERR ...>
 #                             for every .nuubtheme in /userdata/themes/inbox
+#   import [--force] FILE [USER]   install a file of the inbox (Web
+#                             administration), select it for USER; the file
+#                             goes, the version it replaces is kept
+#   export ID                 OK <file>: the whole theme as a .nuubtheme in
+#                             /userdata/themes/exports (pictures, fonts, sounds)
+#   versions ID               version=<stamp>\t<auto|named>\t<name>, newest first
+#   version-save ID [NAME] | version-remove ID STAMP
+#   version-restore ID STAMP [USER]   the state shown now is kept first
 #   remove ID                 user-installed only; users of it go back to the
 #                             default; refused while another theme extends it
 #   select USER ID [MOOD] | selected USER
 #   edit ID [USER]            theme.json on stdin: compile, install, select
 #   source ID                 a theme's theme.json
+#   open ID                   the same, with its files in the working copy
 #   moods ID                  mood=<id>\t<name> ... end=1
 #   tokens [USER]             every token of the user's theme and mood (default:
 #                             the active user)
@@ -34,11 +43,25 @@ INSTALLED="$R/userdata/themes"
 INBOX="$INSTALLED/inbox"
 # The Web editor's working copies (theme.json + uploaded assets).
 EDITS="$R/userdata/themes-edit"
+# Whole themes as one file: made to be shared, and the editor's versions.
+EXPORTS="$INSTALLED/exports"
+VERSIONS="$INSTALLED/versions"
+# The editor keeps a version by itself at the first change after this long,
+# the newest KEEP_AUTO of them; those saved by hand stay until removed.
+AUTO_EVERY="${NUUBOS_THEME_AUTO_EVERY:-600}"
+KEEP_AUTO=10
+KEEP_NAMED=20
+# The most a package may unpack to (bytes): a theme is a few MB.
+UNPACK_MAX=$((96 * 1024 * 1024))
 STATE_USERS="$R/state/users"
 DEFAULT=nuubos
 BUILD="${NUUBOS_THEME_BUILD:-$R/usr/bin/nuubos-theme-build}"
 
-valid_id() { printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9-]{0,31}$'; }
+valid_id()
+{
+    case "$1" in inbox|exports|versions) return 1 ;; esac	# folders of ours
+    printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9-]{0,31}$'
+}
 valid_uuid() { printf '%s' "$1" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; }
 has_theme() { [ -f "$1/theme.json" ] || [ -f "$1/theme.conf" ]; }
 # A compiled theme: its manifest and default tokens exist.
@@ -139,7 +162,8 @@ unpack()
                 # header, the rules and the total are dropped.
                 awk 'NR > 2 && $1 ~ /^[0-9]+$/ && NF >= 4 { $1 = $2 = $3 = ""; sub(/^ +/, ""); print }' "$dst/.list" > "$dst/.names"
                 if grep -Eq '^/|(^|/)\.\.(/|$)' "$dst/.names"; then echo "ERR archive"; return 1; fi
-                rm -f "$dst/.list" "$dst/.names"
+                awk -v max="$UNPACK_MAX" '$1 ~ /^[0-9]+$/ { n = $1 } END { exit n > max }' "$dst/.list" || { echo "ERR size"; return 1; }
+                rm -f "${dst:?}/.list" "${dst:?}/.names"
                 unzip -q -o "$src" -d "$dst" 2>/dev/null || { echo "ERR archive"; return 1; }
                 ;;
             *)
@@ -194,6 +218,10 @@ install_theme()
         old="$(meta "$INSTALLED/$id" version)"
         version_ge "$(meta "$stage" version)" "$old" || { echo "ERR older $old"; return 1; }
     fi
+    # An imported theme replaces one of the same id: that one is kept.
+    if [ -n "${KEEP_REPLACED:-}" ] && [ -d "$INSTALLED/$id" ]; then
+        save_version "$id" "" >/dev/null || { echo "ERR storage"; return 1; }
+    fi
     # The previous version stays until the new one is complete.
     if [ -d "$INSTALLED/$id" ]; then
         rm -rf "${INSTALLED:?}/.old-$id"
@@ -206,6 +234,7 @@ install_theme()
         echo "ERR storage"; return 1
     fi
     trap - EXIT
+    INSTALLED_ID="$id"
     # Themes built on this one take its new version (their compiled
     # tokens resolve its values).
     for d in "$INSTALLED"/*; do
@@ -244,14 +273,33 @@ setting() { sed -n "s/^$2=//p" "$STATE_USERS/$1/settings.conf" 2>/dev/null | tai
 # compiled, installed (forced: the same version is saved again) and, for
 # USER, selected: nuubUI applies it at once. Prints the compiler's WARN and
 # ERR lines, then OK or the error.
+# The working copy of an installed theme that has none yet (it came from a
+# file or the store): its pictures, fonts and sounds with it. What the
+# editor put there already stays.
+open_copy()
+{
+    valid_id "$1" && ! has_theme "$EDITS/$1" && has_theme "$INSTALLED/$1" || return 0
+    c="$EDITS/.open-$1"
+    rm -rf "${EDITS:?}/.open-${1:?}"
+    if mkdir -p "$c" && cp -r "$INSTALLED/$1/." "$c/" && { [ ! -d "$EDITS/$1" ] || cp -r "$EDITS/$1/." "$c/"; }; then
+        rm -rf "${c:?}/compiled" "${EDITS:?}/${1:?}"
+        mv "$c" "$EDITS/$1"
+    else
+        rm -rf "${EDITS:?}/.open-${1:?}"
+        return 1
+    fi
+}
+
 edit_theme()
 {
     id="$1"; u="${2:-}"
     valid_id "$id" || { echo "ERR id"; return 1; }
     [ -d "$BUILTIN/$id" ] && { echo "ERR builtin"; return 1; }
     w="$EDITS/$id"
-    mkdir -p "$w" || { echo "ERR storage"; return 1; }
-    head -c 1048576 > "$w/.theme.json.new" && mv "$w/.theme.json.new" "$w/theme.json" || { echo "ERR storage"; return 1; }
+    open_copy "$id" && mkdir -p "$w" || { echo "ERR storage"; return 1; }
+    head -c 1048576 > "$w/.theme.json.new" || { echo "ERR storage"; return 1; }
+    auto_version "$id"
+    mv "$w/.theme.json.new" "$w/theme.json" || { echo "ERR storage"; return 1; }
     out="$(build "$w" "$w/compiled" 2>/dev/null)"
     printf '%s\n' "$out" | grep -E '^(WARN|ERR) '
     printf '%s\n' "$out" | grep -q '^OK ' || { echo "ERR build"; return 1; }
@@ -265,13 +313,166 @@ edit_theme()
     echo OK
 }
 
+# The folder with a theme's files: the editor's copy, else as installed.
+own_dir()
+{
+    if has_theme "$EDITS/$1"; then echo "$EDITS/$1"
+    elif has_theme "$INSTALLED/$1"; then echo "$INSTALLED/$1"
+    else return 1; fi
+}
+
+# A theme's folder as one .nuubtheme: theme.json, the files it names (a
+# picture replaced in the editor stays behind) and their licences.
+pack()
+{
+    ( cd "$1" && {
+        [ ! -f theme.json ] || echo theme.json
+        find . -type f ! -path './compiled/*' ! -path './previews/*' ! -name '.*' ! -path '*/.*/*' | sed 's|^\./||' | while IFS= read -r f; do
+            case "$f" in
+                theme.json) continue ;;
+                *LICENSE*|*LICENCE*|*README*|*OFL*|*COPYING*) echo "$f"; continue ;;
+            esac
+            [ -f theme.json ] && ! grep -qF "\"$f\"" theme.json && continue
+            echo "$f"
+        done
+    } | zip -q -X -@ "$2.tmp.zip" ) && mv "$2.tmp.zip" "$2" && return 0
+    rm -f "${2:?}.tmp.zip"
+    return 1
+}
+
+export_theme()
+{
+    valid_id "$1" || { echo "ERR id"; return 1; }
+    [ -d "$BUILTIN/$1" ] && { echo "ERR builtin"; return 1; }
+    src="$(own_dir "$1")" || { echo "ERR missing"; return 1; }
+    # On another console only the built-in themes are there to build on.
+    base="$(meta "$INSTALLED/$1" extends)"
+    [ -z "$base" ] || [ -d "$BUILTIN/$base" ] || { echo "ERR base $base"; return 1; }
+    v="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9A-Za-z.]*\)".*/\1/p' "$src/theme.json" 2>/dev/null | head -n 1)"
+    [ -n "$v" ] || v="$(meta "$INSTALLED/$1" version | tr -cd '0-9A-Za-z.')"
+    out="$EXPORTS/$1-${v:-1}.nuubtheme"
+    mkdir -p "$EXPORTS" && pack "$src" "$out" || { echo "ERR storage"; return 1; }
+    echo "OK $out"
+}
+
+import_theme()
+{
+    f=0
+    [ "$1" = --force ] && { f=1; shift; }
+    case "$1" in ''|*/*|.*) echo "ERR source"; return 1 ;; esac
+    name="$1"; u="${2:-}"
+    [ -f "$INBOX/$name" ] || { echo "ERR source"; return 1; }
+    KEEP_REPLACED=1
+    if [ "$f" = 1 ]; then install_theme --force "$INBOX/$name"; else install_theme "$INBOX/$name"; fi || return 1
+    # The editor starts from what was imported, not from an older copy.
+    rm -rf "${EDITS:?}/${INSTALLED_ID:?}"
+    rm -f "${INBOX:?}/${name:?}"
+    if valid_uuid "$u"; then set_user_theme "$u" "$INSTALLED_ID" "" && notify_ui; fi
+    return 0
+}
+
+# VERSIONS/ID/<epoch>-<auto|named>.nuubtheme, the name in <epoch>.txt.
+versions()
+{
+    valid_id "$1" || { echo "ERR id"; return 1; }
+    ls "$VERSIONS/$1" 2>/dev/null | sed -n 's/^\([0-9]*\)-\(auto\|named\)\.nuubtheme$/\1 \2/p' | sort -rn | while read -r t k; do
+        printf 'version=%s\t%s\t%s\n' "$t" "$k" "$(head -n 1 "$VERSIONS/$1/$t.txt" 2>/dev/null)"
+    done
+    echo "end=1"
+}
+
+save_version()
+{
+    valid_id "$1" || { echo "ERR id"; return 1; }
+    from="$(own_dir "$1")" || { echo "ERR missing"; return 1; }
+    vd="$VERSIONS/$1"
+    mkdir -p "$vd" || { echo "ERR storage"; return 1; }
+    kind=auto
+    if [ -n "$2" ]; then
+        kind=named
+        [ "$(ls "$vd" | grep -c -- '-named\.nuubtheme$')" -lt "$KEEP_NAMED" ] || { echo "ERR full"; return 1; }
+    fi
+    t="$(date +%s)"
+    while ls "$vd/$t"-* >/dev/null 2>&1; do t=$((t + 1)); done
+    [ "$kind" = auto ] || printf '%s\n' "$2" | tr -d '\t\r' | head -n 1 > "$vd/$t.txt"
+    pack "$from" "$vd/$t-$kind.nuubtheme" || { rm -f "${vd:?}/${t:?}.txt"; echo "ERR storage"; return 1; }
+    ls "$vd" | sed -n 's/^\([0-9]*\)-auto\.nuubtheme$/\1/p' | sort -rn | tail -n +$((KEEP_AUTO + 1)) | while read -r o; do
+        rm -f "${vd:?}/${o:?}-auto.nuubtheme"
+    done
+    echo "OK $t"
+}
+
+# Before a change is stored (.theme.json.new): the theme as it was, unless
+# a version is recent or nothing changes. A version that cannot be kept
+# never stops the change.
+auto_version()
+{
+    a="$EDITS/$1"
+    [ -f "$a/theme.json" ] && ! cmp -s "$a/theme.json" "$a/.theme.json.new" || return 0
+    last="$(ls "$VERSIONS/$1" 2>/dev/null | sed -n 's/^\([0-9]*\)-.*/\1/p' | sort -n | tail -n 1)"
+    age=$(($(date +%s) - ${last:-0}))
+    # A clock set back meanwhile (no network yet) counts as long ago.
+    [ "$age" -gt "-$AUTO_EVERY" ] && [ "$age" -lt "$AUTO_EVERY" ] && return 0
+    save_version "$1" "" >/dev/null
+    return 0
+}
+
+# The kind of a version of a theme (auto or named); fails without it.
+version_kind()
+{
+    valid_id "$1" && printf '%s' "$2" | grep -Eq '^[0-9]+$' || return 1
+    for k in auto named; do
+        [ -f "$VERSIONS/$1/$2-$k.nuubtheme" ] && { echo "$k"; return 0; }
+    done
+    return 1
+}
+
+restore_version()
+{
+    k="$(version_kind "$1" "$2")" || { echo "ERR missing"; return 1; }
+    new="$(mktemp -d "${TMPDIR:-/tmp}/nuubtheme.XXXXXX")" || { echo "ERR storage"; return 1; }
+    mkdir "$new/t"
+    # The state shown now is kept first; then the version's files join the
+    # working copy and its theme.json goes the way of every change
+    # (compiled first, the theme kept if it fails).
+    if r="$(unpack "$VERSIONS/$1/$2-$k.nuubtheme" "$new/t")" && r="$(save_version "$1" "")" &&
+        r="ERR manifest" && mv "$new/t/theme.json" "$new/theme.json" 2>/dev/null &&
+        r="ERR storage" && mkdir -p "$EDITS/$1" && cp -r "$new/t/." "$EDITS/$1/"; then
+        edit_theme "$1" "${3:-}" < "$new/theme.json"
+        rc=$?
+    else
+        echo "$r"; rc=1
+    fi
+    rm -rf "${new:?}"
+    return "$rc"
+}
+
 # The theme.json of an installed or built-in theme (the editor's start).
+# A colour theme (format 1, theme.conf) as the theme.json it stands for:
+# nuubOS's own look with its colours, so the editor opens and copies it.
+conf_json()
+{
+    awk '
+        function q(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return "\"" s "\"" }
+        /^[ \t]*#/ { next }
+        { i = index($0, "="); if (!i) next; k = substr($0, 1, i - 1); v = substr($0, i + 1) }
+        k ~ /^[A-Z_]+$/ { m[k] = v; next }
+        k ~ /^[a-z][a-z0-9-]*$/ && v ~ /^#[0-9A-Fa-f]+$/ { c = c (c == "" ? "" : ",\n") "        " q(k) ": " q(v) }
+        END {
+            print "{\n  \"format\": 2,\n  \"id\": " q(m["ID"]) ",\n  \"name\": " q(m["NAME"]) ",\n  \"author\": " q(m["AUTHOR"]) ","
+            print "  \"version\": " q(m["VERSION"]) ",\n  \"license\": " q(m["LICENSE"]) ",\n  \"description\": " q(m["DESCRIPTION"]) ",\n  \"extends\": \"nuubos\",\n  \"min_nuubos\": \"1.0\","
+            print "  \"moods\": {\n    " q(m["ID"]) ": {\n      \"name\": " q(m["NAME"]) ",\n      \"colors\": {\n" c "\n      }\n    }\n  }\n}"
+        }' "$1"
+}
+
 source_theme()
 {
     valid_id "$1" || { echo "ERR id"; return 1; }
     if [ -f "$EDITS/$1/theme.json" ]; then cat "$EDITS/$1/theme.json"
     elif [ -f "$INSTALLED/$1/theme.json" ]; then cat "$INSTALLED/$1/theme.json"
     elif [ -f "$BUILTIN/$1/theme.json" ]; then cat "$BUILTIN/$1/theme.json"
+    elif [ -f "$INSTALLED/$1/theme.conf" ]; then conf_json "$INSTALLED/$1/theme.conf"
+    elif [ -f "$BUILTIN/$1/theme.conf" ]; then conf_json "$BUILTIN/$1/theme.conf"
     else echo "ERR missing"; return 1; fi
 }
 
@@ -316,7 +517,18 @@ case "${1:-}" in
     install) shift; install_theme "$@" ;;
     edit) edit_theme "${2:-}" "${3:-}" ;;
     source) source_theme "${2:-}" ;;
+    open) open_copy "${2:-}" || { echo "ERR storage"; exit 1; }; source_theme "${2:-}" ;;
     inbox) inbox ;;
+    import) shift; import_theme "$@" ;;
+    export) export_theme "${2:-}" ;;
+    versions) versions "${2:-}" ;;
+    version-save) save_version "${2:-}" "${3:-}" ;;
+    version-restore) restore_version "${2:-}" "${3:-}" "${4:-}" ;;
+    version-remove)
+        k="$(version_kind "${2:-}" "${3:-}")" || { echo "ERR missing"; exit 1; }
+        rm -f "${VERSIONS:?}/${2:?}/${3:?}-${k:?}.nuubtheme" "${VERSIONS:?}/${2:?}/${3:?}.txt"
+        echo OK
+        ;;
     remove)
         id="${2:-}"
         valid_id "$id" || { echo "ERR id"; exit 1; }
@@ -330,7 +542,7 @@ case "${1:-}" in
             [ -f "$u" ] || continue
             grep -qx "THEME=$id" "$u" && set_user_theme "$(basename "$(dirname "$u")")" "$DEFAULT"
         done
-        rm -rf "${INSTALLED:?}/$id" "${EDITS:?}/$id"
+        rm -rf "${INSTALLED:?}/${id:?}" "${EDITS:?}/${id:?}" "${VERSIONS:?}/${id:?}"
         echo OK
         ;;
     select)
@@ -396,5 +608,5 @@ case "${1:-}" in
         mkdir -p "${out%/*}" && printf '%s\n' "$new" > "$out.tmp" && mv "$out.tmp" "$out" && sync || { echo "ERR storage"; exit 1; }
         echo OK
         ;;
-    *) echo "Usage: nuubos-themectl list | validate DIR | install [--force] SRC | inbox | remove ID | select USER ID [MOOD] | selected USER | edit ID [USER] | source ID | moods ID | tokens [USER] | assets [USER] | splash-palette [USER]" >&2; exit 2 ;;
+    *) echo "Usage: nuubos-themectl list | validate DIR | install [--force] SRC | inbox | import [--force] FILE [USER] | export ID | versions ID | version-save ID [NAME] | version-restore ID STAMP [USER] | version-remove ID STAMP | remove ID | select USER ID [MOOD] | selected USER | edit ID [USER] | source ID | open ID | moods ID | tokens [USER] | assets [USER] | splash-palette [USER]" >&2; exit 2 ;;
 esac
