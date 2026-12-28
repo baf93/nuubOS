@@ -25,4 +25,4 @@
 | perf-power | performance/battery roadmap (GPU, Mesa/Panfrost, clocks), status per step | — |
 | mesa-263-perf-candidates | Mesa 26.3.x commit-by-commit performance candidate review for H700/G31 | — |
 
-User-facing technical documentation (architecture, building, releasing, devices): `docs/technical/`. User guide: the GitHub wiki (source kept in `../nuubOS.wiki`).
+User-facing technical documentation (architecture, building, releasing, devices): `docs/technical/`. User guide: https://nuubos.github.io (since 2026-12-28), source in `../nuubos-site` (repo `nuubos/nuubos.github.io`, `docs/`); the GitHub wiki is no longer edited.

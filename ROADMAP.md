@@ -44,8 +44,8 @@ The first stable release. What it can do: [README](README.md#highlights).
 | Library | Ports listed inside the Mega Drive folder (notes files ending in .md) | Fixed in 1.1 (nightly 2) |
 | PortMaster | The file patcher's animated background shakes ([#40](https://github.com/baf93/nuubOS/issues/40)) | Cosmetic, low priority |
 
-More, with workarounds: [Known Issues](https://github.com/baf93/nuubOS/wiki/Known-Issues)
-on the wiki.
+More, with workarounds: [Known Issues](https://nuubos.github.io/docs/Known-Issues)
+in the guide.
 
 ## 1.1 "Beacon" (in development, branch `beacon`)
 

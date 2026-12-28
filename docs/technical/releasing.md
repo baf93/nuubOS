@@ -85,11 +85,16 @@ automated actions on release day).
 ## 5. After publishing
 
 - Check from a device on the channel: Settings → System → Software Update → Check.
-- Update the wiki pages that changed (Known Issues, Releases).
-- Release notes are on two wiki pages: a stable version goes at the top of Release
-  Notes (it sums up its nightlies and release candidates); a nightly or a release
-  candidate goes at the top of its version in Nightly and RC Notes, which keeps them
-  all.
+- Update the website (repo `nuubos/nuubos.github.io`, a push to `main` publishes it): the
+  download buttons in `src/components/releases.js`, `docs/Releases.md`,
+  `docs/Known-Issues.md` and the pages of what changed. The versions table in README.md
+  follows.
+- Release notes are on two pages there: a stable version goes at the top of
+  `docs/Release-Notes.md` (it sums up its nightlies and release candidates); a nightly or
+  a release candidate goes at the top of its version in `docs/Nightly-and-RC-Notes.md`,
+  which keeps them all.
+- Every page of the guide says its versions (`versions` in its front matter). At a stable
+  release, review the "1.1 only" pages and the 1.1 marks.
 
 ## Legal-info of older releases
 

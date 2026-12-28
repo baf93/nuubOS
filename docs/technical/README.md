@@ -1,7 +1,7 @@
 # nuubOS technical documentation
 
 For developers and maintainers. The user guide is the
-[wiki](https://github.com/baf93/nuubOS/wiki).
+[website](https://nuubos.github.io/docs/How-Do-I).
 
 | Document | Content |
 |---|---|
