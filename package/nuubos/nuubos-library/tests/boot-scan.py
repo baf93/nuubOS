@@ -71,5 +71,41 @@ open(run + '/ui-ready', 'w').write('ready\n')
 check('scan after ui-ready', wait_games(2, 5))
 proc.terminate(); proc.wait()
 
+# The games card is still being checked as the start scan runs (a FAT32 card
+# takes seconds; Discord, 2026-12-28: its games went away and came back).
+def card(state):
+    path = '' if state in ('checking', 'empty') else sd2
+    open(run + '/storage/sd2.status', 'w').write('SD2_STATE=%s\nSD2_PATH=%s\n' % (state, path))
+def restart():
+    global proc
+    proc.terminate(); proc.wait()
+    proc = subprocess.Popen([exe], stderr=open(t + '/log', 'a'))
+def seen(n, seconds):  # every count told meanwhile
+    out = set()
+    for _ in range(int(seconds * 20)):
+        out |= {l for l in cmd('STATUS').split('\n') if l.startswith('games=')}
+        time.sleep(0.05)
+    return out == {'games=%d' % n}
+sd2 = t + '/sd2'
+os.makedirs(sd2 + '/roms/snes'); os.makedirs(run + '/storage')
+open(sd2 + '/roms/snes/Mario.sfc', 'w').write('mario')
+card('ready')
+proc = subprocess.Popen([exe], stderr=open(t + '/log', 'a'))
+check('the card\'s game is there', wait_games(3, 5))
+card('checking'); restart()
+check('card being checked: its games stay', wait_games(3, 5) and seen(3, 1))
+cmd('SCAN')
+check('... after another scan too', wait_games(3, 5) and seen(3, 1))
+card('ready')
+gid = next(l.split('\t')[0][5:] for l in cmd('GAMES\trecent').split('\n') + cmd('GAMES\tsystem:snes').split('\n') if 'Mario' in l)
+check('launch finds it before the scan', cmd('RESOLVE\t' + gid).startswith('OK snes\t' + sd2))
+cmd('SCAN')
+check('card ready: nothing went or came', wait_games(3, 5) and 'scan_new=0\n' in cmd('STATUS'))
+card('empty'); cmd('SCAN')
+check('no card: its games go', wait_games(2, 5))
+card('checking'); cmd('SCAN')
+check('a card put in later: not before it is ready', wait_games(2, 5))
+proc.terminate(); proc.wait()
+
 print('boot-scan: %s' % ('FAIL' if fails else 'PASS'))
 sys.exit(1 if fails else 0)

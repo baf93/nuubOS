@@ -36,7 +36,7 @@ fake = t + '/syncthing'
 open(fake, 'w').write(r'''#!/usr/bin/env python3
 import http.server, json, os, socketserver, sys, threading, time, urllib.parse
 args = dict(a.split("=", 1) for a in sys.argv[2:] if "=" in a)
-home = args["--home"]; key = args["--gui-apikey"]; sock = args["--gui-address"][len("unix://"):]
+home = args["--home"]; key = os.environ["STGUIAPIKEY"]; assert "--gui-apikey" not in args; sock = args["--gui-address"][len("unix://"):]
 open(home + "/ran", "a").write("x")
 open(home + "/env", "w").write(os.environ.get("STMONITORED", ""))
 if os.path.exists(home + "/crash"): sys.exit(3)

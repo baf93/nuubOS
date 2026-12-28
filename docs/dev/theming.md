@@ -283,7 +283,7 @@ Everything above ships in nightly 4 (no nightly 5): a big nightly, then RCs to f
 
 - Studio scenes (2026-12-23; the user: "i vari pulsanti che mi aprono le varie scene ... clicco e mi si apre il canvas ... nel canvas posso portare elementi pre-confezionati e customizzarli oppure elementi completamente custom"). Decisions (same day): the canvas is drawn in the browser, the console's screen one click away ("Try on the Console"); a scene opens already made of elements; Settings, Quick Menu, notifications, volume stay style-only.
   - themescenes.js: `TS_SCENES` = layout scenes (home, game_list, game_details, start_game), style scenes (settings, quick_menu, toast, osd, keyboard, login, app_page) and "Overall Style". The top bar has one button per scene; Live / All Shapes and the "native / start free layout" step are gone. `#/themes/<id>` opens the canvas, `#/themes/<id>/live` the console's screen, `#/themes/<id>/scene/<scene>` a scene.
-  - Taken apart: `tsVDoc()` draws a layout page nobody changed as `tsDecompose` makes it (tsCustomizeDoc: bar items + hints as elements, `bars: theme`; Home's rows as one list per section, `tsSplitRows`; Game Details as its parts, `tsSplitDetails`, across in % so 1:1 and 16:9 keep them on screen). `tsOwnEls` applies the same at the first change of the page, so ids and places are those the canvas showed. "Back to nuubOS's Layout" removes the page's elements again.
+  - Taken apart: `tsVDoc()` draws a layout page nobody changed as `tsDecompose` makes it (tsCustomizeDoc: bar items + hints as elements, `bars: theme`; Home keeps nuubOS's own rows since 2026-12-28, see "nuubOS's Home on the canvas"; Game Details as its parts, `tsSplitDetails`, across in % so 1:1 and 16:9 keep them on screen). `tsOwnEls` applies the same at the first change of the page, so ids and places are those the canvas showed. "Back to nuubOS's Layout" removes the page's elements again.
   - Library (left): Ready-Made = Home's sections (Recently Played, Systems, Collections, Applications) each with its modes (carousel, grid, list, wheel, hero, shelf), on a system's games the list's mode, the bar items, hints, cover, game texts and the scene's own parts; Your Own = text, image, shape. A tile is dragged onto the canvas (dropped centred where it falls, `tsPlace`) or clicked.
   - Right: the selected element's properties, else the scene's styles (its components, `tlPartPanel`) and the reset.
   - Style scenes are drawn from the components (`tsMock`: Settings' rail, title, section, rows, chevron, switches, slider, buttons, pop-up; the Quick Menu panel over Home with its side / sheet; the notification at its position; the volume indicator; the keyboard; the user picker; an app's page header). A click on a part opens its style. Plain HTML/CSS, approximations of nuubUI's drawing.
@@ -362,6 +362,15 @@ Web side `themetools.js` (loaded before pages.js), console side `nuubos-themectl
 - **New theme**: base (themes that are only colours are offered as palettes instead), palette, font.
 - Bar: whole-theme actions (details, versions, export, code, guide) in one menu; full screen = body class `ts-wide`, remembered in the browser.
 - Tests: `themes.sh` (tool), WEB-OPS (ops), WEB-H + `lib/studio/tools.js` (the page driven by hand), WEB-4 (the whole round trip on a console).
+
+### nuubOS's Home on the canvas (2026-12-28, themehome.js)
+
+- A Home nobody changed is one list `bind: rows`, drawn as the console draws it (`tsHomeRows`): titles with the accent bar, covers, the focused game's name and chips, system and collection cards with their covers, application tiles, the column scrolled to the section with the selection. Until then it was taken apart into three lists without titles, and the first change (even of the clock) stored that: a theme of colours only lost nuubOS's Home by surprise.
+- The rows become lists of their own only when asked: "Separate the Rows" in the panel, or a section / list added from the library (the engine shows lists only).
+- "Move the Selection": `TS.play.sec` = the section, one position each (`tsAtKey(id, sec)`); up / down go through the sections, then out of the list.
+- The measures are copied from home.slint (home-s, home-label-h, home-big-h, home-show-h, home-chip-h, home-v-scroll, HomeShowcaseView, HomeTileView, HomeInfoPanel): change both.
+- `section_title` left the Home scene and Overall Style: the console's Home keeps its own size, weight and colours (only its `fill` reaches it), Settings and the Quick Menu use it. The canvas used to show a change the console does not make.
+- Checks: WEB-H, interact.js (drawn with titles and words, kept by a change of the clock, separated by the button), tools.js (selection down to the applications and back).
 
 ### On the canvas (2026-12-28, themecanvas.js)
 

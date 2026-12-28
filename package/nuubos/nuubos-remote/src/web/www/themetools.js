@@ -23,7 +23,7 @@ async function tsLoadGames() {
     const sys = rows(lib.system);
     const name = new Map(sys.map((s) => [s[0], s[1]]));
     /* id system title cover aspect last time available fav year players genre */
-    const game = (g) => ({ id: g[0], sys: g[1], last: g[5], time: g[6], title: g[2] || '', cover: g[3] || '', system: name.get(g[1]) || g[1] || '', year: g[9] || '', players: g[10] || '', genre: g[11] || '' });
+    const game = (g) => ({ id: g[0], sys: g[1], last: g[5], time: g[6], title: g[2] || '', cover: g[3] || '', system: name.get(g[1]) || g[1] || '', year: g[9] || '', players: g[10] || '', genre: g[11] || '', aspect: Number(g[4]) > 20 ? Number(g[4]) / 1000 : Number(g[4]) || 0 });
     const keep = (l) => l.filter((x) => x.title);
     TS.games = {
       toGame: game,

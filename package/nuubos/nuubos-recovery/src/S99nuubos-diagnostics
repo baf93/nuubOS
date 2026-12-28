@@ -30,6 +30,7 @@ crash_bundle()
 
 case "$1" in
 start)
+    [ -x /usr/libexec/nuubos-state-tidy ] && nice -n 10 /usr/libexec/nuubos-state-tidy </dev/null >/dev/null 2>&1 &
     # A bundle left by the last Restart / Power Off in diagnostic mode. Its
     # notice comes whether or not this start is still in diagnostic mode
     # (the last diagnostic boot's bundle used to go unannounced).

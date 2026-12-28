@@ -29,6 +29,7 @@ use http::{Request, Response};
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
@@ -150,7 +151,39 @@ fn handle(stream: UnixStream) {
     }
 }
 
+extern "C" {
+    fn mallopt(param: i32, value: i32) -> i32;
+    fn malloc_trim(pad: usize) -> i32;
+}
+
+/* Two heaps, not one per thread (every request has its own thread), and big
+ * blocks the system's again when freed: an afternoon in the Theme Studio left
+ * 36 MB in the heaps for good (2026-12-28). */
+fn lean() {
+    const M_ARENA_MAX: i32 = -8;
+    const M_MMAP_THRESHOLD: i32 = -3;
+    unsafe {
+        mallopt(M_ARENA_MAX, 2);
+        mallopt(M_MMAP_THRESHOLD, 128 << 10);
+    }
+}
+
+/* What the heaps keep goes back some seconds after a request, once for all
+ * those that came meanwhile; nothing runs while nobody asks. */
+static TRIM_SOON: AtomicBool = AtomicBool::new(false);
+fn trim_soon() {
+    if TRIM_SOON.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    thread::spawn(|| {
+        thread::sleep(Duration::from_secs(10));
+        TRIM_SOON.store(false, Ordering::SeqCst);
+        unsafe { malloc_trim(0) };
+    });
+}
+
 fn main() {
+    lean();
     let mut path = format!("{}/run/nuubos/admin.sock", root());
     let mut owner = String::new();
     let mut args = std::env::args().skip(1);
@@ -180,7 +213,10 @@ fn main() {
     for conn in listener.incoming() {
         match conn {
             Ok(s) => {
-                thread::spawn(move || handle(s));
+                thread::spawn(move || {
+                    handle(s);
+                    trim_soon();
+                });
             }
             Err(_) => thread::sleep(Duration::from_millis(50)),
         }

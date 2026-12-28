@@ -13,7 +13,7 @@
 
 const TS_SCENES = [
   { id: 'home', kind: 'layout', label: () => T('ts_page_home'),
-    parts: ['background', 'top_bar', 'bottom_bar', 'game_card', 'focus', 'section_title'] },
+    parts: ['background', 'top_bar', 'bottom_bar', 'game_card', 'focus'] },
   { id: 'game_list', kind: 'layout', label: () => T('ts_page_games'),
     parts: ['background', 'top_bar', 'bottom_bar', 'game_card', 'focus', 'panel'] },
   { id: 'game_details', kind: 'layout', label: () => C(522, 'Game Details'),
@@ -29,7 +29,7 @@ const TS_SCENES = [
   { id: 'login', kind: 'style', label: () => T('tl_p_user_picker'), parts: ['user_picker', 'background'] },
   { id: 'app_page', kind: 'style', label: () => T('tl_p_app_page'), parts: ['app_page', 'page_title', 'list_row', 'button'] },
   { id: 'style', kind: 'general', label: () => T('ts_sc_style'),
-    parts: ['theme', 'background', 'game_card', 'focus', 'top_bar', 'bottom_bar', 'section_title'] },
+    parts: ['theme', 'background', 'game_card', 'focus', 'top_bar', 'bottom_bar'] },
 ];
 const tsSceneOf = (id) => TS_SCENES.find((s) => s.id === id) || TS_SCENES[0];
 const TS_LAYOUT_PAGES = new Set(TS_SCENES.filter((s) => s.kind === 'layout').map((s) => s.id));
@@ -55,12 +55,12 @@ function tsVDoc() {
 }
 
 /* nuubOS's look of a page as elements: the bar items and hints
- * (tsCustomizeDoc), Home's rows as one list per section, Game Details
- * as its parts. */
+ * (tsCustomizeDoc), Game Details as its parts. Home keeps nuubOS's own
+ * rows, titles and all (themehome.js): they become lists of their own
+ * when asked ("Separate the Rows") or when a list is added. */
 function tsDecompose(o, page) {
   tsCustomizeDoc(o, page);
   const els = o.screens[page].elements;
-  if (page === 'home') tsSplitRows(els);
   if (page === 'game_details') tsSplitDetails(els);
 }
 
@@ -82,6 +82,7 @@ function tsDrop(item, at) {
 function tsAddSection(bind, layout, at) {
   tsEdit((o) => {
     const els = tsOwnEls(o, 'home');
+    tsSplitRows(els);
     const id = tsNewId(els, bind);
     const e = { id, kind: 'list', bind, layout, pos: [24, 120], size: TS_LIST_SIZES[layout] || [300, 180] };
     tsPlace(e, at);
@@ -159,19 +160,10 @@ function tsLibrary(o, free) {
 
 /* The parts of a scene whose style is set here (left of a style scene,
  * right of a layout scene with nothing selected). */
-/* Home's section titles are nuubOS's rows' titles: a Home without those
- * rows has none to style (Settings and the Quick Menu still do). */
-function tsScenePartsNow(sc) {
-  if (sc.id !== 'home' && sc.id !== 'style') return sc.parts;
-  const saved = TS.page;
-  TS.page = 'home';
-  const els = tsScreen(tsVDoc(), 'home').els;
-  TS.page = saved;
-  const rows = !els.some(tsEssential) || els.some((e) => e.kind === 'list' && (e.bind || 'rows') === 'rows');
-  return sc.parts.filter((p) => p !== 'section_title' || rows);
-}
+/* section_title is a matter of Settings and the Quick Menu: on Home the
+ * console keeps its own size, weight and colours (HomeSectionTitle). */
 function tsPartList(sc) {
-  return h('div', { class: 'ts-layers' }, ...tsScenePartsNow(sc).map((p) => h('div', {
+  return h('div', { class: 'ts-layers' }, ...sc.parts.map((p) => h('div', {
     class: 'ts-layer' + (TL.part === p || (p === 'theme' && !TL.part) ? ' on' : ''), data: { key: 'ts-part-' + p },
     on: { click: () => { TL.part = p === 'theme' ? null : p; TL.idx = -1; TS.sel = null; tsPaint(); } },
   }, icon(p === 'theme' ? 'palette' : 'sliders'), h('span', { text: p === 'theme' ? T('ts_sc_theme') : tlPartName(p) }))));

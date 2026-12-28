@@ -716,6 +716,26 @@ body.ts-wide .ts-left, body.ts-wide .ts-right { max-height: calc(100vh - 90px); 
 .ts-gcap { position: absolute; left: 6%; bottom: 6%; max-width: 86%; padding: .15em .45em; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform-origin: left bottom; z-index: 3; }
 .ts-gsticker { position: absolute; right: 4%; top: 4%; width: 34%; pointer-events: none; z-index: 3; }
 .ts-rowtitle { display: flex; align-items: center; flex: none; }
+.ts-rowtitle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* nuubOS's own Home on the canvas (themehome.js). */
+.ts-el .ts-homerows { padding: 0; display: block; }
+.ts-homerow { position: absolute; left: 0; right: 0; }
+.ts-homecard, .ts-rowface img, .ts-rowname, .ts-rowinfo { position: absolute; }
+.ts-rowface { position: absolute; inset: 0; overflow: hidden; }
+.ts-el .ts-rowface img { object-fit: contain; object-position: center bottom; }
+.ts-rowname b, .ts-rowname span, .ts-rowinfo b, .ts-rowtile b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ts-el .ts-rowname b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
+.ts-rowfade { position: absolute; left: 0; top: 0; bottom: 0; width: 58%; }
+.ts-rowtile { display: flex; align-items: center; }
+.ts-rowtile i { position: relative; flex: none; display: grid; place-items: center; overflow: hidden; }
+.ts-el .ts-rowtile i img { position: static; width: 100%; height: 100%; }
+.ts-rowinfo { display: flex; flex-direction: column; }
+.ts-rowinfo > div { display: flex; }
+.ts-rowchip { display: inline-flex; align-items: center; min-width: 0; border-radius: 99px; font-weight: 500; white-space: nowrap; }
+.ts-rowchip b { font-weight: inherit; overflow: hidden; text-overflow: ellipsis; }
+.ts-rowchip i, .ts-rowchip .icon { flex: none; }
+.ts-rowchip .icon { width: 1em; height: 1em; opacity: .75; }
+.ts-rowempty { display: flex; align-items: center; justify-content: center; font-weight: 600; box-sizing: border-box; }
 .ts-el.ts-hidden { opacity: .28 !important; outline: 1px dashed rgba(255, 255, 255, .6); }
 .ts-mini.ts-eye.off { opacity: .55; }
 .ts-sample { flex: none; display: block; }

@@ -2160,10 +2160,12 @@ pub fn cancel_sync_wait(ui: &HomeWindow) {
 fn send_launch(ui: &HomeWindow, id: &str, mode: &str) {
     /* A port has no save states: always its own start. */
     let port = is_port_game(id);
+    let on_card = SD2_GAMES.with(|s| s.borrow().contains(id));
     let command = if port { format!("LAUNCH_GAME\t{}", id) } else { format!("LAUNCH\t{}\t{}", id, mode) };
     let weak = ui.as_weak();
     thread::spawn(move || {
         crate::warm::wait_for(if port { PORTS_SOCKET } else { EMULATION_SOCKET });
+        crate::warm::wait_for_card(on_card);
         let reply = if port { ports_command(&command) } else { emulation_command(&command) };
         let reason = match reply {
             Ok(reply) if reply.trim() == "OK" => return,

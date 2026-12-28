@@ -39,6 +39,19 @@
       await wait(50);
       say(!doc().screens, 'undo: the theme as it was');
       /* The card editor, full screen: a design, the pieces, arrows, Esc. */
+      /* nuubOS's own Home: as on the console, kept by a change beside it. */
+      const secs = () => [...document.querySelectorAll('.ts-view .ts-homerow')].map((n) => n.dataset.sec).join();
+      say(secs().startsWith('recent,systems') && document.querySelectorAll('.ts-view .ts-rowtitle').length >= 2 && !!q('.ts-view .ts-rowinfo'), "nuubOS's Home drawn with its titles and the game's words: " + secs());
+      tsEdit((x) => { tsOwnEls(x, 'home').find((e) => e.kind === 'clock').font_size = 24; });
+      await wait(50);
+      const kept = doc().screens.home.elements.filter((e) => e.kind === 'list');
+      say(kept.length === 1 && kept[0].bind === 'rows' && !!q('.ts-view .ts-rowinfo'), "a change to the clock keeps nuubOS's rows");
+      tsUndo(false);
+      TS.sel = 'content';
+      tsPaint();
+      await wait(50);
+      q('[data-key="ts-split"]').click();
+      await wait(50);
       TS.sel = 'recent-1';
       tsPaint();
       await wait(50);

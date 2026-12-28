@@ -18,15 +18,17 @@ function tsScopeGames(scope) {
   return G.by[scope];
 }
 
-const tsAtKey = (id) => TS.page + '/' + id;
-const tsIndex = (e) => (TS.play && TS.at[tsAtKey(e.id)]) || 0;
+const tsAtKey = (id, sec) => TS.page + '/' + id + (sec ? '/' + sec : '');
+/* nuubOS's Home has a selection for each of its sections. */
+const tsKeyOf = (e) => tsAtKey(e.id, tsIsRows(e) ? tsRowNow() : '');
+const tsIndex = (e) => (TS.play && TS.at[tsKeyOf(e)]) || 0;
 /* While the selection is moved only one list has it. */
 const tsLit = (e) => !TS.play || !TS.play.list || TS.play.list === e.id;
 
 /* What a list shows on this console ([] = the sample names). */
 function tsItemsOf(e) {
   const G = TS.games || {};
-  const bind = TS.page === 'game_list' ? 'games' : !e.bind || e.bind === 'rows' ? 'recent' : e.bind;
+  const bind = TS.page === 'game_list' ? 'games' : tsIsRows(e) ? tsRowNow() : !e.bind || e.bind === 'rows' ? 'recent' : e.bind;
   if (bind !== 'games') return G[bind] || [];
   let scope = TS.page === 'game_list' ? TS.openScope : e.scope || '';
   const f = /^follow:(.*)$/.exec(scope);
@@ -129,7 +131,9 @@ function tsPlayMove(dir) {
     if (j < 0 || j >= n) j = e.wrap ? (j + n) % n : null;
   }
   TS.play.list = e.id;
-  if (j !== null) TS.at[tsAtKey(e.id)] = j;
+  const names = tsIsRows(e) ? tsRowNames() : [], sec = names[names.indexOf(tsRowNow()) + (dir === 'down' ? 1 : dir === 'up' ? -1 : names.length)];
+  if (j !== null) TS.at[tsKeyOf(e)] = j;
+  else if (sec) TS.play.sec = sec;
   else {
     /* Out of the list: where its nav says, else the nearest one there. */
     const to = e.nav && spots.find((x) => x.e.id === e.nav[dir]);
@@ -172,9 +176,11 @@ document.addEventListener('keydown', (ev) => {
 function tsPlayPoint(ev) {
   const el = ev.target.closest('.ts-el[data-id]'), card = ev.target.closest('[data-at]');
   if (!el || !card) return;
-  const at = Number(card.dataset.at), same = TS.play.list === el.dataset.id && (TS.at[tsAtKey(el.dataset.id)] || 0) === at;
+  const sec = card.dataset.sec || '', key = tsAtKey(el.dataset.id, sec);
+  const at = Number(card.dataset.at), same = TS.play.list === el.dataset.id && (!sec || tsRowNow() === sec) && (TS.at[key] || 0) === at;
   TS.play.list = el.dataset.id;
-  TS.at[tsAtKey(el.dataset.id)] = at;
+  if (sec) TS.play.sec = sec;
+  TS.at[key] = at;
   if (same) tsPlayOpen(); else tsPaint();
 }
 
@@ -461,7 +467,7 @@ function tsIssues() {
 function tsIssueGo(q) {
   if (TL.mode === 'live') tlMode('shapes');
   if (q.page) { if (TS.scene !== q.page) tsScene(q.page); TL.part = null; tsSelect(q.id); } else if (q.part || q.token) {
-    if (TS.scene !== 'style' && !(q.part && tsScenePartsNow(tsSceneOf(TS.scene)).includes(q.part))) tsScene('style');
+    if (TS.scene !== 'style' && !(q.part && tsSceneOf(TS.scene).parts.includes(q.part))) tsScene(q.part === 'section_title' ? 'settings' : 'style');
     tsSelect(null);
     TL.part = q.part || null;
   }

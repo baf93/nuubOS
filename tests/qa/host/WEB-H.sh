@@ -103,7 +103,7 @@ if [ -x "$tb" ]; then
   timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=4000 --user-data-dir="$QA_RUN/web-h-profile" \
       --dump-dom "http://127.0.0.1:$dport/decompose.html" > "$dw/out.html" 2>/dev/null
   pids=""
-  timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=6000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile-i" \
+  timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=12000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile-i" \
       --dump-dom "http://127.0.0.1:$dport/interact.html#/themes/qa2" > "$dw/interact.html" 2>/dev/null & pids="$pids $!"
   timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=20000 --window-size=1600,1000 --user-data-dir="$QA_RUN/web-h-profile-t" \
       --dump-dom "http://127.0.0.1:$dport/tools.html#/themes/qa2" > "$dw/tools.html" 2>/dev/null & pids="$pids $!"

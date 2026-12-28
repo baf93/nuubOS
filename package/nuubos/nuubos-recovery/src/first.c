@@ -29,6 +29,7 @@
 #include <linux/i2c.h>
 #include <linux/i2c-dev.h>
 #include <linux/random.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,7 @@
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -594,6 +596,17 @@ static int attach(void)
 	sigaction(SIGTERM, &act, NULL);
 	sigaction(SIGINT, &act, NULL);
 	unlink(at(EARLY_PID));
+	/* Asleep for as long as Home runs, days maybe: its pidfd says when it
+	 * ends. (It looked every 100 ms, ten wakeups a second for nothing.) */
+	if (attached > 0) {
+		struct pollfd end = { .fd = (int)syscall(SYS_pidfd_open, (pid_t)attached, 0), .events = POLLIN };
+
+		if (end.fd >= 0) {
+			while (poll(&end, 1, -1) < 0 && errno == EINTR)
+				;
+			close(end.fd);
+		}
+	}
 	/* The code is written after the end; nobody left to write it: a crash. */
 	for (int gone = 0; !exists(EARLY_CODE); nanosleep(&tick, NULL)) {
 		if (attached > 0 && kill((pid_t)attached, 0) == 0)

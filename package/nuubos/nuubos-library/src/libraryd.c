@@ -485,11 +485,27 @@ static bool pathf(char *out, size_t size, const char *fmt, ...)
 	return n >= 0 && (size_t)n < size;
 }
 
+static long long monotonic_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 /* ROM folder of the games card while it is mounted, else "". Written by
  * the main thread only while no scan runs (start_scan). */
 static char sd2_roms[PATH_MAX];
 /* The games card can take new games (mounted read-write). */
 static bool sd2_writable;
+/* The card is in and still being checked, or not looked at yet (the start of
+ * the console): its games stay as the catalog has them. nuubos-storagectl asks
+ * for a SCAN once it knows. Until 2026-12-28 the start scan took them away and
+ * the next one brought them back (Discord: a FAT32 card ready at 6 s). */
+static bool sd2_pending;
+#ifndef SD2_LOOK_MS
+#define SD2_LOOK_MS 60000
+#endif
 
 /* Absolute path of a catalog path; false while its card is missing. */
 static bool rom_path(char *out, size_t size, const char *rel)
@@ -509,14 +525,18 @@ static void refresh_sd2_root(void)
 	char roms[PATH_MAX] = "";
 	bool mounted = false;
 	bool writable = false;
+	bool pending = false;
 	FILE *fp = fopen(SD2_STATUS, "r");
 
+	if (!fp)
+		pending = monotonic_ms() < SD2_LOOK_MS;
 	if (fp) {
 		while (fgets(line, sizeof(line), fp)) {
 			line[strcspn(line, "\r\n")] = '\0';
 			if (!strncmp(line, "SD2_STATE=", 10)) {
 				mounted = !strcmp(line + 10, "ready") || !strcmp(line + 10, "readonly");
 				writable = !strcmp(line + 10, "ready");
+				pending = !strcmp(line + 10, "checking");
 			}
 			else if (!strncmp(line, "SD2_PATH=", 9))
 				copy_text(mount, sizeof(mount), line + 9);
@@ -545,6 +565,7 @@ static void refresh_sd2_root(void)
 		log_msg("games card: %s", roms[0] ? roms : "none");
 	copy_text(sd2_roms, sizeof(sd2_roms), roms);
 	sd2_writable = writable && roms[0];
+	sd2_pending = pending;
 }
 
 static void mkdir_p(const char *path)
@@ -2347,7 +2368,7 @@ static bool reconcile(struct scan_result *scan)
 			absorbed++;
 			continue;
 		}
-		if (!g->seen && g->available) {
+		if (!g->seen && g->available && !(sd2_pending && rel_on_sd2(g->rel))) {
 			g->available = false;
 			gone++;
 		}
@@ -2389,14 +2410,6 @@ static void start_scan(void)
 	}
 	scanning = true;
 	log_msg("scan started");
-}
-
-static long long monotonic_ms(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 /* nuubUI is ready (or the wait timed out): the boot scan may run. */
@@ -4070,6 +4083,9 @@ static void handle_command(struct client *c, char *line)
 		}
 		char path[PATH_MAX];
 
+		/* Its card is ready, the scan that says so not started yet. */
+		if (sd2_pending && !scanning)
+			refresh_sd2_root();
 		/* The card may have gone since the last scan. */
 		if (!games[idx].available || !rom_path(path, sizeof(path), games[idx].rel) ||
 		    !regular_file(path)) {

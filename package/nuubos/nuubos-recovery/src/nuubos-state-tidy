@@ -1,0 +1,22 @@
+#!/bin/sh
+#
+# STATE is small (114 MB) and holds the settings, the accounts and the Wi-Fi
+# networks of the console: full, none of them is saved any more and nobody is
+# told. After the start: what an interrupted write left goes, and when little
+# is free the pictures that are downloaded again by themselves go too
+# (2026-12-28). Nothing of the user's is ever removed here.
+#
+#   nuubos-state-tidy [STATE]
+
+STATE="${1:-/state}"
+LOW_KB="${NUUBOS_STATE_LOW_KB:-20480}"
+
+[ -d "$STATE/users" ] || exit 0
+rm -f "$STATE"/users/*/secrets/raofflineproxy/proxy.json.tmp.*
+free="$(df -Pk "$STATE" | awk 'NR == 2 { print $4 }')"
+[ "${free:-$LOW_KB}" -lt "$LOW_KB" ] || exit 0
+for d in "$STATE"/users/*/secrets/raofflineproxy/image_cache; do
+    [ -d "$d" ] && rm -rf "$d"
+done
+[ -w /dev/kmsg ] && echo "nuubos-state-tidy: STATE had $free KB free, now $(df -Pk "$STATE" | awk 'NR == 2 { print $4 }')" > /dev/kmsg
+exit 0

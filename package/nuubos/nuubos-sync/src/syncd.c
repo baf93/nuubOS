@@ -1612,14 +1612,13 @@ static void stop_child(void)
 
 static void start_child(const char *user)
 {
-	char home[PATH_MAX], arg_home[PATH_MAX + 16], arg_key[160];
+	char home[PATH_MAX], arg_home[PATH_MAX + 16];
 	pid_t pid;
 
 	if (!cur.key[0])
 		return;
 	snprintf(home, sizeof(home), USERDATA_USERS "/%s/appdata/syncthing", user);
 	snprintf(arg_home, sizeof(arg_home), "--home=%s", home);
-	snprintf(arg_key, sizeof(arg_key), "--gui-apikey=%s", cur.key);
 	mkdir(GUI_DIR, 0700);
 	unlink(GUI_SOCKET);
 	pid = fork();
@@ -1628,7 +1627,7 @@ static void start_child(const char *user)
 	if (pid == 0) {
 		int log = open(RUN_ROOT "/syncthing.log", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 		char *argv[] = {
-			(char *)SYNCTHING_BIN, (char *)"serve", arg_home, arg_key,
+			(char *)SYNCTHING_BIN, (char *)"serve", arg_home,
 			(char *)"--no-browser", (char *)"--no-restart", (char *)"--no-upgrade",
 			(char *)"--gui-address=unix://" GUI_SOCKET, NULL,
 		};
@@ -1644,6 +1643,8 @@ static void start_child(const char *user)
 		clearenv();
 		setenv("PATH", "/usr/bin:/bin", 1);
 		setenv("HOME", home, 1);
+		/* Not an argument: those are in every process list. */
+		setenv("STGUIAPIKEY", cur.key, 1);
 		/* No ~/Sync default folder: nuubOS shares the user's folders. */
 		setenv("STNODEFAULTFOLDER", "1", 1);
 		setenv("STNOUPGRADE", "1", 1);

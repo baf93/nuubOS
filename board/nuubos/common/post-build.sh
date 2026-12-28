@@ -70,6 +70,9 @@ rm -f \
     "$TARGET_DIR/usr/share/nuubos/audio/system/restart.wav"
 # PPSSPP 2 has no tables of its own any more.
 rm -rf "$TARGET_DIR/usr/share/nuubos/emulation/system/PPSSPP/vfpu"
+# What the Vulkan headers bring for people who generate code from them (13 MB);
+# the drivers' icd.d beside it stays.
+rm -rf "$TARGET_DIR/usr/share/vulkan/registry"
 
 #
 # Modules of earlier kernel versions stay in TARGET_DIR after a kernel bump

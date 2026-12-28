@@ -106,6 +106,10 @@
       say(tsFocusItem().title === 'Fake Game 0', 'at the first card it stays');
       press('ArrowDown'); await wait(30);
       say(tsFocusItem().title === 'Fake Advance', 'down: the systems');
+      press('ArrowDown'); press('ArrowDown'); await wait(30);
+      say(tsFocusItem().title === 'Fake App' && view().includes('Fake Collection'), 'down again: the collections, the applications');
+      press('ArrowUp'); press('ArrowUp'); await wait(30);
+      say(tsFocusItem().title === 'Fake Advance', 'up: back to the systems');
       press('ArrowRight'); press('Enter'); await wait(300);
       say(TS.page === 'game_list' && view().includes('Only Super Game'), 'Enter: the games of that system');
       press('Enter'); await wait(60);

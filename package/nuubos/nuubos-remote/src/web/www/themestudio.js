@@ -453,44 +453,13 @@ function tsGameCard(o, colors, w, hh, u, lit, title, extra, ring, it) {
   return card;
 }
 
-/* A Home row's title in section_title's style. */
-function tsRowTitle(o, colors, text, u) {
-  const s = o ? tlComp(o, 'section_title').cur : {};
-  const ink = tsColor(s.color, colors) || colors.text;
-  const fill = tsColor(s.fill, colors);
-  const dc = tsColor(s.decoration_color, colors) || ink;
-  return h('div', { class: 'ts-rowtitle', style: `gap:${8 * u}px` },
-    h('span', { text: s.uppercase ? text.toUpperCase() : text,
-      style: `font-size:${(Number(s.size) || 17) * u}px;font-weight:${Number(s.weight) || 700};color:${ink};${tsFam(s.font)}`
-        + (Number(s.letter_spacing) ? `letter-spacing:${Number(s.letter_spacing) * u}px;` : '')
-        + (fill ? `background:${fill};padding:${2 * u}px ${6 * u}px;border-radius:${4 * u}px;` : '')
-        + (s.decoration === 'underline' ? `text-decoration:underline;text-decoration-color:${dc};text-underline-offset:${3 * u}px;` : '') }),
-    s.decoration === 'line' ? h('i', { style: `flex:1;height:${Math.max(1, u)}px;background:${dc}` }) : null);
-}
-
-/* The native content in a rectangle: rows of cards on Home, a grid of
- * games, the details or the saves. */
+/* The native content in a rectangle: a grid of games, the details or the
+ * saves (Home's rows: themehome.js). */
 function tsContent(bind, r, colors, k, o, e = {}) {
   const idx = tsIndex(e), on = tsLit(e);
   const box = h('div', { class: 'ts-content' });
   const s = colors.surface, a = colors.accent;
-  if (bind === 'rows' || bind === 'recent') {
-    const ch = Math.min(r.h * 0.5, 190 * k), cw = ch * (o && Number(tlComp(o, 'game_card').cur.aspect) || 0.75);
-    box.append(tsRowTitle(o, colors, C(0, 'Recently Played'), k));
-    const row = h('div', { class: 'ts-ph-row', style: `gap:${12 * k}px;padding-top:${8 * k}px` });
-    const first = Math.max(0, idx - Math.max(0, Math.floor(r.w * 0.96 / (cw + 12 * k)) - 1));
-    for (let i = first; i < first + 8; i++) {
-      const it = tsItemAt({ id: e.id, bind: 'recent' }, i);
-      if (it) row.append(tsGameCard(o, colors, cw, ch, k, on && i === idx, it.title, 'flex:none', undefined, it));
-    }
-    box.append(row);
-    const sys = h('div', { class: 'ts-ph-row', style: `gap:${10 * k}px;margin-top:${6 * k}px` });
-    for (let i = 0; i < 8; i++) {
-      const sh = Math.max(0, Math.min(70 * k, r.h - ch - 80 * k));
-      sys.append(h('div', { class: 'ts-ph-card', style: `position:relative;overflow:hidden;width:${110 * k}px;height:${sh}px;background:${s}` }, tsItemArt(((TS.games || {}).systems || [])[i], 110 * k, sh)));
-    }
-    box.append(h('div', { style: `margin-top:${10 * k}px` }, tsRowTitle(o, colors, C(840, 'Systems'), k)), sys);
-  } else if (bind === 'games' || bind === 'systems') {
+  if (bind === 'games' || bind === 'systems') {
     const cols = Math.max(2, Math.round(r.w / (110 * k)));
     const cw = (r.w - 10 * k * (cols - 1)) / cols;
     const grid = h('div', { class: 'ts-ph-grid', style: `gap:${10 * k}px;grid-template-columns:repeat(${cols}, 1fr);padding-top:${8 * k}px` });
@@ -714,7 +683,7 @@ function tsElementNode(o, e, r, colors, k, sample) {
     node.append(h('span', { style: `color:${ink};font-size:${fs}px;${e.uppercase ? 'text-transform:uppercase;' : ''}${e.weight ? 'font-weight:' + e.weight + ';' : ''}${tsFam(e.font)}${tsWordsCss(e, colors, fs, uk)}`, text: e.kind === 'clock' ? '12:34' : e.bind === 'user.name' ? 'Player' : tsBindWords(e.bind) ? tsBindWords(e.bind) : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
   } else if (e.kind === 'list') {
     const engine = (TS.page === 'home' && e.bind && e.bind !== 'rows') || tsLibEngine(e);
-    node.append(engine ? tsEngineContent(e, r, colors, k, TS_CLASSES[TS.cls][1] / 480, o)
+    node.append(tsIsRows(e) ? tsHomeRows(e, r, colors, k, o) : engine ? tsEngineContent(e, r, colors, k, TS_CLASSES[TS.cls][1] / 480, o)
       : tsContent(e.bind, { w: r.w * k, h: r.h * k }, colors, k * (TS_CLASSES[TS.cls][1] / 480), o, e));
     if (!sample) node.append(h('span', { class: 'ts-tag', text: tsListName(e) }));
   } else if (e.kind === 'save_preview') {
@@ -1438,7 +1407,8 @@ function tsLibEngine(e) {
 /* A list's name in the layers and on the stage: what it shows. */
 function tsListName(e) {
   if (tsLibEngine(e)) return T('tl_src_games') + ' · ' + T((TS_LAYOUTS.find(([v]) => v === e.layout) || [0, 'te_grid'])[1]);
-  if (TS.page !== 'home' || !e.bind || e.bind === 'rows') return T('ts_content');
+  if (TS.page !== 'home') return T('ts_content');
+  if (tsIsRows(e)) return T('tl_src_rows');
   const src = (TS_SOURCES.find(([v]) => v === e.bind) || [0, 'ts_content'])[1];
   return T(src) + (e.layout && e.layout !== 'carousel' ? ' · ' + T((TS_LAYOUTS.find(([v]) => v === e.layout) || [0, 'te_carousel'])[1]) : '');
 }

@@ -1,0 +1,115 @@
+From: nuubOS <noreply@nuubos>
+Subject: [PATCH] A limit for what is kept
+
+The data lies on STATE (114 MB for the whole console, 1 KB blocks: on
+USERDATA each picture would take 128 KB). One user had 4615 pictures, 20 MB,
+and nothing ever removed one; with the partition full proxy.json was not
+written any more and its cut copy stayed. Now 12 MB of pictures at most, none
+fetched below 16 MB free, the cut copy removed, proxy.json without
+indentation, 256 KB of log.
+---
+diff --color -ru a/linux/raofflineproxy/config.py b/linux/raofflineproxy/config.py
+--- a/linux/raofflineproxy/config.py	2026-12-28 18:19:03.142635016 +0100
++++ b/linux/raofflineproxy/config.py	2026-12-28 18:19:03.158913534 +0100
+@@ -330,7 +330,7 @@
+     else:
+         handler = logging.handlers.RotatingFileHandler(
+             str(LOG_FILE),
+-            maxBytes=2 * 1024 * 1024,
++            maxBytes=256 * 1024,
+             backupCount=1,
+             encoding="utf-8",
+         )
+diff --color -ru a/linux/raofflineproxy/image_cache.py b/linux/raofflineproxy/image_cache.py
+--- a/linux/raofflineproxy/image_cache.py	2026-12-28 18:19:03.140384246 +0100
++++ b/linux/raofflineproxy/image_cache.py	2026-12-28 18:19:03.159419644 +0100
+@@ -50,6 +50,46 @@
+ GAMES_DIR = IMAGE_CACHE_DIR / "games"
+ STATIC_DIR = IMAGE_CACHE_DIR / "static"
+ STATIC_SHARDS = 256
++# nuubOS: the cache lies on a small partition shared with the settings of every user. The
++# oldest pictures go when it is full; none is fetched while the partition is nearly full.
++CACHE_LIMIT_BYTES = 12 * 1024 * 1024
++FREE_AT_LEAST_BYTES = 16 * 1024 * 1024
++_cache_size_lock = threading.Lock()
++_cache_size: int | None = None
++
++
++def _disk_bytes(stat: os.stat_result) -> int:
++    return stat.st_blocks * 512
++
++
++def _room_for_images() -> bool:
++    disk = os.statvfs(CONFIG_DIR)
++    return disk.f_bavail * disk.f_frsize >= FREE_AT_LEAST_BYTES
++
++
++def _count_image(path: Path) -> None:
++    """Adds a new file to the known size and makes room, down to three quarters of the limit."""
++    global _cache_size
++    with _cache_size_lock:
++        if _cache_size is not None:
++            _cache_size += _disk_bytes(path.stat())
++            if _cache_size <= CACHE_LIMIT_BYTES:
++                return
++        files = []
++        for file in IMAGE_CACHE_DIR.rglob("*"):
++            with contextlib.suppress(OSError):
++                if file.is_file():
++                    stat = file.stat()
++                    files.append((stat.st_mtime, _disk_bytes(stat), file))
++        _cache_size = sum(size for _, size, _ in files)
++        if _cache_size <= CACHE_LIMIT_BYTES:
++            return
++        for _, size, file in sorted(files, key=lambda f: f[0]):
++            if _cache_size <= CACHE_LIMIT_BYTES * 3 // 4:
++                break
++            with contextlib.suppress(OSError):
++                file.unlink()
++                _cache_size -= size
+ 
+ IMAGE_PATH_PREFIXES = ("/Badge/", "/Images/", "/UserPic/")
+ 
+@@ -205,12 +245,15 @@
+         clean_path = image_path.lstrip("/").split("?", 1)[0]
+         target = resolve_cached_static_asset(clean_path) or sharded_static_path(clean_path)
+         if not target.exists():
++            if not _room_for_images():
++                return
+             target.parent.mkdir(parents=True, exist_ok=True)
+             tmp = target.with_suffix(target.suffix + ".tmp")
+             try:
+                 tmp.write_bytes(_fetch_image(url, user_agent))
+                 tmp.rename(target)
+                 tmp = None
++                _count_image(target)
+             finally:
+                 if tmp is not None:
+                     tmp.unlink(missing_ok=True)
+diff --color -ru a/linux/raofflineproxy/storage.py b/linux/raofflineproxy/storage.py
+--- a/linux/raofflineproxy/storage.py	2026-12-28 18:19:03.144848109 +0100
++++ b/linux/raofflineproxy/storage.py	2026-12-28 18:19:03.159273846 +0100
+@@ -381,12 +381,17 @@
+         temp_path = self._json_path.with_suffix(
+             f"{self._json_path.suffix}.tmp.{os.getpid()}"
+         )
+-        with temp_path.open("w", encoding="utf-8") as handle:
+-            json.dump(self._json_state, handle, indent=2, sort_keys=True)
+-            handle.write("\n")
+-            handle.flush()
+-            os.fsync(handle.fileno())
+-        temp_path.replace(self._json_path)
++        try:
++            with temp_path.open("w", encoding="utf-8") as handle:
++                json.dump(self._json_state, handle, separators=(",", ":"), sort_keys=True)
++                handle.write("\n")
++                handle.flush()
++                os.fsync(handle.fileno())
++            temp_path.replace(self._json_path)
++        except OSError:
++            # nuubOS: a cut file on a full partition would keep it full.
++            temp_path.unlink(missing_ok=True)
++            raise
+         self._fsync_dir_best_effort(self._json_path.parent)
+ 
+     @staticmethod

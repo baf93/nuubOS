@@ -32,6 +32,7 @@ define NUUBOS_RECOVERY_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/S04nuubos-dram-blob $(TARGET_DIR)/etc/init.d/S04nuubos-dram-blob
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-diag $(TARGET_DIR)/usr/bin/nuubos-diag
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-diag-persist $(TARGET_DIR)/usr/libexec/nuubos-diag-persist
+	$(INSTALL) -D -m 0755 $(@D)/nuubos-state-tidy $(TARGET_DIR)/usr/libexec/nuubos-state-tidy
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-errlog $(TARGET_DIR)/usr/libexec/nuubos-errlog
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-ioprio $(TARGET_DIR)/usr/libexec/nuubos-ioprio
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-first $(TARGET_DIR)/usr/sbin/nuubos-first

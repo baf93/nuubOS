@@ -24,7 +24,7 @@
       tsEdit((x) => { x.fonts = { title: 'fonts/probe-title.ttf' }; }); await wait(40);
       for (const sc of TS_SCENES) {
         tsScene(sc.id); await wait(60);
-        for (const p of (typeof tsScenePartsNow === 'function' ? tsScenePartsNow(sc) : sc.parts)) {
+        for (const p of sc.parts) {
           const fields = TL_SCHEMA[p];
           if (!fields) continue;
           for (const f of fields) {

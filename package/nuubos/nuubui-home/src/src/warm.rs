@@ -56,6 +56,28 @@ pub fn wait_for(socket: &str) {
     }
 }
 
+/* The SD2 card is still being checked (a FAT32 card pulled out in use takes
+ * seconds) or was not looked at yet: a game on it, or any game with saves on
+ * it, waits under its loading screen instead of being refused. Not on the
+ * UI's thread. */
+pub fn wait_for_card(on_card: bool) {
+    let read = |f: &str| std::fs::read_to_string(format!("/run/nuubos/storage/{f}")).unwrap_or_default();
+    let booting = || std::path::Path::new("/run/nuubos/booting").exists();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while card_awaited(on_card, &read("sd2.status"), &read("data.status"), booting()) && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+fn card_awaited(on_card: bool, sd2: &str, data: &str, booting: bool) -> bool {
+    let line = |l: &str| sd2.lines().chain(data.lines()).any(|x| x == l);
+    let saves = data.lines().any(|l| l.strip_prefix("DATA_ON=").is_some_and(|v| !v.is_empty()));
+    if !on_card && !saves { return false; }
+    if sd2.is_empty() { return booting; }
+    /* Ready: the folders of the saves follow a moment later. */
+    line("SD2_STATE=checking") || (saves && booting && line("SD2_STATE=ready") && line("DATA_STATE=offline"))
+}
+
 /* Home starts while USERDATA is still being checked and mounted: to be
  * called before anything of it is read (covers, a theme the user installed),
  * and only then: what Home keeps on STATE and what comes with the system do
@@ -75,7 +97,18 @@ pub fn storage() {
 
 #[cfg(test)]
 mod tests {
-    use super::{library_of, on_userdata, start_files, theme_of, user_of};
+    use super::{card_awaited, library_of, on_userdata, start_files, theme_of, user_of};
+    #[test]
+    fn a_launch_waits_for_the_games_card() {
+        let (checking, ready) = ("SD2_SLOT=1\nSD2_STATE=checking\n", "SD2_SLOT=1\nSD2_STATE=ready\n");
+        let (none, away, here) = ("DATA_ON=\nDATA_STATE=none\n", "DATA_ON=saves\nDATA_STATE=offline\n", "DATA_ON=saves\nDATA_STATE=online\n");
+        assert!(card_awaited(true, checking, none, false) && !card_awaited(false, checking, none, true));
+        assert!(card_awaited(false, checking, away, false), "its saves are on the card");
+        assert!(card_awaited(true, "", "", true) && !card_awaited(true, "", "", false));
+        assert!(card_awaited(false, ready, away, true) && !card_awaited(false, ready, here, true));
+        /* Another card, or none: told at once. */
+        assert!(!card_awaited(true, ready, away, false) && !card_awaited(true, "SD2_STATE=empty\n", away, true));
+    }
     #[test]
     fn what_waits_for_the_card() {
         assert!(on_userdata("/userdata/themes/a/compiled/tokens.conf") && on_userdata("/media/sd2/x.png"));
