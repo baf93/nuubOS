@@ -118,6 +118,19 @@ nuubos_exfat_prepare()
     fsck.exfat -p "$device"
     fsck_rc=$?
 
+    #
+    # -p gives up on a damaged boot region (its copy is good after a power
+    # cut in the middle of a write): the games would look gone. -y repairs it.
+    #
+    case "$fsck_rc" in
+        0|1)
+            ;;
+        *)
+            fsck.exfat -y "$device"
+            fsck_rc=$?
+            ;;
+    esac
+
     case "$fsck_rc" in
         0|1)
             ;;

@@ -1644,7 +1644,8 @@ static void notification(const char *line)
 		start_signal(SHAPE_UNLINK, event, scale(ROLE_NEUTRAL, 0.7f), 1, 950, 0, 0, 0);
 	else if ((strcmp(event, "wifi.lost") == 0 ||
 		  strcmp(event, "storage.sd2.readonly") == 0 ||
-		  strcmp(event, "storage.sd2.unreadable") == 0) && on(SIG_CONNECTIONS))
+		  strcmp(event, "storage.sd2.unreadable") == 0 ||
+		  strcmp(event, "storage.sd1.unreadable") == 0) && on(SIG_CONNECTIONS))
 		start_signal(SHAPE_UNLINK, event, ROLE_WARNING, 2, 950, 0, 0, 0);
 	else if (strcmp(event, "stream.pair.failed") == 0 && on(SIG_CONNECTIONS))
 		start_signal(SHAPE_PULSE, event, ROLE_ERROR, 3, 1200, 2, 0, 0);

@@ -34,6 +34,7 @@
  *   storage.sd2.ejected
  *   storage.sd2.readonly    name=
  *   storage.sd2.unreadable
+ *   storage.sd1.unreadable
  *   storage.sd2.formatted
  *   game.state.saved        [slot=]   (no slot: automatic slot)
  *   game.state.loaded       [slot=]

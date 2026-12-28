@@ -224,6 +224,18 @@ publish_user_view()
     ' /proc/mounts
 }
 
+# Home comes up without games: say why (Home would look emptied).
+tell_when_ui_is_ready()
+{
+    I=0
+    while [ ! -e /run/nuubos/ui-ready ] && [ "$I" -lt 120 ]; do
+        sleep 0.5
+        I=$((I + 1))
+    done
+    sleep 2
+    nuubos-notifyctl post storage.sd1 storage.sd1.unreadable
+} </dev/null >/dev/null 2>&1
+
 write_status()
 {
     ACTION="$1"
@@ -308,6 +320,7 @@ detect_and_select()
     }
 
     write_status REPAIR_TF1 0
+    tell_when_ui_is_ready &
     return 0
 }
 

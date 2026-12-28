@@ -2349,6 +2349,9 @@ fn toast_view(ui: &QuickMenuWindow, n: &Notification) -> Option<ToastView> {
         "storage.sd2.readonly" => (ICON_STORAGE, SEVERITY_WARNING, tr(ui, 944, "SD2 is read-only"), n.text("name").to_owned(), -1),
         "storage.sd2.unreadable" => (ICON_FAILED, SEVERITY_WARNING, tr(ui, 957, "SD2 can't be read"),
             tr(ui, 952, "You can format it in Settings › System › Storage"), -1),
+        /* The system card's own games folder (S05nuubos-storage). */
+        "storage.sd1.unreadable" => (ICON_FAILED, SEVERITY_ERROR, tr(ui, 1616, "SD1 can't be read"),
+            tr(ui, 1617, "Your games may still be on it. Check the card on a computer."), -1),
         "storage.sd2.formatted" => (ICON_DONE, SEVERITY_SUCCESS, tr(ui, 971, "SD2 formatted"), String::new(), -1),
         /* The daily update check (nuubos-update-auto). */
         "update.available" => (ICON_DONE, SEVERITY_INFO,
