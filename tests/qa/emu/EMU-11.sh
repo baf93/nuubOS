@@ -2,6 +2,7 @@
 # level: nightly
 # layer: D
 # needs: qa-profile fixtures evdev-press drm-grab
+# games: psp
 # timeout: 120
 # covers: system:psp
 # PPSSPP's SDL pad sends L and R as buttons its own default map does not wait

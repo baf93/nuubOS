@@ -114,6 +114,16 @@ check('fold: all of them', x('fold').stdout == b'3\n' and sorted(os.listdir(d)) 
 check('fold loses nothing', [get(k) for k in ('Mario', 'Zelda', 'Other')] == [b'title=restored\n', b'title=file Zelda\n', b'title=file Other\n'])
 check('fold again: nothing to do', x('fold').stdout == b'0\n' and get('Zelda') == b'title=file Zelda\n')
 
+# A pack that is there and cannot be read (a card error, no permission): nobody
+# writes it, its sheets come back with it.
+if os.getuid():
+    before = open(pack, 'rb').read(); os.chmod(pack, 0)
+    open(d + '/Late.txt', 'w').write('title=late\n')
+    check('unreadable: nothing stored over it', x('put', 'Zelda', data=b'x').returncode == 1)
+    check('unreadable: not folded', x('fold').stdout == b'-1\n' and os.path.exists(d + '/Late.txt'))
+    os.chmod(pack, 0o644); os.remove(d + '/Late.txt')
+    check('unreadable: still whole', open(pack, 'rb').read() == before)
+
 # Shared by Syncthing: one file per game, no pack.
 os.mkdir(root + '/.stfolder')
 x('put', 'New', data=b'title=new\n')

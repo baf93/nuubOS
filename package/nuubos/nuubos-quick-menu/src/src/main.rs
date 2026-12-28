@@ -2369,6 +2369,8 @@ fn toast_view(ui: &QuickMenuWindow, n: &Notification) -> Option<ToastView> {
          * (S99nuubos-diagnostics at the next start). */
         "diagnostics.bundle.saved" => (ICON_DONE, SEVERITY_SUCCESS, tr(ui, 502, "Report saved"),
             n.text("path").rsplit('/').next().unwrap_or("").to_owned(), -1),
+        "game.no_saving" => (ICON_STORAGE, SEVERITY_WARNING, tr(ui, 1622, "Games may not be saved"),
+            tr(ui, 1623, "The SD card is full or read-only"), -1),
         "game.storage_lost" => (ICON_STORAGE, SEVERITY_WARNING, tr(ui, 961, "SD2 removed: game saved and closed"), String::new(), -1),
         _ => return None,
     };

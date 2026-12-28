@@ -11,7 +11,7 @@ qa_fixtures_setup() {
     "$QA_ROOT/fixtures/fetch.sh" >/dev/null || { echo "fetch.sh failed"; return 1; }
     "$QA_ROOT/fixtures/src/build.sh" >/dev/null || { echo "fixtures/src/build.sh failed (self-built test ROMs)"; return 1; }
     remote 'grep -v "^#" /userdata/library/catalog.tsv' | sort > "$QA_RUN/catalog.before"
-    (cd "$fx" && ls) > "$QA_RUN/fixtures"
+    (cd "$fx" && ls) | { [ -n "${QA_GAMES:-}" ] && grep -xF "$(tr -s ' ' '\n' <<<"$QA_GAMES" | sed '/^$/d')" || cat; } > "$QA_RUN/fixtures"
     while read -r s; do
         remote "mkdir -p '/userdata/roms/$s/qa-fixtures'" </dev/null
         (cd "$fx/$s" && tar cf - .) | remote "tar xf - -C '/userdata/roms/$s/qa-fixtures'"

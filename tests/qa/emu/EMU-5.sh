@@ -2,6 +2,7 @@
 # level: rc
 # layer: D
 # needs: qa-profile fixtures qa-sock
+# games: nds snes
 # timeout: 300
 # covers: daemon:emud:NDS_LAYOUT daemon:emud:NDS_CORNER daemon:emud:NDS_AUTOSWAP daemon:emud:HOTKEY daemon:emud:MENU daemon:emud:ADVANCED daemon:emud:OVERLAY_TEXT daemon:emud:RESET_RETROARCH daemon:emud:STORAGE_LOST
 qa_needs qa-sock

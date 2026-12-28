@@ -194,6 +194,16 @@ for t in "${SELECTED[@]}"; do
             >>"$QA_RUN/logs/qa-profile.log" 2>&1 || { echo "  FAIL QA profile setup (logs/qa-profile.log)"; RESULT[$id]=FAIL; FAIL=$((FAIL+1)); continue; }
     fi
     if [[ " $needs " == *" fixtures "* ]] && [ ! -f "$QA_RUN/fixtures" ]; then
+        # Only the test games of the systems the selected tests name ("# games:",
+        # none named: all of them): the console's card is written less.
+        QA_GAMES=""
+        for g in "${SELECTED[@]}"; do
+            [[ " $(header "$QA_ROOT/$g" needs) " == *" fixtures "* ]] || continue
+            gs="$(header "$QA_ROOT/$g" games)"
+            [ -n "$gs" ] || { QA_GAMES=""; break; }
+            QA_GAMES="$QA_GAMES $gs"
+        done
+        export QA_GAMES
         bash -c "source '$PROFILE_FILE'; source '$QA_ROOT/lib/qa.sh'; source '$QA_ROOT/lib/fixtures.sh'; qa_fixtures_setup" \
             >>"$QA_RUN/logs/fixtures.log" 2>&1 || { echo "  FAIL test games setup (logs/fixtures.log)"; RESULT[$id]=FAIL; FAIL=$((FAIL+1)); continue; }
     fi

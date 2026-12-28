@@ -54,6 +54,8 @@ LOG=/userdata/logs/nuubos-backup.log
 SD1_BASE=/userdata/nuubos-backup
 ITEMS_ALL="saves states library screenshots bios covers"
 KEEP_VERSIONS=3
+USERDATA=/userdata
+MOUNTS=/proc/mounts
 DAY=86400
 
 job() { [ -n "${NUUBOS_JOB_ID:-}" ]; }
@@ -217,7 +219,12 @@ lock()
 mirror()
 {
     src="$1"; dest="$2"; shift 2
-    [ -d "$src" ] || { rm -rf "$DATA/$dest"; return 0; }
+    if [ ! -d "$src" ]; then
+        # Deleted here: kept with this run's versions, like a deleted file.
+        [ -d "$DATA/$dest" ] || return 0
+        mkdir -p "$(dirname "$VERSION/$dest")" && mv "$DATA/$dest" "$VERSION/$dest"
+        return
+    fi
     mkdir -p "$DATA/$dest" || return 1
     rsync -rt --modify-window=2 --omit-dir-times --delete \
         --backup --backup-dir="$VERSION/$dest" \
@@ -240,6 +247,9 @@ backup_run()
     [ "$mode" = manual ] || [ "$mode" = update ] || enabled || { echo "@result off"; exit 0; }
     base="$(dest_base)"
     [ -n "$base" ] || fail card
+    # SD1's data not mounted (damaged): everything would look deleted, and the
+    # backup, the only copy left, would be emptied (audit 2026-12-28).
+    grep -q " $USERDATA " "$MOUNTS" || fail userdata
     lock || fail busy
     root="$base/$(sid)"
     [ -n "$(sid)" ] || fail device

@@ -100,6 +100,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -238,6 +239,10 @@
  * ship in the image, the program it runs is the user's, so it runs in the
  * same sandbox. A user folder of the same id wins. */
 #define SYS_EMULATORS "/usr/share/nuubos/emulators"
+/* Less than this free: some systems' states alone take as much. */
+#ifndef SAVES_MIN_FREE
+#define SAVES_MIN_FREE (32ULL * 1024 * 1024)
+#endif
 #ifndef PORTS_SOCKET
 #define PORTS_SOCKET RUN_ROOT "/portsd.sock"
 #endif
@@ -1454,6 +1459,27 @@ static void notify_storage_lost(void)
 
 	nuubos_notify_begin(&n, "POST", "game.session", "game.storage_lost");
 	(void)nuubos_notify_send(&n);
+}
+
+/* The game's saves and states have nowhere to go: said before playing, not
+ * after hours of it (audit 2026-12-28). exFAT turns read-only by itself after
+ * an error. */
+static void notify_no_saving(void)
+{
+	struct nuubos_notify n;
+
+	nuubos_notify_begin(&n, "POST", "game.session", "game.no_saving");
+	(void)nuubos_notify_send(&n);
+}
+
+static bool can_save(const char *dir)
+{
+	struct statvfs v;
+
+	if (statvfs(dir, &v) != 0)
+		return true;
+	return !(v.f_flag & ST_RDONLY) &&
+	       (unsigned long long)v.f_bavail * v.f_frsize >= SAVES_MIN_FREE;
 }
 
 static void notify_slot(int slot)
@@ -5726,6 +5752,12 @@ static void handle_ra_reply(char *line)
 			finish_pending(strcmp(result, "OK") == 0);
 		return;
 	}
+	if (!strcmp(line, "SAVE_FAILED")) {
+		/* RetroArch patch 0021: the old save is still there. */
+		log_msg("emud: retroarch could not write a save");
+		notify_no_saving();
+		return;
+	}
 	if (!strcmp(line, "CHEATS_LOAD FAILED") || !strcmp(line, "NETPLAY_STOP FAILED") ||
 	    !strcmp(line, "SET_CORE_OPTION FAILED")) {
 		log_msg("emud: retroarch refused %s", line);
@@ -7292,6 +7324,10 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	    mkdir_p(DOWNLOADED_CORES) != 0 || mkdir_p(CACHE_DIR) != 0 ||
 	    mkdir_p(BIOS_DIR) != 0)
 		return "storage";
+	if (!can_save(saves) || !can_save(session.states_dir)) {
+		log_msg("emud: %s full or read-only", saves);
+		notify_no_saving();
+	}
 	/* A user emulator: portsd runs it in the ports sandbox with these
 	 * folders; the session is portsd's (Quick Menu pause/quit, play time). */
 	if (user_emu) {

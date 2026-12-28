@@ -26,6 +26,10 @@ export NUUBOS_SCRAPER="$T/scraper"
 sh "$here/../src/nuubos-state-tidy" "$T" "$U"
 ck "USERDATA not mounted: nothing done" '[ -e "$A/.cache/mesa_shader_cache/ab/cd" ] && [ ! -e "$T/scraper.log" ]'
 echo "/dev/x $U exfat rw 0 0" > "$T/mounts"
+mkdir -p "$T/none/update"; echo b > "$T/none/update/trying"
+NUUBOS_MOUNTS="$T/mounts" sh "$here/../src/nuubos-state-tidy" "$T/none" "$U"
+ck "an update on trial: the sheets are not touched" '[ ! -e "$T/scraper.log" ]'
+rm "$T/none/update/trying"
 NUUBOS_MOUNTS="$T/mounts" sh "$here/../src/nuubos-state-tidy" "$T/none" "$U"
 ck "the old caches go" '[ -z "$(find "$U/users" "$U/cache" "$U/roms/ports/.nuubos" "$U/roms/ports/.nuubos-home" -name mesa_shader_cache)" ]'
 ck "parts past the fourth go" '[ -z "$(find "$U" -name part4 -o -name part10 -o -name part49)" ]'

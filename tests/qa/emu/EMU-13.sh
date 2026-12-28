@@ -2,6 +2,7 @@
 # level: nightly
 # layer: D
 # needs: qa-profile fixtures latency-probe
+# games: psp
 # timeout: 240
 # covers: system:psp
 # Two bugs made PSP games silent (user, 2026-12-25): SDL3 restarted the sound

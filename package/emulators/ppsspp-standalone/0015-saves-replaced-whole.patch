@@ -1,0 +1,105 @@
+From: nuubOS
+Subject: [PATCH] The game's saves are replaced whole
+
+A save file was emptied, then written: a full card or a power cut in between
+left neither the old save nor the new one. Now it goes to a new file, onto the
+card, and takes the old one's place; PARAM.SFO follows the data. "SAVE_FAILED"
+on stdout tells the emulation service, once.
+
+---
+--- a/Core/Dialog/SavedataParam.cpp	2026-12-28 20:34:57.312909034 +0100
++++ b/Core/Dialog/SavedataParam.cpp	2026-12-28 20:41:55.534577385 +0100
+@@ -17,12 +17,15 @@
+ 
+ #include <algorithm>
+ #include <memory>
++#include <fcntl.h>
++#include <unistd.h>
+ #include "Common/Log.h"
+ #include "Common/Data/Text/I18n.h"
+ #include "Common/Serialize/Serializer.h"
+ #include "Common/Serialize/SerializeFuncs.h"
+ #include "Common/System/OSD.h"
+ #include "Common/StringUtils.h"
++#include "Common/File/FileUtil.h"
+ #include "Core/Config.h"
+ #include "Core/Reporting.h"
+ #include "Core/System.h"
+@@ -90,8 +93,45 @@
+ 		return result != 0;
+ 	}
+ 
++	// nuubOS: the old save stays until the new one is whole on the card. It was
++	// emptied first: a full card or a power cut then left nothing of either.
++	bool ReplacePSPFile(const std::string &filename, const u8 *data, SceSize dataSize)
++	{
++		if (!startsWith(filename, savePath))
++			return false;
++		const Path path = GetSysDirectory(DIRECTORY_SAVEDATA) / filename.substr(savePath.size());
++		if (path.Type() != PathType::NATIVE)
++			return false;
++		const Path temp = path.WithExtraExtension(".tmp");
++		bool ok = File::WriteDataToFile(false, data, dataSize, temp);
++		if (ok) {
++			const int fd = open(temp.c_str(), O_RDONLY | O_CLOEXEC);
++			ok = fd >= 0 && fsync(fd) == 0;
++			if (fd >= 0)
++				close(fd);
++		}
++		ok = ok && File::Rename(temp, path);
++		if (!ok)
++			unlink(temp.c_str());
++		return ok;
++	}
++
+ 	bool WritePSPFile(const std::string &filename, const u8 *data, SceSize dataSize)
+ 	{
++		if (startsWith(filename, savePath)) {
++			if (ReplacePSPFile(filename, data, dataSize))
++				return true;
++			ERROR_LOG(Log::sceUtility, "'%s' not written, the old one stays", filename.c_str());
++			// The emulation service tells the user (emud).
++			static bool told = false;
++			if (!told) {
++				told = true;
++				// Not stdio: the libretro build replaces it with its own files.
++				if (write(STDOUT_FILENO, "SAVE_FAILED\n", 12) < 0)
++					told = false;
++			}
++			return false;
++		}
+ 		int handle = pspFileSystem.OpenFile(filename, (FileAccess)(FILEACCESS_WRITE | FILEACCESS_CREATE | FILEACCESS_TRUNCATE));
+ 		if (handle < 0)
+ 			return false;
+@@ -568,11 +608,6 @@
+ 			UpdateHash(sfoData, (int)sfoSize, offset, DetermineCryptMode(param));
+ 	}
+ 
+-	ClearSFOCache();
+-	WritePSPFile(sfopath, sfoData, (SceSize)sfoSize);
+-	delete[] sfoData;
+-	sfoData = nullptr;
+-
+ 	if(param->dataBuf.IsValid())	// Can launch save without save data in mode 13
+ 	{
+ 		std::string fileName = GetFileName(param);
+@@ -602,12 +637,19 @@
+ 			if (!WritePSPFile(filePath, data_, saveSize)) {
+ 				ERROR_LOG(Log::sceUtility, "Error writing file %s", filePath.c_str());
+ 				delete[] cryptedData;
++				delete[] sfoData;
+ 				return SCE_UTILITY_SAVEDATA_ERROR_SAVE_MS_NOSPACE;
+ 			}
+ 		}	
+ 		delete[] cryptedData;
+ 	}
+ 
++	// nuubOS: after the data: when that has no room, the old pair stays whole.
++	ClearSFOCache();
++	WritePSPFile(sfopath, sfoData, (SceSize)sfoSize);
++	delete[] sfoData;
++	sfoData = nullptr;
++
+ 	// SAVE ICON0
+ 	if (param->icon0FileData.buf.IsValid()) {
+ 		std::string icon0path = dirPath + "/" + ICON0_FILENAME;

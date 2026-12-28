@@ -1665,6 +1665,7 @@ static void notification(const char *line)
 		  strcmp(event, "game.screenshot.failed") == 0 ||
 		  strcmp(event, "game.failed") == 0 ||
 		  strcmp(event, "game.storage_lost") == 0 ||
+		  strcmp(event, "game.no_saving") == 0 ||
 		  strcmp(event, "stream.failed") == 0) && on(SIG_GAMES))
 		start_signal(SHAPE_PULSE, event, ROLE_ERROR, 3, 1200, 2, 0, 0);
 

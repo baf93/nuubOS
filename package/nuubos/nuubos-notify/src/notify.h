@@ -44,6 +44,7 @@
  *   game.fastforward        state=on|off
  *   game.failed             reason=start|crash
  *   game.storage_lost                  (its games card went away: saved and closed)
+ *   game.no_saving                     (the card is full or read-only: nothing is saved)
  *   game.screenshot.saved              (screenshot written)
  *   game.screenshot.failed
  *   media.failed                       (playback could not start / ended in error)

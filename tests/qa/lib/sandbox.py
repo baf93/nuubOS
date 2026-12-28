@@ -16,6 +16,11 @@ QA = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(QA))
 TARGET = os.path.join(REPO, 'output/h700/target')
 CACHE = os.path.join(REPO, '.cache/nuubos/qa-daemons')
+# QA_SANITIZE=1: the daemons with AddressSanitizer and UndefinedBehaviorSanitizer;
+# what they find is in QA_SANITIZE_LOG (default .cache/nuubos/sanitize), a file per process.
+SANITIZE = os.environ.get('QA_SANITIZE') == '1'
+if SANITIZE:
+    CACHE += '-san'
 
 LIBS = {  # include -> pkg-config name / linker flags
     'dbus/dbus.h': 'dbus-1', 'curl/curl.h': 'libcurl', 'pipewire/pipewire.h': 'libpipewire-0.3',
@@ -62,6 +67,7 @@ def build(name):
     cmd = ['gcc', '-std=gnu11', '-O1', '-D_GNU_SOURCE', '-w', '-I' + os.path.dirname(shim), '-I' + os.path.dirname(src),
            # Headers the package's .mk copies from another package.
            '-iquote', os.path.join(REPO, 'package/nuubos/nuubos-status/src')] + \
+          (['-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if SANITIZE else []) + \
           srcs + ['-o', exe, '-lm', '-lpthread'] + libs + flags
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
@@ -155,8 +161,17 @@ class Daemon:
             os.chmod(f, 0o755)
         self.bin = self.path('qa-bin')
         os.makedirs(self.bin, exist_ok=True)
+        if os.path.exists(self.bin + '/qa-daemon'):  # a restart: the old one may still be ending
+            os.unlink(self.bin + '/qa-daemon')
         shutil.copy(exe, self.bin + '/qa-daemon')
-        argv += ['--ro-bind', self.bin, '/qa', '/qa/qa-daemon']
+        argv += ['--ro-bind', self.bin, '/qa']
+        if SANITIZE:
+            log = os.environ.get('QA_SANITIZE_LOG') or os.path.join(REPO, '.cache/nuubos/sanitize')
+            os.makedirs(log, exist_ok=True)
+            argv += ['--bind', log, '/sanitize',
+                     '--setenv', 'ASAN_OPTIONS', 'detect_leaks=0:log_path=/sanitize/%s.asan' % self.name,
+                     '--setenv', 'UBSAN_OPTIONS', 'print_stacktrace=1:log_path=/sanitize/%s.ubsan' % self.name]
+        argv += ['/qa/qa-daemon']
         # A private system bus (its own dbus-daemon, outside the sandbox) for
         # daemons that use D-Bus.
         self.bus = None

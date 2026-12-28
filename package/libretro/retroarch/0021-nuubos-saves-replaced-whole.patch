@@ -1,0 +1,272 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] nuubos: a save or a state never written over the one there is
+
+RetroArch truncates the file and writes it again: the save of the game every
+10 seconds while it changes and at the end, a state in its slot. On a full
+card, or with the power lost at that moment, the old one was gone and the new
+one not there; a write that failed when the file was closed was not even
+noticed. Now path.tmp, checked and synced, takes its place, and nuubos-emud
+hears of a failure (SAVE_FAILED). A save equal to the one on the card is not
+written again.
+---
+--- a/content.h	2026-12-28 20:28:36.175472467 +0100
++++ b/content.h	2026-12-28 20:28:36.200930587 +0100
+@@ -78,6 +78,11 @@
+ void content_wait_for_load_state_task(void);
+ 
+ /* Copy a save state. */
++/* nuubOS: path.tmp, whole and on the card, takes the place of path; false
++ * (path untouched, path.tmp removed) when ok is false or it could not. */
++bool nuubos_replace_file(const char *path, bool ok);
++void nuubos_save_failed(void);
++
+ bool content_rename_state(const char *origin, const char *dest);
+ 
+ /* Undoes the last load state operation that was done */
+--- a/libretro-common/streams/file_stream.c	2026-12-28 20:28:36.170290318 +0100
++++ b/libretro-common/streams/file_stream.c	2026-12-28 20:28:36.200847497 +0100
+@@ -650,7 +650,10 @@
+       return false;
+    ret = filestream_write(file, data, size);
+    if (filestream_close(file) != 0)
++   {
+       free(file);
++      return false;
++   }
+    return (ret == size);
+ }
+ 
+--- a/libretro-common/vfs/vfs_implementation.c	2026-12-28 20:28:36.164355875 +0100
++++ b/libretro-common/vfs/vfs_implementation.c	2026-12-28 20:28:36.200694892 +0100
+@@ -627,6 +627,8 @@
+ 
+ int retro_vfs_file_close_impl(libretro_vfs_implementation_file *stream)
+ {
++   int ret = 0;
++
+    if (!stream)
+       return -1;
+ 
+@@ -640,8 +642,9 @@
+ 
+    if ((stream->hints & RFILE_HINT_UNBUFFERED) == 0)
+    {
+-      if (stream->fp)
+-         fclose(stream->fp);
++      /* The last of the data is written here: a full card shows only now. */
++      if (stream->fp && fclose(stream->fp) != 0)
++         ret = -1;
+    }
+    else
+    {
+@@ -666,7 +669,7 @@
+ 
+    free(stream);
+ 
+-   return 0;
++   return ret;
+ }
+ 
+ int retro_vfs_file_error_impl(libretro_vfs_implementation_file *stream)
+--- a/save.c	2026-12-28 20:28:36.153448261 +0100
++++ b/save.c	2026-12-28 20:46:31.945191170 +0100
+@@ -18,6 +18,9 @@
+ #include <sys/types.h>
+ #include <string.h>
+ #include <time.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <unistd.h>
+ 
+ #include <lists/string_list.h>
+ #include <streams/interface_stream.h>
+@@ -84,6 +87,81 @@
+ static struct autosave_st autosave_state;
+ 
+ 
++/* nuubOS: a save is never written over the one there is. It was truncated
++ * first: on a full card, or with the power lost right then (every 10 seconds
++ * of a game that saves), the old one was gone and the new one not there. */
++bool nuubos_replace_file(const char *path, bool ok)
++{
++   char tmp[PATH_MAX_LENGTH + 8];
++   int fd;
++
++   snprintf(tmp, sizeof(tmp), "%s.tmp", path);
++   if (ok)
++   {
++      ok = (fd = open(tmp, O_RDONLY | O_CLOEXEC)) >= 0;
++      if (ok)
++      {
++         ok = fsync(fd) == 0;
++         close(fd);
++      }
++      ok = ok && rename(tmp, path) == 0;
++   }
++   if (!ok)
++      unlink(tmp);
++   return ok;
++}
++
++/* To nuubos-emud, which tells the player; once is enough. */
++void nuubos_save_failed(void)
++{
++   static bool said;
++
++   if (said)
++      return;
++   said = true;
++   fputs("SAVE_FAILED\n", stdout);
++   fflush(stdout);
++}
++
++static bool nuubos_same_save(const char *path, const void *data, size_t len)
++{
++   void *old   = NULL;
++   int64_t got = 0;
++   bool same   = false;
++
++   if (!path_is_valid(path))
++      return false;
++#if defined(HAVE_ZLIB)
++   if (rzipstream_read_file(path, &old, &got))
++#else
++   if (filestream_read_file(path, &old, &got))
++#endif
++      same = got == (int64_t)len && old && !memcmp(old, data, len);
++   free(old);
++   return same;
++}
++
++static bool nuubos_write_save(const char *path, const void *data, size_t len, bool compress)
++{
++   char tmp[PATH_MAX_LENGTH + 8];
++   bool ok;
++
++   /* The end of a game writes its save also when nothing changed. */
++   if (nuubos_same_save(path, data, len))
++      return true;
++   snprintf(tmp, sizeof(tmp), "%s.tmp", path);
++#if defined(HAVE_ZLIB)
++   if (compress)
++      ok = rzipstream_write_file(tmp, data, len);
++   else
++#endif
++      ok = filestream_write_file(tmp, data, len);
++   if (nuubos_replace_file(path, ok))
++      return true;
++   nuubos_save_failed();
++   return false;
++}
++
+ /**
+  * autosave_thread:
+  * @data            : pointer to autosave object
+@@ -107,23 +185,8 @@
+ 
+       if (differ)
+       {
+-         intfstream_t *file = NULL;
+-
+-         /* Should probably deal with this more elegantly. */
+-         if (save->flags & AUTOSAVE_FLAG_COMPRESS_FILES)
+-            file = intfstream_open_rzip_file(save->path,
+-                  RETRO_VFS_FILE_ACCESS_WRITE);
+-         else
+-            file = intfstream_open_file(save->path,
+-                  RETRO_VFS_FILE_ACCESS_WRITE, RETRO_VFS_FILE_ACCESS_HINT_NONE);
+-
+-         if (file)
+-         {
+-            intfstream_write(file, save->buffer, save->bufsize);
+-            intfstream_flush(file);
+-            intfstream_close(file);
+-            free(file);
+-         }
++         nuubos_write_save(save->path, save->buffer, save->bufsize,
++               (save->flags & AUTOSAVE_FLAG_COMPRESS_FILES) != 0);
+       }
+ 
+       slock_lock(save->cond_lock);
+@@ -460,20 +523,8 @@
+          msg_hash_to_str(MSG_TO),
+          ram.path);
+ 
+-#if defined(HAVE_ZLIB)
+-   if (compress)
+-   {
+-      if (!rzipstream_write_file(
+-            ram.path, mem_info.data, mem_info.size))
+-         goto fail;
+-   }
+-   else
+-#endif
+-   {
+-      if (!filestream_write_file(
+-            ram.path, mem_info.data, mem_info.size))
+-         goto fail;
+-   }
++   if (!nuubos_write_save(ram.path, mem_info.data, mem_info.size, compress))
++      goto fail;
+ 
+    RARCH_LOG("[SRAM] %s \"%s\".\n",
+          msg_hash_to_str(MSG_SAVED_SUCCESSFULLY_TO),
+--- a/tasks/task_save.c	2026-12-28 20:28:36.159157095 +0100
++++ b/tasks/task_save.c	2026-12-28 20:28:54.719903590 +0100
+@@ -309,9 +309,9 @@
+    uint8_t flg;
+    save_task_state_t *task_data = NULL;
+ 
+-   task_set_flags(task, RETRO_TASK_FLG_FINISHED, true);
++   bool ok;
+ 
+-   intfstream_close(state->file);
++   ok  = intfstream_close(state->file) == 0;
+    free(state->file);
+ 
+    flg = task_get_flags(task);
+@@ -319,6 +319,16 @@
+    if (!task_get_error(task) && ((flg & RETRO_TASK_FLG_CANCELLED) > 0))
+       task_set_error(task, strdup("Task canceled"));
+ 
++   ok  = ok && !task_get_error(task) && state->data && state->written == state->size;
++   if (!nuubos_replace_file(state->path, ok))
++   {
++      if (!task_get_error(task))
++         task_set_error(task, strdup(msg_hash_to_str(MSG_FAILED_TO_SAVE_STATE_TO)));
++      nuubos_save_failed();
++   }
++
++   task_set_flags(task, RETRO_TASK_FLG_FINISHED, true);
++
+    task_data = (save_task_state_t*)calloc(1, sizeof(*task_data));
+    memcpy(task_data, state, sizeof(*state));
+ 
+@@ -510,16 +520,25 @@
+ 
+    if (!state->file)
+    {
++      /* nuubOS: beside the old state, which it replaces when whole. */
++      char tmp[PATH_MAX_LENGTH + 8];
++
++      snprintf(tmp, sizeof(tmp), "%s.tmp", state->path);
+       if (state->flags & SAVE_TASK_FLAG_COMPRESS_FILES)
+          state->file   = intfstream_open_rzip_file(
+-               state->path, RETRO_VFS_FILE_ACCESS_WRITE);
++               tmp, RETRO_VFS_FILE_ACCESS_WRITE);
+       else
+          state->file   = intfstream_open_file(
+-               state->path, RETRO_VFS_FILE_ACCESS_WRITE,
++               tmp, RETRO_VFS_FILE_ACCESS_WRITE,
+                RETRO_VFS_FILE_ACCESS_HINT_NONE);
+ 
+       if (!state->file)
++      {
++         /* Upstream tried again for ever (a full or read-only card). */
++         task_set_error(task, strdup(msg_hash_to_str(MSG_FAILED_TO_SAVE_STATE_TO)));
++         task_save_handler_finished(task, state);
+          return;
++      }
+    }
+ 
+    if (!state->data)

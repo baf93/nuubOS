@@ -9,9 +9,9 @@ OUT="${NUUBOS_QA_ROMS:-$REPO/.cache/nuubos/qa-roms}"
 IMG=nuubos-qa-fixtures:2
 # PSP, in PSPSDK's own container, only when missing or older than its source:
 # the input probe (white while a button is held) and the beat probe (30
-# pictures a second with sound).
+# pictures a second with sound) and the save probe (a save every second).
 PSPIMG=pspdev/pspdev@sha256:197b0f4e483ad9d1a24cf43a1656d2bd19ab372666421d181c37d2b5fbb0b945
-for p in PadProbe:psp-probe BeatProbe:psp-beat; do
+for p in PadProbe:psp-probe BeatProbe:psp-beat SaveProbe:psp-save; do
     PSP="$OUT/psp/${p%%:*}/EBOOT.PBP" PSPSRC="$REPO/tools/latency/${p#*:}"
     [ ! -e "$PSP" ] || [ "$PSPSRC/main.c" -nt "$PSP" ] || continue
     mkdir -p "$(dirname "$PSP")"

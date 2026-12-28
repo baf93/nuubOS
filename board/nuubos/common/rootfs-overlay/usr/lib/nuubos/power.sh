@@ -163,7 +163,14 @@ read_power_mode()
 	esac
 }
 
+# One writer of nuubos.conf at a time (audiod, displayctl, usersd take the same
+# lock).
 save_power_mode()
+{
+	(flock 8; write_power_mode "$1") 8<"${POWER_CONFIG%/*}"
+}
+
+write_power_mode()
 {
 	MODE="$1"
 

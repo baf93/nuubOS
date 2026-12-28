@@ -163,7 +163,10 @@ rm -f "$T/statusd.state"
 echo 0 > "$T/ps/axp20x-battery/present"
 ck "no battery: allowed, reported absent" 'A status | grep -qx "battery=absent"'
 echo 1 > "$T/ps/axp20x-battery/present"
-OUT="$(NUUBOS_JOB_ID=1 A install)"
+printf '#!/bin/sh\necho "$@" >> "%s/scraper.log"\n' "$T" > "$T/scraper"; chmod +x "$T/scraper"
+mkdir -p "$T/new/usr/sbin"; echo "xx games.pack xx" > "$T/new/usr/sbin/nuubos-libraryd"
+OUT="$(NUUBOS_SCRAPER="$T/scraper" NUUBOS_TEST_SLOT_DIR="$T/new" NUUBOS_JOB_ID=1 A install)"
+ck "a system that reads the packs: sheets not touched" '[ ! -e "$T/scraper.log" ]'
 ck "install writes slot B" 'cmp -s "$T/slots/b.img" "$T/system.img" && echo "$OUT" | grep -q "@result restart-required" && echo "$OUT" | grep -q "@progress 100"'
 ck "SD2 backup first, its progress on 0..15" '[ -f "$T/sd2.backup" ] && echo "$OUT" | grep -qx "@progress 7" && echo "$OUT" | grep -qx "@progress 15" && ! echo "$OUT" | grep -q "@progress 50"'
 ck "running slot untouched" '[ ! -s "$T/slots/a.img" ]'
@@ -198,7 +201,9 @@ rm -rf "$R/usr/share/nuubos/bootloader" "$R/state/update/bootloader"
 # A failed SD2 backup does not stop it, and its error is not the update's.
 $C download >/dev/null
 touch "$T/sd2.fail"
-OUT="$(NUUBOS_JOB_ID=1 A install)"
+echo old > "$T/new/usr/sbin/nuubos-libraryd"
+OUT="$(NUUBOS_SCRAPER="$T/scraper" NUUBOS_TEST_SLOT_DIR="$T/new" NUUBOS_JOB_ID=1 A install)"
+ck "an older system: a file per game again" '[ "$(cat "$T/scraper.log")" = unpack ]'
 ck "failed SD2 backup: update goes on" 'echo "$OUT" | grep -q "@result restart-required" && ! echo "$OUT" | grep -q "@error"'
 rm -f "$T/sd2.fail"
 ck "install writes slot A from B" 'cmp -s "$T/slots/a.img" "$T/system.img" && A status | grep -q "pending=1"'

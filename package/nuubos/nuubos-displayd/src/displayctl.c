@@ -3,6 +3,8 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -315,7 +317,18 @@ static int read_config_brightness(unsigned int *percent)
 	return 1;
 }
 
-static int update_config_key(const char *key, const char *value)
+/* One writer of nuubos.conf at a time: audiod, displayctl, usersd and power.sh
+ * each write the whole file again, and one of two changes at once was lost. */
+static int config_lock(void)
+{
+	int fd = open("/state/config", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+
+	while (fd >= 0 && flock(fd, LOCK_EX) != 0 && errno == EINTR)
+		;
+	return fd;
+}
+
+static int write_config(const char *key, const char *value)
 {
 	FILE *in;
 	FILE *out;
@@ -385,6 +398,16 @@ fail:
 	fclose(in);
 	unlink(CONFIG_TMP);
 	return -1;
+}
+
+static int update_config_key(const char *key, const char *value)
+{
+	int lock = config_lock();
+	int rc = write_config(key, value);
+
+	if (lock >= 0)
+		close(lock);
+	return rc;
 }
 
 static int update_config(unsigned int percent)

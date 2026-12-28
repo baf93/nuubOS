@@ -167,6 +167,7 @@ while read -r line; do
     CHEATS_LOAD*) echo "$line" >> "%s/cheats-loaded"; echo "CHEATS_LOAD OK" ;;
     NETPLAY_STOP) echo "NETPLAY_STOP OK"; echo "NETPLAY off" ;;
     SAVE_STATE_SLOT*) n=${line#SAVE_STATE_SLOT }; f="$states/$base.state$n"
+      [ -e "$T/save-fails" ] && { echo SAVE_FAILED; echo "SAVE_STATE_SLOT $n FAILED"; continue; }
       grep -q freej2me_plus "$(dirname "$0")/launched-core" && { echo "SAVE_STATE_SLOT $n FAILED"; continue; }
       [ "$n" = 0 ] && f="$states/$base.state"; [ "$n" = -1 ] && f="$states/$base.state.auto"
       sleep 0.05; printf S > "$f"; echo "SAVE_STATE_SLOT $n OK" ;;
@@ -191,6 +192,7 @@ subprocess.check_call(['gcc'] + common + ['-DUSERDATA="%s"' % ud, '-DSTATE_USERS
                        '-DCORE_INFO_DIR="%s"' % info, '-DSTANDALONE_DIR="%s"' % sa_dir,
                        '-DRETROARCH_BIN="%s"' % fake, '-DHDMI_ENABLED="%s/hdmi-enabled"' % t,
                        '-DPLATFORM_CONF="%s"' % os.path.join(here, '../../../../board/nuubos/platform/h700/rootfs-overlay/usr/lib/nuubos/platform.conf'),
+                       '-DSAVES_MIN_FREE=(access("%s/card-full",F_OK)==0?~0ULL:0ULL)' % t,
                        '-DTHEMES_BUILTIN="%s/builtin-themes"' % t, '-DRENDER_NODE="%s/render-node"' % t,
                        pkg + '/emud.c', '-o', t + '/emud', '-lz'])
 
@@ -731,6 +733,19 @@ try:
     check('pre-power sleep', cmd('emud.sock', 'PRE_POWER\tsleep').startswith('OK'))
     check('sleep saved the next slot', os.path.getmtime(sdir + 'Mario.state2') > before
           and 'state=running' in cmd('emud.sock', 'STATUS'))
+    # RetroArch says it once when a save cannot be written (patch 0021).
+    check('no warning while saves work', not any('game.no_saving' in n for n in notes))
+    open(t + '/save-fails', 'w').close()
+    cmd('emud.sock', 'SAVE_STATE')
+    check('a save that fails is told', wait(lambda: sum('game.no_saving' in n for n in notes) == 1))
+    os.remove(t + '/save-fails')
+    idle_state()
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    # A card full or read-only: told when the game starts, which starts.
+    open(t + '/card-full', 'w').close()
+    check('starts with a full card', launch())
+    check('a full card is told at the start', wait(lambda: sum('game.no_saving' in n for n in notes) == 2))
+    os.remove(t + '/card-full')
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
 
     # Menu on Sleep (nightly 4): PRE_POWER sleep asks inputd to show the

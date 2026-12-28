@@ -9,6 +9,7 @@
 #include <linux/netlink.h>
 #include <poll.h>
 #include <errno.h>
+#include <sys/file.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -976,7 +977,18 @@ static void load_config(struct audio_state *state)
 	fclose(fp);
 }
 
-static int update_config(const char *key, const char *value)
+/* One writer of nuubos.conf at a time: audiod, displayctl, usersd and power.sh
+ * each write the whole file again, and one of two changes at once was lost. */
+static int config_lock(void)
+{
+	int fd = open("/state/config", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+
+	while (fd >= 0 && flock(fd, LOCK_EX) != 0 && errno == EINTR)
+		;
+	return fd;
+}
+
+static int write_config(const char *key, const char *value)
 {
 	FILE *in;
 	FILE *out;
@@ -1006,6 +1018,9 @@ static int update_config(const char *key, const char *value)
 				goto fail;
 		}
 	}
+
+	if (ferror(in))
+		goto fail;
 
 	if (!replaced && fprintf(out, "%s=%s\n", key, value) < 0)
 		goto fail;
@@ -1042,6 +1057,16 @@ fail:
 	fclose(in);
 	unlink(CONFIG_TMP);
 	return -1;
+}
+
+static int update_config(const char *key, const char *value)
+{
+	int lock = config_lock();
+	int rc = write_config(key, value);
+
+	if (lock >= 0)
+		close(lock);
+	return rc;
 }
 
 

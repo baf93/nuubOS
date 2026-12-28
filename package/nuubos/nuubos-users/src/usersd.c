@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -35,7 +36,32 @@ static bool safe_avatar_spec(const char*s){if(!strncmp(s,"builtin:",8)){const ch
 static bool read_line_file(const char*path,char*out,size_t sz){FILE*f=fopen(path,"r");if(!f)return false;if(!fgets(out,(int)sz,f)){fclose(f);return false;}fclose(f);trim(out);return true;}
 static bool read_kv(const char*path,const char*key,char*out,size_t sz){FILE*f=fopen(path,"r");char line[512];size_t k=strlen(key);if(!f)return false;while(fgets(line,sizeof(line),f)){trim(line);if(!strncmp(line,key,k)&&line[k]=='='){snprintf(out,sz,"%s",line+k+1);fclose(f);return true;}}fclose(f);return false;}
 static int write_atomic_text(const char*path,const char*text,mode_t mode){char tmp[512];FILE*f;snprintf(tmp,sizeof(tmp),"%s.tmp.%ld",path,(long)getpid());f=fopen(tmp,"w");if(!f)return-1;if(fputs(text,f)==EOF||fflush(f)||fsync(fileno(f))){fclose(f);unlink(tmp);return-1;}fclose(f);chmod(tmp,mode);if(rename(tmp,path)){unlink(tmp);return-1;}return 0;}
-static int update_config(const char*key,const char*value){FILE*in,*out;char tmp[512],line[512];bool found=false;mkdir("/state/config",0755);snprintf(tmp,sizeof(tmp),"%s.tmp.%ld",DEVICE_CONFIG,(long)getpid());in=fopen(DEVICE_CONFIG,"r");out=fopen(tmp,"w");if(!out){if(in)fclose(in);return-1;}if(in){size_t k=strlen(key);while(fgets(line,sizeof(line),in)){if(!strncmp(line,key,k)&&line[k]=='='){fprintf(out,"%s=%s\n",key,value);found=true;}else fputs(line,out);}fclose(in);}if(!found)fprintf(out,"%s=%s\n",key,value);if(fflush(out)||fsync(fileno(out))){fclose(out);unlink(tmp);return-1;}fclose(out);chmod(tmp,0600);if(rename(tmp,DEVICE_CONFIG)){unlink(tmp);return-1;}return 0;}
+/* One writer of nuubos.conf at a time (audiod, displayctl, power.sh). */
+static int config_lock(void)
+{
+	char dir[512];
+	char *slash;
+	int fd;
+
+	mkdir("/state/config", 0755);
+	snprintf(dir, sizeof(dir), "%s", DEVICE_CONFIG);
+	if ((slash = strrchr(dir, '/')))
+		*slash = '\0';
+	fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	while (fd >= 0 && flock(fd, LOCK_EX) != 0 && errno == EINTR)
+		;
+	return fd;
+}
+static int write_config(const char*key,const char*value){FILE*in,*out;char tmp[512],line[512];bool found=false,bad=false;mkdir("/state/config",0755);snprintf(tmp,sizeof(tmp),"%s.tmp.%ld",DEVICE_CONFIG,(long)getpid());out=fopen(tmp,"w");errno=0;in=fopen(DEVICE_CONFIG,"r");if(!out){if(in)fclose(in);return-1;}if(in){size_t k=strlen(key);while(fgets(line,sizeof(line),in)){if(!strncmp(line,key,k)&&line[k]=='='){fprintf(out,"%s=%s\n",key,value);found=true;}else fputs(line,out);}bad=ferror(in)!=0;fclose(in);}else bad=errno!=ENOENT;if(!found)fprintf(out,"%s=%s\n",key,value);if(bad||ferror(out)||fflush(out)||fsync(fileno(out))){fclose(out);unlink(tmp);return-1;}fclose(out);chmod(tmp,0600);if(rename(tmp,DEVICE_CONFIG)){unlink(tmp);return-1;}return 0;}
+static int update_config(const char *key, const char *value)
+{
+	int lock = config_lock();
+	int rc = write_config(key, value);
+
+	if (lock >= 0)
+		close(lock);
+	return rc;
+}
 static void config_value(const char*k,char*out,size_t sz,const char*def){if(!read_kv(DEVICE_CONFIG,k,out,sz)||!out[0])snprintf(out,sz,"%s",def);}
 static int read_profile(const char*id,struct user_info*u){char path[128];if(!valid_id(id))return-1;snprintf(path,sizeof(path),USERS_DIR"/%.36s/profile.conf",id);if(access(path,R_OK))return-1;snprintf(u->id,sizeof(u->id),"%.36s",id);if(!read_kv(path,"USER_NAME",u->name,sizeof(u->name)))snprintf(u->name,sizeof(u->name),"Player");if(!read_kv(path,"USER_AVATAR",u->avatar,sizeof(u->avatar)))snprintf(u->avatar,sizeof(u->avatar),"builtin:01");return 0;}
 static int save_profile(const struct user_info*u){char path[128],text[768];snprintf(path,sizeof(path),USERS_DIR"/%.36s/profile.conf",u->id);snprintf(text,sizeof(text),"NUUBOS_USER_PROFILE_VERSION=1\nUSER_ID=%.36s\nUSER_NAME=%.64s\nUSER_AVATAR=%.255s\n",u->id,u->name,u->avatar);return write_atomic_text(path,text,0600);}

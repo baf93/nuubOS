@@ -2,6 +2,7 @@
 # level: rc
 # layer: D
 # needs: qa-profile fixtures
+# games: psp
 # timeout: 300
 # PR #55 (1.1): "texture" = PPSSPP's Copy to texture, a third value next to
 # disabled (full readback) and enabled (skip, the nuubOS default).

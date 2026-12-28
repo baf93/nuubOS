@@ -2,6 +2,7 @@
 # level: rc
 # layer: D
 # needs: qa-profile fixtures
+# games: psx
 # timeout: 180
 # covers: daemon:emud:DISC
 qa_require_idle

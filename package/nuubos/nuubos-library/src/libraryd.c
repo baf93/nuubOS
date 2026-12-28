@@ -1930,8 +1930,8 @@ static char *scan_sheet(struct name_cache *names, int sys, const char *stem)
 	}
 	if (names->sheets_of != base + 1) {
 		meta_pack_free(&names->sheets);
-		if (!meta_pack_load(&names->sheets, METADATA_ROOT, BASE_ID(sys)))
-			abort();
+		/* Unreadable: no sheets for this scan, the file names serve. */
+		(void)meta_pack_load(&names->sheets, METADATA_ROOT, BASE_ID(sys));
 		names->sheets_of = base + 1;
 	}
 	return meta_rec_copy(meta_pack_find(&names->sheets, stem), &len);

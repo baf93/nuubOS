@@ -50,6 +50,8 @@ struct meta_pack {
 	size_t live;		/* bytes of the records that count */
 };
 
+/* The whole file, or NULL: errno ENOENT when there is none, anything else when
+ * it could not be read whole (a card error, no memory). */
 static inline char *meta_slurp(const char *path, size_t *size)
 {
 	struct stat st;
@@ -63,6 +65,7 @@ static inline char *meta_slurp(const char *path, size_t *size)
 	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > 64 * 1024 * 1024 ||
 	    !(buf = malloc((size_t)st.st_size + 1))) {
 		close(fd);
+		errno = EIO;
 		return NULL;
 	}
 	while (used < (size_t)st.st_size) {
@@ -75,6 +78,11 @@ static inline char *meta_slurp(const char *path, size_t *size)
 		used += (size_t)n;
 	}
 	close(fd);
+	if (used < (size_t)st.st_size) {
+		free(buf);
+		errno = EIO;
+		return NULL;
+	}
 	buf[used] = '\0';
 	*size = used;
 	return buf;
@@ -128,7 +136,8 @@ static inline size_t meta_rec_read(const char *buf, size_t size, size_t at, stru
 	return body + len + 1;
 }
 
-/* Reads a system's pack (none: an empty one). False: no memory. */
+/* Reads a system's pack (none: an empty one). False: it is there and could not
+ * be read; nobody may write it then, that would be the end of its sheets. */
 static inline bool meta_pack_load(struct meta_pack *p, const char *root, const char *sys)
 {
 	char path[PATH_MAX];
@@ -139,6 +148,8 @@ static inline bool meta_pack_load(struct meta_pack *p, const char *root, const c
 	if (snprintf(path, sizeof(path), "%s/%s/" META_PACK, root, sys) >= (int)sizeof(path))
 		return true;
 	p->buf = meta_slurp(path, &p->size);
+	if (!p->buf && errno != ENOENT && errno != ENOTDIR)
+		return false;
 	while (p->buf && p->valid < p->size && (end = meta_rec_read(p->buf, p->size, p->valid, &r))) {
 		if (p->count == cap) {
 			struct meta_rec *n = realloc(p->recs, (cap = cap ? cap * 2 : 256) * sizeof(*n));

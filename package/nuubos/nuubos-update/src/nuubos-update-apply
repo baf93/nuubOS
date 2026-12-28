@@ -34,7 +34,8 @@
 #
 # Test hooks: NUUBOS_ROOT prefixes paths, NUUBOS_CMDLINE replaces
 # /proc/cmdline, NUUBOS_TEST_SLOTS holds a.img/b.img instead of the slot
-# partitions, NUUBOS_TEST_BOOTPART is NUUBOS_BOOT as a folder.
+# partitions, NUUBOS_TEST_SLOT_DIR is the new system as a folder,
+# NUUBOS_TEST_BOOTPART is NUUBOS_BOOT as a folder.
 
 R="${NUUBOS_ROOT:-}"
 UPDATE_DIR="$R/userdata/.nuubos-update"
@@ -43,6 +44,7 @@ STATE_DIR="$R/state/update"
 SNAPSHOT_DIR="$R/var/lib/nuubos-update"
 UPDATECTL="${NUUBOS_UPDATECTL:-/usr/bin/nuubos-updatectl}"
 SD2_BACKUP="${NUUBOS_SD2_BACKUP:-/usr/sbin/nuubos-sd2-backup}"
+SCRAPER="${NUUBOS_SCRAPER:-/usr/bin/nuubos-scraper}"
 NOTIFYCTL="${NUUBOS_NOTIFYCTL:-/usr/bin/nuubos-notifyctl}"
 TRIES=3
 MIN_BATTERY=30
@@ -106,12 +108,24 @@ write_slot_cfg()
     return "$rc"
 }
 
+# DIR is the new system. One from before 1.1 rc.1 (a channel changed, an older
+# version put back) reads the games' sheets from a file per game only.
+sheets_for()
+{
+    [ -f "$1/usr/sbin/nuubos-libraryd" ] && ! grep -q games.pack "$1/usr/sbin/nuubos-libraryd" || return 0
+    "$SCRAPER" unpack >/dev/null 2>&1 && log "sheets unpacked for an older system" || log "sheets not unpacked"
+}
+
 # Per-device files kept on the system slot that the new one starts with.
 carry_over()
 {
-    [ -z "${NUUBOS_TEST_SLOTS:-}" ] || return 0
+    if [ -n "${NUUBOS_TEST_SLOTS:-}" ]; then
+        [ -z "${NUUBOS_TEST_SLOT_DIR:-}" ] || sheets_for "$NUUBOS_TEST_SLOT_DIR"
+        return 0
+    fi
     dir="$MOUNT_DIR/slot"
     mkdir -p "$dir" && mount -t ext4 "$1" "$dir" || return 1
+    sheets_for "$dir"
     for f in etc/nuubos/splash.palette; do
         [ -f "/$f" ] && cp -p "/$f" "$dir/$f"
     done
