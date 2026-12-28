@@ -213,6 +213,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | UI-2 | R | captures of the main screens compared to the ui-shot goldens of that resolution |
 | UI-3 | S | every Settings page and Quick Menu page on every resolution, manual visual pass |
 | UI-13 | N | Settings with the buttons (QA profile): Syncthing off and on again without the setup guide, the Beacon game opens, plays and closes |
+| UI-14 | N | One keyboard (QA profile): X, Y, L2/R2, Start and B do the same in Find a Game, the profile name and Game Details > Rename |
 
 ### Power and hardware (D + M)
 | ID | Level | Check |

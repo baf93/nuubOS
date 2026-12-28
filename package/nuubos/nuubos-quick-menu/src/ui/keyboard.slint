@@ -1,0 +1,211 @@
+/* The picture of nuubOS's one on-screen keyboard (keys and buttons:
+ * src/keyboard.rs): a text field and four rows of keys. Home and the Quick
+ * Menu (web pages, terminal) both draw this component; it takes the theme
+ * from them, since each has its own copy of the theme's values.
+ * Architecture inspired by Slint's MIT-licensed virtual keyboard example. */
+
+export struct KeyboardLook {
+    fill: brush,
+    field: color,
+    key: color,
+    key-focus: color,
+    key-text: color,
+    radius: length,
+    primary: color,
+    on-primary: color,
+    latched: color,
+    on-latched: color,
+    text: color,
+    text-secondary: color,
+    text-faint: color,
+    chip: color,
+    scale: float,
+}
+
+component KeyboardKey inherits Rectangle {
+    in property <string> label: "";
+    in property <KeyboardLook> look;
+    in property <bool> selected: false;
+    /* A latched modifier (Shift on) and a locked one (Caps Lock). */
+    in property <bool> active: false;
+    in property <bool> locked: false;
+
+    border-radius: root.look.radius;
+    background: root.selected ? root.look.key-focus : root.active ? root.look.latched : root.look.key;
+
+    /* Caps Lock bar under the label. */
+    Rectangle {
+        x: parent.width * 0.3; y: parent.height - 6px; width: parent.width * 0.4; height: 2px;
+        border-radius: 1px;
+        background: root.selected ? root.look.on-primary : root.look.on-latched;
+        visible: root.locked;
+    }
+    Text {
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.label;
+        color: root.selected ? root.look.on-primary : root.active ? root.look.on-latched : root.look.key-text;
+        font-size: (root.label.character-count > 1 ? 12px : 15px) * root.look.scale;
+        font-weight: root.selected ? 600 : 500;
+    }
+}
+
+export component KeyboardSheet inherits Rectangle {
+    in property <KeyboardLook> look;
+    in property <string> title: "";
+    in property <int> selected-index: 0;
+    in property <bool> shift: false;
+    in property <bool> caps: false;
+    in property <[string]> row-zero: [];
+    in property <[string]> row-one: [];
+    in property <[string]> row-two: [];
+    in property <[string]> row-three: [];
+    /* The line under the keys: what is on them, and "Cursor" with L2 R2.
+     * Both empty: no line (the surface over a page has no room). */
+    in property <string> mode-label: "";
+    in property <string> cursor-hint: "";
+    /* The text of a USB keyboard goes straight into the field. */
+    in-out property <string> value: "";
+    in property <bool> secret: false;
+    in property <string> input-kind: "text";
+    /* The text before the cursor and the whole text as shown (bullets for a
+     * secret). The TextInput draws its caret only with focus in an active
+     * window and does not report offset changes without it: the caret below
+     * is placed by measuring this prefix, and the TextInput itself is
+     * transparent while the pad types (its own cursor, 0 px wide, showed as
+     * a second grey caret). */
+    in property <string> caret-prefix: "";
+    in property <string> shown-text: "";
+
+    callback accepted();
+    callback focus-entry();
+    callback place-cursor-at(int);
+
+    property <length> line: root.mode-label == "" && root.cursor-hint == "" ? 0px : 24px;
+    property <length> gap: root.line > 0px ? 6px : 5px;
+    property <length> key-height: (root.height - 94px - 8px - root.line - 3 * root.gap) / 4;
+    /* Typed on a USB keyboard straight into the field: its own caret then. */
+    property <bool> typed: false;
+
+    background: root.look.fill;
+    accessible-role: groupbox;
+    accessible-id: "t:keyboard";
+
+    focus-entry() => { physical-input.focus(); }
+    place-cursor-at(offset) => { root.typed = false; physical-input.set-selection-offsets(offset, offset); }
+
+    /* What is being entered as a label above an M3 filled field. */
+    Text {
+        x: 20px; y: 12px; width: parent.width - 40px; height: 26px;
+        text: root.title;
+        color: root.look.text;
+        font-size: 19px * root.look.scale;
+        font-weight: 700;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    field := Rectangle {
+        x: 18px; y: 44px; width: parent.width - 36px; height: 40px;
+        border-radius: 4px;
+        background: root.look.field;
+        clip: true;
+
+        physical-input := TextInput {
+            /* Scrolls left only as far as needed to keep the caret in view. */
+            x: root.typed ? 12px : min(12px, field.width - 14px - caret-measure.preferred-width);
+            y: 0;
+            width: max(field.width - 24px, self.preferred-width + 16px);
+            height: 38px;
+            text <=> root.value;
+            input-type: root.secret ? InputType.password
+                : root.input-kind == "number" ? InputType.number
+                : InputType.text;
+            color: root.typed ? root.look.text : #00000000;
+            selection-background-color: root.look.latched;
+            font-size: 17px * root.look.scale;
+            vertical-alignment: center;
+            text-cursor-width: root.typed ? 2px : 0px;
+            edited => { root.typed = true; }
+            accepted => { root.accepted(); }
+        }
+        Text {
+            x: physical-input.x;
+            y: 0;
+            height: 38px;
+            text: root.shown-text;
+            color: root.look.text;
+            font-size: 17px * root.look.scale;
+            vertical-alignment: center;
+            visible: !root.typed;
+        }
+        caret-measure := Text {
+            visible: false;
+            text: root.caret-prefix;
+            font-size: 17px * root.look.scale;
+        }
+        Rectangle {
+            x: physical-input.x + caret-measure.preferred-width - 1px;
+            y: 9px;
+            width: 2px;
+            height: 20px;
+            background: root.look.primary;
+            visible: !root.typed;
+        }
+        /* Active indicator. */
+        Rectangle {
+            x: 0; y: parent.height - 2px; width: parent.width; height: 2px;
+            background: root.look.primary;
+        }
+    }
+
+    for keys[r] in [root.row-zero, root.row-one, root.row-two, root.row-three]: HorizontalLayout {
+        x: 18px;
+        y: 94px + r * (root.key-height + root.gap);
+        width: root.width - 36px;
+        height: root.key-height;
+        spacing: 5px;
+        for key[i] in keys: KeyboardKey {
+            look: root.look;
+            label: key;
+            selected: root.selected-index == r * 10 + i;
+            active: key == "⇧" && root.shift;
+            locked: key == "⇧" && root.caps;
+        }
+    }
+
+    Text {
+        x: 18px;
+        y: root.height - 24px;
+        width: parent.width - 36px;
+        text: root.mode-label;
+        color: root.look.text-faint;
+        font-size: 12px * root.look.scale;
+        horizontal-alignment: center;
+    }
+    /* L2/R2 = cursor, on the sheet itself: the bar below has no room for it
+     * at 640 logical px (720x720 and 720x480 run at scale 1.125). */
+    if root.cursor-hint != "": HorizontalLayout {
+        x: 18px;
+        y: root.height - 28px;
+        width: parent.width - 36px;
+        height: 20px;
+        alignment: end;
+        spacing: 6px;
+        Rectangle {
+            width: 44px;
+            border-radius: 8px;
+            background: root.look.chip;
+            Text { text: "L2 R2"; color: root.look.text-secondary; font-size: 10px * root.look.scale; font-weight: 600;
+                   horizontal-alignment: center; vertical-alignment: center; }
+        }
+        Text {
+            text: root.cursor-hint;
+            color: root.look.text-faint;
+            font-size: 12px * root.look.scale;
+            vertical-alignment: center;
+        }
+    }
+}

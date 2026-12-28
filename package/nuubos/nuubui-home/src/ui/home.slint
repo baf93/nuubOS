@@ -1,5 +1,5 @@
 import { Theme, Shape, Motion, Look } from "theme.slint";
-import { SystemVirtualKeyboard } from "components/virtual_keyboard.slint";
+import { KeyboardSheet } from "@shared/keyboard.slint";
 import { NuubLogo } from "components/logo.slint";
 import { MarqueeText } from "components/marquee.slint";
 import { MediaApp, MediaTile, MediaShelf, MediaTrack } from "components/media_app.slint";
@@ -6129,7 +6129,11 @@ export component HomeWindow inherits Window {
     in-out property <int> keyboard-purpose: 0;
     in-out property <int> keyboard-return-view: 2;
     in-out property <int> keyboard-index: 0;
-    in-out property <int> keyboard-page: 0;
+    /* Letters are on the keys: X = Shift. */
+    in-out property <bool> keyboard-has-shift: true;
+    in-out property <string> keyboard-mode-label: "ABC • QWERTY";
+    /* On screen, over Settings or Find's search bar. */
+    property <bool> keyboard-shown: (root.settings-open || root.find-open) && root.settings-view == 6;
     in-out property <bool> keyboard-shift: false;
     /* Shift locked (Caps Lock). */
     in-out property <bool> keyboard-caps: false;
@@ -9074,25 +9078,33 @@ export component HomeWindow inherits Window {
          * surface, independent of the right-pane width. It sits on the action
          * bar; the field label says what is entered, the page title above
          * stays the page the keyboard was opened from. */
-        system-keyboard := SystemVirtualKeyboard {
+        system-keyboard := KeyboardSheet {
             x: 0px;
-            y: parent.height - 52px - self.content-height;
+            y: parent.height - 52px - self.height;
             width: parent.width;
-            height: self.content-height;
+            height: 280px;
             z: 20;
-            visible: (root.settings-open || root.find-open) && root.settings-view == 6;
+            visible: root.keyboard-shown;
+            look: {
+                fill: Look.pick(Look.kb-fill, Theme.surface-container-low), field: Theme.surface-container-high,
+                key: Look.pick(Look.kb-key, Theme.surface-container-high), key-focus: Look.pick(Look.kb-key-focus, Theme.primary),
+                key-text: Look.pick(Look.kb-text, Theme.text), radius: Look.kb-radius >= 0 ? Look.kb-radius : Shape.small,
+                primary: Theme.primary, on-primary: Theme.on-primary,
+                latched: Theme.primary-container, on-latched: Theme.on-primary-container,
+                text: Theme.text, text-secondary: Theme.text-secondary, text-faint: Theme.text-faint,
+                chip: Theme.surface-container-highest, scale: Theme.text-scale,
+            };
             value <=> root.keyboard-value;
             title: root.keyboard-title;
             secret: root.keyboard-secret;
             shift: root.keyboard-shift;
             caps: root.keyboard-caps;
             input-kind: root.keyboard-input-kind;
+            mode-label: root.keyboard-mode-label;
             cursor-hint: root.i18n-strings[1518];
             caret-prefix: root.keyboard-caret-prefix;
             shown-text: root.keyboard-shown-text;
-            layout-name: root.keyboard-layout;
             selected-index: root.keyboard-index;
-            page: root.keyboard-page;
             row-zero: root.keyboard-row-zero;
             row-one: root.keyboard-row-one;
             row-two: root.keyboard-row-two;
@@ -9218,7 +9230,7 @@ export component HomeWindow inherits Window {
 
                 /* System keyboard: West deletes the last character (first,
                  * on the left, user request 2026-10-10). */
-                if (root.settings-open || root.find-open) && root.settings-view == 6: ActionHint {
+                if root.keyboard-shown: ActionHint {
                     kind: "face"; face-position: root.details-face-position; label: root.i18n-strings[618];
                 }
                 if !root.settings-open && root.home-modal: ActionHint {
@@ -9248,7 +9260,7 @@ export component HomeWindow inherits Window {
                 if !root.settings-open && (root.library-open || root.home-modal || root.find-open || root.home-apps-page): ActionHint {
                     kind: "face"; face-position: root.back-face-position; label: root.i18n-strings[186];
                 }
-                if !root.settings-open: Rectangle { horizontal-stretch: 1; }
+                if !root.settings-open && !root.keyboard-shown: Rectangle { horizontal-stretch: 1; }
                 if root.custom-hints: Rectangle { width: 0; }
                 for hint in root.custom-hints ? root.app-hints : []: ActionHint {
                     kind: hint.kind;
@@ -9272,22 +9284,21 @@ export component HomeWindow inherits Window {
                     kind: "face"; face-position: root.context-face-position; label: root.settings-north-hint;
                 }
                 /* System keyboard: North toggles Shift / Caps Lock on letters. */
-                if root.settings-open && root.settings-view == 6 && root.keyboard-page == 0
-                    && (root.keyboard-input-kind == "text" || root.keyboard-input-kind == "password"): ActionHint {
+                if root.keyboard-shown && root.keyboard-has-shift: ActionHint {
                     /* What the next press does: one capital → Caps Lock → off
                      * (user report 2026-10-21: one press only capitalizes one
                      * letter, so Caps Lock "did not work"). */
                     kind: "face"; face-position: root.context-face-position;
                     label: root.keyboard-caps ? root.i18n-strings[1338] : root.keyboard-shift ? root.i18n-strings[1337] : root.i18n-strings[791];
                 }
-                if root.settings-open: Rectangle { horizontal-stretch: 1; }
+                if root.settings-open || root.keyboard-shown: Rectangle { horizontal-stretch: 1; }
                 /* System keyboard: Start confirms what was typed (Done). */
-                if root.settings-open && root.settings-view == 6: ActionHint { kind: "start"; label: root.i18n-strings[697]; }
+                if root.keyboard-shown: ActionHint { kind: "start"; label: root.i18n-strings[697]; }
                 if !root.settings-open && !root.home-modal && !root.find-open: ActionHint { kind: "select"; label: root.i18n-strings[828]; text-size: hint-bar.hint-px; }
-                if !root.settings-open && !root.library-open: ActionHint { kind: "start"; label: root.i18n-strings[3]; text-size: hint-bar.hint-px; }
+                if !root.settings-open && !root.library-open && !root.keyboard-shown: ActionHint { kind: "start"; label: root.i18n-strings[3]; text-size: hint-bar.hint-px; }
                 /* The keyboard's Start = Done takes its room at 640x480 (the
                  * Menu button still works). */
-                if !(root.settings-open && root.settings-view == 6): ActionHint { kind: "menu"; label: root.i18n-strings[187]; text-size: hint-bar.hint-px; }
+                if !root.keyboard-shown: ActionHint { kind: "menu"; label: root.i18n-strings[187]; text-size: hint-bar.hint-px; }
             }
         }
     }

@@ -1237,8 +1237,20 @@ static void shim_fini(void)
     tls_scratch = NULL;
 }
 
+/* Launchers empty WAYLAND_DISPLAY to push a program to the X server of their
+   Weston runtime; on nuubOS that runtime is skipped, so without a DISPLAY the
+   program has no screen at all (Shattered Pixel Dungeon, GLFW). portsd names
+   the socket. Before main(), so the program only ever sees the good value. */
+static void restore_wayland_display(void)
+{
+    const char *wl = getenv("WAYLAND_DISPLAY"), *x11 = getenv("DISPLAY");
+    if (wl && !*wl && !(x11 && *x11))
+        setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+}
+
 __attribute__((constructor)) static void shim_ctor(void)
 {
+    restore_wayland_display();
     shim_ensure_init();
 }
 

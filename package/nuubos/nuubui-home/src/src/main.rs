@@ -32,6 +32,8 @@ mod webui;
 mod terminalui;
 slint::include_modules!();
 
+use nuubos_quick_menu::keyboard::{own_button, Keyboard, Kind, Out};
+
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, VecModel};
 use std::fs::{self, File};
 use std::rc::Rc;
@@ -526,7 +528,13 @@ fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
     ui.set_user_count(s.users.len() as i32);
     let user_changed=ui.get_active_user_id().as_str()!=s.active;
     ui.set_active_user_id(s.active.clone().into());
-    if user_changed{themes::apply_active(ui);}
+    if user_changed{
+        themes::apply_active(ui);
+        /* Swap Confirm/Back is each user's own: the hints kept the last
+         * user's (2026-12-28). inputd has read the new file by now: it takes
+         * the change of user before any question. */
+        refresh_hint_mapping(ui);
+    }
     ui.set_default_user_id(s.default_user.clone().into());
     ui.set_user_login_mode(s.mode.clone().into());
     ui.set_user_selection_required(s.selection);
@@ -1186,84 +1194,47 @@ fn string_model(values: &[&str]) -> ModelRc<SharedString> {
     ModelRc::from(Rc::new(VecModel::from(values)))
 }
 
-fn apply_keyboard_layout(ui: &HomeWindow) {
-    let page = ui.get_keyboard_page();
-    let kind = ui.get_keyboard_input_kind().to_string();
-    let layout = ui.get_keyboard_layout().to_string();
+thread_local! {
+    /* The one keyboard's keys and buttons (the Quick Menu's keyboard.rs). */
+    static KEYS: std::cell::RefCell<Keyboard> = std::cell::RefCell::new(Keyboard::default());
+}
 
-    let rows: [Vec<&str>; 4] = match kind.as_str() {
-        "number" => [
-            vec!["1", "2", "3"],
-            vec!["4", "5", "6"],
-            vec!["7", "8", "9"],
-            vec!["Back", "0", "Done"],
-        ],
-        "ipv4" => [
-            vec!["1", "2", "3"],
-            vec!["4", "5", "6"],
-            vec!["7", "8", "9"],
-            vec![".", "0", "Back", "Done"],
-        ],
-        "dns" => [
-            vec!["1", "2", "3"],
-            vec!["4", "5", "6"],
-            vec!["7", "8", "9"],
-            vec![".", "0", ",", "Space", "Back", "Done"],
-        ],
-        _ => match page {
-            1 => [
-                vec!["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-                vec!["!", "?", "#", "$", "%", "&", "*", "(", ")", "Back"],
-                vec!["+", "=", "[", "]", "{", "}", "<", ">", "\\", "|"],
-                vec!["ABC", "SYM", ".", ",", "-", "_", ":", ";", "Space", "Done"],
-            ],
-            2 => [
-                vec!["`", "~", "^", "@", "€", "£", "¥", "¢", "°", "§"],
-                vec![":", ";", "'", "\"", "\\", "/", "?", "!", "#", "Back"],
-                vec!["_", "-", "+", "=", "[", "]", "{", "}", "(", ")"],
-                vec!["ABC", "123", ".", ",", "<", ">", "*", "&", "Space", "Done"],
-            ],
-            _ if layout == "azerty" => [
-                vec!["a", "z", "e", "r", "t", "y", "u", "i", "o", "p"],
-                vec!["q", "s", "d", "f", "g", "h", "j", "k", "l", "m"],
-                vec!["w", "x", "c", "v", "b", "n", ".", "-", "_", "Back"],
-                vec!["Shift", "123", "SYM", "@", "/", ":", ";", "'", "Space", "Done"],
-            ],
-            _ if layout == "qwertz" => [
-                vec!["q", "w", "e", "r", "t", "z", "u", "i", "o", "p"],
-                vec!["a", "s", "d", "f", "g", "h", "j", "k", "l", "Back"],
-                vec!["y", "x", "c", "v", "b", "n", "m", ".", "-", "_"],
-                vec!["Shift", "123", "SYM", "@", "/", ":", ";", "'", "Space", "Done"],
-            ],
-            _ => [
-                vec!["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
-                vec!["a", "s", "d", "f", "g", "h", "j", "k", "l", "Back"],
-                vec!["z", "x", "c", "v", "b", "n", "m", ".", "-", "_"],
-                vec!["Shift", "123", "SYM", "@", "/", ":", ";", "'", "Space", "Done"],
-            ],
-        },
-    };
-
-    let shift = ui.get_keyboard_shift() && page == 0 && matches!(kind.as_str(), "text" | "password");
-    let display_rows: [Vec<String>; 4] = rows.map(|row| {
-        row.into_iter()
-            .map(|key| {
-                if shift && key.chars().count() == 1 && key.chars().all(|c| c.is_alphabetic()) {
-                    key.to_uppercase()
-                } else {
-                    key.to_owned()
-                }
-            })
-            .collect()
+/* The keys as they are now, to the screen. */
+fn apply_keyboard(ui: &HomeWindow) {
+    KEYS.with(|k| {
+        let k = k.borrow();
+        let [a, b, c, d] = k.labels(&tr(ui, 697, "Done")).map(|row| {
+            ModelRc::from(Rc::new(VecModel::from(row.into_iter().map(SharedString::from).collect::<Vec<_>>())))
+        });
+        ui.set_keyboard_row_zero(a);
+        ui.set_keyboard_row_one(b);
+        ui.set_keyboard_row_two(c);
+        ui.set_keyboard_row_three(d);
+        ui.set_keyboard_index(k.index);
+        ui.set_keyboard_shift(k.shift);
+        ui.set_keyboard_caps(k.caps);
+        ui.set_keyboard_has_shift(k.has_shift());
+        ui.set_keyboard_mode_label(k.mode().into());
     });
-    let model = |values: &[String]| {
-        let values: Vec<SharedString> = values.iter().map(|value| value.as_str().into()).collect();
-        ModelRc::from(Rc::new(VecModel::from(values)))
-    };
-    ui.set_keyboard_row_zero(model(&display_rows[0]));
-    ui.set_keyboard_row_one(model(&display_rows[1]));
-    ui.set_keyboard_row_two(model(&display_rows[2]));
-    ui.set_keyboard_row_three(model(&display_rows[3]));
+}
+
+/* One button while the keyboard is on screen, whichever page opened it.
+ * Closing it is the page's: false. */
+pub(crate) fn keyboard_press(ui: &HomeWindow, action: &str) -> bool {
+    let out = KEYS.with(|k| k.borrow_mut().button(action));
+    match out {
+        Some(Out::Moved) => {}
+        Some(Out::Insert(text)) => keyboard_insert(ui, &text),
+        Some(Out::Delete) => keyboard_backspace(ui),
+        Some(Out::Cursor(by)) => keyboard_move_cursor(ui, by),
+        Some(Out::Done) => {
+            finish_system_keyboard(ui);
+            return true;
+        }
+        Some(Out::Close) | None => return false,
+    }
+    apply_keyboard(ui);
+    true
 }
 
 fn apply_wifi_network_rows(ui: &HomeWindow, rows: Vec<(String, String, i32, bool, bool)>, saved: bool) {
@@ -3735,63 +3706,18 @@ fn open_system_keyboard(
     ui.set_keyboard_input_kind(input_kind.into());
     ui.set_keyboard_secret(input_kind == "password");
     ui.set_keyboard_value(initial.into());
-    ui.set_keyboard_page(0);
-    ui.set_keyboard_index(0);
-    /* User names start capitalized; Shift is one-shot (off after a letter),
-     * pressed again it locks (Caps Lock). */
-    ui.set_keyboard_shift(matches!(purpose, 8 | 9) && initial.is_empty());
-    ui.set_keyboard_caps(false);
-    apply_keyboard_layout(ui);
+    KEYS.with(|k| {
+        let mut keys = Keyboard::new(Kind::from_name(input_kind), &ui.get_keyboard_layout());
+        /* User names start capitalized. */
+        keys.shift = matches!(purpose, 8 | 9) && initial.is_empty();
+        *k.borrow_mut() = keys;
+    });
+    apply_keyboard(ui);
     navigate_settings_view(ui, 6);
     ui.invoke_focus_system_keyboard();
     KB_CURSOR.with(|c| *c.borrow_mut() = (initial.len(), initial.to_owned()));
     keyboard_caret(ui, initial, initial.len());
     ui.invoke_system_keyboard_place_cursor(initial.len() as i32);
-}
-
-fn keyboard_row(ui: &HomeWindow, row: i32) -> ModelRc<SharedString> {
-    match row.rem_euclid(4) {
-        0 => ui.get_keyboard_row_zero(),
-        1 => ui.get_keyboard_row_one(),
-        2 => ui.get_keyboard_row_two(),
-        _ => ui.get_keyboard_row_three(),
-    }
-}
-
-fn keyboard_key(ui: &HomeWindow) -> Option<String> {
-    let index = ui.get_keyboard_index().clamp(0, 39);
-    let row = index / 10;
-    let col = index % 10;
-    keyboard_row(ui, row)
-        .row_data(col as usize)
-        .map(|value| value.to_string())
-}
-
-fn move_keyboard_horizontal(ui: &HomeWindow, delta: i32) {
-    let index = ui.get_keyboard_index().clamp(0, 39);
-    let row = index / 10;
-    let model = keyboard_row(ui, row);
-    let count = model.row_count() as i32;
-    if count <= 0 {
-        return;
-    }
-    let col = (index % 10).min(count - 1);
-    ui.set_keyboard_index(row * 10 + (col + delta).rem_euclid(count));
-}
-
-fn move_keyboard_vertical(ui: &HomeWindow, delta: i32) {
-    let index = ui.get_keyboard_index().clamp(0, 39);
-    let current_row = index / 10;
-    let col = index % 10;
-
-    for step in 1..=4 {
-        let row = (current_row + delta * step).rem_euclid(4);
-        let count = keyboard_row(ui, row).row_count() as i32;
-        if count > 0 {
-            ui.set_keyboard_index(row * 10 + col.min(count - 1));
-            return;
-        }
-    }
 }
 
 fn valid_ipv4(value: &str, allow_empty: bool) -> bool {
@@ -3931,23 +3857,6 @@ fn finish_system_keyboard(ui: &HomeWindow) {
     }
 }
 
-/* Shift: off → one letter uppercase → Caps Lock → off. Letters only, on
- * the letter page of text and password fields. */
-fn keyboard_toggle_shift(ui: &HomeWindow) {
-    let kind = ui.get_keyboard_input_kind();
-    if ui.get_keyboard_page() != 0 || !matches!(kind.as_str(), "text" | "password") {
-        return;
-    }
-    let (shift, caps) = match (ui.get_keyboard_shift(), ui.get_keyboard_caps()) {
-        (false, _) => (true, false),
-        (true, false) => (true, true),
-        (true, true) => (false, false),
-    };
-    ui.set_keyboard_shift(shift);
-    ui.set_keyboard_caps(caps);
-    apply_keyboard_layout(ui);
-}
-
 thread_local! {
     /* The on-screen keyboard's text cursor (byte offset) and the text it
      * belongs to: text typed on a physical keyboard puts it at the end. */
@@ -4011,58 +3920,6 @@ fn keyboard_backspace(ui: &HomeWindow) {
     if let Some((i, _)) = value[..cursor].char_indices().next_back() {
         value.replace_range(i..cursor, "");
         keyboard_set(ui, value, i);
-    }
-}
-
-fn handle_system_keyboard_confirm(ui: &HomeWindow) {
-    let Some(key) = keyboard_key(ui) else { return; };
-    match key.as_str() {
-        "Back" => keyboard_backspace(ui),
-        "Space" => keyboard_insert(ui, " "),
-        "Shift" => keyboard_toggle_shift(ui),
-        "123" => {
-            ui.set_keyboard_page(1);
-            ui.set_keyboard_shift(false);
-            ui.set_keyboard_caps(false);
-            ui.set_keyboard_index(0);
-            apply_keyboard_layout(ui);
-        }
-        "SYM" => {
-            ui.set_keyboard_page(2);
-            ui.set_keyboard_shift(false);
-            ui.set_keyboard_caps(false);
-            ui.set_keyboard_index(0);
-            apply_keyboard_layout(ui);
-        }
-        "ABC" => {
-            ui.set_keyboard_page(0);
-            ui.set_keyboard_shift(false);
-            ui.set_keyboard_caps(false);
-            ui.set_keyboard_index(0);
-            apply_keyboard_layout(ui);
-        }
-        "Done" => finish_system_keyboard(ui),
-        _ => {
-            let kind = ui.get_keyboard_input_kind().to_string();
-            let allowed = match kind.as_str() {
-                "ipv4" => key.chars().all(|c| c.is_ascii_digit() || c == '.'),
-                "number" => key.chars().all(|c| c.is_ascii_digit()),
-                "dns" => key.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ','),
-                _ => true,
-            };
-            if !allowed {
-                return;
-            }
-            if ui.get_keyboard_shift() && key.chars().all(|c| c.is_alphabetic()) {
-                keyboard_insert(ui, &key.to_uppercase());
-                if !ui.get_keyboard_caps() {
-                    ui.set_keyboard_shift(false);
-                    apply_keyboard_layout(ui);
-                }
-            } else {
-                keyboard_insert(ui, &key);
-            }
-        }
     }
 }
 
@@ -5986,16 +5843,9 @@ fn handle_settings_action_inner(
                 _ => {}
             }
         },
-        6 => match action {
-            "menu_left" => move_keyboard_horizontal(ui, -1),
-            "menu_right" => move_keyboard_horizontal(ui, 1),
-            "menu_up" => move_keyboard_vertical(ui, -1),
-            "menu_down" => move_keyboard_vertical(ui, 1),
-            "menu_confirm" => handle_system_keyboard_confirm(ui),
-            "face_north" => keyboard_toggle_shift(ui),
-            "face_west" => keyboard_backspace(ui),
-            _ => {}
-        },
+        6 => {
+            keyboard_press(ui, action);
+        }
         _ => {}
     }
 }
@@ -6027,37 +5877,22 @@ fn route_input_action(
     if mediaui::screen_off_input(weak, action) {
         return;
     }
-    /* Start on the system keyboard submits what was typed, whichever page
-     * opened it. */
-    if action == "settings" && KEYBOARD_OPEN.load(Ordering::SeqCst) {
-        let weak = weak.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = weak.upgrade() {
-                if ui.get_settings_open() && ui.get_settings_view() == 6 {
-                    play_ui_sound("menu_confirm");
-                    finish_system_keyboard(&ui);
-                } else {
-                    /* Closed without a view change: Start is Start again. */
-                    KEYBOARD_OPEN.store(false, Ordering::SeqCst);
-                }
-            }
-        });
-        return;
-    }
-    /* L2/R2 on the system keyboard move the text cursor, whichever page
-     * opened it (Settings, Find, Game Details, Files...). */
-    if matches!(action, "tab_prev" | "tab_next") && KEYBOARD_OPEN.load(Ordering::SeqCst) {
+    /* The system keyboard's own buttons, whichever page opened it (setup,
+     * Settings, Find, Game Details, Files...): one place, no page's list of
+     * actions can lose one (X never got there from Game Details). */
+    if own_button(action) && KEYBOARD_OPEN.load(Ordering::SeqCst) {
         let action = action.to_owned();
         let weak = weak.clone();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
                 /* Find's search keyboard shows with Settings closed. */
-                if (ui.get_settings_open() || ui.get_find_open()) && ui.get_settings_view() == 6 {
-                    play_ui_sound("menu_left");
-                    keyboard_move_cursor(&ui, if action == "tab_prev" { -1 } else { 1 });
-                } else {
+                if !(ui.get_settings_open() || ui.get_find_open()) || ui.get_settings_view() != 6 {
+                    /* Closed without a view change: the buttons are the page's again. */
                     KEYBOARD_OPEN.store(false, Ordering::SeqCst);
+                    return;
                 }
+                play_ui_sound(if action == "settings" { "menu_confirm" } else { "menu_left" });
+                keyboard_press(&ui, &action);
             }
         });
         return;
@@ -6150,19 +5985,13 @@ fn route_input_action(
         if matches!(
             action,
             "menu_up" | "menu_down" | "menu_left" | "menu_right" |
-            "menu_confirm" | "menu_back" | "face_west" | "face_north" | "select"
+            "menu_confirm" | "menu_back" | "face_west" | "select"
         ) {
             let action = action.to_owned();
             let weak = weak.clone();
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    /* X is Shift on the on-screen keyboard (Discord
-                     * 2026-12-05: it did nothing in the setup); the other
-                     * setup pages keep ignoring it. */
-                    if action == "face_north" && ui.get_settings_view() != 6 {
-                        return;
-                    }
                     if action == "select" && ui.get_oob_step() != 1 {
                         return;
                     }
@@ -7173,6 +7002,20 @@ fn main() -> Result<(), slint::PlatformError> {
     stop_home_music_session();
     clear_ready();
     result
+}
+
+#[cfg(test)]
+mod keyboard_order_tests {
+    #[test]
+    fn the_keyboard_comes_before_every_page() {
+        /* Before any page's own list of actions: the first page is the player. */
+        let main = include_str!("main.rs");
+        let route = &main[main.find("\nfn route_input_action(").unwrap()..];
+        let keyboard = route.find("if own_button(action)").unwrap();
+        for page in ["OOB_ACTIVE.load", "findui::ACTIVE", "gameui::ACTIVE", "filesui::ACTIVE", "PLAYING_VIDEO.load"] {
+            assert!(keyboard < route.find(page).expect(page), "{page}");
+        }
+    }
 }
 
 #[cfg(test)]

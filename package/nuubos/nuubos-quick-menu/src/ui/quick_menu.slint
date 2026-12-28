@@ -1,3 +1,4 @@
+import { KeyboardSheet } from "keyboard.slint";
 
 /* Presentation tokens of the active theme (EPIC-008). Defaults are the
  * built-in nuubOS theme; nuubUI sets them from the user's theme package
@@ -773,61 +774,6 @@ component QmRow inherits Rectangle {
     }
 }
 
-/* Identical copy of nuubUI's TextEntryField (components/virtual_keyboard.slint):
- * the one text field of nuubOS, label above an M3 filled field. */
-component QmTextEntryField inherits Rectangle {
-    in property <string> title: "";
-
-    height: 72px;
-    background: #00000000;
-
-    Text {
-        x: 2px; y: 0; width: parent.width - 4px; height: 26px;
-        text: root.title;
-        color: Theme.text;
-        font-size: (19px) * Theme.text-scale;
-        font-weight: 700;
-        overflow: elide;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    Rectangle {
-        y: 32px; width: parent.width; height: 40px;
-        border-radius: Shape.extra-small;
-        background: Theme.surface-container-high;
-        clip: true;
-
-        @children
-
-        /* Active indicator. */
-        Rectangle {
-            x: 0; y: parent.height - 2px; width: parent.width; height: 2px;
-            background: Theme.primary;
-        }
-    }
-}
-
-/* One key of the Web Mode keyboard (same look as nuubUI's KeyboardKey). */
-component QmKey inherits Rectangle {
-    in property <string> label: "";
-    in property <bool> selected: false;
-
-    border-radius: Look.kb-radius >= 0 ? Look.kb-radius : Shape.small;
-    background: root.selected ? Look.pick(Look.kb-key-focus, Theme.primary) : Look.pick(Look.kb-key, Theme.surface-container-high);
-    visible: root.label != "";
-
-    Text {
-        width: parent.width;
-        height: parent.height;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        text: root.label;
-        color: root.selected ? Theme.on-primary : Look.pick(Look.kb-text, Theme.text);
-        font-size: (root.label.character-count > 1 ? 12px : 15px) * Theme.text-scale;
-        font-weight: root.selected ? 600 : 500;
-    }
-}
-
 /* Title and value on the first line, slider on its own second line. */
 component QmSliderRow inherits Rectangle {
     in property <string> title: "";
@@ -1097,8 +1043,12 @@ export component QuickMenuWindow inherits Window {
     in-out property <[string]> kb-row-two: [];
     in-out property <[string]> kb-row-three: [];
     in-out property <int> kb-index: 0;
+    in-out property <bool> kb-has-shift: true;
+    in-out property <bool> kb-shift: false;
+    in-out property <bool> kb-caps: false;
+    in-out property <int> delete-face-position: 3;
     in-out property <string> kb-preview: "";
-    in-out property <string> kb-mode-label: "";
+    in-out property <string> kb-caret-prefix: "";
     in-out property <bool> kb-visible: false;
     in-out property <string> stream-decode-label: "";
     in-out property <string> stream-video-label: "";
@@ -2284,39 +2234,32 @@ export component QuickMenuWindow inherits Window {
         visible: root.surface-mode == 2;
 
         property <length> pad: 18px;
-        property <length> key-gap: 5px;
         property <length> footer: 30px;
-        property <length> field-height: 72px;
-        property <length> key-height: (self.height - 12px - self.field-height - 10px - self.footer - 6px - 3 * self.key-gap) / 4;
 
-        QmTextEntryField {
-            x: parent.pad; y: 12px;
-            width: parent.width - 2 * parent.pad;
+        KeyboardSheet {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height - parent.footer;
+            look: {
+                fill: #00000000, field: Theme.surface-container-high,
+                key: Look.pick(Look.kb-key, Theme.surface-container-high), key-focus: Look.pick(Look.kb-key-focus, Theme.primary),
+                key-text: Look.pick(Look.kb-text, Theme.text), radius: Look.kb-radius >= 0 ? Look.kb-radius : Shape.small,
+                primary: Theme.primary, on-primary: Theme.on-primary,
+                latched: Theme.primary-container, on-latched: Theme.on-primary-container,
+                text: Theme.text, text-secondary: Theme.text-secondary, text-faint: Theme.text-faint,
+                chip: Theme.surface-container-high, scale: Theme.text-scale,
+            };
             title: root.kb-terminal ? root.i18n-strings[1384] : root.i18n-strings[678];
-            /* The end of the field (where typing happens) stays visible. */
-            Text {
-                x: min(12px, parent.width - 12px - self.preferred-width);
-                y: 0; height: 38px;
-                width: self.preferred-width;
-                text: root.kb-preview;
-                color: Theme.text;
-                font-size: (17px) * Theme.text-scale;
-                vertical-alignment: center;
-            }
-        }
-        for keys[r] in [root.kb-row-zero, root.kb-row-one, root.kb-row-two, root.kb-row-three]: HorizontalLayout {
-            x: parent.pad;
-            y: 12px + parent.field-height + 10px + r * (parent.key-height + parent.key-gap);
-            width: parent.width - 2 * parent.pad;
-            height: parent.key-height;
-            spacing: parent.key-gap;
-            for key[i] in keys: QmKey {
-                label: key;
-                /* The bottom row's space bar covers columns 4 and 5: the
-                 * keys after it are one column on. */
-                selected: root.kb-index == r * 10 + i + (r == 3 && i > 4 ? 1 : 0);
-                horizontal-stretch: key == "␣" ? 2 : 1;
-            }
+            shown-text: root.kb-preview;
+            caret-prefix: root.kb-caret-prefix;
+            selected-index: root.kb-index;
+            shift: root.kb-shift;
+            caps: root.kb-caps;
+            row-zero: root.kb-row-zero;
+            row-one: root.kb-row-one;
+            row-two: root.kb-row-two;
+            row-three: root.kb-row-three;
         }
         HorizontalLayout {
             x: parent.pad;
@@ -2325,6 +2268,16 @@ export component QuickMenuWindow inherits Window {
             height: parent.footer;
             spacing: 8px;
             alignment: start;
+            /* The order and the words of Home's keyboard. */
+            VerticalLayout {
+                alignment: center;
+                FaceButtonHint { active-position: root.delete-face-position; }
+            }
+            Text {
+                vertical-alignment: center;
+                text: root.i18n-strings[618];
+                color: Theme.text-secondary; font-size: (14px) * Theme.text-scale; font-weight: 600;
+            }
             VerticalLayout {
                 alignment: center;
                 FaceButtonHint { active-position: root.confirm-face-position; }
@@ -2334,21 +2287,46 @@ export component QuickMenuWindow inherits Window {
                 text: root.i18n-strings[185];
                 color: Theme.text-secondary; font-size: (14px) * Theme.text-scale; font-weight: 600;
             }
-            Rectangle { width: 6px; }
             VerticalLayout {
                 alignment: center;
                 FaceButtonHint { active-position: root.back-face-position; }
             }
             Text {
                 vertical-alignment: center;
-                text: root.i18n-strings[697];
+                text: root.i18n-strings[186];
                 color: Theme.text-secondary; font-size: (14px) * Theme.text-scale; font-weight: 600;
             }
-            Rectangle { horizontal-stretch: 1; }
+            if root.kb-has-shift: VerticalLayout {
+                alignment: center;
+                FaceButtonHint { active-position: root.context-face-position; }
+            }
+            if root.kb-has-shift: Text {
+                vertical-alignment: center;
+                text: root.kb-caps ? root.i18n-strings[1338] : root.kb-shift ? root.i18n-strings[1337] : root.i18n-strings[791];
+                color: Theme.text-secondary; font-size: (14px) * Theme.text-scale; font-weight: 600;
+            }
+        }
+        HorizontalLayout {
+            x: parent.pad;
+            y: parent.height - parent.footer - 2px;
+            width: parent.width - 2 * parent.pad;
+            height: parent.footer;
+            spacing: 8px;
+            alignment: end;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 48px; height: 22px;
+                    border-radius: 8px;
+                    background: Theme.surface-container-high;
+                    Text { text: "START"; color: Theme.text; font-size: 10px * Theme.text-scale; font-weight: 700;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                }
+            }
             Text {
                 vertical-alignment: center;
-                text: root.kb-mode-label;
-                color: Theme.text-faint; font-size: (12px) * Theme.text-scale;
+                text: root.kb-terminal ? "↵" : root.i18n-strings[697];
+                color: Theme.text-secondary; font-size: (14px) * Theme.text-scale; font-weight: 600;
             }
         }
     }

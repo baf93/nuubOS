@@ -51,7 +51,7 @@ Next version (1.1 "Beacon", branch `beacon`, nightlies `1.1.0-nightly.YYYYMMDD`;
 ## After nightly 4 (Discord 2026-12-23, TraceFractal; decide with the user)
 - Ports and the Menu button: DONE for nightly 4 (user decision 2026-12-23: Menu stays the Quick Menu's, a Quick Menu row Game Menu sends the port the guide button; emulation.md "Game Menu in ports"). Reply to TraceFractal when nightly 4 is out (text to the user first).
 - Performance overlay: the busiest core's load next to the average (`cpu` shows all cores together; one core is usually the limit).
-- On-screen keyboard: on the RG34XXSP X does not toggle Shift (game rename and the first-start Wi-Fi password). In code `face_north` (BTN_NORTH = 307) toggles Shift on every keyboard; ask which button does it on that console (a different evdev code for X?).
+- On-screen keyboard, X does not toggle Shift: FIXED 2026-12-28, no console's fault: several pages dropped the button before the keyboard. Now one keyboard for Home, web pages and the Terminal (ui.md "ONE on-screen keyboard"). Tests: unit tests in keyboard.rs, `the_keyboard_comes_before_every_page`, UI-5, UI-14, TERM-1.
 - File sharing (SMB) of SD2 too (#feature-requests).
 
 ## Fourth Beacon nightly (scope decided by the user 2026-12-19: "everything", big features too, it takes the time it takes)
