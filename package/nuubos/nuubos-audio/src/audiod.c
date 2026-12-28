@@ -187,6 +187,9 @@ struct audio_state {
 	 * LIFECYCLE RESUME (post-wake hook): the codec powers down with the
 	 * amplifier already off, no pop. Nothing unparks it meanwhile. */
 	bool lifecycle_parked;
+	/* The amplifier stays off after a start until the codec has settled, or
+	 * until quiet_until (quiet_start()). */
+	unsigned long long quiet_until, quiet_open_since, quiet_prime_at;
 
 	bool hdmi_known;
 	bool hdmi_available;
@@ -1113,6 +1116,8 @@ static int main_loop_timeout_ms(const struct audio_state *state)
 		if (timeout < 0 || remaining < timeout)
 			timeout = remaining;
 	}
+	if (state->quiet_until && (timeout < 0 || timeout > 250))
+		timeout = 250; /* quiet_start() looks again */
 	return timeout > 60000 ? 60000 : (int)timeout;
 }
 
@@ -1791,8 +1796,11 @@ static pid_t launch_wav(const struct audio_state *state,
 	int ctl[2] = { -1, -1 };
 	pid_t pid;
 
+	/* The server is silent by itself: its cues are checked one by one
+	 * (start_system_sound), and quiet_start() needs it at volume 0. */
 	if (volume <= 0 || path == NULL || path[0] == '\0' ||
-	    !product_audio_master_enabled(state))
+	    (!product_audio_master_enabled(state) &&
+	     (profile == NULL || strcmp(profile, "sfx-server") != 0)))
 		return -1;
 
 	if (current_route(state, route, sizeof(route)) != 0)
@@ -2134,9 +2142,72 @@ static void forget_pcm_pointers(struct audio_state *state)
 	state->pcm_watch_due = monotonic_ms() + PCM_WATCH_MS;
 }
 
+/* Is the codec's PCM open, playing or not? */
+static bool codec_pcm_open(void)
+{
+	for (int card = 0; card < PCM_WATCH_CARDS; card++) {
+		char path[128], line[32] = "";
+		FILE *fp;
+
+		snprintf(path, sizeof(path), ASOUND_DIR "/card%d/id", card);
+		if (!(fp = fopen(path, "re")))
+			continue;
+		if (!fgets(line, sizeof(line), fp))
+			line[0] = '\0';
+		fclose(fp);
+		if (strncmp(line, "Codec", 5) != 0)
+			continue;
+		snprintf(path, sizeof(path), ASOUND_DIR "/card%d/pcm0p/sub0/status", card);
+		if (!(fp = fopen(path, "re")))
+			return false;
+		if (!fgets(line, sizeof(line), fp))
+			line[0] = '\0';
+		fclose(fp);
+		return strncmp(line, "state:", 6) == 0;
+	}
+	return false;
+}
+
+/*
+ * The amplifier must not come up together with the codec: a crackle at every
+ * start (user, CubeXX, 2026-12-28). The analog sink stays open once it has
+ * played (session.suspend-timeout-seconds = 0) but starts closed, and
+ * WirePlumber opens and closes it once by itself. So, with the speaker pin
+ * off: a system sound at volume 0 opens it, and the amplifier follows when it
+ * has been open for QUIET_SETTLE_MS. Nothing on the codec (HDMI, Bluetooth):
+ * over after QUIET_START_MS.
+ */
+#define QUIET_START_MS 10000
+#define QUIET_SETTLE_MS 800
+#define QUIET_PRIME_MS 3000
+static bool system_player_play(struct audio_state *state, int volume, const char *path);
+static bool quiet_start(struct audio_state *state)
+{
+	unsigned long long now = monotonic_ms();
+
+	if (!state->quiet_until)
+		return false;
+	if (!codec_pcm_open())
+		state->quiet_open_since = 0;
+	else if (!state->quiet_open_since)
+		state->quiet_open_since = now;
+	if (now >= state->quiet_until ||
+	    (state->quiet_open_since && now - state->quiet_open_since >= QUIET_SETTLE_MS)) {
+		state->quiet_until = 0;
+		if (state->volume_system <= 0)
+			stop_system_sound(state); /* no cue will need it */
+		return false;
+	}
+	if (!state->quiet_open_since && now >= state->quiet_prime_at) {
+		state->quiet_prime_at = now + QUIET_PRIME_MS;
+		(void)system_player_play(state, 0, SYSTEM_SOUND_DIR "/navigation.wav");
+	}
+	return true;
+}
+
 static void speaker_park(struct audio_state *state, bool park)
 {
-	if (!park && state->lifecycle_parked)
+	if (!park && (state->lifecycle_parked || state->quiet_until))
 		return;
 	if (park == state->speaker_parked)
 		return;
@@ -2154,8 +2225,38 @@ static void reconcile_speaker_park(struct audio_state *state)
 {
 	state->screen_off = access(RUN_MARK_DIR "/screen-off", F_OK) == 0;
 	state->media_playing = access(RUN_MARK_DIR "/media-playing", F_OK) == 0;
-	speaker_park(state, state->screen_off && !state->media_playing &&
-			    state->music_pid <= 0);
+	speaker_park(state, quiet_start(state) ||
+			    (state->screen_off && !state->media_playing && state->music_pid <= 0));
+}
+
+static bool system_player_play(struct audio_state *state, int volume, const char *path)
+{
+	/* One persistent player/stream for all cues: spawning a player per cue
+	 * made WirePlumber set up and link a new stream node every time. A new
+	 * cue interrupts the playing one inside the player. Retried once with
+	 * a fresh player if the old one has gone away. */
+	for (int attempt = 0; attempt < 2; attempt++) {
+		char line[320];
+		int n;
+
+		if (state->system_pid <= 0 || state->system_ctl_fd < 0) {
+			stop_system_sound(state);
+			state->system_pid = launch_wav(
+				state, "-", volume > 0 ? volume : 1, 0, /* PLAY says it */
+				"sfx-server", &state->system_ctl_fd);
+			if (state->system_pid <= 0)
+				return false;
+		}
+
+		n = snprintf(line, sizeof(line), "PLAY %d %s\n",
+			     volume, path);
+		if (n > 0 && (size_t)n < sizeof(line) &&
+		    write(state->system_ctl_fd, line, (size_t)n) == n)
+			return true;
+
+		stop_system_sound(state);
+	}
+	return false;
 }
 
 static void start_system_sound(struct audio_state *state,
@@ -2180,31 +2281,7 @@ static void start_system_sound(struct audio_state *state,
 			 sizeof(state->system_file), path))
 		return;
 
-	/* One persistent player/stream for all cues: spawning a player per cue
-	 * made WirePlumber set up and link a new stream node every time. A new
-	 * cue interrupts the playing one inside the player. Retried once with
-	 * a fresh player if the old one has gone away. */
-	for (int attempt = 0; attempt < 2; attempt++) {
-		char line[320];
-		int n;
-
-		if (state->system_pid <= 0 || state->system_ctl_fd < 0) {
-			stop_system_sound(state);
-			state->system_pid = launch_wav(
-				state, "-", state->volume_system, 0,
-				"sfx-server", &state->system_ctl_fd);
-			if (state->system_pid <= 0)
-				return;
-		}
-
-		n = snprintf(line, sizeof(line), "PLAY %d %s\n",
-			     state->volume_system, state->system_file);
-		if (n > 0 && (size_t)n < sizeof(line) &&
-		    write(state->system_ctl_fd, line, (size_t)n) == n)
-			return;
-
-		stop_system_sound(state);
-	}
+	(void)system_player_play(state, state->volume_system, state->system_file);
 }
 
 static void stop_system_sound(struct audio_state *state)
@@ -3966,6 +4043,7 @@ int main(int argc, char **argv)
 	 * now (the codec settles first, no power-up pop): the first
 	 * reconcile_speaker_park() then writes the real state. */
 	state.speaker_parked = true;
+	state.quiet_until = monotonic_ms() + QUIET_START_MS;
 	if (run_applications_volume_helper(&state, state.volume_applications) != 0)
 		fprintf(stderr, "nuubos-audiod: failed to apply Applications volume policy\n");
 	/* Hardware DAC stays at unity. Product master volume is handled in
@@ -3981,6 +4059,10 @@ int main(int argc, char **argv)
 	    !dbus_connection_get_unix_fd(dbus_conn, &dbus_fd))
 		dbus_fd = -1;
 
+	/* The codec wakes up (silent, amplifier off) while the route is being
+	 * set, which takes a second or two at boot. */
+	(void)copy_string(state.selected, sizeof(state.selected), "speaker");
+	(void)quiet_start(&state);
 	reconcile_selection(&state);
 
 	server = create_socket();

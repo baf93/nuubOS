@@ -72,6 +72,24 @@ start_runtime()
         return 1
     fi
 
+    # Boot, started with Home (S41audio early): WirePlumber looks for the sound
+    # cards through udev and for Bluetooth on D-Bus, which starts after udev.
+    # Meanwhile its files, and those of what comes after it, are read.
+    if [ -n "${NUUBOS_AUDIO_CHAIN:-}" ]; then
+        for f in /usr/bin/wireplumber /usr/bin/wpctl /usr/sbin/nuubos-audiod /usr/bin/nuubos-audio-wav-player \
+            /usr/lib/libwireplumber-0.5.so.0 /usr/lib/liblua.so* /usr/lib/wireplumber-0.5/*.so \
+            /usr/lib/spa-0.2/alsa/*.so /usr/lib/spa-0.2/bluez5/*.so /usr/lib/spa-0.2/audioconvert/*.so \
+            /usr/lib/libasound.so.2 /usr/lib/alsa-lib/*.so /usr/lib/pipewire-0.3/*.so \
+            /usr/bin/nuubos-pw-route /usr/bin/nuubos-pw-app-volume; do
+            [ ! -r "$f" ] || cat "$f"
+        done >/dev/null 2>&1
+        i=0
+        while [ ! -S /run/dbus/system_bus_socket ] && [ "$i" -lt 500 ]; do
+            sleep 0.02
+            i=$((i + 1))
+        done
+    fi
+
     start_daemon "$WP_PID" "$WP_LOG" \
         XDG_RUNTIME_DIR="$RUNTIME" \
         PIPEWIRE_RUNTIME_DIR="$RUNTIME" \

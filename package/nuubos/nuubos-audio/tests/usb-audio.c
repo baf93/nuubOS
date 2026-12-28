@@ -331,6 +331,32 @@ static void test_pcm_watch(void)
 	assert(strcmp(line, "send-command 30 Suspend {}\n") == 0);
 }
 
+/* After a start the amplifier waits for the codec: open, and settled. */
+static void test_quiet_start(void)
+{
+	struct audio_state state = { .system_ctl_fd = -1 };
+
+	write_id(0, "Codec");
+	assert(!quiet_start(&state));
+	state.quiet_until = monotonic_ms() + 60000;
+	state.quiet_prime_at = state.quiet_until; /* no player here */
+	write_pcm(0, "closed", 0);
+	assert(quiet_start(&state) && !state.quiet_open_since);
+	assert(main_loop_timeout_ms(&state) <= 250);
+	write_pcm(0, "PREPARED", 0);
+	assert(quiet_start(&state) && state.quiet_open_since);
+	speaker_park(&state, false); /* a cue meanwhile does not bring it on */
+	assert(quiet_start(&state));
+	write_pcm(0, "closed", 0); /* WirePlumber's own look: starts again */
+	assert(quiet_start(&state) && !state.quiet_open_since);
+	write_pcm(0, "RUNNING", 1);
+	assert(quiet_start(&state));
+	state.quiet_open_since -= QUIET_SETTLE_MS;
+	assert(!quiet_start(&state) && !quiet_start(&state));
+	state.quiet_until = 1; /* its time has passed */
+	assert(!quiet_start(&state));
+}
+
 int main(void)
 {
 	test_policy();
@@ -339,6 +365,7 @@ int main(void)
 	test_registry_routing();
 	test_route_retry();
 	test_pcm_watch();
+	test_quiet_start();
 	puts("[PASS] audio policy, USB registry hotplug, volume persistence/mute, D-Bus compatibility, route retry timer, playback stall watch");
 	return 0;
 }

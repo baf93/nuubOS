@@ -161,7 +161,7 @@ out:
  * cue. The server keeps one PCM (one stream node) open for its lifetime and
  * plays cues sent by nuubos-audiod on stdin, one per line:
  *
- *   PLAY <volume 1..100> <path to S16_LE mono/stereo WAV>
+ *   PLAY <volume 0..100> <path to S16_LE mono/stereo WAV>  (0: only opens the sink)
  *
  * Between cues the PCM is left prepared: the stream is inactive (no
  * processing, no wakeups) and the process sleeps in read(). A new cue
@@ -380,7 +380,7 @@ static int run_sfx_server(const char *device)
 			break;
 		take_line(line, sizeof(line));
 		if (sscanf(line, "PLAY %d %511s", &volume, path) != 2 ||
-		    volume <= 0 || volume > 100)
+		    volume < 0 || volume > 100)
 			continue;
 		if (server_play(&pcm, device, &rate, &channels, volume, path) < 0)
 			break;

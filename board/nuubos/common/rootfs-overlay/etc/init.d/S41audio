@@ -43,8 +43,15 @@ start_audio()
 }
 
 case "${1:-}" in
-    start)
+    early|start)
+        # early: S05nuubos-ui-first, as soon as Home is on screen. The chain
+        # starts the mixer and PipeWire at once and waits for D-Bus with
+        # WirePlumber (nuubos-pipewire-runtime): the sound was ready 9 s after
+        # Home, behind every other service (user, 2026-12-28).
+        [ ! -e /run/nuubos/audio-chain ] || [ ! -e /run/nuubos/booting ] ||
+            [ -n "${NUUBOS_AUDIO_CHAIN:-}" ] || exit 0
         if [ -e /run/nuubos/booting ] && [ -z "${NUUBOS_AUDIO_CHAIN:-}" ]; then
+            : > /run/nuubos/audio-chain
             # Boot (docs/dev/platform.md "Boot time"): the mixer, PipeWire
             # and audiod (~1 s, in this order: audiod turns the speaker on
             # after PipeWire has the codec up) start alongside the rest of
@@ -53,6 +60,11 @@ case "${1:-}" in
             # connects to audiod when it serves.
             (
                 export NUUBOS_AUDIO_CHAIN=1
+                # Ahead of the services that start at the same time (Home is on
+                # screen already). The three daemons keep it: they sleep unless
+                # something plays.
+                ME="$(exec sh -c 'echo $PPID')"
+                renice -n -5 -p "$ME" >/dev/null 2>&1
                 start_audio
                 [ -x /etc/init.d/S41nuubos-pipewire ] && /etc/init.d/S41nuubos-pipewire start
                 [ -x /etc/init.d/S43nuubos-audiod ] && /etc/init.d/S43nuubos-audiod start
