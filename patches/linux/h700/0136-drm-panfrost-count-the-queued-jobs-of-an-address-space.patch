@@ -1,0 +1,25 @@
+From: nuubOS
+Subject: [PATCH] drm/panfrost: count the queued jobs of an address space
+
+Each slot holds two jobs. A program with two fragment and two vertex jobs in
+the hardware (PanVK since our 0017) retains its address space four times: the
+check knew one job for each slot and filled the log with stack traces.
+
+---
+--- a/drivers/gpu/drm/panfrost/panfrost_mmu.c
++++ b/drivers/gpu/drm/panfrost/panfrost_mmu.c
+@@ -271,10 +271,11 @@
+ 		u32 mask = BIT(as) | BIT(16 + as);
+ 
+ 		/*
+-		 * AS can be retained by active jobs or a perfcnt context,
+-		 * hence the '+ 1' here.
++		 * AS can be retained by active jobs, two for each slot (one
++		 * runs, one is queued behind it), or a perfcnt context, hence
++		 * the '+ 1' here.
+ 		 */
+-		WARN_ON(en >= (NUM_JOB_SLOTS + 1));
++		WARN_ON(en > (NUM_JOB_SLOTS * 2 + 1));
+ 
+ 		list_move(&mmu->list, &pfdev->as_lru_list);
+ 

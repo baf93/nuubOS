@@ -181,5 +181,16 @@ The overlay's 60 is the speed of the emulation; with automatic frame skip a GPU-
 - Mesa `0016-panvk-jm-descriptor-copies-on-the-cpu.patch`: PPSSPP changes a dynamic offset for every draw, each one a compute job (two with the fragment's) in series with the vertices. The few descriptors are copied while recording; images, more than 32 of them and UPDATE_AFTER_BIND sets stay on the GPU.
 - `UberShaderVertex` (PPSSPP's default: one vertex shader with every branch) off in the seed, once for existing settings (`.nuubos-defaults-6`).
 - No gain: OpenGL (GPU 54 % busy, but 16-21 pictures: no GE thread), software transform, no software skinning, `InflightFrames` 3. The bezel costs 0.5 ms, the overlay 0.3.
-- Left: vertex and fragment work never overlap between pictures (PanVK's JM queue chains every submit; one tiler heap). That overlap is what would give 30 steady here.
+- Vertex work beside fragment work (2026-12-28, Mesa `0017`): PanVK's JM queue has a fence for each kind of job, three tiler heaps (the first free one; pages come on the first use) and gives the kernel only the images of a pass; vertex work waits for fragment work after a barrier, an event or a query that asks for it. The hope of "under 20 ms" was wrong: the G31 has ONE shader core, so the two share it and each lasts twice as long. fdinfo counts a job from its place in the hardware queue: with two jobs queued the time is counted twice, do not read it as load. Kernel `0136`: panfrost warned (stack traces in the log) at four jobs of one program in the hardware; harmless, the check knew one job a slot.
+- Auto frame skip (2026-12-28, PPSSPP `0012`, core `0009`): it skipped at the first microsecond of delay, so a game that misses 30 by little showed 15-20. Now from 30 ms of delay; the speed stays 60.
+- 28 s of driving from the same state, five runs each, in turn (new pictures by `latency-probe pacing`; the traffic changes, one run says nothing: 556-618 and 680-801 are the ranges):
+
+| | pictures a second | stays of 4 refreshes or more |
+|---|---|---|
+| before | 21.5 | ~117 |
+| Mesa 0017 | 22.7 | ~100 |
+| frame skip | 24.9 | ~23 |
+| both | 25.9 | ~27 |
+
+- Left for a steady 30: ~33 ms of GPU work a picture (half vertex) on one core. Frame skip off: 27 pictures, speed 54 of 60.
 - The same report had another cause first: the user's `ppsspp.ini` had gone back to PPSSPP's own defaults (OpenGL, no frame skip). PPSSPP emptied the file before writing it; now a new file and a rename (`0011`), and the launcher puts lost settings back.

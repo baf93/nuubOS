@@ -1,0 +1,657 @@
+From: nuubOS
+Subject: [PATCH] panvk/jm: vertex work of a picture beside the fragment work before
+
+Every job waited for the last one: by its fence, by one tiler heap, and by the
+BOs of the command buffer, which the kernel takes as written by each job. The
+GPU has a slot for fragment jobs and one for vertex, tiler and compute jobs.
+
+- each kind has its own fence; vertex work waits for fragment work only after a
+  barrier, an event or a query that asks for it
+- three tiler heaps, the first free one is taken (pages come on the first use)
+- only the images of a pass are given to the kernel, with its fragment job
+
+---
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -59,6 +59,8 @@
+    } tiler;
+    struct pan_tls_info tlsinfo;
+    unsigned wls_total_size;
++   /* The vertex/compute chain needs the fragment work of earlier batches. */
++   bool wait_frag;
+    bool issued;
+ };
+ 
+@@ -88,6 +90,8 @@
+       struct panvk_cmd_compute_state compute;
+       struct panvk_push_constant_state push_constants;
+       bool uses_poly_heap;
++      /* A barrier asked for it: taken by the next batch, or by the queue. */
++      bool wait_frag;
+    } state;
+ };
+ 
+--- a/src/panfrost/vulkan/jm/panvk_queue.h
++++ b/src/panfrost/vulkan/jm/panvk_queue.h
+@@ -18,7 +18,19 @@
+ 
+ struct panvk_gpu_queue {
+    struct vk_queue vk;
+-   uint32_t sync;
++
++   /* Fragment jobs run on a slot of their own, vertex/tiler/compute jobs on
++    * another one; each slot runs its jobs in order. */
++   uint32_t vtc_sync;
++   /* Last fragment job of each tiler heap, and one for batches without it. */
++   uint32_t frag_syncs[PANVK_JM_TILER_HEAPS + 1];
++   uint32_t last_frag;
++   uint32_t next_heap;
++   /* Which of the two syncs above say that all the work is done. */
++   bool vtc_pending;
++   bool frag_pending;
++   /* A barrier at the end of a command buffer, for the next one. */
++   bool wait_frag;
+ };
+ 
+ VK_DEFINE_HANDLE_CASTS(panvk_gpu_queue, vk.base, VkQueue, VK_OBJECT_TYPE_QUEUE)
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -80,6 +80,7 @@
+       if (util_dynarray_num_elements(&batch->event_ops,
+                                      struct panvk_cmd_event_op) == 0) {
+          /* Content-less batch, let's drop it */
++         cmdbuf->state.wait_frag |= batch->wait_frag;
+          vk_free(&cmdbuf->vk.pool->alloc, batch);
+       } else {
+          /* Batch has no jobs but is needed for synchronization, let's add a
+@@ -279,16 +280,17 @@
+    tiler_desc =
+       batch->tiler.ctx_descs.gpu + (pan_size(TILER_CONTEXT) * layer_idx);
+ 
++   /* The heap is chosen at the submission. */
+    pan_pack(&batch->tiler.heap_templ, TILER_HEAP, cfg) {
+-      cfg.size = pan_kmod_bo_size(dev->tiler_heap->bo);
+-      cfg.base = dev->tiler_heap->addr.dev;
+-      cfg.bottom = dev->tiler_heap->addr.dev;
++      cfg.size = pan_kmod_bo_size(dev->tiler_heaps[0]->bo);
++      cfg.base = dev->tiler_heaps[0]->addr.dev;
++      cfg.bottom = dev->tiler_heaps[0]->addr.dev;
+       cfg.top = cfg.base + cfg.size;
+    }
+ 
+    pan_pack(&batch->tiler.ctx_templ, TILER_CONTEXT, cfg) {
+       cfg.hierarchy_mask = panvk_select_tiler_hierarchy_mask(
+-         phys_dev, &cmdbuf->state.gfx, pan_kmod_bo_size(dev->tiler_heap->bo));
++         phys_dev, &cmdbuf->state.gfx, pan_kmod_bo_size(dev->tiler_heaps[0]->bo));
+       cfg.fb_width = fb->width_px;
+       cfg.fb_height = fb->height_px;
+       cfg.heap = batch->tiler.heap_desc.gpu;
+@@ -327,6 +329,8 @@
+    cmdbuf->cur_batch->jobs = UTIL_DYNARRAY_INIT;
+    cmdbuf->cur_batch->event_ops = UTIL_DYNARRAY_INIT;
+    assert(cmdbuf->cur_batch);
++   cmdbuf->cur_batch->wait_frag = cmdbuf->state.wait_frag;
++   cmdbuf->state.wait_frag = false;
+    return cmdbuf->cur_batch;
+ }
+ 
+@@ -379,6 +383,38 @@
+    return vk_command_buffer_end(&cmdbuf->vk);
+ }
+ 
++/* The kernel runs fragment jobs in order, and vertex/tiler/compute jobs in
++ * order: only a dependency from the first kind to the second needs a wait.
++ * Copies and clears may be either. */
++static bool
++panvk_barrier_needs_frag_wait(VkPipelineStageFlags2 src,
++                              VkPipelineStageFlags2 dst)
++{
++   const VkPipelineStageFlags2 frag =
++      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
++      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
++      VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
++      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
++   const VkPipelineStageFlags2 not_vtc =
++      frag | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT |
++      VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT | VK_PIPELINE_STAGE_2_HOST_BIT;
++   const VkPipelineStageFlags2 not_frag =
++      VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT |
++      VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT |
++      VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
++      VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT |
++      VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT |
++      VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
++      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_HOST_BIT;
++
++   /* As a source, the bottom of the pipe is every stage; as a destination,
++    * the top is. */
++   if (dst & VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
++      dst |= VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
++
++   return (src & ~not_frag) && (dst & ~not_vtc);
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+                                     const VkDependencyInfo *pDependencyInfo)
+@@ -391,10 +427,35 @@
+     * FIXME: We can probably do better with a CacheFlush job that has the
+     * barrier flag set to true.
+     */
+-   if (cmdbuf->cur_batch) {
++   bool wait_frag = false;
++
++   for (uint32_t i = 0; i < pDependencyInfo->memoryBarrierCount; i++) {
++      const VkMemoryBarrier2 *b = &pDependencyInfo->pMemoryBarriers[i];
++      wait_frag |=
++         panvk_barrier_needs_frag_wait(b->srcStageMask, b->dstStageMask);
++   }
++   for (uint32_t i = 0; i < pDependencyInfo->bufferMemoryBarrierCount; i++) {
++      const VkBufferMemoryBarrier2 *b =
++         &pDependencyInfo->pBufferMemoryBarriers[i];
++      wait_frag |=
++         panvk_barrier_needs_frag_wait(b->srcStageMask, b->dstStageMask);
++   }
++   for (uint32_t i = 0; i < pDependencyInfo->imageMemoryBarrierCount; i++) {
++      const VkImageMemoryBarrier2 *b =
++         &pDependencyInfo->pImageMemoryBarriers[i];
++      wait_frag |=
++         panvk_barrier_needs_frag_wait(b->srcStageMask, b->dstStageMask);
++   }
++
++   bool had_batch = cmdbuf->cur_batch != NULL;
++
++   if (had_batch)
+       panvk_per_arch(cmd_close_batch)(cmdbuf);
++
++   cmdbuf->state.wait_frag |= wait_frag;
++
++   if (had_batch)
+       panvk_per_arch(cmd_open_batch)(cmdbuf);
+-   }
+ }
+ 
+ static void
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+@@ -69,6 +69,9 @@
+ 
+    *had_batch = res;
+ 
++   /* Queries are written by fragment jobs. */
++   cmd->cur_batch->wait_frag = true;
++
+    return cmd->cur_batch;
+ }
+ 
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -27,16 +27,71 @@
+ #include "vk_drm_syncobj.h"
+ #include "vk_framebuffer.h"
+ 
++#include "util/libsync.h"
++
+ #include "kmod/pan_kmod.h"
+ 
+ #include "drm-uapi/panfrost_drm.h"
+ 
++/* A heap that nobody reads any more, the first ones first so that a light
++ * game touches the pages of one only; else the one used longest ago. */
++static unsigned
++panvk_queue_pick_heap(struct panvk_gpu_queue *queue)
++{
++   struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
++
++   for (unsigned i = 0; i < PANVK_JM_TILER_HEAPS; i++) {
++      if (!pan_kmod_sync_wait(dev->kmod.dev, &queue->frag_syncs[i], 1, 0, 0,
++                              NULL)) {
++         queue->next_heap = (i + 1) % PANVK_JM_TILER_HEAPS;
++         return i;
++      }
++   }
++
++   unsigned heap = queue->next_heap;
++
++   queue->next_heap = (heap + 1) % PANVK_JM_TILER_HEAPS;
++   return heap;
++}
++
++static void
++panvk_batch_set_heap(struct panvk_device *dev, struct panvk_cmd_buffer *cmdbuf,
++                     struct panvk_batch *batch, unsigned heap)
++{
++   struct panvk_priv_bo *bo = dev->tiler_heaps[heap];
++
++   pan_pack(&batch->tiler.heap_templ, TILER_HEAP, cfg) {
++      cfg.size = pan_kmod_bo_size(bo->bo);
++      cfg.base = bo->addr.dev;
++      cfg.bottom = bo->addr.dev;
++      cfg.top = cfg.base + cfg.size;
++   }
++
++   memcpy(batch->tiler.heap_desc.cpu, &batch->tiler.heap_templ,
++          sizeof(batch->tiler.heap_templ));
++
++   if (!(cmdbuf->desc_pool.props.create_flags & PAN_KMOD_BO_FLAG_WB_MMAP))
++      return;
++
++   list_for_each_entry(struct panvk_priv_bo, pool_bo, &cmdbuf->desc_pool.bos,
++                       node) {
++      uint64_t offset = batch->tiler.heap_desc.gpu - pool_bo->addr.dev;
++
++      if (batch->tiler.heap_desc.gpu >= pool_bo->addr.dev &&
++          offset < pan_kmod_bo_size(pool_bo->bo)) {
++         panvk_priv_bo_flush(pool_bo, offset, pan_size(TILER_HEAP));
++         break;
++      }
++   }
++}
++
+ static void
+ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                          struct panvk_cmd_buffer *cmdbuf,
+                          struct panvk_batch *batch, uint32_t *bos,
+-                         unsigned nr_bos, uint32_t *in_fences,
+-                         unsigned nr_in_fences)
++                         unsigned nr_bos, uint32_t *vtc_fences,
++                         unsigned nr_vtc_fences, uint32_t *frag_fences,
++                         unsigned nr_frag_fences, uint32_t frag_sync)
+ {
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+    struct panvk_physical_device *phys_dev =
+@@ -64,17 +119,28 @@
+       panvk_pool_flush_maps(&cmdbuf->desc_pool);
+    }
+ 
++   if (batch->vtc_jc.first_tiler) {
++      unsigned heap = panvk_queue_pick_heap(queue);
++
++      panvk_batch_set_heap(dev, cmdbuf, batch, heap);
++      frag_sync = queue->frag_syncs[heap];
++
++      /* The lists of the last picture made with it are read until then. */
++      vtc_fences[nr_vtc_fences++] = frag_sync;
++   }
++
+    /* Flush pending synchronization requests before submitting the job, to
+     * make sure things are GPU-visible. */
+    pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
+ 
+    if (batch->vtc_jc.first_job) {
++      /* Everything here belongs to the command buffer and the device, which
++       * outlive the job: no BO is listed, because the kernel makes the jobs
++       * that share one run one after the other. */
+       struct drm_panfrost_submit submit = {
+-         .bo_handles = (uintptr_t)bos,
+-         .bo_handle_count = nr_bos,
+-         .in_syncs = (uintptr_t)in_fences,
+-         .in_sync_count = nr_in_fences,
+-         .out_sync = queue->sync,
++         .in_syncs = (uintptr_t)vtc_fences,
++         .in_sync_count = nr_vtc_fences,
++         .out_sync = queue->vtc_sync,
+          .jc = batch->vtc_jc.first_job,
+       };
+ 
+@@ -109,19 +175,13 @@
+       struct drm_panfrost_submit submit = {
+          .bo_handles = (uintptr_t)bos,
+          .bo_handle_count = nr_bos,
+-         .out_sync = queue->sync,
++         .in_syncs = (uintptr_t)frag_fences,
++         .in_sync_count = nr_frag_fences,
++         .out_sync = frag_sync,
+          .jc = batch->frag_jc.first_job,
+          .requirements = PANFROST_JD_REQ_FS,
+       };
+ 
+-      if (batch->vtc_jc.first_job) {
+-         submit.in_syncs = (uintptr_t)(&queue->sync);
+-         submit.in_sync_count = 1;
+-      } else {
+-         submit.in_syncs = (uintptr_t)in_fences;
+-         submit.in_sync_count = nr_in_fences;
+-      }
+-
+       ret = pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_PANFROST_SUBMIT, &submit);
+       assert(!ret);
+       if (PANVK_DEBUG(TRACE) || PANVK_DEBUG(SYNC)) {
+@@ -150,30 +210,69 @@
+    if (PANVK_DEBUG(TRACE))
+       pandecode_next_frame(dev->debug.decode_ctx);
+ 
++   if (batch->frag_jc.first_job) {
++      /* It came after every job before it, of both kinds. */
++      queue->last_frag = frag_sync;
++      queue->frag_pending = true;
++      queue->vtc_pending = false;
++   } else if (batch->vtc_jc.first_job) {
++      queue->vtc_pending = true;
++   }
++
+    batch->issued = true;
+ }
+ 
+-static void
+-panvk_queue_transfer_sync(struct panvk_gpu_queue *queue, uint32_t syncobj)
++static int
++panvk_queue_export_sync(struct panvk_device *dev, uint32_t syncobj)
+ {
+-   struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+-   ASSERTED int ret;
+-
+    struct drm_syncobj_handle handle = {
+-      .handle = queue->sync,
++      .handle = syncobj,
+       .flags = DRM_SYNCOBJ_HANDLE_TO_FD_FLAGS_EXPORT_SYNC_FILE,
+       .fd = -1,
+    };
+ 
+-   ret = pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD, &handle);
++   ASSERTED int ret =
++      pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD, &handle);
+    assert(!ret);
+    assert(handle.fd >= 0);
++   return handle.fd;
++}
++
++/* All the work submitted so far. */
++static void
++panvk_queue_transfer_sync(struct panvk_gpu_queue *queue, uint32_t syncobj)
++{
++   struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
++   ASSERTED int ret;
++
++   int fd = panvk_queue_export_sync(
++      dev, queue->frag_pending ? queue->last_frag : queue->vtc_sync);
++
++   if (queue->frag_pending && queue->vtc_pending) {
++      int vtc_fd = panvk_queue_export_sync(dev, queue->vtc_sync);
++      int merged = sync_merge("panvk", fd, vtc_fd);
++
++      if (merged < 0) {
++         /* No file descriptor left: wait here instead. */
++         pan_kmod_sync_wait(dev->kmod.dev, &queue->vtc_sync, 1, INT64_MAX, 0,
++                            NULL);
++      } else {
++         close(fd);
++         fd = merged;
++      }
++      close(vtc_fd);
++   }
++
++   struct drm_syncobj_handle handle = {
++      .handle = syncobj,
++      .flags = DRM_SYNCOBJ_FD_TO_HANDLE_FLAGS_IMPORT_SYNC_FILE,
++      .fd = fd,
++   };
+ 
+-   handle.handle = syncobj;
+    ret = pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE, &handle);
+    assert(!ret);
+ 
+-   close(handle.fd);
++   close(fd);
+ }
+ 
+ static void
+@@ -236,16 +335,24 @@
+    struct panvk_gpu_queue *queue = container_of(vk_queue, struct panvk_gpu_queue, vk);
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+ 
+-   unsigned nr_semaphores = submit->wait_count + 1;
+-   uint32_t semaphores[nr_semaphores];
++   /* An image that is still on the screen holds only the fragment work back. */
++   const VkPipelineStageFlags2 frag_stages =
++      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
++      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
++      VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
++      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
++   unsigned nr_semaphores = submit->wait_count, nr_vtc_semaphores = 0;
++   uint32_t semaphores[nr_semaphores + 1], vtc_semaphores[nr_semaphores + 1];
+ 
+-   semaphores[0] = queue->sync;
+    for (unsigned i = 0; i < submit->wait_count; i++) {
+       assert(vk_sync_type_is_drm_syncobj(submit->waits[i].sync->type));
+       struct vk_drm_syncobj *syncobj =
+          vk_sync_as_drm_syncobj(submit->waits[i].sync);
+ 
+-      semaphores[i + 1] = syncobj->syncobj;
++      semaphores[i] = syncobj->syncobj;
++      if (!submit->waits[i].stage_mask ||
++          (submit->waits[i].stage_mask & ~frag_stages))
++         vtc_semaphores[nr_vtc_semaphores++] = syncobj->syncobj;
+    }
+ 
+    for (uint32_t j = 0; j < submit->command_buffer_count; ++j) {
+@@ -253,39 +360,18 @@
+          container_of(submit->command_buffers[j], struct panvk_cmd_buffer, vk);
+ 
+       list_for_each_entry(struct panvk_batch, batch, &cmdbuf->batches, node) {
+-         /* FIXME: should be done at the batch level */
+-         unsigned nr_bos = panvk_pool_num_bos(&cmdbuf->desc_pool) +
+-                           panvk_pool_num_bos(&cmdbuf->varying_pool) +
+-                           panvk_pool_num_bos(&cmdbuf->tls_pool) +
+-                           batch->fb.bo_count + (batch->blit.src ? 1 : 0) +
+-                           (batch->blit.dst ? 1 : 0) +
+-                           (batch->vtc_jc.first_tiler ? 1 : 0) + 1;
+-         unsigned bo_idx = 0;
+-         uint32_t bos[nr_bos];
+-
+-         panvk_pool_get_bo_handles(&cmdbuf->desc_pool, &bos[bo_idx]);
+-         bo_idx += panvk_pool_num_bos(&cmdbuf->desc_pool);
+-
+-         panvk_pool_get_bo_handles(&cmdbuf->varying_pool, &bos[bo_idx]);
+-         bo_idx += panvk_pool_num_bos(&cmdbuf->varying_pool);
+-
+-         panvk_pool_get_bo_handles(&cmdbuf->tls_pool, &bos[bo_idx]);
+-         bo_idx += panvk_pool_num_bos(&cmdbuf->tls_pool);
++         /* Only the images: others may read them without a semaphore. */
++         unsigned nr_bos = 0;
++         uint32_t bos[ARRAY_SIZE(batch->fb.bos) + 2];
+ 
+          for (unsigned i = 0; i < batch->fb.bo_count; i++)
+-            bos[bo_idx++] = pan_kmod_bo_handle(batch->fb.bos[i]);
++            bos[nr_bos++] = pan_kmod_bo_handle(batch->fb.bos[i]);
+ 
+          if (batch->blit.src)
+-            bos[bo_idx++] = pan_kmod_bo_handle(batch->blit.src);
++            bos[nr_bos++] = pan_kmod_bo_handle(batch->blit.src);
+ 
+          if (batch->blit.dst)
+-            bos[bo_idx++] = pan_kmod_bo_handle(batch->blit.dst);
+-
+-         if (batch->vtc_jc.first_tiler)
+-            bos[bo_idx++] = pan_kmod_bo_handle(dev->tiler_heap->bo);
+-
+-         bos[bo_idx++] = pan_kmod_bo_handle(dev->sample_positions->bo);
+-         assert(bo_idx == nr_bos);
++            bos[nr_bos++] = pan_kmod_bo_handle(batch->blit.dst);
+ 
+          /* Merge identical BO entries. */
+          for (unsigned x = 0; x < nr_bos; x++) {
+@@ -297,20 +383,52 @@
+             }
+          }
+ 
+-         unsigned nr_in_fences = 0;
+-         unsigned max_wait_event_syncobjs = util_dynarray_num_elements(
++         unsigned nr_events = util_dynarray_num_elements(
+             &batch->event_ops, struct panvk_cmd_event_op);
+-         uint32_t in_fences[nr_semaphores + max_wait_event_syncobjs];
+-         memcpy(in_fences, semaphores, nr_semaphores * sizeof(*in_fences));
+-         nr_in_fences += nr_semaphores;
++         const bool has_frag = batch->frag_jc.first_job != 0;
++         const bool has_vtc = batch->vtc_jc.first_job != 0;
+ 
+-         panvk_add_wait_event_syncobjs(batch, in_fences, &nr_in_fences);
++         /* Both kinds: the one before of the same kind (free, the kernel
++          * knows they are in order), the semaphores and the events. */
++         uint32_t vtc_fences[nr_semaphores + nr_events + 3];
++         uint32_t frag_fences[nr_semaphores + nr_events + 2];
++         unsigned nr_vtc_fences = 0, nr_frag_fences = 0;
++
++         vtc_fences[nr_vtc_fences++] = queue->vtc_sync;
++         if (batch->wait_frag || queue->wait_frag || nr_events)
++            vtc_fences[nr_vtc_fences++] = queue->last_frag;
++         /* A barrier holds for everything after it, not only for this batch. */
++         if (has_vtc)
++            queue->wait_frag = false;
++         else
++            queue->wait_frag |= batch->wait_frag;
++
++         if (has_frag) {
++            memcpy(&vtc_fences[nr_vtc_fences], vtc_semaphores,
++                   nr_vtc_semaphores * sizeof(*vtc_fences));
++            nr_vtc_fences += nr_vtc_semaphores;
++         } else {
++            memcpy(&vtc_fences[nr_vtc_fences], semaphores,
++                   nr_semaphores * sizeof(*vtc_fences));
++            nr_vtc_fences += nr_semaphores;
++         }
++         panvk_add_wait_event_syncobjs(batch, vtc_fences, &nr_vtc_fences);
+ 
+-         panvk_queue_submit_batch(queue, cmdbuf, batch, bos, nr_bos, in_fences,
+-                                  nr_in_fences);
++         frag_fences[nr_frag_fences++] = queue->vtc_sync;
++         frag_fences[nr_frag_fences++] = queue->last_frag;
++         memcpy(&frag_fences[nr_frag_fences], semaphores,
++                nr_semaphores * sizeof(*frag_fences));
++         nr_frag_fences += nr_semaphores;
++         panvk_add_wait_event_syncobjs(batch, frag_fences, &nr_frag_fences);
++
++         panvk_queue_submit_batch(queue, cmdbuf, batch, bos, nr_bos, vtc_fences,
++                                  nr_vtc_fences, frag_fences, nr_frag_fences,
++                                  queue->frag_syncs[PANVK_JM_TILER_HEAPS]);
+ 
+          panvk_signal_event_syncobjs(queue, batch);
+       }
++
++      queue->wait_frag |= cmdbuf->state.wait_frag;
+    }
+ 
+    /* Transfer the out fence to signal semaphores */
+@@ -325,6 +443,18 @@
+    return VK_SUCCESS;
+ }
+ 
++static void
++panvk_queue_destroy_syncs(struct panvk_device *dev,
++                          struct panvk_gpu_queue *queue)
++{
++   for (unsigned i = 0; i < ARRAY_SIZE(queue->frag_syncs); i++) {
++      if (queue->frag_syncs[i])
++         pan_kmod_sync_destroy(dev->kmod.dev, queue->frag_syncs[i]);
++   }
++   if (queue->vtc_sync)
++      pan_kmod_sync_destroy(dev->kmod.dev, queue->vtc_sync);
++}
++
+ VkResult
+ panvk_per_arch(create_gpu_queue)(struct panvk_device *device,
+                                  const VkDeviceQueueCreateInfo *create_info,
+@@ -352,17 +482,24 @@
+       goto err_free_queue;
+ 
+    int ret = pan_kmod_sync_create(device->kmod.dev, DRM_SYNCOBJ_CREATE_SIGNALED,
+-                                  &queue->sync);
++                                  &queue->vtc_sync);
++   for (unsigned i = 0; !ret && i < ARRAY_SIZE(queue->frag_syncs); i++) {
++      ret = pan_kmod_sync_create(device->kmod.dev, DRM_SYNCOBJ_CREATE_SIGNALED,
++                                 &queue->frag_syncs[i]);
++   }
+    if (ret) {
+       result = panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+-      goto err_finish_queue;
++      goto err_destroy_syncs;
+    }
+ 
++   queue->last_frag = queue->frag_syncs[PANVK_JM_TILER_HEAPS];
++
+    queue->vk.driver_submit = panvk_per_arch(gpu_queue_submit);
+    *out_queue = &queue->vk;
+    return VK_SUCCESS;
+ 
+-err_finish_queue:
++err_destroy_syncs:
++   panvk_queue_destroy_syncs(device, queue);
+    vk_queue_finish(&queue->vk);
+ 
+ err_free_queue:
+@@ -376,7 +513,7 @@
+    struct panvk_device *dev = to_panvk_device(vk_queue->base.device);
+ 
+    vk_queue_finish(&queue->vk);
+-   pan_kmod_sync_destroy(dev->kmod.dev, queue->sync);
++   panvk_queue_destroy_syncs(dev, queue);
+    vk_free(&dev->vk.alloc, queue);
+ }
+ 
+@@ -401,7 +538,8 @@
+       return VK_ERROR_DEVICE_LOST;
+    }
+ 
+-   ASSERTED int ret = pan_kmod_sync_wait(dev->kmod.dev, &queue->sync, 1,
++   uint32_t syncs[] = {queue->vtc_sync, queue->last_frag};
++   ASSERTED int ret = pan_kmod_sync_wait(dev->kmod.dev, syncs, 2,
+                                          INT64_MAX,
+                                          DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL, NULL);
+    assert(!ret);
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -67,7 +67,10 @@
+       struct pan_kmod_allocator allocator;
+    } kmod;
+ 
+-   struct panvk_priv_bo *tiler_heap;
++   /* JM: vertex work of a picture beside the fragment work of the one before
++    * needs heaps of their own. Pages come on the first use. */
++#define PANVK_JM_TILER_HEAPS 3
++   struct panvk_priv_bo *tiler_heaps[PANVK_JM_TILER_HEAPS];
+    struct panvk_priv_bo *sample_positions;
+ 
+    struct {
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -583,12 +583,14 @@
+ #endif
+ 
+ #if PAN_ARCH <= 9
+-   result = panvk_priv_bo_create(
+-      device, 128 * 1024 * 1024,
+-      PAN_KMOD_BO_FLAG_NO_MMAP | PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT,
+-      VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, &device->tiler_heap);
+-   if (result != VK_SUCCESS)
+-      goto err_free_priv_bos;
++   for (unsigned i = 0; i < PANVK_JM_TILER_HEAPS; i++) {
++      result = panvk_priv_bo_create(
++         device, 128 * 1024 * 1024,
++         PAN_KMOD_BO_FLAG_NO_MMAP | PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT,
++         VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, &device->tiler_heaps[i]);
++      if (result != VK_SUCCESS)
++         goto err_free_priv_bos;
++   }
+ #endif
+ 
+    result = panvk_priv_bo_create(
+@@ -705,7 +707,8 @@
+ #if PAN_ARCH >= 10
+    simple_mtx_destroy(&device->poly_heap.init_lock);
+ #endif
+-   panvk_priv_bo_unref(device->tiler_heap);
++   for (unsigned i = 0; i < PANVK_JM_TILER_HEAPS; i++)
++      panvk_priv_bo_unref(device->tiler_heaps[i]);
+    panvk_device_cleanup_mempools(device);
+    vk_free(&device->vk.alloc, device->dump_region_size);
+    pan_kmod_vm_destroy(device->kmod.vm);
+@@ -753,7 +756,8 @@
+ #if PAN_ARCH >= 10
+    simple_mtx_destroy(&device->poly_heap.init_lock);
+ #endif
+-   panvk_priv_bo_unref(device->tiler_heap);
++   for (unsigned i = 0; i < PANVK_JM_TILER_HEAPS; i++)
++      panvk_priv_bo_unref(device->tiler_heaps[i]);
+    panvk_priv_bo_unref(device->sample_positions);
+    panvk_device_cleanup_mempools(device);
+    vk_free(&device->vk.alloc, device->dump_region_size);
