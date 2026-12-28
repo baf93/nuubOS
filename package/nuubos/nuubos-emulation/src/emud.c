@@ -7005,10 +7005,31 @@ static const char *launch_native(bool splore, const char *content)
 	return NULL;
 }
 
+/* A port, an application or a user's emulator is on the screen: portsd's
+ * session. A game started over it (from the web, a notification) had both
+ * drawing and reading the buttons. portsd asks emud the same way. */
+static bool ports_running(void)
+{
+	char line[128];
+	int fd = connect_socket(PORTS_SOCKET, 500);
+	bool running = false;
+
+	if (fd < 0)
+		return false;
+	if (write_all(fd, "STATUS\n", 7) == 0)
+		while (read_line_fd(fd, line, sizeof(line)) == 0)
+			if (!strncmp(line, "state=", 6)) {
+				running = !strcmp(line + 6, "running");
+				break;
+			}
+	close(fd);
+	return running;
+}
+
 /* SPLORE: PICO-8's own BBS browser, no game (EPIC-057). */
 static const char *launch_splore(void)
 {
-	if (session.state != SESSION_IDLE)
+	if (session.state != SESSION_IDLE || ports_running())
 		return "busy";
 	if (!pico8_engine_present())
 		return "no-core";
@@ -7057,7 +7078,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	char net_core[64] = "";
 	bool user_emu;
 
-	if (session.state != SESSION_IDLE)
+	if (session.state != SESSION_IDLE || ports_running())
 		return "busy";
 	if (!net)
 		net = "";

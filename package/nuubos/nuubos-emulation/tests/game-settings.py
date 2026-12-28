@@ -1527,14 +1527,17 @@ try:
     check('user emulator refuses netplay', cmd('emud.sock', 'LAUNCH\t%s\tnew\thost' % psp) == 'ERR net\n')
     check('user emulator without portsd', cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp) == 'ERR emulator\n')
     psrv = socket.socket(socket.AF_UNIX); psrv.bind(run + '/portsd.sock'); psrv.listen(4)
-    got, answer = [], ['OK\n']
+    got, answer, port = [], ['OK\n'], ['idle']
     def fake_portsd():
         while True:
             try:
                 conn, _ = psrv.accept()
             except OSError:
                 return
-            got.append(conn.recv(8192).decode())
+            q = conn.recv(8192).decode()
+            if q == 'STATUS\n':
+                conn.sendall(('state=%s\nsession=port\n' % port[0]).encode()); conn.close(); continue
+            got.append(q)
             conn.sendall(answer[0].encode()); conn.close()
     threading.Thread(target=fake_portsd, daemon=True).start()
     r = cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp)
@@ -1550,6 +1553,11 @@ try:
     check('portsd busy', cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp) == 'ERR busy\n')
     answer[0] = 'ERR exec\n'
     check('portsd refusal', cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp) == 'ERR emulator\n')
+    # A port or an application on the screen: no game over it (2026-12-28).
+    answer[0], port[0], n = 'OK\n', 'running', len(got)
+    check('a port runs: launch refused', cmd('emud.sock', 'LAUNCH\t%s\tnew' % psp) == 'ERR busy\n' and len(got) == n)
+    check('a port runs: the launch of any core refused', cmd('emud.sock', 'LAUNCH\t%s\tnew' % game) == 'ERR busy\n')
+    port[0] = 'idle'
     psrv.close()
     cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\t' % psp)
 

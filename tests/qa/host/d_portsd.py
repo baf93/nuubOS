@@ -112,6 +112,23 @@ try:
         check('%s without a session refused' % cmd, c(cmd).startswith('ERR no-session'))
     check('LAUNCH a missing port refused', c('LAUNCH', 'nope.sh').startswith('ERR'))
     check('LAUNCH_GAME unknown game refused', c('LAUNCH_GAME', '0123456789abcdef').startswith('ERR game'))
+    # A game of emud's on the screen: no port and no application over it (2026-12-28).
+    import socket, threading
+    emu = socket.socket(socket.AF_UNIX); emu.bind(d.path('/run/nuubos/emud.sock')); emu.listen(4)
+    said = ['running']
+    def answer():
+        while True:
+            try:
+                k, _ = emu.accept()
+            except OSError:
+                return
+            k.recv(64); k.sendall(('state=%s\ngame=x\n' % said[0]).encode()); k.close()
+    threading.Thread(target=answer, daemon=True).start()
+    check('LAUNCH while a game runs refused', c('LAUNCH', 'QA Game.sh') == 'ERR busy\n')
+    check('LAUNCH_APP while a game runs refused', c('LAUNCH_APP', 'ok') == 'ERR busy\n')
+    said[0] = 'idle'
+    check('no game: asked again, not busy', not c('LAUNCH', 'nope.sh').startswith('ERR busy'))
+    emu.close(); os.unlink(d.path('/run/nuubos/emud.sock'))
     # External applications (docs/dev/external-apps.md): every refusal of
     # LAUNCH_APP; the real launch in the sandbox is the console's.
     apps, approot = '/userdata/applications', '/userdata/apps'

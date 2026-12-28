@@ -33,7 +33,13 @@ for k in B:304:0004_0000 A:305:0002_0000 X:307:0200_0000 Y:308:0400_0000 Start:3
          Up:544:0010_0000 Down:545:0020_0000 Left:546:0040_0000 Right:547:0080_0000 \
          L2:312:0000_ff00 R2:313:0000_00ff Select:314:none L:310:0100_0000 R:311:0001_0000; do
     IFS=: read -r name code want <<<"$k"
-    got="$(remote ": > $log; /tmp/evdev-press gpio-keys-gamepad $code 500 >/dev/null 2>&1; sleep 0.4; grep -a '^nuubos: pad' $log | grep -v 'pad 0000 0000' | head -n1")"
+    # Lost while the log says the game stood still: once more. Without a stall, no second try.
+    for _ in 1 2; do
+        out="$(remote ": > $log; /tmp/evdev-press gpio-keys-gamepad $code 500 >/dev/null 2>&1; sleep 0.4; grep -a '^nuubos: ' $log")"
+        got="$(grep -a '^nuubos: pad' <<<"$out" | grep -v 'pad 0000 0000' | head -n1)"
+        [ -z "$got" ] && [ "$want" != none ] && grep -q 'stood still' <<<"$out" || break
+        qa_log "$name: the game stood still, pressed again"
+    done
     got="${got#nuubos: pad }"; got="${got/ /_}"
     check "$name is ${got:-none}" test "${got:-none}" = "$want"
 done

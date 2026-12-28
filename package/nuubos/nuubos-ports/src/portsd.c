@@ -136,6 +136,7 @@
 #define SESSION_LOG RUN_ROOT "/ports.log"
 #define INPUT_SOCKET RUN_ROOT "/inputd.sock"
 #define LIBRARY_SOCKET RUN_ROOT "/libraryd.sock"
+#define EMU_SOCKET RUN_ROOT "/emud.sock"
 #define WAYLAND_SOCKET RUN_ROOT "/wayland-runtime/wayland-0"
 #define PIPEWIRE_SOCKET RUN_ROOT "/pipewire/pipewire-0"
 /* PulseAudio clients (libpulse, in many ports and in the 32-bit runtime):
@@ -1233,6 +1234,36 @@ static void library_request(const char *command, char *answer, size_t size)
 	close(fd);
 }
 
+/* A game of emud's is on the screen. Not asked for LAUNCH_EMULATOR: that is
+ * emud itself, waiting for the answer. */
+static bool game_running(void)
+{
+	int fd = connect_socket(EMU_SOCKET, 500);
+	char line[128];
+	size_t used = 0;
+	bool running = false;
+	char ch;
+
+	if (fd < 0)
+		return false;
+	if (write_all(fd, "STATUS\n", 7) == 0)
+		while (read(fd, &ch, 1) == 1) {
+			if (ch != '\n') {
+				if (used + 1 < sizeof(line))
+					line[used++] = ch;
+				continue;
+			}
+			line[used] = '\0';
+			used = 0;
+			if (!strncmp(line, "state=", 6)) {
+				running = !strcmp(line + 6, "running");
+				break;
+			}
+		}
+	close(fd);
+	return running;
+}
+
 /* Recently Played and play time, as for a game of emud. */
 static void library_session(const char *verb, const char *game)
 {
@@ -2218,7 +2249,7 @@ static const char *launch_session(const char *port)
 	int slot;
 	pid_t pid;
 
-	if (session.state != SESSION_IDLE)
+	if (session.state != SESSION_IDLE || game_running())
 		return "busy";
 	/* The folder now (an SD2 card may have come or gone). */
 	if (pm_job() < 0)
@@ -2569,7 +2600,7 @@ static const char *launch_app(const char *id)
 {
 	const char *error;
 
-	if (session.state != SESSION_IDLE)
+	if (session.state != SESSION_IDLE || game_running())
 		return "busy";
 	error = app_load(id, &app_run);
 	if (error)
