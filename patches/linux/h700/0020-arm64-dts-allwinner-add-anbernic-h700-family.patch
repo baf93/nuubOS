@@ -167,7 +167,7 @@ Signed-off-by: nuubOS Project <noreply@nuubos.invalid>
 +		 90 91 92 93 94 95 96 97 98 99
 +		 100>;
 +
-+	default-brightness-level = <60>;
++	default-brightness-level = <0>;
 +};
 --- /dev/null
 +++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-pwm3-rumble.dtsi

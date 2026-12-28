@@ -605,8 +605,8 @@ static int attach(void)
 	return atoi(read_text(EARLY_CODE, text, sizeof(text)));
 }
 
-/* The user's brightness before the panel lights up: until S08nuubos-displayd it
- * was the kernel's own, far too bright in a dark room (2026-12-26). Never below
+/* The user's brightness: until S08nuubos-displayd it was the kernel's own, far
+ * too bright in a dark room (2026-12-26). Never below
  * 2 % here: the CubeXX's panel stays dark if it starts lower (displayctl.c
  * RESTORE_KICK); displayctl restore sets the last bit. */
 static void brightness(void)
@@ -636,6 +636,28 @@ static void brightness(void)
 	globfree(&g);
 }
 
+#define SHOWN "/run/nuubos/splash-shown"	/* nuubos-splash: its picture is on the panel */
+
+/* The kernel leaves the light off (default-brightness-level 0): a panel that
+ * was without power shows green until its first pictures (CubeXX, user
+ * 2026-12-28). It comes on with the logo, or after LIGHT_MS whatever happened
+ * to that. S08nuubos-displayd restores it anyway. */
+#define LIGHT_MS 1500
+static int lit;
+static void light(void)
+{
+	const char *test = getenv("NUUBOS_LIGHT_MS");
+	int left = test ? atoi(test) : *root ? 0 : LIGHT_MS;
+
+	if (lit++ || (!*root && fork()))
+		return;
+	for (; left > 0 && !exists(SHOWN); left -= 4)
+		usleep(4000);
+	brightness();
+	if (!*root)
+		_exit(0);
+}
+
 static int first(void)
 {
 	static const char governor[] = "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor";
@@ -659,13 +681,13 @@ static int first(void)
 		return 1;
 	/* From here on the rest of the boot finds STATE mounted, as it was. */
 	mkdir(at("/run/nuubos"), 0755);
+	light();
 	write_text("/run/nuubos/state-fsck", "rc=0\nmode=clean\n");
 	if (!in_order() || signed_in(user, sizeof(user)))
 		return 1;
 	if (read_text(governor, text, sizeof(text))[0] && !write_text("/run/nuubos/boot-governor", text))
 		write_text(governor, "performance");
 	seed_random();
-	brightness();
 	binary = program();
 	prepared = prepare_home() == 0;
 	if (!*root && maybe_charger() && system("/usr/bin/nuubos-charge --check >/dev/null 2>&1"))
@@ -731,7 +753,10 @@ int main(int argc, char **argv)
 	if (pid == 0) {
 		load_self();
 		setenv("PATH", "/sbin:/usr/sbin:/bin:/usr/bin", 1);
-		_exit(first());
+		int code = first();
+
+		light(); /* it gave up before that: the usual way draws the logo */
+		_exit(code);
 	}
 	while (pid > 0 && waitpid(pid, NULL, 0) != pid)
 		;

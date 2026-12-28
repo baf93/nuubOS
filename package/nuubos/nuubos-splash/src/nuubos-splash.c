@@ -155,6 +155,8 @@ static int kms_splash(const char *mode)
 		close(fd);
 		return 1;
 	}
+	/* nuubos-first turns the panel's light on now. */
+	close(open("/run/nuubos/splash-shown", O_WRONLY | O_CREAT | O_CLOEXEC, 0644));
 	/* labwc must become master; the frame stays while fd is open. */
 	drmDropMaster(fd);
 	if (fork() == 0) {

@@ -50,6 +50,12 @@ light() # set, max
 ck "brightness 35 %" "$(light 35 100)" 35; ck "brightness of 255 steps" "$(light 50 255)" 128
 ck "1 %: not so low that the panel stays dark" "$(light 1 100)" 2
 ck "brightness never set" "$(light "" 100)" 60; ck "on or off only" "$(light 35 1)" 1
+# The light waits for the logo's picture, not for ever.
+new AUTO $A; L="$T/r/sys/class/backlight/panel"; mkdir -p "$L"; echo 100 > "$L/max_brightness"; echo 0 > "$L/brightness"
+NUUBOS_LIGHT_MS=3000 "$T/first" & sleep 0.5; ck "dark without a picture" "$(cat "$L/brightness")" 0
+: > "$T/r/run/nuubos/splash-shown"; wait; ck "lit with the picture" "$(cat "$L/brightness")" 60
+new AUTO $A; mkdir -p "$L"; echo 100 > "$L/max_brightness"; echo 0 > "$L/brightness"
+NUUBOS_LIGHT_MS=100 "$T/first"; ck "lit without a logo" "$(cat "$L/brightness")" 60
 # Home started here, the supervisor takes it over.
 home() { new AUTO $A; mkdir -p "$T/r/usr/bin"; printf '#!/bin/sh\n%s\n' "$1" > "$T/r/usr/bin/nuubui-home"; chmod +x "$T/r/usr/bin/nuubui-home"; ck "$1" "$(go)" yes; }
 R="$T/r/run/nuubos"

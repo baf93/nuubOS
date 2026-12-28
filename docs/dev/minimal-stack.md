@@ -846,4 +846,4 @@ unpack + all patches, for every file they touch.
 - KOReader ignored every button: SDL gives the gamepad only to a window with the
   keyboard focus, and the seat announced a keyboard only with one attached.
   `gameinput.c` always announces it. Tests: `tests/screen.sh`, PORT-3.
-- Open: a short green flash at the start of the CubeXX, seen with the new card only.
+- The short green flash at the start of the CubeXX: fixed 2026-12-28 (open-items.md).
