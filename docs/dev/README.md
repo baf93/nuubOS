@@ -20,6 +20,7 @@
 | ports-armhf | 32-bit ports: the downloadable armhf runtime (build, SourceForge, portsd, UI) | — |
 | streaming-media | Moonlight, Steam Link, media, Web, screen casting | 37.14–15, 37.25, 37.27 |
 | minimal-stack | prototype without labwc: UI on KMS, own small compositor, boot time, RAM | — |
+| miniflip | Miyoo Mini Flip port (SSD202D): boot, flash, mainline, order of work | — |
 | open-items | known defects | 37.8 |
 | qa | test suite: levels nightly/rc/stable, safety rules, catalogue | — |
 | perf-power | performance/battery roadmap (GPU, Mesa/Panfrost, clocks), status per step | — |
