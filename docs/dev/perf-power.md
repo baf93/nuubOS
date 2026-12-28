@@ -192,5 +192,18 @@ The overlay's 60 is the speed of the emulation; with automatic frame skip a GPU-
 | frame skip | 24.9 | ~23 |
 | both | 25.9 | ~27 |
 
-- Left for a steady 30: ~33 ms of GPU work a picture (half vertex) on one core. Frame skip off: 27 pictures, speed 54 of 60.
+- Second round (2026-12-28), new pictures a second in the same scene, 20 s runs in turn (single runs differ by 5 %):
+
+| | pictures a second |
+|---|---|
+| Mesa 0017 + frame skip | 25.9 |
+| + Mesa `0018` (relaxed dependency) | 26.4 |
+| + frames paced to 30 (PPSSPP core `0010` = standalone `0013`) | 28.6 |
+| + vertex count from the sizes (Mesa `0019`, standalone `0014`) | 28.6, CPU 209 % -> 163 % of a core |
+
+- Mesa `0018`: tiler jobs are chained for the order of the primitives, so each of ~1200 small draws waited for the whole draw before (counter `NonFragQueueWaitDepCy` = all of the vertex time). The job header's "Relax Dependency" bit, that Mesa never sets and nobody documents, keeps the order and lets the shading overlap: found by trying. 357 -> 211 M cycles a second of vertex time, GPU cycles a picture 21.2 -> 17.6 M (20 M is the budget at 600 MHz and 30). It is in `pan_jc.h`, so OpenGL has it too. Looked at: 5 PSP games, Crazy Taxi, an N64 intro against the old library.
+- Mesa `0019`: PanVK read the indices of each draw back from write-combined memory: one load was 30 % of a core. With `vkCmdBindVertexBuffers2` sizes (no robustBufferAccess, count at most twice the indices) it takes the count from there. Both vertex streams need a size (PPSSPP's second one is the lighting). An application that gives real sizes gains the same.
+- Pacing (`LimitFrameRateTo30` in compat.ini) only for Liberty City Stories, where it was measured. Vice City Stories probably wants it too: no state to try it with. `PaceToBeforeVblank` halves this game (15): it does not prepare a frame while the GE draws.
+- What is left is the CPU: the game computes (~15 ms) and then draws (GE thread, ~20 ms), one after the other: 34 ms for 33. God of War: 29.9.
+- No gain, do not try again: dropping unseen triangles on the CPU (77 % of them: 37 % without area, 26 % on no pixel center, 7 % outside; it halved the vertices shaded and took 6 ms a picture from the GE thread, 28 -> 20 pictures; sources in the diagnostics folder); GCC's profile and LTO for PPSSPP (+3 %, inside the noise, a profile to redo at each update).
 - The same report had another cause first: the user's `ppsspp.ini` had gone back to PPSSPP's own defaults (OpenGL, no frame skip). PPSSPP emptied the file before writing it; now a new file and a rename (`0011`), and the launcher puts lost settings back.

@@ -1,0 +1,90 @@
+From: nuubOS
+Subject: [PATCH] panvk/jm: do not read the indices when the vertices are counted
+
+An indexed draw needs the range of its indices, read back from write-combined
+memory: a quarter of a core for a PSP game with 1200 draws a picture. When the
+application gave the size of the vertex buffer (vkCmdBindVertexBuffers2), and
+it is about what the draw uses, the count of vertices comes from there.
+
+---
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1808,6 +1808,35 @@
+ DEBUG_GET_ONCE_BOOL_OPTION(panvk_cpu_index_bounds, "PANVK_CPU_INDEX_BOUNDS",
+                            false)
+ 
++/* nuubOS: how many vertices a direct indexed draw can reach, from the sizes
++ * given with vkCmdBindVertexBuffers2, or 0. An index past them is not valid
++ * without robustBufferAccess, so there is no need to read the indices then,
++ * from memory that is slow to read (PPSSPP: a quarter of a core for 1200
++ * draws a picture). Only when it's about what the draw uses: the range is
++ * also the room its positions and varyings get. */
++static uint32_t
++vertex_count_from_sizes(const struct panvk_cmd_buffer *cmdbuf,
++                        uint32_t index_count, int32_t vertex_offset)
++{
++   const struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
++   const struct vk_dynamic_graphics_state *dyns =
++      &cmdbuf->vk.dynamic_graphics_state;
++   uint32_t count = UINT32_MAX;
++
++   if (vertex_offset || dev->vk.enabled_features.robustBufferAccess)
++      return 0;
++
++   u_foreach_bit(i, dyns->vi->attributes_valid) {
++      const uint32_t b = dyns->vi->attributes[i].binding;
++      const uint32_t stride = dyns->vi_binding_strides[b];
++      if (dyns->vi->bindings[b].input_rate == VK_VERTEX_INPUT_RATE_VERTEX &&
++          cmdbuf->state.gfx.vb.bufs[b].sized && stride)
++         count = MIN2(count, cmdbuf->state.gfx.vb.bufs[b].size / stride);
++   }
++
++   return count <= (uint64_t)index_count * 2 ? count : 0;
++}
++
+ static bool
+ cpu_index_bounds(const struct panvk_cmd_buffer *cmdbuf, uint32_t first_index,
+                  uint32_t index_count, bool restart, uint32_t *min,
+@@ -1928,8 +1957,14 @@
+     * firstInstnace. */
+    assert(firstInstance < INT32_MAX);
+ 
+-   uint32_t min_index, max_index;
+-   if (cpu_index_bounds(
++   uint32_t min_index = 0, max_index;
++   const uint32_t sized_vertices =
++      vertex_count_from_sizes(cmdbuf, indexCount, vertexOffset);
++   if (sized_vertices)
++      max_index = sized_vertices - 1;
++
++   if (sized_vertices ||
++       cpu_index_bounds(
+           cmdbuf, firstIndex, indexCount,
+           cmdbuf->vk.dynamic_graphics_state.ia.primitive_restart_enable,
+           &min_index, &max_index)) {
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -1043,9 +1043,12 @@
+             panvk_buffer_gpu_ptr(buffer, pOffsets[i]);
+          cmdbuf->state.gfx.vb.bufs[firstBinding + i].size = panvk_buffer_range(
+             buffer, pOffsets[i], pSizes ? pSizes[i] : VK_WHOLE_SIZE);
++         cmdbuf->state.gfx.vb.bufs[firstBinding + i].sized =
++            pSizes && pSizes[i] != VK_WHOLE_SIZE;
+       } else {
+          cmdbuf->state.gfx.vb.bufs[firstBinding + i].address = 0;
+          cmdbuf->state.gfx.vb.bufs[firstBinding + i].size = 0;
++         cmdbuf->state.gfx.vb.bufs[firstBinding + i].sized = false;
+       }
+    }
+ 
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -44,6 +44,8 @@
+ struct panvk_attrib_buf {
+    uint64_t address;
+    unsigned size;
++   /* nuubOS: the application gave the size (vkCmdBindVertexBuffers2). */
++   bool sized;
+ };
+ 
+ struct panvk_resolve_attachment {

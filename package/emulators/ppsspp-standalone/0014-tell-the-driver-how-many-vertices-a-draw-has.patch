@@ -1,0 +1,189 @@
+From: nuubOS
+Subject: [PATCH] vulkan: tell the driver how many vertices a draw has
+
+With the sizes of vkCmdBindVertexBuffers2EXT, PanVK does not have to look for
+the highest index in memory that is slow to read (mesa3d 0019).
+
+---
+--- a/Common/GPU/Vulkan/VulkanQueueRunner.cpp
++++ b/Common/GPU/Vulkan/VulkanQueueRunner.cpp
+@@ -1271,12 +1271,21 @@
+ 
+ 	VkBuffer lastVertexBuffers[2]{};
+ 	VkDeviceSize lastVertexOffsets[2]{};
++	VkDeviceSize lastVertexSizes[2]{};
+ 	uint32_t lastVertexBufferCount = 0;
+-	auto bindVertexBuffers = [&](uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets) {
++	auto bindVertexBuffers = [&](uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets, const VkDeviceSize *sizes) {
+ 		if (count != lastVertexBufferCount ||
++			std::memcmp(sizes, lastVertexSizes, count * sizeof(VkDeviceSize)) != 0 ||
+ 			std::memcmp(buffers, lastVertexBuffers, count * sizeof(VkBuffer)) != 0 ||
+ 			std::memcmp(offsets, lastVertexOffsets, count * sizeof(VkDeviceSize)) != 0) {
+-			vkCmdBindVertexBuffers(cmd, 0, count, buffers, offsets);
++			if (sizes[0] && (count == 1 || sizes[1]) && vkCmdBindVertexBuffers2EXT) {
++				// Tells the driver how many vertices there are. PanVK has to look for the highest index otherwise,
++				// in memory that's slow to read.
++				vkCmdBindVertexBuffers2EXT(cmd, 0, count, buffers, offsets, sizes, nullptr);
++			} else {
++				vkCmdBindVertexBuffers(cmd, 0, count, buffers, offsets);
++			}
++			std::memcpy(lastVertexSizes, sizes, count * sizeof(VkDeviceSize));
+ 			std::memcpy(lastVertexBuffers, buffers, count * sizeof(VkBuffer));
+ 			std::memcpy(lastVertexOffsets, offsets, count * sizeof(VkDeviceSize));
+ 			lastVertexBufferCount = count;
+@@ -1440,7 +1449,8 @@
+ 				bindIndexBuffer(c.drawIndexed.ibuffer, c.drawIndexed.ioffset);
+ 				const VkBuffer vbuffers[2] = { c.drawIndexed.vbuffer, c.drawIndexed.vbuffer1 };
+ 				const VkDeviceSize voffsets[2] = { c.drawIndexed.voffset, c.drawIndexed.voffset1 };
+-				bindVertexBuffers(c.drawIndexed.vbuffer1 ? 2 : 1, vbuffers, voffsets);
++				const VkDeviceSize vsizes[2] = { c.drawIndexed.vsize, c.drawIndexed.vsize1 };
++				bindVertexBuffers(c.drawIndexed.vbuffer1 ? 2 : 1, vbuffers, voffsets, vsizes);
+ 				vkCmdDrawIndexed(cmd, c.drawIndexed.count, c.drawIndexed.instances, 0, 0, 0);
+ 			}
+ 			break;
+@@ -1454,7 +1464,8 @@
+ 				if (c.draw.vbuffer) {
+ 					const VkBuffer vbuffers[2] = { c.draw.vbuffer, c.draw.vbuffer1 };
+ 					const VkDeviceSize voffsets[2] = { c.draw.voffset, c.draw.voffset1 };
+-					bindVertexBuffers(c.draw.vbuffer1 ? 2 : 1, vbuffers, voffsets);
++					const VkDeviceSize noSizes[2]{};
++					bindVertexBuffers(c.draw.vbuffer1 ? 2 : 1, vbuffers, voffsets, noSizes);
+ 				}
+ 				vkCmdDraw(cmd, c.draw.count, 1, c.draw.offset, 0);
+ 			}
+--- a/Common/GPU/Vulkan/VulkanQueueRunner.h
++++ b/Common/GPU/Vulkan/VulkanQueueRunner.h
+@@ -87,9 +87,12 @@
+ 			uint32_t voffset;
+ 			uint32_t ioffset;
+ 			uint32_t count;
++			// The bytes of the vertices the indices reach, or 0 if not known.
++			uint32_t vsize;
+ 			// For the second vertex stream, if any.
+ 			VkBuffer vbuffer1;
+ 			uint32_t voffset1;
++			uint32_t vsize1;
+ 		} drawIndexed;
+ 		struct {
+ 			uint32_t clearColor;
+--- a/Common/GPU/Vulkan/VulkanRenderManager.h
++++ b/Common/GPU/Vulkan/VulkanRenderManager.h
+@@ -484,7 +484,7 @@
+ 		curRenderStep_->render.numDraws++;
+ 	}
+ 
+-	void DrawIndexed(int descSetIndex, int numUboOffsets, const uint32_t *uboOffsets, VkBuffer vbuffer, int voffset, VkBuffer ibuffer, int ioffset, int count, int numInstances, VkBuffer vbuffer1 = VK_NULL_HANDLE, uint32_t voffset1 = 0) {
++	void DrawIndexed(int descSetIndex, int numUboOffsets, const uint32_t *uboOffsets, VkBuffer vbuffer, int voffset, VkBuffer ibuffer, int ioffset, int count, int numInstances, VkBuffer vbuffer1 = VK_NULL_HANDLE, uint32_t voffset1 = 0, uint32_t vsize = 0, uint32_t vsize1 = 0) {
+ 		_dbg_assert_(curRenderStep_ && curRenderStep_->stepType == VKRStepType::RENDER && curStepHasViewport_ && curStepHasScissor_);
+ 		VkRenderData &data = curRenderStep_->commands.push_uninitialized();
+ 		data.cmd = VKRRenderCommand::DRAW_INDEXED;
+@@ -493,8 +493,10 @@
+ 		data.drawIndexed.descSetIndex = descSetIndex;
+ 		data.drawIndexed.vbuffer = vbuffer;
+ 		data.drawIndexed.voffset = voffset;
++		data.drawIndexed.vsize = vsize;
+ 		data.drawIndexed.vbuffer1 = vbuffer1;
+ 		data.drawIndexed.voffset1 = voffset1;
++		data.drawIndexed.vsize1 = vsize1;
+ 		data.drawIndexed.ibuffer = ibuffer;
+ 		data.drawIndexed.ioffset = ioffset;
+ 		data.drawIndexed.numUboOffsets = numUboOffsets;
+--- a/Common/GPU/Vulkan/VulkanLoader.cpp
++++ b/Common/GPU/Vulkan/VulkanLoader.cpp
+@@ -146,6 +146,7 @@
+ PFN_vkCmdBindDescriptorSets vkCmdBindDescriptorSets;
+ PFN_vkCmdBindIndexBuffer vkCmdBindIndexBuffer;
+ PFN_vkCmdBindVertexBuffers vkCmdBindVertexBuffers;
++PFN_vkCmdBindVertexBuffers2EXT vkCmdBindVertexBuffers2EXT;
+ PFN_vkCmdDraw vkCmdDraw;
+ PFN_vkCmdDrawIndexed vkCmdDrawIndexed;
+ PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier;
+@@ -950,6 +951,10 @@
+ 	LOAD_DEVICE_FUNC(device, vkCmdBindDescriptorSets);
+ 	LOAD_DEVICE_FUNC(device, vkCmdBindIndexBuffer);
+ 	LOAD_DEVICE_FUNC(device, vkCmdBindVertexBuffers);
++	vkCmdBindVertexBuffers2EXT = nullptr;
++	if (enabledExtensions.EXT_extended_dynamic_state) {
++		LOAD_DEVICE_FUNC(device, vkCmdBindVertexBuffers2EXT);
++	}
+ 	LOAD_DEVICE_FUNC(device, vkCmdDraw);
+ 	LOAD_DEVICE_FUNC(device, vkCmdDrawIndexed);
+ 	LOAD_DEVICE_FUNC(device, vkCmdDrawIndirect);
+--- a/Common/GPU/Vulkan/VulkanLoader.h
++++ b/Common/GPU/Vulkan/VulkanLoader.h
+@@ -159,6 +159,7 @@
+ extern PFN_vkCmdBindDescriptorSets vkCmdBindDescriptorSets;
+ extern PFN_vkCmdBindIndexBuffer vkCmdBindIndexBuffer;
+ extern PFN_vkCmdBindVertexBuffers vkCmdBindVertexBuffers;
++extern PFN_vkCmdBindVertexBuffers2EXT vkCmdBindVertexBuffers2EXT;  // Null without EXT_extended_dynamic_state.
+ extern PFN_vkCmdDraw vkCmdDraw;
+ extern PFN_vkCmdDrawIndexed vkCmdDrawIndexed;
+ extern PFN_vkCmdDrawIndirect vkCmdDrawIndirect;
+@@ -273,6 +274,7 @@
+ 	bool KHR_present_wait;  // Same
+ 	bool GOOGLE_display_timing;
+ 	bool EXT_provoking_vertex;
++	bool EXT_extended_dynamic_state;
+ 	bool KHR_portability_subset;
+ 	bool KHR_present_mode_fifo_latest_ready;
+ 	bool EXT_scalar_block_layout;
+--- a/Common/GPU/Vulkan/VulkanContext.cpp
++++ b/Common/GPU/Vulkan/VulkanContext.cpp
+@@ -794,6 +794,7 @@
+ 	}
+ 
+ 	extensionsLookup_.EXT_provoking_vertex = EnableDeviceExtension(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME, 0);
++	extensionsLookup_.EXT_extended_dynamic_state = EnableDeviceExtension(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME, 0);
+ 	// Required to be enabled where it exists (MoltenVK). Tells what Metal can't do.
+ 	extensionsLookup_.KHR_portability_subset = EnableDeviceExtension(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME, 0);
+ 	if (extensionsLookup_.KHR_get_surface_capabilities2) {
+@@ -908,6 +909,9 @@
+ 	if (extensionsLookup_.EXT_provoking_vertex) {
+ 		deviceFeatures_.enabled.provokingVertex.provokingVertexLast = true;
+ 	}
++	// Always there with the extension. Only for the sizes of vkCmdBindVertexBuffers2EXT.
++	deviceFeatures_.enabled.extendedDynamicState = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT };
++	deviceFeatures_.enabled.extendedDynamicState.extendedDynamicState = extensionsLookup_.EXT_extended_dynamic_state;
+ 	deviceFeatures_.enabled.presentModeFifoProps = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_KHR};
+ 	if (extensionsLookup_.KHR_present_mode_fifo_latest_ready) {
+ 		deviceFeatures_.enabled.presentModeFifoProps.presentModeFifoLatestReady = deviceFeatures_.available.presentModeFifoProps.presentModeFifoLatestReady;
+@@ -950,6 +954,9 @@
+ 		if (extensionsLookup_.EXT_provoking_vertex) {
+ 			ChainStruct(features2, &deviceFeatures_.enabled.provokingVertex);
+ 		}
++		if (extensionsLookup_.EXT_extended_dynamic_state) {
++			ChainStruct(features2, &deviceFeatures_.enabled.extendedDynamicState);
++		}
+ 		if (extensionsLookup_.EXT_scalar_block_layout) {
+ 			ChainStruct(features2, &deviceFeatures_.enabled.scalarBlockLayout);
+ 		}
+--- a/Common/GPU/Vulkan/VulkanContext.h
++++ b/Common/GPU/Vulkan/VulkanContext.h
+@@ -336,6 +336,7 @@
+ 		VkPhysicalDevicePresentWaitFeaturesKHR presentWait;
+ 		VkPhysicalDevicePresentIdFeaturesKHR presentId;
+ 		VkPhysicalDeviceProvokingVertexFeaturesEXT provokingVertex;
++		VkPhysicalDeviceExtendedDynamicStateFeaturesEXT extendedDynamicState;
+ 		VkPhysicalDevicePresentModeFifoLatestReadyFeaturesKHR presentModeFifoProps;
+ 		VkPhysicalDeviceScalarBlockLayoutFeatures scalarBlockLayout;
+ 		VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilitySubset;
+--- a/GPU/Vulkan/DrawEngineVulkan.cpp
++++ b/GPU/Vulkan/DrawEngineVulkan.cpp
+@@ -414,7 +414,7 @@
+ 			if (vertexCount > 0) {
+ 				VkBuffer ibuf;
+ 				u32 ibOffset = (uint32_t)pushIndex_->Push(decIndex_, sizeof(uint16_t) * vertexCount, 4, &ibuf);
+-				renderManager->DrawIndexed(descSetIndex, ARRAY_SIZE(dynamicUBOOffsets), dynamicUBOOffsets, vbuf, vbOffset, ibuf, ibOffset, vertexCount, 1, cpuLitBuf, cpuLitOffset);
++				renderManager->DrawIndexed(descSetIndex, ARRAY_SIZE(dynamicUBOOffsets), dynamicUBOOffsets, vbuf, vbOffset, ibuf, ibOffset, vertexCount, 1, cpuLitBuf, cpuLitOffset, maxIndex * cpuClip.fmt.stride, maxIndex * 8);
+ 			}
+ 		} else {
+ 			renderManager->Draw(descSetIndex, ARRAY_SIZE(dynamicUBOOffsets), dynamicUBOOffsets, vbuf, vbOffset, vertexCount, 0, cpuLitBuf, cpuLitOffset);
+@@ -569,7 +569,7 @@
+ 			VkBuffer vbuf, ibuf;
+ 			u32 vbOffset = (uint32_t)pushVertex_->Push(result.drawBuffer, result.drawVertexCount * sizeof(TransformedVertex), 4, &vbuf);
+ 			u32 ibOffset = (uint32_t)pushIndex_->Push(inds, sizeof(short) * result.drawIndexCount, 4, &ibuf);
+-			renderManager->DrawIndexed(descSetIndex, ARRAY_SIZE(dynamicUBOOffsets), dynamicUBOOffsets, vbuf, vbOffset, ibuf, ibOffset, result.drawIndexCount, 1);
++			renderManager->DrawIndexed(descSetIndex, ARRAY_SIZE(dynamicUBOOffsets), dynamicUBOOffsets, vbuf, vbOffset, ibuf, ibOffset, result.drawIndexCount, 1, VK_NULL_HANDLE, 0, result.drawVertexCount * sizeof(TransformedVertex));
+ 		} else if (action == SW_CLEAR) {
+ 			// Note: we won't get here if the clear is alpha but not color, or color but not alpha.
+ 			bool clearColor = gstate.isClearModeColorMask();

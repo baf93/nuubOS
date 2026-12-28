@@ -1,0 +1,26 @@
+From: nuubOS
+Subject: [PATCH] compat: Liberty City Stories paced to 30
+
+The game runs at 30 by itself. With its frames paced to that, one that takes a
+little long moves the next instead of losing it: 26.4 -> 28.7 pictures a second
+on an H700, three runs of 20 s each, in turn.
+
+---
+--- a/assets/compat.ini
+--- a/assets/compat.ini
++++ b/assets/compat.ini
+@@ -2487,6 +2487,14 @@
+ # Midnight Club 3: DUB Edition
+ ULUS10021 = true
+ ULES00108 = true
++# Grand Theft Auto: Liberty City Stories, 30fps by itself, with a picture lost now and then on slow devices
++ULUS10041 = true
++ULES00151 = true
++ULES00182 = true
++ULJM05255 = true
++ULJM05359 = true
++ULJM05885 = true
++NPJH50825 = true
+ # Versus fights over ad hoc in the following run in lockstep, a step per frame, and at 60fps they run at
+ # double speed. Offline they're 30fps.
+ # Fate/Unlimited Codes
