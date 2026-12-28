@@ -1075,6 +1075,14 @@ fn main() {
             ui.set_gen_index(1); ui.set_details_desc_step(0);
             ui.set_details_caption(s(ui, 801).replace("{0}", "Daytona USA").into()); ui.set_details_caption_armed(false);
         })),
+        ("game_details_long", Box::new(|ui| {
+            /* Discord 2026-12-27, RG34XX SP: a long title beside a square
+             * cover left one line of the description. */
+            ui.set_gen_index(0); ui.set_details_desc_step(0);
+            ui.set_details_title("The Curious Adventure : Chapter III : Return of the Cube".into());
+            ui.set_details_cover(art(96, 96, (110, 60, 30), (110, 20, 40), false)); ui.set_details_has_cover(true);
+            ui.set_details_chips(chips(&[(35, &s(ui, 1233), false), (11, "2", false), (10, "65%", false), (12, &format!("{}  •  8 h 37 min", s(ui, 403)), false)]));
+        })),
         ("game_details_bare", Box::new(|ui| {
             ui.set_gen_index(0);
             ui.set_details_title("cube".into()); ui.set_details_subtitle("PlayStation Portable".into());

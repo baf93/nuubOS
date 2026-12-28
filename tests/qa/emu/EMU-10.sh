@@ -34,6 +34,7 @@ check "emud stays idle" qa_idle
 envs="$(remote 'p=$(pidof pocket-native); tr "\0" "\n" < /proc/$p/environ')"
 check "commit-first swap in its env" has "$envs" '^NUUBOS_SWAP_WAIT_AFTER=1$'
 check "the game's Video Driver in its env" has "$envs" '^NUUBOS_VIDEO=gl$'
+check "it reads nuubOS's battery level, not the gauge's (report 2026-12-27)" remote 'test "$(cat /proc/$(pidof pocket-native)/root/sys/class/power_supply/axp20x-battery/capacity)" = "$(sed -n s/^BATTERY_PERCENT=//p /run/nuubos/statusd.state)"'
 check "saves in the profile, never in the kit folder" has "$envs" '^ZAKURO_DATA=/saves/'
 check "caches shared by every profile" has "$envs" '^XDG_CACHE_HOME=/cache$'
 check "Pocket Native's program cache is filled" remote 'test -n "$(find /userdata/cache/emulators/pocketnative/zakuro -type f 2>/dev/null | head -n 1)"'

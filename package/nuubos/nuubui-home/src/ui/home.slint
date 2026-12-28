@@ -3087,7 +3087,12 @@ component GameDetailsPage inherits Rectangle {
         ? max(0.5, min(1.8, root.cover.width / root.cover.height)) : 0.72;
     /* Square and 4:3 screens give the text column more of the width. */
     property <length> cover-w: min(root.hero-h * root.aspect,
-        root.width * (root.width < root.height * 1.15 ? 0.34 : root.width < root.height * 1.5 ? 0.37 : 0.40));
+        root.width * (root.width < root.height * 1.15 ? 0.34 : root.width < root.height * 1.5 ? 0.37 : root.tight ? 0.33 : 0.40));
+    /* A long title on a low page (720x480): the title is smaller, the cover
+     * leaves the text more width and system and meta share a line, or one
+     * line of the description was left (Discord 2026-12-27, RG34XX SP). */
+    property <bool> tight: root.hero-h < 240px * root.s && root.title.character-count > 24;
+    property <length> title-size: root.tight ? 20px * root.s : 26px * root.s;
     property <length> cover-h: root.cover-w / root.aspect;
     /* A theme's game_details may put the cover on the right. */
     property <length> text-x: Look.details-cover-right ? root.pad : root.pad + root.cover-w + 22px * root.s;
@@ -3166,7 +3171,7 @@ component GameDetailsPage inherits Rectangle {
 
             MarqueeText {
                 height: 14.4px * root.s * Theme.text-scale;
-                label: root.system-name;
+                label: root.tight && root.meta != "" ? root.system-name + "  •  " + root.meta : root.system-name;
                 text-color: Theme.primary;
                 text-size: 12px * root.s;
                 text-weight: 700;
@@ -3176,15 +3181,15 @@ component GameDetailsPage inherits Rectangle {
             Text {
                 text: root.title;
                 color: Theme.text;
-                font-size: (26px * root.s) * Theme.text-scale;
+                font-size: root.title-size * Theme.text-scale;
                 font-weight: 700;
                 font-family: Look.font(Look.title-font-title);
                 wrap: word-wrap;
                 overflow: elide;
-                max-height: 26px * root.s * 2.6;
+                max-height: root.title-size * 2.6;
                 vertical-stretch: 0;
             }
-            if root.meta != "": MarqueeText {
+            if root.meta != "" && !root.tight: MarqueeText {
                 height: 16.8px * root.s * Theme.text-scale;
                 label: root.meta;
                 text-color: Theme.text-secondary;

@@ -1394,6 +1394,11 @@ static void sandbox_exec(const char *script)
 	ARG3("--dev-bind-try", "/dev/uinput", "/dev/uinput");
 	/* SDL finds the devices through sysfs and udev's database. */
 	ARG3("--ro-bind", "/sys", "/sys");
+	/* An application reads the gauge itself there (report 2026-12-27: Pocket
+	 * Native 23 %, nuubOS 59 %): it gets nuubOS's level. Not "try": without
+	 * the gauge's file there is nothing to cover. */
+	if (access(BATTERY_SOURCE, F_OK) == 0 && access(BATTERY_FILE, R_OK) == 0)
+		ARG3("--ro-bind", BATTERY_FILE, BATTERY_SOURCE);
 	ARG2("--tmpfs", "/run");
 	ARG3("--ro-bind-try", "/run/udev", "/run/udev");
 	ARG2("--dir", SB_RUNTIME);

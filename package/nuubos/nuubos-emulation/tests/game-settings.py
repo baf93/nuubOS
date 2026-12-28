@@ -907,6 +907,17 @@ try:
     # Vulkan or OpenGL is the user's; only for cores that can use Vulkan.
     check('video driver offered, auto gives GL', 'video_supported=1\nvideo=\nvideo_default=gl\n'
           in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))
+    # A Video Filter brings Vulkan whatever the user's presets are: Default
+    # must say so, of the game or of the system (report 2026-12-27).
+    for verb, who in (('GAME_SET', 'snes'), ('SYSTEM_SET', '')):
+        head = '%s\t%s\tsnes' % (verb, game) if who else 'SYSTEM_SET\tsnes'
+        cmd('emud.sock', head + '\tfilter\tsharp')
+        check('%s filter: Default is Vulkan' % verb, 'video=\nvideo_default=vulkan\n'
+              in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))
+        launch('new')
+        check('%s filter: Vulkan session' % verb, 'video_driver = "vulkan"' in session())
+        cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+        cmd('emud.sock', head + '\tfilter\t')
     check('reject bad video driver', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tvideo\tdx' % game).startswith('ERR'))
     check('video driver vulkan', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tvideo\tvulkan' % game).startswith('OK'))
     check('forced vulkan: setting', 'video=vulkan\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes\t%s' % (game, mario)))

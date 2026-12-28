@@ -5170,8 +5170,10 @@ static bool video_supported(const char *core)
 }
 
 /* What Auto gives: a standalone emulator's own setting (its default as the
- * info file names it), else session_vulkan(). */
-static const char *video_default(const char *ra_dir, const char *core, const char *content)
+ * info file names it), else session_vulkan() with the Video Filter the
+ * session will have. */
+static const char *video_default(const char *ra_dir, const char *core, const char *content,
+				 const char *filter)
 {
 	char path[PATH_MAX];
 
@@ -5221,7 +5223,7 @@ static const char *video_default(const char *ra_dir, const char *core, const cha
 		core_info_value(core, "nuubos_video_driver", path, sizeof(path));
 		return !strcmp(path, "gl") ? "gl" : "vulkan";
 	}
-	return session_vulkan(ra_dir, core, content, "", "") ? "vulkan" : "gl";
+	return session_vulkan(ra_dir, core, content, "", filter) ? "vulkan" : "gl";
 }
 
 /* A shader preset of the user's for the driver the session will use. */
@@ -8530,7 +8532,8 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       res != NULL || j2me_core(effective), o.resolution, res_default,
 			       fs != NULL, o.frameskip, fs_default,
 			       video_supported(effective), o.video,
-			       video_default(ra_dir, effective, scope_system ? NULL : key),
+			       video_default(ra_dir, effective, scope_system ? NULL : key,
+					     o.filter[0] ? o.filter : sys.filter),
 			       sys.core[0] && list_has(cores, sys.core) ? sys.core : "", sys.aspect, sys.scaling, sys.filter,
 			       sys.accuracy, sys.n64_pak, sys.resolution, sys.frameskip, sys.video,
 			       scope_system ? system_games(user, system, false) : 0,
