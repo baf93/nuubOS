@@ -4,7 +4,7 @@ Bug reports, translations and patches are welcome.
 
 ## Reporting a bug
 
-Open an issue at <https://github.com/baf93/nuubOS/issues> with:
+Open an issue at <https://github.com/nuubos/nuubOS/issues> with:
 
 - device model and `DEVICE` value, nuubOS version (Settings → System → System
   Information);

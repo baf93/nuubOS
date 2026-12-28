@@ -45,4 +45,4 @@ Commands for the user to paste: fish-compatible and complete (`cd`, paths, optio
 Scripts/tests: manual hardware steps in orange (`\033[38;5;208m`) with `[ACTION]`; automatic operations never `[ACTION]` (plain status or `[PASS]`/`[FAIL]`).
 
 ## Project scope
-Goal: polished controller-first console UX, native UI, standard Linux foundations, strong hardware integration, low overhead, predictable behavior, clean Product API boundary. Repo `~/Projects/nuubOS`, branch `main`, remote `git@github.com:baf93/nuubOS.git`. Devices: RG35XX Pro (original reference), RG40XX-V / V2 (primary dev/qualification), RG CubeXX (multi-device qualification); never assume one board.
+Goal: polished controller-first console UX, native UI, standard Linux foundations, strong hardware integration, low overhead, predictable behavior, clean Product API boundary. Repo `~/Projects/nuubOS`, branch `main`, remote `git@github.com:nuubos/nuubOS.git`. Devices: RG35XX Pro (original reference), RG40XX-V / V2 (primary dev/qualification), RG CubeXX (multi-device qualification); never assume one board.

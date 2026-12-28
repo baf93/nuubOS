@@ -13,7 +13,7 @@ does not matter.
 ## First build
 
 ```sh
-git clone https://github.com/baf93/nuubOS.git
+git clone https://github.com/nuubos/nuubOS.git
 cd nuubOS
 ./scripts/bootstrap-buildroot.sh   # clones Buildroot 2026.11 into external/buildroot
 ./scripts/dev.sh                   # builds nuubos-dev:0.5 and opens a shell in it
@@ -54,7 +54,7 @@ comes out is the same as on Linux.
 2. Clone the repository and fetch Buildroot:
 
    ```sh
-   git clone https://github.com/baf93/nuubOS.git
+   git clone https://github.com/nuubos/nuubOS.git
    cd nuubOS
    ./scripts/bootstrap-buildroot.sh
    ```

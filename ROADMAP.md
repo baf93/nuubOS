@@ -11,7 +11,7 @@ How it works:
   (1.1 "Beacon" = `beacon`), and merged into `main` when it is released.
 - Codenames go in alphabetical order: Atlas (1.0), Beacon (1.1), Compass, Driftwood,
   Ember…
-- Requests and reports: [GitHub issues](https://github.com/baf93/nuubOS/issues) or the
+- Requests and reports: [GitHub issues](https://github.com/nuubos/nuubOS/issues) or the
   [Discord](https://discord.gg/VHfUANfVvX) forums (#bug-reports, #feature-requests).
   For a bug, attach a diagnostic report: Settings → System →
   Diagnostics.
@@ -24,25 +24,25 @@ The first stable release. What it can do: [README](README.md#highlights).
 
 | Area | Bug | Status |
 |---|---|---|
-| RG28XX | No picture on some units ([#50](https://github.com/baf93/nuubOS/issues/50)) | Investigating: waiting for more reports |
-| Ports | GPU timeouts and graphics faults in some 3D scenes of native ports ([#44](https://github.com/baf93/nuubOS/issues/44)) | Fixed in 1.1 (Mesa 26 with fixes for the H700 GPU) |
-| Nintendo DS | Graphics glitches in some games ([#34](https://github.com/baf93/nuubOS/issues/34)) | Investigating |
+| RG28XX | No picture on some units ([#50](https://github.com/nuubos/nuubOS/issues/50)) | Investigating: waiting for more reports |
+| Ports | GPU timeouts and graphics faults in some 3D scenes of native ports ([#44](https://github.com/nuubos/nuubOS/issues/44)) | Fixed in 1.1 (Mesa 26 with fixes for the H700 GPU) |
+| Nintendo DS | Graphics glitches in some games ([#34](https://github.com/nuubos/nuubOS/issues/34)) | Investigating |
 | PSP | With automatic frameskip and a frameskip value, some games run too fast | Investigating |
-| PlayStation | Some games are not smooth on the RG40XX-V ([#41](https://github.com/baf93/nuubOS/issues/41)) | Fixed in 1.1 (the CRT effect is off by default since nightly 2) |
+| PlayStation | Some games are not smooth on the RG40XX-V ([#41](https://github.com/nuubos/nuubOS/issues/41)) | Fixed in 1.1 (the CRT effect is off by default since nightly 2) |
 | Arcade | Some CPS games show a wrong name | Fixed in 1.1 (nightly 2) |
 | Scraper | Some PlayStation games get no cover or information | Waiting for a log |
 | Sleep | RG35XX SP: after a whole night of sleep, once no sound and a frozen game | Waiting for a diagnostic report |
 | Wi-Fi | RG34XX SP: Wi-Fi does not connect on some units | Waiting for a diagnostic report |
 | Web Administration | The Audio page can fail in the first seconds after the console starts | Fixed in 1.1 (nightly 2) |
 | Battery | The charge limit (e.g. 90 %) is not respected: the console charged to 100 % with a game paused in the Quick Menu | Fixed in 1.1 (nightly 2: the limit holds on the shown percentage) |
-| Wi-Fi | After sleep, the console reconnects to a network you disconnected from | Fixed in 1.1 (PR [#60](https://github.com/baf93/nuubOS/pull/60)) |
+| Wi-Fi | After sleep, the console reconnects to a network you disconnected from | Fixed in 1.1 (PR [#60](https://github.com/nuubos/nuubOS/pull/60)) |
 | Emulators | "Get More Emulators" in a system's settings closes without doing anything (it works from a game's settings) | Fixed in 1.1 |
-| RetroArch | With Preemptive Frames, the picture is zoomed in after the emulator restarts | Fixed in 1.1 (PR [#61](https://github.com/baf93/nuubOS/pull/61)) |
+| RetroArch | With Preemptive Frames, the picture is zoomed in after the emulator restarts | Fixed in 1.1 (PR [#61](https://github.com/nuubos/nuubOS/pull/61)) |
 | Keyboard | In the first setup, X does not change between lowercase and uppercase | Fixed in 1.1 |
 | Updates | On some long-used consoles an update restarts into the old version (damaged settings storage) | Fixed in 1.1 (nightly 2); a console on 1.0.0 with this problem needs a reflash and a backup restore |
 | Wi-Fi | Wi-Fi turns itself back on and cannot be turned off (same damaged storage) | Fixed in 1.1 (nightly 2), waiting for a confirmation |
 | Library | Ports listed inside the Mega Drive folder (notes files ending in .md) | Fixed in 1.1 (nightly 2) |
-| PortMaster | The file patcher's animated background shakes ([#40](https://github.com/baf93/nuubOS/issues/40)) | Cosmetic, low priority |
+| PortMaster | The file patcher's animated background shakes ([#40](https://github.com/nuubos/nuubOS/issues/40)) | Cosmetic, low priority |
 
 More, with workarounds: [Known Issues](https://nuubos.github.io/docs/Known-Issues)
 in the guide.
@@ -57,22 +57,22 @@ in the guide.
 - **Input lag**: lower on every console, the heavier 3D systems included (first nightly);
   game sound closer to the picture is still being studied (a shorter buffer cost smoothness).
 - **32-bit ports**: an armhf runtime for PortMaster's 32-bit ports, and MonoGame games
-  ([#53](https://github.com/baf93/nuubOS/issues/53), PR
-  [#57](https://github.com/baf93/nuubOS/pull/57)); PortMaster detects nuubOS by itself.
+  ([#53](https://github.com/nuubos/nuubOS/issues/53), PR
+  [#57](https://github.com/nuubos/nuubOS/pull/57)); PortMaster detects nuubOS by itself.
 - **Graphics**: Mesa 26 for the H700 GPU, for more stable 3D in ports and emulators
-  (PR [#54](https://github.com/baf93/nuubOS/pull/54)); ports drawn straight to the
-  screen (PR [#56](https://github.com/baf93/nuubOS/pull/56)); a PSP option for games
-  that read back the picture (PR [#55](https://github.com/baf93/nuubOS/pull/55)).
+  (PR [#54](https://github.com/nuubos/nuubOS/pull/54)); ports drawn straight to the
+  screen (PR [#56](https://github.com/nuubos/nuubOS/pull/56)); a PSP option for games
+  that read back the picture (PR [#55](https://github.com/nuubos/nuubOS/pull/55)).
 - **Library**: a list view next to the cards
-  ([#48](https://github.com/baf93/nuubOS/issues/48)); start a game fresh, without
-  resuming from the last save state ([#49](https://github.com/baf93/nuubOS/issues/49)).
+  ([#48](https://github.com/nuubos/nuubOS/issues/48)); start a game fresh, without
+  resuming from the last save state ([#49](https://github.com/nuubos/nuubOS/issues/49)).
 - **Quick Menu**: Wi-Fi and Bluetooth on/off.
 - **Nintendo DS**: the two screens swap by themselves when a game needs it.
 - **Save states**: confirmation before lowering the number of slots, so states in the
   dropped slots are not hidden by surprise (PR
-  [#59](https://github.com/baf93/nuubOS/pull/59)).
+  [#59](https://github.com/nuubos/nuubOS/pull/59)).
 - **Standalone emulators** next to RetroArch, starting with PSP
-  ([#46](https://github.com/baf93/nuubOS/issues/46)).
+  ([#46](https://github.com/nuubos/nuubOS/issues/46)).
 - **Emulator performance and battery life**, system by system (Nintendo DS,
   Dreamcast, Saturn, PSP, N64, PlayStation).
 - **Dreamcast**: the updated Dreamcast emulator back to full speed in the heaviest
@@ -82,7 +82,7 @@ in the guide.
 ### Being considered
 
 - Launching external apps from Applications, such as save sync tools
-  ([#36](https://github.com/baf93/nuubOS/issues/36)).
+  ([#36](https://github.com/nuubos/nuubOS/issues/36)).
 - Themes with your own images and music, beyond the colour Moods.
 - A text editor in the file manager, for configuration files and scripts.
 - Access to a native app's own menu when the Home button belongs to nuubOS.
