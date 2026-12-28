@@ -440,20 +440,42 @@ static void refresh_battery(struct topbar_state *state)
         snprintf(state->battery_state, sizeof(state->battery_state), "unknown");
 }
 
-/* One line of the battery log (BATTERY_LOG); errors are ignored: the log
- * is a diagnostic aid, USERDATA may be missing or full. */
-static void battery_log_minute(const struct topbar_state *state)
-{
-    char line[256], path[448], text[64];
-    struct timespec up;
-    struct stat st;
-    time_t now = time(NULL);
-    struct tm tm;
-    int usb = -1, cpu_khz = -1, bl = -1;
-    FILE *fp;
-    bool header;
+/* The battery log's lines wait here and go to the card together: a write a
+ * minute, all day, for ever, is wear for nothing. Written after
+ * BATTERY_LOG_EVERY lines, when the charger comes or goes, every minute
+ * once the battery is low (its end is what the learning needs), before a
+ * sleep and for a report (SIGUSR2), and at stop. */
+#define BATTERY_LOG_EVERY 15
+static char battery_log_buf[BATTERY_LOG_EVERY * 160];
+static size_t battery_log_len;
+static int battery_log_lines;
 
-    if (!battery_raw.valid || access("/userdata", W_OK) != 0)
+/* The card, not the empty directory it is mounted on. */
+static bool userdata_mounted(void)
+{
+    struct stat root, data;
+
+    return stat("/", &root) == 0 && stat("/userdata", &data) == 0 && root.st_dev != data.st_dev;
+}
+
+/* Errors are ignored: the log is a diagnostic aid, USERDATA may be missing
+ * or full. */
+static void battery_log_flush(void)
+{
+    struct stat st;
+    FILE *fp;
+    size_t len = battery_log_len;
+
+    if (len == 0)
+        return;
+    if (!userdata_mounted()) {
+        if (battery_log_lines < BATTERY_LOG_EVERY)
+            return; /* early in a boot: kept for later */
+        len = 0;
+    }
+    battery_log_len = 0;
+    battery_log_lines = 0;
+    if (len == 0)
         return;
     if (mkdir("/userdata/.nuubos", 0755) != 0 && errno != EEXIST)
         return;
@@ -461,7 +483,28 @@ static void battery_log_minute(const struct topbar_state *state)
         return;
     if (stat(BATTERY_LOG, &st) == 0 && st.st_size > BATTERY_LOG_MAX)
         (void)rename(BATTERY_LOG, BATTERY_LOG ".1");
-    header = stat(BATTERY_LOG, &st) != 0;
+    fp = fopen(BATTERY_LOG, "a");
+    if (!fp)
+        return;
+    if (fstat(fileno(fp), &st) == 0 && st.st_size == 0)
+        fputs("# nuubOS battery log: time,boot_s,status,gauge_pct,shown_pct,voltage_mv,current_ma,charger,cpu_mhz,backlight,load1\n", fp);
+    fwrite(battery_log_buf, 1, len, fp);
+    fclose(fp);
+}
+
+/* One line of the battery log. */
+static void battery_log_minute(const struct topbar_state *state)
+{
+    static char last_status[sizeof(battery_raw.status)];
+    char path[448], text[64];
+    struct timespec up;
+    time_t now = time(NULL);
+    struct tm tm;
+    int usb = -1, cpu_khz = -1, bl = -1, n;
+    bool turned;
+
+    if (!battery_raw.valid)
+        return;
 
     /* The charger: the first online Mains/USB supply. */
     {
@@ -506,18 +549,19 @@ static void battery_log_minute(const struct topbar_state *state)
     clock_gettime(CLOCK_BOOTTIME, &up);
     localtime_r(&now, &tm);
 
-    fp = fopen(BATTERY_LOG, "a");
-    if (!fp)
-        return;
-    if (header)
-        fputs("# nuubOS battery log: time,boot_s,status,gauge_pct,shown_pct,voltage_mv,current_ma,charger,cpu_mhz,backlight,load1\n", fp);
-    snprintf(line, sizeof(line), "%04d-%02d-%02dT%02d:%02d:%02d,%lld,%s,%d,%d,%d,%d,%d,%d,%d,%s\n",
-             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
-             (long long)up.tv_sec, battery_raw.status, battery_raw.gauge, state->battery_percent,
-             battery_raw.voltage_uv < 0 ? -1 : battery_raw.voltage_uv / 1000,
-             battery_raw.current_ua / 1000, usb, cpu_khz < 0 ? -1 : cpu_khz / 1000, bl, text);
-    fputs(line, fp);
-    fclose(fp);
+    n = snprintf(battery_log_buf + battery_log_len, sizeof(battery_log_buf) - battery_log_len,
+                 "%04d-%02d-%02dT%02d:%02d:%02d,%lld,%s,%d,%d,%d,%d,%d,%d,%d,%s\n",
+                 tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
+                 (long long)up.tv_sec, battery_raw.status, battery_raw.gauge, state->battery_percent,
+                 battery_raw.voltage_uv < 0 ? -1 : battery_raw.voltage_uv / 1000,
+                 battery_raw.current_ua / 1000, usb, cpu_khz < 0 ? -1 : cpu_khz / 1000, bl, text);
+    if (n > 0 && (size_t)n < sizeof(battery_log_buf) - battery_log_len)
+        battery_log_len += (size_t)n;
+    turned = strcmp(last_status, battery_raw.status) != 0;
+    copy_text(last_status, sizeof(last_status), battery_raw.status);
+    if (++battery_log_lines >= BATTERY_LOG_EVERY || turned ||
+        (state->battery_percent >= 0 && state->battery_percent <= BATTERY_LOW_PERCENT))
+        battery_log_flush();
 }
 
 static bool state_equal(const struct topbar_state *a,
@@ -837,6 +881,7 @@ static int make_signal_fd(void)
 
     sigemptyset(&mask);
     sigaddset(&mask, SIGUSR1);
+    sigaddset(&mask, SIGUSR2);
     sigaddset(&mask, SIGTERM);
     sigaddset(&mask, SIGINT);
     if (sigprocmask(SIG_BLOCK, &mask, NULL) < 0)
@@ -853,8 +898,10 @@ static void refresh_all(struct topbar_state *next)
 }
 
 /* Self-learning battery curve (battery-learn.h): the model's curve, then
- * what complete rundowns of this console taught it, learned once per run
- * at start from the battery log (rotated part first). */
+ * what complete rundowns of this console taught it, learned once per boot
+ * from the battery log (rotated part first). */
+#define BATTERY_LEARN_MARK RUNTIME_DIR "/battery-learned"
+
 static int battery_learned[LEARN_POINTS][2];
 
 static char *read_whole(const char *path, size_t *len)
@@ -877,6 +924,33 @@ static char *read_whole(const char *path, size_t *len)
     return buf;
 }
 
+/* The value shown before this start goes on (battery-estimate.h): from the
+ * log's last line. */
+static void battery_resume_from_log(void)
+{
+    FILE *f = fopen(BATTERY_LOG, "r");
+    char tail[1024], *line, *next;
+    int shown = -1, gauge = -1, a, b;
+    size_t n;
+
+    if (!f)
+        return;
+    if (fseek(f, -(long)(sizeof(tail) - 1), SEEK_END) != 0)
+        rewind(f);
+    n = fread(tail, 1, sizeof(tail) - 1, f);
+    fclose(f);
+    tail[n] = '\0';
+    for (line = tail; line && *line; line = next) {
+        next = strchr(line, '\n');
+        if (!next)
+            break; /* cut short */
+        *next++ = '\0';
+        if (*line != '#' && sscanf(line, "%*[^,],%*d,%*[^,],%d,%d,", &a, &b) == 2 && strchr(line, 'T'))
+            gauge = a, shown = b;
+    }
+    battery_estimate_resume(&battery_est, shown, gauge);
+}
+
 static void battery_learn_at_start(const char *model)
 {
     const int (*c)[2] = battery_est.curve ? battery_est.curve : battery_ocv_curve;
@@ -885,6 +959,7 @@ static void battery_learn_at_start(const char *model)
     struct learn_state st;
     size_t a = 0, b = 0;
     char *old, *rot, *cur, *log;
+    bool look = userdata_mounted() && access(BATTERY_LEARN_MARK, F_OK) != 0;
 
     if (n != LEARN_POINTS)
         return;
@@ -893,9 +968,16 @@ static void battery_learn_at_start(const char *model)
     old = read_whole(BATTERY_CURVE_FILE, &a);
     battery_learn_open(old, model, base, &st);
     free(old);
-    rot = read_whole(BATTERY_LOG ".1", &a);
-    cur = read_whole(BATTERY_LOG, &b);
-    log = malloc(a + b + 1);
+    a = 0;
+    rot = look ? read_whole(BATTERY_LOG ".1", &a) : NULL;
+    cur = look ? read_whole(BATTERY_LOG, &b) : NULL;
+    log = look ? malloc(a + b + 1) : NULL;
+    if (cur) {
+        int fd = open(BATTERY_LEARN_MARK, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+
+        if (fd >= 0)
+            close(fd);
+    }
     if (log) {
         memcpy(log, rot ? rot : "", a);
         memcpy(log + a, cur ? cur : "", b);
@@ -907,10 +989,14 @@ static void battery_learn_at_start(const char *model)
             battery_learn_format(&st, model, text, sizeof(text));
             snprintf(tmp, sizeof(tmp), "%s.tmp", BATTERY_CURVE_FILE);
             f = fopen(tmp, "w");
-            if (f && fputs(text, f) >= 0 && fclose(f) == 0)
-                (void)rename(tmp, BATTERY_CURVE_FILE);
-            else if (f)
-                fclose(f);
+            if (f) {
+                bool ok = fputs(text, f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+
+                if (fclose(f) == 0 && ok)
+                    (void)rename(tmp, BATTERY_CURVE_FILE);
+                else
+                    (void)unlink(tmp);
+            }
             fprintf(stderr, "nuubos-statusd: battery curve learned from the run of %s (%d runs)\n", st.last_run, st.runs);
         }
     }
@@ -927,6 +1013,24 @@ static void battery_learn_at_start(const char *model)
     }
 }
 
+/* The curve, the learning and the last value. With Fast Startup statusd
+ * runs before /userdata is mounted: the learned curve is on /state, the log
+ * is looked for again (main loop, BATTERY_LOG_TRIES seconds); nightly 5
+ * looked once and so never learned at a boot. true: the log was there. */
+#define BATTERY_LOG_TRIES 60
+static bool battery_open(const char *model)
+{
+    bool found = userdata_mounted() && access(BATTERY_LOG, R_OK) == 0;
+
+    battery_curve_for_model(&battery_est, model);
+    battery_learn_at_start(model);
+    if (found) {
+        battery_est.started = false;
+        battery_resume_from_log();
+    }
+    return found;
+}
+
 int main(void)
 {
     struct topbar_state current;
@@ -936,6 +1040,8 @@ int main(void)
     int uevent_fd = -1;
     int timer_fd = -1;
     int signal_fd = -1;
+    int battery_tries = 0;
+    char model[128] = "";
     int i;
 
     memset(&current, 0, sizeof(current));
@@ -953,15 +1059,14 @@ int main(void)
 
     /* the battery curve of this model (battery-estimate.h) */
     {
-        char model[128] = "";
         FILE *f = fopen("/proc/device-tree/model", "r");
         if (f) {
             size_t n = fread(model, 1, sizeof(model) - 1, f);
             model[n] = '\0';
             fclose(f);
         }
-        battery_curve_for_model(&battery_est, model);
-        battery_learn_at_start(model);
+        if (!battery_open(model))
+            battery_tries = BATTERY_LOG_TRIES;
     }
 
     listen_fd = make_listen_socket();
@@ -1006,7 +1111,17 @@ int main(void)
             map[nfds++] = i;
         }
 
-        rc = poll(fds, (nfds_t)nfds, -1);
+        rc = poll(fds, (nfds_t)nfds, battery_tries > 0 ? 1000 : -1);
+        if (battery_tries > 0) {
+            battery_tries--;
+            if (userdata_mounted() && access(BATTERY_LOG, R_OK) == 0) {
+                battery_tries = 0;
+                (void)battery_open(model);
+                next = current;
+                refresh_battery(&next);
+                commit_if_changed(&current, &next);
+            }
+        }
         if (rc < 0) {
             if (errno == EINTR)
                 continue;
@@ -1080,6 +1195,8 @@ int main(void)
                 while (read(signal_fd, &si, sizeof(si)) == sizeof(si)) {
                     if (si.ssi_signo == SIGTERM || si.ssi_signo == SIGINT) {
                         running = false;
+                    } else if (si.ssi_signo == SIGUSR2) {
+                        battery_log_flush();
                     } else if (si.ssi_signo == SIGUSR1) {
                         next = current;
                         /*
@@ -1104,6 +1221,7 @@ int main(void)
         }
     }
 
+    battery_log_flush();
     for (i = 0; i < MAX_SUBSCRIBERS; i++)
         if (subscribers[i] >= 0)
             close(subscribers[i]);
