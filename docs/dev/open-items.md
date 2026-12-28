@@ -273,10 +273,10 @@ Later (third nightly or after): #48 list view, #49 fresh start, list name separa
 - Theme Studio draws nuubOS's own Home (theming.md "nuubOS's Home on the canvas").
 - Discord (RG34XX-SP, nightly 5): the recent games cleared and shown again at every start with a card slower than Home (platform.md). Verified on the CubeXX with the card held back 28 s: 15 recent games and 30 systems all along.
 - Left as they are, measured: the CPU clock (`rate_limit_us` 10000 / 20000 keeps 1416 MHz 18 / 31 % of the time instead of 4 %); Wi-Fi's ~165 interrupts/s (the same with Syncthing paused).
-- Open: coverage debt 20 cores, 39 system items; `cargo test` of the Rust packages has no test id yet (HOST-2 is only planned in qa.md).
+- Coverage debt 20 cores and 39 systems -> 17 and 35 (EMU-19); the rest needs a BIOS nobody here has: EMU-18 at least starts every core. The Rust programs' tests run in HOST-2.
 - Footprint for the next platforms: processes 170 MB PSS together before the fixes (Home with Quick Menu 45, Syncthing 45, admind 39, PipeWire + WirePlumber 16), plus ~40 MB of kernel slab, stacks and page tables. Mini Flip has 128 MB, Zero 2 W 512 MB: a 32-bit build limited to 128 MB on the PC comes after RC1.
 
-## Second system audit 2026-12-28 (CubeXX, read only; nothing fixed yet)
+## Second system audit 2026-12-28 (CubeXX; the first five points done the same day: emulation.md, platform.md. Open: Home's threads, with the 128 MB work after RC1; Pocket Native's own files)
 - exFAT on USERDATA has 128 KB clusters: every small file costs 128 KB.
   - Mesa's shader cache is one file per shader (its default changed since we had `mesa_shader_cache_db`, last used in October): RetroArch 5981 files, 7.9 MB real, 750 MB used (QA) and 2397 / 4.8 / 301 (Baf); Pocket Native 5968 / 18.7 / 748. One copy per user, limit 1 GB counted on the real size, so practically none. Idea: default `MESA_DISK_CACHE_DATABASE` with few parts and a small limit in our Mesa, the old folders removed in the background; measure the first launch and a power cut while writing.
   - Game metadata, one text file per game: 9177 files, 3.1 MB real, 571 MB used. Idea: one file per system (scraper, libraryd, the backup and the web read them).

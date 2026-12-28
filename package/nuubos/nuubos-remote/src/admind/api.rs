@@ -691,6 +691,7 @@ pub fn action(b: &Value) -> R {
         "lib.scan" => { sock_ok("libraryd", "SCAN")?; ok() }
         "lib.unavailable" => { sock_ok("libraryd", &format!("SHOW_UNAVAILABLE\t{}", flag(&a("v"))?))?; ok() }
         "lib.wrap" => { sock_ok("libraryd", &format!("WRAP_ROWS\t{}", flag(&a("v"))?))?; ok() }
+        "lib.variants" => { sock_ok("libraryd", &format!("SEPARATE_VARIANTS\t{}", flag(&a("v"))?))?; ok() }
         "lib.view" => { sock_ok("libraryd", &format!("GAME_VIEW\t{}", one_of(&a("v"), &["0", "1"])?))?; ok() }
         "lib.delete" => { sock_ok("libraryd", &format!("DELETE\t{}\tCONFIRM", game_id(&a("id"))?))?; ok() }
         "lib.statsreset" => { sock_ok("libraryd", &format!("STATS_RESET\t{}", game_id(&a("id"))?))?; ok() }

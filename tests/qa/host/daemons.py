@@ -54,6 +54,10 @@ def main():
                 continue
             t0 = time.time()
             bad = []
+            # Nobody but root: its clients are all root (audit 2026-12-28).
+            mode = os.stat(dm.sock_path()).st_mode & 0o777
+            if mode & 0o007:
+                bad.append('socket open to every user (%o)' % mode)
             for c in sorted(daemons[d]):
                 for j in JUNK:
                     if not dm.alive():

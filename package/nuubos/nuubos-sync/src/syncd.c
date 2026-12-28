@@ -103,6 +103,8 @@
  *
  * Snapshot (key=value, ends with end=1):
  *   enabled= running= ready= failed= internet= relays= wait_wake= settling=
+ *   setup=1                           turned on before: its devices and folders
+ *                                     are kept, not listed while it is off
  *   device_id= device_name=
  *   folder=<kind>\t<on>\t<state>      kind: saves states screenshots library
  *                                     history roms roms-sd2; state: Syncthing's (idle, scanning,
@@ -171,6 +173,9 @@
 #endif
 #ifndef STATE_USERS
 #define STATE_USERS "/state/users"
+#endif
+#ifndef SCRAPER_BIN
+#define SCRAPER_BIN "/usr/bin/nuubos-scraper"
 #endif
 #ifndef SYNCTHING_BIN
 #define SYNCTHING_BIN "/usr/bin/syncthing"
@@ -937,6 +942,36 @@ static bool folder_delete(const char *id)
 
 /* Every nuubOS folder exactly as the user's FOLDERS says, shared with all
  * accepted devices. */
+/* The games' sheets are kept in one file per system (meta-store.h). Two
+ * consoles must never write the same file: a shared folder has one per game.
+ * Its mark tells the programs that write; the scraper takes the packs apart
+ * in the background. Syncthing never sends a pack. */
+static void share_sheets(const char *dir)
+{
+	char path[PATH_MAX + 16];
+	FILE *fp;
+	pid_t pid;
+
+	snprintf(path, sizeof(path), "%s/.stfolder", dir);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s/.stignore", dir);
+	if (access(path, F_OK) != 0 && (fp = fopen(path, "we"))) {
+		fputs("games.pack*\n", fp);
+		fclose(fp);
+	}
+	pid = fork();
+	if (pid == 0) {
+		sigset_t none;
+
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+		if (nice(10) < 0)
+			perror("nice");
+		execl(SCRAPER_BIN, SCRAPER_BIN, "unpack", (char *)NULL);
+		_exit(127);
+	}
+}
+
 static bool apply_folders(void)
 {
 	long status;
@@ -989,6 +1024,8 @@ static bool apply_folders(void)
 		 * is never created on SD1's mount point. */
 		if (usable)
 			mkdir_parents(dir);
+		if (usable && i < FOLDERS && !strcmp(FOLDER[i].id, "nuubos-metadata"))
+			share_sheets(dir);
 		cJSON_AddBoolToObject(f, "paused", !usable);
 		cJSON_AddStringToObject(f, "id", folder_id[i]);
 		cJSON_AddStringToObject(f, "label", folder_label[i]);
@@ -1438,8 +1475,8 @@ static char *build_snapshot(void)
 		conf_load(user, &c);
 	else
 		memset(&c, 0, sizeof(c));
-	fprintf(out, "enabled=%d\nrunning=%d\nready=%d\nfailed=%d\ninternet=%d\nrelays=%d\nwait_wake=%d\nsettling=%d\n",
-		c.enabled, running, running && ready, failed, c.internet, c.relays, c.wait_wake, settling);
+	fprintf(out, "enabled=%d\nrunning=%d\nready=%d\nfailed=%d\ninternet=%d\nrelays=%d\nwait_wake=%d\nsettling=%d\nsetup=%d\n",
+		c.enabled, running, running && ready, failed, c.internet, c.relays, c.wait_wake, settling, c.key[0] != 0);
 	if (running && ready) {
 		long status;
 		cJSON *devices = rest("GET", "/rest/config/devices", NULL, &status);

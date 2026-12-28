@@ -184,7 +184,7 @@ page('overview', 'manage', () => T('overview'), async () => {
     h('div', { class: 'tv', text: value }), meter !== undefined ? h('div', { class: 'meter' }, h('i', { vars: { '--m': meter + '%' } })) : null, h('div', { class: 'ts', text: sub }));
   nodes.push(h('div', { class: 'hero' },
     tile(C(100, 'Battery'), 'battery-full', Number.isNaN(battery) ? '–' : battery + '%',
-      bstate === 'charging' ? C(382, 'Charging') : bstate === 'full' ? C(383, 'Fully charged') : C(818, 'Discharging'), Number.isNaN(battery) ? 0 : battery),
+      bstate === 'charging' ? C(382, 'Charging') : bstate === 'full' ? C(383, 'Fully charged') : bstate === 'not-charging' ? C(819, 'Not charging') : C(818, 'Discharging'), Number.isNaN(battery) ? 0 : battery),
     tile(C(19, 'Storage'), 'sd-card', total ? sizeText(free) : '–', total ? C(622, '{0} free', sizeText(free)) + ' / ' + sizeText(total) : '', total ? (1 - free / total) * 100 : 0),
     tile(C(149, 'Games'), 'gamepad', lib.games || '0', lib.scanning === '1' ? C(410, 'Searching for games…') : C(840, 'Systems') + ': ' + rows(lib.system).length),
     tile(C(103, 'Network'), 'wifi', (sys.network || '').split('•').pop().trim() || C(159, 'Not connected'), sys.network ? (sys.network.split('•')[0] || '').trim() : '')));
@@ -1762,7 +1762,8 @@ page('gaming', 'settings', () => C(702, 'Gaming'), async (path) => {
   const positions = { top: C(1410, 'Top'), center: C(1411, 'Center'), bottom: C(1412, 'Bottom') };
   const sortModes = { system: C(1513, 'By System'), core: C(1514, 'By Core'), folder: C(1561, 'By Game Folder'), flat: C(1560, 'One Folder') };
   const nodes = [section(C(703, 'GAMING'), 'user'), group(
-    row({ key: 'systems', title: C(1454, 'System Settings'), detail: C(1455, 'Emulator and picture for all the games of a system'), chevron: true, on: () => go('gaming/systems') })),
+    row({ key: 'systems', title: C(1454, 'System Settings'), detail: C(1455, 'Emulator and picture for all the games of a system'), chevron: true, on: () => go('gaming/systems') }),
+    row({ key: 'ra', title: C(584, 'RetroAchievements'), value: ra.user || C(566, 'Not signed in'), chevron: true, on: () => go('gaming/ra') })),
   section(C(1481, 'PICTURE'), 'user'), group(
     row({ key: 'pos', title: C(1408, 'Picture Position'), detail: C(1409, 'Where the game sits when it does not fill the screen'),
       value: positions[emu.position] || positions.center, chevron: true, on: async () => {
@@ -1770,7 +1771,8 @@ page('gaming', 'settings', () => C(702, 'Gaming'), async (path) => {
         if (v) await set('position', v);
       } }),
     row({ key: 'bez', title: C(775, 'Bezels'), detail: C(776, 'Frames the game when it does not fill the screen'), toggle: on01(emu.bezels), set: (v) => set('bezels', v ? '1' : '0') }),
-    row({ key: 'crt', title: C(777, 'CRT Effect'), detail: C(778, 'Scanlines for consoles played on TVs'), toggle: on01(emu.crt), set: (v) => set('crt', v ? '1' : '0') })),
+    row({ key: 'crt', title: C(777, 'CRT Effect'), detail: C(778, 'Scanlines for consoles played on TVs'), toggle: on01(emu.crt), set: (v) => set('crt', v ? '1' : '0') }),
+    row({ key: 'ov', title: C(774, 'Performance Overlay'), value: on01(emu.overlay) ? C(222, 'On') : C(54, 'Off'), chevron: true, on: () => go('gaming/overlay') })),
   section(C(1482, 'SAVES'), 'user'), group(
     row({ key: 'slots', title: C(769, 'Save State Slots'), value: emu.slots, chevron: true, on: async () => {
       const v = await choose(C(769, 'Save State Slots'), ['3', '5', '10', '20', '50', '99'].map((n) => ({ value: n, label: n })), emu.slots);
@@ -1800,14 +1802,12 @@ page('gaming', 'settings', () => C(702, 'Gaming'), async (path) => {
       } }),
     row({ key: 'sync', title: C(669, 'Syncthing'), value: on01(sync.enabled) ? C(222, 'On') : C(54, 'Off'),
         detail: C(670, 'Keeps your saves in sync with your other devices. It is not a backup.'), chevron: true, on: () => go('gaming/sync') })),
-  section(C(1483, 'EXTRAS'), 'user'), group(
-    row({ key: 'ra', title: C(584, 'RetroAchievements'), value: ra.user || C(566, 'Not signed in'), chevron: true, on: () => go('gaming/ra') }),
+  section(C(1619, 'GAME SESSION'), 'user'), group(
+    row({ key: 'resumestart', title: C(1614, 'Continue Last Game at Start'), detail: C(1615, 'Reopens the game that was running at Power Off. Press any button at the start to stay on Home.'), toggle: on01(emu.resume_at_start), set: (v) => set('resume_at_start', v ? '1' : '0') }),
     row({ key: 'boot', title: C(767, 'Console Boot Screens'), detail: C(768, "Shows the console's start-up logo when its BIOS is available"), toggle: on01(emu.boot_screens), set: (v) => set('boot_screens', v ? '1' : '0') }),
-    row({ key: 'ov', title: C(774, 'Performance Overlay'), value: on01(emu.overlay) ? C(222, 'On') : C(54, 'Off'), chevron: true, on: () => go('gaming/overlay') }),
-    row({ key: 'ramenu', title: C(1391, 'RetroArch in the Quick Menu'), detail: C(1392, "Opens RetroArch's own menu during a game"), toggle: on01(emu.retroarch_menu), set: (v) => set('retroarch_menu', v ? '1' : '0') }),
-    row({ key: 'quietnotify', title: C(1519, 'Only Important Notifications'), detail: C(1520, 'While you play, only warnings such as low battery are shown'), toggle: on01(emu.quiet_notifications), set: (v) => set('quiet_notifications', v ? '1' : '0') }),
     row({ key: 'menusleep', title: C(1538, 'Quick Menu on Sleep'), detail: C(1539, 'Sleeping during a game opens the Quick Menu, so the game waits paused'), toggle: on01(emu.menu_on_sleep), set: (v) => set('menu_on_sleep', v ? '1' : '0') }),
-    row({ key: 'resumestart', title: C(1614, 'Continue Last Game at Start'), detail: C(1615, 'Reopens the game that was running at Power Off. Press any button at the start to stay on Home.'), toggle: on01(emu.resume_at_start), set: (v) => set('resume_at_start', v ? '1' : '0') }))];
+    row({ key: 'quietnotify', title: C(1519, 'Only Important Notifications'), detail: C(1520, 'While you play, only warnings such as low battery are shown'), toggle: on01(emu.quiet_notifications), set: (v) => set('quiet_notifications', v ? '1' : '0') }),
+    row({ key: 'ramenu', title: C(1391, 'RetroArch in the Quick Menu'), detail: C(1392, "Opens RetroArch's own menu during a game"), toggle: on01(emu.retroarch_menu), set: (v) => set('retroarch_menu', v ? '1' : '0') }))];
   return { title: C(702, 'Gaming'), nodes, topics: ['emu_settings', 'ra', 'sync'] };
 });
 
@@ -1822,13 +1822,16 @@ page('library-settings', 'settings', () => C(1480, 'Library'), async () => {
     row({ key: 'scan', title: C(804, 'Scan for New Games'), detail: C(805, 'Finds games copied to the SD card since the last scan'), busy: scanning,
       value: scanning ? C(410, 'Searching for games…') : '', disabled: scanning, on: () => act('lib.scan') }),
     row({ key: 'unav', title: C(1319, 'Show Unavailable Games'), detail: C(1320, 'Games whose file is missing or on an SD2 card that is not inserted'),
-      toggle: on01(lib.show_unavailable), set: (v) => act('lib.unavailable', { v }, { topics: ['library'] }) }),
-    row({ key: 'wrap', title: C(1467, 'Wrap Around Rows'), detail: C(1468, 'On Home, going past the last item returns to the first'),
-      toggle: on01(lib.wrap_rows), set: (v) => act('lib.wrap', { v }, { topics: ['library'] }) }),
+      toggle: on01(lib.show_unavailable), set: (v) => act('lib.unavailable', { v }, { topics: ['library'] }) })),
+  section(C(1620, 'HOME SCREEN'), 'device'), group(
     row({ key: 'view', title: C(1527, 'Game View'), detail: C(1530, 'How systems and collections show their games'), chevron: true,
       value: on01(lib.game_view) ? C(1529, 'List') : C(1528, 'Covers'),
       on: () => pickAndAct(C(1527, 'Game View'), [{ value: '0', label: C(1528, 'Covers') }, { value: '1', label: C(1529, 'List') }],
-        on01(lib.game_view) ? '1' : '0', 'lib.view', 'v', ['library']) })),
+        on01(lib.game_view) ? '1' : '0', 'lib.view', 'v', ['library']) }),
+    row({ key: 'variants', title: C(1574, 'Separate Regional and Hack Folders'), detail: C(1575, 'Folders such as Famicom or SNES Hacks get their own section'),
+      toggle: on01(lib.separate_variants), set: (v) => act('lib.variants', { v }, { topics: ['library'] }) }),
+    row({ key: 'wrap', title: C(1467, 'Wrap Around Rows'), detail: C(1468, 'On Home, going past the last item returns to the first'),
+      toggle: on01(lib.wrap_rows), set: (v) => act('lib.wrap', { v }, { topics: ['library'] }) })),
   section(C(1484, 'COVERS & INFO'), 'device'), group(
     row({ key: 'src', title: C(792, 'Metadata Source'), value: src[0], detail: C(src[1], SOURCE_DETAILS[src[1]]), chevron: true,
       on: () => pickAndAct(C(792, 'Metadata Source'), Object.entries(SOURCES).map(([value, s]) => ({ value, label: s[0], detail: C(s[1], SOURCE_DETAILS[s[1]]) })), ss.provider, 'scraper.provider') }),
@@ -1933,12 +1936,12 @@ function nightLightRows(n) {
   return [
     row({ key: 'night', title: C(1533, 'Night Light'), value: (modes.find((o) => o.value === mode) || modes[0]).label, chevron: true,
       on: () => pickAndAct(C(1533, 'Night Light'), modes, mode, 'display.nightlight', 'v', ['display']) }),
-    row({ key: 'nightstr', title: C(1535, 'Night Light Strength'), disabled: mode === 'off',
-      slider: { value: Number(n.strength) || 50, min: 10, max: 100, step: 10, set: (v) => act('display.nightlight.strength', { v }, { quiet: true }) } }),
-    row({ key: 'nightfrom', title: C(1536, 'Night Light Starts'), value: fmt(start), chevron: true, disabled: mode !== 'auto',
-      on: () => pickTime(C(1536, 'Night Light Starts'), 'start') }),
-    row({ key: 'nightto', title: C(1537, 'Night Light Ends'), value: fmt(end), chevron: true, disabled: mode !== 'auto',
-      on: () => pickTime(C(1537, 'Night Light Ends'), 'end') }),
+    ...(mode !== 'off' ? [row({ key: 'nightstr', title: C(1535, 'Night Light Strength'),
+      slider: { value: Number(n.strength) || 50, min: 10, max: 100, step: 10, set: (v) => act('display.nightlight.strength', { v }, { quiet: true }) } })] : []),
+    ...(mode === 'auto' ? [row({ key: 'nightfrom', title: C(1536, 'Night Light Starts'), value: fmt(start), chevron: true,
+      on: () => pickTime(C(1536, 'Night Light Starts'), 'start') })] : []),
+    ...(mode === 'auto' ? [row({ key: 'nightto', title: C(1537, 'Night Light Ends'), value: fmt(end), chevron: true,
+      on: () => pickTime(C(1537, 'Night Light Ends'), 'end') })] : []),
   ];
 }
 
@@ -2009,7 +2012,8 @@ page('power', 'settings', () => C(813, 'Power'), async () => {
       on: () => pickAndAct(C(56, 'Sleep After'), [0, 1, 2, 5, 10, 15, 30, 45, 60, 120].map((v) => ({ value: String(v), label: v ? v + C(215, ' min') : C(54, 'Off') })), s.sleep_after_min, 'system.sleep') }),
     row({ key: 'hypersleep', title: C(1347, 'HyperSleep'), toggle: s.hypersleep !== '0',
       detail: s.hypersleep !== '0' ? C(1348, 'Almost no battery use. Wake with the power button.') : C(1349, 'START and the lid also wake it. Uses more battery.'),
-      set: (v) => act('system.hypersleep', { v: v ? '1' : '0' }, { topics: ['system'] }) }),
+      set: (v) => act('system.hypersleep', { v: v ? '1' : '0' }, { topics: ['system'] }) })),
+  section(C(1621, 'POWER BUTTON'), 'device'), group(
     row({ key: 'powerkey', title: C(1388, 'Power Button'), value: pressLabel(s.power_key_sleep), chevron: true,
       detail: s.power_key_sleep === '0' ? C(1390, 'The power button opens the power menu.') : C(1389, 'Hold the power button for the power menu.'),
       on: () => pickAndAct(C(1388, 'Power Button'), ['1', '2', '0'].map((v) => ({ value: v, label: pressLabel(v) })), s.power_key_sleep, 'system.powerkeysleep') }),

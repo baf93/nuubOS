@@ -563,7 +563,7 @@ static int make_unix_listener(void)
     if (bind(fd,(struct sockaddr*)&a,sizeof(a))<0 || listen(fd,8)<0) {
         close(fd); return -1;
     }
-    chmod(SOCKET_PATH,0666);
+    chmod(SOCKET_PATH,0660);
     return fd;
 }
 

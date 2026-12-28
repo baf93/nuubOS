@@ -1,5 +1,5 @@
 mod apppage;
-mod atlas;
+mod beacon;
 mod bus;
 mod castui;
 mod datetime;
@@ -2744,23 +2744,14 @@ fn refresh_display_state(ui: &HomeWindow) {
             if let Some(ui) = weak.upgrade() {
                 ui.set_display_brightness(brightness);
                 ui.set_display_brightness_available(!hdmi_connected);
-                /* Color Temperature and the Night Light rows are Display &
-                 * Audio rows 1-5: keep the focus on the same function when
-                 * they appear or disappear (HDMI has no gamma table). */
-                let was = ui.get_display_color_temperature_available();
-                let index = ui.get_display_audio_index();
-                if was != temp_available && index >= 1 {
-                    ui.set_display_audio_index(if temp_available {
-                        index + DA_TEMP_ROWS
-                    } else if index > DA_TEMP_ROWS {
-                        index - DA_TEMP_ROWS
-                    } else {
-                        1
-                    });
-                }
+                /* Color Temperature and the Night Light rows come and go
+                 * (HDMI has no gamma table; Off has no strength): the focus
+                 * stays on the same function. */
+                let focus = display_audio_row(&ui);
                 ui.set_display_color_temperature_available(temp_available);
                 ui.set_display_color_temperature(temperature);
                 ui.set_night_light_mode(night_mode.into());
+                focus_display_audio_row(&ui, focus);
                 ui.set_night_light_strength(night_strength);
                 ui.set_night_light_start(night_start.into());
                 ui.set_night_light_end(night_end.into());
@@ -2871,7 +2862,9 @@ fn displayctl_then_refresh(ui: &HomeWindow, args: Vec<String>) {
 
 /// Night Light (Discord request): Off, On, Scheduled.
 fn set_night_light_mode(ui: &HomeWindow, mode: &str) {
+    let focus = display_audio_row(ui);
     ui.set_night_light_mode(mode.into());
+    focus_display_audio_row(ui, focus);
     displayctl_then_refresh(ui, vec!["night-light".into(), mode.into()]);
 }
 
@@ -4832,24 +4825,56 @@ fn update_display_audio_scroll(ui: &HomeWindow, count: i32) {
 /// Display & Audio rows by function. Color Temperature and the Night Light
 /// rows (rows 1-5) exist only when the screen takes a gamma ramp; the rows
 /// below them move up when it does not.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum DaRow { Brightness, ColorTemperature, NightLight, NightLightStrength, NightLightStart, NightLightEnd, TextSize, Output, Volume, VolumeStep, Applications, HomeMusicOn, HomeMusic, TestSound, SystemSounds, NavigationSounds, NotifySounds }
 
-/* Rows without Color Temperature and Night Light. */
-const DA_ROWS: i32 = 12;
-const DA_TEMP_ROWS: i32 = 5;
+/* The rows shown, for `da-temp` (home.slint) of the Color Temperature and
+ * Night Light ones. */
+fn display_audio_rows(temp: i32) -> Vec<DaRow> {
+    const TEMP: [DaRow; 5] = [DaRow::ColorTemperature, DaRow::NightLight, DaRow::NightLightStrength, DaRow::NightLightStart, DaRow::NightLightEnd];
+    let mut rows = vec![DaRow::Brightness];
+    rows.extend_from_slice(&TEMP[..temp.clamp(0, 5) as usize]);
+    rows.extend([DaRow::TextSize, DaRow::Output, DaRow::Volume, DaRow::VolumeStep, DaRow::Applications,
+        DaRow::HomeMusicOn, DaRow::HomeMusic, DaRow::TestSound, DaRow::SystemSounds, DaRow::NavigationSounds, DaRow::NotifySounds]);
+    rows
+}
+
+/* The focus on `row` again; a row that is gone gives it to the one before. */
+fn focus_display_audio_row(ui: &HomeWindow, row: DaRow) {
+    let rows = display_audio_rows(ui.get_da_temp());
+    let at = rows.iter().position(|r| *r == row).unwrap_or((ui.get_da_temp() as usize).min(rows.len() - 1));
+    if ui.get_display_audio_index() != at as i32 {
+        ui.set_display_audio_index(at as i32);
+    }
+    if ui.get_settings_view() == 18 {
+        update_display_audio_scroll(ui, rows.len() as i32);
+    }
+}
+
+#[cfg(test)]
+mod display_audio_tests {
+    use super::*;
+    #[test]
+    fn night_light_rows_come_with_what_they_set() {
+        assert_eq!(display_audio_rows(0)[..2], [DaRow::Brightness, DaRow::TextSize]);
+        assert_eq!(display_audio_rows(2)[1..4], [DaRow::ColorTemperature, DaRow::NightLight, DaRow::TextSize]);
+        assert_eq!(display_audio_rows(3)[3..5], [DaRow::NightLightStrength, DaRow::TextSize]);
+        assert_eq!(display_audio_rows(5)[4..7], [DaRow::NightLightStart, DaRow::NightLightEnd, DaRow::TextSize]);
+        /* home.slint: da-audio-start and da-sounds-start. */
+        for temp in [0, 2, 3, 5] {
+            let rows = display_audio_rows(temp);
+            assert!(rows[2 + temp as usize] == DaRow::Output && rows[9 + temp as usize] == DaRow::SystemSounds);
+        }
+    }
+}
 
 fn display_audio_count(ui: &HomeWindow) -> i32 {
-    DA_ROWS + ui.get_da_temp()
+    display_audio_rows(ui.get_da_temp()).len() as i32
 }
 
 fn display_audio_row(ui: &HomeWindow) -> DaRow {
-    const ROWS: [DaRow; 17] = [DaRow::Brightness, DaRow::ColorTemperature, DaRow::NightLight, DaRow::NightLightStrength,
-        DaRow::NightLightStart, DaRow::NightLightEnd, DaRow::TextSize, DaRow::Output, DaRow::Volume, DaRow::VolumeStep, DaRow::Applications,
-        DaRow::HomeMusicOn, DaRow::HomeMusic, DaRow::TestSound, DaRow::SystemSounds, DaRow::NavigationSounds, DaRow::NotifySounds];
-    let index = ui.get_display_audio_index().clamp(0, display_audio_count(ui) - 1);
-    let logical = if ui.get_da_temp() == 0 && index >= 1 { index + DA_TEMP_ROWS } else { index };
-    ROWS[logical as usize]
+    let rows = display_audio_rows(ui.get_da_temp());
+    rows[(ui.get_display_audio_index().max(0) as usize).min(rows.len() - 1)]
 }
 
 /// Diagnostics (EPIC-052): the redacted support bundle is a nuubos-jobd job
@@ -5127,8 +5152,8 @@ fn safe_confirm(ui: &HomeWindow, row: i32, settings_active: &Arc<AtomicBool>) {
 const SYSTEM_FAST_STARTUP_ROW: i32 = 6;
 const SYSTEM_LID_WAKE_ROW: i32 = 7;
 /* Settings → Power (settings-view 69, category 5): ENERGY SAVING (0
- * Battery Saver, 1 Automatic Battery Saver, 2 Sleep After, 3 Hypersleep,
- * 4 Power Button, 5 Hold Power to Turn On) | BATTERY (6 Charge, 7 Health, read-only; 8
+ * Battery Saver, 1 Automatic Battery Saver, 2 Sleep After, 3 Hypersleep) |
+ * POWER BUTTON (4 Power Button, 5 Hold Power to Turn On) | BATTERY (6 Charge, 7 Health, read-only; 8
  * Charge Limit when the battery driver has one) | CONNECTED DEVICES (after
  * them, read-only, at least one row: "none"). */
 const POWER_VIEW: i32 = 69;
@@ -5150,7 +5175,7 @@ fn update_power_scroll(ui: &HomeWindow) {
         ui.get_power_index(),
         power_row_count(ui),
         ui.get_power_scroll_offset(),
-        (ui.get_power_battery_start(), power_devices_start(ui), 0),
+        (ui.get_power_button_start(), ui.get_power_battery_start(), power_devices_start(ui)),
     ));
 }
 
@@ -5221,17 +5246,18 @@ fn handle_settings_action_inner(
     action: &str,
     settings_active: &Arc<AtomicBool>,
 ) {
+    /* The release easter egg covers System Information and owns the input. */
+    if beacon::is_open(ui) {
+        if matches!(action, "menu_back" | "menu_confirm") {
+            play_ui_sound(action);
+        }
+        beacon::action(ui, action);
+        return;
+    }
     if !PAGING.with(|p| p.get()) {
         play_ui_sound(action);
     }
     let view = ui.get_settings_view();
-    /* The release easter egg covers System Information; back closes it. */
-    if atlas::is_open(ui) {
-        if action == "menu_back" {
-            atlas::close(ui);
-        }
-        return;
-    }
     if ui.get_datetime_picker_open(){datetime::action(ui,action);return;}
     if ui.get_notes_open() {
         gameui::notes_action(ui, action);
@@ -5895,10 +5921,10 @@ fn handle_settings_action_inner(
                 update_system_info_scroll(ui);
             }
             /* System Information is read-only by design; five presses on
-             * the nuubOS row open the release easter egg (atlas.rs). */
+             * the nuubOS row open the release easter egg (beacon.rs). */
             "menu_confirm" => {
                 if ui.get_system_info_index() == 0 {
-                    atlas::tap(ui);
+                    beacon::tap(ui);
                 }
             }
             _ => {}

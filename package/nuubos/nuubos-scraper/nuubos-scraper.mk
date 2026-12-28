@@ -14,6 +14,7 @@ NUUBOS_SCRAPER_DEPENDENCIES = libcurl
 define NUUBOS_SCRAPER_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-format-truncation \
+		-I$(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/nuubos-library/src \
 		$(@D)/scraper.c -o $(@D)/nuubos-scraper -lcurl
 endef
 

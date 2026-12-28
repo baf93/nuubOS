@@ -1585,6 +1585,11 @@ args_done:
 	setenv("SDL_JOYSTICK_HIDAPI", "0", 1);
 	setenv("LANG", "C.UTF-8", 1);
 	setenv("TERM", "linux", 1);
+	/* The 32-bit Mesa and an app's own one: the same few files as ours
+	 * (mesa3d 0020), nuubos-state-tidy removes the old kind. */
+	setenv("MESA_DISK_CACHE_DATABASE", "1", 1);
+	setenv("MESA_DISK_CACHE_DATABASE_NUM_PARTS", "4", 1);
+	setenv("MESA_SHADER_CACHE_MAX_SIZE", "64M", 1);
 	/* PortMaster launchers export EGL_PLATFORM=surfaceless and
 	 * SDL_RENDER_DRIVER=opengles2 after mod_nuubOS.txt is sourced. Make
 	 * those two names readonly-without-value in bash so the late exports

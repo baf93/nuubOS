@@ -675,7 +675,7 @@ static int make_listen_socket(void)
         close(fd);
         return -1;
     }
-    chmod(SOCKET_FILE, 0666);
+    chmod(SOCKET_FILE, 0660);
     return fd;
 }
 

@@ -452,7 +452,7 @@ format_card()
     udevadm settle 2>/dev/null
     progress 30
     [ -b "/dev/${disk}p1" ] || { attach quiet; fail format; }
-    mkfs.exfat -L "$LABEL" "/dev/${disk}p1" >/dev/null 2>&1 || { attach quiet; fail format; }
+    mkfs.exfat -c 32K -L "$LABEL" "/dev/${disk}p1" >/dev/null 2>&1 || { attach quiet; fail format; }
     progress 80
     remember "$CID"
     set_ignored "$CID" 0

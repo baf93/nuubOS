@@ -339,7 +339,7 @@ static int make_listener(void)
 		close(fd);
 		return -1;
 	}
-	chmod(NUUBOS_NOTIFY_SOCKET, 0666);
+	chmod(NUUBOS_NOTIFY_SOCKET, 0660);
 	return fd;
 }
 

@@ -167,7 +167,7 @@ format_if_pending()
     if [ -f "$PENDING" ]; then
         log "initializing USERDATA as exFAT"
 
-        mkfs.exfat -L "$USERDATA_LABEL" "$P6" || return 1
+        mkfs.exfat -c 32K -L "$USERDATA_LABEL" "$P6" || return 1
         sync
     fi
 

@@ -1,0 +1,53 @@
+From: nuubOS
+Subject: [PATCH] util/disk_cache: a few files of 64 MB by default
+
+One file per shader takes a whole block of the card each, 128 KB on exFAT:
+6000 shaders of 8 MB took 750 MB (audit 2026-12-28). The database keeps them
+in 4 parts of two files. Mesa went back to many files because a full database
+(1 GB in 50 parts) is slow to open; this one stays small.
+
+Upstream-Status: Inappropriate [defaults for a small console]
+---
+--- a/src/util/disk_cache.c
++++ b/src/util/disk_cache.c
+@@ -227,14 +227,11 @@
+ 
+    if (debug_get_bool_option("MESA_DISK_CACHE_SINGLE_FILE", false)) {
+       cache_type = DISK_CACHE_SINGLE_FILE;
+-   } else if (debug_get_bool_option("MESA_DISK_CACHE_DATABASE", false)) {
++   } else if (debug_get_bool_option("MESA_DISK_CACHE_DATABASE", true)) {
+       cache_type = DISK_CACHE_DATABASE;
+-      /* Since switching the default cache to <mesa_shader_cache_db>, remove the
+-       * old cache folder if it hasn't been modified for more than 7 days.
++      /* nuubOS: nuubos-state-tidy removes the old cache, not a game that
++       * starts.
+        */
+-      if (!os_get_option("MESA_SHADER_CACHE_DIR") && !os_get_option("MESA_GLSL_CACHE_DIR") &&
+-          disk_cache_enabled())
+-         disk_cache_delete_old_cache();
+    } else if (debug_get_bool_option("MESA_DISK_CACHE_MULTI_FILE", true)) {
+       cache_type = DISK_CACHE_MULTI_FILE;
+    } else {
+@@ -282,9 +279,9 @@
+       }
+    }
+ 
+-   /* Default to 1GB for maximum cache size. */
++   /* nuubOS: 64MB. The largest cache seen holds 19MB (6000 programs). */
+    if (max_size == 0) {
+-      max_size = 1024*1024*1024;
++      max_size = 64*1024*1024;
+    }
+ 
+    /* Create main writable cache. */
+--- a/src/util/mesa_cache_db_multipart.c
++++ b/src/util/mesa_cache_db_multipart.c
+@@ -18,7 +18,7 @@
+ #if DETECT_OS_WINDOWS
+    return false;
+ #else
+-   db->num_parts = debug_get_num_option("MESA_DISK_CACHE_DATABASE_NUM_PARTS", 50);
++   db->num_parts = debug_get_num_option("MESA_DISK_CACHE_DATABASE_NUM_PARTS", 4);
+    db->cache_path = cache_path;
+    db->parts = calloc(db->num_parts, sizeof(*db->parts));
+    if (!db->parts)

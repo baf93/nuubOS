@@ -181,7 +181,9 @@ threading.Thread(target=libraryd, daemon=True).start()
 cc = ['gcc', '-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation', '-I' + t + '/inc',
       '-DRUN_ROOT="%s"' % run, '-DUSERDATA_USERS="%s"' % users, '-DSTATE_USERS="%s"' % state_users,
       '-DMODEL_FILE="%s"' % (t + '/model'), '-DWIFI_OPERSTATE="%s"' % (t + '/operstate'), '-DWIFI_IPV4_FILE="%s"' % (t + '/ipv4'), '-DNUUBOS_NOTIFY_SOCKET="%s"' % nsock,
-      '-DUSERDATA_ROOT="%s"' % (t + '/ud'), '-DLIBRARY_SOCKET="%s"' % (run + '/libraryd.sock')]
+      '-DUSERDATA_ROOT="%s"' % (t + '/ud'), '-DSCRAPER_BIN="%s"' % (t + '/scraper'), '-DLIBRARY_SOCKET="%s"' % (run + '/libraryd.sock')]
+open(t + '/scraper', 'w').write('#!/bin/sh\necho "$@" >> "%s/scraper.log"\n' % t)
+os.chmod(t + '/scraper', 0o755)
 subprocess.check_call(cc + ['-DSYNCTHING_BIN="%s"' % fake, src + '/syncd.c', t + '/inc/cJSON.c', '-o', t + '/syncd',
                             '-lcurl', '-lpthread'])
 subprocess.check_call(cc + [src + '/syncctl.c', '-o', t + '/syncctl'])
@@ -221,7 +223,7 @@ d = subprocess.Popen([t + '/syncd'], stderr=open(t + '/syncd.log', 'w'))
 try:
     check('socket up', wait(lambda: os.path.exists(run + '/syncd.sock')))
     threading.Thread(target=subscribe, daemon=True).start()
-    check('disabled by default', wait(lambda: 'enabled=0' in last() and 'running=0' in last()))
+    check('disabled by default', wait(lambda: 'enabled=0' in last() and 'running=0' in last() and 'setup=0' in last()))
     check('folder before enabling (saves by default)', ctl('folder', 'states', 'on').startswith('OK')
           and 'FOLDERS=saves,states' in conf())
     check('enable', ctl('enable').startswith('OK'))
@@ -318,6 +320,10 @@ try:
           and fstate()['folders'].get('nuubos-covers', {}).get('path') == t + '/ud/library/covers'
           and fstate()['folders'].get('nuubos-metadata', {}).get('path') == t + '/ud/library/metadata'
           and 'FOLDERS=saves,states,library' in conf())
+    sheets = t + '/ud/library/metadata'
+    check('shared sheets: marked, packs never sent, one file per game again',
+          os.path.isdir(sheets + '/.stfolder') and 'games.pack' in open(sheets + '/.stignore').read()
+          and wait(lambda: os.path.exists(t + '/scraper.log') and 'unpack' in open(t + '/scraper.log').read()))
     check('covers pulled -> library rescan', wait(lambda: any(x.startswith('SCAN') for x in scans)))
     check('history on: the user\'s library/consoles', ctl('folder', 'history', 'on').startswith('OK')
           and fstate()['folders'].get('nuubos-mario-history', {}).get('path') == users + '/' + U1 + '/library/consoles'
@@ -437,7 +443,8 @@ try:
     check('no restart loop', open(users + '/' + U1 + '/appdata/syncthing/ran').read().count('x') == runs)
     os.unlink(users + '/' + U1 + '/appdata/syncthing/crash')
     check('enable again clears failed', ctl('enable').startswith('OK') and wait(lambda: 'ready=1' in last()))
-    check('disable', ctl('disable').startswith('OK') and wait(lambda: 'running=0' in last()))
+    check('disable: still known as set up', ctl('disable').startswith('OK')
+          and wait(lambda: 'running=0' in last() and 'enabled=0' in last() and 'setup=1' in last()))
     # Spaces and accents: lowercased ASCII, "-" for punctuation, hex for UTF-8.
     open(state_users + '/' + U1 + '/profile.conf', 'w').write('USER_ID=%s\nUSER_NAME=Ana María\n' % U1)
     check('renamed profile gets its own folder id', ctl('enable').startswith('OK') and wait(lambda: 'ready=1' in last())

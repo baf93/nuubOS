@@ -139,7 +139,7 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 common = ['-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-DRUN_ROOT="%s"' % run]
 subprocess.check_call(['gcc'] + common + ['-DUSERDATA_ROOT="%s"' % ud, '-DSHARE_ROOT="%s"' % share,
                        lib + '/libraryd.c', '-o', t + '/libraryd', '-lpthread'])
-subprocess.check_call(['gcc'] + common + ['-Wno-format-truncation', '-DUSERDATA_ROOT="%s"' % ud,
+subprocess.check_call(['gcc'] + common + ['-Wno-format-truncation', '-I' + lib, '-DUSERDATA_ROOT="%s"' % ud,
     '-DSTATE_ROOT="%s"' % state, '-DSKYSCRAPER_BIN="%s"' % fake,
     '-DLIBRETRO_BASE="http://127.0.0.1:%d"' % port, src + '/scraper.c', '-o', t + '/scraper', '-lcurl'])
 lp = subprocess.Popen([t + '/libraryd'], stderr=open(t + '/lib.log', 'w'))
@@ -167,8 +167,21 @@ def libcmd(line):
         d += c
     return d.decode()
 def meta(stem, system='snes'):
-    try: return open(ud + '/library/metadata/%s/%s.txt' % (system, stem)).read()
+    """A game's sheet as the console keeps it: its own file, or the last
+    record of its name in the system's pack (meta-store.h)."""
+    d = ud + '/library/metadata/%s/' % system
+    try: return open(d + stem + '.txt').read()
+    except OSError: pass
+    try: raw = open(d + 'games.pack', 'rb').read()
     except OSError: return ''
+    at, out = 0, ''
+    while at < len(raw):
+        nl = raw.index(b'\n', at)
+        size, name = raw[at + 1:nl].split(b' ', 1)
+        if name.decode() == stem:
+            out = raw[nl + 1:nl + 1 + int(size)].decode() if raw[at:at + 1] == b'=' else ''
+        at = nl + 1 + int(size) + 1
+    return out
 def calls():
     try: return open(run + '/scraper/calls.log').read()
     except OSError: return ''
@@ -203,7 +216,7 @@ try:
     check('key in config', '[thegamesdb]\nuserCreds="abcdef123456"' in ini)
     check('user language, The in front', 'lang="it"' in ini and 'theInFront="true"' in ini)
     check('no credentials on the command line', 'p"w' not in c and 'abcdef' not in c)
-    check('scratch folder removed', not os.listdir(ud + '/library/cache/skyscraper-out'))
+    check('scratch folder removed', not os.path.exists(ud + '/library/cache/skyscraper-out'))
     # libraryd picks up the new cover a moment after the job ends.
     for _ in range(50):
         d = libcmd('DETAILS\t' + ids['Mario'])
@@ -347,11 +360,10 @@ try:
                     if l.startswith('game=') and 'darkest' in l.lower()), None)
     os.remove(run + '/scraper/calls.log')
     out = job('game', darkest)
-    m = ud + '/library/metadata/j2me/Darkest-Fear_J2ME_EN_v155.txt'
     check('J2ME hyphenated name cleaned after J2ME/language tags',
           '@result scraped' in out and "'--query', 'Darkest+Fear'" in calls()
           and "'--query', 'Darkest-Fear+J2ME+EN'" not in calls()
-          and os.path.exists(m) and 'title=Darkest Fear' in open(m).read())
+          and 'title=Darkest Fear' in meta('Darkest-Fear_J2ME_EN_v155', 'j2me'))
 
     out = job('game', ids['Quota'])
     check('quota stops (job protocol)', '@error quota' in out)
@@ -421,7 +433,8 @@ try:
     check('reset stops on quota', '@error quota' in out)
     check('a stopped reset takes nothing from the old cache', 'title=Quota Kept' in meta('Quota')
           and 'lang=fr' in meta('Quota') and 'title=Kept' in meta('Metroid'))
-    open(ud + '/library/metadata/snes/Metroid.txt', 'a').write('search=Nothing\n')
+    m = meta('Metroid')
+    open(ud + '/library/metadata/snes/Metroid.txt', 'w').write(m + 'search=Nothing\n')
     open(ud + '/library/metadata/snes/Mario.txt', 'w').write(
         'title=Old\nprovider=thegamesdb\nmatch=auto\nrating=10\nsearch=Wrong\nsearch_region=jp\n'
         'description@fr=Vieux\n')
@@ -446,6 +459,21 @@ try:
           and 'search=Nothing' not in meta('Metroid'))
     check('reset empties the cache and asks the source again', "'--cache', 'refresh'" in c
           and "'--cache', 'purge:all'" in c and "'Wrong'" not in c)
+    # One file per system, Skyscraper's downloads gone with the job.
+    snes = ud + '/library/metadata/snes'
+    check('sheets are kept in the pack', os.path.exists(snes + '/games.pack')
+          and not os.path.exists(snes + '/Mario.txt'))
+    cache = next((os.path.join(d, 'skyscraper') for d, ds, _ in os.walk(ud) if 'skyscraper' in ds), None)
+    check('nothing of Skyscraper stays after a job', cache is None)
+    before = {k: meta(k) for k in ('Mario', 'Metroid', 'Zelda')}
+    open(snes + '/Zelda.txt', 'w').write(before['Zelda'])
+    sc('tidy')
+    check('tidy takes the files into the pack', not [f for f in os.listdir(snes) if f.endswith('.txt')]
+          and before == {k: meta(k) for k in before})
+    sc('unpack')
+    check('unpack: a file per game again, nothing lost', not os.path.exists(snes + '/games.pack')
+          and os.path.exists(snes + '/Mario.txt') and before == {k: meta(k) for k in before})
+    sc('tidy')
     check('no partial files', not any(f.endswith(('.part', '.tmp')) for _, _, fs in os.walk(ud) for f in fs))
 finally:
     lp.terminate(); lp.wait(); srv.shutdown()

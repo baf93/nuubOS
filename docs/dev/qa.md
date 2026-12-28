@@ -140,7 +140,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | ID | Level | Check |
 |---|---|---|
 | HOST-1 | N | all package tests (`package/nuubos/*/tests/*`) in Docker, one command, a summary per test |
-| HOST-2 | N | `cargo test` for the Rust workspaces; `node --check` / lint of the web panel JS |
+| HOST-2 | N | `cargo test` of Home, Quick Menu and admind for the PC (image `tests/qa/host/rust`, build kept in `.cache/nuubos/rust-tests`: first run ~8 min, then under a minute); an empty library stands in for the ARM compositor (`NUUBOS_SCREEN_LIB`) |
 | HOST-3 | R | `tools/ui-shot` at 640x480, 720x720, 720x480, 1280x720, 1080p in en: pixel diff against approved goldens (a change needs approval) |
 | HOST-4 | S | ui-shot in every language: no text overflow/clipping (detector on the label boxes) |
 | WEB-H | N | web panel against an empty fake admind (`tests/qa/lib/fake_web.py`, headless Chromium: `QA_CHROME`, PATH or Playwright's headless shell): every page route loads with no uncaught JS error and the rail lists every `page()`; added 2026-12-04 after RC6 shipped a `pages.js` SyntaxError the API tests could not see |
@@ -200,6 +200,8 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | EMU-13 | N | PSP sound and 30 fps: the beat probe (`tools/latency/psp-beat`: 30 pictures a second and a hum) is heard at 6 starts of 6, one after a crash (kill -9); 95 % of its pictures stay exactly two refreshes |
 | EMU-14 | N | Dreamcast: Tokyo Xtreme Racer 2's replay goes on moving (at least 40 different pictures in 2 s, three times); skipped without the game |
 | EMU-15 | N | Dreamcast standalone: every button of the console reaches the game, a state saves and loads while it runs, its picture, quit |
+| EMU-18 | N | Every bundled core loads, starts and takes or refuses a file that is no game, without BIOS (`tests/qa/device/core-probe.c`, three at a time): crashes, hangs and missing symbols after an update of the ~20 cores no test game can reach. The probe answers options with their defaults (cap32 crashes without). Not coverage: a core counts only when it plays. vice_x128 waits for ever without its ROMs; emud asks for them first |
+| EMU-19 | N | Amiga, C64, Saturn, Mega-CD: a game of the console runs at a speed and its picture changes (QA profile); a system without BIOS or game is named in the log |
 | (planned) | S | 1 h soak per heavy core (PSP, N64, NDS, DC): no crash, temperature and fps logged |
 
 ### UI on the device (U)
@@ -208,6 +210,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | UI-1 | N | Home reachable, Settings opens, every top-level Settings page opens by uinput navigation and the UI stays alive (pid unchanged) |
 | UI-2 | R | captures of the main screens compared to the ui-shot goldens of that resolution |
 | UI-3 | S | every Settings page and Quick Menu page on every resolution, manual visual pass |
+| UI-13 | N | Settings with the buttons (QA profile): Syncthing off and on again without the setup guide, the Beacon game opens, plays and closes |
 
 ### Power and hardware (D + M)
 | ID | Level | Check |

@@ -37,7 +37,8 @@
  * Optional online enrichment: the Library never depends on it. Runs only
  * when the user asks (no automatic network use, EPIC-055). Source data is
  * mapped into the provider-neutral store shared by every user:
- *   /userdata/library/metadata/<system>/<rom name>.txt   key=value lines
+ *   /userdata/library/metadata/<system>/games.pack       key=value lines
+ *                                     of every game (meta-store.h)
  *   /userdata/library/covers/<system>/<rom name>.png|jpg  (Library covers)
  *   /userdata/library/cache/                               source caches
  * Everything is derived data: removable and rebuildable, never the ROMs.
@@ -95,6 +96,8 @@
 #include <unistd.h>
 
 #include <curl/curl.h>
+
+#include "meta-store.h"
 
 #ifndef RUN_ROOT
 #define RUN_ROOT "/run/nuubos"
@@ -1199,19 +1202,16 @@ static void keep_other_lang(struct metadata *m, const char *key, const char *lan
 
 static bool read_metadata(const struct game_info *g, struct metadata *m)
 {
-	static char line[16384];
-	char path[PATH_MAX];
-	FILE *fp;
+	size_t len;
+	char *text, *line, *save = NULL;
 
 	memset(m, 0, sizeof(*m));
-	meta_path(g, "txt", path, sizeof(path));
-	fp = fopen(path, "r");
-	if (!fp)
+	text = meta_load(META_ROOT, g->system, g->stem, &len);
+	if (!text)
 		return false;
-	while (fgets(line, sizeof(line), fp)) {
+	for (line = strtok_r(text, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save)) {
 		char *eq;
 
-		line[strcspn(line, "\r\n")] = '\0';
 		if (line[0] == '#' || !(eq = strchr(line, '=')))
 			continue;
 		*eq++ = '\0';
@@ -1228,22 +1228,21 @@ static bool read_metadata(const struct game_info *g, struct metadata *m)
 		META_FIELDS(READ) {}
 #undef READ
 	}
-	fclose(fp);
+	free(text);
 	return true;
 }
 
 static int write_metadata(const struct game_info *g, const struct metadata *m)
 {
-	char path[PATH_MAX], tmp[PATH_MAX + 8], dir[PATH_MAX];
+	char dir[PATH_MAX], *text = NULL;
+	size_t size = 0;
 	FILE *fp;
 	int rc = 0;
 
 	snprintf(dir, sizeof(dir), META_ROOT "/%s", g->system);
 	if (mkdir_p(dir, 0755) != 0)
 		return -1;
-	meta_path(g, "txt", path, sizeof(path));
-	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-	fp = fopen(tmp, "w");
+	fp = open_memstream(&text, &size);
 	if (!fp)
 		return -1;
 	fprintf(fp, "# nuubOS game metadata (provider-neutral)\n");
@@ -1277,10 +1276,9 @@ static int write_metadata(const struct game_info *g, const struct metadata *m)
 		rc = -1;
 	if (fclose(fp) != 0)
 		rc = -1;
-	if (rc == 0 && rename(tmp, path) != 0)
+	if (rc == 0 && !meta_store(META_ROOT, g->system, g->stem, text, size))
 		rc = -1;
-	if (rc)
-		unlink(tmp);
+	free(text);
 	return rc;
 }
 
@@ -1862,6 +1860,39 @@ static void sky_done(void)
 	remove_tree(outdir);
 }
 
+/* Skyscraper keeps every answer and picture it fetched: 1.2 GB beside the
+ * 1.0 GB of covers made from them (audit 2026-12-28), read again only for a
+ * game that lacks something, where it hides what the source has added since.
+ * It goes when no scraper is at work: each holds a shared lock. */
+static int sky_lock = -1;
+
+static void sky_cache_use(void)
+{
+	if (mkdir_p(SKY_HOME, 0700) == 0)
+		sky_lock = open(SKY_HOME "/cache.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (sky_lock >= 0)
+		(void)flock(sky_lock, LOCK_SH);
+}
+
+static void sky_cache_drop(void)
+{
+	if (sky_lock < 0 || flock(sky_lock, LOCK_EX | LOCK_NB) != 0)
+		return;
+	remove_tree(CACHE_ROOT "/skyscraper");
+	remove_tree(CACHE_ROOT "/skyscraper-out");
+	close(sky_lock);
+	sky_lock = -1;
+}
+
+/* After the start, in the background (nuubos-state-tidy): what older
+ * versions left. The user's sheets only change their place. */
+static int cmd_tidy(void)
+{
+	sky_cache_use();
+	sky_cache_drop();
+	return meta_fold(META_ROOT, true) < 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* Source: libretro thumbnails                                         */
 /* ------------------------------------------------------------------ */
@@ -2230,8 +2261,7 @@ static void forget_choices(struct game_info *g)
 		if (m.match[0]) {
 			(void)write_metadata(g, &m);
 		} else {
-			meta_path(g, "txt", path, sizeof(path));
-			unlink(path);
+			(void)meta_store(META_ROOT, g->system, g->stem, NULL, 0);
 		}
 	}
 	g->as_system[0] = g->as_region[0] = '\0';
@@ -2628,8 +2658,7 @@ static int cmd_reject_or_clear(const char *id, bool reject)
 			snprintf(path, sizeof(path), COVERS_ROOT "/%s/%s.%s", g.system, g.stem, exts[i]);
 			unlink(path);
 		}
-	meta_path(&g, "txt", path, sizeof(path));
-	unlink(path);
+	(void)meta_store(META_ROOT, g.system, g.stem, NULL, 0);
 	/* The user's search name, system and region survive a rejected
 	 * match. */
 	if (reject && had && (m.search[0] || m.search_system[0] || m.search_region[0])) {
@@ -2664,8 +2693,7 @@ static int store_search(const struct game_info *g, struct metadata *m)
 	char path[PATH_MAX];
 
 	if (!m->search[0] && !m->search_system[0] && !m->search_region[0] && !m->match[0]) {
-		meta_path(g, "txt", path, sizeof(path));
-		unlink(path);
+		(void)meta_store(META_ROOT, g->system, g->stem, NULL, 0);
 	} else if (write_metadata(g, m) != 0) {
 		puts("ERR storage");
 		return 1;
@@ -3022,6 +3050,8 @@ int main(int argc, char **argv)
 	as_job = getenv("NUUBOS_JOB_ID") != NULL;
 	curl_global_init(CURL_GLOBAL_DEFAULT);
 
+	if (argc >= 3 && (!strcmp(argv[1], "game") || !strcmp(argv[1], "bulk") || !strcmp(argv[1], "matches")))
+		sky_cache_use();
 	if (argc >= 3 && !strcmp(argv[1], "game"))
 		rc = cmd_game(argv[2], argc < 4 ? MODE_NEW : !strcmp(argv[3], "force") ? MODE_FORCE
 			      : !strcmp(argv[3], "fill") ? MODE_FILL : MODE_NEW);
@@ -3049,11 +3079,17 @@ int main(int argc, char **argv)
 		rc = cmd_apikey(argc, argv);
 	else if (argc >= 3 && !strcmp(argv[1], "provider"))
 		rc = cmd_provider(argc, argv);
+	else if (argc == 2 && !strcmp(argv[1], "tidy"))
+		rc = cmd_tidy();
+	/* A file per game again: the folder is about to be shared (syncd). */
+	else if (argc == 2 && !strcmp(argv[1], "unpack"))
+		rc = meta_fold(META_ROOT, false) < 0;
 	else
 		fprintf(stderr, "Usage: nuubos-scraper game GAME [force|fill] | bulk all|missing|lang|reset|system:ID | "
 				"search GAME | matches GAME | search-system GAME ID|default | search-region GAME REGION|default | "
 				"accept|reject|clear GAME | provider status|set NAME | region set REGION | "
-				"account status|clear|set NAME | apikey set|clear\n");
+				"account status|clear|set NAME | apikey set|clear | tidy | unpack\n");
+	sky_cache_drop();
 	curl_global_cleanup();
 	return rc;
 }

@@ -1,22 +1,45 @@
 #!/bin/sh
 #
+# After the start, in the background: what older versions and interrupted
+# writes left on STATE and USERDATA. Nothing of the user's is ever removed.
+#
 # STATE is small (114 MB) and holds the settings, the accounts and the Wi-Fi
 # networks of the console: full, none of them is saved any more and nobody is
-# told. After the start: what an interrupted write left goes, and when little
-# is free the pictures that are downloaded again by themselves go too
-# (2026-12-28). Nothing of the user's is ever removed here.
+# told. When little is free, the pictures that are downloaded again by
+# themselves go too (2026-12-28).
 #
-#   nuubos-state-tidy [STATE]
+# USERDATA (exFAT) gives every file a whole block, 128 KB on most cards: the
+# shader caches of up to nightly 5, a file per shader, took 750 MB for 8 MB.
+# They are made again in a few files (mesa3d 0020). The scraper does the same
+# with the games' sheets and drops Skyscraper's downloads.
+#
+#   nuubos-state-tidy [STATE [USERDATA]]
 
 STATE="${1:-/state}"
+USERDATA="${2:-/userdata}"
 LOW_KB="${NUUBOS_STATE_LOW_KB:-20480}"
+SCRAPER="${NUUBOS_SCRAPER:-/usr/bin/nuubos-scraper}"
+MOUNTS="${NUUBOS_MOUNTS:-/proc/mounts}"
 
-[ -d "$STATE/users" ] || exit 0
-rm -f "$STATE"/users/*/secrets/raofflineproxy/proxy.json.tmp.*
-free="$(df -Pk "$STATE" | awk 'NR == 2 { print $4 }')"
-[ "${free:-$LOW_KB}" -lt "$LOW_KB" ] || exit 0
-for d in "$STATE"/users/*/secrets/raofflineproxy/image_cache; do
-    [ -d "$d" ] && rm -rf "$d"
+if [ -d "$STATE/users" ]; then
+    rm -f "$STATE"/users/*/secrets/raofflineproxy/proxy.json.tmp.*
+    free="$(df -Pk "$STATE" | awk 'NR == 2 { print $4 }')"
+    if [ "${free:-$LOW_KB}" -lt "$LOW_KB" ]; then
+        for d in "$STATE"/users/*/secrets/raofflineproxy/image_cache; do
+            [ -d "$d" ] && rm -rf "$d"
+        done
+        [ -w /dev/kmsg ] && echo "nuubos-state-tidy: STATE had $free KB free, now $(df -Pk "$STATE" | awk 'NR == 2 { print $4 }')" > /dev/kmsg
+    fi
+fi
+
+grep -q " $USERDATA " "$MOUNTS" || exit 0
+for c in "$USERDATA"/users/*/appdata/*/.cache "$USERDATA/cache/emulators/pocketnative" \
+         "$USERDATA/roms/ports/.nuubos-home/.cache" "$USERDATA/roms/ports/.nuubos/home/.cache"; do
+    [ -d "$c/mesa_shader_cache" ] && rm -rf "$c/mesa_shader_cache"
+    # Mesa's own default is 50 parts, ours 4: 0 to 3.
+    for d in "$c"/mesa_shader_cache_db/part[4-9] "$c"/mesa_shader_cache_db/part[1-9][0-9]; do
+        [ -d "$d" ] && rm -rf "$d"
+    done
 done
-[ -w /dev/kmsg ] && echo "nuubos-state-tidy: STATE had $free KB free, now $(df -Pk "$STATE" | awk 'NR == 2 { print $4 }')" > /dev/kmsg
+[ -x "$SCRAPER" ] && "$SCRAPER" tidy
 exit 0

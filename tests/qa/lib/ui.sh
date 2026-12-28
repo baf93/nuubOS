@@ -147,3 +147,25 @@ ui_shot_until() {
     printf '%s\n' "$out"; return "$rc"
 }
 export -f ui_direct ui_png2ppm ui_shot_region ui_shot_until ui_ctx ui_pid ui_press ui_wait_ctx ui_shot ui_shot_check ui_shot_same ui_shot_pixels
+# fx_changed SHOT...: some consecutive pair of captures differs in > 10 % of the
+# pixels of the screen's centre (notifications and the overlay excluded).
+fx_changed() {
+    python3 - "${@/#/$QA_RUN/shots/}" <<'PY'
+import sys
+def load(p):
+    d = open(p + '.ppm', 'rb').read().split(b'\n', 3)
+    w, h = map(int, d[1].split())
+    return w, h, d[3]
+shots = [load(p) for p in sys.argv[1:]]
+best = 0
+for (w, h, a), (_, _, b) in zip(shots, shots[1:]):
+    # The centre only: no notifications (top), no performance overlay (bottom).
+    idx = [(y * w + x) for y in range(int(h * 0.25), int(h * 0.80), 4) for x in range(int(w * 0.2), int(w * 0.8), 4)]
+    idx = [i for i in idx if i * 3 + 3 <= min(len(a), len(b))]
+    diff = sum(1 for i in idx if a[i*3:i*3+3] != b[i*3:i*3+3]) / len(idx)
+    best = max(best, diff)
+print('%.1f%% of the picture changed' % (best * 100))
+sys.exit(0 if best > 0.10 else 1)
+PY
+}
+export -f fx_changed

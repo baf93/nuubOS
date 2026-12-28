@@ -116,6 +116,8 @@ struct Snapshot {
     wait_wake: bool,
     /* After a wake, until the saves are in sync (syncd). */
     settling: bool,
+    /* Set up before (syncd): on again as it was, not through the guide. */
+    setup: bool,
     id: String,
     name: String,
     /* (kind, on, Syncthing state) */
@@ -172,6 +174,7 @@ fn parse(text: &str) -> Snapshot {
             "relays" => s.relays = v == "1",
             "wait_wake" => s.wait_wake = v == "1",
             "settling" => s.settling = v == "1",
+            "setup" => s.setup = v == "1",
             "device_id" => s.id = v.to_owned(),
             "device_name" => s.name = v.to_owned(),
             "folder" => s.folders.push((field(0), field(1) == "1", field(2))),
@@ -192,6 +195,24 @@ fn parse(text: &str) -> Snapshot {
         }
     }
     s
+}
+
+/* The first time: the guide (it turns Syncthing on at step 1). While it is
+ * off its devices are not known: none listed says nothing (user report
+ * 2026-12-28: switched on again, the guide came as if all was lost). */
+fn first_time(s: &Snapshot) -> bool {
+    !s.setup && s.devices.is_empty()
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+    #[test]
+    fn on_again_without_the_guide() {
+        assert!(first_time(&parse("enabled=0\nready=0\nsetup=0\n")));
+        assert!(!first_time(&parse("enabled=0\nready=0\nsetup=1\n")));
+        assert!(!first_time(&parse("enabled=1\ndevice=AAA\tPC\t1\t100\tx\n")));
+    }
 }
 
 /* The 7-character code Syncthing itself shows for a device. */
@@ -355,11 +376,11 @@ fn status_line(ui: &HomeWindow, s: &Snapshot) -> String {
     }
 }
 
-/* The Syncthing row of Settings → Gaming: (value, detail, enabled). */
-pub fn summary(ui: &HomeWindow) -> (String, String, bool) {
+/* The Syncthing row of Settings → Gaming: (value, detail). */
+pub fn summary(ui: &HomeWindow) -> (String, String) {
     STATE.with(|st| {
         let s = &st.borrow().snap;
-        (if s.enabled { tr(ui, 222, "On") } else { tr(ui, 54, "Off") }, status_line(ui, s), s.enabled)
+        (if s.enabled { tr(ui, 222, "On") } else { tr(ui, 54, "Off") }, status_line(ui, s))
     })
 }
 
@@ -540,8 +561,7 @@ pub fn page_confirm(ui: &HomeWindow, key: &str) {
     let s = STATE.with(|st| st.borrow().snap.clone());
     match key {
         "sync-enabled" if s.enabled => command(ui, "DISABLE".into(), page_done),
-        /* The first time: the guide (it turns Syncthing on at step 1). */
-        "sync-enabled" if s.devices.is_empty() => open_guide(ui),
+        "sync-enabled" if first_time(&s) => open_guide(ui),
         "sync-enabled" => command(ui, "ENABLE".into(), page_done),
         "sync-add" => open_guide(ui),
         "sync-extra-add" => open_places(ui, String::new(), String::new()),

@@ -981,25 +981,26 @@ fn main() {
         ("gaming_preview", Box::new(|ui| {
             ui.set_settings_open(true); ui.set_details_active(false);
             ui.set_settings_selected_index(3); ui.set_settings_view(0);
-            ui.set_gaming_split(1); ui.set_gaming_split2(4); ui.set_gaming_split3(9);
+            ui.set_gaming_split(2); ui.set_gaming_split2(6); ui.set_gaming_split3(11);
             ui.set_gaming_label0(s(ui, 703).into()); ui.set_gaming_label1(s(ui, 1481).into());
-            ui.set_gaming_label2(s(ui, 1482).into()); ui.set_gaming_label3(s(ui, 1483).into());
+            ui.set_gaming_label2(s(ui, 1482).into()); ui.set_gaming_label3(s(ui, 1619).into());
             ui.set_gaming_scope(s(ui, 312).into()); ui.set_gaming_scroll(0);
-            ui.set_gaming_rows(gen(&[(&s(ui, 1454), "", &s(ui, 1455), true, -1),
+            ui.set_gaming_rows(gen(&[(&s(ui, 1454), "", &s(ui, 1455), true, -1), (&s(ui, 584), "alice", "", true, -1),
                 (&s(ui, 1408), &s(ui, 1411), &s(ui, 1409), true, -1), (&s(ui, 775), "", &s(ui, 776), false, 1),
-                (&s(ui, 777), "", &s(ui, 778), false, 1), (&s(ui, 769), "10", "", true, -1),
-                (&s(ui, 770), "", &s(ui, 771), false, 1),
+                (&s(ui, 777), "", &s(ui, 778), false, 1), (&s(ui, 774), &s(ui, 54), "", true, -1),
+                (&s(ui, 769), "10", "", true, -1), (&s(ui, 770), "", &s(ui, 771), false, 1),
                 (&s(ui, 1509), &s(ui, 1513), &s(ui, 1510), true, -1),
                 (&s(ui, 1511), &s(ui, 1513), &s(ui, 1512), true, -1),
-                (&s(ui, 669), &s(ui, 54), "", true, -1),
-                (&s(ui, 584), "alice", "", true, -1), (&s(ui, 767), "", &s(ui, 768), false, 0),
-                (&s(ui, 774), &s(ui, 54), "", true, -1), (&s(ui, 1391), "", &s(ui, 1392), false, 0)]));
+                (&s(ui, 669), &s(ui, 54), &s(ui, 670), true, -1),
+                (&s(ui, 1614), "", &s(ui, 1615), false, 0), (&s(ui, 767), "", &s(ui, 768), false, 0),
+                (&s(ui, 1538), "", &s(ui, 1539), false, 0), (&s(ui, 1519), "", &s(ui, 1520), false, 0),
+                (&s(ui, 1391), "", &s(ui, 1392), false, 0)]));
         })),
         ("gaming", Box::new(|ui| { ui.set_settings_selected_index(3); ui.set_settings_view(68); ui.set_gaming_index(0); ui.set_gaming_scroll(0); })),
-        ("gaming_saves", Box::new(|ui| { ui.set_gaming_index(5); ui.set_gaming_scroll(2); })),
+        ("gaming_saves", Box::new(|ui| { ui.set_gaming_index(7); ui.set_gaming_scroll(4); })),
         /* Save File Folders: the four groupings (emud save_sort). */
         ("gaming_save_sort", Box::new(|ui| {
-            ui.set_gaming_index(6);
+            ui.set_gaming_index(8);
             ui.set_settings_choice_open(true); ui.set_settings_choice_title(s(ui, 1509).into());
             let o = vec![SettingsChoiceEntry { value: "system".into(), label: s(ui, 1513).into() },
                 SettingsChoiceEntry { value: "core".into(), label: s(ui, 1514).into() },
@@ -1007,14 +1008,15 @@ fn main() {
                 SettingsChoiceEntry { value: "flat".into(), label: s(ui, 1560).into() }];
             ui.set_settings_choice_options(ModelRc::from(Rc::new(VecModel::from(o)))); ui.set_settings_choice_index(3);
         })),
-        ("gaming_extras", Box::new(|ui| { ui.set_settings_choice_open(false); ui.set_gaming_index(12); ui.set_gaming_scroll(8); })),
+        ("gaming_extras", Box::new(|ui| { ui.set_settings_choice_open(false); ui.set_gaming_index(11); ui.set_gaming_scroll(9); })),
         ("library_preview", Box::new(|ui| {
             ui.set_settings_selected_index(4); ui.set_settings_view(0); ui.set_gaming_index(0); ui.set_gaming_scroll(0);
-            ui.set_gaming_split(3); ui.set_gaming_split2(10); ui.set_gaming_split3(0);
-            ui.set_gaming_label0(s(ui, 704).into()); ui.set_gaming_label1(s(ui, 1484).into());
-            ui.set_gaming_label2(s(ui, 1485).into()); ui.set_gaming_label3("".into());
+            ui.set_gaming_split(2); ui.set_gaming_split2(5); ui.set_gaming_split3(12);
+            ui.set_gaming_label0(s(ui, 704).into()); ui.set_gaming_label1(s(ui, 1620).into());
+            ui.set_gaming_label2(s(ui, 1484).into()); ui.set_gaming_label3(s(ui, 1485).into());
             ui.set_gaming_scope(s(ui, 313).into());
             ui.set_gaming_rows(gen(&[(&s(ui, 804), "", &s(ui, 805), false, -1), (&s(ui, 1319), "", &s(ui, 1320), false, 0),
+                (&s(ui, 1527), &s(ui, 1528), &s(ui, 1530), true, -1), (&s(ui, 1574), "", &s(ui, 1575), false, 0),
                 (&s(ui, 1467), "", &s(ui, 1468), false, 1), (&s(ui, 792), "ScreenScraper", "", true, -1),
                 (&s(ui, 1419), &s(ui, 1421), "", true, -1), (&s(ui, 565), &s(ui, 566), &s(ui, 803), false, -1),
                 (&s(ui, 568), "", &s(ui, 569), false, -1), (&s(ui, 798), "", &s(ui, 799), false, -1),
@@ -1023,8 +1025,8 @@ fn main() {
                 (&s(ui, 1257), &s(ui, 1258), &s(ui, 1260), false, -1)]));
         })),
         ("library", Box::new(|ui| { ui.set_settings_view(78); ui.set_gaming_index(0); })),
-        ("library_reset", Box::new(|ui| { ui.set_gaming_index(9); ui.set_gaming_scroll(7); })),
-        ("library_files", Box::new(|ui| { ui.set_gaming_index(10); ui.set_gaming_scroll(8); })),
+        ("library_reset", Box::new(|ui| { ui.set_gaming_index(11); ui.set_gaming_scroll(9); })),
+        ("library_files", Box::new(|ui| { ui.set_gaming_index(12); ui.set_gaming_scroll(10); })),
         ("game_hotkeys", Box::new(|ui| {
             ui.set_settings_view(55); ui.set_gen_index(1); ui.set_gen_scroll(0); ui.set_gen_split(0);
             ui.set_gen_section(s(ui, 772).into()); ui.set_gen_select(true);

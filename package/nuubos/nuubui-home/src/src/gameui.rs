@@ -2847,16 +2847,11 @@ fn gaming_rows(ui: &HomeWindow, st: &State) -> Vec<(String, GenRow, bool)> {
         rows.push(("cheats".into(), row(tr(ui, 1257, "Cheat Collection"), value,
             tr(ui, 1260, "About 37 MB from libretro, with cheats for thousands of games")), true));
     }
-    /* SYNCTHING (USER): its page and, once on, the setup guide. */
-    let (value, detail, enabled) = crate::syncui::summary(ui);
+    /* Syncthing (USER): its page, which has the devices and the guide. */
+    let (value, detail) = crate::syncui::summary(ui);
     let mut sync = nav(tr(ui, 669, "Syncthing"), value);
     sync.detail = detail.into();
     rows.push(("sync".into(), sync, true));
-    if enabled {
-        let mut add = nav(tr(ui, 1028, "Add a Device"), String::new());
-        add.detail = tr(ui, 1029, "Another console, a computer or a phone").into();
-        rows.push(("sync-add".into(), add, true));
-    }
     rows
 }
 
@@ -2873,9 +2868,65 @@ fn start_bulk(ui: &HomeWindow, scope: String) {
         });
 }
 
-/* Gaming's rows, in page order; every other row is Library's. */
-const GAMING_PAGE: [&str; 17] = ["systems", "position", "bezels", "crt", "slots", "slot_rotation", "save_sort", "state_sort", "sync", "sync-add",
-    "ra", "boot_screens", "overlay", "retroarch_menu", "quiet_notifications", "menu_on_sleep", "resume_at_start"];
+/* Both pages' rows in order, a section each (user request 2026-12-28: what
+ * 1.1 added had piled up in EXTRAS). A row is on one page only; one that is
+ * not here is said by the test below. */
+const GAMING_PAGE: [&[&str]; 4] = [
+    &["systems", "ra"],
+    &["position", "bezels", "crt", "overlay"],
+    &["slots", "slot_rotation", "save_sort", "state_sort", "sync"],
+    &["resume_at_start", "boot_screens", "menu_on_sleep", "quiet_notifications", "retroarch_menu"],
+];
+const LIBRARY_PAGE: [&[&str]; 4] = [
+    &["scan", "unavailable"],
+    &["game-view", "variants", "wrap-rows"],
+    &["ss-source", "ss-region", "ss-signin", "ss-signout", "tgdb-key", "bulk", "fill", "lang", "reset"],
+    &["bios", "cheats"],
+];
+
+/* The rows of a page and where its second to fourth section start. */
+fn ordered<T>(page: &[&[&str]; 4], mut all: Vec<(String, T, bool)>) -> (Vec<(String, T, bool)>, [i32; 3]) {
+    let (mut rows, mut starts) = (Vec::new(), [0; 3]);
+    for (s, keys) in page.iter().enumerate() {
+        if s > 0 {
+            starts[s - 1] = rows.len() as i32;
+        }
+        for k in *keys {
+            if let Some(i) = all.iter().position(|r| r.0 == *k) {
+                rows.push(all.remove(i));
+            }
+        }
+    }
+    (rows, starts)
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+    #[test]
+    fn every_row_has_its_place() {
+        /* The keys gaming_rows() gives, from its source. */
+        let src = include_str!("gameui.rs");
+        let from = src.find("\nfn gaming_rows(").unwrap();
+        let body = &src[from..from + src[from..].find("\n}\n").unwrap()];
+        let keys: Vec<&str> = body.split("rows.push((\"").skip(1).map(|p| p.split('"').next().unwrap()).collect();
+        assert!(keys.len() > 25);
+        for k in &keys {
+            let n = GAMING_PAGE.iter().chain(&LIBRARY_PAGE).filter(|s| s.contains(k)).count();
+            assert_eq!(n, 1, "{k}");
+        }
+        for k in GAMING_PAGE.iter().chain(&LIBRARY_PAGE).flat_map(|s| s.iter()) {
+            assert!(keys.contains(k), "{k} is no row");
+        }
+    }
+    #[test]
+    fn sections_start_where_their_rows_are() {
+        let all = |keys: &[&str]| keys.iter().map(|k| ((*k).to_owned(), (), true)).collect::<Vec<_>>();
+        let (rows, starts) = ordered(&LIBRARY_PAGE, all(&["cheats", "bios", "ss-source", "scan", "wrap-rows", "unavailable", "ra"]));
+        assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["scan", "unavailable", "wrap-rows", "ss-source", "bios", "cheats"]);
+        assert_eq!(starts, [2, 3, 4]);
+    }
+}
 
 fn is_gaming_page(view: i32) -> bool {
     view == GAMING_VIEW || view == LIBRARY_VIEW
@@ -2889,21 +2940,15 @@ fn library_page(ui: &HomeWindow) -> bool {
 /* The rows of the page shown and its sections: Gaming (the user's) or Library
  * (the device's). */
 fn page_rows(ui: &HomeWindow, all: Vec<(String, GenRow, bool)>) -> Vec<(String, GenRow, bool)> {
-    let first = |rows: &[(String, GenRow, bool)], key: &str| rows.iter().position(|r| r.0 == key).unwrap_or(0) as i32;
-    let rows: Vec<_> = if library_page(ui) {
-        all.into_iter().filter(|r| !GAMING_PAGE.contains(&r.0.as_str())).collect()
-    } else {
-        let mut all = all;
-        GAMING_PAGE.iter().filter_map(|k| all.iter().position(|r| r.0 == *k).map(|i| all.remove(i))).collect()
-    };
     let library = library_page(ui);
-    ui.set_gaming_split(first(&rows, if library { "ss-source" } else { "position" }));
-    ui.set_gaming_split2(first(&rows, if library { "bios" } else { "slots" }));
-    ui.set_gaming_split3(if library { 0 } else { first(&rows, "ra") });
+    let (rows, starts) = ordered(if library { &LIBRARY_PAGE } else { &GAMING_PAGE }, all);
+    ui.set_gaming_split(starts[0]);
+    ui.set_gaming_split2(starts[1]);
+    ui.set_gaming_split3(starts[2]);
     let labels = if library {
-        [tr(ui, 704, "LIBRARY"), tr(ui, 1484, "COVERS & INFO"), tr(ui, 1485, "FILES"), String::new()]
+        [tr(ui, 704, "LIBRARY"), tr(ui, 1620, "HOME SCREEN"), tr(ui, 1484, "COVERS & INFO"), tr(ui, 1485, "FILES")]
     } else {
-        [tr(ui, 703, "GAMING"), tr(ui, 1481, "PICTURE"), tr(ui, 1482, "SAVES"), tr(ui, 1483, "EXTRAS")]
+        [tr(ui, 703, "GAMING"), tr(ui, 1481, "PICTURE"), tr(ui, 1482, "SAVES"), tr(ui, 1619, "GAME SESSION")]
     };
     let [a, b, c, d] = labels;
     ui.set_gaming_label0(a.into());
@@ -2990,7 +3035,6 @@ pub fn handle_gaming(ui: &HomeWindow, action: &str) {
             match key.as_str() {
                 "ra" => open_achievements(ui),
                 "sync" => open_sync(ui),
-                "sync-add" => crate::syncui::open_guide(ui),
                 "bios" => open_bios(ui),
                 "systems" => open_systems(ui),
                 "cheats" if !STATE.with(|st| st.borrow().cheats_job) => update_cheats(ui),

@@ -13,6 +13,6 @@ M="$HERE/../src/src/main.rs"
     echo 'use std::time::Duration;'
     sed -n '/^fn home_deadline(/,/^}$/p' "$M"
     grep -E '^fn (oob_to_language|oob_swaps)\(' "$M"
-    sed -n '/^#\[cfg(test)\]$/,/^}$/p' "$M"
+    echo "#[cfg(test)]"; sed -n "/^mod start_tests {\$/,/^}\$/p" "$M"
 } > "$T/t.rs"
 "$RUSTC" --edition 2021 --test -o "$T/t" "$T/t.rs" 2>&1 && "$T/t" | tee "$T/out" && grep -q ' 3 passed' "$T/out"

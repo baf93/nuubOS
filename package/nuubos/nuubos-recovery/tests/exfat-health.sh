@@ -26,5 +26,12 @@ try "not unmounted" REPAIRED
 try "boot region checksum" REPAIRED 5632 512
 try "allocation table" REPAIRED "$FAT" 512
 try "root folder gone: said, not hidden" ERROR "$ROOT" 512
+# New cards: 32 KB blocks. A small file takes a whole one, 128 KB of a 64 GB
+# card with exfatprogs' own choice (audit 2026-12-28: 4 GB lost).
+for f in etc/init.d/S04nuubos-userdata usr/sbin/nuubos-storagectl; do
+	c="$(sed -n 's/.*mkfs\.exfat \(.*\)-L.*/\1/p' "$O/$f")"
+	truncate -s 300M "$T/new"; mkfs.exfat $c -L X "$T/new" >/dev/null
+	[ "$(od -An -tu1 -j 109 -N 1 "$T/new" | tr -d ' ')" = 6 ] || { echo "[FAIL] $f: not 32 KB blocks"; FAIL=1; }
+done
 [ "$FAIL" = 0 ] && echo "[PASS] exfat-health"
 exit "$FAIL"

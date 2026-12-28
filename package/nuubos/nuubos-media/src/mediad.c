@@ -2056,7 +2056,7 @@ int main(void)
 		perror("nuubos-mediad");
 		return 1;
 	}
-	chmod(SOCKET_PATH, 0666);
+	chmod(SOCKET_PATH, 0660);
 	fp = fopen(PIDFILE, "w");
 	if (fp) {
 		fprintf(fp, "%ld\n", (long)getpid());

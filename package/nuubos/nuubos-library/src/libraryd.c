@@ -20,7 +20,7 @@
  *     owns, never content another game references, never user saves;
  *   - the Game Details view (EPIC-016), aggregating the catalog, the user's
  *     history and the provider-neutral metadata store
- *     /userdata/library/metadata/<system>/<rom name>.txt (EPIC-015);
+ *     /userdata/library/metadata/<system> (EPIC-015, meta-store.h);
  *   - the installed application registry (*.app manifests).
  *
  * Clients send one command per line on /run/nuubos/libraryd.sock. STATUS
@@ -52,6 +52,8 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "meta-store.h"
 
 /* Roots are overridable at build time for host tests. */
 #ifndef RUN_ROOT
@@ -1506,6 +1508,9 @@ struct name_dir {
 struct name_cache {
 	struct name_dir *dirs;
 	size_t count, cap, last;
+	/* The sheets of one system at a time (read_all_meta goes by system). */
+	struct meta_pack sheets;
+	int sheets_of;		/* BASE system + 1, 0 = none */
 };
 
 static int name_compare(const void *a, const void *b)
@@ -1594,6 +1599,7 @@ static void free_names(struct name_cache *cache)
 		free(cache->dirs[i].path);
 	}
 	free(cache->dirs);
+	meta_pack_free(&cache->sheets);
 	memset(cache, 0, sizeof(*cache));
 }
 
@@ -1907,12 +1913,34 @@ static char *read_list_name(struct name_cache *names, int sys, const char *rel)
  * (short set names) and for a game the user identified: a search
  * name ("search=", Advanced Search) or an accepted match ("match=user").
  * Other games keep their file name, which may be a localized title. */
+static char *scan_sheet(struct name_cache *names, int sys, const char *stem)
+{
+	char path[PATH_MAX];
+	size_t len;
+	char *out;
+	int base = systems[sys].base;
+
+	if (!names)
+		return meta_load(METADATA_ROOT, BASE_ID(sys), stem, &len);
+	if (meta_txt(path, sizeof(path), METADATA_ROOT, BASE_ID(sys), stem) && name_place(names, path)) {
+		out = meta_slurp(path, &len);
+		if (out)
+			return out;
+		names->sheets_of = 0;	/* taken into the pack meanwhile */
+	}
+	if (names->sheets_of != base + 1) {
+		meta_pack_free(&names->sheets);
+		if (!meta_pack_load(&names->sheets, METADATA_ROOT, BASE_ID(sys)))
+			abort();
+		names->sheets_of = base + 1;
+	}
+	return meta_rec_copy(meta_pack_find(&names->sheets, stem), &len);
+}
+
 static void read_meta_index(struct name_cache *names, struct scan_item *it)
 {
 	char stem[512];
-	char path[PATH_MAX];
-	char line[1024];
-	FILE *fp;
+	char *text, *line, *save = NULL;
 	bool user_named = false;
 	char *own = read_list_name(names, it->sys, it->rel);
 
@@ -1921,20 +1949,16 @@ static void read_meta_index(struct name_cache *names, struct scan_item *it)
 		it->meta_title = own;
 	}
 	rom_stem(it->rel, stem, sizeof(stem));
-	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", BASE_ID(it->sys), stem) ||
-	    (names && !name_place(names, path)))
+	text = scan_sheet(names, it->sys, stem);
+	if (!text)
 		return;
-	fp = fopen(path, "r");
-	if (!fp)
-		return;
-	while (fgets(line, sizeof(line), fp)) {
-		line[strcspn(line, "\r\n")] = '\0';
+	for (line = strtok_r(text, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save)) {
 		if (!strncmp(line, "release=", 8)) {
 			/* "1994", "1994-11-21", "19941121T000000" */
-			char four[5];
+			char four[5] = "";
 			int y;
 
-			memcpy(four, line + 8, 4);
+			memcpy(four, line + 8, strnlen(line + 8, 4));
 			four[4] = '\0';
 			y = atoi(four);
 			if (y > 1950 && y < 2100)
@@ -1963,7 +1987,7 @@ static void read_meta_index(struct name_cache *names, struct scan_item *it)
 			user_named = true;
 		}
 	}
-	fclose(fp);
+	free(text);
 	if (!own && !user_named && !arcade_names(it->sys)) {
 		free(it->meta_title);
 		it->meta_title = NULL;
@@ -3635,19 +3659,16 @@ static void user_language(char out[8])
  */
 static void append_metadata(struct strbuf *b, const struct game *g)
 {
-	static char line[16384];
 	char stem[512];
-	char path[PATH_MAX];
+	char *text;
+	size_t len;
 	char lang[8];
 	char tag[12];
 	bool have_desc = false, have_genre = false;
-	FILE *fp;
 
 	rom_stem(g->rel, stem, sizeof(stem));
-	if (!pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", BASE_ID(g->sys), stem))
-		return;
-	fp = fopen(path, "r");
-	if (!fp && is_ports(g->sys)) {
+	text = meta_load(METADATA_ROOT, BASE_ID(g->sys), stem, &len);
+	if (!text && is_ports(g->sys)) {
 		/* No scraped metadata: what PortMaster installed with the port. */
 		size_t count;
 		struct port_info *list = load_port_infos(&count);
@@ -3662,26 +3683,17 @@ static void append_metadata(struct strbuf *b, const struct game *g)
 		free_port_infos(list, count);
 		return;
 	}
-	if (!fp)
+	if (!text)
 		return;
 	user_language(lang);
 	snprintf(tag, sizeof(tag), "@%s", lang);
 	/* Pass 1: the user's language; pass 2: everything else. */
 	for (int pass = 1; pass <= 2; pass++) {
-		rewind(fp);
-		while (fgets(line, sizeof(line), fp)) {
+		char *copy = xstrdup(text), *line, *save = NULL;
+
+		for (line = strtok_r(copy, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save)) {
 			char *eq, *at;
 
-			/* An over-long line is dropped whole, never split into a
-			 * bogus second key. */
-			if (!strchr(line, '\n') && !feof(fp)) {
-				int c;
-
-				while ((c = fgetc(fp)) != EOF && c != '\n')
-					;
-				continue;
-			}
-			line[strcspn(line, "\r\n")] = '\0';
 			if (line[0] == '#' || !(eq = strchr(line, '=')) || eq == line)
 				continue;
 			*eq++ = '\0';
@@ -3707,8 +3719,9 @@ static void append_metadata(struct strbuf *b, const struct game *g)
 				continue;
 			sb_append(b, "meta_%s=%s\n", line, eq);
 		}
+		free(copy);
 	}
-	fclose(fp);
+	free(text);
 }
 
 /* "<Game>/<Game>.scummvm" (scummvm_entries()): the folder is the game. */
@@ -3882,8 +3895,7 @@ entry:
 	rom_stem(g->rel, stem, sizeof(stem));
 	if (g->cover && !strncmp(g->cover, COVERS_ROOT "/", strlen(COVERS_ROOT) + 1))
 		unlink(g->cover);
-	if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.txt", BASE_ID(g->sys), stem))
-		unlink(path);
+	(void)meta_store(METADATA_ROOT, BASE_ID(g->sys), stem, NULL, 0);
 	/* The scraper's "tried" mark (Fill Missing Data). */
 	if (pathf(path, sizeof(path), METADATA_ROOT "/%s/%s.tried", BASE_ID(g->sys), stem))
 		unlink(path);
@@ -4415,7 +4427,7 @@ static int make_listener(void)
 		close(fd);
 		return -1;
 	}
-	chmod(SOCKET_PATH, 0666);
+	chmod(SOCKET_PATH, 0660);
 	return fd;
 }
 
