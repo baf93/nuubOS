@@ -1,0 +1,57 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] drm/sun4i: de33: turn a UI layer on and off in the blank
+
+DE33 has no double-buffer latch: enable, size and position act at once while
+the buffer address is only taken at the next frame. A layer turned on in the
+middle of the picture was read from its old address for the rest of it: a
+white flash in the lower part of the screen when the menu's layer comes on
+as Home starts (user, CubeXX, 2026-12-28). 0032 and 0035 already wait for the
+blank when the geometry of a layer that is on changes; do it for on and off
+too, on a display that is running and stays so.
+
+Signed-off-by: nuubOS
+---
+--- a/drivers/gpu/drm/sun4i/sun8i_ui_layer.c
++++ b/drivers/gpu/drm/sun4i/sun8i_ui_layer.c
+@@ -261,6 +261,33 @@
+ 	drm_crtc_wait_one_vblank(new_state->crtc);
+ }
+ 
++/*
++ * On and off act at once too, in the middle of the picture: a layer turned on
++ * was read from its old address for the rest of the frame, a white flash in
++ * the lower part of the screen (the menu's layer as the desktop starts).
++ * On a running display they wait for the blank.
++ */
++static void sun8i_ui_layer_wait_on_off(struct drm_atomic_commit *state,
++				       struct drm_plane *plane)
++{
++	struct drm_plane_state *old_state = drm_atomic_get_old_plane_state(state, plane);
++	struct drm_plane_state *new_state = drm_atomic_get_new_plane_state(state, plane);
++	bool was_on = old_state->crtc && old_state->visible;
++	bool is_on = new_state->crtc && new_state->visible;
++	struct drm_crtc_state *old_crtc, *new_crtc;
++	struct drm_crtc *crtc;
++
++	if (was_on == is_on)
++		return;
++	crtc = is_on ? new_state->crtc : old_state->crtc;
++	old_crtc = drm_atomic_get_old_crtc_state(state, crtc);
++	new_crtc = drm_atomic_get_new_crtc_state(state, crtc);
++	if (!old_crtc || !new_crtc || !old_crtc->active || !new_crtc->active ||
++	    drm_atomic_crtc_needs_modeset(new_crtc))
++		return;
++	drm_crtc_wait_one_vblank(crtc);
++}
++
+ static void sun8i_ui_layer_atomic_update(struct drm_plane *plane,
+ 					 struct drm_atomic_commit *state)
+ {
+@@ -268,6 +295,7 @@
+ 									   plane);
+ 	struct sun8i_layer *layer = plane_to_sun8i_layer(plane);
+ 
++	sun8i_ui_layer_wait_on_off(state, plane);
+ 	if (!new_state->crtc || !new_state->visible) {
+ 		sun8i_ui_layer_disable(layer);
+ 		return;

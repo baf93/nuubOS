@@ -97,8 +97,8 @@ position act at once, in the middle of the picture. Turning the plane on and off
 with the menu flashed at random, always in the lower part (below the beam). With
 the layer always on, transparent when empty, the flashes are gone (user's check,
 CubeXX, 2026-12-23). `NUUBOS_OVERLAY_OFF=1` brings back the off-when-empty way.
-To do: enable and disable in the kernel right after a vblank, so an empty layer
-can go off; what the always-on layer costs in power and bandwidth is not measured.
+Since 2026-12-28 the kernel turns UI layers on and off right after a vblank (0135),
+so an empty layer could go off now (not tried); what the always-on layer costs in power and bandwidth is not measured.
 
 ## Games without labwc (CubeXX, QA profile, 2026-12-23)
 
@@ -698,8 +698,7 @@ new Home (no labwc), kernel #15, light U-Boot, slot b. NOT on it yet, in this or
    `home.slint`; right in `ui-shot` at 640x480, 720x480, 720x720, 1280x720.
 3. Then one `nuubui-home-rebuild`, install, and look at both on the console: the
    clock must follow the minutes after a start with no button pressed.
-4. The white frame when Home arrives is open again (platform.md): the first try
-   broke the picture. Every change there needs eyes on the panel.
+4. The white frame when Home arrives: fixed 2026-12-28 (kernel 0135).
 5. The merge's RetroArch patch 0020 and emud change are not built here yet:
    `retroarch-rebuild nuubos-emulation-rebuild` (0020 by hand into the build
    folder and `.applied_patches_list`).
