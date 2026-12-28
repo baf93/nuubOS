@@ -8,6 +8,6 @@ check "updatectl check answers OK (got: $out)" grep -qE '^OK (available|current|
 st="$(remote 'nuubos-updatectl status')"
 qa_log "channel $(kv channel <<<"$st"), current $(kv current <<<"$st"), offered $(kv version <<<"$st")"
 # The fallback must stay reachable even when the backend answers.
-code="$(curl -s -o /dev/null -L --max-time 20 -w '%{http_code}' https://github.com/baf93/nuubOS/releases)"
+code="$(curl -s -o /dev/null -L --max-time 20 -w '%{http_code}' https://github.com/nuubos/nuubOS/releases)"
 check "GitHub releases page reachable from the LAN (got $code)" test "$code" = 200
 qa_done

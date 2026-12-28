@@ -241,7 +241,7 @@ The complete corresponding source code of the nuubOS image is:
   {URL}/<package>-<version>/<file>
   and check it against the SHA-256 listed here;
 - the build configuration: buildroot.config and the nuubOS repository at
-  the tag {tag} (https://github.com/baf93/nuubOS/tree/{tag}).
+  the tag {tag} (https://github.com/nuubos/nuubOS/tree/{tag}).
 
 Upstream archives ({len(listed)}):
 """)

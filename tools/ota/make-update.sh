@@ -25,7 +25,7 @@
 # holds a release back. GitHub's address ends with "/": builds before
 # nightly 4 skip the bare one in this list (their fallback). Set it empty
 # for the compiled backend plus the GitHub fallback only.
-SOURCES="${NUUBOS_UPDATE_SOURCES-https://downloads.sourceforge.net/project/nuubos https://github.com/baf93/nuubOS/releases/download/}"
+SOURCES="${NUUBOS_UPDATE_SOURCES-https://downloads.sourceforge.net/project/nuubos https://github.com/nuubos/nuubOS/releases/download/}"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${1:-}"; CHANNEL="${2:-}"; NOTES_FILE="${3:-}"

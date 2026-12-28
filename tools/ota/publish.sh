@@ -19,7 +19,7 @@
 #    channel see the new version at their next check.
 # The payload goes up before the manifest that points to it.
 
-REPO="${NUUBOS_REPO:-baf93/nuubOS}"
+REPO="${NUUBOS_REPO:-nuubos/nuubOS}"
 OUT="${1:-}"
 [ -f "$OUT/release.env" ] || { echo "Usage: $0 OUTDIR (made by tools/ota/make-update.sh)" >&2; exit 2; }
 command -v gh >/dev/null || { echo "[FAIL] GitHub CLI (gh) not installed" >&2; exit 1; }

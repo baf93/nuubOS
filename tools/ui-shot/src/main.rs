@@ -1303,7 +1303,7 @@ fn main() {
             ui.set_settings_view(67); ui.set_gen_index(1); ui.set_gen_section(s(ui, 681).into());
             ui.set_settings_north_hint(s(ui, 644).into());
             ui.set_gen_rows(gen(&[("Wikipedia, the free encyclopedia", "", "en.wikipedia.org", false, -1),
-                ("Libretro Docs", "", "docs.libretro.com", false, -1), ("nuubOS on GitHub", "", "github.com/baf93/nuubOS", false, -1)]));
+                ("Libretro Docs", "", "docs.libretro.com", false, -1), ("nuubOS on GitHub", "", "github.com/nuubos/nuubOS", false, -1)]));
         })),
         ("diagnostics", Box::new(|ui| {
             ui.set_details_active(false); ui.set_settings_north_hint("".into()); ui.set_settings_selected_index(6); ui.set_settings_view(27); ui.set_diag_index(0); ui.set_recovery_notice("nuubos-support-20261007-101500.tar.gz".into()); })),

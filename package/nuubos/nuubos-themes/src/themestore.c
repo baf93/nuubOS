@@ -44,7 +44,7 @@ static const char *const hosts[] = {
 	STORE_TEST_URL,
 #else
 	"https://downloads.sourceforge.net/project/nuubos/themes/",
-	"https://github.com/baf93/nuubOS/releases/download/themes/",
+	"https://github.com/nuubos/nuubOS/releases/download/themes/",
 #endif
 };
 

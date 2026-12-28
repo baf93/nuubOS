@@ -128,7 +128,7 @@ VERSION_ID=$NUUBOS_VERSION
 VERSION_CODENAME=$(printf '%s' "$NUUBOS_CODENAME" | tr A-Z a-z)
 BUILD_ID=$NUUBOS_BUILD
 PRETTY_NAME="nuubOS $NUUBOS_VERSION"
-HOME_URL="https://github.com/baf93/nuubOS"
+HOME_URL="https://github.com/nuubos/nuubOS"
 OS_RELEASE_EOF
 ln -s ../../etc/os-release "$TARGET_DIR/usr/lib/os-release"
 mkdir -p "$TARGET_DIR/usr/share/nuubos"

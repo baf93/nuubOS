@@ -79,8 +79,8 @@ Each channel is a fixed GitHub release named `channel-<channel>` (a pre-release,
 never "Latest") that only holds the current manifest and its signature:
 
 ```
-https://github.com/baf93/nuubOS/releases/download/channel-<channel>/nuubos-update.manifest
-https://github.com/baf93/nuubOS/releases/download/channel-<channel>/nuubos-update.manifest.sig
+https://github.com/nuubos/nuubOS/releases/download/channel-<channel>/nuubos-update.manifest
+https://github.com/nuubos/nuubOS/releases/download/channel-<channel>/nuubos-update.manifest.sig
 ```
 
 The payload lives in a versioned release `v<version>-<serial>` that the manifest

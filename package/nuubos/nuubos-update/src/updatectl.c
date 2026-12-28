@@ -76,7 +76,7 @@
 #include <zlib.h>
 
 #ifndef UPDATE_URL
-#define UPDATE_URL "https://github.com/baf93/nuubOS/releases/download"
+#define UPDATE_URL "https://github.com/nuubos/nuubOS/releases/download"
 #endif
 #ifndef UPDATE_PUBKEY_HEX
 #define UPDATE_PUBKEY_HEX ""
