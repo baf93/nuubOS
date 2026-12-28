@@ -46,7 +46,7 @@ const TS_CUSTOM = ['text', 'image', 'rect'];
 /* The document drawn on the canvas: a layout scene nobody changed yet is
  * shown taken apart, exactly as the first change will store it. */
 function tsVDoc() {
-  const o = tsDoc();
+  const o = TS.peek ? JSON.parse(TS.peek) : tsDoc();
   if (!TS_LAYOUT_PAGES.has(TS.page)) return o;
   if (tsScreen(o, TS.page).els.some(tsEssential)) return o;
   const c = JSON.parse(JSON.stringify(o));

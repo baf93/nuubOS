@@ -94,6 +94,87 @@
       say(chips.length >= 20 && !chips.some((x) => /-|^[a-z]/.test(x)), 'colours by name: ' + chips.slice(0, 3).join(', '));
       tsScene('home'); await wait(30);
 
+      /* On the canvas: the selection moved as on the console. */
+      const view = () => q('.ts-view').textContent;
+      const press = (k, t) => (t || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+      tsSelect(null); tsPaint();
+      key('ts-play').click(); await wait(30);
+      say(document.querySelectorAll('.ts-view .ts-gface[style*="outline"]').length === 1, 'one selection on the whole screen');
+      press('ArrowRight'); await wait(30);
+      say(tsFocusItem().title === 'Fake Game 1', 'the right arrow: the next game');
+      press('ArrowLeft'); press('ArrowLeft'); await wait(30);
+      say(tsFocusItem().title === 'Fake Game 0', 'at the first card it stays');
+      press('ArrowDown'); await wait(30);
+      say(tsFocusItem().title === 'Fake Advance', 'down: the systems');
+      press('ArrowRight'); press('Enter'); await wait(300);
+      say(TS.page === 'game_list' && view().includes('Only Super Game'), 'Enter: the games of that system');
+      press('Enter'); await wait(60);
+      say(TS.page === 'game_details' && view().includes('Only Super Game') && view().includes('1994'), 'Enter: its details');
+      press('Escape'); press('Escape'); await wait(60);
+      say(TS.page === 'home' && TS.play && tsFocusItem().title === 'Fake Super', 'Esc: back where it was');
+      press('Escape'); await wait(30);
+      say(!TS.play && location.hash.includes('/themes/qa2'), 'Esc again: editing, still in the Studio');
+
+      /* Words written in place, by a second click. */
+      const tap = (id) => { const n = node(id), r = n.getBoundingClientRect(); point(n, 'pointerdown', r.left + 3, r.top + 3); point(q('.ts-view .ts-stage'), 'pointerup', r.left + 3, r.top + 3); };
+      tap(a); tap(a); await wait(30);
+      say(!!key('ts-write'), 'double click: the words in place');
+      key('ts-write').value = 'Written here';
+      press('Enter', key('ts-write')); await wait(30);
+      say(home().find((e) => e.id === a).text === 'Written here' && !key('ts-write'), 'Enter keeps them');
+      await wait(500);
+
+      /* The right button. */
+      const nr = node(a).getBoundingClientRect(), c1 = home().length;
+      node(a).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: nr.left + 4, clientY: nr.top + 4 }));
+      say(!!q('#ts-menu') && ['write', 'copy', 'dup', 'paste', 'up', 'lock', 'del'].every((k) => key('ts-m-' + k)), 'the right button\'s menu');
+      key('ts-m-dup').click(); await wait(30);
+      say(!q('#ts-menu') && home().length === c1 + 1, 'duplicate from the menu');
+      tsUndo(false); await wait(30);
+
+      /* Hard to read: said on the spot, and fixed. */
+      const issues = () => [...document.querySelectorAll('.ts-issues .ts-issue')];
+      tsEdit((x) => { const t = tsOwnEls(x, 'home').find((e) => e.id === a); t.color = '#101214'; t.pos = [20, 470]; t.size = [120, 8]; delete t.anchor; }); await wait(60);
+      const ci = tsIssues().find((i) => i.kind === 'ti_contrast' && i.id === a);
+      say(!!ci && !q('.ts-issues').hidden && issues().length > 0, 'dark words on dark: said');
+      ci.fix(); await wait(60);
+      say(!tsIssues().some((i) => i.id === a) && tsContrast(home().find((e) => e.id === a).color, tsColors(doc()).background) >= 4.5, 'fixed: readable');
+      tsEdit((x) => { tsOwnEls(x, 'home').push({ id: 'warn-me', kind: 'text', text: 'Edge', font_size: 8, color: 'text', pos: [600, 10], size: [200, 40] }); }); await wait(1200);
+      const two = tsIssues().filter((i) => i.id === 'warn-me');
+      say(two.length === 2 && !issues().some((n) => /readability|offscreen/.test(n.textContent)), 'the compiler\'s lines in words, one each');
+      two.find((i) => i.kind === 'ti_small').fix(); two.find((i) => i.kind === 'ti_off').fix(); await wait(60);
+      const w = home().find((e) => e.id === 'warn-me');
+      say(w.font_size === 11 && w.pos[0] === 440, 'small and past the edge: fixed');
+      tsUndo(false); tsUndo(false); tsUndo(false); await wait(1000);
+
+      /* Hold: the theme as it was. */
+      const now = q('.ts-view').innerHTML, json = TE.json;
+      press(' ', key('ts-before')); await wait(30);
+      say(!!q('.ts-peek') && !view().includes('Written here') && TE.json === json, 'hold: the theme as it was, nothing changed');
+      key('ts-before').dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true })); await wait(30);
+      say(!q('.ts-peek') && q('.ts-view').innerHTML === now, 'let go: the present again');
+
+      /* Add and Layers. */
+      say(!q('.ts-left .ts-tab').hidden, 'the library first');
+      key('ts-tab-layers').click(); await wait(30);
+      say(q('.ts-left .ts-tab').hidden && key('ts-l-' + a).offsetParent !== null, 'the layers in their tab');
+      say([...document.querySelectorAll('.ts-left .ts-layer > span')].every((n) => n.getBoundingClientRect().width > 90), 'every layer shows its name');
+      say([...document.querySelectorAll('.ts-left .ts-layer.on .ts-mini')].every((n) => n.offsetParent !== null), 'the picked layer shows its buttons');
+      key('ts-tab-add').click(); await wait(30);
+      say(q('.ts-bar') === null, 'this page has its own bars');
+      /* The bar pieces in the console's sizes: a square screen's scale is 1.33
+       * for places, 1 for keys and words. */
+      const stage = q('.ts-view .ts-stage'), px = stage.getBoundingClientRect().width / 640;
+      const box = (sel) => { const n = stage.querySelector(sel); return n && n.getBoundingClientRect(); };
+      const find = box('.ts-hint .ts-chip'), pad = box('.ts-controllers .icon'), clk = box('.ts-clock > span');
+      say(TS.cls === '1:1' && find && Math.abs(find.width / px - 58) < 1.5 && stage.querySelector('.ts-hint .ts-face b') !== null, 'the keys in their shapes and sizes');
+      say(pad && clk && pad.left > clk.right, 'the clock and the status icons apart on a square screen');
+      const inside = q('.ts-right');
+      say(inside.scrollWidth <= inside.clientWidth, 'nothing wider than the right column');
+      tsScene('start_game'); tsEdit((x) => { tsOwnEls(x, 'start_game'); delete x.screens.start_game.bars; }); await wait(60);
+      say(!!q('.ts-view .ts-bar') && q('.ts-view .ts-bar').textContent.includes('12:34'), 'nuubOS\'s own bars drawn with what they hold');
+      tsUndo(false); tsScene('home'); await wait(30);
+
       /* Details, versions, export. */
       key('ts-info').click(); await wait(30);
       const f = q('form.dialog');

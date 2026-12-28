@@ -363,6 +363,17 @@ Web side `themetools.js` (loaded before pages.js), console side `nuubos-themectl
 - Bar: whole-theme actions (details, versions, export, code, guide) in one menu; full screen = body class `ts-wide`, remembered in the browser.
 - Tests: `themes.sh` (tool), WEB-OPS (ops), WEB-H + `lib/studio/tools.js` (the page driven by hand), WEB-4 (the whole round trip on a console).
 
+### On the canvas (2026-12-28, themecanvas.js)
+
+- Moving the selection ("Move the Selection" under the canvas): the arrows walk the lists as `nav` and the layout say, Enter opens a system, Esc goes back; per-system backgrounds, bound texts and `follow:` lists change with it. Nothing is written into the theme.
+- "Before" (hold): `TS.peek` makes `tsVDoc` draw the document as it was when the page was opened.
+- Left column: tabs Add / Layers (remembered). A layer's buttons come under the picked one: in one row they left no room for the name.
+- Double click writes a text in place; the right button opens `#ts-menu`; section and band labels show only on hover, selection or while moving.
+- Things to check (`tsIssues`): the compiler's lines in the user's language plus `tsFaint`, a contrast check of texts whose background is known (a colour, a shape, a picture's average; over a list it is not judged). Fix changes the colour, the size or pulls the element back inside. The 18 built-in themes give no line on any of the four pages: keep it so (a false alarm teaches people to ignore the list).
+- Sizes: places and an element's own `font_size` grow with the height (`uk` = H/480); nuubOS's bars (50 and 52 px), keys, icons, and the words without an own size are fixed logical px (`k`), as in home.slint `TopBarItem` / `ActionHint`. The canvas scaled them all: a third too big on a square screen, so the status icons ran into the clock.
+- The keys are drawn as on the console (`tsKey`: four dots, SELECT, START, H); Confirm says Play on a game and Open on the rest.
+- Tests: WEB-H "Studio tools" (lib/studio/tools.js), one step or more for each point.
+
 ## Feasibility PoC (2026-12-22)
 Prototype in the session scratchpad (`themepoc`: `ui/poc.slint`, `src/main.rs`, four themes carousel/grid/comics/showcase). A theme JSON (anchors, pivot, pos/size in u or %, per-aspect-class overrides by element id) is compiled in Rust into a flat `[El]` model plus a list item template `[TEl]` with a normal and a focused state. Slint draws it with `for` + `if kind == …`; `transform-rotation` works on any element; state changes animate. Host: built with the ui-shot docker recipe, target dir `.cache/nuubos/themepoc-target*` (the scratchpad tmpfs fills up). Device build: host cargo `--target aarch64-unknown-linux-gnu`, linker `aarch64-buildroot-linux-gnu-gcc`, the sysroot's pkg-config; run as a second Wayland client with `SLINT_FULLSCREEN=1 SLINT_BACKEND=winit-femtovg`.
 - Compile time: 0.05-0.2 ms per resolution (host and CubeXX). The compiled form costs nothing at start.

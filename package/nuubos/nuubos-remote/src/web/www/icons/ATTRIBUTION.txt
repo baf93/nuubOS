@@ -16,3 +16,5 @@ house, circle-info, lock, pen, copy, scissors, ellipsis-vertical, keyboard,
 bluetooth-b.
 
 nuubOS own icons (license of this package, not Font Awesome): desktop.svg, plus.svg.
+
+expand.svg and compare.svg are drawn for nuubOS (GPL-3.0-or-later).

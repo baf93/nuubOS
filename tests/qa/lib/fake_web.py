@@ -61,8 +61,11 @@ NUUBOS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 # A small library: the Studio's cards show the console's own games.
 GAMES = [['g%d' % i, 'gba', 'Fake Game %d' % i, '/userdata/qa/cover%d.png' % i if i % 2 == 0 else '', '1.0', '0', '0', '1', '0',
           '2001', '1', 'Puzzle'] for i in range(6)]
-LIBRARY = {'recent': GAMES, 'system': [['gba', 'Fake Advance', '6', '1.0', '#5a4fcf', '']],
+LIBRARY = {'recent': GAMES, 'system': [['gba', 'Fake Advance', '6', '1.0', '#5a4fcf', ''], ['snes', 'Fake Super', '1', '1.0', '#4faf5a', '']],
            'collection': [['c1', 'Fake Collection', '3', '']], 'app': [['a1', 'Fake App', '']]}
+# What the theme compiler says of an element with the id warn-me.
+WARN = ['WARN readability: home/warn-me: text of 8.0 px at 4:3 (at least 11)', 'WARN readability: home/warn-me: text of 10.0 px at 1:1 (at least 11)',
+        'WARN offscreen: home/warn-me is off the screen at 4:3 (600,10 200x40)']
 # What the page asked for, for the tests (GET /api/qa-ops).
 OPS = []
 VERSIONS = [[str(int(time.time()) - 3600), 'auto', ''], [str(int(time.time()) - 7200), 'named', 'Fake Version']]
@@ -96,7 +99,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (ValueError, AttributeError):
                 op, req = '', {}
             if op.startswith('theme.version_') or op == 'theme.edit':
-                body = json.dumps({'ok': True, 'lines': ['OK']}).encode()
+                lines = [w for w in WARN if w.split('/')[1].split()[0].strip(':') in str(req.get('json'))] if '"warn-me"' in str(req.get('json')) else []
+                body = json.dumps({'ok': True, 'lines': lines + ['OK']}).encode()
             if op == 'theme.export':
                 body = json.dumps({'ok': True, 'lines': [], 'path': '/userdata/themes/exports/qa2-1.0.nuubtheme'}).encode()
             if op == 'theme.import':
@@ -128,7 +132,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith('/api/get?t=library'):
             body = json.dumps(LIBRARY).encode()
         if self.path.startswith('/api/get?t=games'):
-            body = json.dumps({'game': GAMES}).encode()
+            body = json.dumps({'game': [['s1', 'snes', 'Only Super Game', '', '1.0', '0', '0', '1', '0', '1994', '2', 'Race']] if 'snes' in self.path else GAMES}).encode()
         if self.path.startswith('/api/get?t=theme_versions'):
             body = json.dumps({'version': VERSIONS}).encode()
         if self.path.startswith('/api/get?t=theme_inbox'):

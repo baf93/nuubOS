@@ -23,12 +23,13 @@ async function tsLoadGames() {
     const sys = rows(lib.system);
     const name = new Map(sys.map((s) => [s[0], s[1]]));
     /* id system title cover aspect last time available fav year players genre */
-    const game = (g) => ({ title: g[2] || '', cover: g[3] || '', system: name.get(g[1]) || g[1] || '', year: g[9] || '', players: g[10] || '', genre: g[11] || '' });
+    const game = (g) => ({ id: g[0], sys: g[1], last: g[5], time: g[6], title: g[2] || '', cover: g[3] || '', system: name.get(g[1]) || g[1] || '', year: g[9] || '', players: g[10] || '', genre: g[11] || '' });
     const keep = (l) => l.filter((x) => x.title);
     TS.games = {
+      toGame: game,
       recent: keep(rows(lib.recent).map(game)),
-      systems: keep(sys.map((s) => ({ title: s[1], color: s[4] || '', icon: s[5] || '', tile: true }))),
-      collections: keep(rows(lib.collection).map((c) => ({ title: c[1], cover: c[3] || '', tile: !c[3] }))),
+      systems: keep(sys.map((s) => ({ scope: 'system:' + s[0], sys: s[0], count: s[2], title: s[1], color: s[4] || '', icon: s[5] || '', tile: true }))),
+      collections: keep(rows(lib.collection).map((c) => ({ scope: 'collection:' + c[0], count: c[2], title: c[1], cover: c[3] || '', tile: !c[3] }))),
       apps: keep(rows(lib.app).map((a) => ({ title: a[1], icon: a[2] || '', tile: true }))),
     };
     const first = rows(lib.recent)[0] || [];
@@ -38,15 +39,17 @@ async function tsLoadGames() {
   tsRepaint();
 }
 
-/* The i-th item a list shows: the console's own, else a sample name. */
-function tsSampleOf(bind, i) {
-  const l = (TS.games || {})[!bind || bind === 'rows' ? 'recent' : bind];
-  return l && l.length ? l[i % l.length] : { title: TS_SAMPLE[i % TS_SAMPLE.length] };
-}
 /* A text bound to a game or a card, in the item's own words ('' = none). */
 function tsItemWords(it, bind) {
-  const k = { title: 'title', name: 'title', system: 'system', year: 'year', genre: 'genre', players: 'players' }[String(bind || '').split('.')[1]];
-  return (k && it && it[k]) || '';
+  if (!it) return '';
+  switch (String(bind || '').split('.')[1]) {
+    case 'title': case 'name': return it.title || '';
+    case 'system': return it.system || '';
+    case 'detail': return it.count !== undefined ? gamesText(it.count) : it.system || '';
+    case 'last_played': return it.id ? agoText(it.last) : '';
+    case 'playtime': return it.id ? playtimeText(it.time) : '';
+    default: return '';
+  }
 }
 /* Its picture inside a card: the cover, or a system's colour, icon, name. */
 function tsItemArt(it, w, hh) {
@@ -224,6 +227,7 @@ function tsAddCopies(els, off) {
 /* Ctrl+C, X, V, D and A on a scene's canvas, wherever the focus is but
  * in a field; the page's text selection keeps its own copy. */
 function tsKeys(ev) {
+  if (TS.play) return;
   if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || !TS.root || !TS.root.isConnected || modalClose || TS_CARD.full) return;
   if (TL.mode === 'live' || tsSceneOf(TS.scene).kind !== 'layout' || typing(ev.target)) return;
   const k = ev.key.toLowerCase();

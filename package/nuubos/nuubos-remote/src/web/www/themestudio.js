@@ -126,6 +126,9 @@ const TS = {
   /* themetools.js: several selected, zoom, whose shape a move is for
    * ('all' | 'one'), the console's shape, its library, the clipboard. */
   multi: new Set(), zoom: 1, scope: 'all', console: '', shapePicked: false, games: null, clip: null,
+  /* themecanvas.js: the selection moved by hand and where it is in each
+   * list, the games opened, the theme as it was, the last tap. */
+  play: null, at: {}, openScope: '', start: '', peek: null, tap: null,
 };
 
 /* ------------------------------------------------------------ model */
@@ -346,9 +349,11 @@ function tsCustomizeDoc(o, page) {
     const top = (kind, x, w, extra = {}) => put({ kind, anchor: x < 0 ? 'top-right' : 'top-left', pos: [x, 8], size: [w, 34], ...extra });
     top('user', 16, 220);
     put({ kind: 'clock', anchor: 'top', pos: [0, 8], size: [120, 34], align: 'center', font_size: 20, weight: 600, color: 'text' });
-    top('controllers', -198, 110, { align: 'right' });
-    top('audio', -160, 36, { align: 'right' });
-    top('wifi', -122, 36, { align: 'right' });
+    /* As close together as on nuubOS's bar: on a square screen the clock
+     * keeps its room. */
+    top('controllers', -172, 76, { align: 'right' });
+    top('audio', -138, 36, { align: 'right' });
+    top('wifi', -104, 32, { align: 'right' });
     /* One battery: its icon and the percentage (show both), as nuubOS's bar. */
     if (!has('battery_percent')) top('battery', -8, 90, { align: 'right', show: 'both' });
     else top('battery', -16, 44, { align: 'right' });
@@ -394,6 +399,14 @@ function tsPickImage(id) {
 
 function tsBackground(o, colors) {
   const bg = (o.components && o.components.background) || (TS.base && TS.base.components && TS.base.components.background) || {};
+  /* While the selection is moved: the picture of the system it is on. */
+  const at = TS.play && bg.systems && TS_LAYOUT_PAGES.has(TS.page) ? tsSystemNow() : null;
+  const pic = at && bg.systems[at.sys];
+  if (pic) {
+    const home = o.components && o.components.background ? THEMES_EDIT + '/' + TS.id : '/usr/share/nuubos/themes/' + TS.baseId;
+    const dim = `rgba(0, 0, 0, ${Number(bg.dim) || 0})`;
+    return `linear-gradient(${dim}, ${dim}), center / cover no-repeat url("${img(home + '/' + pic, 960)}"), ${colors.background}`;
+  }
   const own = !!(o.components && o.components.background && o.components.background.image);
   const dir = own ? THEMES_EDIT + '/' + TS.id : '/usr/share/nuubos/themes/' + TS.baseId;
   if (bg.variant === 'image' && bg.image) return `center / cover no-repeat url("${img(dir + '/' + bg.image, 960)}"), ${colors.background}`;
@@ -457,28 +470,38 @@ function tsRowTitle(o, colors, text, u) {
 
 /* The native content in a rectangle: rows of cards on Home, a grid of
  * games, the details or the saves. */
-function tsContent(bind, r, colors, k, o) {
+function tsContent(bind, r, colors, k, o, e = {}) {
+  const idx = tsIndex(e), on = tsLit(e);
   const box = h('div', { class: 'ts-content' });
   const s = colors.surface, a = colors.accent;
   if (bind === 'rows' || bind === 'recent') {
     const ch = Math.min(r.h * 0.5, 190 * k), cw = ch * (o && Number(tlComp(o, 'game_card').cur.aspect) || 0.75);
     box.append(tsRowTitle(o, colors, C(0, 'Recently Played'), k));
     const row = h('div', { class: 'ts-ph-row', style: `gap:${12 * k}px;padding-top:${8 * k}px` });
-    for (let i = 0; i < 8; i++) row.append(tsGameCard(o, colors, cw, ch, k, i === 0, tsSampleOf('recent', i).title, 'flex:none', undefined, tsSampleOf('recent', i)));
+    const first = Math.max(0, idx - Math.max(0, Math.floor(r.w * 0.96 / (cw + 12 * k)) - 1));
+    for (let i = first; i < first + 8; i++) {
+      const it = tsItemAt({ id: e.id, bind: 'recent' }, i);
+      if (it) row.append(tsGameCard(o, colors, cw, ch, k, on && i === idx, it.title, 'flex:none', undefined, it));
+    }
     box.append(row);
     const sys = h('div', { class: 'ts-ph-row', style: `gap:${10 * k}px;margin-top:${6 * k}px` });
     for (let i = 0; i < 8; i++) {
       const sh = Math.max(0, Math.min(70 * k, r.h - ch - 80 * k));
-      sys.append(h('div', { class: 'ts-ph-card', style: `position:relative;overflow:hidden;width:${110 * k}px;height:${sh}px;background:${s}` }, tsItemArt(tsSampleOf('systems', i), 110 * k, sh)));
+      sys.append(h('div', { class: 'ts-ph-card', style: `position:relative;overflow:hidden;width:${110 * k}px;height:${sh}px;background:${s}` }, tsItemArt(((TS.games || {}).systems || [])[i], 110 * k, sh)));
     }
     box.append(h('div', { style: `margin-top:${10 * k}px` }, tsRowTitle(o, colors, C(840, 'Systems'), k)), sys);
   } else if (bind === 'games' || bind === 'systems') {
     const cols = Math.max(2, Math.round(r.w / (110 * k)));
     const cw = (r.w - 10 * k * (cols - 1)) / cols;
     const grid = h('div', { class: 'ts-ph-grid', style: `gap:${10 * k}px;grid-template-columns:repeat(${cols}, 1fr);padding-top:${8 * k}px` });
-    for (let i = 0; i < 24; i++) {
-      grid.append(bind === 'games' ? tsGameCard(o, colors, cw, cw / (o && Number(tlComp(o, 'game_card').cur.aspect) || 0.75), k, i === 0, tsSampleOf('games', i).title, '', undefined, tsSampleOf('games', i))
-        : h('div', { class: 'ts-ph-card', style: `aspect-ratio:3/4;background:${s};${i ? '' : `outline:${3 * k}px solid ${a}`}` }));
+    const first = cols * Math.max(0, Math.floor(idx / cols) - 1);
+    for (let i = first; i < first + 24; i++) {
+      const it = tsItemAt(e, i);
+      if (!it) break;
+      const card = bind === 'games' ? tsGameCard(o, colors, cw, cw / (o && Number(tlComp(o, 'game_card').cur.aspect) || 0.75), k, on && i === idx, it.title, '', undefined, it)
+        : h('div', { class: 'ts-ph-card', style: `aspect-ratio:3/4;background:${s};${on && i === idx ? `outline:${3 * k}px solid ${a}` : ''}` });
+      card.dataset.at = i;
+      grid.append(card);
     }
     box.append(grid);
   } else if (bind === 'details') {
@@ -499,8 +522,8 @@ function tsContent(bind, r, colors, k, o) {
     const fc = tsColor(f.color, colors) || a;
     for (let i = 0; i < 4; i++) {
       box.append(h('div', { class: 'ts-ph-card', style: `height:${Math.max(10, r.h / 5)}px;margin-bottom:${8 * k}px;border-radius:${rad}px;`
-        + `background:${i ? (tsColor(p.fill, colors) || s) : (colors['focus-fill'] || s)};`
-        + (i ? (pb ? `border:${pb * k}px solid ${tsColor(p.border, colors) || a};` : '') : `border:${fw}px solid ${fc};`) }));
+        + `background:${!(on && i === idx) ? (tsColor(p.fill, colors) || s) : (colors['focus-fill'] || s)};`
+        + (!(on && i === idx) ? (pb ? `border:${pb * k}px solid ${tsColor(p.border, colors) || a};` : '') : `border:${fw}px solid ${fc};`) }));
     }
   }
   return box;
@@ -513,7 +536,7 @@ function tsContent(bind, r, colors, k, o) {
 const TS_SAMPLE = ['Adventure', 'Racing', 'Puzzle', 'Quest', 'Arcade', 'Classics', 'Platform', 'Legends', 'Rally', 'Space'];
 function tsEngineContent(e, r, colors, k, u, o) {
   const box = h('div', { class: 'ts-content ts-engine' });
-  const bind = TS.page === 'game_list' ? 'games' : e.bind;
+  const idx = tsIndex(e), on = tsLit(e);
   const lay = e.layout || 'carousel', W = r.w, H = r.h;
   const gap = (e.gap === undefined ? 12 : Number(e.gap)) * u;
   const vertical = e.direction === 'vertical';
@@ -527,8 +550,12 @@ function tsEngineContent(e, r, colors, k, u, o) {
   const zoom = Number(e.focus_scale) || (['carousel', 'shelf'].includes(lay) ? 1.06 : 1);
   const center = e.center === undefined ? ['wheel', 'hero'].includes(lay) : e.center;
   const cols = lay === 'grid' ? (Number(e.columns) || Math.max(1, Math.floor((W + gap) / (cw + gap)))) : 1;
-  const focus = center ? 2 : 0;
-  const n = lay === 'grid' ? cols * Math.ceil(H / (ch + gap) + 1) : 14;
+  /* The card with the selection stays in view: in the middle, or the last
+   * one that fits. */
+  const fits = (full, size) => Math.max(1, Math.floor((full + gap) / (size + gap)));
+  const across = lay === 'grid' ? fits(H, ch) : lay === 'list' || vertical ? fits(H, ch) : fits(W, cw);
+  const focus = center ? 2 : lay === 'grid' ? idx - cols * Math.max(0, Math.floor(idx / cols) - across + 1) : Math.min(idx, across - 1);
+  const n = lay === 'grid' ? cols * Math.ceil(H / (ch + gap) + 1) : 14 + focus;
   const gx = Math.max(0, (W - (cols * (cw + gap) - gap)) / 2);
   for (let i = 0; i < n; i++) {
     const d = i - focus;
@@ -548,10 +575,11 @@ function tsEngineContent(e, r, colors, k, u, o) {
       x = (center ? W / 2 - cw / 2 : 8 * u) + d * (cw + gap); y = lay === 'shelf' ? H - ch : (H - ch) / 2;
     }
     if (x > W + cw || y > H + ch || x + cw < -cw || y + ch < -ch) continue;
-    const it = tsSampleOf(bind, i);
-    const lit = i === focus, z = lit ? zoom : lay === 'wheel' ? Math.max(0.55, 1 - Math.abs(d) * 0.12) : lay === 'shelf' ? 0.86 : 1;
+    const it = tsItemAt(e, idx - focus + i);
+    if (!it) continue;
+    const here = i === focus, lit = here && on, z = here ? (on ? zoom : 1) : lay === 'wheel' ? Math.max(0.55, 1 - Math.abs(d) * 0.12) : lay === 'shelf' ? 0.86 : 1;
     if (lay === 'wheel' && Math.abs(d) > 5) continue;
-    const card = h('div', { class: 'ts-ecard', style: `left:${(x - cw * (z - 1) / 2) * k}px;top:${(y - ch * (z - 1) * (lay === 'shelf' ? 1 : 0.5)) * k}px;width:${cw * z * k}px;height:${ch * z * k}px;opacity:${op}` });
+    const card = h('div', { class: 'ts-ecard', data: { at: idx - focus + i }, style: `left:${(x - cw * (z - 1) / 2) * k}px;top:${(y - ch * (z - 1) * (lay === 'shelf' ? 1 : 0.5)) * k}px;width:${cw * z * k}px;height:${ch * z * k}px;opacity:${op}` });
     const t = Array.isArray(e.template) && e.template.length ? e.template : null;
     const rowsDown = lay === 'list' || lay === 'wheel' || (lay === 'carousel' && vertical);
     if (!t && rowsDown) {
@@ -603,7 +631,7 @@ function tsEngineContent(e, r, colors, k, u, o) {
         if (te.kind === 'rect') tsPaintRect(n2, te, colors, sy);
         if (te.kind === 'image' && te.image) n2.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + te.image, 300), alt: '', draggable: 'false', style: `width:100%;height:100%;object-fit:${{ cover: 'cover', stretch: 'fill' }[te.fit] || 'contain'};border-radius:${(Number(te.radius) || 0) * sy}px` }));
         if (te.kind === 'text') {
-          const txt = te.bind === 'item.title' ? it.title : tsItemWords(it, te.bind) ? tsItemWords(it, te.bind) : te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '';
+          const txt = tsItemWords(it, te.bind) ? tsItemWords(it, te.bind) : te.bind ? T((TS_ITEM_BINDS.find(([b]) => b === te.bind) || ['', 'ts_text'])[1]) : te.text || '';
           n2.style.display = 'flex'; n2.style.alignItems = { top: 'flex-start', bottom: 'flex-end' }[te.valign] || 'center';
           n2.append(h('span', { style: `color:${tsColor(te.color, colors) || colors.text};font-size:${(Number(te.font_size) || 16) * sy}px;font-weight:${te.weight || 700};text-align:${te.align || 'left'};width:100%;${te.uppercase ? 'text-transform:uppercase;' : ''}${tsFam(te.font)}${tsWordsCss(te, colors, (Number(te.font_size) || 16) * sy, sy)}`, text: txt }));
         }
@@ -667,8 +695,8 @@ function tsElementNode(o, e, r, colors, k, sample) {
     const [pw, ph] = whole ? [bw, bh] : bw / bh > a ? [bh * a, bh] : [bw, bw / a];
     const cbw = e.kind === 'cover' ? (Number(e.border_w) || 0) * uk : 0;
     node.style.justifyContent = 'center';
-    const own = ((TS.games || {}).recent || [])[0];
-    if (e.kind === 'cover' && own && own.cover) {
+    const own = tsGameNow();
+    if (e.kind === 'cover' && own.cover) {
       node.append(h('img', { class: 'ts-sample', src: img(own.cover, 480), alt: '', draggable: 'false',
         style: `width:100%;height:100%;object-fit:${{ cover: 'cover', stretch: 'fill' }[e.fit] || 'contain'};border-radius:${(Number(e.radius) || 0) * uk}px;`
           + (cbw ? `box-sizing:border-box;border:${cbw}px solid ${tsColor(e.border, colors) || colors.accent};` : '') }));
@@ -683,11 +711,11 @@ function tsElementNode(o, e, r, colors, k, sample) {
   } else if (e.kind === 'text' || e.kind === 'clock') {
     node.style.alignItems = { top: 'flex-start', bottom: 'flex-end' }[e.valign] || 'center';
     node.style.justifyContent = { center: 'center', right: 'flex-end' }[e.align] || 'flex-start';
-    node.append(h('span', { style: `color:${ink};font-size:${fs}px;${e.uppercase ? 'text-transform:uppercase;' : ''}${e.weight ? 'font-weight:' + e.weight + ';' : ''}${tsFam(e.font)}${tsWordsCss(e, colors, fs, uk)}`, text: e.kind === 'clock' ? '12:34' : e.bind === 'user.name' ? 'Player' : /^game\./.test(e.bind || '') && tsItemWords(((TS.games || {}).recent || [])[0], e.bind) ? tsItemWords(TS.games.recent[0], e.bind) : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
+    node.append(h('span', { style: `color:${ink};font-size:${fs}px;${e.uppercase ? 'text-transform:uppercase;' : ''}${e.weight ? 'font-weight:' + e.weight + ';' : ''}${tsFam(e.font)}${tsWordsCss(e, colors, fs, uk)}`, text: e.kind === 'clock' ? '12:34' : e.bind === 'user.name' ? 'Player' : tsBindWords(e.bind) ? tsBindWords(e.bind) : e.bind ? (tsKindOf(e) || { label: () => e.bind }).label() : e.text || '' }));
   } else if (e.kind === 'list') {
     const engine = (TS.page === 'home' && e.bind && e.bind !== 'rows') || tsLibEngine(e);
     node.append(engine ? tsEngineContent(e, r, colors, k, TS_CLASSES[TS.cls][1] / 480, o)
-      : tsContent(e.bind, { w: r.w * k, h: r.h * k }, colors, k * (TS_CLASSES[TS.cls][1] / 480), o));
+      : tsContent(e.bind, { w: r.w * k, h: r.h * k }, colors, k * (TS_CLASSES[TS.cls][1] / 480), o, e));
     if (!sample) node.append(h('span', { class: 'ts-tag', text: tsListName(e) }));
   } else if (e.kind === 'save_preview') {
     node.append(h('div', { class: 'ts-content', style: `background:#000;border-radius:inherit;display:flex;align-items:flex-end;padding:6%;color:#fff;font-size:${Math.max(9, 18 * k)}px;font-weight:700` },
@@ -708,7 +736,7 @@ function tsElementNode(o, e, r, colors, k, sample) {
     for (let i = 0; i < n; i++) {
       const hh = (e.kind === 'actions' ? 42 : 26) * u;
       const wide = e.kind === 'chips' || i === 0 || e.labels;
-      const act = e.kind === 'actions', lit = act && i === 0;
+      const act = e.kind === 'actions', lit = act && i === tsIndex(e);
       const rad = act ? (b.radius === undefined ? hh / 2 : tsCornerPx(b.radius, o, hh / 2 / u) * u) : e.radius === undefined ? hh / 2 : Math.min(hh / 2, Number(e.radius) * uk0);
       const fill = act ? (lit ? (tsColor(b.focus_fill, colors) || colors.accent) : (tsColor(b.fill, colors) || colors.surface)) : (tsColor(e.fill, colors) || colors.surface);
       const ink = act ? (lit ? (tsColor(b.focus_text, colors) || colors['accent-text'] || '#000') : (tsColor(b.text, colors) || colors.text)) : (tsColor(e.color, colors) || colors.text);
@@ -718,9 +746,9 @@ function tsElementNode(o, e, r, colors, k, sample) {
       const sh = act ? Number(b.shadow) || 0 : 0;
       const fw = (Number(f.width) || 3) * u;
       const ring = lit && (f.color || f.width || f.variant) ? `outline:${fw}px solid ${tsColor(f.color, colors) || colors['accent-light'] || colors.accent};outline-offset:${f.variant === 'border' ? -fw : 0}px;` : '';
-      const own = ((TS.games || {}).recent || [])[0] || {};
+      const own = tsGameNow();
       const word = wide && act ? (i === 0 ? C(142, 'Play') : T('tl_p_button')) : act ? '' : [own.year || '1998', own.players || '1–4'][i];
-      wrap.append(h('i', { style: `height:${hh}px;flex:none;display:grid;place-items:center;font-style:normal;overflow:hidden;white-space:nowrap;`
+      wrap.append(h('i', { data: { at: i }, style: `height:${hh}px;flex:none;display:grid;place-items:center;font-style:normal;overflow:hidden;white-space:nowrap;`
         + `width:${down && e.labels ? '100%' : act ? (wide ? hh * 3 : hh) + 'px' : 'auto;padding:0 ' + 11 * u + 'px'};border-radius:${rad}px;background:${fill};color:${ink};`
         + `font-size:${(Number(b.size) || 16) * u * 0.85}px;font-weight:${Number(b.weight) || 600};${act ? tsFam(b.font) : ''}${b.uppercase && act ? 'text-transform:uppercase;' : ''}`
         + (bw ? `box-shadow:inset 0 0 0 ${bw * u}px ${tsColor(b.border, colors) || colors.accent}${sh ? `, 0 ${sh / 2 * u}px ${sh * u}px rgba(0,0,0,.5)` : ''};` : sh ? `box-shadow:0 ${sh / 2 * u}px ${sh * u}px rgba(0,0,0,.5);` : '') + ring + chipCss,
@@ -739,7 +767,9 @@ function tsElementNode(o, e, r, colors, k, sample) {
      * style, else the bar's (bottom_bar / top_bar keys). */
     const bar = tlComp(o, e.kind === 'hint' ? 'bottom_bar' : 'top_bar').cur;
     const wc = tsColor(e.color, colors) || tsColor(bar.text, colors) || (e.kind === 'hint' ? colors['text-secondary'] : colors.text);
-    const size = (Number(e.font_size) || Number(bar.size) || (e.kind === 'hint' ? 16 : 19)) * uk;
+    /* Their own size grows with the screen; nuubOS's (and the bar's) is
+     * the same on every screen, like the keys and icons. */
+    const size = Number(e.font_size) ? Number(e.font_size) * uk : (Number(bar.size) || (e.kind === 'hint' ? 16 : e.kind === 'user' ? 19 : 18)) * k;
     const st = `color:${wc};font-size:${size}px;font-weight:${e.weight || bar.weight || (e.kind.startsWith('battery') ? 700 : 500)};`
       + `${e.uppercase || bar.uppercase ? 'text-transform:uppercase;' : ''}${tsFam(e.font || bar.font)}white-space:nowrap`;
     /* What it shows (show): a hint both by default, the battery its icon,
@@ -747,31 +777,53 @@ function tsElementNode(o, e, r, colors, k, sample) {
     const show = e.kind === 'hint' ? (e.show || bar.show || 'both') : e.kind === 'battery_percent' ? 'label'
       : e.kind === 'battery' ? (e.show || 'icon') : (e.show || 'both');
     const iconInk = tsColor(e.color, colors) || tsColor(bar.text, colors) || colors.text;
-    const own = e.icon ? h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.icon, 120), alt: '', draggable: 'false', style: `width:${28 * uk}px;height:${28 * uk}px;object-fit:contain` }) : null;
+    const own = e.icon ? h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.icon, 120), alt: '', draggable: 'false', style: `width:${28 * k}px;height:${28 * k}px;object-fit:contain` }) : null;
     node.classList.add('ts-words');
+    node.style.gap = (e.kind === 'user' ? 10 : e.kind === 'hint' ? 8 : 4) * k + 'px';
     node.style.justifyContent = { center: 'center', right: 'flex-end' }[e.align] || 'flex-start';
-    if (e.kind === 'user' && show !== 'label') node.append(own || h('i', { class: 'ts-avatar', style: `width:${28 * uk}px;height:${28 * uk}px;background:${colors.accent}` }));
-    if (e.kind === 'battery' && show !== 'label') node.append(own || h('span', { style: `color:${iconInk};font-size:${22 * uk}px;display:grid` }, icon('battery-three-quarters')));
-    if (e.kind === 'hint' && show !== 'label') node.append(h('i', { class: 'ts-face', style: `width:${22 * uk}px;height:${22 * uk}px;border-color:${colors['text-secondary']}` }));
-    if (show !== 'icon') node.append(h('span', { style: st, text: e.kind === 'user' ? 'Player' : e.kind.startsWith('battery') ? '87%' : tlWord(e.bind || 'confirm') }));
+    if (e.kind === 'user' && show !== 'label') node.append(own || h('i', { class: 'ts-avatar', style: `width:${28 * k}px;height:${28 * k}px;background:${colors.accent}` }));
+    if (e.kind === 'battery' && show !== 'label') node.append(own || h('span', { class: 'ts-batt', style: `color:${iconInk};width:${28 * k}px;height:${22 * k}px` }, icon('battery-three-quarters')));
+    if (e.kind === 'hint' && show !== 'label') node.append(tsKey(e.bind || 'confirm', colors, k));
+    if (show !== 'icon') node.append(h('span', { style: st, text: e.kind === 'user' ? 'Player' : e.kind.startsWith('battery') ? '87%' : tsHintWord(e.bind || 'confirm') }));
   } else {
     /* Bar items, hints, the cover: drawn by the console, a labelled
      * placeholder here. */
     const x = tsKindOf(e);
     node.classList.add('ts-piece');
+    if (TS_BAR_KINDS.includes(e.kind)) node.classList.add('real');
     if (TS_BAR_KINDS.includes(e.kind)) node.style.justifyContent = { center: 'center', right: 'flex-end' }[e.align] || 'flex-start';
     /* An icon of the bar in the element's colour, else the bar's
      * (home.slint TopBarItem icon-ink). */
     node.style.color = TS_BAR_KINDS.includes(e.kind) ? (tsColor(e.color, colors) || tsColor(tlComp(o, 'top_bar').cur.text, colors) || colors.text) : colors.text;
     if (e.icon && TS_BAR_KINDS.includes(e.kind)) {
-      node.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.icon, 120), alt: '', draggable: 'false', style: `height:${26 * (TS_CLASSES[TS.cls][1] / 480) * k}px;object-fit:contain` }));
+      node.append(h('img', { src: img(THEMES_EDIT + '/' + TS.id + '/' + e.icon, 120), alt: '', draggable: 'false', style: `width:${26 * k}px;height:${26 * k}px;object-fit:contain` }));
     } else {
-      node.append(icon(x ? x.icon : 'layer-group'), 
+      const ic = icon(x ? x.icon : 'layer-group');
+      if (TS_BAR_KINDS.includes(e.kind)) { ic.style.width = ic.style.height = 23 * k + 'px'; }
+      node.append(ic,
         /* These three are icons on the console too. */
         ['controllers', 'audio', 'wifi'].includes(e.kind) ? '' : h('span', { text: e.kind === 'hint' ? tlWord(e.bind || 'confirm') : x ? x.label() : e.kind }));
     }
   }
   return node;
+}
+
+/* The key of a button hint, in nuubOS's shapes and sizes (home.slint
+ * FaceButtonHint, StartActionHint, MenuActionHint). */
+const TS_KEYS = { find: ['SELECT', 58], settings: ['START', 50], menu: ['H', 26] };
+function tsKey(bind, colors, k) {
+  const chip = TS_KEYS[bind];
+  if (chip) return h('i', { class: 'ts-chip', style: `width:${chip[1] * k}px;height:${26 * k}px;border-radius:${8 * k}px;font-size:${(bind === 'menu' ? 16 : 11) * k}px;color:${colors.text};background:color-mix(in srgb, ${colors.text} 18%, ${colors.background})`, text: chip[0] });
+  const lit = { details: 0, confirm: 1, back: 2 }[bind];
+  return h('i', { class: 'ts-face', style: `width:${28 * k}px;height:${28 * k}px` },
+    ...[[10, 1], [19, 10], [10, 19], [1, 10]].map(([x, y], i) => h('b', { style: `left:${x * k}px;top:${y * k}px;width:${8 * k}px;height:${8 * k}px;`
+      + (i === lit ? `background:${colors.accent}` : `border:${Math.max(1, k)}px solid ${colors['text-disabled'] || colors['text-secondary']};opacity:.7`) })));
+}
+/* Its word as the console writes it: Play on a game, Open on the rest. */
+function tsHintWord(bind) {
+  if (bind !== 'confirm' || (TS.page !== 'home' && TS.page !== 'game_list')) return tlWord(bind);
+  const it = tsFocusItem();
+  return !it || it.id || TS.page === 'game_list' ? C(413, 'Play') : C(414, 'Open');
 }
 
 /* A text's box options as CSS: several lines, letter spacing, the
@@ -785,24 +837,36 @@ function tsWordsCss(e, colors, fs, uk) {
     + (e.align ? `text-align:${e.align};` : '');
 }
 
-/* The native top and bottom bars, as a guide. */
+/* nuubOS's own bars with what they hold (the component's left, center and
+ * right, else nuubOS's), in the bar's colour and size: not elements, so
+ * they let the pointer through. */
+const TS_OWN_BARS = {
+  top_bar: { left: ['user'], center: ['clock'], right: ['controllers', 'audio', 'wifi', 'battery'] },
+  home: { left: ['confirm', 'details'], center: [], right: ['find', 'settings', 'menu'] },
+  game_list: { left: ['confirm', 'details', 'back'], center: [], right: ['find', 'menu'] },
+  game_details: { left: ['confirm', 'back'], center: [], right: ['menu'] },
+  start_game: { left: ['confirm', 'back'], center: [], right: ['menu'] },
+};
 function tsChrome(colors, W, H, k, o) {
-  const u = H / 480 * k;
-  /* default = the background with a rule under it; minimal = nothing. */
-  const min = (p) => o && tlComp(o, p).cur.variant === 'minimal';
-  const top = min('top_bar') ? 'background:transparent;' : `background:${colors.background};border-bottom:1px solid ${colors.surface};`;
-  const bot = min('bottom_bar') ? 'background:transparent;' : `background:${colors.background}cc;border-top:1px solid ${colors.surface};`;
-  return [
-    h('div', { class: 'ts-bar', style: `height:${40 * u}px;color:${colors.text};${top}` },
-      h('i', { style: `width:${22 * u}px;height:${22 * u}px;background:${colors.accent}` }),
-      h('b', { style: `width:${70 * u}px;height:${8 * u}px;background:${colors.text}` }),
-      h('span', { style: 'flex:1' }),
-      h('b', { style: `width:${40 * u}px;height:${8 * u}px;background:${colors.text}` }),
-      h('span', { style: 'flex:1' }),
-      h('b', { style: `width:${54 * u}px;height:${10 * u}px;background:${colors.text}` })),
-    h('div', { class: 'ts-bar bottom', style: `height:${44 * u}px;top:${(H - 44) * k}px;${bot}` },
-      ...[0, 1, 2].map(() => h('b', { style: `width:${60 * u}px;height:${8 * u}px;background:${colors['text-secondary']}` }))),
-  ];
+  /* 50 and 52 px on every screen (home.slint). */
+  const bar = (name, top, height) => {
+    const c = tlComp(o, name).cur;
+    /* default = the background with a rule under it; minimal = nothing. */
+    const css = c.variant === 'minimal' ? 'background:transparent;'
+      : name === 'top_bar' ? `background:${colors.background};border-bottom:1px solid ${colors.surface};` : `background:${colors.background}cc;border-top:1px solid ${colors.surface};`;
+    const own = ['left', 'center', 'right'].some((z) => Array.isArray(c[z]));
+    const zones = own ? c : TS_OWN_BARS[name === 'top_bar' ? name : TS.page] || TS_OWN_BARS.home;
+    const it = (x) => {
+      const e = x === 'clock' ? { kind: 'clock', font_size: Number(c.size) || 20, weight: c.weight || 600, color: c.text || 'text', font: c.font }
+        : TS_BAR_KINDS.includes(x) ? { kind: x, ...(x === 'battery' && !list(zones.right).includes('battery_percent') ? { show: 'both' } : {}) } : { kind: 'hint', bind: x };
+      const n = tsElementNode(o, e, { x: 0, y: 0, w: 0, h: 0 }, colors, k, true);
+      Object.assign(n.style, { position: 'static', width: 'auto', height: 'auto', flex: 'none' });
+      return n;
+    };
+    return h('div', { class: 'ts-bar', style: `top:${top * k}px;height:${height * k}px;padding:0 ${18 * k}px;${css}` },
+      ...['left', 'center', 'right'].map((z) => h('div', { class: 'ts-barzone ' + z, style: `gap:${(name === 'top_bar' ? 12 : 16) * k}px` }, ...list(zones[z]).map(it))));
+  };
+  return [bar('top_bar', 0, 50), bar('bottom_bar', H - 52, 52)];
 }
 
 function tsDraw(stage, cls, k, interactive) {
@@ -841,9 +905,9 @@ function tsDraw(stage, cls, k, interactive) {
     }
     stage.append(node);
   }
-  TS.cls = saved;
   const own = o.screens && o.screens[TS.page] && o.screens[TS.page].bars === 'theme';
   if (!own) stage.append(...tsChrome(colors, W, H, k, o));
+  TS.cls = saved;
   /* The bars as guides (the user 2026-12-24, "guide visive"): the bands
    * where nuubOS puts its top and bottom bar; the format stays free, the
    * pieces snap to them. */
@@ -881,7 +945,10 @@ function tsInteract(stage, info, k) {
       ...gx.map((x) => h('i', { class: 'v', style: `left:${x * k}px` })),
       ...gy.map((y) => h('i', { class: 'hz', style: `top:${y * k}px` })));
   };
+  stage.addEventListener('contextmenu', (ev) => { drag = null; guides.replaceChildren(); stage.classList.remove('moving'); tsMenu(ev); });
   stage.addEventListener('pointerdown', (ev) => {
+    if (TS.play) { ev.preventDefault(); stage.focus({ preventScroll: true }); tsPlayPoint(ev); return; }
+    if (ev.button > 0) return;
     const handle = ev.target.closest('.ts-h');
     const el = ev.target.closest('.ts-el[data-id]');
     if (!el && !handle) { tsSelect(null); TL.part = null; tsPaint(); return; }
@@ -910,6 +977,7 @@ function tsInteract(stage, info, k) {
     const dx = (ev.clientX - drag.x0) / k, dy = (ev.clientY - drag.y0) / k;
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 2 / k) return;
     drag.moved = true;
+    stage.classList.add('moving');
     const r = { ...drag.r0 };
     const { xs, ys } = snaps(drag.id);
     const gx = [], gy = [];
@@ -945,6 +1013,8 @@ function tsInteract(stage, info, k) {
     const d = drag;
     drag = null;
     guides.replaceChildren();
+    stage.classList.remove('moving');
+    if (!d.moved && d.mode === 'move' && !d.group.length && tsTapped(d.id)) return;
     if (d.moved) tsCommitRects([[d.id, d.r], ...d.group.map((g) => [g.id, { ...g.r, x: g.r.x + d.r.x - d.r0.x, y: g.r.y + d.r.y - d.r0.y }])]);
     else if (d.group.length) { tsSelect(d.id); tsPaint(); }
     else if (d.changed) tsPaint();
@@ -1875,14 +1945,15 @@ function tsLayers(o) {
     on: { click: (ev) => { TL.part = null; tsSelect(e.id, ev.shiftKey || ev.ctrlKey || ev.metaKey); tsPaint(); } },
   },
   icon(e.kind === 'list' ? 'gamepad' : (tsKindOf(e) || { icon: 'layer-group' }).icon),
-  h('span', { text: e.kind === 'list' ? tsListName(e) : e.kind === 'hint' ? T('ts_hint') + ' · ' + tlWord(e.bind || '') : e.text || (tsKindOf(e) ? tsKindOf(e).label() : e.id) }),
+  h('span', { text: e.kind === 'list' ? tsListName(e) : e.kind === 'hint' ? tlWord(e.bind || 'confirm') : e.text || (tsKindOf(e) ? tsKindOf(e).label() : e.id) }),
+  h('i', { class: 'ts-acts' },
   tsCanDelete(o, e) ? h('button', { type: 'button', class: 'ts-mini ts-eye' + (e.hidden ? ' off' : ''), title: T('ts_visible'), data: { key: 'ts-eye-' + e.id },
     on: { click: (ev) => { ev.stopPropagation(); tsEdit((x) => { const t = tsOwnEls(x, TS.page).find((y) => y.id === e.id); if (t) { if (t.hidden) delete t.hidden; else t.hidden = true; } }); } } }, e.hidden ? '○' : '◉') : null,
   e.kind === 'list' ? null : h('button', { type: 'button', class: 'ts-mini', title: C(618, 'Delete'), on: { click: (ev) => { ev.stopPropagation(); tsSelect(e.id); tsDelete(); } } }, '✕'),
   h('button', { type: 'button', class: 'ts-mini ts-lock' + (tsLocked(e.id) ? ' on' : ''), title: T(tsLocked(e.id) ? 'ts_unlock' : 'ts_lock'), 'aria-pressed': tsLocked(e.id) ? 'true' : 'false', data: { key: 'ts-lk-' + e.id },
     on: { click: (ev) => { ev.stopPropagation(); tsLock([e.id], !tsLocked(e.id)); } } }, icon('lock')),
   h('button', { type: 'button', class: 'ts-mini', title: T('ts_forward'), disabled: i === els.length - 1, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, 1); } } }, '▲'),
-  h('button', { type: 'button', class: 'ts-mini', title: T('ts_backward'), disabled: i === 0, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, -1); } } }, '▼')));
+  h('button', { type: 'button', class: 'ts-mini', title: T('ts_backward'), disabled: i === 0, on: { click: (ev) => { ev.stopPropagation(); tsMove(e.id, -1); } } }, '▼'))));
   return [h('h3', { text: T('ts_layers') }), h('div', { class: 'ts-layers' }, ...items.reverse()),
     h('div', { class: 'ts-hint', text: T('ts_layers_hint') })];
 }
@@ -1900,7 +1971,7 @@ function tsMove(id, d) {
 /* ------------------------------------------------------------- shell */
 
 let tsStatusBox = null;
-function tsPaintStatus() { if (tsStatusBox) tsStatusBox.paint(); }
+function tsPaintStatus() { if (tsStatusBox) tsStatusBox.paint(); tsPaintIssues(); }
 
 function tsPaint() {
   const root = TS.root;
@@ -1915,13 +1986,17 @@ function tsPaint() {
   const sc = tsSceneOf(TS.scene);
   root.querySelectorAll('.ts-page').forEach((b) => b.classList.toggle('on', b.dataset.scene === sc.id));
   root.querySelector('.ts-scene-now').textContent = sc.label();
-  root.querySelectorAll('.ts-classes, .ts-zoom').forEach((n) => { n.hidden = sc.kind !== 'layout'; });
+  root.querySelectorAll('.ts-classes').forEach((n) => { n.hidden = sc.kind !== 'layout'; });
   root.querySelector('.ts-zoom b').textContent = Math.round((TS.zoom || 1) * 100) + '%';
   root.classList.toggle('ts-zoomed', sc.kind === 'layout' && TS.zoom > 1);
   root.querySelector('.ts-undo').disabled = !TS.undo.length;
   root.querySelector('.ts-redo').disabled = !TS.redo.length;
+  if (sc.kind !== 'layout') TS.play = null;
+  root.querySelector('.ts-cbar').hidden = sc.kind !== 'layout';
+  tsPaintCanvasBar(root);
   const o = tsVDoc();
   const colors = tsColors(o);
+  setTimeout(tsPaintIssues, 0);
   if (sc.kind === 'style') { tsPaintStyle(root, sc, o, colors); return; }
   if (sc.kind === 'general') { tsPaintGeneral(root, sc, o, colors); return; }
   TS.page = sc.id;
@@ -1929,9 +2004,9 @@ function tsPaint() {
   const [W, H] = TS_CLASSES[TS.cls];
   const avail = Math.max(240, view.clientWidth - 24);
   const wide = document.body.classList.contains('ts-wide');
-  const k = Math.min(avail / W, Math.max(240, wide ? window.innerHeight - 250 : window.innerHeight * 0.62) / H, 2) * (TS.zoom || 1);
+  const k = Math.min(avail / W, Math.max(240, wide ? window.innerHeight - 290 : window.innerHeight * 0.62) / H, 2) * (TS.zoom || 1);
   const at = [view.scrollLeft, view.scrollTop];
-  const stage = h('div', { class: 'ts-stage', tabindex: '0', 'aria-label': T('ts_canvas') });
+  const stage = h('div', { class: 'ts-stage' + (TS.peek ? ' peek' : ''), tabindex: '0', 'aria-label': T('ts_canvas') });
   const info = tsDraw(stage, TS.cls, k, true);
   const sel = info.rects.find((x) => x.id === TS.sel);
   if (sel && tsSelIds().length === 1 && !tsLocked(TS.sel)) tsHandles(stage, sel.r, k);
@@ -1948,7 +2023,9 @@ function tsPaint() {
     const b = stage.getBoundingClientRect();
     tsDrop(it, { x: (ev.clientX - b.left) / k, y: (ev.clientY - b.top) / k });
   });
+  if (TS.peek) stage.append(h('span', { class: 'ts-peek', text: T('ts_before') }));
   stage.addEventListener('keydown', (ev) => {
+    if (ev.target !== stage) return;
     const mod = ev.ctrlKey || ev.metaKey;
     if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); ev.stopPropagation(); tsUndo(ev.shiftKey); return; }
     if (mod && ev.key.toLowerCase() === 'y') { ev.preventDefault(); ev.stopPropagation(); tsUndo(true); return; }
@@ -1962,7 +2039,7 @@ function tsPaint() {
   const hadFocus = document.activeElement && document.activeElement.classList.contains('ts-stage');
   view.replaceChildren(h('div', { class: 'ts-stagewrap' }, stage));
   [view.scrollLeft, view.scrollTop] = at;
-  if (hadFocus) stage.focus({ preventScroll: true });
+  if (hadFocus || TS.play && !typing(document.activeElement)) stage.focus({ preventScroll: true });
   /* the other screen shapes, small */
   const minis = root.querySelector('.ts-minis');
   minis.replaceChildren(...Object.keys(TS_CLASSES).map((c) => {
@@ -1978,7 +2055,7 @@ function tsPaint() {
     b.classList.toggle('mine', b.dataset.cls === TS.console);
     b.title = TS_CLASSES[b.dataset.cls].join('×') + (b.dataset.cls === TS.console ? ' · ' + C(1037, 'This Console') : '');
   });
-  root.querySelector('.ts-left').replaceChildren(...tsLibrary(o, info.free), ...tsLayers(o));
+  root.querySelector('.ts-left').replaceChildren(...tsLeft(tsLibrary(o, info.free), tsLayers(o)));
   let panel = null;
   if (tsSelIds().length > 1) panel = tsMultiPanel(o);
   else if (TS.sel) panel = tlElementPanel(o, colors);
@@ -2032,7 +2109,7 @@ function tsScene(id) {
 
 function themeStudio(id) {
   if (TS.id !== id || !TS.root) {
-    Object.assign(TS, { id, page: 'home', scene: 'home', sel: null, undo: [], redo: [] });
+    Object.assign(TS, { id, page: 'home', scene: 'home', sel: null, undo: [], redo: [], start: TE.json, peek: null, play: null, at: {}, openScope: '' });
     TS.multi.clear();
     TS.zoom = 1;
     document.body.classList.toggle('ts-wide', tsStored('wide') === 'on');
@@ -2058,24 +2135,21 @@ function themeStudio(id) {
         h('div', { class: 'ts-seg ts-classes', role: 'group', 'aria-label': T('ts_shape') }, ...Object.keys(TS_CLASSES).map((c) => h('button', {
           type: 'button', text: c, data: { cls: c, key: 'ts-cls-' + c }, title: TS_CLASSES[c].join('×'),
           on: { click: () => tsPickShape(c) } }))),
-        h('div', { class: 'ts-seg ts-zoom', role: 'group', 'aria-label': C(695, 'Zoom') },
-          h('button', { type: 'button', text: '−', title: C(695, 'Zoom') + ' −', data: { key: 'ts-zoom-out' }, on: { click: () => tsZoom(-1) } }),
-          h('button', { type: 'button', title: C(695, 'Zoom') + ' 100%', data: { key: 'ts-zoom-1' }, on: { click: () => tsZoom(0) } }, h('b', { text: '100%' })),
-          h('button', { type: 'button', text: '+', title: C(695, 'Zoom') + ' +', data: { key: 'ts-zoom-in' }, on: { click: () => tsZoom(1) } })),
         tool('ts-undo', T('ts_undo') + ' (Ctrl+Z)', icon('rotate-left'), 'ts-undo', () => tsUndo(false)),
         tool('ts-redo', T('ts_redo') + ' (Ctrl+Y)', icon('rotate-left', 'flip'), 'ts-redo', () => tsUndo(true)),
         h('span', { style: 'flex:1' }),
+        h('details', { class: 'ts-scenepick ts-issues', hidden: true }, h('summary', { 'data-key': 'ts-issues', title: T('ti_title'), 'aria-label': T('ti_title') }, icon('triangle-exclamation'), h('b', {})), h('div', { class: 'ts-pages' })),
         tsStatusBox ? tsStatusBox.box : null,
         h('button', { type: 'button', class: 'ts-sync', 'aria-label': T('ts_sync'), data: { key: 'ts-sync' }, on: { click: () => tsSetSync(!tsSyncOn()) } },
-          icon('tv'), h('span', { text: T('ts_sync') })),
+          icon('rotate'), h('span', { text: T('ts_sync') })),
         button(T('ts_send'), () => tsSend(), { icon: 'check', key: 'ts-send', cls: 'ts-send primary' }),
         more,
-        tool('ts-widebtn', C(530, 'Full Screen'), icon('desktop'), 'ts-wide', () => tsWide(!document.body.classList.contains('ts-wide'))),
+        tool('ts-widebtn', C(530, 'Full Screen'), icon('expand'), 'ts-wide', () => tsWide(!document.body.classList.contains('ts-wide'))),
         button(T('ts_try'), () => { tsSend(); tlMode('live'); }, { icon: 'tv', key: 'tl-mode-live', cls: 'ts-try' }),
         button(T('ts_back_canvas'), () => tlMode('shapes'), { icon: 'pen', key: 'tl-mode-shapes', cls: 'ts-back primary' })),
       h('div', { class: 'ts-body' },
         h('aside', { class: 'ts-left' }),
-        h('div', { class: 'ts-center' }, h('div', { class: 'ts-view' }), h('div', { class: 'ts-minis' })),
+        h('div', { class: 'ts-center' }, h('div', { class: 'ts-view' }), tsCanvasBar(), h('div', { class: 'ts-minis' })),
         h('aside', { class: 'ts-right' })));
     if (!TS.listening) {
     TS.listening = true;

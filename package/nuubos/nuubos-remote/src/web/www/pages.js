@@ -941,7 +941,7 @@ function teStatus() {
     box.replaceChildren(
       TE.busy ? icon('circle-notch', 'busy') : icon(TE.ok ? 'check' : 'circle-info'),
       h('span', { text: TE.busy ? T('te_saving') : TE.ok ? T('te_applied') : T('te_failed') }),
-      ...(TE.lines.length ? [h('pre', { class: 'te-lines', text: TE.lines.join('\n') })] : []));
+      ...(TE.lines.length ? [h('pre', { class: 'te-lines', text: TE.lines.map((l) => { const q = tsIssueOf(l); return (q ? T(q.kind) + ' · ' : '') + l; }).join('\n') })] : []));
   };
   paint();
   return { box, paint };

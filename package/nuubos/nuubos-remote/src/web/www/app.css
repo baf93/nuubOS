@@ -466,7 +466,7 @@ body.ts-wide .ts-left, body.ts-wide .ts-right { max-height: calc(100vh - 90px); 
 .ts-el > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; line-height: 1.1; }
 /* Bar items, hints and the cover: drawn by the console, a labelled
  * placeholder in the schematic view. */
-.ts-el.ts-piece { gap: 4px; justify-content: center; border: 1px dashed rgba(255, 255, 255, .35); border-radius: 6px; font-size: 11px; padding: 0 4px; }
+.ts-el.ts-piece { gap: 4px; justify-content: center; border: 1px dashed rgba(255, 255, 255, .35); border-radius: 6px; font-size: 11px; padding: 0; }
 .ts-el.ts-piece > .icon { margin: 0; flex: none; width: 14px; height: 14px; opacity: .8; }
 .ts-list { align-items: stretch; }
 .ts-list.ts-native { pointer-events: none; }
@@ -479,10 +479,11 @@ body.ts-wide .ts-left, body.ts-wide .ts-right { max-height: calc(100vh - 90px); 
 .ts-ph-details { display: flex; align-items: flex-start; }
 .ts-tag { position: absolute; top: 6px; left: 6px; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 700;
   background: rgba(0, 0, 0, .6); color: #fff; pointer-events: none; }
-.ts-bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 2%; padding: 0 3%; pointer-events: none; opacity: .75; }
-.ts-bar.bottom { justify-content: center; gap: 6%; }
-.ts-bar i { border-radius: 50%; flex: none; }
-.ts-bar b { border-radius: 3px; flex: none; opacity: .8; }
+.ts-bar { position: absolute; left: 0; right: 0; display: flex; align-items: center; padding: 0 2.5%; pointer-events: none; box-sizing: border-box; }
+.ts-barzone { flex: 1 1 0; display: flex; align-items: center; min-width: 0; }
+.ts-barzone.center { flex: 0 0 auto; justify-content: center; } .ts-barzone.right { justify-content: flex-end; }
+.ts-barzone .ts-el.ts-piece, .ts-el.ts-piece.real { border: 0; padding: 0; }
+.ts-batt { flex: none; display: block; } .ts-batt .icon { width: 100%; height: 100%; }
 .ts-guides { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .ts-guides i { position: absolute; background: #ff3ea5; }
 .ts-guides i.v { top: 0; bottom: 0; width: 1px; }
@@ -501,6 +502,10 @@ body.ts-wide .ts-left, body.ts-wide .ts-right { max-height: calc(100vh - 90px); 
 .ts-mini-shot.on { box-shadow: inset 0 0 0 2px var(--primary); color: var(--text); }
 .ts-stage.mini { pointer-events: none; border-radius: 5px; box-shadow: 0 0 0 1px var(--border); }
 .ts-stage.mini .ts-tag { display: none; }
+.ts-tag { opacity: 0; transition: opacity .12s; z-index: 3; }
+.ts-el[data-id]:hover > .ts-tag, .ts-el.sel > .ts-tag { opacity: 1; }
+.ts-band { opacity: 0; transition: opacity .12s; }
+.ts-stage.moving .ts-band { opacity: 1; }
 .ts-add { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .ts-addbtn { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px; border-radius: var(--md);
   background: var(--sc); font-size: 12.5px; font-weight: 600; text-align: center; }
@@ -511,6 +516,12 @@ body.ts-wide .ts-left, body.ts-wide .ts-right { max-height: calc(100vh - 90px); 
 .ts-layer:hover { background: var(--sc); }
 .ts-layer.on { background: var(--secondary-container); color: var(--on-secondary-container); }
 .ts-layer .icon { width: 15px; height: 15px; opacity: .8; }
+/* The name has the line; the buttons come under the picked one, the eye
+ * and the lock stay in sight while they say something. */
+.ts-layer { flex-wrap: wrap; } .ts-acts { display: contents; font-style: normal; }
+.ts-layer .ts-acts > .ts-mini { display: none; }
+.ts-layer .ts-acts > .ts-mini.ts-eye.off, .ts-layer .ts-acts > .ts-mini.ts-lock.on { display: grid; place-items: center; }
+.ts-layer.on .ts-acts { display: flex; flex: 1 0 100%; gap: 4px; justify-content: space-between; } .ts-layer.on .ts-acts > .ts-mini { display: grid; place-items: center; }
 .ts-layer span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ts-mini { width: 24px; height: 24px; border-radius: 6px; font-size: 10px; color: var(--text-secondary); text-align: center; }
 .ts-mini:hover:not(:disabled) { background: var(--sc-high); color: var(--text); }
@@ -523,7 +534,8 @@ body.ts-wide .ts-left, body.ts-wide .ts-right { max-height: calc(100vh - 90px); 
 .ts-shapes .ts-shape { width: 18px; height: 18px; }
 .ts-el.ts-words { display: flex; align-items: center; gap: 6px; overflow: hidden; }
 .ts-el .ts-avatar { border-radius: 22%; flex: none; }
-.ts-el .ts-face { border-radius: 50%; border: 2px solid; flex: none; box-sizing: border-box; }
+.ts-el .ts-face { position: relative; flex: none; } .ts-el .ts-face b { position: absolute; border-radius: 50%; box-sizing: border-box; }
+.ts-el .ts-chip { flex: none; display: grid; place-items: center; font-style: normal; font-weight: 800; line-height: 1; }
 .ts-band { position: absolute; left: 0; right: 0; border: 1px dashed color-mix(in srgb, var(--primary) 70%, transparent); background: color-mix(in srgb, var(--primary) 7%, transparent); pointer-events: none; z-index: 1; }
 .ts-band span { position: absolute; right: 4px; top: 2px; font-size: 10px; color: var(--primary); opacity: .85; text-transform: uppercase; letter-spacing: .04em; }
 .ts-elhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -693,7 +705,7 @@ body.ts-wide .ts-left, body.ts-wide .ts-right { max-height: calc(100vh - 90px); 
 /* Font picker: the catalogue in groups, a sample line in the pick. */
 .ts-fontpick { flex-wrap: wrap; }
 .ts-fontsel { flex: 1; min-width: 0; max-width: 100%; padding: 6px 8px; border-radius: 8px; background: var(--sc); color: var(--text); border: 1px solid var(--sc-high); }
-.ts-fontsample { flex-basis: 100%; margin-top: 6px; font-size: 18px; line-height: 1.3; color: var(--text); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ts-fontsample { flex-basis: 100%; margin-top: 6px; font-size: 18px; line-height: 1.3; color: var(--text); max-width: 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* A part the page keeps: the bin says why instead of deleting. */
 .ts-icon.danger.off { opacity: .45; }
 .ts-lines > i { display: block; opacity: .45; border-radius: 3px; }
@@ -716,7 +728,7 @@ body.ts-wide .ts-left, body.ts-wide .ts-right { max-height: calc(100vh - 90px); 
 .ts-sync:not(.on) .icon { opacity: .5; }
 @media (max-width: 1700px) { .ts-sync span { display: none; } }
 .ts-send[hidden] { display: none; }
-.ts.tl-live .ts-sync, .ts.tl-live .ts-send { display: none; }
+.ts.tl-live .ts-sync, .ts.tl-live .ts-send, .ts.tl-live .ts-cbar { display: none; }
 
 /* Card editor, full screen (themestudio.js tsCardFull). */
 body.ts-cf-open { overflow: hidden; }
@@ -736,3 +748,37 @@ body.ts-cf-open { overflow: hidden; }
 .ts-cf-cards { display: flex; align-items: flex-end; }
 .ts-cardfull .ts-card { box-shadow: 0 10px 40px #0008; }
 .ts-cf-col > * { min-width: 0; max-width: 100%; } .ts-cf-col .ts-fontpick { min-width: 0; overflow: hidden; }
+
+/* Theme Studio, on the canvas (themecanvas.js) */
+.ts-cbar { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.ts-cbar[hidden], .ts-playhint[hidden], .ts-issues[hidden], .ts-tab[hidden] { display: none; }
+.ts-cbtn { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 18px; background: var(--sc); color: var(--text); font-size: 13px; touch-action: none; user-select: none; }
+.ts-cbtn:hover:not(:disabled) { background: var(--sc-high); }
+.ts-cbtn:disabled { opacity: .35; cursor: default; }
+.ts-cbtn.on { background: var(--primary-container); color: var(--on-primary-container); }
+.ts-cbar .ts-zoom button { flex: none; min-width: 34px; font-variant-numeric: tabular-nums; }
+.ts-playhint { flex-basis: 100%; text-align: center; margin: 0; }
+.ts-playing .ts-stage:not(.mini) .ts-el { outline: none !important; cursor: pointer; }
+.ts-playing .ts-stage:not(.mini) .ts-el.locked { pointer-events: auto; }
+.ts-playing .ts-tag, .ts-playing .ts-band, .ts-playing .ts-stage:not(.mini) .ts-el.ov::after { display: none; }
+.ts-stage.peek { box-shadow: 0 0 0 3px var(--warning); }
+.ts-peek { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 6; padding: 4px 14px; border-radius: 14px; background: var(--warning); color: #000; font-size: 13px; font-weight: 700; }
+.ts-write { position: absolute; z-index: 7; box-sizing: border-box; margin: 0; padding: 0 2px; border: 0; border-radius: 3px; background: rgba(0, 0, 0, .35); outline: 2px solid var(--primary); min-width: 60px; min-height: 22px; }
+#ts-menu { position: fixed; z-index: 45; min-width: 210px; display: flex; flex-direction: column; padding: 6px; border-radius: var(--md); background: var(--sc-high); box-shadow: 0 12px 40px rgba(0, 0, 0, .6); }
+#ts-menu button { display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 12px; border-radius: 8px; color: var(--text); font-size: 14px; text-align: left; }
+#ts-menu button span { flex: 1; }
+#ts-menu button:hover:not(:disabled), #ts-menu button:focus { background: var(--sc-highest); outline: none; }
+#ts-menu button:disabled { opacity: .35; }
+#ts-menu .icon { width: 14px; height: 14px; }
+#ts-menu kbd { font: inherit; font-size: 12px; color: var(--text-dim); }
+.ts-tabs button { flex: 1; }
+.ts-tab { display: flex; flex-direction: column; gap: 10px; }
+.ts-issues summary { padding: 0 12px; background: var(--sc); color: var(--warning); }
+.ts-issues.bad summary { background: var(--error-container); color: var(--on-error-container); }
+.ts-issues .ts-pages { left: auto; right: 0; grid-template-columns: 1fr; width: min(420px, 90vw); max-height: 60vh; overflow-y: auto; }
+.ts-issues h3 { margin: 4px 8px; font-size: 13px; color: var(--text-secondary); }
+.ts-issue { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 10px; background: var(--sc); border-left: 3px solid var(--warning); }
+.ts-issue.bad { border-left-color: var(--danger, #ff6b6b); }
+.ts-issue-go { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; color: var(--text); font-size: 13px; }
+.ts-issue-go span { color: var(--text-secondary); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.ts-top .te-lines { display: none; }
