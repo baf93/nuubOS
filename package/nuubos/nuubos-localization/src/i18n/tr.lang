@@ -1386,7 +1386,7 @@
 1385=TERMİNAL
 1386=Terminalden çık
 1387=Terminal açılamadı
-1388=Güç düğmesiyle uyku
+1388=Güç düğmesi
 1389=Güç menüsü için güç düğmesini basılı tutun.
 1390=Güç düğmesi güç menüsünü açar.
 1391=Hızlı Menüde RetroArch
@@ -1607,3 +1607,6 @@
 1610=Başka Klasör…
 1611=Zaten eşitlenen başka bir klasör bunu içeriyor ya da bunun içinde. Önce onu kapat.
 1612=Eşitlemeyi durdur (dosyalar kalır)
+1613=Güç menüsü
+1614=Açılışta son oyuna devam et
+1615=Kapatırken çalışan oyunu yeniden açar. Ana ekranda kalmak için açılışta herhangi bir düğmeye bas.

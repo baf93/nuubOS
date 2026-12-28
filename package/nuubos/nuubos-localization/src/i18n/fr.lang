@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Quitter le terminal
 1387=Impossible d'ouvrir le terminal
-1388=Appuyer sur Marche pour la veille
+1388=Bouton d'alimentation
 1389=Maintenez le bouton d'alimentation pour le menu alimentation.
 1390=Le bouton d'alimentation ouvre le menu alimentation.
 1391=RetroArch dans le Menu rapide
@@ -1607,3 +1607,6 @@
 1610=Un autre dossier…
 1611=Un autre dossier déjà synchronisé le contient ou s'y trouve. Désactivez-le d'abord.
 1612=Arrêter la synchronisation (les fichiers restent)
+1613=Menu alimentation
+1614=Reprendre le dernier jeu au démarrage
+1615=Rouvre le jeu en cours lors de l'extinction. Appuyez sur un bouton au démarrage pour rester sur l'accueil.

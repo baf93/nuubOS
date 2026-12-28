@@ -1386,7 +1386,7 @@
 1385=TERMINÁL
 1386=Kilépés a terminálból
 1387=A terminált nem sikerült megnyitni
-1388=Bekapcsológomb: alvás
+1388=Bekapcsológomb
 1389=Tartsa lenyomva a bekapcsológombot az energiamenühöz.
 1390=A bekapcsológomb megnyitja az energiamenüt.
 1391=RetroArch a Gyorsmenüben
@@ -1607,3 +1607,6 @@
 1610=Másik mappa…
 1611=Egy másik, már szinkronizált mappa tartalmazza, vagy benne van. Előbb azt kapcsold ki.
 1612=Szinkronizálás leállítása (a fájlok maradnak)
+1613=Energiamenü
+1614=Utolsó játék folytatása induláskor
+1615=Újra megnyitja a kikapcsoláskor futó játékot. Induláskor nyomj meg egy gombot, hogy a kezdőképernyőn maradj.

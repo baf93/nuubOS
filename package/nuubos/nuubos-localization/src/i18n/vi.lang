@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Thoát Terminal
 1387=Không thể mở Terminal
-1388=Nhấn nút nguồn để ngủ
+1388=Nút nguồn
 1389=Giữ nút nguồn để mở menu nguồn.
 1390=Nút nguồn mở menu nguồn.
 1391=RetroArch trong Menu nhanh
@@ -1607,3 +1607,6 @@
 1610=Thư mục khác…
 1611=Một thư mục khác đang đồng bộ chứa nó hoặc nằm trong nó. Hãy tắt thư mục đó trước.
 1612=Ngừng đồng bộ (tệp vẫn giữ nguyên)
+1613=Menu nguồn
+1614=Tiếp tục trò chơi gần nhất khi khởi động
+1615=Mở lại trò chơi đang chạy khi tắt máy. Nhấn nút bất kỳ khi khởi động để ở lại Màn hình chính.

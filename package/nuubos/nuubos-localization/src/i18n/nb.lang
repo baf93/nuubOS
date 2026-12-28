@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Avslutt terminalen
 1387=Terminalen kunne ikke åpnes
-1388=Av/på-knappen gir hvilemodus
+1388=Av/på-knapp
 1389=Hold inne av/på-knappen for strømmenyen.
 1390=Av/på-knappen åpner strømmenyen.
 1391=RetroArch i Hurtigmenyen
@@ -1607,3 +1607,6 @@
 1610=En annen mappe…
 1611=En annen mappe som allerede synkroniseres, inneholder den eller ligger i den. Slå den av først.
 1612=Stopp synkronisering (filene blir)
+1613=Strømmeny
+1614=Fortsett siste spill ved oppstart
+1615=Åpner spillet som kjørte da konsollen ble slått av. Trykk på en knapp ved oppstart for å bli på Hjem.

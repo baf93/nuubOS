@@ -2367,6 +2367,61 @@ pub fn warm_start(ui: &HomeWindow) {
     ui.set_library_known(true);
 }
 
+/* Continue Last Game at Start (Settings → Gaming, off by default): the game a
+ * Power Off closed opens again by itself. nuubos-emud keeps it and gives it out
+ * once (LAST_GAME). A button pressed on Home meanwhile keeps Home; after the
+ * user picker it is that user's game or nothing. A game that does not turn up
+ * (its card is out) is let go without a word. */
+pub static START_TOUCHED: AtomicBool = AtomicBool::new(false);
+/* libraryd itself has answered: the snapshot kept for the start (warm_start)
+ * shows a games card that may not be mounted yet. */
+static LIVE_SNAPSHOT: AtomicBool = AtomicBool::new(false);
+const LAST_GAME_WAIT: Duration = Duration::from_secs(20);
+/* One try per start of the console, not per start of nuubUI. */
+const LAST_GAME_TRIED: &str = "/run/nuubos/last-game-tried";
+
+pub fn resume_last_game(ui: &HomeWindow, picker: std::sync::Arc<AtomicBool>) {
+    if std::fs::OpenOptions::new().write(true).create_new(true).open(LAST_GAME_TRIED).is_err() {
+        return;
+    }
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        crate::warm::wait_for(EMULATION_SOCKET);
+        while picker.load(Ordering::SeqCst) || !crate::USERS_KNOWN.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(100));
+        }
+        let id = loop {
+            match emulation_command("LAST_GAME") {
+                Ok(reply) if reply.trim() == "ERR wait" => thread::sleep(Duration::from_millis(200)),
+                Ok(reply) => match reply.trim().strip_prefix("OK ") {
+                    Some(id) => break id.to_owned(),
+                    None => return,
+                },
+                Err(_) => return,
+            }
+        };
+        let end = std::time::Instant::now() + LAST_GAME_WAIT;
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        while std::time::Instant::now() < end && !done.load(Ordering::SeqCst) {
+            if START_TOUCHED.load(Ordering::SeqCst) {
+                eprintln!("home: last game not opened, a button was pressed");
+                return;
+            }
+            if LIVE_SNAPSHOT.load(Ordering::SeqCst) {
+                let (weak, id, done) = (weak.clone(), id.clone(), done.clone());
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    let there = STATE.with(|st| st.borrow().snap.recent.iter().any(|g| g.id == id && g.available));
+                    if there && !START_TOUCHED.load(Ordering::SeqCst) && !done.swap(true, Ordering::SeqCst) {
+                        launch_by_id(&ui, &id, true);
+                    }
+                });
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    });
+}
+
 pub fn start_library_listener(ui: &HomeWindow) {
     let weak = ui.as_weak();
     thread::spawn(move || loop {
@@ -2390,6 +2445,7 @@ pub fn start_library_listener(ui: &HomeWindow) {
                             if let Some(ui) = weak.upgrade() {
                                 apply_snapshot(&ui, snap);
                                 SNAPSHOT_SEEN.store(true, Ordering::SeqCst);
+                                LIVE_SNAPSHOT.store(true, Ordering::SeqCst);
                                 ui.set_library_known(true);
                             }
                         });

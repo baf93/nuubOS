@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Terminal afsluiten
 1387=De terminal kon niet worden geopend
-1388=Aan/uit-knop voor slaapstand
+1388=Aan/uit-knop
 1389=Houd de aan/uit-knop ingedrukt voor het energiemenu.
 1390=De aan/uit-knop opent het energiemenu.
 1391=RetroArch in het Snelmenu
@@ -1607,3 +1607,6 @@
 1610=Andere map…
 1611=Een andere map die al synchroniseert bevat deze of zit erin. Zet die eerst uit.
 1612=Stoppen met synchroniseren (bestanden blijven)
+1613=Energiemenu
+1614=Laatste spel hervatten bij het opstarten
+1615=Opent het spel dat liep bij het uitschakelen opnieuw. Druk bij het opstarten op een knop om op Home te blijven.

@@ -961,7 +961,8 @@ fn main() {
         ("system_lid_end", Box::new(|ui| { ui.set_system_lid_present(false); ui.set_system_lid_wake(true); ui.set_system_hdmi_5v_supported(false); ui.set_system_hdmi_5v(false); ui.set_system_index(0); ui.set_system_scroll_offset(0); })),
         ("power_quick", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_system_hypersleep(false); ui.set_power_index(3); ui.set_power_scroll_offset(0); })),
         ("rumble", Box::new(|ui| { ui.set_settings_open(true); ui.set_cast_available(false); ui.set_settings_selected_index(2); ui.set_rumble_supported(true); ui.set_rumble_mode("light".into()); ui.set_settings_view(10); ui.set_controllers_menu_index(4); ui.set_controllers_menu_scroll_offset(1); })),
-        ("power_key", Box::new(|ui| { ui.set_settings_open(true); ui.set_system_hypersleep(true); ui.set_system_power_key_sleep(true); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_power_index(4); ui.set_power_scroll_offset(1); })),
+        ("power_key", Box::new(|ui| { ui.set_settings_open(true); ui.set_system_hypersleep(true); ui.set_system_power_key_sleep(1); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_power_index(4); ui.set_power_scroll_offset(1); })),
+        ("power_key_off", Box::new(|ui| { ui.set_settings_open(true); ui.set_system_hypersleep(true); ui.set_system_power_key_sleep(2); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_power_index(4); ui.set_power_scroll_offset(1); })),
         ("power_devices", Box::new(|ui| { ui.set_settings_open(true); ui.set_system_hypersleep(true); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_system_charge_limit_supported(false); ui.set_power_index(7); ui.set_power_scroll_offset(5); })),
         ("controllers", Box::new(|ui| { ui.set_settings_selected_index(2); ui.set_settings_view(0); })),
         ("lighting", Box::new(|ui| {

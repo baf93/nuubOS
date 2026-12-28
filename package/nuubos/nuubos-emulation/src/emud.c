@@ -239,6 +239,9 @@
 #endif
 #ifndef STATE_USERS
 #define STATE_USERS "/state/users"
+#ifndef LAST_GAME_FILE
+#define LAST_GAME_FILE "/state/cache/last-game"
+#endif
 #endif
 #define GAME_SETTINGS_SUBDIR "appdata/nuubos-emulation/games"
 /* System Settings (GitHub #12): the same keys for every game of a system. */
@@ -312,6 +315,7 @@ enum pending_kind {
  *   quiet_notifications only important notifications (warnings, errors)
  *                 while a game runs (off by default, user decision
  *                 2026-12-13); the Quick Menu filters its cards
+ *   resume_at_start the game a Power Off closed opens at the next start
  *   menu_on_sleep going to sleep during a game opens the Quick Menu, so
  *                 the game waits paused at the wake (off by default;
  *                 Discord TraceFractal 2026-12-14, nightly 4)
@@ -401,6 +405,7 @@ struct emu_settings {
 	bool retroarch_menu;
 	bool quiet_notifications;
 	bool menu_on_sleep;
+	bool resume_at_start;
 	char hotkey[HK_COUNT][16];
 };
 
@@ -3612,7 +3617,7 @@ static bool settings_set(struct emu_settings *e, const char *key, const char *v)
 	if (!strcmp(key, "boot_screens") || !strcmp(key, "slot_rotation") ||
 	    !strcmp(key, "bezels") || !strcmp(key, "crt") || !strcmp(key, "overlay") ||
 	    !strcmp(key, "retroarch_menu") || !strcmp(key, "quiet_notifications") ||
-	    !strcmp(key, "menu_on_sleep")) {
+	    !strcmp(key, "menu_on_sleep") || !strcmp(key, "resume_at_start")) {
 		if (strcmp(v, "0") && strcmp(v, "1"))
 			return false;
 		if (!strcmp(key, "boot_screens"))
@@ -3629,6 +3634,8 @@ static bool settings_set(struct emu_settings *e, const char *key, const char *v)
 			e->quiet_notifications = flag;
 		else if (!strcmp(key, "menu_on_sleep"))
 			e->menu_on_sleep = flag;
+		else if (!strcmp(key, "resume_at_start"))
+			e->resume_at_start = flag;
 		else
 			e->overlay = flag;
 		return true;
@@ -3711,11 +3718,11 @@ static size_t format_settings(const struct emu_settings *e, char *out, size_t si
 			 "boot_screens=%d\nslots=%d\nslot_rotation=%d\n"
 			 "save_sort=%s\nstate_sort=%s\nbezels=%d\ncrt=%d\n"
 			 "position=%s\noverlay=%d\noverlay_items=%s\nretroarch_menu=%d\n"
-			 "quiet_notifications=%d\nmenu_on_sleep=%d\n",
+			 "quiet_notifications=%d\nmenu_on_sleep=%d\nresume_at_start=%d\n",
 			 e->boot_screens, e->slots, e->slot_rotation,
 			 e->save_sort, e->state_sort, e->bezels, e->crt,
 			 e->position, e->overlay, e->overlay_items, e->retroarch_menu,
-			 e->quiet_notifications, e->menu_on_sleep);
+			 e->quiet_notifications, e->menu_on_sleep, e->resume_at_start);
 
 	len = n < 0 ? 0 : (size_t)n < size ? (size_t)n : size - 1;
 	for (int i = 0; i < HK_COUNT && len < size; i++) {
@@ -7843,6 +7850,69 @@ static void request_quit(void)
 	notify_subscribers();
 }
 
+/* Continue Last Game at Start (user, 2026-12-27; off by default): the game a
+ * Power Off closes, for nuubUI at the next start (LAST_GAME). One line for the
+ * console, "<user>\t<game>", not one per user: whoever comes in, it is good
+ * for one start only. */
+static void remember_last_game(void)
+{
+	FILE *fp;
+
+	(void)unlink(LAST_GAME_FILE);
+	if (session.state == SESSION_IDLE || session.menu || session.splore ||
+	    !session.game[0] || session.netplay != NET_OFF ||
+	    !session.settings.resume_at_start)
+		return;
+	fp = fopen(LAST_GAME_FILE, "w");
+	if (!fp) {
+		log_msg("emud: last game not kept: %s", strerror(errno));
+		return;
+	}
+	fprintf(fp, "%s\t%s\n", session.user, session.game);
+	(void)fflush(fp);
+	(void)fsync(fileno(fp));
+	fclose(fp);
+}
+
+/* LAST_GAME: "OK <game>" once after the Power Off that closed it, if it was
+ * the active user's and the setting is still on. Forgotten before it starts:
+ * a game that hangs the console cannot do it again. */
+static void last_game(struct client *c)
+{
+	struct emu_settings e;
+	char line[256] = "", user[64], out[128];
+	char *game;
+	FILE *fp;
+
+	/* The user picker is still open: ask again. */
+	if (!read_active_user(user, sizeof(user))) {
+		reply(c, "ERR wait\n");
+		return;
+	}
+	fp = fopen(LAST_GAME_FILE, "r");
+	if (fp) {
+		if (!fgets(line, sizeof(line), fp))
+			line[0] = '\0';
+		fclose(fp);
+		(void)unlink(LAST_GAME_FILE);
+		sync();
+	}
+	line[strcspn(line, "\n")] = '\0';
+	game = strchr(line, '\t');
+	if (!game) {
+		reply(c, "ERR none\n");
+		return;
+	}
+	*game++ = '\0';
+	load_settings(user, &e);
+	if (strcmp(line, user) || !*game || !e.resume_at_start) {
+		reply(c, "ERR none\n");
+		return;
+	}
+	snprintf(out, sizeof(out), "OK %.100s\n", game);
+	reply(c, out);
+}
+
 /* A PRE_POWER hook waits for the automatic state (and, before
  * restart/poweroff, for RetroArch to exit and write its save files). */
 static void finish_power_wait(void)
@@ -8846,6 +8916,7 @@ static void handle_settings(struct client *c, const char *key, const char *value
 	session.settings.retroarch_menu = e.retroarch_menu;
 	session.settings.quiet_notifications = e.quiet_notifications;
 	session.settings.menu_on_sleep = e.menu_on_sleep;
+	session.settings.resume_at_start = e.resume_at_start;
 	if (!strncmp(key, "hotkey_", 7))
 		send_hotkeys();
 	session.overlay_tick_ms = monotonic_ms();
@@ -9530,12 +9601,16 @@ static void handle_command(struct client *c, char *line)
 		session.quit_requested = true;
 		if (session.pending == PENDING_NONE)
 			request_quit();
+	} else if (!strcmp(line, "LAST_GAME")) {
+		last_game(c);
 	} else if (!strcmp(line, "PRE_POWER") && arg) {
 		if (strcmp(arg, "sleep") && strcmp(arg, "restart") &&
 		    strcmp(arg, "poweroff")) {
 			reply(c, "ERR action\n");
 			return;
 		}
+		if (!strcmp(arg, "poweroff"))
+			remember_last_game();
 		if (session.state == SESSION_IDLE) {
 			reply(c, "OK\n");
 			return;

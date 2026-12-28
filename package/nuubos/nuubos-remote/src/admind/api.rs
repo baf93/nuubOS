@@ -321,7 +321,7 @@ fn job(kind: &str, args: &[&str]) -> R {
 }
 
 fn emu_key(k: &str) -> Result<String, String> {
-    let fixed = ["boot_screens", "slots", "slot_rotation", "save_sort", "state_sort", "bezels", "crt", "position", "overlay", "overlay_items", "retroarch_menu", "quiet_notifications", "menu_on_sleep"];
+    let fixed = ["boot_screens", "slots", "slot_rotation", "save_sort", "state_sort", "bezels", "crt", "position", "overlay", "overlay_items", "retroarch_menu", "quiet_notifications", "menu_on_sleep", "resume_at_start"];
     if fixed.contains(&k) || (k.starts_with("hotkey_") && token(k).is_ok()) {
         Ok(k.to_owned())
     } else {
@@ -344,7 +344,7 @@ pub fn action(b: &Value) -> R {
         "system.hypersleep" => { sock_ok("systemd", &format!("SET HYPERSLEEP {}", one_of(&a("v"), &["0", "1"])?))?; ok() }
         "system.faststartup" => { sock_ok("systemd", &format!("SET FAST_STARTUP {}", one_of(&a("v"), &["0", "1"])?))?; ok() }
         "system.poweronhold" => { sock_ok("systemd", &format!("SET POWER_ON_HOLD {}", one_of(&a("v"), &["128", "512", "1000", "2000"])?))?; ok() }
-        "system.powerkeysleep" => { sock_ok("systemd", &format!("SET POWER_KEY_SLEEP {}", one_of(&a("v"), &["0", "1"])?))?; ok() }
+        "system.powerkeysleep" => { sock_ok("systemd", &format!("SET POWER_KEY_SLEEP {}", one_of(&a("v"), &["0", "1", "2"])?))?; ok() }
         "system.lidwake" => { sock_ok("systemd", &format!("SET LID_WAKE {}", one_of(&a("v"), &["0", "1"])?))?; ok() }
         "system.textsize" => { sock_ok("systemd", &format!("SET TEXT_SIZE {}", one_of(&a("v"), &["0", "1", "2"])?))?; ok() }
         "system.hdmi5v" => { sock_ok("systemd", &format!("SET HDMI_5V {}", one_of(&a("v"), &["0", "1"])?))?; ok() }

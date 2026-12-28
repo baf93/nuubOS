@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Închide terminalul
 1387=Terminalul nu a putut fi deschis
-1388=Butonul de pornire adoarme
+1388=Butonul de pornire
 1389=Țineți apăsat butonul de pornire pentru meniul de alimentare.
 1390=Butonul de pornire deschide meniul de alimentare.
 1391=RetroArch în Meniul rapid
@@ -1607,3 +1607,6 @@
 1610=Alt dosar…
 1611=Alt dosar deja sincronizat îl conține sau se află în el. Dezactivează-l mai întâi pe acela.
 1612=Oprește sincronizarea (fișierele rămân)
+1613=Meniul de alimentare
+1614=Continuă ultimul joc la pornire
+1615=Redeschide jocul care rula la oprire. Apasă orice buton la pornire pentru a rămâne pe ecranul principal.

@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Afslut terminal
 1387=Terminalen kunne ikke åbnes
-1388=Tænd/sluk-knappen giver dvale
+1388=Tænd/sluk-knap
 1389=Hold tænd/sluk-knappen inde for strømmenuen.
 1390=Tænd/sluk-knappen åbner strømmenuen.
 1391=RetroArch i Hurtigmenuen
@@ -1607,3 +1607,6 @@
 1610=En anden mappe…
 1611=En anden mappe, der allerede synkroniseres, indeholder den eller ligger i den. Slå den fra først.
 1612=Stop synkronisering (filerne bliver)
+1613=Strømmenu
+1614=Fortsæt seneste spil ved start
+1615=Åbner spillet, der kørte ved slukning, igen. Tryk på en knap ved start for at blive på Hjem.

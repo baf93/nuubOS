@@ -101,7 +101,7 @@ struct config_state {
     int charge_limit;           /* 80..100 %, 100=off */
     bool hypersleep;            /* sleep with the SoC off (default) */
     bool fast_startup;          /* cold starts reuse the DRAM training (experimental, on) */
-    bool power_key_sleep;       /* power key: press = Sleep, hold = power menu */
+    int power_key_sleep;        /* power key pressed: 0 power menu, 1 Sleep, 2 Power Off (1, 2: held = power menu) */
     bool lid_wake;              /* clamshells: a lid-close sleep opens with the lid */
     bool hdmi_5v;               /* 5 V on the HDMI pin on battery (adapters), off */
     int power_on_hold;          /* ms the power key is held to start: 128, 512, 1000, 2000 */
@@ -322,7 +322,7 @@ static int atomic_save_config(const struct config_state *cfg)
     fprintf(f, "CHARGE_LIMIT=%d\n", cfg->charge_limit);
     fprintf(f, "HYPERSLEEP=%d\n", cfg->hypersleep ? 1 : 0);
     fprintf(f, "FAST_START=%d\n", cfg->fast_startup ? 1 : 0);
-    fprintf(f, "POWER_KEY_SLEEP=%d\n", cfg->power_key_sleep ? 1 : 0);
+    fprintf(f, "POWER_KEY_SLEEP=%d\n", cfg->power_key_sleep);
     fprintf(f, "LID_WAKE=%d\n", cfg->lid_wake ? 1 : 0);
     fprintf(f, "HDMI_5V=%d\n", cfg->hdmi_5v ? 1 : 0);
     fprintf(f, "POWER_ON_HOLD=%d\n", cfg->power_on_hold);
@@ -360,7 +360,7 @@ static void config_defaults(struct config_state *cfg)
     cfg->fast_startup = true;
     /* On (user decision 2026-10-27, EPIC-045): a press sleeps, a hold
      * opens the power menu. */
-    cfg->power_key_sleep = true;
+    cfg->power_key_sleep = 1;
     /* On (user decision 2026-11-10): opening a clamshell wakes it, as
      * users expect; that sleep keeps the SoC powered (~3-4 %/h). */
     cfg->lid_wake = true;
@@ -423,7 +423,7 @@ static void load_config(struct config_state *cfg)
              * everyone while it was off by default, so it is not a choice. */
             cfg->fast_startup = strcmp(val, "0") != 0;
         } else if (!strcmp(key, "POWER_KEY_SLEEP")) {
-            cfg->power_key_sleep = strcmp(val, "0") != 0;
+            cfg->power_key_sleep = !strcmp(val, "0") ? 0 : !strcmp(val, "2") ? 2 : 1;
         } else if (!strcmp(key, "LID_WAKE")) {
             cfg->lid_wake = strcmp(val, "0") != 0;
         } else if (!strcmp(key, "HDMI_5V")) {
@@ -1637,7 +1637,7 @@ static void reply_status(int fd, const struct runtime_state *st)
         charge_limit_path() ? 1 : 0,
         st->cfg.hypersleep ? 1 : 0,
         st->cfg.fast_startup ? 1 : 0,
-        st->cfg.power_key_sleep ? 1 : 0,
+        st->cfg.power_key_sleep,
         st->cfg.lid_wake ? 1 : 0,
         st->cfg.hdmi_5v ? 1 : 0,
         hdmi_5v_supported() ? 1 : 0,
@@ -1795,8 +1795,8 @@ static void handle_command(struct client *c, struct runtime_state *st, const cha
         (void)write_all(c->fd,"OK\n"); notify_subscribers(); return;
     }
     if(sscanf(line,"SET POWER_KEY_SLEEP %d",&x)==1){
-        if(x!=0 && x!=1){(void)write_all(c->fd,"ERR invalid value\n");return;}
-        st->cfg.power_key_sleep=x==1;
+        if(x<0 || x>2){(void)write_all(c->fd,"ERR invalid value\n");return;}
+        st->cfg.power_key_sleep=x;
         if(atomic_save_config(&st->cfg)!=0){(void)write_all(c->fd,"ERR persist failed\n");return;}
         (void)write_all(c->fd,"OK\n"); notify_subscribers(); return;
     }

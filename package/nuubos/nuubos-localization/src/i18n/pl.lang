@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Zamknij terminal
 1387=Nie udało się otworzyć terminala
-1388=Przycisk zasilania usypia
+1388=Przycisk zasilania
 1389=Przytrzymaj przycisk zasilania, aby otworzyć menu zasilania.
 1390=Przycisk zasilania otwiera menu zasilania.
 1391=RetroArch w Szybkim menu
@@ -1607,3 +1607,6 @@
 1610=Inny folder…
 1611=Inny synchronizowany już folder go zawiera lub znajduje się w nim. Najpierw go wyłącz.
 1612=Przestań synchronizować (pliki zostają)
+1613=Menu zasilania
+1614=Wznów ostatnią grę po uruchomieniu
+1615=Otwiera ponownie grę, która działała przy wyłączaniu. Naciśnij dowolny przycisk przy starcie, aby zostać na ekranie głównym.

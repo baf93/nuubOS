@@ -1046,7 +1046,12 @@ fn refresh_switch_user(ui: &QuickMenuWindow) {
     );
 }
 
-fn switch_user_available()->bool{let c=fs::read_to_string(UI_CONTEXT).unwrap_or_default();if !matches!(c.trim(),"home"|"settings"){return false;}let Ok(r)=users_command("STATUS") else{return false;};r.lines().find_map(|l|l.strip_prefix("count=")).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0)>1}
+/* Switch User belongs to every page of nuubUI: the applications' pages (KOReader,
+ * PortMaster, Moonlight...) write their own name as the context, and Home leaves
+ * them when the picker opens. Not over the screens that own the console, nor over
+ * Start Game (the page of one user's saves). */
+fn context_takes_switch_user(c:&str)->bool{!matches!(c.trim(),""|"user-picker"|"oob"|"safe-mode"|"operation"|"start-game")}
+fn switch_user_available()->bool{if !context_takes_switch_user(&fs::read_to_string(UI_CONTEXT).unwrap_or_default()){return false;}let Ok(r)=users_command("STATUS") else{return false;};r.lines().find_map(|l|l.strip_prefix("count=")).and_then(|v|v.parse::<i32>().ok()).unwrap_or(0)>1}
 
 fn lifecycle_action(action: &'static str) -> Result<(), Box<dyn std::error::Error>> {
     let command = match action {
@@ -1284,11 +1289,25 @@ fn refresh_system_profile(ui: &QuickMenuWindow) {
     }
 }
 
-/* nuubos-systemd power_key_sleep, read at each power key press. */
-fn power_key_sleeps() -> bool {
-    system_command("STATUS")
-        .map(|reply| reply.lines().any(|line| line == "power_key_sleep=1"))
-        .unwrap_or(false)
+/* What a press of the power key does (nuubos-systemd power_key_sleep, read at
+ * each press); holding it opens the power menu with Sleep and PowerOff. */
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PowerPress { Menu, Sleep, PowerOff }
+
+fn power_press_of(status: &str) -> PowerPress {
+    match status.lines().find_map(|line| line.strip_prefix("power_key_sleep=")) {
+        Some("1") => PowerPress::Sleep,
+        Some("2") => PowerPress::PowerOff,
+        _ => PowerPress::Menu,
+    }
+}
+
+fn power_press() -> PowerPress {
+    /* Never off in the middle of an update or a restore. */
+    match system_command("STATUS").map(|reply| power_press_of(&reply)).unwrap_or(PowerPress::Menu) {
+        PowerPress::PowerOff if operation_screen() => PowerPress::Menu,
+        press => press,
+    }
 }
 
 fn cycle_system_profile(ui: &QuickMenuWindow, delta: i32) {
@@ -7179,6 +7198,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut brightness_dirty = false;
     /* Press Power to Sleep: when a held power key opens the Power OSD. */
     let mut power_hold: Option<Instant> = None;
+    let mut power_does = PowerPress::Menu;
     /* Nothing on the menu's layer since: it rests (kms.rs). */
     let mut rest: Option<Instant> = Some(Instant::now() + Duration::from_secs(3));
     /* Taken from the channel, not handled yet. */
@@ -7213,8 +7233,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut toast_dirty = false;
         let mut hud_dirty = false;
 
-        /* Press Power to Sleep (user request 2026-10-26): the press only
-         * starts the hold; a release before POWER_HOLD_MS sleeps, the hold
+        /* Power Button (user requests 2026-10-26 and 2026-12-27): the press only
+         * starts the hold; a release before POWER_HOLD_MS sleeps or switches
+         * off, whichever was chosen, the hold
          * opens the Power OSD through the ordinary power press below. With
          * the switch off, in Media Screen Off, during the lifecycle curtain
          * or the closing screen and with the Power OSD open (power closes
@@ -7223,11 +7244,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let event = match event {
             Some(AppEvent::Input(input)) if input.action == "power" => {
                 if input.pressed {
+                    power_does = power_press();
                     let plain = fs::metadata(SCREEN_OFF_FILE).is_ok()
                         || ui.get_lifecycle_active()
                         || ui.get_closing_active()
                         || (mapped && ui.get_power_osd_open())
-                        || !power_key_sleeps();
+                        || power_does == PowerPress::Menu;
                     if plain {
                         Some(AppEvent::Input(input))
                     } else {
@@ -7248,7 +7270,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             other => other,
         };
 
-        if power_sleep {
+        if power_sleep && power_does == PowerPress::PowerOff {
+            /* As the power menu's Power Off: the game is saved and closed
+             * by the central lifecycle path. */
+            append_action_log("action=poweroff phase=power-key-release");
+            if keyboard.visible {
+                hide_keyboard(&ui, &mut keyboard);
+            }
+            end_session(false, &ui, &mut notifier, &mut brightness_dirty, &mut queue, &mut state, &qh, &conn)?;
+        } else if power_sleep {
             /* As the Quick Menu's Sleep row: every surface down first,
              * then the canonical suspend helper; the key is already up. */
             append_action_log("action=sleep phase=power-key-release");
@@ -7744,4 +7774,25 @@ pub fn start_inside(card: std::os::fd::OwnedFd) {
         if let Err(error) = run() { eprintln!("quick-menu: fatal={error}"); }
     });
     if let Err(error) = started { eprintln!("quick-menu: {error}"); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{context_takes_switch_user, power_press_of, PowerPress};
+    #[test]
+    fn switch_user_on_every_page() {
+        for c in ["home\n", "settings", "koreader", "portmaster", "moonlight", "steamlink", "netplay"] {
+            assert!(context_takes_switch_user(c), "{c}");
+        }
+        for c in ["", "user-picker\n", "oob", "safe-mode", "operation", "start-game"] {
+            assert!(!context_takes_switch_user(c), "{c}");
+        }
+    }
+    #[test]
+    fn what_the_power_key_does() {
+        assert_eq!(power_press_of("a=1\npower_key_sleep=1\n"), PowerPress::Sleep);
+        assert_eq!(power_press_of("power_key_sleep=2\n"), PowerPress::PowerOff);
+        assert_eq!(power_press_of("power_key_sleep=0\n"), PowerPress::Menu);
+        assert_eq!(power_press_of(""), PowerPress::Menu);
+    }
 }

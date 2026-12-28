@@ -1761,7 +1761,8 @@ page('gaming', 'settings', () => C(702, 'Gaming'), async (path) => {
     row({ key: 'ov', title: C(774, 'Performance Overlay'), value: on01(emu.overlay) ? C(222, 'On') : C(54, 'Off'), chevron: true, on: () => go('gaming/overlay') }),
     row({ key: 'ramenu', title: C(1391, 'RetroArch in the Quick Menu'), detail: C(1392, "Opens RetroArch's own menu during a game"), toggle: on01(emu.retroarch_menu), set: (v) => set('retroarch_menu', v ? '1' : '0') }),
     row({ key: 'quietnotify', title: C(1519, 'Only Important Notifications'), detail: C(1520, 'While you play, only warnings such as low battery are shown'), toggle: on01(emu.quiet_notifications), set: (v) => set('quiet_notifications', v ? '1' : '0') }),
-    row({ key: 'menusleep', title: C(1538, 'Quick Menu on Sleep'), detail: C(1539, 'Sleeping during a game opens the Quick Menu, so the game waits paused'), toggle: on01(emu.menu_on_sleep), set: (v) => set('menu_on_sleep', v ? '1' : '0') }))];
+    row({ key: 'menusleep', title: C(1538, 'Quick Menu on Sleep'), detail: C(1539, 'Sleeping during a game opens the Quick Menu, so the game waits paused'), toggle: on01(emu.menu_on_sleep), set: (v) => set('menu_on_sleep', v ? '1' : '0') }),
+    row({ key: 'resumestart', title: C(1614, 'Continue Last Game at Start'), detail: C(1615, 'Reopens the game that was running at Power Off. Press any button at the start to stay on Home.'), toggle: on01(emu.resume_at_start), set: (v) => set('resume_at_start', v ? '1' : '0') }))];
   return { title: C(702, 'Gaming'), nodes, topics: ['emu_settings', 'ra', 'sync'] };
 });
 
@@ -1946,6 +1947,7 @@ const BATTERY_HEALTH = { good: [820, 'Good'], overheat: [821, 'Overheating'], co
 
 page('power', 'settings', () => C(813, 'Power'), async () => {
   const [s, st, c, b] = await Promise.all([get('system'), get('status'), get('controllers').catch(() => ({ devices: [] })), get('bluetooth').catch(() => ({ devices: [] }))]);
+  const pressLabel = (v) => v === '2' ? C(58, 'Power Off') : v === '0' ? C(1613, 'Power Menu') : C(189, 'Sleep');
   const holdLabel = (ms) => (Number(ms) < 1000 ? ms + ' ms' : Number(ms) / 1000 + ' s');
   const health = BATTERY_HEALTH[(st.BATTERY_HEALTH || '').toLowerCase()];
   const bstate = s['battery.state'];
@@ -1963,9 +1965,9 @@ page('power', 'settings', () => C(813, 'Power'), async () => {
     row({ key: 'hypersleep', title: C(1347, 'HyperSleep'), toggle: s.hypersleep !== '0',
       detail: s.hypersleep !== '0' ? C(1348, 'Almost no battery use. Wake with the power button.') : C(1349, 'START and the lid also wake it. Uses more battery.'),
       set: (v) => act('system.hypersleep', { v: v ? '1' : '0' }, { topics: ['system'] }) }),
-    row({ key: 'powerkey', title: C(1388, 'Press Power to Sleep'), toggle: s.power_key_sleep === '1',
-      detail: s.power_key_sleep === '1' ? C(1389, 'Hold the power button for the power menu.') : C(1390, 'The power button opens the power menu.'),
-      set: (v) => act('system.powerkeysleep', { v: v ? '1' : '0' }, { topics: ['system'] }) }),
+    row({ key: 'powerkey', title: C(1388, 'Power Button'), value: pressLabel(s.power_key_sleep), chevron: true,
+      detail: s.power_key_sleep === '0' ? C(1390, 'The power button opens the power menu.') : C(1389, 'Hold the power button for the power menu.'),
+      on: () => pickAndAct(C(1388, 'Power Button'), ['1', '2', '0'].map((v) => ({ value: v, label: pressLabel(v) })), s.power_key_sleep, 'system.powerkeysleep') }),
     row({ key: 'poweron', title: C(1604, 'Hold Power to Turn On'), value: holdLabel(s.power_on_hold), chevron: true,
       detail: C(1605, 'Shorter starts sooner. Longer avoids starts by accident.'),
       on: () => pickAndAct(C(1604, 'Hold Power to Turn On'), [128, 512, 1000, 2000].map((v) => ({ value: String(v), label: holdLabel(v) })), s.power_on_hold, 'system.poweronhold') })),

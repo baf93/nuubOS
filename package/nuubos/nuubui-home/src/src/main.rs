@@ -205,7 +205,7 @@ struct SystemSnapshot {
     charge_limit_supported: bool,
     hypersleep: bool,
     fast_startup: bool,
-    power_key_sleep: bool,
+    power_key_sleep: i32,
     lid_wake: bool,
     lid_present: bool,
     /* HDMI 5 V on battery for adapters (kernel 0116 hdmi-5v). */
@@ -242,7 +242,7 @@ impl Default for SystemSnapshot {
             charge_limit_supported: false,
             hypersleep: true,
             fast_startup: true,
-            power_key_sleep: true,
+            power_key_sleep: 1,
             lid_wake: true,
             lid_present: false,
             hdmi_5v: false,
@@ -690,7 +690,7 @@ fn parse_system_snapshot(reply: &str) -> SystemSnapshot {
             "charge_limit.supported" => s.charge_limit_supported = value == "1",
             "hypersleep" => s.hypersleep = value != "0",
             "fast_startup" => s.fast_startup = value != "0",
-            "power_key_sleep" => s.power_key_sleep = value == "1",
+            "power_key_sleep" => s.power_key_sleep = value.parse().unwrap_or(1),
             "lid_wake" => s.lid_wake = value != "0",
             "lifecycle.lid" => s.lid_present = value != "none",
             "hdmi_5v" => s.hdmi_5v = value == "1",
@@ -2985,6 +2985,9 @@ fn apply_settings_choice(ui: &HomeWindow) {
         "system-auto-battery" => {
             system_set(ui, format!("SET AUTO_BATTERY {}", value));
         }
+        "system-power-key" => {
+            system_set(ui, format!("SET POWER_KEY_SLEEP {}", value));
+        }
         "system-power-on-hold" => {
             system_set(ui, format!("SET POWER_ON_HOLD {}", value));
         }
@@ -5123,7 +5126,7 @@ const SYSTEM_FAST_STARTUP_ROW: i32 = 6;
 const SYSTEM_LID_WAKE_ROW: i32 = 7;
 /* Settings → Power (settings-view 69, category 5): ENERGY SAVING (0
  * Battery Saver, 1 Automatic Battery Saver, 2 Sleep After, 3 Hypersleep,
- * 4 Press Power to Sleep, 5 Hold Power to Turn On) | BATTERY (6 Charge, 7 Health, read-only; 8
+ * 4 Power Button, 5 Hold Power to Turn On) | BATTERY (6 Charge, 7 Health, read-only; 8
  * Charge Limit when the battery driver has one) | CONNECTED DEVICES (after
  * them, read-only, at least one row: "none"). */
 const POWER_VIEW: i32 = 69;
@@ -5859,11 +5862,15 @@ fn handle_settings_action_inner(
                     let next = if ui.get_system_hypersleep() { 0 } else { 1 };
                     system_set(ui, format!("SET HYPERSLEEP {next}"));
                 }
-                /* Press Power to Sleep (EPIC-045): the Quick Menu reads it
+                /* Power Button (EPIC-045): Sleep, Power Off or the power menu; the Quick Menu reads it
                  * at each power key press. */
                 POWER_KEY_SLEEP_ROW => {
-                    let next = if ui.get_system_power_key_sleep() { 0 } else { 1 };
-                    system_set(ui, format!("SET POWER_KEY_SLEEP {next}"));
+                    let options = [("1", tr(ui, 189, "Sleep")), ("2", tr(ui, 58, "Power Off")), ("0", tr(ui, 1613, "Power Menu"))]
+                        .into_iter()
+                        .map(|(value, label)| (value.to_owned(), label))
+                        .collect();
+                    open_settings_choice(ui, "system-power-key", &tr(ui, 1388, "Power Button"), options,
+                        ui.get_system_power_key_sleep().to_string().as_str());
                 }
                 POWER_ON_HOLD_ROW => open_power_on_hold_dropdown(ui),
                 n if n == ui.get_power_battery_start() + 2 && ui.get_system_charge_limit_supported() => open_charge_limit_dropdown(ui),
@@ -5974,6 +5981,11 @@ fn route_input_action(
     settings_active: &Arc<AtomicBool>,
     user_picker_active: &Arc<AtomicBool>,
 ) {
+    /* Somebody is using Home: the last game does not open by itself (the
+     * user picker's own buttons do not count). */
+    if action != "power" && !user_picker_active.load(Ordering::SeqCst) {
+        library::START_TOUCHED.store(true, Ordering::SeqCst);
+    }
     /* Double L1/R1: previous/next track while music plays (screen off too). */
     if mediaui::music_skip_input(action) {
         return;
@@ -7018,6 +7030,7 @@ fn main() -> Result<(), slint::PlatformError> {
         thread::spawn(|| set_ui_capture(true));
     } else if !OOB_ACTIVE.load(Ordering::SeqCst) {
         write_ui_context(if user_picker_active.load(Ordering::SeqCst) { "user-picker" } else { "home" });
+        library::resume_last_game(&ui, user_picker_active.clone());
     }
     /* The boot animation (and its LED shape) starts once Home really
      * renders smoothly: three frames in a row less than 50 ms apart. At boot

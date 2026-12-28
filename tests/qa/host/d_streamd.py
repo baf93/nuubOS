@@ -73,7 +73,14 @@ try:
     check('STEAMLINK_CANCEL', c('STEAMLINK_CANCEL') == 'OK\n')
     r = c('STEAMLINK_INSTALL')
     check('STEAMLINK_INSTALL answers (%s)' % r.strip(), r.startswith(('OK', 'ERR')))
-    check('STEAMLINK_REMOVE', c('STEAMLINK_REMOVE') == 'OK\n')
+    # The install that just failed may still be closing.
+    r = c('STEAMLINK_REMOVE')
+    for _ in range(20):
+        if r == 'OK\n':
+            break
+        time.sleep(0.2)
+        r = c('STEAMLINK_REMOVE')
+    check('STEAMLINK_REMOVE (%s)' % r.strip(), r == 'OK\n')
     r = c('PRE_POWER', 'sleep')
     check('PRE_POWER sleep (%s)' % r.strip(), r == 'OK\n')
     check('still running', d.alive())

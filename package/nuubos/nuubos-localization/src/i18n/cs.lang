@@ -1386,7 +1386,7 @@
 1385=TERMINÁL
 1386=Ukončit terminál
 1387=Terminál se nepodařilo otevřít
-1388=Tlačítko napájení uspí
+1388=Tlačítko napájení
 1389=Podržením tlačítka napájení otevřete nabídku napájení.
 1390=Tlačítko napájení otevře nabídku napájení.
 1391=RetroArch v Rychlé nabídce
@@ -1607,3 +1607,6 @@
 1610=Jiná složka…
 1611=Obsahuje ji jiná již synchronizovaná složka, nebo je v ní. Nejprve ji vypněte.
 1612=Přestat synchronizovat (soubory zůstanou)
+1613=Nabídka napájení
+1614=Po zapnutí pokračovat v poslední hře
+1615=Znovu otevře hru, která běžela při vypnutí. Stiskem libovolného tlačítka při startu zůstanete na domovské obrazovce.

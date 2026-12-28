@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Terminal beenden
 1387=Das Terminal konnte nicht geöffnet werden
-1388=Ein-/Aus-Taste für Ruhezustand
+1388=Ein-/Aus-Taste
 1389=Ein-/Aus-Taste gedrückt halten für das Energiemenü.
 1390=Die Ein-/Aus-Taste öffnet das Energiemenü.
 1391=RetroArch im Schnellmenü
@@ -1607,3 +1607,6 @@
 1610=Anderer Ordner…
 1611=Ein bereits synchronisierter Ordner enthält ihn oder liegt darin. Schalte zuerst diesen aus.
 1612=Nicht mehr synchronisieren (Dateien bleiben)
+1613=Energiemenü
+1614=Letztes Spiel beim Start fortsetzen
+1615=Öffnet das Spiel wieder, das beim Ausschalten lief. Drücke beim Start eine Taste, um auf Home zu bleiben.

@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Keluar dari Terminal
 1387=Terminal tidak dapat dibuka
-1388=Tekan Daya untuk Tidur
+1388=Tombol daya
 1389=Tahan tombol daya untuk menu daya.
 1390=Tombol daya membuka menu daya.
 1391=RetroArch di Menu Cepat
@@ -1607,3 +1607,6 @@
 1610=Folder Lain…
 1611=Folder lain yang sudah disinkronkan memuatnya atau ada di dalamnya. Matikan yang itu dulu.
 1612=Berhenti menyinkronkan (file tetap ada)
+1613=Menu daya
+1614=Lanjutkan permainan terakhir saat mulai
+1615=Membuka lagi permainan yang berjalan saat dimatikan. Tekan tombol apa saja saat mulai untuk tetap di Beranda.

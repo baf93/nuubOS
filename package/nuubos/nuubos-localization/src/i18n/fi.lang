@@ -1386,7 +1386,7 @@
 1385=PÄÄTE
 1386=Sulje pääte
 1387=Päätettä ei voitu avata
-1388=Virtapainike lepotilaan
+1388=Virtapainike
 1389=Pidä virtapainiketta pohjassa avataksesi virtavalikon.
 1390=Virtapainike avaa virtavalikon.
 1391=RetroArch Pikavalikossa
@@ -1607,3 +1607,6 @@
 1610=Muu kansio…
 1611=Toinen jo synkronoitava kansio sisältää sen tai on sen sisällä. Poista se ensin käytöstä.
 1612=Lopeta synkronointi (tiedostot säilyvät)
+1613=Virtavalikko
+1614=Jatka viimeisintä peliä käynnistyksessä
+1615=Avaa uudelleen pelin, joka oli käynnissä sammutettaessa. Pysy aloitusnäytössä painamalla käynnistyksessä mitä tahansa painiketta.

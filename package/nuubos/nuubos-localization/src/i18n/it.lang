@@ -1386,7 +1386,7 @@
 1385=TERMINALE
 1386=Esci dal terminale
 1387=Impossibile aprire il terminale
-1388=Sospendi con il tasto di accensione
+1388=Tasto di accensione
 1389=Tieni premuto per il menu accensione.
 1390=Il tasto di accensione apre il menu accensione.
 1391=RetroArch nel Menu rapido
@@ -1607,3 +1607,6 @@
 1610=Un'altra cartella…
 1611=Un'altra cartella già sincronizzata la contiene o ne fa parte. Disattiva prima quella.
 1612=Interrompi la sincronizzazione (i file restano)
+1613=Menu accensione
+1614=Riprendi l'ultimo gioco all'avvio
+1615=Riapre il gioco che era in corso allo spegnimento. Premi un tasto all'avvio per restare nella Home.

@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Avsluta terminalen
 1387=Terminalen kunde inte öppnas
-1388=Strömknappen försätter i viloläge
+1388=Strömknapp
 1389=Håll in strömknappen för strömmenyn.
 1390=Strömknappen öppnar strömmenyn.
 1391=RetroArch i Snabbmenyn
@@ -1607,3 +1607,6 @@
 1610=En annan mapp…
 1611=En annan mapp som redan synkas innehåller den eller ligger i den. Stäng av den först.
 1612=Sluta synka (filerna finns kvar)
+1613=Strömmeny
+1614=Fortsätt senaste spelet vid start
+1615=Öppnar spelet som kördes vid avstängningen igen. Tryck på en knapp vid start för att stanna på Hem.

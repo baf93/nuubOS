@@ -185,7 +185,7 @@ common = ['-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-form
           '-I' + t + '/inc', '-DRUN_ROOT="%s"' % run, '-DNUUBOS_NOTIFY_SOCKET="%s/notifyd.sock"' % run]
 subprocess.check_call(['gcc'] + common + ['-DUSERDATA_ROOT="%s"' % ud, '-DSHARE_ROOT="%s"' % share,
                        lib + '/libraryd.c', '-o', t + '/libraryd', '-lpthread'])
-subprocess.check_call(['gcc'] + common + ['-DUSERDATA="%s"' % ud, '-DSTATE_USERS="%s"' % state,
+subprocess.check_call(['gcc'] + common + ['-DUSERDATA="%s"' % ud, '-DSTATE_USERS="%s"' % state, '-DLAST_GAME_FILE="%s/last-game"' % t,
                        '-DSHARE_DIR="%s"' % emu_share, '-DBUNDLED_CORES="%s"' % cores,
                        '-DCORE_INFO_DIR="%s"' % info, '-DSTANDALONE_DIR="%s"' % sa_dir,
                        '-DRETROARCH_BIN="%s"' % fake, '-DHDMI_ENABLED="%s/hdmi-enabled"' % t,
@@ -765,6 +765,27 @@ try:
           and 'MENU SHOW' not in sleep_lines)
     wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     cmd('emud.sock', 'SET\tmenu_on_sleep\t0')
+    # Continue Last Game at Start: only a Power Off, only when asked for, once.
+    last, ask = t + '/last-game', lambda: cmd('emud.sock', 'LAST_GAME').strip()
+    def off(action):
+        ok = launch() and cmd('emud.sock', 'PRE_POWER\t' + action).startswith('OK')
+        return ok and wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    check('last game: off by default', 'resume_at_start=0\n' in cmd('emud.sock', 'SETTINGS'))
+    check('last game: off, nothing kept', off('poweroff') and not os.path.exists(last) and ask() == 'ERR none')
+    check('last game: set', cmd('emud.sock', 'SET\tresume_at_start\t1').startswith('OK'))
+    check('last game: not after a restart', off('restart') and ask() == 'ERR none')
+    check('last game: kept at Power Off', off('poweroff') and open(last).read() == '%s\t%s\n' % (user, game))
+    os.rename(run + '/user/active', run + '/user/away')
+    check('last game: waits for the user picker', ask() == 'ERR wait' and os.path.exists(last))
+    os.rename(run + '/user/away', run + '/user/active')
+    check('last game: given out', ask() == 'OK ' + game)
+    check('last game: once', ask() == 'ERR none' and not os.path.exists(last))
+    open(last, 'w').write('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb\t%s\n' % game)
+    check('last game: another user has none, nor keeps it', ask() == 'ERR none' and not os.path.exists(last))
+    check('last game: Power Off from Home forgets the old one', off('poweroff') and os.path.exists(last)
+          and cmd('emud.sock', 'PRE_POWER\tpoweroff').startswith('OK') and not os.path.exists(last))
+    off('poweroff'); cmd('emud.sock', 'SET\tresume_at_start\t0')
+    check('last game: turned off meanwhile', ask() == 'ERR none')
     isrv.close()
     os.unlink(run + '/inputd.sock')
 

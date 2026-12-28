@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Quit Terminal
 1387=The terminal could not be opened
-1388=Press Power to Sleep
+1388=Power Button
 1389=Hold the power button for the power menu.
 1390=The power button opens the power menu.
 1391=RetroArch in the Quick Menu
@@ -1607,3 +1607,6 @@
 1610=Another Folder…
 1611=Another folder that already syncs contains it, or is inside it. Turn that one off first.
 1612=Stop syncing (the files stay)
+1613=Power Menu
+1614=Continue Last Game at Start
+1615=Reopens the game that was running at Power Off. Press any button at the start to stay on Home.

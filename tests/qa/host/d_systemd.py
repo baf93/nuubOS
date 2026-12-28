@@ -21,15 +21,15 @@ def kv(text, key):
 
 SETS = [('SLEEP 5', 'sleep_after_min', '5'), ('HYPERSLEEP 0', 'hypersleep', '0'), ('PROFILE battery-saver', 'profile.requested', 'battery-saver'),
         ('AUTO_BATTERY 30', 'auto_battery.threshold', '30'), ('FAST_STARTUP 0', 'fast_startup', '0'),
-        ('POWER_KEY_SLEEP 0', 'power_key_sleep', '0'), ('LID_WAKE 0', 'lid_wake', '0'), ('HDMI_5V 0', 'hdmi_5v', '0')]
-BAD = ['SLEEP 999', 'SLEEP -1', 'PROFILE turbo', 'AUTO_BATTERY 90', 'HYPERSLEEP 2', 'FAST_STARTUP x', 'LID_WAKE 7', 'POWER_ON_HOLD 300', 'POWER_ON_HOLD 0', 'HDMI_5V 2']
+        ('POWER_KEY_SLEEP 2', 'power_key_sleep', '2'), ('LID_WAKE 0', 'lid_wake', '0'), ('HDMI_5V 0', 'hdmi_5v', '0')]
+BAD = ['POWER_KEY_SLEEP 3', 'POWER_KEY_SLEEP -1', 'SLEEP 999', 'SLEEP -1', 'PROFILE turbo', 'AUTO_BATTERY 90', 'HYPERSLEEP 2', 'FAST_STARTUP x', 'LID_WAKE 7', 'POWER_ON_HOLD 300', 'POWER_ON_HOLD 0', 'HDMI_5V 2']
 
 d = sandbox.Daemon('systemd')
 try:
     d.start()
     c = d.cmd
     st0 = c('STATUS')
-    check('STATUS protocol=1 and defaults', kv(st0, 'protocol') == '1' and kv(st0, 'sleep_after_min') == '10' and kv(st0, 'hypersleep') == '1' and kv(st0, 'fast_startup') == '1')
+    check('STATUS protocol=1 and defaults', kv(st0, 'protocol') == '1' and kv(st0, 'sleep_after_min') == '10' and kv(st0, 'hypersleep') == '1' and kv(st0, 'fast_startup') == '1' and kv(st0, 'power_key_sleep') == '1')
     for cmd, key, val in SETS:
         r = c('SET ' + cmd)
         check('SET %s -> OK (%s)' % (cmd, r.strip()), r == 'OK\n')

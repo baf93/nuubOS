@@ -1386,7 +1386,7 @@
 1385=TERMINAL
 1386=Sair do terminal
 1387=Não foi possível abrir o terminal
-1388=Premir energia para suspender
+1388=Botão de energia
 1389=Mantenha o botão de energia premido para o menu de energia.
 1390=O botão de energia abre o menu de energia.
 1391=RetroArch no Menu rápido
@@ -1607,3 +1607,6 @@
 1610=Outra pasta…
 1611=Outra pasta já sincronizada contém-na ou está dentro dela. Desative primeiro essa.
 1612=Parar de sincronizar (os ficheiros ficam)
+1613=Menu de energia
+1614=Continuar o último jogo ao iniciar
+1615=Reabre o jogo que estava a decorrer ao desligar. Prima um botão ao iniciar para ficar no Início.
