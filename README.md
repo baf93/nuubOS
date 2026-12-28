@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://nuubos.github.io"><img src="https://nuubos.github.io/img/tv_home_recent.png" alt="nuubOS Home" width="820"></a></p>
 
-A free operating system for Anbernic handhelds with the Allwinner H700 chip. Switch the
+A free operating system for retro gaming. Switch the
 console on and you are on Home, with the games you played last. Everything works with the
 buttons, on the console's screen and on a TV.
 
@@ -30,7 +30,7 @@ What is marked *(1.1)* is in the nightlies now and in the next stable release.
 
 - **Home**: the games you played last, your systems and collections, covers, tags, search,
   and a Quick Menu that works everywhere, in games too.
-- **Games**: 80+ systems, already tuned for the H700. Save states with a picture and the
+- **Games**: 80+ systems, already tuned for your console. Save states with a picture and the
   time, settings and buttons per game and per system, CRT and LCD looks, bezels,
   RetroAchievements (Hardcore Mode and offline unlocks), cheats, disc change, netplay on
   your Wi-Fi.
@@ -57,14 +57,14 @@ What is marked *(1.1)* is in the nightlies now and in the next stable release.
 
 ## Supported devices
 
-Every Anbernic handheld with the H700 chip:
+Today, every Anbernic handheld with the H700 chip:
 
 RG28XX · RG34XX · RG34XX SP · RG35XX 2024 · RG35XX H · RG35XX Plus · RG35XX Pro ·
 RG35XX SP · RG40XX H · RG40XX-V · RG CubeXX · RG SP
 
 One image works on all of them. You write your model's name once, when you prepare the
 card: see [Supported Devices](https://nuubos.github.io/docs/Supported-Devices) for the
-exact names.
+exact names. More devices are on the way: see the [Roadmap](ROADMAP.md).
 
 ## Quick start
 
