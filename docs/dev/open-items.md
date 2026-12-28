@@ -275,3 +275,14 @@ Later (third nightly or after): #48 list view, #49 fresh start, list name separa
 - Left as they are, measured: the CPU clock (`rate_limit_us` 10000 / 20000 keeps 1416 MHz 18 / 31 % of the time instead of 4 %); Wi-Fi's ~165 interrupts/s (the same with Syncthing paused).
 - Open: coverage debt 20 cores, 39 system items; `cargo test` of the Rust packages has no test id yet (HOST-2 is only planned in qa.md).
 - Footprint for the next platforms: processes 170 MB PSS together before the fixes (Home with Quick Menu 45, Syncthing 45, admind 39, PipeWire + WirePlumber 16), plus ~40 MB of kernel slab, stacks and page tables. Mini Flip has 128 MB, Zero 2 W 512 MB: a 32-bit build limited to 128 MB on the PC comes after RC1.
+
+## Second system audit 2026-12-28 (CubeXX, read only; nothing fixed yet)
+- exFAT on USERDATA has 128 KB clusters: every small file costs 128 KB.
+  - Mesa's shader cache is one file per shader (its default changed since we had `mesa_shader_cache_db`, last used in October): RetroArch 5981 files, 7.9 MB real, 750 MB used (QA) and 2397 / 4.8 / 301 (Baf); Pocket Native 5968 / 18.7 / 748. One copy per user, limit 1 GB counted on the real size, so practically none. Idea: default `MESA_DISK_CACHE_DATABASE` with few parts and a small limit in our Mesa, the old folders removed in the background; measure the first launch and a power cut while writing.
+  - Game metadata, one text file per game: 9177 files, 3.1 MB real, 571 MB used. Idea: one file per system (scraper, libraryd, the backup and the web read them).
+  - New cards: `mkfs.exfat -c 32K` in S04nuubos-userdata and storagectl would use a quarter; write speed to be measured. Existing cards stay as they are.
+  - Pocket Native's own programs: 2009 files, 57 MB real, 251 MB used (its format, not ours).
+- Skyscraper keeps every download (4011 files, 1.16 GB real) beside the covers made from it (1.03 GB): needed only to make them again without the network. To decide with the user.
+- `libraryd`, `mediad`, `notifyd`, `statusd`, `systemd`, `termd`, `webd` sockets are 0666: the only non-root programs are lighttpd (www-data) and dbus, which need none of them but could reach the terminal's and the system's. 0660 is enough.
+- Home: 67 threads (43 unnamed). Little on the H700 (~16 KB of kernel each), to look at for 128 MB.
+- Fine: web without sign-in answers 401 and only static files, TLS 1.2 and later, strict CSP; ADB, MTP, SSH, SMB off by default; nothing written to the card at rest (30 s); no kernel error since the last start; no zombie; 3 MB of diagnostics at most; lightingd / rgbd wake ~24 times a second only for a moving effect (aurora).
