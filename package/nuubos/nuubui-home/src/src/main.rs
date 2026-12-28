@@ -1482,12 +1482,11 @@ fn bluetooth_stop_discovery_session(ui: &HomeWindow) {
 
 fn bluetooth_device_operation(ui: &HomeWindow, method: &'static str, address: String) {
     let weak = ui.as_weak();
+    let name = ui.get_bluetooth_selected_name().to_string();
     let progress = match method {
-        "PairAndConnect" => "Pairing and connecting…",
-        "Connect" => "Connecting…",
-        "Disconnect" => "Disconnecting…",
-        "Forget" => "Forgetting device…",
-        _ => "Working…",
+        "Disconnect" => tr(ui, 256, "Disconnecting…"),
+        "Forget" => tr_arg(ui, 258, "Forgetting {0}…", &name),
+        _ => tr_arg(ui, 254, "Connecting to {0}…", &name),
     };
     bluetooth_notice(ui, progress);
 
@@ -1510,6 +1509,9 @@ fn bluetooth_device_operation(ui: &HomeWindow, method: &'static str, address: St
                             navigate_settings_view(&ui, 8);
                         }
                     }
+                    /* Off, or paired to something else since. */
+                    Err(error) if matches!(&error, zbus::Error::MethodError(name, _, _) if name.as_str().ends_with(".NotInPairingMode")) =>
+                        bluetooth_notice(&ui, tr(&ui, 1618, "No answer. Put it in pairing mode and try again.")),
                     Err(error) => bluetooth_notice(&ui, tr_arg(&ui, 246, "Bluetooth operation failed: {0}", &error.to_string())),
                 }
             }

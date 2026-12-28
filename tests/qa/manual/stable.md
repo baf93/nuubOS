@@ -10,7 +10,7 @@
 - [ ] MAN-2 Lid close/open (clamshells), Open Lid to Wake on and off
 - [ ] MAN-2 Rumble test, RGB lighting modes
 - [ ] MAN-2 HDMI: plug in on Home and in a game, picture and sound move, unplug comes back
-- [ ] MAN-2 Bluetooth controller pair + play; Bluetooth headphones
+- [ ] MAN-2 Bluetooth controller pair + play; Bluetooth headphones; then pair the controller to a phone, back in pairing mode, Connect on the console: it pairs again by itself
 - [ ] MAN-2 USB-C audio (headset or DAC)
 - [ ] MAN-2 Settings and Quick Menu look right at 640x480, 720x720, 720x480 and 1080p (HDMI)
 - [ ] MAN-2 Web Administration from a phone and from a PC browser: sign-in, Library, upload one file

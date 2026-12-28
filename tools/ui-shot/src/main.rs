@@ -861,7 +861,12 @@ fn main() {
         ("bt_devices", Box::new(|ui| { ui.set_settings_selected_index(1); ui.set_settings_view(7); ui.set_bluetooth_enabled(true); ui.set_bluetooth_device_index(0); ui.set_bluetooth_device_scroll_offset(0); })),
         ("bt_known", Box::new(|ui| { ui.set_settings_selected_index(1); ui.set_settings_view(8); ui.set_bluetooth_enabled(true); ui.set_bluetooth_known_index(0); ui.set_bluetooth_known_scroll_offset(0); })),
         ("bt_pairing", Box::new(|ui| { ui.set_settings_selected_index(1); ui.set_settings_view(9); ui.set_bluetooth_enabled(true); })),
-        ("players", Box::new(|ui| { ui.set_settings_selected_index(2); ui.set_settings_view(11); ui.set_player_assignment_index(1); ui.set_player_assignment_scroll_offset(0); })),
+        ("bt_no_answer", Box::new(|ui| {
+            ui.set_settings_open(true); ui.set_settings_selected_index(1); ui.set_settings_view(9); ui.set_bluetooth_enabled(true);
+            ui.set_bluetooth_selected_name("8BitDo Pro 2".into()); ui.set_bluetooth_selected_paired(true);
+            ui.set_bluetooth_notice(s(ui, 1618).into());
+        })),
+        ("players", Box::new(|ui| { ui.set_bluetooth_notice("".into()); ui.set_settings_selected_index(2); ui.set_settings_view(11); ui.set_player_assignment_index(1); ui.set_player_assignment_scroll_offset(0); })),
         ("controllers_list", Box::new(|ui| { ui.set_settings_selected_index(2); ui.set_settings_view(12); ui.set_controller_list_index(1); ui.set_controller_list_scroll_offset(0); })),
         ("controller_detail", Box::new(|ui| { ui.set_settings_selected_index(2); ui.set_settings_view(13); ui.set_controller_list_index(1); ui.set_controller_detail_index(0); })),
         ("system_info", Box::new(|ui| { ui.set_settings_selected_index(7); ui.set_settings_view(21); ui.set_system_info_index(0); ui.set_system_info_scroll_offset(0); })),

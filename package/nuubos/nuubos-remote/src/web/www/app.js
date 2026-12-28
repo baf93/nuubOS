@@ -192,6 +192,7 @@ function reason(code) {
     overlap: C(1611, 'Another folder that already syncs contains it, or is inside it. Turn that one off first.'),
     'no-user': T('no_user'), busy: C(790, 'The metadata service is busy, try again later'),
     'sshkey-key': T('sshkey_bad'), 'sshkey-type': T('sshkey_type'), 'sshkey-exists': T('sshkey_exists'), 'sshkey-full': T('sshkey_full') };
+  if (/pairing mode and/.test(code)) return C(1618, 'No answer. Put it in pairing mode and try again.');
   return known[code] || '';
 }
 

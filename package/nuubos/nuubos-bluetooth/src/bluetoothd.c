@@ -74,10 +74,19 @@ struct bluetooth_device {
     long long connected_since;
 };
 
+/* BlueZ gives an RSSI only to what the running discovery sees. */
+#define RSSI_UNKNOWN 0
+
 enum pair_stage {
     PAIR_STAGE_IDLE = 0,
     PAIR_STAGE_PAIRING,
     PAIR_STAGE_CONNECTING,
+    /* The first connection right after a pairing failed: once more. */
+    PAIR_STAGE_CONNECT_AGAIN,
+    /* Connecting a device that is already paired. */
+    PAIR_STAGE_RECONNECTING,
+    /* ... which failed: is it in pairing mode? Then its record is stale. */
+    PAIR_STAGE_SEARCHING,
 };
 
 struct pair_operation {
@@ -89,6 +98,11 @@ struct pair_operation {
     char secret[32];
     bool has_secret;
     time_t deadline;
+    bool was_paired;
+    bool auth_failed;        /* BlueZ: disconnected, authentication failure */
+    bool retried;
+    bool link_down;          /* searching: seen without a connection */
+    bool own_discovery;      /* discovery started by us, not by the UI */
 };
 
 static struct pair_operation pair_op;
@@ -843,6 +857,11 @@ static void reset_pair_operation(void)
     pair_op.product_request = NULL;
     pair_op.stage = PAIR_STAGE_IDLE;
     pair_op.deadline = 0;
+    pair_op.was_paired = false;
+    pair_op.auth_failed = false;
+    pair_op.retried = false;
+    pair_op.link_down = false;
+    pair_op.own_discovery = false;
 }
 
 static bool start_async_device_call(DBusConnection *conn,
@@ -873,9 +892,12 @@ static bool start_async_device_call(DBusConnection *conn,
     return true;
 }
 
+/* Pair a new device, or connect one that is already paired. Never blocks:
+ * BlueZ asks our own agent while either call runs. */
 static bool start_pair_operation(DBusConnection *conn,
                                  DBusMessage *product_request,
                                  const struct bluetooth_device *device,
+                                 bool connect_only,
                                  const char *secret,
                                  char *error_text,
                                  size_t error_size)
@@ -894,13 +916,14 @@ static bool start_pair_operation(DBusConnection *conn,
     }
 
     pair_op.product_request = dbus_message_ref(product_request);
-    if (!start_async_device_call(conn, device->path, "Pair", &pair_op.call_serial,
-                                 error_text, error_size)) {
+    pair_op.was_paired = device->paired;
+    if (!start_async_device_call(conn, device->path, connect_only ? "Connect" : "Pair",
+                                 &pair_op.call_serial, error_text, error_size)) {
         reset_pair_operation();
         return false;
     }
-    pair_op.stage = PAIR_STAGE_PAIRING;
-    pair_op.deadline = time(NULL) + 60;
+    pair_op.stage = connect_only ? PAIR_STAGE_RECONNECTING : PAIR_STAGE_PAIRING;
+    pair_op.deadline = time(NULL) + (connect_only ? 30 : 60);
     return true;
 }
 
@@ -1272,6 +1295,123 @@ static void handle_agent_method(DBusConnection *conn, DBusMessage *message)
     reply_empty(conn, message);
 }
 
+static bool already_connected(const char *text)
+{
+    return strstr(text, "Already Connected") != NULL ||
+           strstr(text, "Already connected") != NULL ||
+           strstr(text, "already-connected") != NULL;
+}
+
+static void stop_own_discovery(DBusConnection *conn, const struct bluetooth_state *state)
+{
+    char text[192];
+
+    if (!pair_op.own_discovery)
+        return;
+    pair_op.own_discovery = false;
+    if (state->adapter_path[0] != '\0')
+        (void)bluez_simple_call(conn, state->adapter_path, ADAPTER_IFACE,
+                                "StopDiscovery", 10000, text, sizeof(text));
+}
+
+static void finish_pair_operation(DBusConnection *conn,
+                                  struct bluetooth_state *state,
+                                  struct bluetooth_device *devices,
+                                  size_t *device_count,
+                                  const char *error_name, const char *text)
+{
+    stop_own_discovery(conn, state);
+    if (error_name != NULL)
+        reply_error(conn, pair_op.product_request, error_name, text);
+    else
+        reply_empty(conn, pair_op.product_request);
+    reset_pair_operation();
+    refresh_and_emit(conn, state, devices, device_count);
+}
+
+/*
+ * A paired device did not connect. When it has forgotten the console (it was
+ * paired to something else, or reset) BlueZ can only fail: it keeps trying
+ * the old key, and refuses a pairing the device asks for. BlueZ's error does
+ * not tell it from a device that is switched off (every HID failure is
+ * "br-connection-create-socket"), so look whether the device is in pairing
+ * mode: only then its old record is worth nothing.
+ */
+static bool begin_search(DBusConnection *conn, const struct bluetooth_state *state,
+                         const char *failure)
+{
+    char text[192];
+
+    if (!pair_op.was_paired || !state->powered || state->adapter_path[0] == '\0' ||
+        strstr(failure, "canceled") != NULL || strstr(failure, "not-powered") != NULL)
+        return false;
+    /* An LE device advertises also when it is only waiting to reconnect. */
+    if (strncmp(failure, "le-", 3) == 0 && !pair_op.auth_failed &&
+        strstr(failure, "key-missing") == NULL)
+        return false;
+    if (!state->discovering) {
+        if (!bluez_simple_call(conn, state->adapter_path, ADAPTER_IFACE,
+                               "StartDiscovery", 10000, text, sizeof(text)))
+            return false;
+        pair_op.own_discovery = true;
+    }
+    pair_op.call_serial = 0;
+    pair_op.stage = PAIR_STAGE_SEARCHING;
+    pair_op.deadline = time(NULL) + 15;
+    return true;
+}
+
+/* Every new device list while searching: in pairing mode -> drop the stale
+ * record, found again -> pair it as new. */
+static void advance_search(DBusConnection *conn,
+                           struct bluetooth_state *state,
+                           struct bluetooth_device *devices,
+                           size_t *device_count)
+{
+    struct bluetooth_device *device;
+    char text[192];
+
+    if (pair_op.stage != PAIR_STAGE_SEARCHING)
+        return;
+    device = find_device(devices, *device_count, pair_op.address);
+    if (device == NULL)
+        return;
+    if (device->paired) {
+        /* The link of the failed attempt goes down a moment later; one that
+         * comes up after that is the device connecting by itself. */
+        if (device->connected && !pair_op.link_down)
+            return;
+        pair_op.link_down = true;
+        if (device->connected) {
+            finish_pair_operation(conn, state, devices, device_count, NULL, NULL);
+            return;
+        }
+        if (device->rssi == RSSI_UNKNOWN)
+            return;
+        fprintf(stderr, "nuubos-bluetoothd: %s forgot this console: pairing it again\n",
+                pair_op.address);
+        if (!remove_device(conn, state->adapter_path, device->path, text, sizeof(text))) {
+            finish_pair_operation(conn, state, devices, device_count,
+                                  "org.nuubOS.Bluetooth.Error.PairFailed", text);
+            return;
+        }
+        pair_op.deadline = time(NULL) + 30;
+        return;
+    }
+
+    copy_string(pair_op.device_path, sizeof(pair_op.device_path), device->path);
+    stop_own_discovery(conn, state);
+    if (!start_async_device_call(conn, pair_op.device_path, "Pair", &pair_op.call_serial,
+                                 text, sizeof(text))) {
+        finish_pair_operation(conn, state, devices, device_count,
+                              "org.nuubOS.Bluetooth.Error.PairFailed", text);
+        return;
+    }
+    pair_op.was_paired = false;
+    pair_op.stage = PAIR_STAGE_PAIRING;
+    pair_op.deadline = time(NULL) + 60;
+}
+
 static bool handle_pair_reply(DBusConnection *conn,
                               DBusMessage *message,
                               struct bluetooth_state *state,
@@ -1290,34 +1430,45 @@ static bool handle_pair_reply(DBusConnection *conn,
     if (dbus_message_get_type(message) != DBUS_MESSAGE_TYPE_METHOD_RETURN &&
         dbus_message_get_type(message) != DBUS_MESSAGE_TYPE_ERROR)
         return false;
+    pair_op.call_serial = 0;
 
-    if (!reply_ok(message, text, sizeof(text))) {
-        reply_error(conn, pair_op.product_request,
-                    pair_op.stage == PAIR_STAGE_PAIRING
-                        ? "org.nuubOS.Bluetooth.Error.PairFailed"
-                        : "org.nuubOS.Bluetooth.Error.ConnectFailed",
-                    text);
-        reset_pair_operation();
-        refresh_and_emit(conn, state, devices, device_count);
+    if (!reply_ok(message, text, sizeof(text)) &&
+        !(pair_op.stage != PAIR_STAGE_PAIRING && already_connected(text))) {
+        if (pair_op.stage == PAIR_STAGE_RECONNECTING) {
+            refresh_and_emit(conn, state, devices, device_count);
+            if (begin_search(conn, state, text)) {
+                refresh_and_emit(conn, state, devices, device_count);
+                advance_search(conn, state, devices, device_count);
+                return true;
+            }
+        } else if (pair_op.stage == PAIR_STAGE_CONNECTING && !pair_op.retried) {
+            /* Controllers often open the connection themselves right after
+             * the pairing: ours fails against it. */
+            pair_op.retried = true;
+            pair_op.stage = PAIR_STAGE_CONNECT_AGAIN;
+            pair_op.deadline = time(NULL) + 2;
+            return true;
+        }
+        finish_pair_operation(conn, state, devices, device_count,
+                              pair_op.stage == PAIR_STAGE_PAIRING
+                                  ? "org.nuubOS.Bluetooth.Error.PairFailed"
+                                  : "org.nuubOS.Bluetooth.Error.ConnectFailed",
+                              text);
         return true;
     }
 
     if (pair_op.stage == PAIR_STAGE_PAIRING) {
         if (!set_bool_property(conn, pair_op.device_path, DEVICE_IFACE,
                                "Trusted", true, text, sizeof(text))) {
-            reply_error(conn, pair_op.product_request,
-                        "org.nuubOS.Bluetooth.Error.TrustFailed", text);
-            reset_pair_operation();
-            refresh_and_emit(conn, state, devices, device_count);
+            finish_pair_operation(conn, state, devices, device_count,
+                                  "org.nuubOS.Bluetooth.Error.TrustFailed", text);
             return true;
         }
 
         if (!start_async_device_call(conn, pair_op.device_path, "Connect",
                                      &pair_op.call_serial, text, sizeof(text))) {
-            reply_error(conn, pair_op.product_request,
-                        "org.nuubOS.Bluetooth.Error.ConnectFailed", text);
-            reset_pair_operation();
-            refresh_and_emit(conn, state, devices, device_count);
+            finish_pair_operation(conn, state, devices, device_count,
+                                  "org.nuubOS.Bluetooth.Error.ConnectFailed", text);
             return true;
         }
         pair_op.stage = PAIR_STAGE_CONNECTING;
@@ -1325,9 +1476,7 @@ static bool handle_pair_reply(DBusConnection *conn,
         return true;
     }
 
-    reply_empty(conn, pair_op.product_request);
-    reset_pair_operation();
-    refresh_and_emit(conn, state, devices, device_count);
+    finish_pair_operation(conn, state, devices, device_count, NULL, NULL);
     return true;
 }
 
@@ -1336,17 +1485,34 @@ static void expire_pair_operation(DBusConnection *conn,
                                   struct bluetooth_device *devices,
                                   size_t *device_count)
 {
+    char text[192];
+
     if (pair_op.stage == PAIR_STAGE_IDLE || pair_op.deadline == 0 ||
         time(NULL) < pair_op.deadline)
         return;
 
-    reply_error(conn, pair_op.product_request,
-                "org.nuubOS.Bluetooth.Error.Timeout",
-                pair_op.stage == PAIR_STAGE_PAIRING
-                    ? "Bluetooth pairing timed out"
-                    : "Bluetooth connection timed out");
-    reset_pair_operation();
-    refresh_and_emit(conn, state, devices, device_count);
+    if (pair_op.stage == PAIR_STAGE_CONNECT_AGAIN) {
+        if (start_async_device_call(conn, pair_op.device_path, "Connect",
+                                    &pair_op.call_serial, text, sizeof(text))) {
+            pair_op.stage = PAIR_STAGE_CONNECTING;
+            pair_op.deadline = time(NULL) + 30;
+            return;
+        }
+        finish_pair_operation(conn, state, devices, device_count,
+                              "org.nuubOS.Bluetooth.Error.ConnectFailed", text);
+        return;
+    }
+    if (pair_op.stage == PAIR_STAGE_SEARCHING) {
+        finish_pair_operation(conn, state, devices, device_count,
+                              "org.nuubOS.Bluetooth.Error.NotInPairingMode",
+                              "The device does not answer: put it in pairing mode and try again");
+        return;
+    }
+    finish_pair_operation(conn, state, devices, device_count,
+                          "org.nuubOS.Bluetooth.Error.Timeout",
+                          pair_op.stage == PAIR_STAGE_PAIRING
+                              ? "Bluetooth pairing timed out"
+                              : "Bluetooth connection timed out");
 }
 
 /* Sleep until D-Bus traffic, a stop signal or the pending pair deadline. */
@@ -1470,6 +1636,7 @@ static void handle_method(DBusConnection *conn, DBusMessage *message,
                         "Bluetooth must be enabled before discovery");
             return;
         }
+        pair_op.own_discovery = false; /* now it is the UI's, which stops it */
         if (!state->discovering &&
             !bluez_simple_call(conn, state->adapter_path, ADAPTER_IFACE,
                                "StartDiscovery", 10000, text, sizeof(text))) {
@@ -1543,41 +1710,24 @@ static void handle_method(DBusConnection *conn, DBusMessage *message,
 
         if (dbus_message_is_method_call(message, INTERFACE_NAME, "PairAndConnect") ||
             dbus_message_is_method_call(message, INTERFACE_NAME, "PairWithPin")) {
-            if (device->paired) {
-                if (!set_bool_property(conn, device->path, DEVICE_IFACE,
-                                       "Trusted", true, text, sizeof(text))) {
-                    reply_error(conn, message, "org.nuubOS.Bluetooth.Error.TrustFailed", text);
-                    return;
-                }
-                if (!bluez_simple_call(conn, device->path, DEVICE_IFACE,
-                                       "Connect", 30000, text, sizeof(text)) &&
-                    strstr(text, "Already Connected") == NULL &&
-                    strstr(text, "Already connected") == NULL) {
-                    reply_error(conn, message, "org.nuubOS.Bluetooth.Error.ConnectFailed", text);
-                    return;
-                }
-                refresh_and_emit(conn, state, devices, device_count);
-                reply_empty(conn, message);
+            bool connect_only = device->paired;
+
+            if (connect_only && !device->trusted &&
+                !set_bool_property(conn, device->path, DEVICE_IFACE,
+                                   "Trusted", true, text, sizeof(text))) {
+                reply_error(conn, message, "org.nuubOS.Bluetooth.Error.TrustFailed", text);
                 return;
             }
-
-            if (!start_pair_operation(
-                    conn, message, device,
-                    dbus_message_is_method_call(message, INTERFACE_NAME, "PairWithPin")
-                        ? pin : NULL,
-                    text, sizeof(text))) {
-                reply_error(conn, message, "org.nuubOS.Bluetooth.Error.PairFailed", text);
-            }
+            if (!start_pair_operation(conn, message, device, connect_only, pin,
+                                      text, sizeof(text)))
+                reply_error(conn, message,
+                            connect_only ? "org.nuubOS.Bluetooth.Error.ConnectFailed"
+                                         : "org.nuubOS.Bluetooth.Error.PairFailed", text);
             return;
         } else if (dbus_message_is_method_call(message, INTERFACE_NAME, "Connect")) {
-            if (!bluez_simple_call(conn, device->path, DEVICE_IFACE,
-                                   "Connect", 30000, text, sizeof(text))) {
-                if (strstr(text, "Already Connected") == NULL &&
-                    strstr(text, "Already connected") == NULL) {
-                    reply_error(conn, message, "org.nuubOS.Bluetooth.Error.ConnectFailed", text);
-                    return;
-                }
-            }
+            if (!start_pair_operation(conn, message, device, true, NULL, text, sizeof(text)))
+                reply_error(conn, message, "org.nuubOS.Bluetooth.Error.ConnectFailed", text);
+            return;
         } else if (dbus_message_is_method_call(message, INTERFACE_NAME, "Disconnect")) {
             if (device->connected &&
                 !bluez_simple_call(conn, device->path, DEVICE_IFACE,
@@ -1628,6 +1778,18 @@ static bool bluez_state_signal(DBusMessage *message)
            dbus_message_is_signal(message, OBJECT_MANAGER_IFACE, "InterfacesAdded") ||
            dbus_message_is_signal(message, OBJECT_MANAGER_IFACE, "InterfacesRemoved") ||
            dbus_message_is_signal(message, "org.freedesktop.DBus", "NameOwnerChanged");
+}
+
+static void note_disconnect_reason(DBusMessage *message)
+{
+    const char *path = dbus_message_get_path(message);
+    const char *reason = NULL;
+
+    if (pair_op.stage != PAIR_STAGE_IDLE && path != NULL &&
+        strcmp(path, pair_op.device_path) == 0 &&
+        dbus_message_get_args(message, NULL, DBUS_TYPE_STRING, &reason, DBUS_TYPE_INVALID) &&
+        strcmp(reason, "org.bluez.Reason.Authentication") == 0)
+        pair_op.auth_failed = true;
 }
 
 int main(void)
@@ -1696,6 +1858,13 @@ int main(void)
     if (dbus_error_is_set(&error))
         dbus_error_free(&error);
 
+    dbus_bus_add_match(
+        conn,
+        "type='signal',interface='org.bluez.Device1',member='Disconnected',sender='org.bluez'",
+        &error);
+    if (dbus_error_is_set(&error))
+        dbus_error_free(&error);
+
     dbus_connection_flush(conn);
     if (request_result == DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER ||
         request_result == DBUS_REQUEST_NAME_REPLY_ALREADY_OWNER)
@@ -1737,6 +1906,9 @@ int main(void)
                 if (dbus_message_is_signal(message, "org.freedesktop.DBus", "NameOwnerChanged"))
                     (void)register_agent(conn);
                 refresh_and_emit(conn, &current, devices, &device_count);
+                advance_search(conn, &current, devices, &device_count);
+            } else if (dbus_message_is_signal(message, DEVICE_IFACE, "Disconnected")) {
+                note_disconnect_reason(message);
             } else {
                 handle_method(conn, message, &current, devices, &device_count);
             }
