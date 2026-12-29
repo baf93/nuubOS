@@ -2,7 +2,8 @@
 # mkcard.sh OUT SCRIPT [KERNEL] : card with FAT32 (p1: script image + kernel) and ext4 (p2: small system); on the PC, no root needed
 cd ~/nuubos-diag/miniflip; exec 9>rootfs/.lock; flock 9; R=rootfs/root; rm -rf $R; mkdir -p $R/{bin,sbin,dev,proc,sys,tmp,mnt}
 cp rootfs/src/busybox-1.38.0/busybox $R/bin/; cp rootfs/init $R/init; cp rootfs/misure.sh giorno/giorno.sh $R/; for x in boot/nbkexec ge/getest giorno/prove; do [ ! -f $x ] || cp $x $R/bin/; done; chmod 755 $R/init
-for a in sh mount umount cat echo grep cut tail head tr ls dd cp cmp rm sync mkdir touch uname mkswap swapon timeout wc sleep sed dmesg sort uniq i2cget hwclock md5sum date printf devmem mv rmdir touch od seq tee usleep clear sort; do ln -sf busybox $R/bin/$a; done; ln -sf ../bin/busybox $R/sbin/poweroff
+cp ${WIFI_POWER:-$HOME/Projects/nuubOS-miniflip/board/nuubos/platform/miniflip/rootfs-overlay/usr/lib/nuubos/wifi-power} $R/bin/; mkdir -p $R/run
+for a in awk readlink basename sh mount umount cat echo grep cut tail head tr ls dd cp cmp rm sync mkdir touch uname mkswap swapon timeout wc sleep sed dmesg sort uniq i2cget hwclock md5sum date printf devmem mv rmdir touch od seq tee usleep clear sort; do ln -sf busybox $R/bin/$a; done; ln -sf ../bin/busybox $R/sbin/poweroff
 python3 -I - <<'P'
 import struct,os
 c=[0xFFFF,0xFFE0,0x07FF,0x07E0,0xF81F,0xF800,0x001F,0x2104]

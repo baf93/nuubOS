@@ -1,0 +1,33 @@
+#!/bin/sh
+# wifi-power on|off (nuubos-wifid): the supply of the built-in Wi-Fi, a USB
+# device soldered to port 1. The port's PHY holds its two supplies: without
+# its driver they are off.
+EHCI=/sys/bus/platform/drivers/ehci-mstar
+PHY=/sys/bus/platform/drivers/msc313-usb-phy
+STATE=/run/nuubos/wifi-port
+
+# The names of port 1's devices, kept: once unbound they are under no driver.
+if [ ! -s "$STATE" ]; then
+    for D in "$EHCI"/*.usb "$EHCI"/*usb@*; do
+        [ -e "$D/of_node" ] || continue
+        case "$(readlink -f "$D/of_node")" in */usb@286400) E="${D##*/}" ;; esac
+    done
+    for D in "$PHY"/*; do
+        [ -e "$D/of_node" ] || continue
+        case "$(readlink -f "$D/of_node")" in */usbphy@1) P="${D##*/}" ;; esac
+    done
+    [ -n "$E" ] && [ -n "$P" ] && echo "$E $P" > "$STATE"
+fi
+read -r E P < "$STATE" || exit 1
+
+case "${1:-}" in
+    on)
+        [ -e "$PHY/$P" ] || echo "$P" > "$PHY/bind" || exit 1
+        [ -e "$EHCI/$E" ] || echo "$E" > "$EHCI/bind"
+        ;;
+    off)
+        [ ! -e "$EHCI/$E" ] || echo "$E" > "$EHCI/unbind" || exit 1
+        [ ! -e "$PHY/$P" ] || echo "$P" > "$PHY/unbind"
+        ;;
+    *) echo "Usage: $0 on|off" >&2; exit 1 ;;
+esac

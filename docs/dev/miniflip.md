@@ -135,7 +135,7 @@ SD card, AXP223, audio driver probe, display up to `fb0`. Tools: `kbuild.sh` (bu
 - No Bluetooth: the 8188FU is Wi-Fi only and the official kernel has no Bluetooth driver (the word is only in MainUI's texts).
 - USB host: `ehci-mstar.c` (new, small) on the hooks 7.4 already has for this controller family (Faraday FUSBH200); only the register access in 16 bit halves is ours (`USB_EHCI_RIU_MMIO`).
   Passes in QEMU with a high speed disk, write and read back (FUSBH200 model wired to our copy). The Wi-Fi chip itself is not modelled: `rtl8xxxu` + `rtlwifi/rtl8188fufw.bin` on the console.
-  Its supplies dldo1/dldo2 are still always on: to be switched with Wi-Fi and sleep. Isochronous full speed (USB sound cards) not ported.
+  Its supplies dldo1/dldo2 go off with Wi-Fi: `/usr/lib/nuubos/wifi-power on|off` (platform overlay) unbinds the port and its PHY; wifid calls it if it exists and then a missing wlan0 means "off", not "unavailable". Passes in QEMU with a disk on that port; not tried with the real chip. Isochronous full speed (USB sound cards) not ported.
 - To trim: the kernel still has NFS, SCSI/ATA, TV and camera media, unused network vendors.
 
 ## Small system from the card (2026-12-28, QEMU: `run74.sh`, results per case)

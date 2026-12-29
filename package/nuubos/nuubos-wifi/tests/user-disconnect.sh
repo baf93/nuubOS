@@ -49,6 +49,10 @@ static bool write_enabled_preference(bool e) { (void)e; return true; }
 static bool read_enabled_preference(void) { return true; }
 static bool up = true;
 static bool interface_up(const char *i) { (void)i; return up; }
+/* The radio's own supply (Mini Flip): here none. */
+static unsigned int if_nametoindex(const char *i) { (void)i; return 1; }
+static bool radio_has_power_switch(void) { return false; }
+static void radio_power(bool on) { (void)on; }
 static bool ensure_wpa_running(void) { return true; }
 static void apply_sae_pwe(void) {}
 static void refresh_signal_strength(struct wifi_state *s) { (void)s; }

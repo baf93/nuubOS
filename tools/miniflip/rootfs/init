@@ -76,7 +76,7 @@ amp() { grep -iE "enable" /sys/kernel/debug/gpio | grep -v "^gpiochip" | tr -s "
 spk() { echo "$(amp | grep -o "ttl25[^;]*") $(cat /sys/kernel/debug/asoc/*/*/dapm/Speaker /sys/kernel/debug/asoc/*/dapm/Speaker 2>/dev/null | head -1)"; }
 swbits() { for d in /sys/class/input/input*; do grep -q Jack $d/name && echo $d; done; }
 echo "T INFO jack $(cat $(swbits)/capabilities/sw)"
-( cat /dev/urandom | timeout 9 dd of=/dev/dsp bs=1k 2>/tmp/dsp ) & sleep 3; A=$(spk); echo "T HP"; sleep 3; B=$(spk); sleep 2; C=$(spk); wait; sleep 6; D=$(spk)
+( cat /dev/urandom | timeout 14 dd of=/dev/dsp bs=1k 2>/tmp/dsp ) & sleep 3; A=$(spk); echo "T HP"; sleep 3; B=$(spk); sleep 2; C=$(spk); wait; sleep 6; D=$(spk)
 echo "T INFO amp playing [$A] headphones [$B] out again [$C] silent [$D]"
 hp() { echo "$A" | grep -q "out hi" && echo "$B" | grep -q "out lo" && echo "$C" | grep -q "out hi" && echo "$D" | grep -q "out lo"; }
 # only the Flip has an amplifier that Linux switches
@@ -86,6 +86,10 @@ bl() { echo 4 > /sys/class/graphics/fb0/blank && sleep 1 && echo 0 > /sys/class/
 dmesg -c >/dev/null 2>&1; ok blank-unblank bl; dmesg | grep -iE "dsi|panel|time|error" | sort | uniq -c | head -12 | sed "s/^/T LOG /"; fb
 us() { mkdir -p /tmp/us && mount -t vfat /dev/sda /tmp/us && grep nuubos-usb /tmp/us/u.txt && dd if=/dev/urandom of=/tmp/r2 bs=64k count=32 && cp /tmp/r2 /tmp/us/r2 && umount /tmp/us && echo 3 > /proc/sys/vm/drop_caches && mount -t vfat /dev/sda /tmp/us && cmp /tmp/r2 /tmp/us/r2 && umount /tmp/us; }
 ok usb-host us; echo "T INFO usb $(cat /sys/bus/usb/devices/*/speed | tr "\n" " ") $(cat /sys/bus/usb/devices/*/product | tr "\n" ",")"; dmesg | grep -iE "ehci|usb 1" | tail -12 | sed "s/^/T LOG /"
+# the switch of the Wi-Fi's supply (nuubos wifi-power), here with a disk on that port
+mkdir -p /run/nuubos
+wp() { wifi-power off && sleep 1 && [ ! -b /dev/sda ] && grep -h . /sys/class/regulator/*/state | sort | uniq -c > /tmp/r0 && wifi-power off && wifi-power on && sleep 6 && [ -b /dev/sda ] && wifi-power on && [ "$(cat /sys/class/regulator/*/state | grep -c enabled)" -gt "$(awk '/enabled/{print $1}' /tmp/r0)" ]; }
+ok wifi-power wp; echo "T INFO wifi-port $(cat /run/nuubos/wifi-port) off:$(cat /tmp/r0 | tr "\n" " ") on:$(cat /sys/class/regulator/*/state | sort | uniq -c | tr "\n" " ")"
 echo "T READY"
 for d in /sys/class/input/event*; do grep -q gpio-keys-gamepad $d/device/name && e=/dev/input/${d##*/}; done
 ( timeout 15 dd if=$e bs=16 count=2 2>/dev/null | wc -c > /tmp/k ); [ "$(cat /tmp/k)" -ge 16 ] && echo "T PASS button" || echo "T FAIL button"
