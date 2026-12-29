@@ -219,7 +219,8 @@ The console has no serial port, so the small system must speak on the screen: `t
 - **H700 physical addresses in shared code** (found when `boot-stages.c` did not build, 2026-12-29): `nuubos-boot-stages`, `-dram-blob`, `-dram-mark` are built only with TF-A; the register that `nuubos-suspend` writes at each sleep is `RESUME_MODE_REG` in the H700's `platform.conf`. On another chip those addresses are something else.
 - Open: Settings rows that mean nothing here (Fast Startup, HyperSleep or quick sleep), for the capabilities list.
 - card-busybox: busybox's oldconfig keeps the first value of an option, not the last.
-- To check in the built files, a build does not fail for it: PCSX ReARMed and PicoDrive must use their ARM dynamic recompilers and NEON.
+- PCSX ReARMed and PicoDrive have their 32-bit ARM recompilers (checked in the built files).
+- **No Nintendo DS**: melonDS has recompilers for 64 bit only, so it is not built. The stock system and the other firmwares use DraStic, closed source: not in our image; whether a user's own copy could be run is open.
 
 ## The 2D engine (GE; written 2026-12-29, not tried on a console)
 - There is no 3D GPU, but the 2D engine copies and stretches (RGB565, X/ARGB8888) through `/dev/mstar-ge`, buffers as dma-buf. Use: a game's small picture, alone on the display, goes to the panel's size without the CPU (`engine2d.c`, called by `by_engine()` in `screenflat.c`). With the menu over it, or when the engine refuses, the CPU as before.
