@@ -821,6 +821,7 @@ static void systems_without_emulator(void)
 	static char on[8192];
 	struct strbuf list = { 0 };
 	char line[768];
+	bool cores_seen = false;
 	FILE *fp = fopen(CORES_CONF, "r");
 
 	for (int i = 0; i < system_count; i++)
@@ -846,13 +847,15 @@ static void systems_without_emulator(void)
 			    !emulator_file(LIB_ROOT "/nuubos/standalone/%s", c) &&
 			    !emulator_file(USERDATA_ROOT "/retroarch/cores/%s_libretro.so", c))
 				continue;
+			cores_seen = true;
 			if (len + strlen(line) + 3 < sizeof(on))
 				snprintf(on + len, sizeof(on) - len, ",%s,", line);
 			break;
 		}
 	}
 	fclose(fp);
-	for (int i = 0; i < system_count; i++) {
+	/* Not one core: the folder could not be read. Never an empty library. */
+	for (int i = 0; i < system_count && cores_seen; i++) {
 		char id[32];
 
 		snprintf(id, sizeof(id), ",%s,", BASE_ID(i));

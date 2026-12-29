@@ -94,6 +94,13 @@ os.remove(ud + '/emulators/mine/emulator.conf')
 psp, nes, total, off = scan()
 check('emulator removed: PSP off again', psp == 0 and total == 1 and 'psp' in off)
 
+# No core at all (the folder cannot be read): nothing is hidden.
+for f in os.listdir(lib + '/libretro'):
+    os.remove(lib + '/libretro/' + f)
+os.remove(ud + '/retroarch/cores/parallel_n64_libretro.so')
+psp, nes, total, off = scan()
+check('no core at all: every game stays', psp == 2 and nes == 1 and not off)
+
 # Every system of the registry is known to cores.conf, a bundled emulator or is Ports.
 known = {l.split('|')[0] for l in conf.splitlines() if l and l[0] != '#'} | {'ports', '3ds'}
 ids = [l.split('|') for l in open(src + '/systems.conf') if l.strip() and l[0] != '#']
