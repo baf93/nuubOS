@@ -71,7 +71,7 @@ kill $pids 2>/dev/null
 say "keys done"
 
 # 5. what the console uses: raw AXP registers (0 status, 78-7d voltage/charge/discharge current, 82 ADC, b9 percent)
-axp() { echo "$($B cut -d' ' -f1 /proc/uptime) $1 $(for r in 0x00 0x01 0x78 0x79 0x7a 0x7b 0x7c 0x7d 0x82 0xb9; do $B i2cget -f -y 1 0x34 $r b; done | $B tr '\n' ' ')duty $($B cat $P/duty_cycle 2>/dev/null) mhz $($B cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null)"; }
+axp() { echo "$($B cut -d' ' -f1 /proc/uptime) $1 $(for r in 0x00 0x01 0x78 0x79 0x7a 0x7b 0x7c 0x7d 0x82 0xb9 0xb8 0xe0 0xe1 0xe2 0xe3; do $B i2cget -f -y 1 0x34 $r b; done | $B tr '\n' ' ')duty $($B cat $P/duty_cycle 2>/dev/null) mhz $($B cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null)"; }
 P=/sys/class/pwm/pwmchip0/pwm0
 if [ ! -d $P ]; then echo 0 > /sys/class/pwm/pwmchip0/export; echo 800 > $P/period; echo 100 > $P/duty_cycle; echo 1 > $P/enable; fi
 old=$($B cat $P/duty_cycle); show 3-batteria; say "power"
@@ -82,6 +82,17 @@ for d in 100 50 4 0; do
 done > $O/power.txt 2>&1
 echo ${old:-60} > $P/duty_cycle
 say "power done"; $B sync
+
+# which pad does the AXP's interrupt pull? Each plug in or out: all pads read with the interrupt waiting, and again once cleared (the pads that differ both times)
+pads() { a=$((0x1f207800)); while [ $a -lt $((0x1f207a00)) ]; do $B devmem $a 16; a=$((a + 4)); done; for a in 0x1f001e00 0x1f002800; do a=$((a)); e=$((a + 0x200)); while [ $a -lt $e ]; do $B devmem $a 16; a=$((a + 4)); done; done; }
+plug() { # after a change of the charger, WHEN
+	echo "== $($B cut -d' ' -f1 /proc/uptime) charger $1, waiting: $(axpirq)"; pads > $T/p1
+	for r in 0x48 0x49 0x4a 0x4b 0x4c; do $B i2cset -f -y 1 0x34 $r 0xff b; done; $B usleep 20000
+	echo "cleared: $(axpirq), pads read: $($B grep -c ^0x $T/p1)"; pads > $T/p2; $B cat -n $T/p1 > $T/n1; $B cat -n $T/p2 > $T/n2; $B diff $T/n1 $T/n2
+}
+$B i2cset -f -y 1 0x34 0x40 $(printf '0x%02x' $(( $($B i2cget -f -y 1 0x34 0x40 b) | 0x6c ))) b
+[ $FAST = 1 ] && plug test >> $O/charger-irq.txt 2>&1
+( w=$(( $($B i2cget -f -y 1 0x34 0x00 b) & 0x50 )); c=0; while [ $c -lt 12 ]; do $B sleep 1; x=$(( $($B i2cget -f -y 1 0x34 0x00 b) & 0x50 )); [ $x = $w ] && continue; w=$x; c=$((c + 1)); plug "$w" >> $O/charger-irq.txt 2>&1; $B sync; done ) >/dev/null 2>&1 &
 
 # 6. go on with the stock system, and keep noting what it uses (3 hours at most)
 $B mv $D /mnt/SDCARD/nuubos-check/script-done

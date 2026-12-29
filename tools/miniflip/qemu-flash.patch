@@ -111,7 +111,7 @@ index ad0052a..05c6d6c 100644
       * HACK (see the comment on MIYOOMINI_CHARGER_PM_PAD): keep the UI up
       * by faking "charger plugged in" so keymon does not idle-off, and by
 diff --git a/hw/arm/mstarv7.c b/hw/arm/mstarv7.c
-index 877de29..3e14590 100644
+index 877de29..cd78e9a 100644
 --- a/hw/arm/mstarv7.c
 +++ b/hw/arm/mstarv7.c
 @@ -65,11 +65,16 @@ static const MemoryRegionOps mstarv7_did_ops = {
@@ -200,8 +200,8 @@ index 877de29..3e14590 100644
 +static uint64_t mstarv7_miupll_read(void *opaque, hwaddr addr, unsigned size)
 +{
 +    return miupll_ctrl;
-+}
-+
+ }
+ 
 +static void mstarv7_miupll_write(void *opaque, hwaddr addr, uint64_t val,
 +                                 unsigned size)
 +{
@@ -210,8 +210,8 @@ index 877de29..3e14590 100644
 +                miu_cntrl0 & (1 << 13) ? "" : " ERROR: DRAM in use");
 +    }
 +    miupll_ctrl = val;
- }
- 
++}
++
 +static const MemoryRegionOps mstarv7_miupll_ops = {
 +    .read = mstarv7_miupll_read,
 +    .write = mstarv7_miupll_write,
@@ -222,15 +222,16 @@ index 877de29..3e14590 100644
  static const MemoryRegionOps mstarv7_miu_ops = {
      .read = mstarv7_miu_read,
      .write = mstarv7_miu_write,
-@@ -496,6 +578,7 @@ static void mstarv7_soc_init(Object *obj)
+@@ -496,6 +578,8 @@ static void mstarv7_soc_init(Object *obj)
      object_initialize_child(obj, "ge", &s->ge, TYPE_MSTAR_GE);
      object_initialize_child(obj, "bach", &s->bach, TYPE_MSTAR_BACH);
      object_initialize_child(obj, "gpio", &s->gpio, TYPE_MSTAR_GPIO);
 +    object_initialize_child(obj, "uhc1", &s->uhc1, TYPE_FUSBH200_EHCI);
++    object_initialize_child(obj, "rtc", &s->rtc, TYPE_MSTAR_RTC);
      object_initialize_child(obj, "rtcpwc", &s->rtcpwc, TYPE_MSTAR_RTCPWC);
      object_initialize_child(obj, "fcie", &s->fcie, TYPE_MSTAR_FCIE);
  }
-@@ -508,6 +591,38 @@ static const unsigned int mstarv7_timer_intc_fiq[MSTARV7_NUM_TIMERS] = {
+@@ -508,6 +592,38 @@ static const unsigned int mstarv7_timer_intc_fiq[MSTARV7_NUM_TIMERS] = {
      0, 1, 12
  };
  
@@ -269,7 +270,7 @@ index 877de29..3e14590 100644
  static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
  {
      ERRP_GUARD();
-@@ -576,6 +691,7 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -576,6 +692,7 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
          unsigned int line;
  
          qdev_prop_set_uint32(DEVICE(intc), "num-irqs", num);
@@ -277,7 +278,7 @@ index 877de29..3e14590 100644
          if (!sysbus_realize(SYS_BUS_DEVICE(intc), errp)) {
              return;
          }
-@@ -616,6 +732,15 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -616,6 +733,15 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
      memory_region_add_subregion(get_system_memory(), MSTARV7_MIU_BASE,
                                  &s->miu);
  
@@ -293,7 +294,7 @@ index 877de29..3e14590 100644
      memory_region_init_io(&s->smpctrl_mr, OBJECT(dev), &mstarv7_smpctrl_ops,
                            s, "mstarv7.smpctrl", MSTARV7_SMPCTRL_SIZE);
      memory_region_add_subregion(get_system_memory(), MSTARV7_SMPCTRL_BASE,
-@@ -642,6 +767,11 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -642,6 +768,11 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
          return;
      }
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->sar), 0, MSTARV7_SAR_BASE);
@@ -305,7 +306,7 @@ index 877de29..3e14590 100644
  
      if (!sysbus_realize(SYS_BUS_DEVICE(&s->rng), errp)) {
          return;
-@@ -716,6 +846,9 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -716,6 +847,9 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
          return;
      }
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->dsi), 0, MSTARV7_DSI_BASE);
@@ -315,7 +316,7 @@ index 877de29..3e14590 100644
  
      if (!sysbus_realize(SYS_BUS_DEVICE(&s->dphy), errp)) {
          return;
-@@ -761,6 +894,24 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -761,12 +895,37 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
      }
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->gpio), 0, MSTARV7_GPIO_BASE);
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->gpio), 1, MSTARV7_PM_GPIO_BASE);
@@ -340,6 +341,19 @@ index 877de29..3e14590 100644
  
      if (!sysbus_realize(SYS_BUS_DEVICE(&s->rtcpwc), errp)) {
          return;
+     }
+     sysbus_mmio_map(SYS_BUS_DEVICE(&s->rtcpwc), 0, MSTARV7_RTCPWC_BASE);
+ 
++    if (!sysbus_realize(SYS_BUS_DEVICE(&s->rtc), errp)) {
++        return;
++    }
++    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(&s->rtc), 0, MSTARV7_RIU_BASE + 0x2400, 1);
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->rtc), 0,
++                       qdev_get_gpio_in(DEVICE(&s->intc_irq), 44));
++
+     if (!sysbus_realize(SYS_BUS_DEVICE(&s->fcie), errp)) {
+         return;
+     }
 diff --git a/hw/display/mstar_dsi.c b/hw/display/mstar_dsi.c
 index 59569c7..c20e7ca 100644
 --- a/hw/display/mstar_dsi.c
@@ -355,6 +369,118 @@ index 59569c7..c20e7ca 100644
          s->regs[DSI_MODE_CTRL / 4] = val;
          /*
           * In a video mode the controller free-runs, so a tear-effect
+diff --git a/hw/display/mstar_ge.c b/hw/display/mstar_ge.c
+index a7ca63c..0b7c2f9 100644
+--- a/hw/display/mstar_ge.c
++++ b/hw/display/mstar_ge.c
+@@ -94,6 +94,19 @@
+ /* Start colour: BG_ST = b | (g << 8), RA_ST = r | (a << 8). */
+ #define GE_BG_ST        0x1c0
+ #define GE_RA_ST        0x1c4
++/* Source start, for the kernel driver's blits. */
++#define GE_X2           0x1b0
++#define GE_Y2           0x1b4
++/*
++ * Stretch: enabled by CTRL1 bit 4. For each destination pixel the source moves
++ * on by DX/DY (12 bits behind the point), the first one is at INI (signed).
++ */
++#define GE_CTRL1        0x4
++#define GE_CTRL1_STBB   (1 << 4)
++#define GE_STBB_INI_DX  0x178
++#define GE_STBB_INI_DY  0x17c
++#define GE_STBB_DX      0x190
++#define GE_STBB_DY      0x194
+ /* Clip window, inclusive. */
+ #define GE_CLIP_LEFT    0x154
+ #define GE_CLIP_RIGHT   0x158
+@@ -161,6 +174,63 @@ static uint32_t ge_from_argb(unsigned fmt, uint32_t argb)
+     }
+ }
+ 
++/* A blit from top left to bottom right, stretched or not. */
++static void mstar_ge_blt_forward(MStarGeState *s)
++{
++    const uint16_t *r = s->regs;
++    uint32_t src = s->dram_base +
++                   (((uint32_t)r[GE_SRC_ADDR_H / 4] << 16) | r[GE_SRC_ADDR_L / 4]);
++    uint32_t dst = s->dram_base +
++                   (((uint32_t)r[GE_DST_ADDR_H / 4] << 16) | r[GE_DST_ADDR_L / 4]);
++    unsigned spit = r[GE_SRC_PITCH / 4], dpit = r[GE_DST_PITCH / 4];
++    unsigned sfmt = r[GE_FMT / 4] & 0xf, dfmt = (r[GE_FMT / 4] >> 8) & 0xf;
++    unsigned sbpp = ge_bpp(sfmt), dbpp = ge_bpp(dfmt);
++    int x0 = r[GE_DST_X0 / 4] & 0xfff, y0 = r[GE_DST_Y0 / 4] & 0xfff;
++    int x1 = r[GE_X1 / 4] & 0xfff, y1 = r[GE_Y1 / 4] & 0xfff;
++    int sx0 = r[GE_X2 / 4] & 0xfff, sy0 = r[GE_Y2 / 4] & 0xfff;
++    bool stretch = r[GE_CTRL1 / 4] & GE_CTRL1_STBB;
++    int stepx = stretch ? r[GE_STBB_DX / 4] & 0x1fff : 0x1000;
++    int stepy = stretch ? r[GE_STBB_DY / 4] & 0x1fff : 0x1000;
++    int inix = stretch ? sextract32(r[GE_STBB_INI_DX / 4], 0, 13) : 0;
++    int iniy = stretch ? sextract32(r[GE_STBB_INI_DY / 4], 0, 13) : 0;
++    g_autofree uint8_t *sbuf = g_malloc(GE_MAX_DIM * 4);
++    g_autofree uint8_t *dbuf = g_malloc(GE_MAX_DIM * 4);
++    int x, y, last;
++
++    if (x1 < x0 || y1 < y0) {
++        return;
++    }
++    /* the nearest pixel; whether the engine filters is not known */
++    last = MAX((inix + (x1 - x0) * stepx + 0x800) >> 12, 0);
++    if (sx0 + last >= GE_MAX_DIM) {
++        return;
++    }
++
++    for (y = y0; y <= y1; y++) {
++        int sy = sy0 + MAX((iniy + (y - y0) * stepy + 0x800) >> 12, 0);
++
++        if (address_space_read(&address_space_memory, src + sy * spit + sx0 * sbpp,
++                               MEMTXATTRS_UNSPECIFIED, sbuf,
++                               (last + 1) * sbpp) != MEMTX_OK) {
++            return;
++        }
++        for (x = 0; x <= x1 - x0; x++) {
++            int sx = MAX((inix + x * stepx + 0x800) >> 12, 0);
++            uint32_t px = sbpp == 4 ? ldl_le_p(sbuf + sx * 4)
++                                    : lduw_le_p(sbuf + sx * 2);
++            uint32_t out = ge_from_argb(dfmt, ge_to_argb(sfmt, px));
++
++            if (dbpp == 4) {
++                stl_le_p(dbuf + x * 4, out);
++            } else {
++                stw_le_p(dbuf + x * 2, out);
++            }
++        }
++        address_space_write(&address_space_memory, dst + y * dpit + x0 * dbpp,
++                            MEMTXATTRS_UNSPECIFIED, dbuf, (x1 - x0 + 1) * dbpp);
++    }
++}
++
+ /*
+  * Execute a bitblt. MI_GFX programs a source and destination surface (MIU
+  * addresses, so physical = DRAM base + reg), pitches, pixel formats and a
+@@ -169,8 +239,9 @@ static uint32_t ge_from_argb(unsigned fmt, uint32_t argb)
+  * The x0/y0 registers hold the destination rectangle's BOTTOM-RIGHT corner, so
+  * the top-left is (x0-(w-1), y0-(h-1)); a full-screen 640x480 blit programs
+  * (639, 479) = position (0, 0). MainUI pre-rotates 180 degrees for the
+- * upside-down panel; honour that. Alpha blending, ROP, stretch and 90/270
+- * rotation are not modelled.
++ * upside-down panel; honour that. The kernel driver's blits, not flipped, start
++ * at the TOP-LEFT corner: mstar_ge_blt_forward(). Alpha blending, ROP and
++ * 90/270 rotation are not modelled.
+  */
+ static void mstar_ge_bitblt(MStarGeState *s)
+ {
+@@ -196,6 +267,11 @@ static void mstar_ge_bitblt(MStarGeState *s)
+     int dy = (int)r[GE_DST_Y0 / 4] - (int)h + 1;
+     unsigned row, col;
+ 
++    if (!hflip && !vflip) {
++        mstar_ge_blt_forward(s);
++        return;
++    }
++
+     if (w == 0 || h == 0 || w > GE_MAX_DIM || h > GE_MAX_DIM || dx < 0 || dy < 0) {
+         return;
+     }
 diff --git a/hw/dma/mstar_bdma.c b/hw/dma/mstar_bdma.c
 index 8e8c4c5..30f6813 100644
 --- a/hw/dma/mstar_bdma.c
@@ -576,6 +702,165 @@ index 53de6d2..22147e5 100644
  };
  
  static void mstar_intc_class_init(ObjectClass *oc, const void *data)
+diff --git a/hw/rtc/meson.build b/hw/rtc/meson.build
+index 05b8a0e..ae290e4 100644
+--- a/hw/rtc/meson.build
++++ b/hw/rtc/meson.build
+@@ -14,4 +14,4 @@ system_ss.add(when: 'CONFIG_LS7A_RTC', if_true: files('ls7a_rtc.c'))
+ system_ss.add(when: 'CONFIG_ALLWINNER_H3', if_true: files('allwinner-rtc.c'))
+ system_ss.add(when: 'CONFIG_MC146818RTC', if_true: files('mc146818rtc.c'))
+ system_ss.add(when: 'CONFIG_RS5C372_RTC', if_true: files('rs5c372.c'))
+-system_ss.add(when: 'CONFIG_MSTAR_RTCPWC', if_true: files('mstar_rtcpwc.c'))
++system_ss.add(when: 'CONFIG_MSTAR_RTCPWC', if_true: files('mstar_rtcpwc.c', 'mstar_rtc.c'))
+diff --git a/hw/rtc/mstar_rtc.c b/hw/rtc/mstar_rtc.c
+new file mode 100644
+index 0000000..bdcac87
+--- /dev/null
++++ b/hw/rtc/mstar_rtc.c
+@@ -0,0 +1,143 @@
++/*
++ * MStar/SigmaStar RTC in the always-on part (mstar,msc313-rtc)
++ *
++ * A seconds counter with load, read latch and an alarm that compares equal.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/timer.h"
++#include "hw/core/irq.h"
++#include "hw/core/resettable.h"
++#include "hw/rtc/mstar_rtc.h"
++
++enum { CTRL, CW_L, CW_H, LOAD_L, LOAD_H, MATCH_L, MATCH_H, STATUS, CNT_L, CNT_H };
++#define CNT_EN    (1 << 1)
++#define LOAD_EN   (1 << 3)
++#define READ_EN   (1 << 4)
++#define INT_MASK  (1 << 5)
++#define INT_FORCE (1 << 6)
++#define INT_CLEAR (1 << 7)
++
++static uint32_t pair(MStarRtcState *s, int reg)
++{
++    return s->regs[reg] | (uint32_t)s->regs[reg + 1] << 16;
++}
++
++static uint32_t count(MStarRtcState *s)
++{
++    if (!(s->regs[CTRL] & CNT_EN)) {
++        return s->base;
++    }
++    return s->base + (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->since) / NANOSECONDS_PER_SECOND;
++}
++
++static void update(MStarRtcState *s)
++{
++    int64_t left = (int64_t)pair(s, MATCH_L) - count(s);
++
++    qemu_set_irq(s->irq, (s->raw || (s->regs[CTRL] & INT_FORCE)) && !(s->regs[CTRL] & INT_MASK));
++    if ((s->regs[CTRL] & CNT_EN) && left > 0) {
++        timer_mod(s->timer, s->since + ((int64_t)pair(s, MATCH_L) - s->base) * NANOSECONDS_PER_SECOND);
++    } else {
++        timer_del(s->timer);
++    }
++}
++
++static void match(void *opaque)
++{
++    MStarRtcState *s = opaque;
++
++    s->raw = true;
++    update(s);
++}
++
++static uint64_t rtc_read(void *opaque, hwaddr addr, unsigned size)
++{
++    MStarRtcState *s = opaque;
++
++    if (addr / 4 >= ARRAY_SIZE(s->regs)) {
++        return 0;
++    }
++    if (addr / 4 == STATUS) {
++        return s->raw | (s->raw && !(s->regs[CTRL] & INT_MASK)) << 1;
++    }
++    return s->regs[addr / 4];
++}
++
++static void rtc_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    MStarRtcState *s = opaque;
++
++    if (addr / 4 >= STATUS) {
++        return;
++    }
++    if (addr / 4 == CTRL) {
++        uint32_t now = count(s);
++
++        if (val & LOAD_EN) {
++            now = pair(s, LOAD_L);
++        }
++        if (val & READ_EN) {
++            s->regs[CNT_L] = now;
++            s->regs[CNT_H] = now >> 16;
++        }
++        if (val & INT_CLEAR) {
++            s->raw = false;
++        }
++        if ((val & LOAD_EN) || ((val ^ s->regs[CTRL]) & CNT_EN)) {
++            s->base = now;
++            s->since = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        }
++        val &= ~(LOAD_EN | READ_EN | INT_CLEAR);
++    }
++    s->regs[addr / 4] = val;
++    update(s);
++}
++
++static const MemoryRegionOps rtc_ops = {
++    .read = rtc_read,
++    .write = rtc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 1,
++    .valid.max_access_size = 4,
++};
++
++static void rtc_reset(Object *obj, ResetType type)
++{
++    MStarRtcState *s = MSTAR_RTC(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[CTRL] = INT_MASK;
++    s->raw = false;
++    s->base = 0;
++    timer_del(s->timer);
++}
++
++static void rtc_init(Object *obj)
++{
++    MStarRtcState *s = MSTAR_RTC(obj);
++
++    memory_region_init_io(&s->iomem, obj, &rtc_ops, s, "mstar-rtc", 0x40);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, match, s);
++}
++
++static void rtc_class_init(ObjectClass *oc, const void *data)
++{
++    RESETTABLE_CLASS(oc)->phases.hold = rtc_reset;
++}
++
++static const TypeInfo rtc_types[] = {
++    {
++        .name           = TYPE_MSTAR_RTC,
++        .parent         = TYPE_SYS_BUS_DEVICE,
++        .instance_size  = sizeof(MStarRtcState),
++        .instance_init  = rtc_init,
++        .class_init     = rtc_class_init,
++    },
++};
++
++DEFINE_TYPES(rtc_types)
 diff --git a/hw/ssi/mstar_fsp.c b/hw/ssi/mstar_fsp.c
 index 322adf5..cc2803e 100644
 --- a/hw/ssi/mstar_fsp.c
@@ -682,7 +967,7 @@ index 53af5cf..b547eb4 100644
      uint16_t regs[MSTAR_SAR_NUM_REGS];
      /* Synthesised sample per channel ("channelN" properties) */
 diff --git a/include/hw/arm/mstarv7.h b/include/hw/arm/mstarv7.h
-index 7fddd36..da9ddab 100644
+index 7fddd36..02af757 100644
 --- a/include/hw/arm/mstarv7.h
 +++ b/include/hw/arm/mstarv7.h
 @@ -14,6 +14,7 @@
@@ -693,7 +978,15 @@ index 7fddd36..da9ddab 100644
  #include "hw/cpu/a15mpcore.h"
  #include "hw/display/mstar_disp.h"
  #include "hw/display/mstar_dphy.h"
-@@ -175,6 +176,7 @@ OBJECT_DECLARE_TYPE(MStarV7SoCState, MStarV7SoCClass, MSTARV7_SOC)
+@@ -26,6 +27,7 @@
+ #include "hw/misc/mstar_cpupll.h"
+ #include "hw/misc/mstar_pwm.h"
+ #include "hw/misc/mstar_regbank.h"
++#include "hw/rtc/mstar_rtc.h"
+ #include "hw/rtc/mstar_rtcpwc.h"
+ #include "hw/sd/mstar_fcie.h"
+ #include "hw/ssi/mstar_fsp.h"
+@@ -175,6 +177,7 @@ OBJECT_DECLARE_TYPE(MStarV7SoCState, MStarV7SoCClass, MSTARV7_SOC)
  #define MSTARV7_DISP_TOP_INTC_IRQ 50
  #define MSTARV7_DISP_GOP_INTC_IRQ 20
  #define MSTARV7_GE_INTC_IRQ 25
@@ -701,7 +994,7 @@ index 7fddd36..da9ddab 100644
  /*
   * The GE 2D graphics engine. MI_GFX/MainUI composites the on-screen UI
   * through it; its bitblts must run for anything to appear on the panel.
-@@ -318,6 +320,10 @@ struct MStarV7SoCState {
+@@ -318,7 +321,12 @@ struct MStarV7SoCState {
      MStarGeState ge;
      MStarBachState bach;
      MStarGpioState gpio;
@@ -710,8 +1003,10 @@ index 7fddd36..da9ddab 100644
 +    AddressSpace uhc1_as, uhc1_regs;
 +    uint16_t uhc1_low;
      MStarRtcpwcState rtcpwc;
++    MStarRtcState rtc;
      MStarFcieState fcie;
      MStarTimerState timer[MSTARV7_NUM_TIMERS];
+ 
 diff --git a/include/hw/gpio/mstar_gpio.h b/include/hw/gpio/mstar_gpio.h
 index 8cadb14..e4a683c 100644
 --- a/include/hw/gpio/mstar_gpio.h
@@ -750,6 +1045,35 @@ index 49387e4..3586af8 100644
      uint16_t mask[MSTAR_INTC_MAX_IRQS / 16];
      uint16_t polarity[MSTAR_INTC_MAX_IRQS / 16];
      uint64_t level;             /* current input line levels */
+diff --git a/include/hw/rtc/mstar_rtc.h b/include/hw/rtc/mstar_rtc.h
+new file mode 100644
+index 0000000..bb3a1c4
+--- /dev/null
++++ b/include/hw/rtc/mstar_rtc.h
+@@ -0,0 +1,23 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef HW_RTC_MSTAR_RTC_H
++#define HW_RTC_MSTAR_RTC_H
++
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_MSTAR_RTC "mstar-rtc"
++OBJECT_DECLARE_SIMPLE_TYPE(MStarRtcState, MSTAR_RTC)
++
++struct MStarRtcState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    QEMUTimer *timer;
++    uint16_t regs[10];
++    uint32_t base;      /* the counter at "since" */
++    int64_t since;
++    bool raw;
++};
++
++#endif
 diff --git a/include/hw/ssi/mstar_fsp.h b/include/hw/ssi/mstar_fsp.h
 index 1bfc645..7a2e0e5 100644
 --- a/include/hw/ssi/mstar_fsp.h

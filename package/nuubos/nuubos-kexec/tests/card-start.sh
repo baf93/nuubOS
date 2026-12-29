@@ -9,14 +9,14 @@ ck() { if [ "$2" = "$3" ]; then echo "[ok] $1"; else echo "[FAIL] $1: '$2' inste
 R="$T/r"; C="$R/mnt/SDCARD"
 new() # SCREEN MENU(1 = not pressed)
 {
-	rm -rf "${R:?}"; mkdir -p "$C/nuubos/a" "$C/nuubos/b" "$R/sbin" "$R/dev" "$R/sys/class/gpio/gpio12" "$R/sys/devices/system/cpu/cpu0/cpufreq"
-	cp "$P/rootfs-overlay/usr/share/nuubos/card/nuubos/"* "$C/nuubos/"; : > "$T/log"
+	set -- "$1" "$2" "0x0$2"; [ "$2" ] || set -- "$1" "" ""
+	rm -rf "${R:?}"; mkdir -p "$C/nuubos/a" "$C/nuubos/b" "$R/sbin" "$R/dev" "$R/sys/devices/system/cpu/cpu0/cpufreq"
+	cp "$P/rootfs-overlay/usr/share/nuubos/card/nuubos/"* "$C/nuubos/"; rm -f "$C/nuubos/nbjump.ko"; : > "$T/log"
 	for s in a b; do echo "kernel-$s" > "$C/nuubos/$s/zImage"; for c in flip plus; do echo "dtb-$s-$c" > "$C/nuubos/$s/x-miyoo-mini-$c.dtb"; done; done
-	echo "$2" > "$R/sys/class/gpio/gpio12/value"
 	{ head -c $((95 * 4096)) /dev/zero; printf 'crc_a=1\0dispout=%s\0b=2\0' "$1"; head -c 4000 /dev/zero; } > "$R/dev/mtdblock0"
 	cat > "$C/nuubos/busybox" <<B
 #!/bin/sh
-case "\$1" in reboot) echo "reboot \$2" >> "$T/log" ;; mount|dmesg|sync) ;; *) exec "\$@" ;; esac
+case "\$1" in devmem) [ "\$2 \$3" = "0x1f207830 8" ] && echo "$3" ;; reboot) echo "reboot \$2" >> "$T/log" ;; mount|dmesg|sync) ;; *) exec "\$@" ;; esac
 B
 	# A kernel whose text has "bad" in it is refused.
 	cat > "$R/sbin/insmod" <<B
@@ -37,7 +37,8 @@ ck "counted" "$(cat "$C/nuubos/tries")" 1; ck "clock for the next kernel" "$(cat
 go >/dev/null; ck "twice" "$(cat "$C/nuubos/tries")" 2
 ck "then the stock system" "$(go)" ""; ck "which clears the count" "$([ -e "$C/nuubos/tries" ] && echo there)" ""
 ck "and says why" "$(grep -c '2 starts failed: stock system' "$C/nuubos/start.log")" 1
-new LCD752560 0; ck "MENU held" "$(go)" ""
+new LCD752560 0; ck "MENU held" "$(go)" ""; ck "MENU held: said" "$(grep -c "MENU held" "$C/nuubos/start.log")" 1
+new LCD752560 ""; ck "MENU cannot be read: starts" "$(go)" "reboot -f"
 new K101_IM2BVL 1; go >/dev/null; ck "the Plus's device tree" "$(jumped)" "aa plus"
 new OTHER 1; ck "another console: nothing" "$(go)" ""
 new LCD752560 1; cfg b none 0; go >/dev/null; ck "slot B" "$(jumped)" "bb flip"; ck "its root" "$(grep -c 'root=/dev/mmcblk0p5 nuubos.slot=b' "$T/log")" 1

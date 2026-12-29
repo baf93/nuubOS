@@ -1,0 +1,920 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] mstar: USB
+
+SigmaStar SSD202D (Miyoo Mini Flip, Mini Plus). Partly from linux-chenxing's work (Daniel Palmer and others, GPL-2.0), brought to 7.4; docs/dev/miniflip.md.
+
+diff --git a/drivers/phy/Kconfig b/drivers/phy/Kconfig
+index d151c0529..aace775b9 100644
+--- a/drivers/phy/Kconfig
++++ b/drivers/phy/Kconfig
+@@ -187,6 +187,7 @@ source "drivers/phy/marvell/Kconfig"
+ source "drivers/phy/mediatek/Kconfig"
+ source "drivers/phy/microchip/Kconfig"
+ source "drivers/phy/motorola/Kconfig"
++source "drivers/phy/mstar/Kconfig"
+ source "drivers/phy/mscc/Kconfig"
+ source "drivers/phy/nuvoton/Kconfig"
+ source "drivers/phy/qualcomm/Kconfig"
+diff --git a/drivers/phy/Makefile b/drivers/phy/Makefile
+index c6dd02003..e03908aaf 100644
+--- a/drivers/phy/Makefile
++++ b/drivers/phy/Makefile
+@@ -39,6 +39,7 @@ obj-$(CONFIG_GENERIC_PHY)		+= allwinner/	\
+ 					   microchip/	\
+ 					   motorola/	\
+ 					   mscc/	\
++					   mstar/	\
+ 					   nuvoton/	\
+ 					   qualcomm/	\
+ 					   ralink/	\
+diff --git a/drivers/phy/mstar/Kconfig b/drivers/phy/mstar/Kconfig
+new file mode 100644
+index 000000000..66047778e
+--- /dev/null
++++ b/drivers/phy/mstar/Kconfig
+@@ -0,0 +1,34 @@
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# Phy drivers for MStar/SigmaStar devices
++#
++
++config PHY_MSC313_USB
++	tristate "MSC313 USB PHY driver"
++	select GENERIC_PHY
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	depends on OF
++	depends on HAS_IOMEM
++	default ARCH_MSTARV7
++	help
++	  Enable this to support the USB PHY in MStar/SigmaStar SoCs
++
++config PHY_SSD20XD_DPHY
++	tristate "SSD20XD MIPI D-PHY driver"
++	select GENERIC_PHY
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	depends on OF
++	depends on HAS_IOMEM
++	default ARCH_MSTARV7
++	help
++	  Enable this to support the MIPI D-PHY in MStar/SigmaStar SoCs
++
++config PHY_SSD20XD_SATA
++	tristate "SSD20XD SATA PHY driver"
++	select GENERIC_PHY
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	depends on OF
++	depends on HAS_IOMEM
++	default ARCH_MSTARV7
++	help
++	  Enable this to support the SATA PHY in MStar/SigmaStar SoCs
+diff --git a/drivers/phy/mstar/Makefile b/drivers/phy/mstar/Makefile
+new file mode 100644
+index 000000000..0e91b610e
+--- /dev/null
++++ b/drivers/phy/mstar/Makefile
+@@ -0,0 +1,4 @@
++# SPDX-License-Identifier: GPL-2.0
++obj-$(CONFIG_PHY_MSC313_USB) += phy-msc313-usb.o
++obj-$(CONFIG_PHY_SSD20XD_DPHY) += mstar_dphy.o
++obj-$(CONFIG_PHY_SSD20XD_SATA) += phy-mstar-sata.o
+diff --git a/drivers/phy/mstar/mstar_dphy.c b/drivers/phy/mstar/mstar_dphy.c
+new file mode 100644
+index 000000000..b3bb4e4a5
+--- /dev/null
++++ b/drivers/phy/mstar/mstar_dphy.c
+@@ -0,0 +1,102 @@
++/*
++ *  0x0
++ *    6    |   0
++ *  pd_ldo | sw_rst
++ *
++ *  0x4
++ *               1               |          0
++ *  power down whole dphy analog | power down hs mode
++ */
++
++#include <linux/platform_device.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/phy/phy.h>
++#include <linux/phy/phy-mipi-dphy.h>
++
++#define DRIVER_NAME "mstar-mipi_dphy"
++
++struct mstar_dphy {
++	struct phy *phy;
++};
++
++static int mstar_dphy_init(struct phy *phy)
++{
++	printk("%s\n", __func__);
++	return 0;
++}
++
++static int mstar_dphy_configure(struct phy *phy, union phy_configure_opts *opts)
++{
++	printk("%s\n", __func__);
++	return 0;
++}
++
++static int mstar_dphy_power_on(struct phy *phy)
++{
++	printk("%s\n", __func__);
++	return 0;
++}
++
++static int mstar_dphy_power_off(struct phy *phy)
++{
++	printk("%s\n", __func__);
++	return 0;
++}
++
++static int mstar_dphy_exit(struct phy *phy)
++{
++	printk("%s\n", __func__);
++	return 0;
++}
++
++static const struct phy_ops mstar_dphy_ops = {
++	.configure	= mstar_dphy_configure,
++	.power_on	= mstar_dphy_power_on,
++	.power_off	= mstar_dphy_power_off,
++	.init		= mstar_dphy_init,
++	.exit		= mstar_dphy_exit,
++};
++
++static int mstar_dphy_probe(struct platform_device *pdev)
++{
++	struct phy_provider *phy_provider;
++	struct mstar_dphy *dphy;
++
++	printk("dphy probe\n");
++
++	dphy = devm_kzalloc(&pdev->dev, sizeof(*dphy), GFP_KERNEL);
++	if (!dphy)
++		return -ENOMEM;
++
++	dphy->phy = devm_phy_create(&pdev->dev, NULL, &mstar_dphy_ops);
++	if (IS_ERR(dphy->phy)) {
++		dev_err(&pdev->dev, "failed to create PHY\n");
++		return PTR_ERR(dphy->phy);
++	}
++
++	phy_set_drvdata(dphy->phy, dphy);
++	phy_provider = devm_of_phy_provider_register(&pdev->dev, of_phy_simple_xlate);
++
++	return PTR_ERR_OR_ZERO(phy_provider);
++}
++
++static const struct of_device_id mstar_dphy_of_match[] = {
++	{
++		.compatible	= "sstar,ssd20xd-dphy",
++	},
++	{ }
++};
++
++static struct platform_driver mstar_dphy_driver = {
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = mstar_dphy_of_match,
++	},
++	.probe = mstar_dphy_probe,
++};
++module_platform_driver(mstar_dphy_driver);
++
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
++MODULE_DESCRIPTION("MStar MIPI DPHY");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/phy/mstar/phy-msc313-usb.c b/drivers/phy/mstar/phy-msc313-usb.c
+new file mode 100644
+index 000000000..31cbd7023
+--- /dev/null
++++ b/drivers/phy/mstar/phy-msc313-usb.c
+@@ -0,0 +1,320 @@
++// SPDX-License-Identifier: GPL-2.0+
++
++#include <dt-bindings/phy/phy.h>
++#include <linux/gpio/consumer.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/interrupt.h>
++#include <linux/kernel.h>
++#include <linux/of_address.h>
++#include <linux/of_irq.h>
++#include <linux/phy/phy.h>
++#include <linux/platform_device.h>
++#include <linux/mfd/syscon.h>
++#include <linux/regmap.h>
++#include <linux/usb/otg.h>
++#include <linux/usb/mstar_usbc.h>
++#include <linux/usb/mstar_utmi.h>
++#include <linux/regulator/consumer.h>
++
++struct msc313_usb_phy {
++	struct device *dev;
++	struct regmap *utmi;
++	struct regmap *usbc;
++	struct regmap *bc;
++
++	enum usb_dr_mode dr_mode;
++	struct gpio_desc *id_gpiod;
++
++	bool vbus_on;
++	bool swap;
++	struct regulator *vbus;
++	struct regulator *vdd;	/* second rail of a soldered device */
++};
++
++static int msc313_usb_phy_init(struct phy *phy)
++{
++	struct msc313_usb_phy *msc313_usb_phy;
++
++	msc313_usb_phy = phy_get_drvdata(phy);
++	if (!msc313_usb_phy)
++		return -ENODEV;
++
++	return 0;
++}
++
++static const struct phy_ops msc313_usb_phy_ops = {
++	.init = msc313_usb_phy_init,
++	.owner = THIS_MODULE,
++};
++
++static irqreturn_t msc313_usb_phy_irq(int irq, void *data)
++{
++	struct msc313_usb_phy *phy = data;
++
++	dev_info(phy->dev, "int\n");
++	regmap_write(phy->usbc, MSTAR_USBC_REG_INTSTS, MSTAR_USBC_INT_MASK);
++
++	return IRQ_HANDLED;
++}
++
++static void msc313_usb_phy_switch_port(struct msc313_usb_phy *phy)
++{
++	enum usb_dr_mode dr_mode = phy->dr_mode;
++	struct device *dev = phy->dev;
++	int id;
++
++	regmap_update_bits(phy->usbc, MSTAR_USBC_REG_PRTCTRL,
++				MSTAR_PRTCTRL_OTG | MSTAR_PRTCTRL_UHC, 0);
++
++	if (dr_mode == USB_DR_MODE_OTG) {
++		id = phy->id_gpiod ? gpiod_get_value_cansleep(phy->id_gpiod) : 0;
++		dr_mode = id ? USB_DR_MODE_HOST : USB_DR_MODE_PERIPHERAL;
++	}
++
++	switch(dr_mode){
++	case USB_DR_MODE_HOST:
++		dev_info(phy->dev, "Switching port to UHC\n");
++		regmap_update_bits(phy->usbc, MSTAR_USBC_REG_PRTCTRL,
++					      MSTAR_PRTCTRL_UHC, MSTAR_PRTCTRL_UHC);
++
++		/* Enable vbus */
++		if (phy->vbus && !phy->vbus_on) {
++			dev_info(dev, "Enabling VBUS\n");
++			if (regulator_enable(phy->vbus)) {
++				dev_err(dev, "vbus does not switch on\n");
++				return;
++			}
++			if (phy->vdd && regulator_enable(phy->vdd)) {
++				dev_err(dev, "vdd does not switch on\n");
++				regulator_disable(phy->vbus);
++				return;
++			}
++			phy->vbus_on = true;
++		}
++
++		break;
++	case USB_DR_MODE_PERIPHERAL:
++		if (phy->vbus && phy->vbus_on) {
++			dev_info(dev, "Disabling VBUS\n");
++			regulator_disable(phy->vbus);
++			phy->vbus_on = false;
++		}
++
++		dev_info(phy->dev, "Switching port to OTG\n");
++		regmap_update_bits(phy->usbc, MSTAR_USBC_REG_PRTCTRL,
++					      MSTAR_PRTCTRL_OTG, MSTAR_PRTCTRL_OTG);
++		break;
++	default:
++		dev_info(phy->dev, "Disconnecting port\n");
++		break;
++	}
++
++	// not sure what this is, might be MAC power down
++	//regmap_update_bits(msc313_usb_phy->usbc, MSTAR_USBC_REG_RSTCTRL,
++	//			BIT(MSTAR_RSTCTRL_VBUSVALID),
++	//			0);
++}
++
++static void msc313_usb_phy_do_calibration(struct msc313_usb_phy *phy)
++{
++	unsigned int calval;
++
++	dev_info(phy->dev, "starting calibration...\n");
++	regmap_update_bits(phy->utmi, MSTAR_UTMI_REG_CAL,
++			MSTAR_UTMI_REG_CAL_START, MSTAR_UTMI_REG_CAL_START);
++	mdelay(1);
++	regmap_update_bits(phy->utmi, MSTAR_UTMI_REG_CAL,
++			MSTAR_UTMI_REG_CAL_START, 0);
++	if(regmap_read_poll_timeout(phy->utmi, MSTAR_UTMI_REG_CAL,
++			calval, calval & MSTAR_UTMI_REG_CAL_END, 0, 1000000)){
++		dev_info(phy->dev, "calibration timeout\n");
++	}
++	else {
++		calval >>= MSTAR_UTMI_REG_CAL_DATA_SHIFT;
++		if(calval > 0 && calval < 0xfff)
++			dev_info(phy->dev, "calibration finished.\n");
++		else
++			dev_warn(phy->dev, "calibration failed.\n");
++	}
++}
++
++static void msc313_usb_phy_hw_init(struct msc313_usb_phy *msc313_usb_phy)
++{
++	// hack for m5, these seem to be the reset values for i3
++	regmap_write(msc313_usb_phy->usbc, MSTAR_USBC_REG_RSTCTRL,
++			0x228);
++	regmap_write(msc313_usb_phy->utmi, MSTAR_UTMI_REG_PLL_TEST1,
++				0x2088);
++	regmap_write(msc313_usb_phy->utmi, MSTAR_UTMI_REG_PLL_TEST0,
++				0x8051);
++	regmap_write(msc313_usb_phy->utmi, MSTAR_UTMI_REG_CONFIG,
++			0x2084);
++
++	//FIXME for some reason this doesn't update the registers.
++	// some voodoo that is enabled for the msc313 in the vendor sdk
++	regmap_write(msc313_usb_phy->usbc, MSTAR_USBC_REG_MIUCFG0,
++					0x0);
++	regmap_write(msc313_usb_phy->usbc, MSTAR_USBC_REG_MIUCFG1,
++					0xffff);
++	regmap_write(msc313_usb_phy->usbc, MSTAR_USBC_REG_MIUCFG2,
++					BIT(8) | 0xff);
++
++	// power up hacks
++	regmap_write(msc313_usb_phy->utmi, REG_CLKCTRL, 0x0c2f);
++	regmap_write(msc313_usb_phy->utmi, REG_CLKCTRL, 0x040f);
++	regmap_write(msc313_usb_phy->utmi, REG_PWRCTRL, 0x7f05);
++
++	msc313_usb_phy_switch_port(msc313_usb_phy);
++
++	regmap_write(msc313_usb_phy->utmi, REG_CLKCTRL, 0x0426);
++	regmap_write(msc313_usb_phy->utmi, REG_PWRCTRL, 0x6bc3);
++	regmap_write(msc313_usb_phy->utmi, REG_PWRCTRL, 0x69c3);
++	regmap_write(msc313_usb_phy->utmi, REG_PWRCTRL, 0x0001);
++
++	regmap_write(msc313_usb_phy->utmi, REG_EYESETTING1, 0x0210);
++	regmap_write(msc313_usb_phy->utmi, REG_EYESETTING2, 0x8100);
++
++	msc313_usb_phy_do_calibration(msc313_usb_phy);
++
++	regmap_update_bits(msc313_usb_phy->utmi, MSTAR_UTMI_REG_CLKINV,
++			MSTAR_UTMI_REG_CLKINV_DPDNSWP, msc313_usb_phy->swap ? MSTAR_UTMI_REG_CLKINV_DPDNSWP : 0);
++}
++
++static int msc313_usb_phy_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct msc313_usb_phy *msc313_usb_phy;
++	struct phy_provider *phy_provider;
++	struct phy *phy;
++	int irq, ret;
++
++	msc313_usb_phy = devm_kzalloc(dev, sizeof(*msc313_usb_phy), GFP_KERNEL);
++	if (!msc313_usb_phy)
++		return  -ENOMEM;
++
++	msc313_usb_phy->dev = dev;
++
++	msc313_usb_phy->utmi = syscon_regmap_lookup_by_phandle(dev->of_node, "mstar,utmi");
++	if (IS_ERR(msc313_usb_phy->utmi)) {
++		return PTR_ERR(msc313_usb_phy->utmi);
++	}
++
++	msc313_usb_phy->usbc = syscon_regmap_lookup_by_phandle(dev->of_node, "mstar,usbc");
++	if (IS_ERR(msc313_usb_phy->usbc))
++		return PTR_ERR(msc313_usb_phy->usbc);
++
++	msc313_usb_phy->bc = syscon_regmap_lookup_by_phandle(dev->of_node, "mstar,bc");
++	if (IS_ERR(msc313_usb_phy->bc)) {
++		msc313_usb_phy->bc = NULL;
++	}
++
++	msc313_usb_phy->dr_mode = usb_get_dr_mode(dev);
++	/* for now start with host mode if we couldn't work out what is wanted */
++	if (msc313_usb_phy->dr_mode == USB_DR_MODE_UNKNOWN)
++		msc313_usb_phy->dr_mode = USB_DR_MODE_HOST;
++
++	irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
++	if (!irq) {
++		dev_warn(&pdev->dev, "no interrupt provided");
++	}
++
++	if (msc313_usb_phy->dr_mode == USB_DR_MODE_OTG) {
++		msc313_usb_phy->id_gpiod = devm_gpiod_get_optional(&pdev->dev, "id", GPIOD_IN);
++	}
++
++	msc313_usb_phy->vbus = devm_regulator_get(dev, "vbus");
++	if (IS_ERR(msc313_usb_phy->vbus))
++		return dev_err_probe(dev, PTR_ERR(msc313_usb_phy->vbus), "no vbus\n");
++	msc313_usb_phy->vdd = devm_regulator_get_optional(dev, "vdd");
++	if (IS_ERR(msc313_usb_phy->vdd)) {
++		if (PTR_ERR(msc313_usb_phy->vdd) != -ENODEV)
++			return dev_err_probe(dev, PTR_ERR(msc313_usb_phy->vdd), "no vdd\n");
++		msc313_usb_phy->vdd = NULL;
++	}
++
++	// clear any existing interrupts and then enable
++	// the interrupt
++	regmap_write(msc313_usb_phy->usbc, MSTAR_USBC_REG_INTEN,
++		     MSTAR_USBC_INT_MASK);
++	regmap_write(msc313_usb_phy->usbc, MSTAR_USBC_REG_INTSTS,
++		     MSTAR_USBC_INT_MASK);
++	if (irq) {
++		ret = devm_request_irq(&pdev->dev, irq, msc313_usb_phy_irq, IRQF_SHARED,
++				dev_name(&pdev->dev), msc313_usb_phy);
++
++		if (ret)
++			return ret;
++	}
++
++	msc313_usb_phy->swap = of_property_read_bool(dev->of_node, "mstar,utmi-dxswap");
++	if (msc313_usb_phy->swap)
++		dev_info(dev, "enabling data line swap");
++
++	msc313_usb_phy_hw_init(msc313_usb_phy);
++
++	//regmap_update_bits(msc313_usb_phy->regmap, REG_PWRCTRL, PWRCTRL_UPLL_PDN, 0);
++
++	phy = devm_phy_create(dev, NULL, &msc313_usb_phy_ops);
++	if (IS_ERR(phy))
++		return PTR_ERR(phy);
++	phy_set_drvdata(phy, msc313_usb_phy);
++
++	dev_set_drvdata(dev, msc313_usb_phy);
++
++	phy_provider = devm_of_phy_provider_register(&pdev->dev,
++						     of_phy_simple_xlate);
++	return PTR_ERR_OR_ZERO(phy_provider);
++}
++
++/* The vendor's values for a port that is not used */
++static void msc313_usb_phy_off(struct msc313_usb_phy *phy)
++{
++	regmap_update_bits(phy->utmi, REG_PWRCTRL, 0xffc4, 0xffc4);
++	regmap_write(phy->utmi, REG_CLKCTRL, 0x0080);
++
++	if (phy->vbus_on) {
++		if (phy->vdd)
++			regulator_disable(phy->vdd);
++		regulator_disable(phy->vbus);
++		phy->vbus_on = false;
++	}
++}
++
++/* Also when unbound: that is how Wi-Fi is switched off for good */
++static void msc313_usb_phy_remove(struct platform_device *pdev)
++{
++	msc313_usb_phy_off(platform_get_drvdata(pdev));
++}
++
++static int msc313_usb_phy_suspend(struct device *dev)
++{
++	msc313_usb_phy_off(dev_get_drvdata(dev));
++
++	return 0;
++}
++
++static int msc313_usb_phy_resume(struct device *dev)
++{
++	msc313_usb_phy_hw_init(dev_get_drvdata(dev));
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(msc313_usb_phy_pm_ops, msc313_usb_phy_suspend, msc313_usb_phy_resume);
++
++static const struct of_device_id msc313_usb_phy_ids[] = {
++	{ .compatible = "mstar,msc313-usb-phy", },
++	{ /* end of list */ },
++};
++
++static struct platform_driver msc313_usb_phy_driver = {
++	.probe	= msc313_usb_phy_probe,
++	.remove	= msc313_usb_phy_remove,
++	.driver = {
++		.pm = pm_sleep_ptr(&msc313_usb_phy_pm_ops),
++		.of_match_table	= msc313_usb_phy_ids,
++		.name  = "msc313-usb-phy",
++	}
++};
++builtin_platform_driver(msc313_usb_phy_driver);
+diff --git a/drivers/phy/mstar/phy-mstar-sata.c b/drivers/phy/mstar/phy-mstar-sata.c
+new file mode 100644
+index 000000000..154b11c35
+--- /dev/null
++++ b/drivers/phy/mstar/phy-mstar-sata.c
+@@ -0,0 +1,84 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ */
++
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/clk.h>
++#include <linux/phy/phy.h>
++#include <linux/io.h>
++#include <linux/platform_device.h>
++
++struct priv {
++	struct clk	*clk;
++	void __iomem	*base;
++};
++
++static int phy_mstar_sata_power_on(struct phy *phy)
++{
++	struct priv *priv = phy_get_drvdata(phy);
++
++	return 0;
++}
++
++static int phy_mstar_sata_power_off(struct phy *phy)
++{
++	struct priv *priv = phy_get_drvdata(phy);
++
++	return 0;
++}
++
++static const struct phy_ops phy_mstar_sata_ops = {
++	.power_on	= phy_mstar_sata_power_on,
++	.power_off	= phy_mstar_sata_power_off,
++	.owner		= THIS_MODULE,
++};
++
++static int phy_mstar_sata_probe(struct platform_device *pdev)
++{
++	struct phy_provider *phy_provider;
++	struct priv *priv;
++	struct phy *phy;
++
++	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	priv->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(priv->base))
++		return PTR_ERR(priv->base);
++
++	//priv->clk = devm_clk_get(&pdev->dev, "sata");
++	//if (IS_ERR(priv->clk))
++	//	return PTR_ERR(priv->clk);
++
++	phy = devm_phy_create(&pdev->dev, NULL, &phy_mstar_sata_ops);
++	if (IS_ERR(phy))
++		return PTR_ERR(phy);
++
++	phy_set_drvdata(phy, priv);
++
++	phy_provider = devm_of_phy_provider_register(&pdev->dev,
++						     of_phy_simple_xlate);
++	if (IS_ERR(phy_provider))
++		return PTR_ERR(phy_provider);
++
++	/* The boot loader may of left it on. Turn it off. */
++	phy_mstar_sata_power_off(phy);
++
++	return 0;
++}
++
++static const struct of_device_id phy_mstar_sata_of_match[] = {
++	{ .compatible = "sstar,ssd203d-sata-phy" },
++	{ },
++};
++
++static struct platform_driver phy_mstar_sata_driver = {
++	.probe	= phy_mstar_sata_probe,
++	.driver = {
++		.name	= "phy-mstar-sata",
++		.of_match_table	= phy_mstar_sata_of_match,
++	}
++};
++builtin_platform_driver(phy_mstar_sata_driver);
+diff --git a/drivers/usb/host/Kconfig b/drivers/usb/host/Kconfig
+index 05a88969a..10abf37c5 100644
+--- a/drivers/usb/host/Kconfig
++++ b/drivers/usb/host/Kconfig
+@@ -219,6 +219,21 @@ config USB_EHCI_PORT_RESET_HOOKS
+ 	bool
+ 	# Used for hosts with controller-specific port reset sequencing
+ 
++config USB_EHCI_RIU_MMIO
++	bool
++	# Registers as two 16 bit halves, 4 bytes apart (MStar/SigmaStar)
++
++config USB_EHCI_MSTAR
++	tristate "MStar/SigmaStar EHCI"
++	depends on USB_EHCI_HCD && ARCH_MSTARV7
++	select MFD_SYSCON
++	select USB_EHCI_DEVIANT_PORT_STATUS_REG
++	select USB_EHCI_PORT_SPEED_HOOK
++	select USB_EHCI_RIU_MMIO
++	select USB_EHCI_ROOT_HUB_TT
++	help
++	  USB 2.0 host of the MStar/SigmaStar ARMv7 chips, a Faraday FUSBH200.
++
+ config USB_EHCI_PORT_SPEED_HOOK
+ 	bool
+ 	depends on USB_EHCI_ROOT_HUB_TT
+diff --git a/drivers/usb/host/Makefile b/drivers/usb/host/Makefile
+index 174580c12..5ade18f9f 100644
+--- a/drivers/usb/host/Makefile
++++ b/drivers/usb/host/Makefile
+@@ -49,6 +49,7 @@ obj-$(CONFIG_USB_EHCI_HCD_STI)	+= ehci-st.o
+ obj-$(CONFIG_USB_EHCI_EXYNOS)	+= ehci-exynos.o
+ obj-$(CONFIG_USB_EHCI_HCD_AT91) += ehci-atmel.o
+ obj-$(CONFIG_USB_EHCI_BRCMSTB)	+= ehci-brcm.o
++obj-$(CONFIG_USB_EHCI_MSTAR)	+= ehci-mstar.o
+ 
+ obj-$(CONFIG_USB_OXU210HP_HCD)	+= oxu210hp-hcd.o
+ obj-$(CONFIG_USB_ISP116X_HCD)	+= isp116x-hcd.o
+diff --git a/drivers/usb/host/ehci-mstar.c b/drivers/usb/host/ehci-mstar.c
+new file mode 100644
+index 000000000..6279e62dd
+--- /dev/null
++++ b/drivers/usb/host/ehci-mstar.c
+@@ -0,0 +1,213 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * MStar/SigmaStar EHCI: a Faraday FUSBH200 behind the RIU bus.
++ *
++ * The RIU gives 16 bits at a time: each 32 bit register is two halves, 4 bytes
++ * apart (see USB_EHCI_RIU_MMIO in ehci.h). Set up as in the ehci-fotg210 driver
++ * of the linux-chenxing tree, by Daniel Palmer, on the hooks that the EHCI core
++ * has for this controller family.
++ */
++
++#include <linux/bitfield.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/usb.h>
++#include <linux/usb/hcd.h>
++#include <linux/usb/mstar_usbc.h>
++
++#include "ehci.h"
++
++#define FUSBH200_PORTSC			0x30
++#define FUSBH200_BMCSR			0x40
++#define FUSBH200_BMCSR_SPEED		GENMASK(10, 9)
++#define FUSBH200_BMCSR_VBUS_OFF		BIT(4)
++#define FUSBH200_BMCSR_INT_POLARITY	BIT(3)
++
++struct ehci_mstar {
++	struct regmap *usbc;
++};
++
++#define hcd_to_ehci_mstar(h) ((struct ehci_mstar *)hcd_to_ehci(h)->priv)
++
++static struct hc_driver __read_mostly ehci_mstar_hc_driver;
++
++static void ehci_mstar_wake(struct usb_hcd *hcd)
++{
++	struct ehci_mstar *priv = hcd_to_ehci_mstar(hcd);
++
++	/* Without this the registers do not answer */
++	regmap_set_bits(priv->usbc, MSTAR_USBC_REG_RSTCTRL,
++			MSTAR_RSTCTRL_REG_SUSPEND | MSTAR_RSTCTRL_UHC_XIU);
++	/* Or a full/low speed device plugged in after a high speed one is tried at high speed */
++	regmap_set_bits(priv->usbc, MSTAR_USBC_CONFIG, MSTAR_USBC_CONFIG_RSTSPDDIS);
++}
++
++static void ehci_mstar_set_bmcsr(struct usb_hcd *hcd)
++{
++	struct ehci_hcd *ehci = hcd_to_ehci(hcd);
++	u32 val = ehci_readl(ehci, hcd->regs + FUSBH200_BMCSR);
++
++	val &= ~FUSBH200_BMCSR_VBUS_OFF;
++	val |= FUSBH200_BMCSR_INT_POLARITY;
++	ehci_writel(ehci, val, hcd->regs + FUSBH200_BMCSR);
++}
++
++static unsigned int ehci_mstar_port_speed(struct ehci_hcd *ehci, unsigned int port)
++{
++	u32 val = ehci_readl(ehci, ehci_to_hcd(ehci)->regs + FUSBH200_BMCSR);
++
++	switch (FIELD_GET(FUSBH200_BMCSR_SPEED, val)) {
++	case 0:
++		return 0;
++	case 1:
++		return USB_PORT_STAT_LOW_SPEED;
++	default:
++		return USB_PORT_STAT_HIGH_SPEED;
++	}
++}
++
++static int ehci_mstar_reset(struct usb_hcd *hcd)
++{
++	struct ehci_hcd *ehci = hcd_to_ehci(hcd);
++	int ret;
++
++	ehci->caps = hcd->regs;
++	ehci->riu_mmio = 1;
++	ehci->port_status = hcd->regs + FUSBH200_PORTSC;
++	ehci->get_port_speed = ehci_mstar_port_speed;
++	ehci->no_configured_flag = 1;
++	ehci->no_tdi_mode = 1;
++	ehci->no_fsls_isoc = 1;
++	hcd->has_tt = 1;
++
++	ehci_mstar_set_bmcsr(hcd);
++
++	ret = ehci_setup(hcd);
++	if (ret)
++		return ret;
++
++	ehci->i_thresh = 8;
++
++	return 0;
++}
++
++static const struct ehci_driver_overrides ehci_mstar_overrides __initconst = {
++	.reset = ehci_mstar_reset,
++	.extra_priv_size = sizeof(struct ehci_mstar),
++};
++
++static int ehci_mstar_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct ehci_mstar *priv;
++	struct resource *res;
++	struct usb_hcd *hcd;
++	int irq, ret;
++
++	if (usb_disabled())
++		return -ENODEV;
++
++	irq = platform_get_irq(pdev, 0);
++	if (irq < 0)
++		return irq;
++
++	hcd = usb_create_hcd(&ehci_mstar_hc_driver, dev, dev_name(dev));
++	if (!hcd)
++		return -ENOMEM;
++
++	platform_set_drvdata(pdev, hcd);
++	priv = hcd_to_ehci_mstar(hcd);
++
++	hcd->regs = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
++	if (IS_ERR(hcd->regs)) {
++		ret = PTR_ERR(hcd->regs);
++		goto put_hcd;
++	}
++	hcd->rsrc_start = res->start;
++	hcd->rsrc_len = resource_size(res);
++
++	priv->usbc = syscon_regmap_lookup_by_phandle(dev->of_node, "mstar,usbc");
++	if (IS_ERR(priv->usbc)) {
++		ret = dev_err_probe(dev, PTR_ERR(priv->usbc), "no usbc\n");
++		goto put_hcd;
++	}
++
++	ehci_mstar_wake(hcd);
++
++	ret = usb_add_hcd(hcd, irq, IRQF_SHARED);
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to add the controller\n");
++		goto put_hcd;
++	}
++
++	return 0;
++
++put_hcd:
++	usb_put_hcd(hcd);
++	return ret;
++}
++
++static void ehci_mstar_remove(struct platform_device *pdev)
++{
++	struct usb_hcd *hcd = platform_get_drvdata(pdev);
++
++	usb_remove_hcd(hcd);
++	usb_put_hcd(hcd);
++}
++
++static int ehci_mstar_suspend(struct device *dev)
++{
++	return ehci_suspend(dev_get_drvdata(dev), device_may_wakeup(dev));
++}
++
++static int ehci_mstar_resume(struct device *dev)
++{
++	struct usb_hcd *hcd = dev_get_drvdata(dev);
++
++	ehci_mstar_wake(hcd);
++	ehci_mstar_set_bmcsr(hcd);
++
++	return ehci_resume(hcd, false);
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(ehci_mstar_pm_ops, ehci_mstar_suspend, ehci_mstar_resume);
++
++static const struct of_device_id ehci_mstar_of_match[] = {
++	{ .compatible = "mstar,msc313-ehci" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, ehci_mstar_of_match);
++
++static struct platform_driver ehci_mstar_driver = {
++	.probe = ehci_mstar_probe,
++	.remove = ehci_mstar_remove,
++	.shutdown = usb_hcd_platform_shutdown,
++	.driver = {
++		.name = "ehci-mstar",
++		.pm = pm_sleep_ptr(&ehci_mstar_pm_ops),
++		.of_match_table = ehci_mstar_of_match,
++	},
++};
++
++static int __init ehci_mstar_init(void)
++{
++	if (usb_disabled())
++		return -ENODEV;
++
++	ehci_init_driver(&ehci_mstar_hc_driver, &ehci_mstar_overrides);
++
++	return platform_driver_register(&ehci_mstar_driver);
++}
++module_init(ehci_mstar_init);
++
++static void __exit ehci_mstar_exit(void)
++{
++	platform_driver_unregister(&ehci_mstar_driver);
++}
++module_exit(ehci_mstar_exit);
++
++MODULE_DESCRIPTION("MStar/SigmaStar EHCI driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/usb/host/ehci.h b/drivers/usb/host/ehci.h
+index 855a9d08b..05c6c1389 100644
+--- a/drivers/usb/host/ehci.h
++++ b/drivers/usb/host/ehci.h
+@@ -238,6 +238,7 @@ struct ehci_hcd {			/* one per controller */
+ 	unsigned		no_configured_flag:1;
+ 	unsigned		no_tdi_mode:1;
+ 	unsigned		no_fsls_isoc:1;
++	unsigned		riu_mmio:1;	/* registers in 16 bit halves */
+ 
+ 	/* required for usb32 quirk */
+ 	#define OHCI_CTRL_HCFS          (3 << 6)
+@@ -757,6 +758,16 @@ struct ehci_tt {
+ #define writel_be(val, addr)	__raw_writel(val, (__force unsigned *)addr)
+ #endif
+ 
++#ifdef CONFIG_USB_EHCI_RIU_MMIO
++/* Register at offset n: low half at n * 2, high half 4 bytes after it */
++static inline void __iomem *ehci_riu_addr(const void __iomem *regs)
++{
++	unsigned long addr = (__force unsigned long)regs;
++
++	return (void __iomem *)((addr & ~0xffUL) + (addr & 0xff) * 2);
++}
++#endif
++
+ static inline unsigned int ehci_readl(const struct ehci_hcd *ehci,
+ 		__u32 __iomem *regs)
+ {
+@@ -765,6 +776,14 @@ static inline unsigned int ehci_readl(const struct ehci_hcd *ehci,
+ 		readl_be(regs) :
+ 		readl(regs);
+ #else
++#ifdef CONFIG_USB_EHCI_RIU_MMIO
++	if (ehci->riu_mmio) {
++		void __iomem *riu = ehci_riu_addr(regs);
++		unsigned int low = readw(riu);
++
++		return low | (unsigned int)readw(riu + 4) << 16;
++	}
++#endif
+ 	return readl(regs);
+ #endif
+ }
+@@ -789,6 +808,15 @@ static inline void ehci_writel(const struct ehci_hcd *ehci,
+ 		writel_be(val, regs) :
+ 		writel(val, regs);
+ #else
++#ifdef CONFIG_USB_EHCI_RIU_MMIO
++	if (ehci->riu_mmio) {
++		void __iomem *riu = ehci_riu_addr(regs);
++
++		writew(val & 0xffff, riu);
++		writew(val >> 16, riu + 4);
++		return;
++	}
++#endif
+ 	if (ehci->imx28_write_fix)
+ 		imx28_ehci_writel(val, regs);
+ 	else

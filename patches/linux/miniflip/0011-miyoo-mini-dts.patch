@@ -1,0 +1,7266 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] ARM: dts: Miyoo Mini Flip and Mini Plus
+
+SigmaStar SSD202D (Miyoo Mini Flip, Mini Plus). Partly from linux-chenxing's work (Daniel Palmer and others, GPL-2.0), brought to 7.4; docs/dev/miniflip.md.
+
+diff --git a/arch/arm/boot/dts/sigmastar/Makefile b/arch/arm/boot/dts/sigmastar/Makefile
+index b07eaf5d8..a7457b16e 100644
+--- a/arch/arm/boot/dts/sigmastar/Makefile
++++ b/arch/arm/boot/dts/sigmastar/Makefile
+@@ -1,10 +1,48 @@
+ # SPDX-License-Identifier: GPL-2.0
++
++mstar-pioneer3-ssd210-perdita-rescue-dtbs := mstar-pioneer3-ssd210-perdita.dtb \
++						mstar-pioneer3-ssd210-perdita-usbotg.dtbo \
++						mstar-pioneer3-ssd210-perdita-ili9341.dtbo
++
++mstar-infinity2m-ssd202d-100ask-dongshanpione-overlay-dtbs := mstar-infinity2m-ssd202d-100ask-dongshanpione-carrier.dtb \
++								mstar-infinity2m-ssd202d-100ask-dongshanpione-100ask_lcd0.dtbo \
++								mstar-infinity2m-ssd202d-100ask-dongshanpione-ili9341.dtbo
++
++#        mstar-pioneer3-ssd210-perdita-ili9341.dtbo \
++#        mstar-pioneer3-ssd210-perdita-usbotg.dtbo \
++
++
+ dtb-$(CONFIG_ARCH_MSTARV7) += \
+-	mstar-infinity-msc313-breadbee_crust.dtb \
+-	mstar-infinity2m-ssd202d-100ask-dongshanpione.dtb \
+-	mstar-infinity2m-ssd202d-miyoo-mini.dtb \
+-	mstar-infinity2m-ssd202d-wirelesstag-ido-sbc2d06-v1b-22w.dtb \
+-	mstar-infinity2m-ssd202d-ssd201htv2.dtb \
+-	mstar-infinity2m-ssd202d-unitv2.dtb \
+-	mstar-infinity3-msc313e-breadbee.dtb \
+-	mstar-mercury5-ssc8336n-midrived08.dtb
++        mstar-infinity-msc313-breadbee_crust.dtb \
++        mstar-infinity2m-ssd201-wirelesstag-ido-som2d01.dtb \
++        mstar-infinity2m-ssd202d-100ask-dongshanpione.dtb \
++        mstar-infinity2m-ssd202d-100ask-dongshanpione-carrier.dtb \
++	mstar-infinity2m-ssd202d-100ask-dongshanpione-overlay.dtb \
++        mstar-infinity2m-ssd202d-gw302.dtb \
++        mstar-infinity2m-ssd202d-miyoo-mini.dtb \
++        mstar-infinity2m-ssd202d-miyoo-mini-plus.dtb \
++        mstar-infinity2m-ssd202d-miyoo-mini-flip.dtb \
++        mstar-infinity2m-ssd202d-wirelesstag-ido-sbc2d06-v1b-22w.dtb \
++        mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dtb \
++        mstar-infinity2m-ssd202d-sbc2d70.dtb \
++        mstar-infinity2m-ssd202d-sbc2d86.dtb \
++        mstar-infinity2m-ssd202d-ssd201htv2.dtb \
++        mstar-infinity2m-ssd202d-unitv2.dtb \
++        mstar-infinity2m-ssd202d-iht34.dtb \
++        mstar-infinity2m-ssd203d-n1pro.dtb \
++        mstar-infinity2m-ssr621d-tlnvr.dtb \
++        mstar-infinity3-msc313e-breadbee.dtb \
++        mstar-infinity3-msc313e-wiibee.dtb \
++        mstar-infinity3-msc313d-mc400l.dtb \
++        mstar-infinity6b0-ssc337de-mcf50.dtb \
++        mstar-mercury5-ssc8336-mirrorcam.dtb \
++        mstar-mercury5-ssc8336n-midrived06.dtb \
++        mstar-mercury5-ssc8336n-midrived08.dtb \
++        mstar-pioneer3-ssd210-kiipii.dtb \
++        mstar-pioneer3-ssd210-perdita.dtb \
++	mstar-pioneer3-ssd210-perdita-rescue.dtb \
++        mstar-pioneer3-ssd210-100ask-dongshanpipicow.dtb \
++        mstar-pioneer3-ssd210-100ask-dongshanpipicow-snander.dtb \
++        mstar-pioneer3-ssd210-100ask-dongshanpipicow-devkitf.dtb \
++        mstar-pioneer3-ssd210-qfn68demo.dtb \
++        mstar-pioneer3-ssd212-sv50pd.dtb
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity-breadbee-common.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity-breadbee-common.dtsi
+index 507ff2fba..818a10354 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity-breadbee-common.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity-breadbee-common.dtsi
+@@ -7,6 +7,16 @@
+ #include <dt-bindings/gpio/gpio.h>
+ 
+ / {
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 root=/dev/mtdblock3 rootfstype=squashfs clk_ignore_unused quiet firmware_class.path=/tmp/";
++	};
++
++	aliases {
++		console = &pm_uart;
++		ethernet0 = &emac;
++	};
++
+ 	vcc_core: fixedregulator@0 {
+ 		compatible = "regulator-fixed";
+ 		regulator-name = "vcc_core";
+@@ -47,3 +57,71 @@ yellow {
+ &cpu0 {
+ 	cpu-supply = <&vcc_core>;
+ };
++
++&miu {
++	ddr-supply = <&vcc_dram>;
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&emac {
++	status = "okay";
++};
++
++&isp {
++	status = "okay";
++	nor: nor@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++		spi-rx-bus-width = <2>;
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			env@2000 {
++				label = "env";
++				reg = <0x2000 0x2000>;
++			};
++
++			kernel@80000{
++				label = "kernel";
++				reg = <0x80000 0x300000>;
++			};
++
++			rootfs@380000 {
++				label = "rootfs";
++				reg = <0x380000 0x980000>;
++			};
++
++			rescue@d00000 {
++				label = "rescue";
++				reg = <0xd00000 0x2c0000>;
++			};
++
++			rw@fc0000 {
++				label = "rw";
++				reg = <0xfc0000 0x40000>;
++			};
++		};
++	};
++};
++
++&sar {
++	status = "okay";
++	mstar,avdd = <&vcc_io>;
++};
++
++&sdio {
++	vmmc-supply = <&vcc_io>;
++	vqmmc-supply = <&vcc_io>;
++};
++
++&usbphy0 {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity-msc313.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity-msc313.dtsi
+index 3499fde26..2886964e5 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity-msc313.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity-msc313.dtsi
+@@ -4,6 +4,9 @@
+  * Author: Daniel Palmer <daniel@thingy.jp>
+  */
+ 
++#include <dt-bindings/gpio/msc313-gpio-pm.h>
++#include <dt-bindings/pinctrl/mstar.h>
++
+ #include "mstar-infinity.dtsi"
+ 
+ / {
+@@ -12,3 +15,20 @@ memory@20000000 {
+ 		reg = <0x20000000 0x4000000>;
+ 	};
+ };
++
++&pinctrl {
++	compatible = "mstar,msc313-pinctrl";
++};
++
++&pinctrl_pm {
++	compatible = "mstar,msc313-pm-pinctrl";
++};
++
++&gpio_pm {
++	compatible = "mstar,msc313-gpio-pm";
++	gpio-ranges = <&pinctrl_pm MSC313_PM_GPIO4 PIN_MSC313_PM_GPIO4 1>,
++		      <&pinctrl_pm MSC313_PM_SD_CDZ PIN_MSC313_PM_SD_CDZ 1>;
++/*	interrupts-extended = <&gpio_pm MSC313_PM_GPIO4 6 IRQ_TYPE_LEVEL_HIGH>,
++			      <&intc_fiq GIC_SPI 23 IRQ_TYPE_LEVEL_HIGH>;*/
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity.dtsi
+index 441a917b8..226d31351 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity.dtsi
+@@ -6,7 +6,12 @@
+ 
+ #include "mstar-v7.dtsi"
+ 
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/gpio/mstar.h>
+ #include <dt-bindings/gpio/msc313-gpio.h>
++#include <dt-bindings/gpio/msc313-gpio-pm.h>
++#include <dt-bindings/clock/mstar-msc313-clkgen.h>
++#include <dt-bindings/clock/mstar-msc313-sc-gp.h>
+ 
+ / {
+ 	cpu0_opp_table: opp_table0 {
+@@ -15,18 +20,18 @@ cpu0_opp_table: opp_table0 {
+ 
+ 		opp-240000000 {
+ 			opp-hz = /bits/ 64 <240000000>;
+-			opp-microvolt = <1000000>;
++			opp-microvolt = <950000>;
+ 			clock-latency-ns = <300000>;
+ 		};
+ 
+ 		opp-400000000 {
+ 			opp-hz = /bits/ 64 <400000000>;
+-			opp-microvolt = <1000000>;
++			opp-microvolt = <950000>;
+ 			clock-latency-ns = <300000>;
+ 		};
+ 		opp-600000000 {
+ 			opp-hz = /bits/ 64 <600000000>;
+-			opp-microvolt = <1000000>;
++			opp-microvolt = <950000>;
+ 			clock-latency-ns = <300000>;
+ 		};
+ 
+@@ -38,6 +43,80 @@ opp-800000000 {
+ 	};
+ };
+ 
++&soc {
++	mcm0: mcm@1f226000 {
++		compatible = "mstar,msc313-mcm";
++		reg = <0x1f226000 0x8>;
++	};
++
++	mcm1: mcm@1f226400 {
++		compatible = "mstar,msc313-mcm";
++		reg = <0x1f226400 0x8>;
++		/*1f226400 */
++		/*1f226404 */
++		/*1f226408 */
++	};
++
++	sramgates: gates@1f226640 {
++	};
++
++	mcm2: mcm@1f226800 {
++		compatible = "mstar,msc313-mcm";
++		reg = <0x1f226800 0xa8>;
++	};
++
++	pm_pwm: pwm@1f001da0 {
++		compatible = "mstar,msc313-pwm";
++		reg = <0x1f001da0 0xc>;
++		#pwm-cells = <2>;
++		clocks = <&xtal_div2>;
++		status = "disabled";
++	};
++
++	phyana: syscon@1f006200 {
++		/* albany ethernet phy
++	         * 0x1f006200
++		 * 0x1f006400
++		 * 0x1f006600
++		 */
++		compatible = "syscon";
++		reg = <0x1f006200 0x600>;
++	};
++
++	cmdq: cmdq@1f224000 {
++		reg = <0x1f224000 0x200>;
++		compatible = "mstar,msc313-cmdq";
++		interrupts-extended = <&intc_irq GIC_SPI 17 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_MIU 0>;
++	};
++
++	/* jpe - jpeg encoder */
++	jpe: jpe@0x1f264000 {
++		reg = <0x1f264000 0x100>;
++		interrupts = <&intc_irq GIC_SPI 29 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_JPE 0>;
++	};
++
++	/* mfe - video encoder*/
++	mfe: mfe@1f264800 {
++		reg = <0x1f264800 0x200>;
++		interrupts = <28 IRQ_TYPE_LEVEL_HIGH>;
++	};
++
++	/* vhe - hevc encoder? English in comments is very good
++	 * so likely this is an IP block
++	 */
++	vhe: vhe@1f265000 {
++		reg = <0x1F265200 0x200>,
++		      <0x1F265000 0x100>;
++		interrupts = <21 IRQ_TYPE_LEVEL_HIGH>;
++	};
++
++	emmc: emmc@1f280400 {
++		interrupts = <GIC_SPI 18 IRQ_TYPE_LEVEL_HIGH>;
++	};
++};
++
+ &cpu0 {
+ 	operating-points-v2 = <&cpu0_opp_table>;
+ };
+@@ -46,7 +125,74 @@ &imi {
+ 	reg = <0xa0000000 0x16000>;
+ };
+ 
++&uart1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart1_pins>;
++};
++
+ &gpio {
+ 	compatible = "mstar,msc313-gpio";
++	gpio-ranges = <&pinctrl 0 36 22>,
++		      <&pinctrl 22 63 4>,
++		      <&pinctrl 26 68 6>;
+ 	status = "okay";
+ };
++
++&sar {
++	compatible = "mstar,msc313e-sar";
++};
++
++&riu {
++	sdio: sdio@282000 {
++		compatible = "mstar,msc313-sdio";
++		interrupts-extended = <&intc_irq GIC_SPI 19 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_SDIO 0>;
++		reg = <0x282000 0x200>;
++		no-1-8-v;
++		cap-sd-highspeed;
++		bus-width = <4>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&sdio_pins>;
++		interconnects = <&miu 0>;
++		interconnect-names = "dma-mem";
++		status = "disabled";
++	};
++
++	emac: emac@2a2000 {
++		#address-cells = <1>;
++		#size-cells = <0>;
++		compatible = "mstar,msc313-emac";
++		interrupts-extended = <&intc_irq GIC_SPI 26 IRQ_TYPE_LEVEL_HIGH>;
++		reg = <0x2a2000 0x800>;
++		phy-mode = "mii";
++		clock-names = "pclk", "hclk", "tx_clk", "rx_clk";
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_EMAC_AHB 0>,
++			 <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_EMAC_AHB 0>,
++			 <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_TX>,
++			 <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_RX>;
++		assigned-clocks = <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_RX_MUX>,
++				  <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_TX_MUX>;
++		assigned-clock-parents = <&eth_buf>, <&eth_buf>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&emac_mode1_pins>;
++		local-mac-address = [00 00 00 00 00 00];
++		status = "disabled";
++		interconnects = <&miu 0>;
++		interconnect-names = "dma-mem";
++		phy-handle = <&phy>;
++		phy: phy@0 {
++			compatible = "ethernet-phy-idDEAD.BEEF";
++			phy-is-integrated;
++			reg = <0>;
++			mstar,pmsleep = <&pmsleep>;
++			mstar,phyana = <&phyana>;
++			interrupts-extended = <&intc_fiq GIC_SPI 21 IRQ_TYPE_LEVEL_HIGH>;
++		};
++	};
++};
++
++&sc_gp_ctrl_muxes {
++	compatible = "mstar,msc313-sc-gp-ctrl-muxes";
++	clock-names = "eth_buf", "rmii_buf";
++	clocks = <&eth_buf>, <&rmii_buf>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201-som2d01.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201-som2d01.dtsi
+deleted file mode 100644
+index 34df472fe..000000000
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201-som2d01.dtsi
++++ /dev/null
+@@ -1,20 +0,0 @@
+-// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+-/*
+- * Copyright (c) 2021 thingy.jp.
+- * Author: Daniel Palmer <daniel@thingy.jp>
+- * Author: Romain Perier <romain.perier@gmail.com>
+- */
+-
+-/ {
+-	reg_vcc_dram: regulator-vcc-dram {
+-		compatible = "regulator-fixed";
+-		regulator-name = "vcc_dram";
+-		regulator-min-microvolt = <1800000>;
+-		regulator-max-microvolt = <1800000>;
+-		regulator-boot-on;
+-	};
+-};
+-
+-&pm_uart {
+-	status = "okay";
+-};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201-wirelesstag-ido-som2d01.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201-wirelesstag-ido-som2d01.dts
+new file mode 100644
+index 000000000..803c32534
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201-wirelesstag-ido-som2d01.dts
+@@ -0,0 +1,41 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity2m-ssd201.dtsi"
++#include "mstar-infinity2m-ssd201-wirelesstag-ido-som2d01.dtsi"
++
++/ {
++	model = "SOM2D01 (SSD201)";
++	compatible = "ido,som2d01", "mstar,infinity2m";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk";
++	};
++};
++
++/*
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&usbphy2 {
++	status = "okay";
++};
++
++&uhc2 {
++	status = "okay";
++};
++*/
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201-wirelesstag-ido-som2d01.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201-wirelesstag-ido-som2d01.dtsi
+new file mode 100644
+index 000000000..68dbe4e9c
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201-wirelesstag-ido-som2d01.dtsi
+@@ -0,0 +1,74 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
++/*
++ * Copyright (c) 2021 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ * Author: Romain Perier <romain.perier@gmail.com>
++ */
++
++/ {
++	reg_vcc_dram: regulator-vcc-dram {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-boot-on;
++	};
++
++	vcc_core: regulator@0 {
++		compatible = "regulator-gpio";
++		regulator-name = "vcc_core";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <950000>;
++		regulator-max-microvolt = <1000000>;
++		regulator-boot-on;
++		regulator-ramp-delay = <12000>;
++		gpios = <&sar 1 0>;
++		states = <1000000 0x1
++			  950000  0x0>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&vcc_core>;
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&isp {
++	status = "okay";
++	nand: nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++		spi-rx-bus-width = <4>;
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++			ubi: ubi@2c0000-0x000008000000 {
++				label = "ubi";
++				reg = <0x2c0000 0x7d40000>;
++			};
++		};
++	};
++};
++
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&emac {
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&reg_vcc_dram>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201.dtsi
+new file mode 100644
+index 000000000..c3d3159a1
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd201.dtsi
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include "mstar-infinity2m-ssd20xd.dtsi"
++
++/ {
++	memory {
++		device_type = "memory";
++		reg = <0x20000000 0x4000000>;
++	};
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione-100ask_lcd0.dtso b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione-100ask_lcd0.dtso
+new file mode 100644
+index 000000000..e9cc56d16
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione-100ask_lcd0.dtso
+@@ -0,0 +1,76 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2022 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++/plugin/;
++
++#include <dt-bindings/clock/mstar-msc313-clkgen.h>
++#include <dt-bindings/clock/mstar-msc313-sc-gp.h>
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/gpio/msc313-gpio.h>
++#include <dt-bindings/interrupt-controller/irq.h>
++
++&{/} {
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		pwms = <&pwm 0 50000>;
++		brightness-levels = <0 4 8 16 32 64 128 255>;
++		default-brightness-level = <6>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pwm0_mode3_pins>;
++	};
++
++	panel@0 {
++		compatible = "std,std7.0tft1024600-13-f";
++		reg = <0>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&ttl_mode1_pins>;
++		backlight = <&backlight>;
++		//rotation = <180>;
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&op2_ttl>;
++			};
++		};
++	};
++};
++
++/* allocate enough CMA for framebuffers for the display */
++&cma {
++	size = <0x1000000>;
++};
++
++&display {
++	ports = <&mopg>,<&mops>,<&gop0>,<&gop1>,<&op2>,<&displaytop>;
++};
++
++&op2 {
++	mstar,op2-channelswap = /bits/ 8 <0x1 0x2 0x3>;
++	assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES SSD20XD_CLKGEN_SC_PIXEL 0>,
++			  <&sc_gp_ctrl_muxes SSD20XD_SC_GP_HDMI_GATE_MUX>;
++	assigned-clock-parents = <&clkgen MSC313_CLKGEN_DIVIDERS MSC313_CLKGEN_GATE_9 GATE9_DIVIDEBY_4>,
++				 <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_SC_PIXEL 0>;
++	status = "okay";
++};
++
++&op2_ttl {
++	remote-endpoint = <&panel_in>;
++};
++
++&i2c1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c1_mode1_pins>;
++	clock-frequency = <400000>;
++	status = "okay";
++
++	ts@5d {
++		compatible = "goodix,gt911";
++		reg = <0x14>;
++		interrupts-extended = <&gpio SSD20XD_GPIO_GPIO5 IRQ_TYPE_EDGE_FALLING>;
++		reset-gpios = <&gpio SSD20XD_GPIO_GPIO1 GPIO_ACTIVE_HIGH>;
++		interrupt-gpios = <&gpio SSD20XD_GPIO_GPIO5 GPIO_ACTIVE_HIGH>;
++	};
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione-carrier.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione-carrier.dts
+new file mode 100644
+index 000000000..a5f9ec414
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione-carrier.dts
+@@ -0,0 +1,50 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2021 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity2m-ssd202d-100ask-dongshanpione.dts"
++
++#include <dt-bindings/gpio/gpio.h>
++
++/ {
++	model = "DongShanPi One + Carrier";
++
++	vcc_ext_5v: reg_ext_5v {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_ext_5v";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpios = <&gpio SSD20XD_GPIO_GPIO85 0>;
++		enable-active-high;
++	};
++
++	vcc_ext_3v3: reg_ext_3v3 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_ext_3v3";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		vin-supply = <&vcc_ext_5v>;
++	};
++};
++
++
++&emac {
++	pinctrl-names = "default";
++	pinctrl-0 = <&emac_mode1_pins>, <&pm_led_mode1_pins>;
++	status = "okay";
++};
++
++&bach {
++	status = "okay";
++};
++
++&fuart {
++	pinctrl-names = "default";
++	pinctrl-0 = <&fuart_mode1_pins>;
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione-ili9341.dtso b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione-ili9341.dtso
+new file mode 100644
+index 000000000..2747d88d4
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione-ili9341.dtso
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2022 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++/plugin/;
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/gpio/msc313-gpio.h>
++
++&mspi0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&spi0_mode5_pins>;
++	status = "okay";
++	display@0{
++		compatible = "adafruit,yx240qv29", "ilitek,ili9341";
++		reg = <0>;
++		spi-max-frequency = <20000000>;
++		dc-gpios = <&gpio SSD20XD_GPIO_UART0_TX GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&gpio SSD20XD_GPIO_UART0_RX GPIO_ACTIVE_HIGH>;
++		vcc-supply = <&vcc_ext_3v3>;
++		rotation = <90>;
++	};
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione.dts
+index f25a04c98..8d45a2889 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione.dts
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-100ask-dongshanpione.dts
+@@ -7,19 +7,126 @@
+ /dts-v1/;
+ #include "mstar-infinity2m-ssd202d.dtsi"
+ 
++#include <dt-bindings/gpio/gpio.h>
++
+ / {
+ 	model = "DongShanPi One";
+ 	compatible = "100ask,dongshanpione", "mstar,infinity2m";
+ 
+ 	aliases {
+-		serial0 = &pm_uart;
++		rtc0 = &rtcpwc;
++		rtc1 = &rtc;
+ 	};
+ 
+ 	chosen {
+ 		stdout-path = "serial0:115200n8";
+ 	};
++
++	gpio-keys {
++		compatible = "gpio-keys-polled";
++		poll-interval = <100>;
++
++		button {
++			label = "button";
++			gpios = <&gpio SSD20XD_GPIO_GPIO86 GPIO_ACTIVE_LOW>;
++			linux,code = <0x100>; /* BTN_0 */
++		};
++	};
++
++	leds {
++		compatible = "gpio-leds";
++		green {
++			gpios = <&gpio SSD20XD_GPIO_GPIO13 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "heartbeat";
++		};
++		blue {
++			gpios = <&gpio SSD20XD_GPIO_GPIO14 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "activity";
++		};
++	};
++
++	reg_vcc_core: regulator@0 {
++		compatible = "regulator-gpio";
++		regulator-name = "vcc_core";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <900000>;
++		regulator-max-microvolt = <1000000>;
++		regulator-boot-on;
++		regulator-ramp-delay = <12000>;
++		gpios = <&sar 1 0>;
++		states = <1000000 0x1
++			  900000  0x0>;
++	};
++
++	reg_vcc_io: regulator-vcc-io {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_io";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-boot-on;
++	};
++
++	reg_vcc_dram: regulator-vcc-dram {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1500000>;
++		regulator-max-microvolt = <1500000>;
++		regulator-boot-on;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&reg_vcc_core>;
+ };
+ 
+ &pm_uart {
+ 	status = "okay";
+ };
++
++&isp {
++	status = "okay";
++	nand: nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++		spi-rx-bus-width = <4>;
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			ubi@2c0000 {
++				label = "ubi";
++				reg = <0x2c0000 0x7d40000>;
++			};
++		};
++	};
++};
++
++&miu {
++	ddr-supply = <&reg_vcc_dram>;
++};
++
++&sdio {
++	vmmc-supply = <&reg_vcc_io>;
++	vqmmc-supply = <&reg_vcc_io>;
++	status = "okay";
++};
++
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&usbphy2 {
++	status = "okay";
++};
++
++&uhc2 {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-gw302.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-gw302.dts
+new file mode 100644
+index 000000000..cfd96a7fe
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-gw302.dts
+@@ -0,0 +1,117 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity2m-ssd202d.dtsi"
++
++/ {
++	model = "GW302";
++	compatible = "myzr,gw302", "mstar,infinity2m";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk ubi.mtd=1 ubi.block=0,rootfs root=/dev/ubiblock0_4 squashfs";
++	};
++
++	vcc_dram: fixedregulator@1 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-boot-on;
++	};
++
++	sd_vdd: fixedregulator@0 {
++		compatible = "regulator-fixed";
++		regulator-name = "sd_vdd";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&gpio SSD20XD_GPIO_GPIO0 0>;
++	};
++	
++	leds {
++		compatible = "gpio-leds";
++		sys {
++			gpios = <&gpio SSD20XD_GPIO_UART0_RX GPIO_ACTIVE_HIGH>;
++			linux,default-trigger = "heartbeat";
++		};
++	};
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&i2c0 {
++	/delete-property/ pinctrl-names;
++	/delete-property/ pinctrl-0;
++	status = "okay";
++};
++
++&i2c1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c1_mode1_pins>;
++	status = "okay";
++	isl1208: rtc@6f {
++		compatible = "isil,isl1208";
++		reg = <0x6f>;
++	};
++};
++
++&isp {
++	status = "okay";
++	nand: nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <50000000>;
++		spi-rx-bus-width = <4>;
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++			ubi@2c0000-0x000008000000 {
++				label = "ubi";
++				reg = <0x2c0000 0x7d40000>;
++			};
++		};
++	};
++};
++
++&emac {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pm_led_mode1_pins>;
++	status = "okay";
++};
++
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&vcc_dram>;
++};
++
++&fuart {
++	pinctrl-names = "default";
++	pinctrl-0 = <&fuart_mode2_pins>;
++//	status = "okay";
++};
++
++&uart1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart1_mode1_pins>;
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-iht34.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-iht34.dts
+new file mode 100644
+index 000000000..1227ecca4
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-iht34.dts
+@@ -0,0 +1,154 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2022 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity2m-ssd202d.dtsi"
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/leds/common.h>
++
++/ {
++	model = "IHT34";
++	compatible = "iht34", "mstar,infinity2m";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk";
++		stdout-path = "serial0:115200n8";
++	};
++
++	leds {
++		compatible = "gpio-leds";
++		led-0 {
++			color = <LED_COLOR_ID_WHITE>;
++			function = LED_FUNCTION_INDICATOR;
++			gpios = <&gpio SSD20XD_GPIO_GPIO0 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "activity";
++		};
++		led-1 {
++			color = <LED_COLOR_ID_RED>;
++			function = LED_FUNCTION_INDICATOR;
++			gpios = <&gpio SSD20XD_GPIO_GPIO1 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "heartbeat";
++		};
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys-polled";
++		poll-interval = <100>;
++
++		button {
++			label = "button";
++			gpios = <&gpio SSD20XD_GPIO_GPIO2 GPIO_ACTIVE_LOW>;
++			linux,code = <0x100>; /* BTN_0 */
++		};
++	};
++
++	reg_vcc_core: regulator-vcc-core {
++		compatible = "regulator-gpio";
++		regulator-name = "vcc_core";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <950000>;
++		regulator-max-microvolt = <1000000>;
++		regulator-boot-on;
++		regulator-ramp-delay = <12000>;
++		gpios = <&gpio SSD20XD_GPIO_GPIO90 GPIO_ACTIVE_LOW>;
++		states = <1000000 0x1
++				  950000  0x0>;
++	};
++
++	reg_vcc_core: regulator-vcc-core {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_core";
++		regulator-min-microvolt = <950000>;
++		regulator-max-microvolt = <950000>;
++		regulator-boot-on;
++	};
++
++	reg_vcc_io: regulator-vcc-io {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_io";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-boot-on;
++	};
++
++	reg_vcc_dram: regulator-vcc-dram {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1500000>;
++		regulator-max-microvolt = <1500000>;
++		regulator-boot-on;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&reg_vcc_core>;
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&isp {
++	//status = "okay";
++	nand: nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++		spi-rx-bus-width = <4>;
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			uboot-spl@200000 {
++				label = "uboot-spl";
++				reg = <0x200000 0x60000>;
++			};
++
++			ubi@ec0000 {
++				label = "ubi";
++				reg = <0xec0000 0x1f140000>;
++			};
++		};
++	};
++};
++
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&usbphy2 {
++	status = "okay";
++};
++
++&uhc2 {
++	status = "okay";
++};
++
++&emac {
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&reg_vcc_dram>;
++};
++
++&sdio {
++	vmmc-supply = <&reg_vcc_io>;
++	vqmmc-supply = <&reg_vcc_io>;
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-flip.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-flip.dts
+new file mode 100644
+index 000000000..e3e2ffaed
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-flip.dts
+@@ -0,0 +1,172 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Miyoo Mini Flip: what is known from its official firmware, on top of the
++ * Plus. Not checked on a console yet.
++ */
++
++#include "mstar-infinity2m-ssd202d-miyoo-mini-plus.dts"
++#include <dt-bindings/input/linux-event-codes.h>
++#include <dt-bindings/thermal/thermal.h>
++
++/ {
++	model = "Miyoo Mini Flip";
++	compatible = "miyoo,miyoo-mini-flip", "mstar,infinity2m";
++
++	/*
++	 * Read from the vendor kernel: its gpio-keys-polled has the table in the
++	 * code, its hall-mh248 the pin. Where it differs from the Plus: A and Y,
++	 * L and L2, R and R2 are the other way round, and there is a lid.
++	 */
++	gpio-keys-gamepad {
++		key_a {		/* 8 */
++			gpios = <&gpio SSD20XD_GPIO_GPIO8 GPIO_ACTIVE_LOW>;
++		};
++
++		key_y {		/* 7 */
++			gpios = <&gpio SSD20XD_GPIO_GPIO7 GPIO_ACTIVE_LOW>;
++		};
++
++		key_l {		/* 13 */
++			gpios = <&gpio SSD20XD_GPIO_GPIO13 GPIO_ACTIVE_LOW>;
++		};
++
++		key_l2 {	/* 14 */
++			gpios = <&gpio SSD20XD_GPIO_GPIO14 GPIO_ACTIVE_LOW>;
++		};
++
++		key_r {		/* 90 */
++			gpios = <&gpio SSD20XD_GPIO_GPIO90 GPIO_ACTIVE_LOW>;
++		};
++
++		key_r2 {	/* 47 */
++			gpios = <&gpio SSD20XD_GPIO_UART0_RX GPIO_ACTIVE_LOW>;
++		};
++	};
++
++	/* 0 = closed (vendor interrupt handler) */
++	gpio-keys-lid {
++		compatible = "gpio-keys";
++
++		lid {		/* 35 */
++			label = "lid";
++			gpios = <&gpio SSD20XD_GPIO_TTL16 GPIO_ACTIVE_LOW>;
++			linux,input-type = <EV_SW>;
++			linux,code = <SW_LID>;
++			debounce-interval = <30>;
++			wakeup-source;
++		};
++	};
++
++	speaker_amp: audio-amplifier {	/* 44 */
++		compatible = "simple-audio-amplifier";
++		enable-gpios = <&gpio SSD20XD_GPIO_TTL25 GPIO_ACTIVE_HIGH>;
++		sound-name-prefix = "Speaker Amp";
++	};
++
++	/* the vendor blinks it below 6 % of battery */
++	leds {
++		compatible = "gpio-leds";
++
++		led_battery: led-battery {	/* 86 */
++			label = "battery";
++			gpios = <&gpio SSD20XD_GPIO_GPIO86 GPIO_ACTIVE_HIGH>;
++			default-state = "off";
++		};
++	};
++};
++
++&bach {
++	audio-aux-devs = <&speaker_amp>;
++	hp-det-gpios = <&gpio SSD20XD_GPIO_TTL26 GPIO_ACTIVE_LOW>;	/* 45 */
++	audio-routing = "Speaker Amp INL", "LINEOUT",
++			"Speaker Amp INR", "LINEOUT",
++			"Speaker", "Speaker Amp OUTL",
++			"Speaker", "Speaker Amp OUTR",
++			"Headphones", "LINEOUT";
++};
++
++/* frequencies and voltages of the vendor device tree, no overclock */
++&cpu0_opp_table {
++	/delete-node/ opp-240000000;
++	/delete-node/ opp-1008000000;
++	/delete-node/ opp-108000000;
++	/delete-node/ opp-1188000000;
++	/delete-node/ opp-1296000000;
++	/delete-node/ opp-1350000000;
++	/delete-node/ opp-1404000000;
++	/delete-node/ opp-1458000000;
++	/delete-node/ opp-1512000000;
++	/delete-node/ opp-1600000000;
++	/delete-node/ opp-1700000000;
++
++	opp-400000000 {
++		opp-microvolt = <900000>;
++		opp-suspend;
++	};
++
++	opp-600000000 {
++		opp-microvolt = <900000>;
++	};
++
++	opp-800000000 {
++		opp-microvolt = <900000>;
++	};
++
++	opp-1000000000 {
++		opp-hz = /bits/ 64 <1000000000>;
++		opp-microvolt = <900000>;
++		clock-latency-ns = <300000>;
++	};
++
++	opp-1100000000 {
++		opp-hz = /bits/ 64 <1100000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++	};
++
++	opp-1200000000 {
++		opp-hz = /bits/ 64 <1200000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++	};
++};
++
++/* TODO: check against the real sensor; the base file has 60/65/700 degrees */
++&{/thermal-zones/cpu0-thermal/cooling-maps/map0} {
++	cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++};
++
++&cpu0_alert0 {
++	temperature = <80000>;
++};
++
++&cpu0_alert1 {
++	temperature = <90000>;
++};
++
++&cpu0_crit {
++	temperature = <110000>;
++	hysteresis = <5000>;
++};
++
++/* the vendor device tree says 0.90 V / 1.00 V, the Plus 0.95 V / 1.00 V */
++&reg_vcc_core {
++	regulator-min-microvolt = <900000>;
++	states = <1000000 0x1
++		  900000  0x0>;
++};
++
++&panel {
++	compatible = "miyoo,mini-flip-panel";
++	/* 73. GPIO 85 is not the panel: it holds the main supply, never low */
++	reset-gpios = <&sar 2 GPIO_ACTIVE_LOW>;
++	miyoo,boot-on;
++};
++
++/* 800 Hz and these eleven duty steps are the vendor's (table in keymon) */
++&backlight {
++	/* 17 kHz: the vendor's 800 Hz is heard from the speaker */
++	pwms = <&pwm 0 58800>;
++	brightness-levels = <0 4 10 20 30 40 50 60 70 80 90 100>;
++	default-brightness-level = <7>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-plus.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-plus.dts
+new file mode 100644
+index 000000000..10ba4c3a2
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-plus.dts
+@@ -0,0 +1,399 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2021 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ *
++ * Miyoo Mini Plus, derived from the Miyoo Mini board file. Pads come from
++ * the vendor kernel's GPIO number table; levels and directions were read
++ * from a running unit. See the notes next to each difference.
++ */
++
++/dts-v1/;
++#include <dt-bindings/input/input.h>
++#include "mstar-infinity2m-ssd202d.dtsi"
++
++/ {
++	model = "Miyoo Mini Plus";
++	compatible = "miyoo,miyoo-mini-plus", "mstar,infinity2m";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:38400n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk root=/dev/mmcblk0p2 ro rootfstype=squashfs rootwait";
++	};
++
++	/*
++	 * Vendor GPIO numbers in the comments. Every key was pressed on a
++	 * real unit while its pad level was read: all are active low, and
++	 * only the volume keys (TTL23/TTL24) and the power key (SAR0) differ
++	 * from the Mini. Names and codes as on other handhelds: A is the
++	 * right button of the four, B the lower one.
++	 */
++	gpio-keys-gamepad {
++		compatible = "gpio-keys-polled";
++		poll-interval = <10>;
++
++		key_up {	/* 1 */
++			label = "key_up";
++			gpios = <&gpio SSD20XD_GPIO_GPIO1 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_DPAD_UP>;
++		};
++
++		key_down {	/* 69 */
++			label = "key_down";
++			gpios = <&gpio_pm SSD20XD_PM_LED0 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_DPAD_DOWN>;
++		};
++
++		key_left {	/* 70 */
++			label = "key_left";
++			gpios = <&gpio_pm SSD20XD_PM_LED1 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_DPAD_LEFT>;
++		};
++
++		key_right {	/* 5 */
++			label = "key_right";
++			gpios = <&gpio SSD20XD_GPIO_GPIO5 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_DPAD_RIGHT>;
++		};
++
++		key_a {		/* 7 */
++			label = "key_a";
++			gpios = <&gpio SSD20XD_GPIO_GPIO7 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_EAST>;
++		};
++
++		key_b {		/* 6 */
++			label = "key_b";
++			gpios = <&gpio SSD20XD_GPIO_GPIO6 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_SOUTH>;
++		};
++
++		key_y {		/* 8 */
++			label = "key_y";
++			gpios = <&gpio SSD20XD_GPIO_GPIO8 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_WEST>;
++		};
++
++		key_x {		/* 9 */
++			label = "key_x";
++			gpios = <&gpio SSD20XD_GPIO_GPIO9 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_NORTH>;
++		};
++
++		key_start {	/* 10 */
++			label = "key_start";
++			gpios = <&gpio SSD20XD_GPIO_GPIO10 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_START>;
++		};
++
++		key_select {	/* 11 */
++			label = "key_select";
++			gpios = <&gpio SSD20XD_GPIO_GPIO11 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_SELECT>;
++		};
++
++		key_menu {	/* 12 */
++			label = "key_menu";
++			gpios = <&gpio SSD20XD_GPIO_GPIO12 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_MODE>;
++		};
++
++		key_l {		/* 14 */
++			label = "key_l";
++			gpios = <&gpio SSD20XD_GPIO_GPIO14 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_TL>;
++		};
++
++		key_l2 {	/* 13 */
++			label = "key_l2";
++			gpios = <&gpio SSD20XD_GPIO_GPIO13 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_TL2>;
++		};
++
++		key_r {		/* 47 */
++			label = "key_r";
++			gpios = <&gpio SSD20XD_GPIO_UART0_RX GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_TR>;
++		};
++
++		key_r2 {	/* 90 */
++			label = "key_r2";
++			gpios = <&gpio SSD20XD_GPIO_GPIO90 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_TR2>;
++		};
++
++	};
++
++	/* Apart from the pad: they work whoever has the pad */
++	gpio-keys-volume {
++		compatible = "gpio-keys-polled";
++		poll-interval = <10>;
++
++		key_voldown {	/* 42 */
++			label = "key_voldown";
++			gpios = <&gpio SSD20XD_GPIO_TTL23 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_VOLUMEDOWN>;
++		};
++
++		key_volup {	/* 43 */
++			label = "key_volup";
++			gpios = <&gpio SSD20XD_GPIO_TTL24 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_VOLUMEUP>;
++		};
++
++		key_power {	/* 71 */
++			label = "key_power";
++			gpios = <&sar 0 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_POWER>;
++		};
++	};
++
++	/* 48, active low, fed by dldo4: vendor start script and axp_test, same as on the Flip */
++	vibrator {
++		compatible = "gpio-vibrator";
++		enable-gpios = <&gpio SSD20XD_GPIO_UART0_TX GPIO_ACTIVE_LOW>;
++		vcc-supply = <&reg_motor>;
++	};
++
++	reg_vcc_core: regulator-vcc-core {
++		compatible = "regulator-gpio";
++		regulator-name = "vcc_core";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <950000>;
++		regulator-max-microvolt = <1000000>;
++		regulator-boot-on;
++		regulator-ramp-delay = <12000>;
++		gpios = <&sar 1 0>;
++		states = <1000000 0x1
++			  950000  0x0>;
++	};
++
++	reg_vcc_dram: regulator-vcc-dram {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1500000>;
++		regulator-max-microvolt = <1500000>;
++		regulator-boot-on;
++	};
++
++	reg_vcc_io: regulator-vcc-io {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_io";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-boot-on;
++	};
++
++	reg_vdd_sd: regulator-vdd-sd {
++		compatible = "regulator-fixed";
++		regulator-name = "sd_vdd";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		/*
++		 * The card is powered by driving GPIO0 LOW (confirmed on hardware).
++		 * regulator-fixed takes the enable polarity from this gpio flag, so
++		 * it must be GPIO_ACTIVE_LOW - a plain 0 (active-high) would drive
++		 * GPIO0 high and leave the card unpowered.
++		 */
++		gpio = <&gpio SSD20XD_GPIO_GPIO0 GPIO_ACTIVE_LOW>;
++	};
++
++	reg_vbat: regulator-vbat {
++		compatible = "regulator-fixed";
++		regulator-name = "vbat";
++		regulator-min-microvolt = <4200000>;
++		regulator-max-microvolt = <4200000>;
++		gpio = <&gpio SSD20XD_GPIO_GPIO85 0>;
++		enable-active-high;
++		regulator-always-on;
++	};
++
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		pwms = <&pwm 0 50000>;
++		brightness-levels = <0 4 8 16 32 64 128 255>;
++		/*
++		 * TODO: only the top (max) level currently lights the panel - the
++		 * LED-boost driver seems to want a different PWM frequency/response.
++		 * Default to max (index 7 = 255) so the screen is visible until that
++		 * is tuned properly.
++		 */
++		default-brightness-level = <7>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pwm0_mode3_pins>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&reg_vcc_core>;
++};
++
++/*
++ * The shared 4 MiB CMA pool is too small for the display: a double-buffered
++ * 640x480 primary already needs ~2.4 MiB, and the DRM/KMS stack needs another
++ * scan-out buffer to compensate for the upside-down panel (see DirectFB2's
++ * drmkms layer). Give it comfortable headroom.
++ */
++&cma {
++	size = <0x1000000>; /* 16 MiB */
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&i2c1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c1_mode1_pins>;
++	status = "okay";
++
++	/*
++	 * Battery, charger and power rails. Its interrupt line is not known,
++	 * so only the parts that work without it are enabled. Only rails we
++	 * have identified are described: the regulator core leaves rails
++	 * without a node alone, so Linux cannot switch off something the
++	 * vendor u-boot set up.
++	 */
++	pmic: pmic@34 {
++		compatible = "x-powers,axp223";
++		reg = <0x34>;
++
++		ac_power_supply: ac-power {
++			compatible = "x-powers,axp221-ac-power-supply";
++			status = "disabled";	/* needs the PMIC interrupt */
++		};
++
++		axp_adc: adc {
++			compatible = "x-powers,axp221-adc";
++			#io-channel-cells = <1>;
++		};
++
++		battery_power_supply: battery-power {
++			compatible = "x-powers,axp221-battery-power-supply";
++		};
++
++		regulators {
++			/*
++			 * Wi-Fi module power: Onion's Wi-Fi switch toggles
++			 * exactly these two outputs (both 3.3 V) and the USB
++			 * device disappears with them. The USB PHY holds them:
++			 * off in sleep and when it is unbound.
++			 */
++			reg_wifi_a: dldo1 {
++				regulator-name = "vcc-wifi-a";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++			};
++
++			reg_wifi_b: dldo2 {
++				regulator-name = "vcc-wifi-b";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++			};
++
++			reg_motor: dldo4 {
++				regulator-name = "vcc-motor";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++			};
++		};
++	};
++
++	/* 0x3d: ALPU copy-protection chip, same as on the Mini. No driver. */
++};
++
++&miu {
++	ddr-supply = <&reg_vcc_dram>;
++};
++
++&sdio {
++	vmmc-supply = <&reg_vdd_sd>;
++	vqmmc-supply = <&reg_vcc_io>;
++	/* The microSD slot has no write-protect switch; say so, otherwise the
++	 * core warns "host does not support reading read-only switch". */
++	disable-wp;
++	status = "okay";
++};
++
++&op2 {
++	//assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES SSD20XD_CLKGEN_SC_PIXEL 0>,
++	//		  <&sc_gp_ctrl_muxes SSD20XD_SC_GP_HDMI_GATE_MUX>;
++	//assigned-clock-parents = <&clkgen MSC313_CLKGEN_DIVIDERS MSC313_CLKGEN_GATE_9 GATE9_DIVIDEBY_4>;
++	//			 <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_SC_PIXEL 0>;
++	/* Route the CRTC to the DSI (port@1); the default is TTL (port@0), which
++	 * has no panel wired so the driver's bind fails with -ENODEV. The driver
++	 * reads this with of_property_read_u8, so it must be a byte (/bits/ 8) -
++	 * a plain <1> cell reads back as 0 (its first big-endian byte) = TTL. */
++	mstar,op2-output = /bits/ 8 <1>;
++	status = "okay";
++};
++
++&op2_dsi {
++	remote-endpoint = <&dsi_in>;
++};
++
++&dsi {
++	status = "okay";
++	panel: panel@0 {
++		/* Sitronix ST7703 based, initialised by the vendor u-boot */
++		compatible = "miyoo,mini-plus-panel";
++		reg = <0>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&tx_mipi_mode1_pins>;
++		backlight = <&backlight>;
++		dsi-lanes = <2>;
++		/*
++		 * No rotation: u-boot's init sequence sets MADCTL 0xc0, which
++		 * should already flip the image in the panel (unconfirmed).
++		 */
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&dsi_out>;
++			};
++		};
++	};
++
++	ports {
++		port@0 {
++			reg = <0>;
++			dsi_out: endpoint {
++				remote-endpoint = <&panel_in>;
++			};
++                };
++                port@1 {
++			reg = <1>;
++			dsi_in: endpoint {
++				remote-endpoint = <&op2_dsi>;
++			};
++		};
++        };
++};
++
++/* USB port 1 carries the RTL8188FU Wi-Fi module (0bda:f179) */
++&usbphy1 {
++	vbus-supply = <&reg_wifi_a>;
++	vdd-supply = <&reg_wifi_b>;
++	status = "okay";
++};
++
++&uhc1 {
++	status = "okay";
++};
++
++/*
++ * On-chip BACH audio (codec + I2S), for the speaker/headphone output. No
++ * program of the vendor's switches an amplifier or looks for headphones on the
++ * Plus: the jack is expected to do it by itself (unconfirmed).
++ */
++&bach {
++	status = "okay";
++};
++
++/* the power key wakes the console up */
++&sar {
++	mstar,wakeup-pad = <0>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini.dts
+index 1bbbf4713..e496ef528 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini.dts
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini.dts
+@@ -16,10 +16,280 @@ aliases {
+ 	};
+ 
+ 	chosen {
+-		stdout-path = "serial0:115200n8";
++		stdout-path = "serial0:38400n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk root=/dev/mmcblk0p2 ro rootfstype=squashfs rootwait";
+ 	};
++
++	//note: sar channel reads the system voltage which might be battery or usb
++	gpio-charger {
++		compatible = "gpio-charger";
++		charger-type = "usb-dcp";
++		gpios = <&gpio_pm SSD20XD_PM_IRIN>;
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys-polled";
++		poll-interval = <10>;
++
++		key_up {
++			label = "key_up";
++			gpios = <&gpio SSD20XD_GPIO_GPIO1 GPIO_ACTIVE_LOW>;
++			linux,code = <103>; /* KEY_UP */
++		};
++
++		key_down {
++			label = "key_down";
++			gpios = <&gpio_pm SSD20XD_PM_LED0 GPIO_ACTIVE_LOW>;
++			linux,code = <108>; /* KEY_DOWN */
++		};
++
++		key_left {
++			label = "key_left";
++			gpios = <&gpio_pm SSD20XD_PM_LED1 GPIO_ACTIVE_LOW>;
++			linux,code = <105>; /* KEY_LEFT */
++		};
++
++		key_right {
++			label = "key_right";
++			gpios = <&gpio SSD20XD_GPIO_GPIO5 GPIO_ACTIVE_LOW>;
++			linux,code = <106>; /* KEY_RIGHT */
++		};
++
++		key_a {
++			label = "key_a";
++			gpios = <&gpio SSD20XD_GPIO_GPIO7 GPIO_ACTIVE_LOW>;
++			linux,code = <30>; /* KEY_A */
++		};
++
++		key_b {
++			label = "key_b";
++			gpios = <&gpio SSD20XD_GPIO_GPIO6 GPIO_ACTIVE_LOW>;
++			linux,code = <48>; /* KEY_B */
++		};
++
++		key_y {
++			label = "key_y";
++			gpios = <&gpio SSD20XD_GPIO_GPIO8 GPIO_ACTIVE_LOW>;
++			linux,code = <21>; /* KEY_Y */
++		};
++
++		key_x {
++			label = "key_x";
++			gpios = <&gpio SSD20XD_GPIO_GPIO9 GPIO_ACTIVE_LOW>;
++			linux,code = <45>; /* KEY_X */
++		};
++
++		key_start {
++			label = "key_start";
++			gpios = <&gpio SSD20XD_GPIO_GPIO10 GPIO_ACTIVE_LOW>;
++			linux,code = <28>; /* KEY_ENTER */
++		};
++
++		key_select {
++			label = "key_select";
++			gpios = <&gpio SSD20XD_GPIO_GPIO11 GPIO_ACTIVE_LOW>;
++			linux,code = <1>; /* KEY_ESC */
++		};
++
++		key_menu {
++			label = "key_menu";
++			gpios = <&gpio SSD20XD_GPIO_GPIO12 GPIO_ACTIVE_LOW>;
++			linux,code = <139>; /* KEY_MENU */
++		};
++
++		key_l {
++			label = "key_l";
++			gpios = <&gpio SSD20XD_GPIO_GPIO14 GPIO_ACTIVE_LOW>;
++			linux,code = <16>; /* KEY_Q */
++		};
++
++		key_l2 {
++			label = "key_l2";
++			gpios = <&gpio SSD20XD_GPIO_GPIO13 GPIO_ACTIVE_LOW>;
++			linux,code = <17>; /* KEY_W */
++		};
++
++		key_r {
++			label = "key_r";
++			gpios = <&gpio SSD20XD_GPIO_UART0_RX GPIO_ACTIVE_LOW>;
++			linux,code = <18>; /* KEY_E */
++		};
++
++		key_r2 {
++			label = "key_r2";
++			gpios = <&gpio SSD20XD_GPIO_GPIO90 GPIO_ACTIVE_LOW>;
++			linux,code = <19>; /* KEY_R */
++		};
++
++		key_power {
++			label = "key_power";
++			gpios = <&gpio SSD20XD_GPIO_GPIO86 GPIO_ACTIVE_HIGH>;
++			linux,code = <116>; /* KEY_POWER */
++		};
++	};
++
++	vibrator {
++		compatible = "gpio-vibrator";
++		enable-gpios = <&gpio SSD20XD_GPIO_UART0_TX GPIO_ACTIVE_LOW>;
++	};
++
++	reg_vcc_core: regulator-vcc-core {
++		compatible = "regulator-gpio";
++		regulator-name = "vcc_core";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <950000>;
++		regulator-max-microvolt = <1000000>;
++		regulator-boot-on;
++		regulator-ramp-delay = <12000>;
++		gpios = <&sar 1 0>;
++		states = <1000000 0x1
++			  950000  0x0>;
++	};
++
++	reg_vcc_dram: regulator-vcc-dram {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1500000>;
++		regulator-max-microvolt = <1500000>;
++		regulator-boot-on;
++	};
++
++	reg_vcc_io: regulator-vcc-io {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_io";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-boot-on;
++	};
++
++	reg_vdd_sd: regulator-vdd-sd {
++		compatible = "regulator-fixed";
++		regulator-name = "sd_vdd";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		/*
++		 * The card is powered by driving GPIO0 LOW (confirmed on hardware).
++		 * regulator-fixed takes the enable polarity from this gpio flag, so
++		 * it must be GPIO_ACTIVE_LOW - a plain 0 (active-high) would drive
++		 * GPIO0 high and leave the card unpowered.
++		 */
++		gpio = <&gpio SSD20XD_GPIO_GPIO0 GPIO_ACTIVE_LOW>;
++	};
++
++	reg_vbat: regulator-vbat {
++		compatible = "regulator-fixed";
++		regulator-name = "vbat";
++		regulator-min-microvolt = <4200000>;
++		regulator-max-microvolt = <4200000>;
++		gpio = <&gpio SSD20XD_GPIO_GPIO85 0>;
++		enable-active-high;
++		regulator-always-on;
++	};
++
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		pwms = <&pwm 0 50000>;
++		brightness-levels = <0 4 8 16 32 64 128 255>;
++		/*
++		 * TODO: only the top (max) level currently lights the panel - the
++		 * LED-boost driver seems to want a different PWM frequency/response.
++		 * Default to max (index 7 = 255) so the screen is visible until that
++		 * is tuned properly.
++		 */
++		default-brightness-level = <7>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pwm0_mode3_pins>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&reg_vcc_core>;
++};
++
++/*
++ * The shared 4 MiB CMA pool is too small for the display: a double-buffered
++ * 640x480 primary already needs ~2.4 MiB, and the DRM/KMS stack needs another
++ * scan-out buffer to compensate for the upside-down panel (see DirectFB2's
++ * drmkms layer). Give it comfortable headroom.
++ */
++&cma {
++	size = <0x1000000>; /* 16 MiB */
+ };
+ 
+ &pm_uart {
+ 	status = "okay";
+ };
++
++&i2c1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c1_mode1_pins>;
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&reg_vcc_dram>;
++};
++
++&sdio {
++	vmmc-supply = <&reg_vdd_sd>;
++	vqmmc-supply = <&reg_vcc_io>;
++	/* The microSD slot has no write-protect switch; say so, otherwise the
++	 * core warns "host does not support reading read-only switch". */
++	disable-wp;
++	status = "okay";
++};
++
++&op2 {
++	//assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES SSD20XD_CLKGEN_SC_PIXEL 0>,
++	//		  <&sc_gp_ctrl_muxes SSD20XD_SC_GP_HDMI_GATE_MUX>;
++	//assigned-clock-parents = <&clkgen MSC313_CLKGEN_DIVIDERS MSC313_CLKGEN_GATE_9 GATE9_DIVIDEBY_4>;
++	//			 <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_SC_PIXEL 0>;
++	/* Route the CRTC to the DSI (port@1); the default is TTL (port@0), which
++	 * has no panel wired so the driver's bind fails with -ENODEV. The driver
++	 * reads this with of_property_read_u8, so it must be a byte (/bits/ 8) -
++	 * a plain <1> cell reads back as 0 (its first big-endian byte) = TTL. */
++	mstar,op2-output = /bits/ 8 <1>;
++	status = "okay";
++};
++
++&op2_dsi {
++	remote-endpoint = <&dsi_in>;
++};
++
++&dsi {
++	status = "okay";
++	panel@0 {
++		compatible = "samsung,lms279cc01";
++		reg = <0>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&tx_mipi_mode1_pins>;
++		backlight = <&backlight>;
++		dsi-lanes = <2>;
++		rotation = <180>;
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&dsi_out>;
++			};
++		};
++	};
++
++	ports {
++		port@0 {
++			reg = <0>;
++			dsi_out: endpoint {
++				remote-endpoint = <&panel_in>;
++			};
++                };
++                port@1 {
++			reg = <1>;
++			dsi_in: endpoint {
++				remote-endpoint = <&op2_dsi>;
++			};
++		};
++        };
++};
++
++/* On-chip BACH audio (codec + I2S), for the speaker/headphone output. */
++&bach {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-sbc2d70.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-sbc2d70.dts
+new file mode 100644
+index 000000000..2d60ea876
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-sbc2d70.dts
+@@ -0,0 +1,200 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dtsi"
++
++/ {
++	model = "SBC2D70 (SSD202D)";
++	compatible = "ido,sbc2d70", "mstar,infinity2m";
++
++	aliases {
++		serial0 = &pm_uart;
++		rtc0 = &rtcpwc;
++		rtc1 = &rtc;
++	};
++
++	chosen {
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk root=/dev/sda1 rw rootwait";
++	};
++
++	leds {
++		compatible = "gpio-leds";
++		sys_led {
++			gpios = <&gpio SSD20XD_GPIO_GPIO10 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "activity";
++		};
++	};
++
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		pwms = <&pwm 0 50000>;
++		brightness-levels = <0 4 8 16 32 64 128 255>;
++		default-brightness-level = <6>;
++	};
++
++	beeper {
++		compatible = "pwm-beeper";
++		pinctrl-names = "default";
++		pinctrl-0 = <&pwm1_mode4_pins>;
++		pwms = <&pwm 1 1000000>;
++	};
++/*
++	vcc_vbus: regulator@2 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_vbus";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpios = <&gpio SSD20XD_GPIO_GPIO47 0>;
++		enable-active-high;
++	};
++*/
++
++	vcc_sd: regulator@3 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_sd";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpios = <&gpio SSD20XD_GPIO_GPIO0 0>;
++	};
++
++	vcc_4g: regulator@4 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_4g";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpios = <&gpio SSD20XD_GPIO_GPIO90 0>;
++		enable-active-high;
++	};
++
++	vcc_5v: regulator@5 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_5v";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpios = <&gpio SSD20XD_GPIO_UART0_TX 0>;
++		enable-active-high;
++		regulator-always-on;
++	};
++
++	vcc_lcd_sw: regulator-lcd-sw {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_5v";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpios = <&gpio SSD20XD_GPIO_FUART_RTS 0>;
++		enable-active-high;
++		regulator-always-on;
++	};
++
++	panel@0 {
++		compatible = "chenchen,cc0702i50r";
++		reg = <0>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&ttl_mode1_pins>;
++		backlight = <&backlight>;
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&op2_ttl>;
++			};
++		};
++	};
++
++#if 0
++	speaker_amp: audio-amplifier {
++		compatible = "simple-audio-amplifier";
++		enable-gpios = <&gpio SSD20XD_GPIO_GPIO14 GPIO_ACTIVE_HIGH>;
++		sound-name-prefix = "Speaker Amp";
++		VCC-supply = <&vcc_5v>;
++	};
++#endif
++};
++
++&emac {
++	pinctrl-names = "default";
++	pinctrl-0 = <&emac_mode1_pins>, <&pm_led_mode1_pins>;
++	status = "okay";
++};
++
++&i2c1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c1_mode1_pins>;
++	status = "okay";
++
++	ts@4b {
++		compatible = "ti,tsc2007";
++		reg = <0x4b>;
++		status = "disabled";
++	};
++
++	ts@5d {
++		compatible = "goodix,gt911";
++		reg = <0x5d>;
++		interrupts-extended = <&gpio SSD20XD_GPIO_GPIO13 IRQ_TYPE_EDGE_FALLING>;
++		reset-gpios = <&gpio SSD20XD_GPIO_GPIO1 GPIO_ACTIVE_HIGH>;
++		interrupt-gpios = <&gpio SSD20XD_GPIO_GPIO13 GPIO_ACTIVE_HIGH>;
++	};
++};
++
++&sdio {
++	vmmc-supply = <&vcc_sd>;
++	pinctrl-0 = <&sdio_mode1_8ma_pins>;
++	status = "okay";
++};
++
++&pwm {
++	pinctrl-names = "default";
++        pinctrl-0 = <&pwm0_mode3_pins>;
++};
++
++&display {
++	ports = <&mopg>,<&mops>,<&gop0>,<&gop1>,<&op2>,<&displaytop>;
++};
++
++&op2 {
++	mstar,op2-channelswap = /bits/ 8 <0x3 0x2 0x1>;
++	assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES SSD20XD_CLKGEN_SC_PIXEL 0>,
++			  <&sc_gp_ctrl_muxes SSD20XD_SC_GP_HDMI_GATE_MUX>;
++	assigned-clock-parents = <&clkgen MSC313_CLKGEN_DIVIDERS MSC313_CLKGEN_GATE_9 GATE9_DIVIDEBY_4>,
++				 <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_SC_PIXEL 0>;
++	status = "okay";
++};
++
++&op2_ttl {
++	remote-endpoint = <&panel_in>;
++};
++
++&usbphy2 {
++	//vbus-supply = <&vcc_vbus>;
++	status = "okay";
++};
++
++&uhc2 {
++	status = "okay";
++};
++
++&bach {
++	//audio-aux-devs = <&speaker_amp>;
++	status = "okay";
++};
++
++&vpu {
++	//status = "okay";
++};
++
++&ubi {
++	reg = <0x2c0000 0xFD40000>;
++};
++
++/* Connection to the ESP32 */
++&uart2 {
++	// status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-sbc2d86.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-sbc2d86.dts
+new file mode 100644
+index 000000000..a78841aaf
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-sbc2d86.dts
+@@ -0,0 +1,107 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2021 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dtsi"
++
++/ {
++	model = "SBC2D86 (SSD202D)";
++	compatible = "ido,sbc2d86", "mstar,infinity2m";
++
++	aliases {
++		serial0 = &pm_uart;
++		rtc0 = &hym8563;
++		rtc1 = &rtcpwc;
++		rtc2 = &rtc;
++	};
++
++	chosen {
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk";
++	};
++
++	vcc_ext_vbus: regulator@2 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_ext_vbus";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpios = <&gpio SSD20XD_GPIO_GPIO11 0>;
++		enable-active-high;
++	};
++
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		pwms = <&pwm 0 50000>;
++		brightness-levels = <0 4 8 16 32 64 128 255>;
++		default-brightness-level = <6>;
++	};
++};
++
++&i2c0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c0_mode4_pins>;
++	status = "okay";
++	es7243: xxx@10 {
++		reg = <0x10>;
++	};
++	hym8563: rtc@51 {
++		compatible = "haoyu,hym8563";
++		reg = <0x51>;
++	};
++};
++
++&i2c1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c1_mode4_pins>;
++	status = "okay";
++	ts@5d {
++		compatible = "goodix,gt911";
++		reg = <0x5d>;
++		interrupts-extended = <&gpio SSD20XD_GPIO_TTL20 IRQ_TYPE_EDGE_FALLING>;
++		reset-gpios = <&gpio SSD20XD_GPIO_TTL21 GPIO_ACTIVE_HIGH>;
++		interrupt-gpios = <&gpio SSD20XD_GPIO_TTL20 GPIO_ACTIVE_HIGH>;
++	};
++};
++
++&pwm {
++	pinctrl-names = "default";
++        pinctrl-0 = <&pwm0_mode3_pins>;
++};
++
++&op2 {
++	status = "okay";
++	assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES SSD20XD_CLKGEN_SC_PIXEL 0>,
++			  <&sc_gp_ctrl_muxes SSD20XD_SC_GP_HDMI_GATE_MUX>;
++	assigned-clock-parents = <&clkgen MSC313_CLKGEN_DIVIDERS MSC313_CLKGEN_GATE_9 GATE9_DIVIDEBY_4>,
++				 <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_SC_PIXEL 0>;
++};
++
++&op2_dsi {
++	remote-endpoint = <&dsi_in>;
++};
++
++&dsi_out {
++	remote-endpoint = <&panel_in>;
++};
++
++&dsi {
++	//assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES SSD20XD_CLKGEN_MIPI_TX_DSI 0>;
++	//assigned-clock-parents = <&clkgen MSC313_CLKGEN_GATES MSC313_CLKGEN_GATE_9 0>;
++	status = "okay";
++	panel@0 {
++		compatible = "frida,frd720x720bk";
++		reg = <0>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&tx_mipi_mode1_pins>;
++		backlight = <&backlight>;
++		dsi-lanes = <4>;
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&dsi_out>;
++			};
++		};
++	};
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-ssd201htv2.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-ssd201htv2.dts
+index 5d8164141..0802301d2 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-ssd201htv2.dts
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-ssd201htv2.dts
+@@ -17,9 +17,102 @@ aliases {
+ 
+ 	chosen {
+ 		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk";
++	};
++
++	vcc_dram: fixedregulator@1 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-boot-on;
++	};
++
++	sd_vdd: fixedregulator@0 {
++		compatible = "regulator-fixed";
++		regulator-name = "sd_vdd";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&gpio SSD20XD_GPIO_GPIO0 0>;
+ 	};
+ };
+ 
+ &pm_uart {
+ 	status = "okay";
+ };
++
++&i2c0 {
++	/delete-property/ pinctrl-names;
++	/delete-property/ pinctrl-0;
++	status = "okay";
++};
++
++&i2c1 {
++	pinctrl-0 = <&i2c1_mode1_pins>;
++	status = "okay";
++	ts@5d {
++		compatible = "goodix,gt911";
++		reg = <0x5d>;
++		reset-gpios = <&gpio SSD20XD_GPIO_GPIO1 0>;
++		irq-gpios = <&gpio SSD20XD_GPIO_GPIO13 0>;
++	};
++};
++
++&isp {
++	status = "okay";
++	nand: nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++	};
++};
++
++&emac {
++	status = "okay";
++};
++
++&emac1 {
++	//status = "okay";
++	phy-mode = "rmii";
++	phy-handle = <&phy0>;
++
++
++	#address-cells = <1>;
++	#size-cells = <0>;
++	phy0: ethernet-phy@0 {
++		reg = <0x0>;
++		phy-mode = "rmii";
++	};
++};
++
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&usbphy2 {
++	status = "okay";
++};
++
++&uhc2 {
++	status = "okay";
++};
++
++&sdio {
++	vmmc-supply = <&sd_vdd>;
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&vcc_dram>;
++};
++
++//&pnl {
++//	pinctrl-names = "default";
++//	pinctrl-0 = <&ttl_mode1_pins>;
++//};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-unitv2.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-unitv2.dts
+index a81684002..af6dc6967 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-unitv2.dts
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-unitv2.dts
+@@ -7,6 +7,9 @@
+ /dts-v1/;
+ #include "mstar-infinity2m-ssd202d.dtsi"
+ 
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/leds/common.h>
++
+ / {
+ 	model = "UnitV2";
+ 	compatible = "m5stack,unitv2", "mstar,infinity2m";
+@@ -18,8 +21,129 @@ aliases {
+ 	chosen {
+ 		stdout-path = "serial0:115200n8";
+ 	};
++
++	leds {
++		compatible = "gpio-leds";
++		led-0 {
++			color = <LED_COLOR_ID_WHITE>;
++			function = LED_FUNCTION_INDICATOR;
++			gpios = <&gpio SSD20XD_GPIO_GPIO0 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "activity";
++		};
++		led-1 {
++			color = <LED_COLOR_ID_RED>;
++			function = LED_FUNCTION_INDICATOR;
++			gpios = <&gpio SSD20XD_GPIO_GPIO1 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "heartbeat";
++		};
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys-polled";
++		poll-interval = <100>;
++
++		button {
++			label = "button";
++			gpios = <&gpio SSD20XD_GPIO_GPIO2 GPIO_ACTIVE_LOW>;
++			linux,code = <0x100>; /* BTN_0 */
++		};
++	};
++
++	reg_vcc_core: regulator-vcc-core {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_core";
++		regulator-min-microvolt = <950000>;
++		regulator-max-microvolt = <950000>;
++		regulator-boot-on;
++	};
++
++	reg_vcc_io: regulator-vcc-io {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_io";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-boot-on;
++	};
++
++	reg_vcc_dram: regulator-vcc-dram {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1500000>;
++		regulator-max-microvolt = <1500000>;
++		regulator-boot-on;
++	};
++
++	reg_vcc_wifi: regulator-vcc-wifi {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_wifi";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpios = <&gpio SSD20XD_GPIO_GPIO14 0>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&reg_vcc_core>;
+ };
+ 
+ &pm_uart {
+ 	status = "okay";
+ };
++
++&isp {
++	status = "okay";
++	nand: nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++		spi-rx-bus-width = <4>;
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			uboot-spl@200000 {
++				label = "uboot-spl";
++				reg = <0x200000 0x60000>;
++			};
++
++			ubi@ec0000 {
++				label = "ubi";
++				reg = <0xec0000 0x1f140000>;
++			};
++		};
++	};
++};
++
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&usbphy2 {
++	vbus-supply = <&reg_vcc_wifi>;
++	status = "okay";
++};
++
++&uhc2 {
++	status = "okay";
++};
++
++&emac {
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&reg_vcc_dram>;
++};
++
++&sdio {
++	vmmc-supply = <&reg_vcc_io>;
++	vqmmc-supply = <&reg_vcc_io>;
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-sbc2d06-v1b-22w.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-sbc2d06-v1b-22w.dts
+index b15c40762..4619daccd 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-sbc2d06-v1b-22w.dts
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-sbc2d06-v1b-22w.dts
+@@ -13,6 +13,14 @@ / {
+ 	model = "Wireless Tag IDO-SBC2D06-1VB-22W";
+ 	compatible = "wirelesstag,ido-sbc2d06-v1b-22w", "mstar,infinity2m";
+ 
++	aliases {
++		console = &pm_uart;
++		rtc0 = &rtcpwc;
++		rtc1 = &rtc;
++		ethernet0 = &emac;
++		ethernet1 = &emac1;
++	};
++
+ 	leds {
+ 		compatible = "gpio-leds";
+ 		sys_led {
+@@ -20,4 +28,81 @@ sys_led {
+ 			linux,default-trigger = "heartbeat";
+ 		};
+ 	};
++
++	vcc_vbus: regulator@2 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_vbus";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpios = <&gpio SSD20XD_GPIO_GPIO14 0>;
++		enable-active-high;
++	};
++
++	vcc_sd: regulator@3 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_sd";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpios = <&gpio SSD20XD_GPIO_GPIO90 0>;
++	};
++};
++
++&bach {
++	status = "okay";
++};
++
++&emac {
++	pinctrl-names = "default";
++	pinctrl-0 = <&emac_mode1_pins>, <&pm_led_mode1_pins>;
++	status = "okay";
++};
++
++&emac1 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&eth1_mode4_pins>;
++	phy-mode = "rmii";
++	phy-handle = <&phy1>;
++	status = "okay";
++	phy1: ethernet-phy@1 {
++		compatible = "ethernet-phy-id0243.0c54";
++		reg = <1>;
++		reset-gpios = <&gpio SSD20XD_GPIO_TTL16 GPIO_ACTIVE_LOW>;
++		reset-assert-us = <500000>;
++		reset-deassert-us = <500000>;
++	};
++};
++
++&sdio {
++	vmmc-supply = <&vcc_sd>;
++	pinctrl-0 = <&sdio_mode1_8ma_pins>;
++	status = "okay";
++};
++
++&i2c0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c0_mode4_pins>;
++	status = "okay";
++};
++
++&usbphy2 {
++	vbus-supply = <&vcc_vbus>;
++	status = "okay";
++};
++
++&uhc2 {
++	status = "okay";
++};
++
++&i2c1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c1_mode1_pins>;
++	status = "okay";
++};
++
++&ubi {
++	reg = <0x2c0000 0xfd40000>;
+ };
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dts
+new file mode 100644
+index 000000000..5843d400a
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dts
+@@ -0,0 +1,40 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2021 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dtsi"
++
++/ {
++	model = "SOM2D01 (SSD202D)";
++	compatible = "ido,som2d01", "mstar,infinity2m";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk";
++	};
++};
++
++/*
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&usbphy2 {
++	status = "okay";
++};
++
++&uhc2 {
++	status = "okay";
++};
++*/
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dtsi
+index d877aff85..8320125e9 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-wirelesstag-ido-som2d01.dtsi
+@@ -7,7 +7,7 @@
+ 
+ /dts-v1/;
+ #include "mstar-infinity2m-ssd202d.dtsi"
+-#include "mstar-infinity2m-ssd201-som2d01.dtsi"
++#include "mstar-infinity2m-ssd201-wirelesstag-ido-som2d01.dtsi"
+ 
+ / {
+ 	model = "Wireless Tag IDO-SOM2D01 (SSD202D)";
+@@ -26,3 +26,13 @@ &reg_vcc_dram {
+ 	regulator-min-microvolt = <1500000>;
+ 	regulator-max-microvolt = <1500000>;
+ };
++
++/*
++&usbphy2 {
++	status = "okay";
++};
++
++&uhc2 {
++	status = "okay";
++};
++*/
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd203d-n1pro.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd203d-n1pro.dts
+new file mode 100644
+index 000000000..6c43d4551
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd203d-n1pro.dts
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2021 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity2m-ssd203d.dtsi"
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/leds/common.h>
++
++/ {
++	model = "n1pro";
++	compatible = "n1pro", "mstar,infinity2m";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk video=HDMI-A-1:1280x720";
++	};
++
++	reg_vcc_dram: regulator-vcc-dram {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1500000>;
++		regulator-max-microvolt = <1500000>;
++		regulator-boot-on;
++	};
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&i2c0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c0_mode1_pins>;
++	status = "okay";
++};
++
++&isp {
++	status = "okay";
++	nand: nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++		spi-rx-bus-width = <4>;
++	};
++};
++
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&reg_vcc_dram>;
++};
++
++&op2 {
++	status = "okay";
++};
++
++&hdmitx {
++	status = "okay";
++	ddc-i2c-bus = <&i2c0>;
++};
++
++&op2_hdmitx {
++	remote-endpoint = <&hdmitx_in>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd203d.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd203d.dtsi
+new file mode 100644
+index 000000000..c066dce1e
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd203d.dtsi
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include "mstar-infinity2m-ssd20xd.dtsi"
++
++/ {
++	memory {
++		device_type = "memory";
++		reg = <0x20000000 0x8000000>;
++	};
++};
++
++&display {
++	ports = <&mopg>,<&mops>,<&gop0>,<&gop1>,<&op2>,<&displaytop>,<&hdmitx>;
++};
++
++&pinctrl {
++	compatible = "sstar,ssd203d-pinctrl";
++};
++
++&pinctrl_pm {
++	compatible = "sstar,ssd203d-pm-pinctrl";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd20xd.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd20xd.dtsi
+index 6f067da61..c6038e8cc 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd20xd.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd20xd.dtsi
+@@ -4,10 +4,25 @@
+  * Author: Daniel Palmer <daniel@thingy.jp>
+  */
+ 
++#include <dt-bindings/gpio/msc313-gpio-pm.h>
++#include <dt-bindings/pinctrl/mstar.h>
++#include <dt-bindings/clock/mstar-msc313-sc-gp.h>
++
+ #include "mstar-infinity2m.dtsi"
+ 
+ &gpio {
+ 	compatible = "sstar,ssd20xd-gpio";
++	/delete-property/ gpio-ranges;
++	status = "okay";
++};
++
++&gpio_pm {
++	compatible = "sstar,ssd20xd-gpio-pm";
++	gpio-ranges = <&pinctrl_pm SSD20XD_PM_IRIN PIN_SSD20XD_PM_IRIN 1>,
++		      <&pinctrl_pm SSD20XD_PM_SD_CDZ PIN_SSD20XD_PM_SD_CDZ 1>,
++		      <&pinctrl_pm SSD20XD_PM_LED0 PIN_SSD20XD_PM_LED0 1>,
++		      <&pinctrl_pm SSD20XD_PM_LED0 PIN_SSD20XD_PM_LED1 1>;
++	/*interrupts-extended = <&intc_fiq GIC_SPI 23 IRQ_TYPE_LEVEL_HIGH>;*/
+ 	status = "okay";
+ };
+ 
+@@ -15,3 +30,59 @@ &smpctrl {
+ 	compatible = "sstar,ssd201-smpctrl", "mstar,smpctrl";
+ 	status = "okay";
+ };
++
++&pinctrl {
++	compatible = "sstar,ssd20xd-pinctrl";
++	ttl_mode1_pins: ttl_mode1 {
++		function = "ttl";
++		groups = "ttl_mode1";
++	};
++	tx_mipi_mode1_pins: tx_mipi_mode1 {
++		function = "tx_mipi";
++		groups = "tx_mipi_mode1";
++	};
++	tx_mipi_mode2_pins: tx_mipi_mode2 {
++		function = "tx_mipi";
++		groups = "tx_mipi_mode2";
++	};
++};
++
++&pinctrl_pm {
++	compatible = "sstar,ssd20xd-pm-pinctrl";
++	pm_led_mode1_pins: pm_led_mode1 {
++		function = "pm_led";
++		groups = "pm_led_mode1";
++	};
++};
++
++&riu {
++	emac1: emac@2a2800 {
++		#address-cells = <1>;
++		#size-cells = <0>;
++		compatible = "mstar,msc313-emac";
++		interrupt-parent = <&intc_irq>;
++		interrupts = <GIC_SPI 52 IRQ_TYPE_LEVEL_HIGH>;
++		reg = <0x2a2800 0x800>;
++		clock-names = "pclk", "hclk", "tx_clk", "rx_clk", "tx_ref", "rx_ref";
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_EMAC_AHB 0>,
++			 <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_EMAC_AHB 0>,
++			 <&sc_gp_ctrl_muxes SSD20XD_SC_GP_EMAC1_TX>,
++			 <&sc_gp_ctrl_muxes SSD20XD_SC_GP_EMAC1_RX>,
++			 <&sc_gp_ctrl_muxes SSD20XD_SC_GP_EMAC1_TX_REF>,
++			 <&sc_gp_ctrl_muxes SSD20XD_SC_GP_EMAC1_RX_REF>;
++		local-mac-address = [00 00 00 00 00 00];
++		status = "disabled";
++		assigned-clocks = <&sc_gp_ctrl_muxes SSD20XD_SC_GP_EMAC1_RX_MUX>,
++				  <&sc_gp_ctrl_muxes SSD20XD_SC_GP_EMAC1_TX_MUX>;
++		assigned-clock-parents = <&rmii_buf>, <&rmii_buf>;
++	};
++};
++
++&sar {
++	compatible = "sstar,ssd20x-sar";
++	status = "okay";
++};
++
++&sdio {
++	cd-gpios = <&gpio_pm SSD20XD_PM_SD_CDZ GPIO_ACTIVE_LOW>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssr621d-tlnvr.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssr621d-tlnvr.dts
+new file mode 100644
+index 000000000..e3848546a
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssr621d-tlnvr.dts
+@@ -0,0 +1,149 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2021 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity2m-ssd203d.dtsi"
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/leds/common.h>
++#include <dt-bindings/clock/mstar-msc313-clkgen.h>
++
++/ {
++	model = "TP-LINK TL-NVR6108C-B";
++	compatible = "tp-link,tl-nvr6108c-b", "mstar,infinity2m";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=tty0 console=ttyS0,115200 clk_ignore_unused earlyprintk";
++	};
++
++	reg_vcc_dram: regulator-vcc-dram {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1500000>;
++		regulator-max-microvolt = <1500000>;
++		regulator-boot-on;
++	};
++
++// This doesn't seem to work: As soon as the pin becomes an output
++// the supply goes to ~1v and setting it low or high doesn't bring
++// it back down
++#if 0
++	reg_vcc_core: regulator-vcc-core {
++		compatible = "regulator-gpio";
++		regulator-name = "vcc_core";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <900000>;
++		regulator-max-microvolt = <1000000>;
++		regulator-boot-on;
++		regulator-ramp-delay = <12000>;
++		gpios = <&sar 1 0>;
++		states = <1000000 0x1
++				  900000  0x0>;
++	};
++#endif
++
++	leds {
++		compatible = "gpio-leds";
++		green_led {
++			gpios = <&gpio SSD20XD_GPIO_TTL7 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "heartbeat";
++		};
++		red_led {
++			gpios = <&gpio SSD20XD_GPIO_TTL8 GPIO_ACTIVE_LOW>;
++		};
++	};
++};
++
++&cpu0 {
++//	cpu-supply = <&reg_vcc_core>;
++};
++
++&cpu1 {
++//	cpu-supply = <&reg_vcc_core>;
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&i2c0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c0_mode1_pins>;
++	status = "okay";
++};
++
++&isp {
++	status = "okay";
++	nand: nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++		spi-rx-bus-width = <4>;
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++			rootfs: rootfs@20bc00 {
++				label = "rootfs";
++				reg = <0x20bc00 0xda0000>;
++			};
++		};
++	};
++};
++
++// Enabling this causes an interrupt storm
++&usbphy1 {
++//	status = "okay";
++};
++
++&uhc1 {
++///	status = "okay";
++};
++//
++
++&usbphy2 {
++	status = "okay";
++};
++
++&uhc2 {
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&reg_vcc_dram>;
++};
++
++&op2 {
++	status = "okay";
++};
++
++&hdmitx {
++	status = "okay";
++	ddc-i2c-bus = <&i2c0>;
++};
++
++&op2_hdmitx {
++	remote-endpoint = <&hdmitx_in>;
++};
++
++&emac {
++	/delete-property/ pinctrl-names;
++	/delete-property/ pinctrl-0;
++	status = "okay";
++};
++
++&sata {
++	assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES SSD20XD_CLKGEN_SATA 0>;
++	assigned-clock-parents = <&clkgen MSC313_CLKGEN_GATES MSC313_CLKGEN_GATE_8 0>;
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity2m.dtsi
+index 437329fb9..7d7c2c7af 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity2m.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m.dtsi
+@@ -6,18 +6,40 @@
+ 
+ #include "mstar-infinity.dtsi"
+ 
+-&cpu0_opp_table {
+-	opp-1000000000 {
+-		opp-hz = /bits/ 64 <1000000000>;
+-		opp-microvolt = <1000000>;
+-		clock-latency-ns = <300000>;
++/ {
++	clk_timer: timer_clk {
++		#clock-cells = <0>;
++		compatible = "fixed-clock";
++		clock-frequency = <432000000>;
+ 	};
+ 
+-	opp-1200000000 {
+-		opp-hz = /bits/ 64 <1200000000>;
+-		opp-microvolt = <1000000>;
++	ge_opp_table: ge_opp_table {
++		compatible = "operating-points-v2";
++		opp-144000000 {
++			opp-hz = /bits/ 64 <144000000>;
++		clock-latency-ns = <300000>;
++	};
++		opp-172000000 {
++			opp-hz = /bits/ 64 <172000000>;
++			clock-latency-ns = <300000>;
++		};
++		opp-216000000 {
++			opp-hz = /bits/ 64 <216000000>;
++			clock-latency-ns = <300000>;
++		};
++		opp-320000000 {
++			opp-hz = /bits/ 64 <320000000>;
++			clock-latency-ns = <300000>;
++		};
++		opp-384000000 {
++			opp-hz = /bits/ 64 <384000000>;
++			clock-latency-ns = <300000>;
++		};
++		opp-432000000 {
++			opp-hz = /bits/ 64 <432000000>;
+ 		clock-latency-ns = <300000>;
+ 	};
++	};
+ };
+ 
+ &cpus {
+@@ -31,9 +53,443 @@ cpu1: cpu@1 {
+ 	};
+ };
+ 
++&cpu0_opp_table {
++	opp-1008000000 {
++		opp-hz = /bits/ 64 <1008000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++	};
++
++	opp-108000000 {
++		opp-hz = /bits/ 64 <1080000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++	};
++
++	opp-1188000000 {
++		opp-hz = /bits/ 64 <1188000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++	};
++
++	opp-1296000000 {
++		opp-hz = /bits/ 64 <1296000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++	};
++
++	/* Overclock. Stable upto 1.8GHz */
++	opp-1350000000 {
++		opp-hz = /bits/ 64 <1350000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++		turbo-mode;
++	};
++
++	opp-1404000000 {
++		opp-hz = /bits/ 64 <1404000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++		turbo-mode;
++	};
++
++	opp-1458000000 {
++		opp-hz = /bits/ 64 <1458000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++		turbo-mode;
++	};
++
++	opp-1512000000 {
++		opp-hz = /bits/ 64 <1512000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++		turbo-mode;
++	};
++
++	opp-1600000000 {
++		opp-hz = /bits/ 64 <1600000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++		turbo-mode;
++	};
++
++	opp-1700000000 {
++		opp-hz = /bits/ 64 <1700000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++		turbo-mode;
++	};
++
++/*	opp-1800000000 {
++		opp-hz = /bits/ 64 <1800000000>;
++		opp-microvolt = <1000000>;
++		clock-latency-ns = <300000>;
++		turbo-mode;
++	};*/
++};
++
++&pmu {
++		interrupts = <GIC_SPI 10 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 16 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-affinity = <&cpu0>, <&cpu1>;
++};
++
+ &riu {
++	por: por@c00 {
++		/* this seems to just be a lump of NVRAM */
++		reg = <0xc00 0x20>;
++	};
++
++	mmu: mmu@2600 {
++	};
++
++	pwm: pwm@3400 {
++		compatible = "mstar,ssd20xd-pwm";
++		reg = <0x3400 0x400>;
++		#pwm-cells = <2>;
++		clocks = <&xtal_div2>;
++	};
++
++	rtcpwc: rtcpwc@6800 {
++		compatible = "sstar,ssd20xd-rtcpwc";
++		reg = <0x6800 0x200>;
++		//TBC from i6 headers
++		interrupts-extended = <&wakeintc 7 IRQ_TYPE_LEVEL_HIGH>;
++		wakeup-source;
++	};
++
++	movedma: movedma@201600 {
++		compatible = "sstar,ssd20xd-movedma";
++		#dma-cells = <1>;
++		reg = <0x201600 0x200>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_MSPI_MOVEDMA 0>;
++		interrupts-extended = <&intc_irq GIC_SPI 60 IRQ_TYPE_LEVEL_HIGH>;
++	};
++
++	//start address for second cpu
++	//0x1F20404C
++	//0x1F204050
++	//0x1F204058 -- unlock
++
+ 	smpctrl: smpctrl@204000 {
+ 		reg = <0x204000 0x200>;
+ 		status = "disabled";
+ 	};
++
++	uart2: serial@221400 {
++		compatible = "mstar,msc313-uart", "snps,dw-apb-uart";
++		reg = <0x221400 0x100>;
++		reg-shift = <3>;
++		interrupts-extended = <&intc_irq GIC_SPI 39 IRQ_TYPE_LEVEL_HIGH>;
++		//clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_UART1 0>;
++		status = "disabled";
++	};
++
++	gpi: interrupt-controller@207a00 {
++		compatible = "sstar,ssd20xd-gpi";
++		reg = <0x207a00 0x200>;
++		#interrupt-cells = <2>;
++		interrupt-controller;
++		interrupts-extended = <&intc_irq GIC_SPI 56 IRQ_TYPE_LEVEL_HIGH>;
++	};
++
++	display: display@0 {
++		compatible = "sstar,ssd20xd-drm";
++		ports = <&mopg>,<&mops>,<&gop0>,<&gop1>,<&op2>,<&displaytop>,<&dsi>;
++	};
++
++	ge: ge@281200 {
++		compatible = "sstar,ssd20xd-ge";
++		reg = <0x281200 0x200>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_GE 0>;
++		clock-names = "ge";
++		/* 
++		 * Set the clock to the highest frequency, it's doesn't seem to make
++		 * much difference over using the MIU source.
++		 */
++		assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES MSC313_CLKGEN_GE 0>;
++		assigned-clock-parents = <&clkgen MSC313_CLKGEN_GATES MSC313_CLKGEN_GATE_6 0>;
++		//assigned-clock-parents = <&clkgen MSC313_CLKGEN_MUXES MSC313_CLKGEN_MIU 0>;
++		interrupts-extended = <&intc_irq GIC_SPI 25 IRQ_TYPE_LEVEL_HIGH>;
++		interconnects = <&miu 0>;
++		interconnect-names = "dma-mem";
++		operating-points-v2 = <&ge_opp_table>;
++	};
++
++	hdmitx: hdmitx@224A00 {
++		compatible = "sstar,ssd20xd-hdmi";
++		reg = <0x224A00 0x400>;
++		status = "disabled";
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++			port@0 {
++				reg = <0>;
++				hdmitx_in: endpoint {
++					remote-endpoint = <&op2_hdmitx>;
++				};
++			};
++		};
++	};
++
++	displaytop: top@225000 {
++		compatible = "sstar,ssd20xd-display-top";
++		reg = <0x225000 0x200>;
++		interrupts-extended = <&intc_irq GIC_SPI 50 IRQ_TYPE_LEVEL_HIGH>;
++		clock-names = "sc_pixel", "disp_432", "disp_216", "hdmi";
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_SC_PIXEL 0>,
++			 <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_DISP_432 0>,
++			 <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_DISP_216 0>,
++			 <&sc_gp_ctrl_muxes SSD20XD_SC_GP_HDMI_GATE>;
++	};
++
++	op2: op2@225200 {
++		compatible = "sstar,ssd20xd-op2";
++		reg = <0x225200 0x200>;
++		status = "disabled";
++		mstar,op2-output = <0>;
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++			port@0 {
++				reg = <0>;
++				op2_ttl: endpoint {
++				};
++			};
++			port@1 {
++				reg = <1>;
++				op2_dsi: endpoint {
++				};
++			};
++			port@2 {
++				reg = <2>;
++				op2_hdmitx: endpoint {
++				};
++			};
++		};
++	};
++
++	// all zeros
++	osd: osd@243000 {
++
++	};
++
++	// all zeros
++	scl_to_gop@243400 {
++	};
++
++	dip_to_gop@247400 {
++
++	};
++
++	gop1: gop@246800 {
++		compatible = "sstar,ssd20xd-gop1";
++		reg = <0x246800 0x400>;
++	};
++
++	mopg: mopg@280a00 {
++		compatible = "sstar,ssd20xd-mopg";
++		reg = <0x280a00 0x600>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_MOP 0>;
++	};
++
++	mops: mops@281000 {
++		compatible = "sstar,ssd20xd-mops";
++		reg = <0x281000 0x200>;
++	};
++
++	moprot: moprot@281a00 {
++		compatible = "sstar,ssd20xd-moprot";
++		reg = <0x281a00 0x200>;
++	};
++
++	upll1: upll@283e00 {
++		#clock-cells = <1>;
++		compatible = "mstar,msc313-upll";
++		reg = <0x283e00 0x20>;
++		clocks = <&xtal>;
++	};
++
++	utmi2: utmi@284a00 {
++		compatible = "syscon";
++		reg = <0x284a00 0x80>;
++	};
++
++	usbc2: usbc@284e00 {
++		compatible = "syscon";
++		reg = <0x284e00 0x20>;
++	};
++
++	usbphy2: usbphy@2 {
++		#phy-cells = <1>;
++		compatible = "mstar,msc313-usb-phy";
++		clocks = <&xtal_div2>;
++		mstar,utmi = <&utmi2>;
++		mstar,usbc = <&usbc2>;
++		status = "disabled";
++	};
++
++	uhc2: uhc@285000 {
++		compatible = "mstar,msc313-ehci";
++		reg = <0x285000 0x200>;
++		interrupts-extended = <&intc_irq GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
++		phys = <&usbphy2 0>;
++		phy-names = "usb";
++		mstar,usbc = <&usbc2>;
++		status = "disabled";
++	};
++
++	dphy: dphy@2a5000 {
++		compatible = "sstar,ssd20xd-dphy";
++		reg = <0x2a5000 0x200>;
++		#phy-cells = <0>;
++	};
++
++	vpu: video-codec@344800 {
++		compatible = "sstar,ssd20xd-vdec";
++		reg = <0x344800 0x800>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_DEC_PCLK 0>,
++			<&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_DEC_ACLK 0>,
++			<&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_DEC_BCLK 0>,
++			<&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_DEC_CCLK 0>;
++		interrupts-extended = <&intc_irq GIC_SPI 21 IRQ_TYPE_LEVEL_HIGH>;
++		interconnects = <&miu 0>;
++		interconnect-names = "dma-mem";
++		status = "disabled";
++	};
++	
++	//#define SATA_GHC_0          0x1A2800
++	//#define SATA_GHC_0_P0       0x1A2840
++	//#define SATA_GHC_0_MISC     0x152500
++	//#define SATA_GHC_0_PHY      0x152600
++	//#define SATA_GHC_0_PHY_ANA  0x152700
++
++	sata_phy: phy@2a4a00 {
++		#phy-cells = <0>;
++		compatible = "sstar,ssd203d-sata-phy";
++		reg = <0x2a4a00 0x600>;
++	};
++
++	sata: ahci@345000 {
++		compatible = "generic-ahci";
++		reg = <0x345000 0x1000>;
++		interrupts-extended = <&intc_irq GIC_SPI 18 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_SATA 0>;
++		phy-names = "sata-phy";
++		phys = <&sata_phy>;
++		status = "disabled";
++	};
++
++	dsi: dsi@345200 {
++		compatible = "sstar,ssd20xd-dsi";
++		reg = <0x345200 0x400>;
++		interrupts-extended = <&intc_irq GIC_SPI 57 IRQ_TYPE_LEVEL_HIGH>;
++		phy-names = "dphy";
++		phys = <&dphy>;
++		clock-names = "engine", "digital", "hs";
++		clocks = <&xtal_div2>, <&xtal_div2>, <&xtal_div2>;
++		status = "disabled";
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++			port@0 {
++				reg = <0>;
++				dsi_out: endpoint {
++				};
++			};
++			port@1 {
++				reg = <1>;
++				dsi_in: endpoint {
++					remote-endpoint = <&op2_dsi>;
++				};
++			};
++		};
++	};
++};
++
++&aesdma {
++	compatible = "sstar,ssd20xd-aesdma";
++};
++
++&bdma {
++	compatible = "sstar,ssd20xd-bdma";
++	reg = <0x200400 0x100>;
++	interrupt-parent = <&intc_irq>;
++	interrupts = <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
++		     <GIC_SPI 41 IRQ_TYPE_LEVEL_HIGH>,
++		     <GIC_SPI 61 IRQ_TYPE_LEVEL_HIGH>,
++		     <GIC_SPI 62 IRQ_TYPE_LEVEL_HIGH>;
++};
++
++&gop0 {
++	compatible = "sstar,ssd20xd-gop0";
++	status = "okay";
++};
++
++&gpio {
++	interrupt-parent = <&gpi>;
++};
++
++&timer0 {
++	compatible = "sstar,ssd20xd-timer";
++	clocks = <&clk_timer>;
++};
++
++&timer1 {
++	compatible = "sstar,ssd20xd-timer";
++	clocks = <&clk_timer>;
++};
++
++&timer2 {
++	compatible = "sstar,ssd20xd-timer";
++	clocks = <&clk_timer>;
++};
++
++&uhc0 {
++	interrupts-extended = <&intc_irq GIC_SPI 55 IRQ_TYPE_LEVEL_HIGH>;
++};
++
++&uhc1 {
++	interrupts-extended = <&intc_irq GIC_SPI 31 IRQ_TYPE_LEVEL_HIGH>;
++};
++
++&phy {
++	compatible = "ethernet-phy-idDEAD.B33F";
++};
++
++&emac {
++	compatible = "mstar,msc313e-emac";
++	reg = <0x2a2000 0x400>,
++	      <0x343c00 0x400>;
++};
++
++&imi {
++	reg = <0xa0000000 0x10000>;
++};
++
++&sc_gp_ctrl_muxes {
++	compatible = "sstar,ssd20xd-sc-gp-ctrl-muxes";
++	clock-names = "eth_buf", "rmii_buf","xtal_div2", "sdio_clkgen", "sc_pixel";
++	clocks = <&eth_buf>,
++		 <&rmii_buf>,
++		 <&xtal_div2>,
++		 <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_SDIO 0>,
++		 <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_SC_PIXEL 0>;
++};
++
++&clkgen {
++	compatible = "sstar,ssd20xd-clkgen";
++};
++
++&sdio {
++	clocks = <&sc_gp_ctrl_muxes SSD20XD_SC_GP_SDIO_GATE>;
++};
++
++&mspi0 {
++	compatible = "sstar,ssd20xd-spi", "mstar,msc313-spi";
++	dma-names = "movedma";
++	dmas = <&movedma 0>;
++	interconnects = <&miu 0>;
++	interconnect-names = "dma-mem";
+ };
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313d-mc400l.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313d-mc400l.dts
+new file mode 100644
+index 000000000..c2b4709d3
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313d-mc400l.dts
+@@ -0,0 +1,32 @@
++/*
++ */
++
++/dts-v1/;
++#include "mstar-infinity3-msc313d.dtsi"
++#include <dt-bindings/gpio/gpio.h>
++
++/ {
++	model = "mc400l";
++	compatible = "mc400l", "mstar,msc313", "mstar,msc313d";
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++	};
++
++	aliases {
++		console = &pm_uart;
++	};
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&emac {
++	status = "okay";
++};
++
++&isp {
++	status = "okay";
++};
++
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313d.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313d.dtsi
+new file mode 100644
+index 000000000..62b85feac
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313d.dtsi
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2019 thingy.jp.
++ * Author: Daniel Palmer <daniel@0x0f.com>
++ *
++ */
++
++#include "mstar-infinity3.dtsi"
++
++/ {
++	memory {
++		device_type = "memory";
++		reg = <0x20000000 0x8000000>;
++	};
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313e-wiibee.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313e-wiibee.dts
+new file mode 100644
+index 000000000..e97d11eee
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313e-wiibee.dts
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2019 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity3-msc313e.dtsi"
++#include "mstar-infinity-breadbee-common.dtsi"
++
++/ {
++	model = "thingy.jp breadbee";
++	compatible = "thingyjp,breadbee", "mstar,infinity3";
++};
++
++&i2c1 {
++	status = "okay";
++	axp192: pmic@34 {
++		compatible = "x-powers,axp192";
++		reg = <0x34>;
++		interrupts-extended = <&gpio_pm 0 6 IRQ_TYPE_LEVEL_HIGH>;
++		
++		interrupt-controller;
++		#interrupt-cells = <1>;
++		
++		regulators {
++			/* Default work frequency for buck regulators */
++			x-powers,dcdc-freq = <1500>;
++
++			reg_dcdc1: dcdc1 {
++				regulator-name = "dcdc1";
++			};
++
++			reg_dcdc2: dcdc2 {
++				regulator-name = "dcdc2";
++			};
++
++			reg_dcdc3: dcdc3 {
++				regulator-name = "dcdc3";
++			};
++		};
++	};
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313e.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313e.dtsi
+index f581b6f89..b2a427098 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313e.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity3-msc313e.dtsi
+@@ -4,6 +4,9 @@
+  * Author: Daniel Palmer <daniel@thingy.jp>
+  */
+ 
++#include <dt-bindings/gpio/msc313-gpio-pm.h>
++#include <dt-bindings/pinctrl/mstar.h>
++
+ #include "mstar-infinity3.dtsi"
+ 
+ / {
+@@ -12,3 +15,44 @@ memory@20000000 {
+ 		reg = <0x20000000 0x4000000>;
+ 	};
+ };
++
++&soc {
++	/*
++	cmdq: cmdq@1 {
++		reg = <0 0x200>;
++		compatible = "mstar,msc313-cmdq";
++		interrupt-parent = <&intc_spi>;
++		interrupts = <52 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&clkgen_mux_mui 0>;
++	};*/
++
++	/*
++	cmdq: cmdq@2 {
++		reg = <0 0x200>;
++		compatible = "mstar,msc313-cmdq";
++		interrupt-parent = <&intc_spi>;
++		interrupts = <53 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&clkgen_mux_mui 0>;
++	};*/
++};
++
++&gpio_pm {
++	compatible = "mstar,msc313-gpio-pm";
++	gpio-ranges = <&pinctrl_pm MSC313_PM_GPIO4 PIN_MSC313_PM_GPIO4 1>,
++		      <&pinctrl_pm MSC313_PM_SD_CDZ PIN_MSC313_PM_SD_CDZ 1>;
++	/*interrupts-extended = <&gpio_pm MSC313_PM_GPIO4 6 IRQ_TYPE_LEVEL_HIGH>,
++			      <&intc_fiq GIC_SPI 23 IRQ_TYPE_LEVEL_HIGH>;*/
++	status = "okay";
++};
++
++&pinctrl {
++	compatible = "mstar,msc313e-pinctrl";
++};
++
++&pinctrl_pm {
++	compatible = "mstar,msc313e-pm-pinctrl";
++};
++
++&sdio {
++	cd-gpios = <&gpio_pm MSC313_PM_SD_CDZ GPIO_ACTIVE_LOW>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity3.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity3.dtsi
+index a56cf29e5..d8e13baea 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-infinity3.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity3.dtsi
+@@ -67,3 +67,22 @@ opp-1512000000 {
+ &imi {
+ 	reg = <0xa0000000 0x20000>;
+ };
++
++&riu {
++	pwm: pwm@3400 {
++		compatible = "mstar,msc313e-pwm";
++		reg = <0x3400 0x400>;
++		#pwm-cells = <2>;
++		clocks = <&xtal_div2>;
++	};
++};
++
++&phy {
++	compatible = "ethernet-phy-idDEAD.B33F";
++};
++
++&emac {
++	compatible = "mstar,msc313e-emac";
++	reg = <0x2a2000 0x4000>,
++	      <0x343c00 0x4000>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity5.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity5.dtsi
+new file mode 100644
+index 000000000..f063e8b4f
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity5.dtsi
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include "infinity.dtsi"
++
++/ {
++};
++
++&bdma {
++	interrupts = <40 IRQ_TYPE_LEVEL_HIGH>,
++		     <41 IRQ_TYPE_LEVEL_HIGH>,
++		     <9 IRQ_TYPE_LEVEL_HIGH>,
++		     <10 IRQ_TYPE_LEVEL_HIGH>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity6.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity6.dtsi
+new file mode 100644
+index 000000000..78fb507c8
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity6.dtsi
+@@ -0,0 +1,56 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include "mstar-infinity.dtsi"
++
++/ {
++
++};
++
++#if 0
++&soc {
++	isp_sc_vif: isp_sc_vif@1f263200 {
++
++	};
++};
++
++
++&bdma {
++	interrupts = <40 IRQ_TYPE_LEVEL_HIGH>,
++		     <41 IRQ_TYPE_LEVEL_HIGH>,
++		     <61 IRQ_TYPE_LEVEL_HIGH>,
++		     <62 IRQ_TYPE_LEVEL_HIGH>;
++};
++
++
++&clkgen_mux_sr_sr_mclk {
++	mux-widths = <2>, <4>;
++	clocks = <&clkgen_pll 10>; /* this is wrong */
++	/* Where do these come from?!
++		00: clk_sr from sr_pad
++		01: clk_sr from mipi_atop
++		10: 40MHz	-  
++		11: 86MHz	- mpll_86
++
++		0000: 27MHz	- clk_mpll_216_div8
++		0001: 72MHz	- clk_mpll_288_div4
++		0010: 61.7MHz	- 
++		0011: 54MHz	- clk_mpll_216_div4
++		0100: 48MHz	- clk_utmi_192_div4
++		0101: 43.2MHz	- 
++		0110: 36MHz	- clk_mpll_144_div4
++		0111: 24MHz
++		1000: 21.6MHz
++		1001: 12MHz     - xtal12
++		1010: 5p4MHz
++		1011: lpll_buf
++		1100: lpll_buf/2
++		1101: lpll_buf/4
++		1110: lpll_buf/8
++	*/
++	status = "disabled";
++};
++#endif
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity6b0-ssc337de-mcf50.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity6b0-ssc337de-mcf50.dts
+new file mode 100644
+index 000000000..02ca5abed
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity6b0-ssc337de-mcf50.dts
+@@ -0,0 +1,30 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-infinity6b0-ssc337de.dtsi"
++
++/ {
++	model = "MC-F50";
++	compatible = "sstar,mcf50", "mstar,infinity6b0";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk";
++	};
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&emac {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity6b0-ssc337de.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity6b0-ssc337de.dtsi
+new file mode 100644
+index 000000000..d1294ea3a
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity6b0-ssc337de.dtsi
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include "mstar-infinity6b0.dtsi"
++
++/ {
++	memory {
++		device_type = "memory";
++		reg = <0x20000000 0x8000000>;
++	};
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity6b0.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity6b0.dtsi
+new file mode 100644
+index 000000000..201b5968f
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-infinity6b0.dtsi
+@@ -0,0 +1,11 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include "mstar-infinity6.dtsi"
++
++/ {
++
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336-mirrorcam.dts b/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336-mirrorcam.dts
+new file mode 100644
+index 000000000..43679c9ee
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336-mirrorcam.dts
+@@ -0,0 +1,154 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2019 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++
++#include "mstar-mercury5-ssc8336n.dtsi"
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/gpio/mstar.h>
++#include <dt-bindings/gpio/msc313-gpio.h>
++#include <dt-bindings/gpio/msc313-gpio-pm.h>
++
++/ {
++	model = "mercury5";
++	compatible = "mstar,mercury5";
++	
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 root=/dev/mtdblock3 clk_ignore_unused earlyprintk=serial,ttyS0,115200";
++	};
++	
++	vcc_core: fixedregulator@0 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_core";
++		regulator-min-microvolt = <1000000>;
++		regulator-max-microvolt = <1000000>;
++		regulator-boot-on;
++	};
++
++	vcc_dram: fixedregulator@1 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-boot-on;
++	};
++
++	vcc_io: fixedregulator@2 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_io";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-boot-on;
++	};
++	
++	lcd_bl_en: fixedregulator@0 {
++		compatible = "regulator-fixed";
++		regulator-name = "lcd_bl_en";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&gpio_pm SSC8336_PM_GPIO0 GPIO_ACTIVE_HIGH>;
++	};
++
++	charger_en_maybe: fixedregulator@0 {
++		compatible = "regulator-fixed";
++		regulator-name = "lcd_bl_en";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&gpio SSC8336_GPIO_SPI0_CZ GPIO_ACTIVE_HIGH>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&vcc_core>;
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&isp {
++	status = "okay";
++	nor: nor@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++	};
++};
++
++&i2c0 {
++	status = "okay";
++	ts@14 {
++		compatible = "goodix,gt9271";
++		reg = <0x14>;
++		interrupts-extends = <&gpio_pm SSC8336_PM_GPIO5 IRQ_TYPE_LEVEL_HIGH>;
++		irq-gpios = <&gpio_pm SSC8336_PM_GPIO5 PM_GPIO5_IRQ 0>;
++		reset-gpios = <&gpio_pm SSC8336_PM_GPIO4 0>;
++		vddio-supply = <&vcc_io>;
++	};
++};
++
++&i2c1 {
++	status = "okay";
++
++	// looks like this can also be 0x5a
++	rn6752m@0x2d {
++		reg = <0x2d>;
++		/* clock for this comes from the csi block of the soc */
++	};
++};
++
++&sar {
++	status = "okay";
++};
++
++&sd {
++	vmmc-supply = <&vcc_io>;
++	vqmmc-supply = <&vcc_io>;
++	cd-gpios = <&gpio_pm SSC8336_PM_SD_SDZ GPIO_ACTIVE_LOW>;
++	status = "okay";
++};
++
++&usbphy0 {
++	mstar,utmi-dxswap;
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&usbphy1 {
++	mstar,utmi-dxswap;
++	status = "okay";
++};
++
++&uhc1 {
++	status = "okay";
++};
++
++&vif0 {
++	mstar,vif-src = "mipi-4-lane";
++	pinctrl-names = "default";
++	pinctrl-0 = <&sr0_mipi_mode2_pins>;
++	status = "okay";
++};
++
++&vif1 {
++	mstar,vif-src = "bt656";
++	pinctrl-names = "default";
++	pinctrl-0 = <&sr1_bt656_pins>;
++	status = "okay";
++};
++
++&dsi_dphy {
++	mstar,dphy-mode = "4 lanes";
++	pinctrl-names = "default";
++	pinctrl-0 = <&tx_mipi_mode2_pins>;
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336.dtsi b/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336.dtsi
+new file mode 100644
+index 000000000..14936a9f2
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336.dtsi
+@@ -0,0 +1,50 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include <dt-bindings/gpio/mstar.h>
++#include <dt-bindings/gpio/msc313-gpio.h>
++#include <dt-bindings/gpio/msc313-gpio-pm.h>
++#include <dt-bindings/pinctrl/mstar.h>
++
++#include "mstar-mercury5.dtsi"
++
++/ {
++};
++
++&pinctrl {
++	compatible = "mstar,ssc8336n-pinctrl";
++};
++
++&gpio {
++	compatible = "mstar,ssc8336-gpio";
++	gpio-ranges = <&pinctrl SSC8336_GPIO_SPI0_CZ PIN_SSC8336N_SPI0_CK 1>;
++	status = "okay";
++};
++
++&gpio_pm {
++	compatible = "mstar,ssc8336-gpio-pm";
++	gpio-ranges = <&pinctrl SSC8336_PM_GPIO0 PIN_SSC8336N_PM_GPIO0 1>,
++		      <&pinctrl SSC8336_PM_GPIO2 PIN_SSC8336N_PM_GPIO2 1>,
++		      <&pinctrl SSC8336_PM_GPIO4 PIN_SSC8336N_PM_GPIO4 1>,
++		      <&pinctrl SSC8336_PM_GPIO5 PIN_SSC8336N_PM_GPIO5 1>,
++		      <&pinctrl SSC8336_PM_GPIO6 PIN_SSC8336N_PM_GPIO6 1>,
++		      <&pinctrl SSC8336_PM_GPIO8 PIN_SSC8336N_PM_GPIO8 1>,
++		      <&pinctrl SSC8336_PM_SPI_DO PIN_SSC8336N_PM_SPI_DO 1>,
++		      <&pinctrl SSC8336_PM_SD_SDZ PIN_SSC8336N_PM_SD_CDZ 1>;
++	interrupt-names = "pm_gpio4",
++			  "pm_gpio5",
++			  "pm_spi_do",
++			  "pm_sd_sdz";
++	interrupts-extended = <&gpio_pm SSC8336_PM_GPIO4 PM_GPIO4_IRQ IRQ_TYPE_LEVEL_HIGH>,
++			      <&gpio_pm SSC8336_PM_GPIO5 PM_GPIO5_IRQ IRQ_TYPE_LEVEL_HIGH>,
++			      <&gpio_pm SSC8336_PM_SPI_DO 29 IRQ_TYPE_LEVEL_HIGH>;
++			      /*<&intc_fiq 23 IRQ_TYPE_LEVEL_HIGH>;*/
++	status = "okay";
++};
++
++&sar {
++	compatible = "mstar,ssc8336-sar";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n-midrived06.dts b/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n-midrived06.dts
+new file mode 100644
+index 000000000..e39f71cf4
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n-midrived06.dts
+@@ -0,0 +1,124 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-mercury5-ssc8336n.dtsi"
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/gpio/msc313-gpio-pm.h>
++
++/ {
++	model = "70mai Midrive D06";
++	compatible = "70mai,midrived06", "mstar,mercury5";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++	};
++
++	 wifi_pwr: fixedregulator@0 {
++		compatible = "regulator-fixed";
++		regulator-name = "wifi_pwr";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&gpio_pm SSC8336_PM_GPIO8 0>;
++		vin-supply = <&vcc_io>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&vcc_core>;
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&isp {
++	status = "okay";
++	nor: nor@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++	};
++};
++
++&i2c0 {
++	status = "okay";
++	sc7660: sc7660@1d {
++		compatible = "silan,sc7660-accel";
++		reg = <0x1d>;
++	};
++
++	ip6303: ip6303@30 {
++		compatible = "injoinic,ip6303";
++		reg = <0x30>;
++		regulators {
++			vcc_core: dc1 {
++				regulator-name = "vcc-core";
++				regulator-min-microvolt = <600000>;
++				regulator-max-microvolt = <1200000>;
++				regulator-always-on;
++			};
++
++			vcc_ddr: dc2 {
++				regulator-name = "vcc-ddr";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++				regulator-always-on;
++			};
++
++			vcc_io: dc3 {
++				regulator-name = "vcc-io";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++			};
++		};
++	};
++};
++
++&i2c1 {
++	status = "okay";
++};
++
++&sar {
++	// front buttons are on here
++	status = "okay";
++};
++
++&sd {
++	vmmc-supply = <&vcc_io>;
++	vqmmc-supply = <&vcc_io>;
++	cd-gpios = <&gpio_pm SSC8336_PM_SD_SDZ GPIO_ACTIVE_LOW>;
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&vcc_ddr>;
++};
++
++&usbphy0 {
++	mstar,utmi-dxswap;
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&usbphy1 {
++	mstar,utmi-dxswap;
++	status = "okay";
++};
++
++&uhc1 {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n-midrived08.dts b/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n-midrived08.dts
+index 7306b737d..eb48a1d2d 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n-midrived08.dts
++++ b/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n-midrived08.dts
+@@ -5,7 +5,11 @@
+  */
+ 
+ /dts-v1/;
++
+ #include "mstar-mercury5-ssc8336n.dtsi"
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/gpio/msc313-gpio.h>
++#include <dt-bindings/gpio/msc313-gpio-pm.h>
+ 
+ / {
+ 	model = "70mai Midrive D08";
+@@ -18,8 +22,230 @@ aliases {
+ 	chosen {
+ 		stdout-path = "serial0:115200n8";
+ 	};
++
++	dummyirq: dummyirq@0 {
++		compatible = "dummy-irq";
++		interrupts-extended = <&intc_irq 63 IRQ_TYPE_LEVEL_HIGH>,
++				      <&intc_irq 62 IRQ_TYPE_LEVEL_HIGH>,
++			      <&intc_irq 61 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 60 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 59 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 58 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 57 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 56 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 55 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 54 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 53 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 52 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 51 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 50 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 49 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 48 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 47 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 46 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 45 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 44 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 43 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 42 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 41 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 40 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 39 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 38 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 37 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 36 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 35 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 34 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 33 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 32 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 31 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 30 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 29 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 28 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 27 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 26 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 25 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 24 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 23 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 22 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 21 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 20 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 19 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 18 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 17 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 16 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 15 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 14 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 13 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 12 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 11 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 10 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 9 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 8 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 7 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 6 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 5 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 4 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 3 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 2 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 1 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_irq 0 IRQ_TYPE_LEVEL_HIGH>,
++
++				<&intc_fiq 31 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 30 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 29 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 28 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 27 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 26 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 25 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 24 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 23 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 22 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 21 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 20 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 19 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 18 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 17 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 16 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 15 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 14 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 13 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 12 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 11 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 10 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 9 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 8 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 7 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 6 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 5 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 4 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 3 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 2 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 1 IRQ_TYPE_LEVEL_HIGH>,
++				<&intc_fiq 0 IRQ_TYPE_LEVEL_HIGH>;
++		status = "disabled";
++	};
++
++	 wifi_pwr: fixedregulator@0 {
++		compatible = "regulator-fixed";
++		regulator-name = "wifi_pwr";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&gpio_pm SSC8336_PM_GPIO8 0>;
++		vin-supply = <&vcc_io>;
++	};
++
++	camera_en_maybe: fixedregulator@0 {
++		compatible = "regulator-fixed";
++		regulator-name = "camera_en";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&gpio SSC8336_GPIO_SPI0_CK GPIO_ACTIVE_HIGH>;
++	};
++
++};
++
++&cpu0 {
++	cpu-supply = <&vcc_core>;
+ };
+ 
+ &pm_uart {
+ 	status = "okay";
+ };
++
++&isp {
++	status = "okay";
++	nor: nor@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++	};
++};
++
++&i2c0 {
++	status = "okay";
++	sc7660: sc7660@1d {
++		compatible = "silan,sc7660-accel";
++		reg = <0x1d>;
++	};
++
++	ip6303: ip6303@30 {
++		compatible = "injoinic,ip6303";
++		reg = <0x30>;
++		regulators {
++			vcc_core: dc1 {
++				regulator-name = "vcc-core";
++				regulator-min-microvolt = <600000>;
++				regulator-max-microvolt = <1200000>;
++				regulator-always-on;
++			};
++
++			vcc_ddr: dc2 {
++				regulator-name = "vcc-ddr";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++				regulator-always-on;
++			};
++
++			vcc_io: dc3 {
++				regulator-name = "vcc-io";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++			};
++		};
++	};
++};
++
++&i2c1 {
++	status = "okay";
++};
++
++&sar {
++	// front buttons are on here
++	status = "okay";
++};
++
++&sd {
++	vmmc-supply = <&vcc_io>;
++	vqmmc-supply = <&vcc_io>;
++	cd-gpios = <&gpio_pm SSC8336_PM_SD_SDZ GPIO_ACTIVE_LOW>;
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&vcc_ddr>;
++};
++
++&usbphy0 {
++	mstar,utmi-dxswap;
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&usbphy1 {
++	mstar,utmi-dxswap;
++	status = "okay";
++};
++
++&uhc1 {
++	status = "okay";
++};
++
++&vif0 {
++	mstar,vif-src = "mipi-4-lane";
++	pinctrl-names = "default";
++	pinctrl-0 = <&sr0_mipi_mode2_pins>;
++	status = "okay";
++};
++
++&dsi_dphy {
++	mstar,dphy-mode = "2 lanes";
++	pinctrl-names = "default";
++	pinctrl-0 = <&tx_mipi_mode2_pins>;
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n.dtsi b/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n.dtsi
+index 3f5a4c029..218cd8e76 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-mercury5-ssc8336n.dtsi
+@@ -4,7 +4,7 @@
+  * Author: Daniel Palmer <daniel@thingy.jp>
+  */
+ 
+-#include "mstar-mercury5.dtsi"
++#include "mstar-mercury5-ssc8336.dtsi"
+ 
+ / {
+ 	memory@20000000 {
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-mercury5.dtsi b/arch/arm/boot/dts/sigmastar/mstar-mercury5.dtsi
+index a7d0dd9d6..bcb98cf92 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-mercury5.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-mercury5.dtsi
+@@ -6,6 +6,276 @@
+ 
+ #include "mstar-v7.dtsi"
+ 
++/ {
++	cpu0_opp_table: opp_table0 {
++		compatible = "operating-points-v2";
++		opp-shared;
++
++		opp-100000000 {
++			opp-hz = /bits/ 64 <100000000>;
++			opp-microvolt = <800000 800000 850000>;
++			clock-latency-ns = <300000>;
++		};
++
++		opp-200000000 {
++			opp-hz = /bits/ 64 <200000000>;
++			opp-microvolt = <850000 850000 880000>;
++			clock-latency-ns = <300000>;
++		};
++
++		opp-400000000 {
++			opp-hz = /bits/ 64 <400000000>;
++			opp-microvolt = <880000 880000 890000>;
++			clock-latency-ns = <300000>;
++		};
++		opp-600000000 {
++			opp-hz = /bits/ 64 <600000000>;
++			opp-microvolt = <900000 900000 1000000>;
++			clock-latency-ns = <300000>;
++		};
++
++		opp-800000000 {
++			opp-hz = /bits/ 64 <800000000>;
++			opp-microvolt = <900000 900000 1000000>;
++			clock-latency-ns = <300000>;
++		};
++	};
++};
++
++&soc {
++	/* 
++		m5 clkgens
++		1f207164 - mipi tx csi
++
++	*/
++#if 0
++	clkgen_mux_sd: clkgen_mux@1f2071b8 {
++		compatible = "mstar,msc313e-clkgen-mux";
++		reg = <0x1f2071b8 0x4>;
++		#clock-cells = <1>;
++		clock-output-names = "sd";
++		shifts = <0>;
++		mux-shifts = <2>;
++		mux-widths = <4>;
++		mstar,deglitches = <6>;
++		clocks = <&xtal12>,
++			 <&clk_utmi_160_div8>,
++			 <&clk_utmi_160_div5>,
++			 <&clk_mpll_288_div8>,
++			 <&clk_utmi_160_div4>,
++			 <&xtal12>,
++			 <&clk_mpll_86_div2>,
++			 <&xtal12>,
++			 <&xtal12>,
++			 <&xtal12>,
++			 <&xtal12>,
++			 <&xtal12>,
++			 <&xtal12>,
++			 <&xtal12_div40>,
++			 <&xtal12>,
++			 <&clk_utmi_192_div4>,
++			 /* deglitch */
++			 <&xtal12>;
++	};
++	/* guess! */
++	clkgen_mux_sr1_sr1_mclk: clkgen_mux@1f20718c {
++		compatible = "mstar,msc313e-clkgen-mux";
++		reg = <0x1f20718c 0x4>;
++		#clock-cells = <1>;
++		clock-output-names = "sr1", "sr1_mclk";
++		shifts = <0>, <8>;
++		mux-shifts = <2>, <10>;
++		mux-widths = <2>, <3>;
++		mux-ranges = <0 4>, <4 8>;
++		clocks =
++		/* sr */
++		<&pad2isp_sr_pclk>,
++		<&csi2_mac>,
++		<&clk_utmi_160_div4>,
++		<&clkgen_pll MSTAR_MPLL_GATE_MPLL_86>,
++		/* sr_mclk */
++		<&clk_mpll_216_div8>,
++		<&clk_mpll_86_div4>,
++		<&xtal12>,
++		<&clk_mpll_86_div16>,
++		<&clk_mpll_288_div8>,
++		<&clk_mpll_216_div4>,
++		<&clk_mpll_86_div2>,
++		<&clk_mpll_123_div2>;
++	};
++	#endif
++
++	sd: sd@1f282600 {
++		compatible = "mstar,msc313-sdio";
++		reg = <0x1f282600 0x200>;
++		no-1-8-v;
++		cap-sd-highspeed;
++		bus-width = <4>;
++		//clocks = <&clkgen_mux_sd 0>;
++		interrupts-extended = <&intc_irq GIC_SPI 60 IRQ_TYPE_LEVEL_HIGH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&sdio_pins>;
++		status = "disabled";
++	};
++
++	/*
++	clkgen_mux_dsi_tx: clkgen_mux@1f207154 {
++	https://github.com/longyanjun2020/SDK_pulbic/blob/c1436fa7446457e8d6547874d27ee4e34be150cf/Mercury5/proj/sc/driver/hal/mercury/mipi_dsi/inc/reg_mipi_dsi.h#L1080
++		compatible = "mstar,msc313e-clkgen-mux";
++		reg = <0x1f207154 0x4>;
++		#clock-cells = <1>;
++		clock-output-names = "dsi_tx";
++		shifts = <0>;
++		mux-shifts = <2>;
++		mux-widths = <4>;
++		clocks = <&lpll>,
++			 <&clkgen_pll MSTAR_MPLL_GATE_UTMI_160>,
++			 <&clkgen_pll MSTAR_MPLL_GATE_MPLL_144>,
++			 <&clk_mpll_216_div2>,
++			 <&clkgen_pll MSTAR_MPLL_GATE_MPLL_216>,
++			 <&clkgen_pll MSTAR_MPLL_GATE_UTMI_240>;
++	};
++	*/
++
++	dsi_dphy: dphy@1f2c2400 {
++		//https://github.com/fifteenhex/linux_mstar_3.18/blob/79be86cec45776303b36051bfc0caf5e871975ff/drivers/mstar/driver/hal/infinity2/mipi_dsi/src/halMIPIDsi.c#L201
++		compatible = "mstar,mipi_dphy";
++		status = "disabled";
++	};
++
++	csi_dphy0: dphy@1f240400 {
++
++	};
++
++	csi_dphy1: dphy@1f240a00 {
++
++	};
++
++	vif0: vif@01f262400 {
++		compatible = "mstar,vif";
++		reg = <0x1f262400 0x80>;
++		status = "disabled";
++	};
++
++	vif1: vif@1f262480 {
++		compatible = "mstar,vif";
++		reg = <0x1f262480 0x80>;
++		status = "disabled";
++	};
++
++	vif2: vif@1f262500 {
++		compatible = "mstar,vif";
++		reg = <0x1f262500 0x80>;
++		status = "disabled";
++	};
++
++	pnl@1f2c4400 {
++	};
++
++	/*
++	dec_misc: dec_misc@1f2c2a00
++	*/
++
++	/*
++	dsi: dsi@1f344200 {
++		
++	}
++	
++	dsi_cmdq: dsi_cmdq@1f344400 {
++	
++	}
++
++
++	*/
++
++	i2c2: i2c2@1f222a00 {
++		compatible = "mstar,msc313e-i2c";
++		reg = <0x1f222a00 0x200>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++		status = "disabled";
++	};
++
++	i2c3: i2c3@1f222c00 {
++		compatible = "mstar,msc313e-i2c";
++		reg = <0x1f222c00 0x200>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++		status = "disabled";
++	};
++
++	clkgen_special_snr0_pclk: clkgen_special@1f226708 {
++		compatible = "mstar,msc313e-clkgen-mux";
++		status = "disabled";
++	};
++
++	clkgen_special_snr1_pclk: clkgen_special@1f22670c {
++		compatible = "mstar,msc313e-clkgen-mux";
++		status = "disabled";
++	};
++
++	clkgen_special_snr2_pclk: clkgen_special@1f226710 {
++		compatible = "mstar,msc313e-clkgen-mux";
++		status = "disabled";
++	};
++};
++
++&cpu0 {
++	//operating-points-v2 = <&cpu0_opp_table>;
++};
++
+ &imi {
+ 	reg = <0xa0000000 0x20000>;
+ };
++
++&upll {
++	reg = <0x4200 0x20>;
++};
++
++&utmi0 {
++	reg = <0x1f004400 0x80>;
++};
++
++&usbc0 {
++	reg = <0x1f004800 0x20>;
++};
++
++&uhc0 {
++	reg = <0x1f004a00 0x200>;
++	interrupts-extended = <&intc_irq GIC_SPI 14 IRQ_TYPE_LEVEL_HIGH>;
++};
++
++&gpio_pm {
++
++};
++
++&pinctrl {
++	sr0_mipi_mode1_pins: sr0_mipi_mode1_pins {
++		function = "sr0_mipi";
++		groups = "sr0_mipi_mode1";
++	};
++	sr0_mipi_mode2_pins: sr0_mipi_mode2_pins {
++		function = "sr0_mipi";
++		groups = "sr0_mipi_mode2";
++	};
++	sr1_bt656_pins: sr1_bt656_pins {
++		function = "sr1_bt656";
++		groups = "sr1_bt656";
++	};
++	sr1_mipi_mode4_pins: sr1_mipi_mode4_pins {
++		function = "sr1_mipi";
++		groups = "sr1_mipi_mode4";
++	};
++	tx_mipi_mode1_pins: sr1_mipi_mode1_pins {
++		function = "tx_mipi";
++		groups = "tx_mipi_mode1";
++	};
++	tx_mipi_mode2_pins: sr1_mipi_mode2_pins {
++		function = "tx_mipi";
++		groups = "tx_mipi_mode2";
++	};
++};
++
++&miu {
++	compatible = "mstar,ssc8336-miu";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssc9211.dtsi b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssc9211.dtsi
+new file mode 100644
+index 000000000..6b9e3c729
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssc9211.dtsi
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2020 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include <dt-bindings/gpio/mstar.h>
++#include <dt-bindings/pinctrl/mstar.h>
++
++#include "mstar-pioneer3.dtsi"
++
++/ {
++	memory@20000000 {
++		device_type = "memory";
++		reg = <0x20000000 0x4000000>;
++	};
++};
++
++&pinctrl_pm {
++	compatible = "sstar,ssd210-pm-pinctrl";
++};
++
++&sar {
++	compatible = "sstar,ssd210-sar";
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-100ask-dongshanpipicow-devkitf.dts b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-100ask-dongshanpipicow-devkitf.dts
+new file mode 100644
+index 000000000..2029719ae
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-100ask-dongshanpipicow-devkitf.dts
+@@ -0,0 +1,12 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2023 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++/plugin/;
++
++&sdio {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-100ask-dongshanpipicow-snander.dts b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-100ask-dongshanpipicow-snander.dts
+new file mode 100644
+index 000000000..d54c61d2f
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-100ask-dongshanpipicow-snander.dts
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2023 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++/plugin/;
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/gpio/msc313-gpio.h>
++
++&i2c0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&ssd210_i2c0_mode8_pins>;
++	status = "okay";
++	clock-frequency = "1000000";
++};
+\ No newline at end of file
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-100ask-dongshanpipicow.dts b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-100ask-dongshanpipicow.dts
+new file mode 100644
+index 000000000..bbff85135
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-100ask-dongshanpipicow.dts
+@@ -0,0 +1,166 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2019 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-pioneer3-ssd210.dtsi"
++
++/ {
++	model = "DongShan Pi PicoW";
++	compatible = "100ask,dongshanpipicow", "sstar,pioneer3";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk";
++	};
++
++	reg_vcc: regulator_vcc {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		regulator-boot-on;
++	};
++
++	reg_vcc_core: regulator_core {
++		compatible = "regulator-gpio";
++		regulator-name = "vcc_core";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <900000>;
++		regulator-max-microvolt = <1000000>;
++		regulator-boot-on;
++		regulator-ramp-delay = <12000>;
++		gpios = <&sar 1 0>;
++		states = <1000000 0x1
++				  900000  0x0>;
++	};
++
++	reg_ddr: regulator_ddr {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_ddr";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-boot-on;
++	};
++
++	reg_3v3: regulator_3v3 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_3v3";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-boot-on;
++	};
++
++	extcon_usb: extcon_iddig {
++		compatible = "linux,extcon-usb-gpio";
++		id-gpio = <&sar 2 GPIO_ACTIVE_HIGH>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&reg_vcc_core>;
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&isp {
++	status = "okay";
++	nand: nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <54000000>;
++		spi-rx-bus-width = <4>;
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++			ubi@400000 {
++				label = "ubi";
++				reg = <0x60000 0x7c00000>;
++			};
++		};
++	};
++};
++
++&bach {
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&reg_ddr>;
++};
++
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&sar {
++	status = "okay";
++	muxctrl {
++		gpio-hog;
++		/* low to enable WiFi */
++		gpios = <2 GPIO_ACTIVE_LOW>;
++		/* enable WiFi */
++		//output-high;
++		output-low;
++	};
++};
++
++&emac {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&eth_mode8_pins>;
++	phy-mode = "rmii";
++	phy-handle = <&phy1>;
++	status = "okay";
++	phy1: ethernet-phy@1 {
++		compatible = "ethernet-phy-id0007.c0f0",
++					 "ethernet-phy-ieee802.3-c22";
++		reg = <1>;
++		smsc,disable-energy-detect;
++	};
++};
++
++&pwm {
++	//pinctrl-names = "default";
++	//pinctrl-0 = <&ssd210_pwm0_mode1_pins>;
++};
++
++&sdio {
++	pinctrl-names = "default";
++	pinctrl-0 = <&ssd210_sdio_mode2_pins>;
++	vmmc-supply = <&reg_3v3>;
++	vqmmc-supply = <&reg_3v3>;
++	//status = "okay";
++};
++
++&otg0 {
++	//extcon = <&extcon_usb>;
++	status = "okay";
++};
++
++&mspi0 {
++	//pinctrl-names = "default";
++	//pinctrl-0 = <&ssd210_spi0_mode3_pins>;
++	status = "okay";
++	spidev@0 {
++		compatible = "rohm,dh2228fv";
++		spi-max-frequency = <1000000>;
++		reg = <0>;
++	};
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-kiipii.dts b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-kiipii.dts
+new file mode 100644
+index 000000000..5f04c2a81
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-kiipii.dts
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2019 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-pioneer3-ssd210.dtsi"
++
++/ {
++	model = "KiiPii";
++	compatible = "thingyjp,kiipii", "sstar,pioneer3";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk";
++	};
++};
++
++&pm_uart {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-perdita-ili9341.dtso b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-perdita-ili9341.dtso
+new file mode 100644
+index 000000000..82491da2d
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-perdita-ili9341.dtso
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2022 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++/plugin/;
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/gpio/msc313-gpio.h>
++#include <dt-bindings/clock/mstar-msc313-clkgen.h>
++
++/* allocate enough CMA for framebuffers for the display */
++&cma {
++	size = <0x800000>;
++};
++
++&mspi0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&ssd210_spi0_mode3_pins>;
++	assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES MSC313_CLKGEN_MSPI0 0>;
++	assigned-clock-parents = <&clkgen MSC313_CLKGEN_DIVIDERS MSC313_CLKGEN_GATE_8 GATE8_DIVIDEBY_2>;
++	status = "okay";
++	display@0{
++		compatible = "adafruit,yx240qv29", "ilitek,ili9341";
++		reg = <0>;
++		spi-max-frequency = <75000000>;
++		dc-gpios = <&gpio 33 GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&gpio 34 GPIO_ACTIVE_HIGH>;
++		vcc-supply = <&reg_vcc_io>;
++		rotation = <90>;
++	};
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-perdita-usbotg.dtso b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-perdita-usbotg.dtso
+new file mode 100644
+index 000000000..fb9d8a198
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-perdita-usbotg.dtso
+@@ -0,0 +1,36 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2023 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++/plugin/;
++
++#include <dt-bindings/gpio/gpio.h>
++
++&{/} {
++	reg_vusbout: regulator_vbusout {
++		compatible = "regulator-fixed";
++		regulator-name = "vbusout";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpio = <&sar 0 0>;
++		enable-active-high;
++	};
++};
++
++&usbphy0 {
++	dr_mode = "otg";
++	vbus-supply = <&reg_vusbout>;
++	id-gpio = <&sar 1 GPIO_ACTIVE_LOW>;
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&otg0 {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-perdita.dts b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-perdita.dts
+new file mode 100644
+index 000000000..8133f1722
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-perdita.dts
+@@ -0,0 +1,130 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2019 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-pioneer3-ssd210.dtsi"
++
++/ {
++	model = "Perdita";
++	compatible = "thingyjp,perdita", "sstar,pioneer3";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk";
++	};
++
++	reg_vcc: regulator_vcc {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		regulator-boot-on;
++	};
++};
++
++&bach {
++	status = "okay";
++};
++
++&cpu0 {
++	cpu-supply = <&reg_vcc_core>;
++};
++
++&i2c0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&ssd210_i2c0_mode1_pins>;
++	status = "okay";
++	ea3056@35 {
++		compatible = "everanalog,ea3056";
++		reg = <0x35>;
++
++		regulators {
++			reg_vcc_core: dcdc1 {
++				regulator-name = "vcc_core";
++				regulator-boot-on;
++				regulator-always-on;
++				regulator-vset = <100000>, <150000>;
++				regulator-min-microvolt = <900000>;
++				regulator-max-microvolt = <1200000>;
++				vin-supply = <&reg_vcc>;
++			};
++			reg_vcc_ddr: dcdc2 {
++				regulator-name = "vcc_ddr";
++				regulator-boot-on;
++				regulator-always-on;
++				regulator-vset = <200000>, <100000>;
++				regulator-min-microvolt = <1700000>;
++				regulator-max-microvolt = <1900000>;
++				vin-supply = <&reg_vcc>;
++			};
++			reg_vcc_io: dcdc3 {
++				regulator-name = "vcc_io";
++				regulator-boot-on;
++				regulator-always-on;
++				regulator-vset = <510000>, <110000>;
++				regulator-min-microvolt = <3200000>;
++				regulator-max-microvolt = <3400000>;
++				vin-supply = <&reg_vcc>;
++			};
++			ldo {
++				regulator-name = "vcc_aux";
++				regulator-vset = <0>, <0>;
++				vin-supply = <&reg_vcc>;
++			};
++		};
++	};
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&uart1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&ssd210_uart1_mode5_pins>;
++	status = "okay";
++};
++
++&isp {
++	status = "okay";
++	nand: nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <54000000>;
++		spi-rx-bus-width = <4>;
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++			ubi@400000 {
++				label = "ubi";
++				reg = <0x400000 0x7c00000>;
++			};
++		};
++	};
++};
++
++&miu {
++	ddr-supply = <&reg_vcc_ddr>;
++};
++
++&usbphy0 {
++	status = "okay";
++};
++
++&uhc0 {
++	status = "okay";
++};
++
++&sar {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-qfn68demo.dts b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-qfn68demo.dts
+new file mode 100644
+index 000000000..1b3099b12
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210-qfn68demo.dts
+@@ -0,0 +1,114 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2019 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-pioneer3-ssd210.dtsi"
++
++#include <dt-bindings/gpio/ssd210-gpio.h>
++
++/ {
++	model = "QFN68 DEMO";
++	compatible = "sstar,qfn68demo", "sstar,pioneer3";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk ubi.mtd=1 ubi.block=0,rootfs root=/dev/ubiblock0_0 rootwait";
++	};
++
++	vcc_core: regulator-vcc-core {
++		compatible = "regulator-gpio";
++		regulator-name = "vcc_core";
++		regulator-type = "voltage";
++		regulator-min-microvolt = <900000>;
++		regulator-max-microvolt = <1000000>;
++		regulator-boot-on;
++		gpios = <&sar 1 0>;
++		states = <1000000 0x1
++			  900000  0x0>;
++	};
++
++	vcc_dram: regulator-vcc-dram {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-boot-on;
++	};
++
++/* not present on all versions?
++	3v3_ext: regulator-3v3-ext {
++		compatible = "regulator-fixed";
++		regulator-name = "3v3_ext";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpios = <&gpio SSD210_GPIO_SR_IO10 0>;
++	};
++*/
++
++	vcc_sd: regulator-vcc-sd {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_sd";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpios = <&gpio SSD210_GPIO_TTL7 0>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&vcc_core>;
++};
++
++&i2c0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&ssd210_i2c0_mode4_pins>;
++	status = "okay";
++};
++
++&i2c1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&ssd210_i2c1_mode1_pins>;
++	status = "okay";
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&vcc_dram>;
++};
++
++&isp {
++	status = "okay";
++	nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "spi-nand";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++		spi-rx-bus-width = <4>;
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++			rescue@1000000 {
++				label = "ubi";
++				reg = <0x1000000 0x7000000>;
++			};
++		};
++	};
++};
++
++&sdio {
++	vmmc-supply = <&vcc_sd>;
++	vqmmc-supply = <&vcc_sd>;
++	cd-gpios = <&gpio SSD210_GPIO_TTL0 GPIO_ACTIVE_LOW>;
++	status = "disabled";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210.dtsi b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210.dtsi
+new file mode 100644
+index 000000000..a19b42e98
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd210.dtsi
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2021 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include <dt-bindings/gpio/mstar.h>
++#include <dt-bindings/pinctrl/mstar.h>
++
++#include "mstar-pioneer3.dtsi"
++
++/ {
++	memory@20000000 {
++		device_type = "memory";
++		reg = <0x20000000 0x4000000>;
++	};
++};
++
++&pinctrl_pm {
++	compatible = "sstar,ssd210-pm-pinctrl";
++};
++
++&sar {
++	compatible = "sstar,ssd210-sar";
++	status = "okay";
++};
++
++&sdio {
++	cd-gpios = <&gpio 17 GPIO_ACTIVE_LOW>;
++};
++
++&emac {
++	/*
++	 * For the SSD210 only the RMII pins are broken so configure everything
++	 * RMII here instead of having it in every board DTS.
++	 */
++	phy-mode = "rmii";
++	clock-names = "pclk", "hclk", "tx_clk", "rx_clk", "tx_ref", "rx_ref";
++	clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_EMAC_AHB 0>,
++			 <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_EMAC_AHB 0>,
++			 <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_TX>,
++			 <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_RX>,
++			 <&sc_gp_ctrl_muxes SSD20XD_SC_GP_EMAC_TX_REF>,
++			 <&sc_gp_ctrl_muxes SSD20XD_SC_GP_EMAC_RX_REF>;
++	assigned-clocks = <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_RX_MUX>,
++					  <&sc_gp_ctrl_muxes SSD20XD_SC_GP_EMAC_RX_REF_MUX>,
++					  <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_TX_MUX>,
++					  <&sc_gp_ctrl_muxes SSD20XD_SC_GP_EMAC_TX_REF_MUX>;
++	assigned-clock-parents = <&rmii_buf>,
++							 <&rmii_buf>,
++							 <&rmii_buf>,
++							 <&rmii_buf>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd212-sv50pd.dts b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd212-sv50pd.dts
+new file mode 100644
+index 000000000..b88b87100
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd212-sv50pd.dts
+@@ -0,0 +1,90 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2019 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++/dts-v1/;
++#include "mstar-pioneer3-ssd212.dtsi"
++
++/ {
++	model = "SV50PD";
++	compatible = "sstar,qfn68demo", "sstar,pioneer3";
++
++	aliases {
++		serial0 = &pm_uart;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++		bootargs = "console=ttyS0,115200 clk_ignore_unused earlyprintk root=/dev/mmcblk0p2 rootwait";
++	};
++
++	vcc_core: regulator-vcc-core {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_core";
++		regulator-min-microvolt = <1000000>;
++		regulator-max-microvolt = <1000000>;
++		regulator-boot-on;
++	};
++
++	vcc_dram: regulator-vcc-dram {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_dram";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-boot-on;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&vcc_core>;
++};
++
++&i2c0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&ssd210_i2c0_mode4_pins>;
++	status = "okay";
++};
++
++&i2c1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&ssd210_i2c1_mode1_pins>;
++	status = "okay";
++};
++
++&pm_uart {
++	status = "okay";
++};
++
++&miu {
++	ddr-supply = <&vcc_dram>;
++};
++
++&isp {
++	status = "okay";
++	nand@0 {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <40000000>;
++		spi-rx-bus-width = <4>;
++
++#if 0
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++			rescue@1000000 {
++				label = "ubi";
++				reg = <0x1000000 0x7000000>;
++			};
++		};
++#endif
++	};
++};
++
++&sdio {
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd212.dtsi b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd212.dtsi
+new file mode 100644
+index 000000000..603d47e06
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3-ssd212.dtsi
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2021 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include <dt-bindings/gpio/mstar.h>
++#include <dt-bindings/pinctrl/mstar.h>
++
++#include "mstar-pioneer3.dtsi"
++
++/ {
++	memory@20000000 {
++		device_type = "memory";
++		reg = <0x20000000 0x4000000>;
++	};
++};
++
++&gpio_pm {
++	compatible = "sstar,ssd212-gpio-pm";
++	interrupts-extended = <&intc_fiq GIC_SPI 23 IRQ_TYPE_LEVEL_HIGH>;
++	status = "okay";
++};
++
++&pinctrl_pm {
++	compatible = "sstar,ssd212-pm-pinctrl";
++};
++
++&sar {
++	compatible = "sstar,ssd212-sar";
++	status = "okay";
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-pioneer3.dtsi b/arch/arm/boot/dts/sigmastar/mstar-pioneer3.dtsi
+new file mode 100644
+index 000000000..c1a46a8ee
+--- /dev/null
++++ b/arch/arm/boot/dts/sigmastar/mstar-pioneer3.dtsi
+@@ -0,0 +1,432 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2022 thingy.jp.
++ * Author: Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include "mstar-v7.dtsi"
++
++#include <dt-bindings/gpio/gpio.h>
++
++#include <dt-bindings/clock/mstar-msc313-clkgen.h>
++#include <dt-bindings/clock/mstar-msc313-sc-gp.h>
++
++/ {
++	clk_timer: timer_clk {
++		#clock-cells = <0>;
++		compatible = "fixed-clock";
++		clock-frequency = <432000000>;
++	};
++};
++
++/ {
++	cpu0_opp_table: opp_table0 {
++		compatible = "operating-points-v2";
++		opp-shared;
++
++		opp-240000000 {
++			opp-hz = /bits/ 64 <240000000>;
++			opp-microvolt = <900000 900000 1100000>;
++			clock-latency-ns = <300000>;
++		};
++
++		opp-400000000 {
++			opp-hz = /bits/ 64 <400000000>;
++			opp-microvolt = <900000 900000 1100000>;
++			clock-latency-ns = <300000>;
++		};
++
++		opp-600000000 {
++			opp-hz = /bits/ 64 <600000000>;
++			opp-microvolt = <900000 900000 1100000>;
++			clock-latency-ns = <300000>;
++		};
++
++		opp-800000000 {
++			opp-hz = /bits/ 64 <800000000>;
++			opp-microvolt = <1000000 1000000 1100000>;
++			clock-latency-ns = <300000>;
++		};
++
++		opp-1008000000 {
++			opp-hz = /bits/ 64 <1008000000>;
++			opp-microvolt = <1000000 1000000 1100000>;
++			clock-latency-ns = <300000>;
++		};
++
++		opp-108000000 {
++			opp-hz = /bits/ 64 <1080000000>;
++			opp-microvolt = <1000000 1000000 1100000>;
++			clock-latency-ns = <300000>;
++		};
++
++		opp-1188000000 {
++			opp-hz = /bits/ 64 <1188000000>;
++			opp-microvolt = <1000000 1000000 1100000>;
++			clock-latency-ns = <300000>;
++		};
++
++		opp-1296000000 {
++			opp-hz = /bits/ 64 <1296000000>;
++			opp-microvolt = <1000000 1000000 1100000>;
++			clock-latency-ns = <300000>;
++		};
++
++		/* Overclock. Stable upto 1.8GHz */
++		opp-1350000000 {
++			opp-hz = /bits/ 64 <1350000000>;
++			opp-microvolt = <1100000 1100000 1150000>;
++			clock-latency-ns = <300000>;
++			turbo-mode;
++		};
++
++		opp-1404000000 {
++			opp-hz = /bits/ 64 <1404000000>;
++			opp-microvolt = <1100000 1100000 1500000>;
++			clock-latency-ns = <300000>;
++			turbo-mode;
++		};
++
++		opp-1458000000 {
++			opp-hz = /bits/ 64 <1458000000>;
++			opp-microvolt = <1100000 1100000 1500000>;
++			clock-latency-ns = <300000>;
++			turbo-mode;
++		};
++
++#if 0
++		opp-1512000000 {
++			opp-hz = /bits/ 64 <1512000000>;
++			opp-microvolt = <1000000 1000000 1100000>;
++			clock-latency-ns = <300000>;
++			turbo-mode;
++		};
++
++		opp-1600000000 {
++			opp-hz = /bits/ 64 <1600000000>;
++			opp-microvolt = <1000000 1000000 1100000>;
++			clock-latency-ns = <300000>;
++			turbo-mode;
++		};
++
++		opp-1700000000 {
++			opp-hz = /bits/ 64 <1700000000>;
++			opp-microvolt = <1000000 1000000 1100000>;
++			clock-latency-ns = <300000>;
++			turbo-mode;
++		};
++
++		opp-1800000000 {
++			opp-hz = /bits/ 64 <1800000000>;
++			opp-microvolt = <1000000 1000000 1100000>;
++			clock-latency-ns = <300000>;
++			turbo-mode;
++		};
++#endif
++	};
++
++	ge_opp_table: ge_opp_table {
++		compatible = "operating-points-v2";
++		opp-144000000 {
++			opp-hz = /bits/ 64 <144000000>;
++			clock-latency-ns = <300000>;
++		};
++		opp-172000000 {
++			opp-hz = /bits/ 64 <172000000>;
++			clock-latency-ns = <300000>;
++		};
++		opp-216000000 {
++			opp-hz = /bits/ 64 <216000000>;
++			clock-latency-ns = <300000>;
++		};
++		opp-320000000 {
++			opp-hz = /bits/ 64 <320000000>;
++			clock-latency-ns = <300000>;
++		};
++		opp-384000000 {
++			opp-hz = /bits/ 64 <384000000>;
++			clock-latency-ns = <300000>;
++		};
++		opp-432000000 {
++			opp-hz = /bits/ 64 <432000000>;
++			clock-latency-ns = <300000>;
++		};
++	};
++};
++
++&bdma {
++	compatible = "sstar,ssd210-bdma";
++	reg = <0x200400 0x200>;
++	interrupts-extended = <&intc_irq GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>;
++};
++
++&cpu0 {
++	operating-points-v2 = <&cpu0_opp_table>;
++};
++
++&cpus {
++	cpu1: cpu@1 {
++		device_type = "cpu";
++		compatible = "arm,cortex-a7";
++		reg = <0x1>;
++		clocks = <&cpupll>;
++		clock-names = "cpuclk";
++		operating-points-v2 = <&cpu0_opp_table>;
++	};
++};
++
++&pmu {
++	interrupts = <GIC_SPI 10 IRQ_TYPE_LEVEL_HIGH>,
++		     <GIC_SPI 16 IRQ_TYPE_LEVEL_HIGH>;
++	interrupt-affinity = <&cpu0>, <&cpu1>;
++};
++
++&riu {
++	/delete-node/ gpio@207800;
++	/*
++	 * There are apparently registers in this area
++	 * still but pinctrl is handled somewhere else now
++	 */
++	/delete-node/ pinctrl@203c00;
++
++	por: por@c00 {
++		/* this seems to just be a lump of NVRAM */
++		reg = <0xc00 0x20>;
++	};
++
++	pwm: pwm@3400 {
++		compatible = "mstar,msc313e-pwm";
++		reg = <0x3400 0x400>;
++		#pwm-cells = <2>;
++		clocks = <&xtal_div2>;
++	};
++
++	bdmaselwtf: bdmaselwtf@200e50 {
++		compatible = "mstar,bdmaselwtf", "syscon";
++		reg = <0x200e50 0x4>;
++	};
++
++	bdma1: bdma@201800 {
++		compatible = "sstar,ssd210-bdma";
++		dma-channels = <4>;
++		#dma-cells = <3>;
++		reg = <0x201800 0x200>;
++		interrupt-parent = <&intc_irq>;
++		interrupts = <GIC_SPI 41 IRQ_TYPE_LEVEL_HIGH>;
++		/* wrong clock */
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_BDMA 0>;
++		status = "okay";
++	};
++
++	bdma2: bdma@201a00 {
++		compatible = "sstar,ssd210-bdma";
++		dma-channels = <4>;
++		#dma-cells = <3>;
++		reg = <0x201a00 0x200>;
++		interrupt-parent = <&intc_irq>;
++		interrupts = <GIC_SPI 61 IRQ_TYPE_LEVEL_HIGH>;
++		/* Wrong clock */
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_BDMA 0>;
++		status = "okay";
++	};
++
++	keypad: keypad@201c00 {
++		reg = <0x201c00 0x200>;
++		interrupts = <GIC_SPI 63 IRQ_TYPE_LEVEL_HIGH>;
++	};
++
++	smpctrl: smpctrl@204000 {
++		compatible = "sstar,ssd201-smpctrl", "mstar,smpctrl";
++		reg = <0x204000 0x200>;
++	};
++
++	gpi: interrupt-controller@207a00 {
++		compatible = "sstar,ssd20xd-gpi";
++		reg = <0x207a00 0x200>;
++		#interrupt-cells = <2>;
++		interrupt-controller;
++		interrupts-extended = <&intc_irq GIC_SPI 56 IRQ_TYPE_LEVEL_HIGH>;
++	};
++
++	pinctrl2: pinctrl@207800 {
++		compatible = "sstar,ssd210-pinctrl";
++		reg = <0x207800 0x200>;
++		ssd210_i2c0_mode1_pins: ssd210_i2c0_mode1_pins {
++			function = "i2c0";
++			groups = "i2c0_mode1";
++		};
++		ssd210_i2c0_mode4_pins: ssd210_i2c0_mode4_pins {
++			function = "i2c0";
++			groups = "i2c0_mode4";
++		};
++		ssd210_i2c0_mode8_pins: ssd210_i2c0_mode8_pins {
++			function = "i2c0";
++			groups = "i2c0_mode8";
++		};
++		ssd210_i2c1_mode1_pins: ssd210_i2c1_mode1_pins {
++			function = "i2c1";
++			groups = "i2c1_mode1";
++		};
++		ssd210_pwm0_mode1_pins: ssd210_pwm0_mode1_pins {
++			function = "pwm0";
++			groups = "pwm0_mode1";
++		};
++		ssd210_sdio_mode2_pins: ssd210_sdio_mode2_pins {
++			function = "sdio";
++			groups = "sdio_mode2";
++		};
++		ssd210_spi0_mode3_pins: ssd210_spi0_mode3_pins {
++			function = "spi0";
++			groups = "spi0_mode3";
++		};
++		ssd210_uart1_mode5_pins: ssd210_uart1_mode5_pins {
++			function = "uart1";
++			groups = "uart1_mode5";
++		};
++		eth_mode8_pins: eth_mode8_pins {
++			function = "eth";
++			groups = "eth_mode8";
++		};
++	};
++
++	gpio: gpio@207c00 {
++		compatible = "sstar,ssd210-gpio";
++		reg = <0x207c00 0x200>;
++		#gpio-cells = <2>;
++		gpio-controller;
++		#interrupt-cells = <2>;
++		interrupt-controller;
++		interrupt-parent = <&gpi>;
++	};
++
++	// todo maybe same as i2m?
++	uart2: serial@221400 {
++	};
++
++	pspi0: spi@222400 {
++		compatible = "sstar,ssd210-pspi";
++		reg = <0x222400 0x200>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_PSPI0 0>;
++		interrupts-extended = <&intc_irq GIC_SPI 16 IRQ_TYPE_LEVEL_HIGH>;
++		status = "disabled";
++	};
++
++	pspi1: spi@222600 {
++		compatible = "sstar,ssd210-pspi";
++		reg = <0x222600 0x200>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_PSPI1 0>;
++		interrupts-extended = <&intc_irq GIC_SPI 18 IRQ_TYPE_LEVEL_HIGH>;
++		//status = "disabled";
++	};
++
++	ge: ge@281200 {
++			compatible = "sstar,ssd20xd-ge";
++			reg = <0x281200 0x200>;
++			clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_GE 0>;
++			clock-names = "ge";
++			/* 
++			 * Set the clock to the highest frequency, it's doesn't seem to make
++			 * much difference over using the MIU source.
++			 */
++			assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES MSC313_CLKGEN_GE 0>;
++			assigned-clock-parents = <&clkgen MSC313_CLKGEN_GATES MSC313_CLKGEN_GATE_6 0>;
++			//assigned-clock-parents = <&clkgen MSC313_CLKGEN_MUXES MSC313_CLKGEN_MIU 0>;
++			interrupts-extended = <&intc_irq GIC_SPI 25 IRQ_TYPE_LEVEL_HIGH>;
++			interconnects = <&miu 0>;
++			interconnect-names = "dma-mem";
++			operating-points-v2 = <&ge_opp_table>;
++	};
++
++	sdio: sdio@282000 {
++		compatible = "mstar,msc313-sdio";
++		interrupts-extended = <&intc_irq GIC_SPI 19 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_SDIO 0>;
++		reg = <0x282000 0x200>;
++		no-1-8-v;
++		cap-sd-highspeed;
++		bus-width = <4>;
++		//pinctrl-names = "default";
++		//pinctrl-0 = <&sdio_pins>;
++		//broken-cd;
++		cd-gpios = <&gpio_pm 1 GPIO_ACTIVE_LOW>;
++		interconnects = <&miu 0>;
++		interconnect-names = "dma-mem";
++		status = "disabled";
++	};
++
++	emac: emac@2a2000 {
++		#address-cells = <1>;
++		#size-cells = <0>;
++		compatible = "mstar,msc313-emac";
++		interrupts-extended = <&intc_irq GIC_SPI 26 IRQ_TYPE_LEVEL_HIGH>;
++		reg = <0x2a2000 0x800>;
++		phy-mode = "mii";
++		clock-names = "pclk", "hclk", "tx_clk", "rx_clk";
++		clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_EMAC_AHB 0>,
++				 <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_EMAC_AHB 0>,
++				 <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_TX>,
++				 <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_RX>;
++		assigned-clocks = <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_RX_MUX>,
++						  <&sc_gp_ctrl_muxes MSC313_SC_GP_EMAC_TX_MUX>;
++		assigned-clock-parents = <&eth_buf>, <&eth_buf>;
++		local-mac-address = [00 00 00 00 00 00];
++		status = "disabled";
++		interconnects = <&miu 0>;
++		interconnect-names = "dma-mem";
++	};
++};
++
++&bach {
++	compatible = "mstar,ssd210-bach";
++};
++
++&clkgen {
++	compatible = "sstar,ssd210-clkgen";
++};
++
++&sc_gp_ctrl_muxes {
++	compatible = "sstar,ssd210-sc-gp-ctrl-muxes";
++	clock-names = "eth_buf", "rmii_buf","xtal_div2", "sdio_clkgen", "sc_pixel";
++	clocks = <&eth_buf>,
++		 <&rmii_buf>,
++		 <&xtal_div2>,
++		 <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_SDIO 0>,
++		 <&clkgen MSC313_CLKGEN_DEGLITCHES SSD20XD_CLKGEN_SC_PIXEL 0>;
++};
++
++&sdio {
++	clocks = <&sc_gp_ctrl_muxes SSD210_SC_GP_SDIO_GATE>;
++};
++
++&timer0 {
++	compatible = "sstar,ssd20xd-timer";
++	clocks = <&clk_timer>;
++};
++
++&timer1 {
++	compatible = "sstar,ssd20xd-timer";
++	clocks = <&clk_timer>;
++};
++
++&timer2 {
++	compatible = "sstar,ssd20xd-timer";
++	clocks = <&clk_timer>;
++};
++
++&mspi0 {
++	compatible = "sstar,ssd210-spi", "mstar,msc313-spi";
++	dma-names = "bdma";
++	dmas = <&bdma 1 MSC313_BDMA_P3_SLAVE_MSPI0 16>;
++	interconnects = <&miu 0>;
++	interconnect-names = "dma-mem";
++	mstar,bdmaselwtf = <&bdmaselwtf>;
++};
++
++&mspi1 {
++	compatible = "sstar,ssd210-spi", "mstar,msc313-spi";
++	dma-names = "bdma";
++	dmas = <&bdma 2 MSC313_BDMA_P3_SLAVE_MSPI1 16>;
++	interconnects = <&miu 0>;
++	interconnect-names = "dma-mem";
++	mstar,bdmaselwtf = <&bdmaselwtf>;
++};
+diff --git a/arch/arm/boot/dts/sigmastar/mstar-v7.dtsi b/arch/arm/boot/dts/sigmastar/mstar-v7.dtsi
+index 3eeafd8c7..7931300af 100644
+--- a/arch/arm/boot/dts/sigmastar/mstar-v7.dtsi
++++ b/arch/arm/boot/dts/sigmastar/mstar-v7.dtsi
+@@ -7,17 +7,40 @@
+ #include <dt-bindings/interrupt-controller/irq.h>
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
+ #include <dt-bindings/clock/mstar-msc313-mpll.h>
++#include <dt-bindings/clock/mstar-msc313-upll.h>
++#include <dt-bindings/clock/mstar-msc313-pm-muxes.h>
++#include <dt-bindings/clock/mstar-msc313-clkgen.h>
++#include <dt-bindings/dma/msc313-bdma.h>
+ 
+ / {
+ 	#address-cells = <1>;
+ 	#size-cells = <1>;
+ 	interrupt-parent = <&gic>;
+ 
++	aliases {
++		serial0 = &pm_uart;
++		serial1 = &fuart;
++	};
++
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++		/* global autoconfigured region for contiguous allocations */
++		cma: linux,cma {
++			compatible = "shared-dma-pool";
++			reusable;
++			size = <0x400000>;
++			linux,cma-default;
++		};
++	};
++
+ 	cpus: cpus {
+ 		#address-cells = <1>;
+ 		#size-cells = <0>;
+ 
+ 		cpu0: cpu@0 {
++			#cooling-cells = <2>;
+ 			device_type = "cpu";
+ 			compatible = "arm,cortex-a7";
+ 			reg = <0x0>;
+@@ -47,16 +70,125 @@ arch_timer {
+ 	pmu: pmu {
+ 		compatible = "arm,cortex-a7-pmu";
+ 		interrupts = <GIC_SPI 10 IRQ_TYPE_LEVEL_HIGH>;
++/*		interrupts = <GIC_SPI 10 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 16 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 22 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 28 IRQ_TYPE_LEVEL_HIGH>; */
+ 		interrupt-affinity = <&cpu0>;
+ 	};
+ 
+ 	clocks: clocks {
++		unknownclk: unknownclk {
++			#clock-cells = <0>;
++			compatible = "fixed-clock";
++			clock-frequency = <1>;
++		};
++		unknownclk_160: unknownclk_160 {
++			#clock-cells = <0>;
++			compatible = "fixed-clock";
++			clock-frequency = <160000000>;
++		};
++
++		unknownclk_192: unknownclk_192 {
++			#clock-cells = <0>;
++			compatible = "fixed-clock";
++			clock-frequency = <192000000>;
++		};
++
++		unknownclk_240: unknownclk_240 {
++			#clock-cells = <0>;
++			compatible = "fixed-clock";
++			clock-frequency = <240000000>;
++		};
++
++		unknownclk_480: unknownclk_480 {
++			#clock-cells = <0>;
++			compatible = "fixed-clock";
++			clock-frequency = <480000000>;
++		};
++		/*
++		 * For the msc313e there is only a 24mhz clock input so everything else must come
++		 * from this base clock unless there are some on-die oscillators that aren't mentioned
++		 * anywhere.
++		 */
+ 		xtal: xtal {
+ 			#clock-cells = <0>;
+ 			compatible = "fixed-clock";
+ 			clock-frequency = <24000000>;
+ 		};
+ 
++		xtal_div2: xtal_div2 {
++			#clock-cells = <0>;
++			compatible = "fixed-factor-clock";
++			clocks = <&xtal>;
++			clock-div = <2>;
++			clock-mult = <1>;
++		};
++		
++		xtal_div2_div2: xtal_div2_div2 {
++			compatible = "fixed-factor-clock";
++			#clock-cells = <0>;
++			clocks = <&xtal_div2>;
++			clock-div = <2>;
++			clock-mult = <1>;
++		};
++
++		xtal_div2_div4: xtal_div2_div4 {
++			compatible = "fixed-factor-clock";
++			#clock-cells = <0>;
++			clocks = <&xtal_div2>;
++			clock-div = <4>;
++			clock-mult = <1>;
++		};
++
++		xtal_div2_div8: xtal_div2_div8 {
++			compatible = "fixed-factor-clock";
++			#clock-cells = <0>;
++			clocks = <&xtal_div2>;
++			clock-div = <8>;
++			clock-mult = <1>;
++		};
++
++		xtal_div2_div12: xtal_div2_div12 {
++			compatible = "fixed-factor-clock";
++			#clock-cells = <0>;
++			clocks = <&xtal_div2>;
++			clock-div = <12>;
++			clock-mult = <1>;
++		};
++
++		xtal_div2_div16: xtal_div2_div16 {
++			compatible = "fixed-factor-clock";
++			#clock-cells = <0>;
++			clocks = <&xtal_div2>;
++			clock-div = <16>;
++			clock-mult = <1>;
++		};
++
++		xtal_div2_div40: xtal_div2_div40 {
++			compatible = "fixed-factor-clock";
++			#clock-cells = <0>;
++			clocks = <&xtal_div2>;
++			clock-div = <40>;
++			clock-mult = <1>;
++		};
++
++		xtal_div2_div64: xtal_div2_div64 {
++			compatible = "fixed-factor-clock";
++			#clock-cells = <0>;
++			clocks = <&xtal_div2>;
++			clock-div = <64>;
++			clock-mult = <1>;
++		};
++
++		xtal_div2_div128: xtal_div2_div128 {
++			compatible = "fixed-factor-clock";
++			#clock-cells = <0>;
++			clocks = <&xtal_div2>;
++			clock-div = <128>;
++			clock-mult = <1>;
++		};
++
+ 		rtc_xtal: rtc_xtal {
+ 			#clock-cells = <0>;
+ 			compatible = "fixed-clock";
+@@ -64,11 +196,51 @@ rtc_xtal: rtc_xtal {
+ 			status = "disabled";
+ 		};
+ 
+-		xtal_div2: xtal_div2 {
++		rtc_xtal_div4: rtc_xtal_div4 {
++			compatible = "fixed-factor-clock";
++			#clock-cells = <0>;
++			clocks = <&rtc_xtal>;
++			clock-div = <4>;
++			clock-mult = <1>;
++		};
++
++		eth_buf: eth_buf {
++			#clock-cells = <0>;
++			compatible = "fixed-clock";
++			clock-frequency = <25000000>;
++		};
++
++		rmii_buf: rmii_buf {
++			#clock-cells = <0>;
++			compatible = "fixed-clock";
++			clock-frequency = <25000000>;
++		};
++		
++		pad2isp_sr_pclk: pad2isp_sr_pclk {
++			#clock-cells = <0>;
++			compatible = "fixed-clock";
++			clock-frequency = <1>;
++		};
++	
++		csi2_mac: csi2_mac {
+ 			#clock-cells = <0>;
++			compatible = "fixed-clock";
++			clock-frequency = <25000000>;
++		};
++
++		/*
++		 * this is a dummy for now, there must be a switch for the
++		 * cpu clk to move between the mpll and the xtal, the spi nor
++		 * controller also uses this clock and it works before the
++		 * mpll is enabled
++		 *
++		 * For spi nor at least this is the MCU clock.
++		 */
++		cpuclksrc: cpuclksrc {
+ 			compatible = "fixed-factor-clock";
+-			clocks = <&xtal>;
+-			clock-div = <2>;
++			#clock-cells = <0>;
++			clocks = <&mpll 1>;
++			clock-div = <1>;
+ 			clock-mult = <1>;
+ 		};
+ 	};
+@@ -77,10 +249,39 @@ soc: soc {
+ 		compatible = "simple-bus";
+ 		#address-cells = <1>;
+ 		#size-cells = <1>;
+-		ranges = <0x16001000 0x16001000 0x00007000>,
++		ranges = <0x14000000 0x14000000 0x1000000>,
++			 <0x16001000 0x16001000 0x00007000>,
+ 			 <0x1f000000 0x1f000000 0x00400000>,
+ 			 <0xa0000000 0xa0000000 0x20000>;
+ 
++		isp: isp@1f001000 {
++			#address-cells = <1>;
++			#size-cells = <0>;
++			compatible = "mstar,msc313-isp";
++			reg = <0x1f001000 0x400>,
++			      <0x1f002c00 0x200>,
++			      <0x1f002e00 0x200>,
++			      <0x14000000 0x1000000>;
++			clock-names = "pm_spi", "mcu", "spi";
++			clocks = <&pm_muxes MSC313_PM_MUXES_SPI_PM>,
++					 <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_MCU 0>,
++					 <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_SPI 0>;
++			interrupts-extended = <&intc_irq GIC_SPI 5 IRQ_TYPE_LEVEL_HIGH>;
++			dmas = <&bdma 0 MSC313_BDMA_SLAVE_QSPI 8>;
++			dma-names = "qspi";
++			pinctrl-names = "default";
++			pinctrl-0 = <&pm_spi_pins>;
++			status = "disabled";
++			interconnects = <&miu 0>;
++			interconnect-names = "dma-mem";
++		};
++
++		ir: ir@1f007a00 {
++		 // maybe
++			interrupts-extended = <&intc_fiq GIC_SPI 3 IRQ_TYPE_LEVEL_HIGH>,
++					      <&intc_fiq GIC_SPI 4 IRQ_TYPE_LEVEL_HIGH>;
++		};
++
+ 		gic: interrupt-controller@16001000 {
+ 			compatible = "arm,cortex-a7-gic";
+ 			reg = <0x16001000 0x1000>,
+@@ -95,36 +296,274 @@ gic: interrupt-controller@16001000 {
+ 
+ 		riu: bus@1f000000 {
+ 			compatible = "simple-bus";
++			//compatible = "mstar,riubrdg";
+ 			reg = <0x1f000000 0x00400000>;
+ 			#address-cells = <1>;
+ 			#size-cells = <1>;
+ 			ranges = <0x0 0x1f000000 0x00400000>;
++			//clocks = <&clkgen_mux_mcu_riubrdg 1>;
++			interrupts-extended = <&intc_irq GIC_SPI 51 IRQ_TYPE_LEVEL_HIGH>;
+ 
+ 			pmsleep: syscon@1c00 {
+-				compatible = "mstar,msc313-pmsleep", "syscon";
++				/* msc313e notes
++				 *
++				 * 1f001c24 -- bit 11 disables pm uart rx
++				 * -- bit 15 is set when going into deep sleep
++				 *
++				 *
++				 * 0x1f001cec -- return address after resume
++				 * 0x1f001cf0
++				 * 0x1f001cf4 -- clk for timers?
++				 * 0x1f001cc0 -- ??
++				 * 0x1f001cc8  -- set to 9fe8 before deep sleep
++				 * 0x1f001ccc  -- set to 9fe8 before deep sleep
++				 * 0x1f001cdc  -- set to 0xa5 before deep sleep
++				 */
++				compatible = "mstar,msc313-pmsleep", "syscon", "simple-mfd";
+ 				reg = <0x1c00 0x100>;
++				use-raw-spinlock;
++				val-bits = <16>;
++
++				pinctrl_pm: pinctrl {
++					pm_uart_pins: pm_uart {
++						function = "pm_uart";
++						groups = "pm_uart";
++					};
++					pm_spi_pins: pm_spi {
++						function = "pm_spi";
++						groups = "pm_spi";
++					};
++					pm_irin_pins: pm_irin {
++						function = "pm_irin";
++						groups = "pm_irin";
++					};
++				};
++
++				pmintc: interrupt-controller@1c10 {
++					compatible = "mstar,msc313-pm-intc";
++					interrupt-parent = <&intc_irq>;
++					interrupts = <GIC_SPI 2 IRQ_TYPE_LEVEL_HIGH>;
++					interrupt-controller;
++					#interrupt-cells = <1>;
++				};
++
++				wakeintc: interrupt-controller@1c20 {
++					compatible = "mstar,msc313-pm-wakeup-intc";
++					interrupt-parent = <&intc_irq>;
++					interrupts = <GIC_SPI 2 IRQ_TYPE_LEVEL_HIGH>;
++					interrupt-controller;
++					#interrupt-cells = <2>;
++					mstar,pmsleep = <&pmsleep>;
++				};
++
++				pm_muxes: pm_muxes@0 {
++					compatible = "mstar,msc313-pm-muxes";
++					#clock-cells = <1>;
++					clock-names =	"rtc_xtal",
++							"rtc_xtal_div4",
++							"xtal_div2",
++							"xtal_div2_div8",
++							"xtal_div2_div12",
++							"xtal_div2_div16",
++							"mpll_div_4";
++					clocks = <&rtc_xtal>, 
++						 <&rtc_xtal_div4>,
++						 <&xtal_div2>,
++						 <&xtal_div2_div8>,
++						 <&xtal_div2_div12>,
++						 <&xtal_div2_div16>,
++						 <&mpll 3>;
++				};
++
++				pm_regulators {
++					compatible = "mstar,msc313-pm-regulators";
++					regulators {
++						reg_ts: ts {
++							regulator-name = "ts";
++							regulator-boot-on;
++							regulator-always-on;
++						};
++					};
++				};
++
++				reboot {
++					compatible = "syscon-reboot";
++					offset = <0xb8>;
++					mask = <0x79>;
++				};
+ 			};
+ 
+-			reboot {
+-				compatible = "syscon-reboot";
+-				regmap = <&pmsleep>;
+-				offset = <0xb8>;
+-				mask = <0x79>;
++			gpio_pm: gpio_pm@1e00 {
++				reg = <0x1e00 0x200>;
++				#gpio-cells = <2>;
++				gpio-controller;
++				interrupt-controller;
++				#interrupt-cells = <3>;
++				interrupt-parent = <&pmintc>;
++				status = "disabled";
+ 			};
+ 
+-			rtc@2400 {
++			mcu: mcu@2000 {
++				compatible = "mstar,msc313-pm51";
++				reg = <0x2000 0x200>;
++				mstar,pmsleep = <&pmsleep>;
++				//clocks = <&clkgen_mux_spi_mcu_pm 0>;
++				dma-names = "bdma0", "bdma1";
++				dmas = <&bdma 0 MSC313_BDMA_SLAVE_PM51 1>, <&bdma 1 MSC313_BDMA_SLAVE_PM51 1>;
++				interconnects = <&miu 0>;
++				interconnect-names = "dma-mem";
++				interrupts-extended = <&intc_fiq GIC_SPI 17 IRQ_TYPE_LEVEL_HIGH>;
++				status = "disabled";
++			};
++
++			rtc: rtc@2400 {
+ 				compatible = "mstar,msc313-rtc";
+ 				reg = <0x2400 0x40>;
+-				clocks = <&xtal_div2>;
+-				interrupts-extended = <&intc_irq GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>;
++				clocks = <&pm_muxes MSC313_PM_MUXES_RTC>;
++				interrupts-extended = <&intc_irq GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>,
++						      <&wakeintc 4 IRQ_TYPE_LEVEL_HIGH>;
++				wakeup-source;
++			};
++
++			sar: sar@2800 {
++				#gpio-cells = <2>;
++				gpio-controller;
++				#io-channel-cells = <1>;
++				reg = <0x2800 0x200>;
++				interrupts-extended = <&intc_irq GIC_SPI 45 IRQ_TYPE_LEVEL_HIGH>,
++						      <&wakeintc 1 IRQ_TYPE_LEVEL_HIGH>,
++						      <&wakeintc 6 IRQ_TYPE_LEVEL_HIGH>,
++						      <&intc_fiq GIC_SPI 24 IRQ_TYPE_LEVEL_HIGH>,
++						      <&intc_fiq GIC_SPI 25 IRQ_TYPE_LEVEL_HIGH>,
++						      <&intc_fiq GIC_SPI 26 IRQ_TYPE_LEVEL_HIGH>,
++						      <&intc_fiq GIC_SPI 27 IRQ_TYPE_LEVEL_HIGH>;
++				interrupt-names = "sar",
++						  "wakeup",
++						  "wakeup_gpio",
++						  "sar_gpio0",
++						  "sar_gpio1",
++						  "sar_gpio2",
++						  "sar_gpio3";
++				clock-names = "sar_clk";
++				clocks = <&pm_muxes MSC313_PM_MUXES_SAR>;
++				mstar,pmsleep = <&pmsleep>;
++				wakeup-source;
++				status = "disabled";
++				sar0_gpio0_pins: sar0_gpio0 {
++					function = "sar0";
++					groups = "sar_gpio0";
++				};
++				sar1_gpio1_pins: sar1_gpio1 {
++					function = "sar1";
++					groups = "sar_gpio1";
++				};
++				sar2_gpio2_pins: sar2_gpio2 {
++					function = "sar2";
++					groups = "sar_gpio2";
++				};
++				sar3_gpio3_pins: sar3_gpio3 {
++					function = "sar3";
++					groups = "sar_gpio3";
++				};
++			};
++
++			efuse: efuse@4000 {
++				compatible = "mstar,msc313-efuse";
++				reg = <0x4000 0x8>;
+ 			};
+ 
+ 			watchdog@6000 {
+ 				compatible = "mstar,msc313e-wdt";
+ 				reg = <0x6000 0x1f>;
+ 				clocks = <&xtal_div2>;
++				interrupts-extended = <&intc_fiq GIC_SPI 2 IRQ_TYPE_LEVEL_HIGH>;
++			};
++
++			timer0: timer@6040 {
++				compatible = "mstar,msc313e-timer";
++				reg = <0x6040 0x40>;
++				clocks = <&xtal_div2>;
++				interrupts-extended = <&intc_fiq GIC_SPI 0 IRQ_TYPE_LEVEL_HIGH>;
++			};
++
++			timer1: timer@6080 {
++				compatible = "mstar,msc313e-timer";
++				reg = <0x6080 0x40>;
++				clocks = <&xtal_div2>;
++				interrupts-extended = <&intc_fiq GIC_SPI 1 IRQ_TYPE_LEVEL_HIGH>;
+ 			};
++	
++			timer2: timer@60c0 {
++				compatible = "mstar,msc313e-timer";
++				reg = <0x60c0 0x40>;
++				clocks = <&xtal_div2>;
++				interrupts-extended = <&intc_fiq GIC_SPI 12 IRQ_TYPE_LEVEL_HIGH>;
++			};
++			
++			clkgen: clkgen@207000 {
++				compatible = "mstar,msc313-clkgen";
++				reg = <0x207000 0x200>;
++				#clock-cells = <3>;
++				clock-names = "deglitch",
++					      "xtal_div2",
++					      "xtal_div2_div40",
++					      "gate0",
++					      "gate1",
++					      "gate2",
++					      "gate3",
++					      "gate4",
++					      "gate5",
++					      "gate6",
++					      "gate7",
++					      "gate8",
++					      "gate9",
++					      "gate10",
++					      "gate11",
++					      "gate12",
++					      "gate13",
++					      "gate14",
++					      "gate15",
++					      "ddrpll",
++					      "miupll",
++					      "lpll";
+ 
++				clocks = <&xtal_div2>,
++					 <&xtal_div2>,
++					 <&xtal_div2_div40>,
++					 /* gates */
++					 <&upll MSTAR_MSC313_UPLL_384>,
++					 <&upll MSTAR_MSC313_UPLL_320>,
++					 <&unknownclk_160>,
++					 <&unknownclk_192>,
++					 <&unknownclk_240>,
++					 <&unknownclk_480>,
++					 <&mpll MSTAR_MSC313_MPLL_DIV2>,
++					 <&unknownclk>,
++					 <&mpll MSTAR_MSC313_MPLL_DIV3>,
++					 <&mpll MSTAR_MSC313_MPLL_DIV4>,
++					 <&mpll MSTAR_MSC313_MPLL_DIV5>,
++					 <&mpll MSTAR_MSC313_MPLL_DIV6>,
++					 <&mpll MSTAR_MSC313_MPLL_DIV7>,
++					 <&unknownclk>,
++					 <&mpll MSTAR_MSC313_MPLL_DIV10>,
++					 <&unknownclk>,
++					 <&unknownclk>, //should be ddrpll
++					 <&miupll>,
++					 <&lpll 0>;
++			};
++
++			did: did@7000 {
++				compatible = "mstar,msc313-did";
++				reg = <0x7000 0x8>;
++				#address-cells = <1>;
++				#size-cells = <1>;
++				deviceid: deviceid@0 {
++					reg = <0x0 0x6>;
++				};
++				bootmedia: bootmedia@e0 {
++					reg = <0xe0 0x2>;
++				};
++			};
+ 
+ 			intc_fiq: interrupt-controller@201310 {
+ 				compatible = "mstar,mst-intc";
+@@ -145,9 +584,236 @@ intc_irq: interrupt-controller@201350 {
+ 				mstar,intc-no-eoi;
+ 			};
+ 
++			pinctrl: pinctrl@203c00 {
++				reg = <0x203c00 0x200>;
++				emac_mode1_pins: eth {
++					function = "eth";
++					groups = "eth_mode1";
++				};
++				eth1_mode4_pins: eth1_mode4 {
++					function = "eth1";
++					groups = "eth1_mode4";
++				};
++				fuart_pins: fuart {
++					function = "fuart";
++					groups = "fuart";
++				};
++				fuart_mode1_pins: fuart_mode1 {
++					function = "fuart";
++					groups = "fuart_mode1";
++				};
++				fuart_mode2_pins: fuart_mode2 {
++					function = "fuart";
++					groups = "fuart_mode2";
++				};
++				fuart_mode3_pins: fuart_mode3 {
++					function = "fuart";
++					groups = "fuart_mode3";
++				};
++				fuart_mode4_pins: fuart_mode4 {
++					function = "fuart";
++					groups = "fuart_mode4";
++				};
++				fuart_mode5_pins: fuart_mode5 {
++					function = "fuart";
++					groups = "fuart_mode5";
++				};
++				fuart_mode6_pins: fuart_mode6 {
++					function = "fuart";
++					groups = "fuart_mode6";
++				};
++				fuart_mode7_pins: fuart_mode7 {
++					function = "fuart";
++					groups = "fuart_mode7";
++				};
++				fuart_rx_tx_rts_pins: fuart_rx_tx_rts {
++					function = "fuart";
++					groups = "fuart_rx_tx_rts";
++				};
++				uart1_mode1_pins: uart1_mode1 {
++					function = "uart1";
++					groups = "uart1_mode1";
++				};
++				uart1_pins: uart1 {
++					function = "uart1";
++					groups = "fuart_cts_rts";
++				};
++				uart1_cts_pins: uart1_cts {
++					function = "uart1";
++					groups = "fuart_cts";
++				};
++				i2c0_pins: i2c0 {
++					function = "i2c0";
++					groups = "i2c0";
++				};
++				i2c0_mode1_pins: i2c0_mode1 {
++					function = "i2c0";
++					groups = "i2c0_mode1";
++				};
++				i2c0_mode4_pins: i2c0_mode4 {
++					function = "i2c0";
++					groups = "i2c0_mode4";
++				};
++				i2c1_pins: i2c1 {
++					function = "i2c1";
++					groups = "i2c1";
++				};
++				i2c1_mode1_pins: i2c1_mode1 {
++					function = "i2c1";
++					groups = "i2c1_mode1";
++				};
++				i2c1_mode3_pins: i2c1_mode3 {
++					function = "i2c1";
++					groups = "i2c1_mode3";
++				};
++				i2c1_mode4_pins: i2c1_mode4 {
++					function = "i2c1";
++					groups = "i2c1_mode4";
++				};
++				i2c1_mode5_pins: i2c1_mode5 {
++					function = "i2c1";
++					groups = "i2c1_mode5";
++				};
++				spi0_spi0_pins: spi0_spi0 {
++					function = "spi0";
++					groups = "spi0";
++				};
++				spi0_fuart_pins: spi0_fuart {
++					function = "spi0";
++					groups = "fuart";
++				};
++				spi0_mode5_pins: spi0_mode5 {
++					function = "spi0";
++					groups = "spi0_mode5";
++				};
++				spi1_sd_d0_d1_d2_d3_pins: spi1_sd_d0_d1_d2_d3 {
++					function = "spi1";
++					groups = "sd_d0_d1_d2_d3";
++				};
++				sdio_pins: sdio {
++					function = "sdio";
++					groups = "sdio_mode1";
++					bias-pull-up;
++				};
++				sdio_mode1_4ma_pins: sdio_mode1_4ma_pins {
++					function = "sdio";
++					groups = "sdio_mode1";
++					bias-pull-up;
++					drive-strength = <4>;
++				};
++				sdio_mode1_8ma_pins: sdio_mode1_8ma_pins {
++					function = "sdio";
++					groups = "sdio_mode1";
++					bias-pull-up;
++					drive-strength = <8>;
++				};
++				usb_pins: usb {
++					function = "usb";
++					groups = "usb";
++				};
++				usb1_pins: usb1 {
++					function = "usb1";
++					groups = "usb1";
++				};
++				pwm0_mode1_pins: pwm0_mode1 {
++					function = "pwm0";
++					groups = "pwm0_mode1";
++				};
++				pwm0_mode2_pins: pwm0_mode2 {
++					function = "pwm0";
++					groups = "pwm0_mode2";
++				};
++				pwm0_mode3_pins: pwm0_mode3 {
++					function = "pwm0";
++					groups = "pwm0_mode3";
++				};
++				pwm0_mode4_pins: pwm0_mode4 {
++					function = "pwm0";
++					groups = "pwm0_mode4";
++				};
++				pwm1_mode4_pins: pwm1_mode4 {
++					function = "pwm1";
++					groups = "pwm1_mode4";
++				};
++				pwm1_fuart_tx_pins: pwm1_fuart_tx {
++					function = "pwm1";
++					groups = "fuart_tx";
++				};
++				pwm2_fuart_cts_pins: pwm2_fuart_cts {
++					function = "pwm2";
++					groups = "fuart_cts";
++				};
++				pwm3_fuart_rts_pins: pwm3_fuart_rts {
++					function = "pwm3";
++					groups = "fuart_rts";
++				};
++				pwm4_spi0_cz_pins: pwm4_spi0_cz {
++					function = "pwm4";
++					groups = "spi0_cz";
++				};
++				pwm5_spi0_ck_pins: pwm5_spi0_ck {
++					function = "pwm5";
++					groups = "spi0_ck";
++				};
++				pwm6_spi0_di_pins: pwm6_spi_di {
++					function = "pwm6";
++					groups = "spi0_di";
++				};
++				pwm7_spi0_do_pins: pwm7_spi_do {
++					function = "pwm7";
++					groups = "spi0_do";
++				};
++			};
++
++			bdma: bdma@200400 {
++				compatible = "mstar,msc313-bdma";
++				reg = <0x200400 0x80>;
++				interrupt-parent = <&intc_irq>;
++				interrupts = <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
++					     <GIC_SPI 41 IRQ_TYPE_LEVEL_HIGH>;
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_BDMA 0>;
++				dma-channels = <2>;
++				status = "okay";
++				#dma-cells = <3>;
++			};
++
++			mailbox: mailbox@200800 {
++				reg = <0x200800 0x200>;
++				/*
++				 * 0x0 - boot rom writes 0xbabe here right near the start.
++				 * 0x4 - something to do with "SRAM and MCM gates".
++				 * 0x8 - boot rom writes values into here during startup.
++				 *       seems to be for debugging?
++				 * 0x20 - 24 - vendor kernel writes the log buf addr here. Debugging?
++				 */
++			};
++
++			miu: miu@202000 {
++				compatible = "mstar,msc313-miu";
++				reg = <0x202000	0x200>,
++				      <0x202400 0x200>,
++				      <0x202200 0x200>;
++				interrupt-parent = <&intc_irq>;
++				interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH>;
++				clock-names = "miu", "ddr";
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_MIU 0>,
++						 <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_DDR_SYN 0>;
++				/*mstar,rd-timing = <0xB>;*/
++				mstar,trcd = <0x6>;
++				mstar,trp = <0x6>;
++				#clock-cells = <0>;
++				clock-output-names = "ddrpll";
++				/* Comments suggest the miu size is 256MB */
++				#address-cells = <1>;
++				#size-cells = <1>;
++				dma-ranges = <0x00000000 0x20000000 0x10000000>;
++				#interconnect-cells = <1>;
++			};
++
+ 			l3bridge: l3bridge@204400 {
+-				compatible = "mstar,l3bridge";
++				compatible = "mstar,l3bridge", "syscon";
+ 				reg = <0x204400 0x200>;
++				status = "disabled";
+ 			};
+ 
+ 			mpll: mpll@206000 {
+@@ -157,10 +823,24 @@ mpll: mpll@206000 {
+ 				clocks = <&xtal>;
+ 			};
+ 
++			miupll: miupll@206200 {
++				compatible = "mstar,miupll";
++				reg = <0x206200 0x200>;
++				#clock-cells = <0>;
++				clocks = <&xtal>;
++			};
++
+ 			cpupll: cpupll@206400 {
+ 				compatible = "mstar,msc313-cpupll";
+ 				reg = <0x206400 0x200>;
+ 				#clock-cells = <0>;
++				clocks = <&cpuclksrc>;
++			};
++
++			lpll: lpll@206700 {
++				compatible = "mstar,msc313-lpll";
++				reg = <0x206700 0x100>;
++				#clock-cells = <1>;
+ 				clocks = <&mpll MSTAR_MSC313_MPLL_DIV2>;
+ 			};
+ 
+@@ -174,14 +854,298 @@ gpio: gpio@207800 {
+ 				status = "disabled";
+ 			};
+ 
++			fuart: serial@220400 {
++				compatible = "mstar,msc313-uart";
++				reg = <0x220400 0x100>;
++				interrupt-parent = <&intc_irq>;
++				interrupts = <GIC_SPI 47 IRQ_TYPE_LEVEL_HIGH>;
++				reg-shift = <3>;
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_FUART 0>;
++				//pinctrl-names = "default";
++				//pinctrl-0 = <&fuart_pins>;
++				dma-names = "tx", "rx";
++				dmas = <&urdma 0>, <&urdma 1>;
++				interconnect-names = "dma-mem";
++				interconnects = <&miu 0>;
++				status = "disabled";
++			};
++
++			urdma: urdma@220600 {
++				compatible = "mstar,msc313-urdma";
++				reg = <0x220600 0x100>;
++				#dma-cells = <1>;
++				interrupts-extended = <&intc_irq GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
++				clocks = <&miu 0>;
++				dma-channels = <2>;
++			};
++
+ 			pm_uart: serial@221000 {
+ 				compatible = "ns16550a";
+ 				reg = <0x221000 0x100>;
+ 				reg-shift = <3>;
+ 				interrupts-extended = <&intc_irq GIC_SPI 34 IRQ_TYPE_LEVEL_HIGH>;
+-				clock-frequency = <172000000>;
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_UART0 0>;
++				pinctrl-names = "default";
++				pinctrl-0 = <&pm_uart_pins>;
++				status = "disabled";
++			};
++
++			uart1: serial@221200 {
++				compatible = "mstar,msc313-uart", "snps,dw-apb-uart";
++				reg = <0x221200 0x100>;
++				reg-shift = <3>;
++				interrupts-extended = <&intc_irq GIC_SPI 35 IRQ_TYPE_LEVEL_HIGH>;
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_UART1 0>;
++				status = "disabled";
++			};
++
++			mspi0: mspi@222000 {
++				compatible = "mstar,msc313-spi";
++				reg = <0x222000 0x200>;
++				interrupt-parent = <&intc_irq>;
++				interrupts = <GIC_SPI 38 IRQ_TYPE_LEVEL_HIGH>;
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_MSPI0 0>;
++				status = "disabled";
++			};
++
++			mspi1: mspi@222200 {
++				compatible = "mstar,msc313-spi";
++				reg = <0x222200 0x200>;
++				interrupt-parent = <&intc_irq>;
++				interrupts = <GIC_SPI 39 IRQ_TYPE_LEVEL_HIGH>;
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_MSPI1 0>;
+ 				status = "disabled";
+ 			};
++
++			i2c0: i2c0@223000 {
++				compatible = "mstar,msc313e-i2c";
++				reg = <0x223000 0x200>;
++				interrupts-extended = <&intc_irq GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++				clock-names = "i2c_clk";
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_MIIC0 0>;
++				//pinctrl-names = "default";
++				//pinctrl-0 = <&i2c0_pins>;
++				interconnect-names = "dma-mem";
++				interconnects = <&miu 0>;
++				status = "disabled";
++			};
++
++			i2c1: i2c1@223200 {
++				compatible = "mstar,msc313e-i2c";
++				reg = <0x223200 0x200>;
++				interrupts-extended = <&intc_irq GIC_SPI 37 IRQ_TYPE_LEVEL_HIGH>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++				clock-names = "i2c_clk";
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_MIIC1 0>;
++				//pinctrl-names = "default";
++				//pinctrl-0 = <&i2c1_pins>;
++				interconnect-names = "dma-mem";
++				interconnects = <&miu 0>;
++				status = "disabled";
++			};
++
++			rng: rng@224400 {
++				compatible = "mstar,msc313-rng";
++				reg = <0x224400 0x10>;
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_MIU 0>;
++			};
++
++			sha@224420 {
++				reg = <0x224420 0x60>;
++				compatible = "mstar,msc313-sha";
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_AESDMA 0>;
++				interconnects = <&miu 0>;
++				interconnect-names = "dma-mem";
++			};
++
++			rsa@224480 {
++				reg = <0x224480 0xc0>;
++				compatible = "mstar,msc313-rsa";
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_AESDMA 0>;
++				interconnects = <&miu 0>;
++				interconnect-names = "dma-mem";
++			};
++
++			aesdma: aesdma@224540 {
++				reg = <0x224540 0xc0>;
++				compatible = "mstar,msc313-aesdma";
++				/* We might not have an interrupt for AESDMA */
++				/*interrupts-extended = <&intc_irq GIC_SPI 37 IRQ_TYPE_LEVEL_HIGH>;*/
++				clocks = <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_AESDMA 0>;
++				assigned-clocks = <&clkgen MSC313_CLKGEN_MUXES MSC313_CLKGEN_AESDMA 0>,
++								  <&clkgen MSC313_CLKGEN_DEGLITCHES MSC313_CLKGEN_AESDMA 0>;
++				assigned-clock-parents = <&clkgen MSC313_CLKGEN_GATES MSC313_CLKGEN_GATE_10 0>,
++										 <&clkgen MSC313_CLKGEN_MUXES MSC313_CLKGEN_AESDMA 0>;
++				interconnects = <&miu 0>;
++				interconnect-names = "dma-mem";
++			};
++
++			sc_gp_ctrl: syscon@226600 {
++				compatible = "syscon", "simple-mfd";
++				#address-cells = <1>;
++				#size-cells = <0>;
++				reg = <0x226600 0x200>;
++
++				sc_gp_ctrl_muxes: sc_gp_ctrl_muxes@0 {
++					#clock-cells = <1>;
++				};
++			};
++
++			gop0: gop@246200 {
++				reg = <0x246200 0x400>;
++				interrupt-names = "gop";
++				//interrupts-extended = <&intc_irq GIC_SPI 50 IRQ_TYPE_LEVEL_HIGH>;
++				//clocks = <&clkgen_mux_gop 0>;
++				status = "disabled";
++			};
++
++			upll: upll@284000 {
++				#clock-cells = <1>;
++				compatible = "mstar,msc313-upll";
++				reg = <0x284000 0x20>;
++				clocks = <&xtal>;
++			};
++
++			utmi0: utmi@284200 {
++				compatible = "syscon";
++				reg = <0x284200 0x80>;
++			};
++
++			bc0: syscon@284400 {
++				compatible = "syscon";
++				/* 0x1f284400 - Called "BC" which seems to be battery charger */
++				reg = <0x284400 0x200>;
++			};
++
++			usbc0: usbc@284600 {
++				compatible = "syscon";
++				reg = <0x284600 0x200>;
++			};
++
++			uhc0: usb@284800 {
++				compatible = "mstar,msc313-ehci", "faraday,fusbh200";
++				reg = <0x284800 0x200>;
++				interrupts-extended = <&intc_irq GIC_SPI 31 IRQ_TYPE_LEVEL_HIGH>;
++				phys = <&usbphy0>;
++				phy-names = "usb";
++				mstar,usbc = <&usbc0>;
++				interconnect-names = "dma-mem";
++				interconnects = <&miu 0>;
++				status = "disabled";
++			};
++
++			otg0: otg@284a00 {
++				compatible = "mstar,msc313-musb";
++				reg = <0x284a00 0x600>;
++				interrupt-names = "mc";
++				interrupts-extended = <&intc_irq GIC_SPI 32 IRQ_TYPE_LEVEL_HIGH>;
++				phys = <&usbphy0>;
++				mstar,usbc = <&usbc0>;
++				clock-names = "udc";
++				clocks = <&xtal_div2>;
++				interconnect-names = "dma-mem";
++				interconnects = <&miu 0>;
++				status = "disabled";
++			};
++
++			utmi1: utmi@285200 {
++				compatible = "syscon";
++				reg = <0x285200 0x80>;
++			};
++
++			usbc1: usbc@286200 {
++				compatible = "syscon";
++				reg = <0x286200 0x200>;
++			};
++
++			uhc1: usb@286400 {
++				compatible = "mstar,msc313-ehci", "faraday,fusbh200";
++				reg = <0x286400 0x200>;
++				interrupts-extended = <&intc_irq GIC_SPI 55 IRQ_TYPE_LEVEL_HIGH>;
++				phys = <&usbphy1>;
++				phy-names = "usb";
++				mstar,usbc = <&usbc1>;
++				interconnect-names = "dma-mem";
++				interconnects = <&miu 0>;
++				status = "disabled";
++			};
++
++			audiotop: syscon@206800 {
++				compatible = "syscon";
++				reg = <0x206800 0x200>;
++			};
++
++			bach: bach@2a0400 {
++				compatible = "mstar,msc313-bach";
++				reg = <0x2a0400 0x600>;
++				clocks = <&clkgen MSC313_CLKGEN_GATES MSC313_CLKGEN_GATE_0 0>;
++				interrupt-parent = <&intc_irq>;
++				interrupts = <GIC_SPI 42 IRQ_TYPE_LEVEL_HIGH>;
++				interconnect-names = "dma-mem";
++				interconnects = <&miu 0>;
++				mstar,audiotop = <&audiotop>;
++				status = "disabled";
++			};
++		};
++
++		/* csi - camera interface */
++		csi: csi@1f240800 {
++			reg = <0x1f240800 0x200>;
++			interrupts-extended = <&intc_irq GIC_SPI 32 IRQ_TYPE_LEVEL_HIGH>;
++		};
++
++		/* pnl - RGB lcd driver? */
++		/* different address on m5? */
++
++#if 0
++		pnl: pnl@1f243400 {
++			compatible = "mstar,pnl";
++			reg = <0x1f243400 0x200>;
++			clock-names = "lpll";
++			clocks = <&lpll 0>;
++			status = "disabled";
++			ports {
++				#address-cells = <1>;
++				#size-cells = <0>;
++				pnl_in: port@0 {
++					#address-cells = <1>;
++					#size-cells = <0>;
++					reg = <0>;
++
++					pnl_in_gop0: endpoint@0 {
++						reg = <0>;
++						//remote-endpoint = <&gop0_out_pnl>;
++					};
++				};
++			};
++		};
++#endif
++
++		usbphy0: usb@0 {
++			#phy-cells = <0>;
++			compatible = "mstar,msc313-usb-phy";
++			clocks = <&xtal_div2>;
++			mstar,utmi = <&utmi0>;
++			mstar,usbc = <&usbc0>;
++			mstar,bc = <&bc0>;
++			interrupts-extended = <&intc_irq GIC_SPI 30 IRQ_TYPE_LEVEL_HIGH>;
++			/*pinctrl-names = "default";
++			pinctrl-0 = <&usb_pins>;*/
++			dr_mode = "host";
++			status = "disabled";
++		};
++
++		usbphy1: usbphy@1 {
++			#phy-cells = <0>;
++			compatible = "mstar,msc313-usb-phy";
++			clocks = <&xtal_div2>;
++			mstar,utmi = <&utmi1>;
++			mstar,usbc = <&usbc1>;
++			dr_mode = "host";
++			status = "disabled";
+ 		};
+ 
+ 		imi: sram@a0000000 {
+@@ -189,4 +1153,44 @@ imi: sram@a0000000 {
+ 			reg = <0xa0000000 0x10000>;
+ 		};
+ 	};
++	
++	thermal_sensor: thermal-sensor {
++		compatible = "generic-adc-thermal";
++		#thermal-sensor-cells = <0>;
++		io-channels = <&sar 4>;
++		io-channel-names = "sensor-channel";
++	};
++
++	thermal-zones {
++		cpu0-thermal {
++			polling-delay = <1000>;
++			polling-delay-passive = <250>;
++			thermal-sensors = <&thermal_sensor>;
++			trips {
++				cpu0_alert0: trip-point0 {
++					temperature = <60000>;
++					hysteresis = <2000>;
++					type = "passive";
++				};
++
++				cpu0_alert1: trip-point1 {
++					temperature = <65000>;
++					hysteresis = <2000>;
++					type = "passive";
++				};
++
++				cpu0_crit: cpu_crit {
++					temperature = <700000>;
++					hysteresis = <1000>;
++					type = "critical";
++				};
++			};
++			cooling-maps {
++				map0 {
++					trip = <&cpu0_alert0>;
++					cooling-device = <&cpu0 3 3>;
++				};
++			};
++		};
++	};
+ };

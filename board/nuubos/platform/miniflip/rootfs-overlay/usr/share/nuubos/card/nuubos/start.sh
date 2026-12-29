@@ -4,15 +4,15 @@
 # stock system goes on: MENU held, two starts in a row that did not get to
 # Home, or an error.
 # NUUBOS_TEST: a folder in place of /, for the host test.
-R=$NUUBOS_TEST; C=$R/mnt/SDCARD; N=$C/nuubos; T=$R/tmp/nb; CPU=$R/sys/devices/system/cpu/cpu0/cpufreq; PAD=$R/sys/class/gpio
+R=$NUUBOS_TEST; C=$R/mnt/SDCARD; N=$C/nuubos; T=$R/tmp/nb; CPU=$R/sys/devices/system/cpu/cpu0/cpufreq
 mkdir -p $T; cp $N/busybox $T/busybox; chmod +x $T/busybox; B=$T/busybox
 say() { echo "$($B cut -d' ' -f1 /proc/uptime) $*" >> $T/log; [ ! -c $R/dev/ttyS0 ] || echo "NBSTART $*" > $R/dev/ttyS0; }
 stock() { say "$*: stock system"; $B cp $T/log $N/start.log; $B sync; exit 0; }
 say start
-# MENU: pad 12, low = pressed.
-[ -d $PAD/gpio12 ] || echo 12 > $PAD/export
-echo in > $PAD/gpio12/direction; m=$($B cat $PAD/gpio12/value); echo 12 > $PAD/unexport
-[ "$m" != 0 ] || stock "MENU held"
+# MENU: pad 12, bit 0 low = pressed. Read from the chip's register: the key
+# driver of the stock system holds the pad, sysfs refuses it.
+m=$($B devmem 0x1f207830 8); say "menu pad ${m:-not read}"
+[ ! "$m" ] || [ $((m & 1)) = 1 ] || stock "MENU held"
 # The console by its screen, in U-Boot's environment.
 $B dd if=$R/dev/mtdblock0 of=$T/env bs=4096 skip=95 count=1 2>/dev/null
 case $($B tr '\0' '\n' < $T/env | $B grep '^dispout=') in
