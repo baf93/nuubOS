@@ -124,6 +124,11 @@ hardware()
         [ -r "$t/temp" ] || continue
         printf '%s %s %s\n' "${t##*/}" "$(cat "$t/type" 2>/dev/null)" "$(cat "$t/temp" 2>/dev/null)"
     done
+    sec usb-devices
+    for u in "$R"/sys/bus/usb/devices/*-*; do
+        [ -r "$u/idVendor" ] || continue
+        echo "$(cat "$u/idVendor"):$(cat "$u/idProduct") $(cat "$u/product" 2>/dev/null) [$(for i in "$u"/*:*; do [ -e "$i/driver" ] && basename "$(readlink "$i/driver")"; done | tr '\n' ' ')]"
+    done
     sec modules
     cat_redacted "$R/proc/modules" | cut -d' ' -f1-3
     sec input-devices

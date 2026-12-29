@@ -211,12 +211,16 @@ static void refresh_user(struct topbar_state *state)
 /* nuubos-suspend keeps the interface down across a sleep: on its way back,
  * not off (the icon after a wake). */
 #define WIFI_ASLEEP_FILE "/run/nuubos/wifi-asleep"
+/* "0": Wi-Fi switched off (nuubos-wifid). After a start in that state no
+ * wpa_supplicant runs, so nothing answers INTERFACE_DISABLED. */
+#define WIFI_ENABLED_FILE "/state/network/wifi/enabled"
 
 static void refresh_wifi(struct topbar_state *state)
 {
     FILE *fp;
     char line[256];
     char wpa_state[64] = "";
+    char enabled[8] = "";
 
     if (access("/sys/class/net/wlan0", F_OK) != 0) {
         snprintf(state->wifi_state, sizeof(state->wifi_state), "off");
@@ -238,7 +242,10 @@ static void refresh_wifi(struct topbar_state *state)
     }
     pclose(fp);
 
-    if (strcmp(wpa_state, "INTERFACE_DISABLED") == 0 && access(WIFI_ASLEEP_FILE, F_OK) == 0)
+    if (wpa_state[0] == '\0' && read_first_line(WIFI_ENABLED_FILE, enabled, sizeof(enabled)) &&
+        strcmp(enabled, "0") == 0)
+        snprintf(wpa_state, sizeof(wpa_state), "INTERFACE_DISABLED");
+    else if (strcmp(wpa_state, "INTERFACE_DISABLED") == 0 && access(WIFI_ASLEEP_FILE, F_OK) == 0)
         snprintf(wpa_state, sizeof(wpa_state), "SCANNING");
     if (strcmp(wpa_state, "COMPLETED") == 0) {
         snprintf(state->wifi_state, sizeof(state->wifi_state), "connected");

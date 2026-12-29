@@ -864,7 +864,21 @@ fn main() {
         ("general_profile", Box::new(|ui| { ui.set_settings_view(24); ui.set_profile_index(0); })),
         ("general_users", Box::new(|ui| { ui.set_settings_view(25); ui.set_user_list_index(0); })),
         ("connectivity", Box::new(|ui| { ui.set_settings_selected_index(1); ui.set_settings_view(1); ui.set_connectivity_selected_index(4); })),
+        /* Consoles without some of it (nuubos-capabilities). */
+        ("connectivity_none", Box::new(|ui| {
+            ui.set_settings_open(true);
+            ui.set_wifi_fitted(false); ui.set_bluetooth_fitted(false);
+            ui.set_connectivity_services(gen(&[(&s(ui, 600), "", "", false, 0), (&s(ui, 602), "", "", false, 0)]));
+            ui.set_settings_selected_index(1); ui.set_settings_view(1); ui.set_connectivity_selected_index(6);
+        })),
+        ("connectivity_no_bt", Box::new(|ui| {
+            ui.set_settings_open(true);
+            ui.set_wifi_fitted(true); ui.set_bluetooth_fitted(false);
+            ui.set_connectivity_services(gen(&[(&s(ui, 600), "", "", false, 0), (&s(ui, 602), "", "", false, 0)]));
+            ui.set_settings_selected_index(1); ui.set_settings_view(1); ui.set_connectivity_selected_index(6);
+        })),
         ("connectivity_services", Box::new(|ui| {
+            ui.set_wifi_fitted(true); ui.set_bluetooth_fitted(true);
             ui.set_connectivity_services(gen(&[(&s(ui, 600), "", "root@192.168.5.36", false, 1), (&s(ui, 602), "", "\\\\192.168.5.36\\nuubOS", false, 0),
                 (&s(ui, 603), "", "http://192.168.5.36", false, 0), (&s(ui, 172), "••••-••••-••••", &s(ui, 608), false, -1),
                 (&s(ui, 606), "", &s(ui, 607), false, -1), (&s(ui, 669), &s(ui, 54), &s(ui, 670), true, -1)]));
@@ -985,7 +999,8 @@ fn main() {
         ("system_tv_signal_missing", Box::new(|ui| { ui.set_tv_signal_value(s(ui, 1599).into()); ui.set_tv_signal_detail(s(ui, 1597).replace("{0}", "576i").into()); })),
         /* Short screens (720x480): the fixed offset above leaves the last row below the fold. */
         ("system_tv_signal_scrolled", Box::new(|ui| { ui.set_system_scroll_offset(7); })),
-        ("system_lid_end", Box::new(|ui| { ui.set_system_lid_present(false); ui.set_system_lid_wake(true); ui.set_system_hdmi_5v_supported(false); ui.set_system_hdmi_5v(false); ui.set_system_index(0); ui.set_system_scroll_offset(0); })),
+        ("system_no_hdmi", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(7); ui.set_settings_view(19); ui.set_hdmi_fitted(false); ui.set_system_lid_present(false); ui.set_system_hdmi_5v_supported(false); ui.set_system_index(6); ui.set_system_scroll_offset(3); })),
+        ("system_lid_end", Box::new(|ui| { ui.set_hdmi_fitted(true); ui.set_system_lid_present(false); ui.set_system_lid_wake(true); ui.set_system_hdmi_5v_supported(false); ui.set_system_hdmi_5v(false); ui.set_system_index(0); ui.set_system_scroll_offset(0); })),
         ("power_quick", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_system_hypersleep(false); ui.set_power_index(3); ui.set_power_scroll_offset(0); })),
         ("rumble", Box::new(|ui| { ui.set_settings_open(true); ui.set_cast_available(false); ui.set_settings_selected_index(2); ui.set_rumble_supported(true); ui.set_rumble_mode("light".into()); ui.set_settings_view(10); ui.set_controllers_menu_index(4); ui.set_controllers_menu_scroll_offset(1); })),
         ("power_key", Box::new(|ui| { ui.set_settings_open(true); ui.set_system_hypersleep(true); ui.set_system_power_key_sleep(1); ui.set_settings_selected_index(6); ui.set_settings_view(69); ui.set_power_index(4); ui.set_power_scroll_offset(1); })),
@@ -1622,7 +1637,11 @@ fn main() {
         ui.set_datetime_picker_open(false);
         ui.set_oob_step(3); ui.set_settings_view(31); ui.set_oob_index(2); ui.set_connectivity_wifi_active(false);
     })));
+    scenes.push(("oob_users_no_wifi", Box::new(|ui| {
+        ui.set_wifi_fitted(false); ui.set_oob_step(4); ui.set_settings_view(32);
+    })));
     scenes.push(("oob_users", Box::new(|ui| {
+        ui.set_wifi_fitted(true);
         ui.set_oob_step(4); ui.set_settings_view(32); ui.set_user_count(3); ui.set_user_login_mode("default".into());
         ui.set_default_user_name("Player 1".into()); ui.set_oob_index(5); ui.set_oob_scroll(0);
     })));

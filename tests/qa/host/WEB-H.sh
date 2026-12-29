@@ -38,6 +38,20 @@ for id in $pages; do
     elif [ "$rail" -ne "$want" ]; then qa_bad "#/$id: rail has $rail of $want pages"
     else qa_ok "#/$id loads, rail $rail/$want"; fi
 done
+# A console without Wi-Fi and Bluetooth has no such sections, every other one has.
+port2=$(( port + 2 ))
+FAKE_NO_RADIO=1 python3 -I "$QA_ROOT/lib/fake_web.py" "$www" "$port2" & srv2=$!
+trap 'kill $srv 2>/dev/null; kill $srv2 2>/dev/null' EXIT
+sleep 1
+all="$QA_RUN/logs/web-h-connectivity.html"
+out="$QA_RUN/logs/web-h-noradio"
+timeout 60 "$ch" --no-sandbox --headless --virtual-time-budget=4000 --enable-logging=stderr --v=0 \
+    --user-data-dir="$QA_RUN/web-h-profile-noradio" --dump-dom "http://127.0.0.1:$port2/#/connectivity" > "$out.html" 2> "$out.log"
+if grep -q 'data-key="\(wifi\|wifiwait\)"' "$all" && grep -q 'data-key="\(bt\|btwait\)"' "$all" \
+    && grep -q 'data-key="ssh"' "$out.html" && ! grep -q 'data-key="\(wifi\|wifiwait\|bt\|btwait\)"' "$out.html"; then
+    qa_ok "#/connectivity: Wi-Fi and Bluetooth only on a console that has them"
+else qa_bad "#/connectivity: the sections do not follow what the console has"; fi
+kill $srv2 2>/dev/null
 # The theme editor's start: every theme as a card with its picture, edit
 # and duplicate, and the card that starts from nothing.
 out="$QA_RUN/logs/web-h-gallery"

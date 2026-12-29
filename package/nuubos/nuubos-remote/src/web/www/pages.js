@@ -1239,11 +1239,15 @@ page('connectivity', 'settings', () => C(5, 'Connectivity'), async (path) => {
   if (path[0] === 'keys') return sshKeysPage();
   if (path[0] === 'tailscale') return tailscalePage();
   if (path[0] === 'zerotier') return zerotierPage();
-  const [w, b, r, keys, ts, zt] = await Promise.all([get('wifi').catch(() => null), get('bluetooth').catch(() => null), get('remote'), get('ssh_keys').catch(() => ({})),
+  const [st, w, b, r, keys, ts, zt] = await Promise.all([get('status').catch(() => ({})), get('wifi').catch(() => null), get('bluetooth').catch(() => null), get('remote'), get('ssh_keys').catch(() => ({})),
     get('tailscale').catch(() => ({})), get('zerotier').catch(() => ({}))]);
   const addr = r.address || '';
-  const nodes = [section(C(156, 'WI-FI'), 'device')];
-  if (w) {
+  /* A console without Wi-Fi or Bluetooth (nuubos-capabilities) has no such
+   * section; a USB adapter brings it back. */
+  const noWifi = st['has.wifi'] === '0';
+  const noBt = st['has.bluetooth'] === '0' && !(b && b.present);
+  const nodes = noWifi ? [] : [section(C(156, 'WI-FI'), 'device')];
+  if (noWifi) { /* nothing */ } else if (w) {
     const connected = w.enabled && w.state === 'connected';
     nodes.push(group(
       row({ key: 'wifi', title: C(157, 'Wi-Fi'), toggle: w.enabled, set: (v) => act('wifi.enable', { v }) }),
@@ -1251,8 +1255,8 @@ page('connectivity', 'settings', () => C(5, 'Connectivity'), async (path) => {
         on: () => go('connectivity/wifi') }),
       row({ key: 'saved', title: C(10, 'Saved Networks'), value: w.saved.length + C(225, ' saved'), chevron: true, on: () => go('connectivity/saved') })));
   } else nodes.push(group(row({ key: 'wifiwait', title: C(206, 'Waiting for Wi-Fi service'), disabled: true })));
-  nodes.push(section(C(160, 'BLUETOOTH'), 'device'));
-  if (b && b.present) {
+  if (!noBt) nodes.push(section(C(160, 'BLUETOOTH'), 'device'));
+  if (noBt) { /* nothing */ } else if (b && b.present) {
     const known = b.devices.filter((d) => d.paired);
     nodes.push(group(
       row({ key: 'bt', title: C(161, 'Bluetooth'), toggle: b.powered, set: (v) => act('bt.enable', { v }) }),
@@ -2162,7 +2166,7 @@ async function backupContentPage() {
 /* Release notes in a scrollable sheet, only when asked for. */
 function showNotes(title, lines) {
   openModal(h('div', { class: 'sheet', role: 'dialog', 'aria-label': title }, h('h3', { text: title }),
-    h('div', { class: 'opts notes' }, ...lines.map((l) => h('p', { text: '• ' + l }))),
+    h('div', { class: 'opts notes' }, ...lines.map((l) => h('p', { text: l, class: l === l.toUpperCase() ? 'head' : '' }))),
     button(C(239, 'Close'), () => modalClose(null))), () => {});
 }
 
@@ -2174,9 +2178,10 @@ async function updatePage() {
   const available = on01(u.available), downloaded = on01(u.downloaded);
   const channels = [{ value: 'stable', label: C(986, 'Stable') }, { value: 'rc', label: C(987, 'RC') }, { value: 'nightly', label: C(988, 'Nightly') }];
   const channel = channels.find((c) => c.value === u.channel) || channels[0];
-  /* Release notes: one manifest line, "\\n" = new line, "\\\\" = backslash. */
+  /* Release notes: one manifest line, "\\n" = new line, "\\\\" = backslash. The dot is
+   * for the points of a list only (gameui.rs release_notes). */
   const notes = available ? (u.notes || '').replace(/\\(n|\\)/g, (m, c) => (c === 'n' ? '\n' : '\\'))
-    .split('\n').map((l) => l.trim().replace(/^[-*•]\s*/, '')).filter((l) => l) : [];
+    .split('\n').map((l) => l.trim().replace(/^[-*•]\s*/, '• ')).filter((l) => l && l !== '• ') : [];
   return {
     title: C(651, 'Software Update'), back: 'system', topics: ['update', 'jobs'],
     nodes: [group(

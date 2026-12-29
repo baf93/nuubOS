@@ -168,6 +168,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | NET-1 | N | Wi-Fi associated, IP, DNS, HTTPS fetch to SourceForge and GitHub |
 | NET-2 | R | throughput LAN (host <-> console) both ways, no rtw88/SDIO errors in dmesg during it |
 | NET-3 | S | Wi-Fi soak (`tools/wifi-soak.sh`) 30 min + reconnect after an AP drop (manual) |
+| NET-4 | N | USB radios without one: every dongle driver loads (firmware not tried); the built-in radio taken away and put back: wifid ends and starts wpa_supplicant, the top bar follows, connected again (Reddit, 2026-12-29) |
 | WEB-1 | N | web admin: enable (state saved), 80 -> 308, 443 TLS answers, certificate valid, sign-in with the device credential, restore state |
 | WEB-2 | N | web API: GET every topic, SSE stream sends a first snapshot, static assets load (status 200, CSP header) |
 | WEB-4 | N | Theme Studio round trip on the console: duplicate a colour theme, upload a picture, save, version saved/restored/removed, export holds the picture, delete, import again; the user's theme selected again |
@@ -230,6 +231,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | PWR-9 | N | The HDMI controller is set up again after a sleep (its registers are spoilt first, no TV needed): red picture and unplugged TV unseen, kernel patch 0129 (user, 2026-12-26); the scalers get their coefficients back (red menu, 0133) and the sound goes on (0134), with a TV (2026-12-27) |
 | PWR-10 | N | The console sleeps by itself after the set time, also with a pad whose stick flickers at rest (GitHub #73) |
 | PWR-11 | N | The charging screen's percentage (`nuubos-charge --level` on a copy of the supply's values) is Home's, not the gauge's (Discord, 2026-12-27) |
+| PWR-12 | N | After a sleep without the lifecycle hooks the speaker is still parked (kernel 0140), the light is on (0139), the power LED lit (0204), and the codec runs when the amplifier comes back (user, 2026-12-29); HyperSleep itself needs the power button |
 | PWR-2 | S | sleep/wake x20, HyperSleep, overnight drain (super standby baseline) |
 | AUD-4 | N | volume key held then released: the volume stops with it (0.25 s) |
 | SRC-1 | N | host: fixes that need a commercial game or a BIOS to see are still in the sources, for the renderer in use too (Flycast overlays, Mesa streamed textures, Saturn BIOS, NES borders) |
@@ -254,3 +256,4 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 - Battery guard (run.sh, 2026-12-18): 30 % on battery / 10 % charging, on the percentage the console shows (statusd `battery.percent`, the per-model curve); the gauge's `capacity` is the fallback and is logged as `battery_gauge` in device.txt (it reads ~20 points low on the CubeXX).
 
 - Taking the TV away by software (2026-12-27): `echo off > /sys/class/drm/card0-HDMI-A-1/status; echo change > /sys/class/drm/card0/uevent`, back with `echo on`, then `echo detect` and the uevent. Never `off` then `detect` alone: dw-hdmi keeps its own copy of the force (`dw_hdmi_connector_force()`, not called by `detect`), so its PHY stays off: Home, DRM and the mixer all say the TV is on, both screens are dark. After `on` it no longer watches the receiver sense: restart the console before a hand test. Quick look: `picture=` of PWR-9 (PHY lock 0x6003004 bit 0).
+- 2026-12-29: EMU-2 reads the game's `cpu_step` before the launch (the game could learn the full clock during the run and the check then wanted three images). The fake Syncthing of `sync.py` writes its state whole (it was read half written on a busy PC). `charge-level.sh` holds the mean battery curve's value: it changes with every new model's curve. EMU-22, EMU-23: programs of birdOS in `tests/qa/device/gl-*.c`, `core-tilt.c`.

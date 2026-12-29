@@ -161,7 +161,7 @@ EOF
     # Console-side test tools (tests/qa/device/build.sh), in /tmp for this run only.
     # A tool older than its source is rebuilt first (2026-12-18: UI-10 failed
     # with a uinput-nav from before its new "P" chord, which it ignored).
-    for src in tests/qa/device/qa-sock.c tests/qa/device/evdev-press.c tools/uinput-nav/uinput-nav.c tools/drm-grab/drm-grab.c tools/latency/latency-probe.c; do
+    for src in tests/qa/device/qa-sock.c tests/qa/device/evdev-press.c tests/qa/device/gl-upload.c tests/qa/device/core-tilt.c tools/uinput-nav/uinput-nav.c tools/drm-grab/drm-grab.c tools/latency/latency-probe.c; do
         bin="$REPO/.cache/nuubos/$(basename "$src" .c)"
         if [ -x "$bin" ] && [ "$REPO/$src" -nt "$bin" ]; then
             echo "rebuilding the console test tools ($(basename "$bin") is older than its source)"

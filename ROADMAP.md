@@ -24,7 +24,7 @@ The first stable release. What it can do: [README](README.md#highlights).
 
 | Area | Bug | Status |
 |---|---|---|
-| RG28XX | No picture on some units ([#50](https://github.com/nuubos/nuubOS/issues/50)) | Investigating: waiting for more reports |
+| RG28XX | No picture on some units ([#50](https://github.com/nuubos/nuubOS/issues/50)) | Fixed in 1.1 (RC1, confirmed by a user) |
 | Ports | GPU timeouts and graphics faults in some 3D scenes of native ports ([#44](https://github.com/nuubos/nuubOS/issues/44)) | Fixed in 1.1 (Mesa 26 with fixes for the H700 GPU) |
 | Nintendo DS | Graphics glitches in some games ([#34](https://github.com/nuubos/nuubOS/issues/34)) | Investigating |
 | PSP | With automatic frameskip and a frameskip value, some games run too fast | Investigating |
@@ -71,6 +71,7 @@ in the guide.
 - **Save states**: confirmation before lowering the number of slots, so states in the
   dropped slots are not hidden by surprise (PR
   [#59](https://github.com/nuubos/nuubOS/pull/59)).
+- **USB dongles** for Wi-Fi and Bluetooth, on the consoles that have no radio of their own.
 - **Standalone emulators** next to RetroArch, starting with PSP
   ([#46](https://github.com/nuubos/nuubOS/issues/46)).
 - **Emulator performance and battery life**, system by system (Nintendo DS,
@@ -107,8 +108,6 @@ in the guide.
 - A built-in [RomM](https://romm.app) client: browse and download the games of your own
   server, and sync saves with it. Until then a client can be added as an external
   application.
-- USB dongles for Wi-Fi and Bluetooth: plug one in and use it like the built-in radio,
-  also on consoles that have none. USB network adapters with a cable already work.
 - Wi-Fi between two consoles with no network around: one opens it, the other joins, for
   netplay and link cable games on the go.
 - To be evaluated: optional support for [retroshelf](https://retroshelf.org), a journal of

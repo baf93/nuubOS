@@ -69,17 +69,17 @@ struct battery_estimate {
 };
 
 /*
- * Models without a curve of their own: the mean of the three fitted below.
- * They read alike (within ~50 mV in the lower half for two of them, the
+ * Models without a curve of their own: the mean of the four fitted below.
+ * They read alike (within ~50 mV in the lower half for three of them, the
  * RG40XX V up to 180 mV higher), while a textbook 4.2 V curve, used until
  * nightly 5, read ~5 % at half charge on all of them.
  */
 static const int battery_ocv_curve[][2] = {
-    { 3107, 0 }, { 3367, 5 }, { 3414, 10 }, { 3462, 15 }, { 3506, 20 },
-    { 3535, 25 }, { 3562, 30 }, { 3589, 35 }, { 3618, 40 }, { 3650, 45 },
-    { 3677, 50 }, { 3701, 55 }, { 3734, 60 }, { 3778, 65 }, { 3827, 70 },
-    { 3872, 75 }, { 3920, 80 }, { 3970, 85 }, { 4017, 90 }, { 4061, 95 },
-    { 4115, 100 },
+    { 3108, 0 }, { 3365, 5 }, { 3415, 10 }, { 3463, 15 }, { 3504, 20 },
+    { 3534, 25 }, { 3560, 30 }, { 3585, 35 }, { 3610, 40 }, { 3639, 45 },
+    { 3664, 50 }, { 3688, 55 }, { 3722, 60 }, { 3766, 65 }, { 3816, 70 },
+    { 3864, 75 }, { 3911, 80 }, { 3963, 85 }, { 4011, 90 }, { 4058, 95 },
+    { 4118, 100 },
 };
 
 /*
@@ -174,6 +174,20 @@ static const int battery_curve_rg40xxv[][2] = {
     { 4101, 100 },
 };
 
+/*
+ * Anbernic RG35XX H, fitted the same way on a community log (Discord
+ * laysiege0_04072, 2026-12-29: from Full to the shutdown at 3.07 V, 7.8 h
+ * awake, backlight 60). Two other runs of the same log, not used for it, agree
+ * within 2 and 5 points. Until then the mean read up to 10 points low here.
+ */
+static const int battery_curve_rg35xxh[][2] = {
+    { 3110, 0 }, { 3360, 5 }, { 3417, 10 }, { 3464, 15 }, { 3497, 20 },
+    { 3532, 25 }, { 3553, 30 }, { 3571, 35 }, { 3587, 40 }, { 3605, 45 },
+    { 3624, 50 }, { 3648, 55 }, { 3685, 60 }, { 3732, 65 }, { 3784, 70 },
+    { 3839, 75 }, { 3885, 80 }, { 3943, 85 }, { 3993, 90 }, { 4050, 95 },
+    { 4125, 100 },
+};
+
 #define BATTERY_CURVE(e, c) do { (e)->curve = (c); \
     (e)->curve_n = (int)(sizeof(c) / sizeof((c)[0])); } while (0)
 
@@ -190,6 +204,8 @@ static inline void battery_curve_for_model(struct battery_estimate *e, const cha
         BATTERY_CURVE(e, battery_curve_rg34xxsp);
     else if (strstr(model, "RG40XX V"))
         BATTERY_CURVE(e, battery_curve_rg40xxv);
+    else if (strstr(model, "RG35XX H"))
+        BATTERY_CURVE(e, battery_curve_rg35xxh);
 }
 
 static inline int battery_estimate_percent(const struct battery_estimate *e, double uv)

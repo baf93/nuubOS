@@ -1,0 +1,167 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] drm/sun4i: rgb: switch the light on after the first picture
+
+The encoder, and with it the panel and its backlight, is enabled before the
+planes: the light showed a panel that had not had a picture yet. A panel
+that comes from no power is green then: a green flash at every wake from
+HyperSleep (user, CubeXX, 2026-12-29). The backlight is taken from the panel
+core and switched on at the end of the commit, two frames after the first
+picture; off first, as before.
+
+Signed-off-by: nuubOS
+---
+--- a/drivers/gpu/drm/sun4i/sun4i_rgb.c
++++ b/drivers/gpu/drm/sun4i/sun4i_rgb.c
+@@ -6,8 +6,10 @@
+  * Maxime Ripard <maxime.ripard@free-electrons.com>
+  */
+ 
++#include <linux/backlight.h>
+ #include <linux/clk.h>
+ 
++#include <drm/drm_atomic.h>
+ #include <drm/drm_atomic_helper.h>
+ #include <drm/drm_bridge.h>
+ #include <drm/drm_encoder.h>
+@@ -15,6 +17,7 @@
+ #include <drm/drm_panel.h>
+ #include <drm/drm_print.h>
+ #include <drm/drm_probe_helper.h>
++#include <drm/drm_vblank.h>
+ 
+ #include "sun4i_crtc.h"
+ #include "sun4i_tcon.h"
+@@ -27,6 +30,10 @@
+ 	struct sun4i_tcon	*tcon;
+ 	struct drm_panel	*panel;
+ 	struct drm_bridge	*bridge;
++
++	/* The panel's backlight, driven here and not by the panel core */
++	struct backlight_device	*backlight;
++	bool			light_due;
+ };
+ 
+ static inline struct sun4i_rgb *
+@@ -170,6 +177,7 @@
+ 	if (rgb->panel) {
+ 		drm_panel_prepare(rgb->panel);
+ 		drm_panel_enable(rgb->panel);
++		rgb->light_due = true;
+ 	}
+ }
+ 
+@@ -180,6 +188,8 @@
+ 	DRM_DEBUG_DRIVER("Disabling RGB output\n");
+ 
+ 	if (rgb->panel) {
++		rgb->light_due = false;
++		backlight_disable(rgb->backlight);
+ 		drm_panel_disable(rgb->panel);
+ 		drm_panel_unprepare(rgb->panel);
+ 	}
+@@ -195,6 +205,37 @@
+ 	.mode_valid	= sun4i_rgb_mode_valid,
+ };
+ 
++/*
++ * The end of a commit. The encoder is enabled before the planes are, so a
++ * light switched on by drm_panel_enable() shows a panel that has not had a
++ * picture yet: green after a cold start of the panel. The light comes on
++ * here, once the first pictures have gone out.
++ */
++void sun4i_rgb_commit_done(struct drm_atomic_commit *state)
++{
++	struct drm_connector_state *conn_state;
++	struct drm_connector *connector;
++	int i;
++
++	for_each_new_connector_in_state(state, connector, conn_state, i) {
++		struct sun4i_rgb *rgb;
++
++		if (!conn_state->crtc ||
++		    connector->helper_private != &sun4i_rgb_con_helper_funcs)
++			continue;
++
++		rgb = drm_connector_to_sun4i_rgb(connector);
++		if (!rgb->light_due)
++			continue;
++
++		drm_crtc_wait_one_vblank(conn_state->crtc);
++		drm_crtc_wait_one_vblank(conn_state->crtc);
++		rgb->light_due = false;
++		backlight_enable(rgb->backlight);
++	}
++}
++EXPORT_SYMBOL(sun4i_rgb_commit_done);
++
+ int sun4i_rgb_init(struct drm_device *drm, struct sun4i_tcon *tcon)
+ {
+ 	struct drm_encoder *encoder;
+@@ -220,6 +261,9 @@
+ 					       rgb->panel);
+ 		if (ret)
+ 			return ret;
++
++		rgb->backlight = rgb->panel->backlight;
++		rgb->panel->backlight = NULL;
+ 	}
+ 
+ 	drm_encoder_helper_add(&rgb->encoder,
+--- a/drivers/gpu/drm/sun4i/sun4i_rgb.h
++++ b/drivers/gpu/drm/sun4i/sun4i_rgb.h
+@@ -9,6 +9,11 @@
+ #ifndef _SUN4I_RGB_H_
+ #define _SUN4I_RGB_H_
+ 
++struct drm_atomic_commit;
++struct drm_device;
++struct sun4i_tcon;
++
+ int sun4i_rgb_init(struct drm_device *drm, struct sun4i_tcon *tcon);
++void sun4i_rgb_commit_done(struct drm_atomic_commit *state);
+ 
+ #endif /* _SUN4I_RGB_H_ */
+--- a/drivers/gpu/drm/sun4i/sun4i_framebuffer.c
++++ b/drivers/gpu/drm/sun4i/sun4i_framebuffer.c
+@@ -13,6 +13,7 @@
+ 
+ #include "sun4i_drv.h"
+ #include "sun4i_framebuffer.h"
++#include "sun4i_rgb.h"
+ 
+ static const struct drm_mode_config_funcs sun4i_de_mode_config_funcs = {
+ 	.atomic_check		= drm_atomic_helper_check,
+@@ -20,8 +21,14 @@
+ 	.fb_create		= drm_gem_fb_create,
+ };
+ 
++static void sun4i_de_commit_tail(struct drm_atomic_commit *state)
++{
++	drm_atomic_helper_commit_tail_rpm(state);
++	sun4i_rgb_commit_done(state);
++}
++
+ static const struct drm_mode_config_helper_funcs sun4i_de_mode_config_helpers = {
+-	.atomic_commit_tail	= drm_atomic_helper_commit_tail_rpm,
++	.atomic_commit_tail	= sun4i_de_commit_tail,
+ };
+ 
+ void sun4i_framebuffer_init(struct drm_device *drm)
+--- a/drivers/gpu/drm/panel/panel-mipi.c
++++ b/drivers/gpu/drm/panel/panel-mipi.c
+@@ -532,10 +532,11 @@
+ 	if (err)
+ 		return err;
+ 
+-	if (panel->backlight) {
+-		/* Wait for the picture to be ready before enabling backlight */
+-		msleep(mipi->backlight_delay);
+-	}
++	/*
++	 * Wait for the panel to be ready before the backlight, whoever
++	 * switches it on (sun4i_rgb does, after the first picture).
++	 */
++	msleep(mipi->backlight_delay);
+ 
+ 	return 0;
+ }

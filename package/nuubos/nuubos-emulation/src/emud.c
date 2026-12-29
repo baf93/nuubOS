@@ -115,6 +115,9 @@
 #ifndef RUN_ROOT
 #define RUN_ROOT "/run/nuubos"
 #endif
+#ifndef QUICK_MENU_SHOWN
+#define QUICK_MENU_SHOWN RUN_ROOT "/quick-menu-mapped" /* written once its picture is on the screen */
+#endif
 #define UI_READY RUN_ROOT "/ui-ready"
 #define SOCKET_PATH RUN_ROOT "/emud.sock"
 #define PIDFILE RUN_ROOT "/emud.pid"
@@ -494,6 +497,9 @@ struct session {
 	/* A lifecycle hook waiting for PRE_POWER completion. */
 	int power_client;
 	char power_action[16];
+	/* Until then the sleep waits for the Quick Menu to be on the screen
+	 * (Quick Menu on Sleep); 0: it does not. */
+	long long menu_deadline_ms;
 	/* Screenshot confirmation: a new PNG closed in the screenshot folder. */
 	int shot_fd;
 	long long shot_deadline_ms;
@@ -8003,6 +8009,12 @@ static void finish_power_wait(void)
 		return;
 	if (session.pending != PENDING_NONE)
 		return;
+	/* Else the menu came up after the wake (Discord, TraceFractal
+	 * 2026-12-29): the answer was 50 ms earlier than it, once in three. */
+	if (session.menu_deadline_ms && monotonic_ms() < session.menu_deadline_ms &&
+	    session.state == SESSION_RUNNING && access(QUICK_MENU_SHOWN, F_OK) != 0)
+		return;
+	session.menu_deadline_ms = 0;
 	if (strcmp(session.power_action, "sleep") != 0) {
 		if (session.state == SESSION_RUNNING)
 			request_quit();
@@ -8134,6 +8146,10 @@ static int session_timeout_ms(void)
 	if (session.state == SESSION_RUNNING && session.disc_insert_ms && !session.paused &&
 	    (deadline < 0 || session.disc_insert_ms < deadline))
 		deadline = session.disc_insert_ms;
+	/* Quick Menu on Sleep: a look every 20 ms, a second at most. */
+	if (session.menu_deadline_ms && session.power_client >= 0 &&
+	    session.pending == PENDING_NONE && (deadline < 0 || now + 20 < deadline))
+		deadline = now + 20;
 	if (deadline < 0)
 		return -1;
 	if (deadline <= now)
@@ -8168,6 +8184,8 @@ static void session_timers(void)
 		log_msg("emud: state operation slot %d timed out", session.pending_slot);
 		finish_pending(false);
 	}
+	if (session.menu_deadline_ms && session.power_client >= 0)
+		finish_power_wait();
 	if (session.state == SESSION_EXITING && now >= session.quit_deadline_ms) {
 		if (!session.term_sent) {
 			log_msg("emud: retroarch did not quit, SIGTERM");
@@ -9706,11 +9724,15 @@ static void handle_command(struct client *c, char *line)
 		/* Menu on Sleep: the Quick Menu opens over the game (which it
 		 * pauses) before the console sleeps, so the wake finds it
 		 * waiting. inputd opens it only when it is closed. */
+		session.menu_deadline_ms = 0;
 		if (!strcmp(arg, "sleep") && session.settings.menu_on_sleep &&
 		    session.state == SESSION_RUNNING && !session.menu &&
-		    session.input_fd >= 0 &&
-		    write_all(session.input_fd, "MENU SHOW\n", 10) != 0)
-			log_msg("emud: Quick Menu on sleep to inputd failed");
+		    session.input_fd >= 0) {
+			if (write_all(session.input_fd, "MENU SHOW\n", 10) == 0)
+				session.menu_deadline_ms = monotonic_ms() + 1000;
+			else
+				log_msg("emud: Quick Menu on sleep to inputd failed");
+		}
 		/* Progress is safe before every power action (CLAUDE §20.1):
 		 * in the automatic slot, or with slot rotation in the next slot
 		 * (the quit before restart/poweroff then does not save again);

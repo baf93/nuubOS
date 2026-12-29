@@ -775,8 +775,18 @@ try:
     check('menu on sleep: set', cmd('emud.sock', 'SET\tmenu_on_sleep\t1').startswith('OK')
           and 'menu_on_sleep=1\n' in cmd('emud.sock', 'SETTINGS'))
     check('menu on sleep: bad value refused', cmd('emud.sock', 'SET\tmenu_on_sleep\tyes').startswith('ERR'))
-    check('menu on sleep: Quick Menu shown before the sleep', cmd('emud.sock', 'PRE_POWER\tsleep').startswith('OK')
-          and wait(lambda: 'MENU SHOW' in sleep_lines))
+    # The sleep waits until the menu is on the screen, a second at most.
+    shown = run + '/quick-menu-mapped'
+    late = threading.Timer(0.5, lambda: open(shown, 'w').close())
+    late.start(); began = time.monotonic()
+    ok = cmd('emud.sock', 'PRE_POWER\tsleep').startswith('OK')
+    check('menu on sleep: the sleep waits for the Quick Menu', ok and 'MENU SHOW' in sleep_lines
+          and 0.45 < time.monotonic() - began < 0.9)
+    began = time.monotonic(); cmd('emud.sock', 'PRE_POWER\tsleep')
+    check('menu on sleep: no wait when it is open', time.monotonic() - began < 0.45)
+    os.remove(shown)
+    began = time.monotonic(); ok = cmd('emud.sock', 'PRE_POWER\tsleep').startswith('OK')
+    check('menu on sleep: a menu that never comes does not stop the sleep', ok and 0.9 < time.monotonic() - began < 2)
     del sleep_lines[:]
     check('menu on sleep: not before a restart', cmd('emud.sock', 'PRE_POWER\trestart').startswith('OK')
           and 'MENU SHOW' not in sleep_lines)

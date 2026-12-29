@@ -129,6 +129,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             elif 'id=qa2' in self.path:
                 doc = {'format': 2, 'id': 'qa2', 'name': 'QA2', 'extends': 'nuubos', 'moods': {'main': {'name': 'QA2', 'colors': {'accent': '#22d3ee'}}}}
             body = json.dumps({'json': json.dumps(doc, indent=2)}).encode()
+        if self.path.endswith('/api/get?t=wifi'):
+            body = json.dumps({'enabled': True, 'state': 'connected', 'ssid': 'QA', 'ipv4': '', 'signal': -50, 'wps': False, 'networks': [], 'saved': []}).encode()
+        if self.path.endswith('/api/get?t=bluetooth') and not os.environ.get('FAKE_NO_RADIO'):
+            body = json.dumps({'present': True, 'powered': True, 'devices': []}).encode()
+        if self.path.startswith('/api/get?t=status') and os.environ.get('FAKE_NO_RADIO'):
+            # A console without Wi-Fi and Bluetooth (nuubos-capabilities).
+            body = json.dumps({'has.wifi': '0', 'has.bluetooth': '0'}).encode()
         if self.path.startswith('/api/get?t=library'):
             body = json.dumps(LIBRARY).encode()
         if self.path.startswith('/api/get?t=games'):

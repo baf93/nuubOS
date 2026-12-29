@@ -1,0 +1,50 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] panfrost: a uniform block without a buffer reads zeros
+
+From birdOS (tools/system/mesa-repairs/9-constants.patch), the part that is still
+needed in 26.3.3. A program that draws before it has set the buffer of a uniform
+block got an empty descriptor, address 0: the GPU stopped with a page fault and
+was reset (half a second), and the picture was lost.
+
+Upstream-Status: Pending
+
+---
+--- a/src/gallium/drivers/panfrost/pan_cmdstream.c
++++ b/src/gallium/drivers/panfrost/pan_cmdstream.c
+@@ -1566,15 +1566,33 @@
+       user_ubo_mask_adj = (user_ubo_mask & BITFIELD_MASK(PAN_UBO_SYSVALS)) |
+          ((user_ubo_mask & ~BITFIELD_MASK(PAN_UBO_SYSVALS + 1)) >> 1);
+ 
+-   u_foreach_bit(ubo_adj, user_ubo_mask_adj & buf->enabled_mask) {
++   uint64_t zeros = 0;
++
++   u_foreach_bit(ubo_adj, user_ubo_mask_adj) {
+       unsigned ubo = ubo_adj + (ubo_adj >= sysval_ubo ? 1 : 0);
+ 
+-      size_t usz = buf->cb[ubo_adj].buffer_size;
+-      uint64_t address = 0;
++      size_t usz = (buf->enabled_mask & BITFIELD_BIT(ubo_adj))
++                      ? buf->cb[ubo_adj].buffer_size : 0;
++      uint64_t address;
+ 
+       if (usz > 0) {
+          address =
+             panfrost_map_constant_buffer_gpu(batch, buf, ubo_adj);
++      } else {
++         /* A program may draw before it has set the buffer: it reads zeros,
++          * the GPU must not go to address 0. */
++         if (!zeros) {
++            struct pan_ptr t = pan_pool_alloc_aligned(&batch->pool.base, 16, 16);
++
++            if (!t.cpu)
++               return 0;
++
++            memset(t.cpu, 0, 16);
++            zeros = t.gpu;
++         }
++
++         address = zeros;
++         usz = 16;
+       }
+ 
+       panfrost_emit_ubo(ubos.cpu, ubo, address, usz);

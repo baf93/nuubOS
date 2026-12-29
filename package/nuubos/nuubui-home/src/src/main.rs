@@ -884,6 +884,7 @@ fn open_tv_signal_choice(ui: &HomeWindow) {
 }
 
 fn refresh_system(ui: &HomeWindow) {
+    refresh_fitted(ui);
     refresh_tv_signal(ui, None);
     let weak = ui.as_weak();
     thread::spawn(move || {
@@ -1981,6 +1982,38 @@ pub(crate) fn sectioned_scroll(ui: &HomeWindow, index: i32, count: i32, current:
         offset += 1;
     }
     offset
+}
+
+/* The rows of Connectivity that are there: Wi-Fi (0-2) and Bluetooth (3-5)
+ * only on a console that has them. */
+fn connectivity_rows(count: i32, wifi: bool, bluetooth: bool) -> Vec<i32> {
+    (0..count).filter(|k| match k { 0..=2 => wifi, 3..=5 => bluetooth, _ => true }).collect()
+}
+
+/* What the console has (nuubos-capabilities, from its device tree). Without
+ * the list, or with the device there all the same (a USB one), it is shown. */
+fn fitted(list: &str, name: &str, there: bool) -> bool {
+    there || !list.lines().any(|l| l.strip_prefix(name) == Some("=0"))
+}
+
+pub(crate) fn refresh_fitted(ui: &HomeWindow) {
+    let list = std::fs::read_to_string("/run/nuubos/capabilities").unwrap_or_default();
+    ui.set_wifi_fitted(fitted(&list, "wifi", Path::new("/sys/class/net/wlan0").exists()));
+    ui.set_bluetooth_fitted(fitted(&list, "bluetooth", Path::new("/sys/class/bluetooth/hci0").exists()));
+    ui.set_hdmi_fitted(fitted(&list, "hdmi", false));
+}
+
+#[cfg(test)]
+#[test]
+fn what_is_not_there_is_not_shown() {
+    assert_eq!(connectivity_rows(8, true, true), [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(connectivity_rows(8, true, false), [0, 1, 2, 6, 7]);
+    assert_eq!(connectivity_rows(8, false, false), [6, 7]);
+    let list = "wifi=1\nbluetooth=0\n";
+    assert!(fitted(list, "wifi", false) && !fitted(list, "bluetooth", false));
+    assert!(fitted(list, "bluetooth", true) && fitted("", "bluetooth", false) && fitted(list, "hdmi", false));
+    assert_eq!([oob_next(2, 3, true), oob_next(4, 3, true)], [3, 3]);
+    assert_eq!([oob_next(2, 3, false), oob_next(4, 3, false), oob_next(1, 2, false)], [4, 2, 2]);
 }
 
 fn update_controller_list_scroll(ui: &HomeWindow) {
@@ -3945,7 +3978,10 @@ fn open_network_detail(ui: &HomeWindow, network: WifiNetworkEntry, return_view: 
 /* The rail shows the real page of the focused category: its model first. */
 fn preview_category(ui: &HomeWindow, index: i32) {
     match index {
-        1 => gameui::reset_services(ui),
+        1 => {
+            refresh_fitted(ui);
+            gameui::reset_services(ui);
+        }
         2 => refresh_rumble(ui),
         3 | 4 => {
             ui.set_gaming_index(0);
@@ -5270,7 +5306,8 @@ fn handle_settings_action_inner(
                     ui.set_general_scroll_offset(0);
                     navigate_settings_view(ui, 23);
                 } else if ui.get_settings_selected_index() == 1 {
-                    ui.set_connectivity_selected_index(0);
+                    refresh_fitted(ui);
+                    ui.set_connectivity_selected_index(connectivity_rows(9, ui.get_wifi_fitted(), ui.get_bluetooth_fitted())[0]);
                     ui.set_connectivity_scroll(0);
                     navigate_settings_view(ui, 1);
                     wifi_notice(ui, "");
@@ -5317,9 +5354,12 @@ fn handle_settings_action_inner(
             "menu_up" | "menu_down" => {
                 let count = gameui::services_first(ui) + gameui::service_count();
                 let current = ui.get_connectivity_selected_index();
-                let next = move_model_selection(current, count, if action == "menu_up" { -1 } else { 1 });
-                ui.set_connectivity_selected_index(next);
-                ui.set_connectivity_scroll(sectioned_scroll(ui, next, count, ui.get_connectivity_scroll(), (3, 6, ui.get_conn_split3())));
+                let rows = connectivity_rows(count, ui.get_wifi_fitted(), ui.get_bluetooth_fitted());
+                let at = rows.iter().position(|&k| k >= current).unwrap_or(0) as i32;
+                let next = move_model_selection(at, rows.len() as i32, if action == "menu_up" { -1 } else { 1 });
+                ui.set_connectivity_selected_index(rows.get(next as usize).copied().unwrap_or(0));
+                ui.set_connectivity_scroll(sectioned_scroll(ui, next, rows.len() as i32, ui.get_connectivity_scroll(),
+                    (ui.get_conn_split1(), ui.get_conn_split2(), ui.get_conn_split3())));
                 gameui::services_disarm(ui);
             }
             "menu_confirm" => match ui.get_connectivity_selected_index() {
@@ -6414,7 +6454,13 @@ fn leave_oob(ui:&HomeWindow){
     write_ui_context("home");
 }
 
+/* The Wi-Fi step (3) is only there on a console with Wi-Fi: past it, in the
+ * direction one is going. */
+fn oob_next(from:i32,to:i32,wifi:bool)->i32{if to!=3||wifi{to}else if from>3{2}else{4}}
+
 fn oob_go(ui:&HomeWindow,step:i32){
+    refresh_fitted(ui);
+    let step=oob_next(ui.get_oob_step(),step,ui.get_wifi_fitted());
     ui.set_oob_step(step);
     ui.set_oob_index(0);
     ui.set_oob_scroll(0);

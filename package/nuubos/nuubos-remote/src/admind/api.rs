@@ -149,7 +149,17 @@ pub fn mood() -> Value {
 
 pub fn topic(t: &str, q: &dyn Fn(&str) -> String) -> R {
     Ok(match t {
-        "status" => read_kv_file(&format!("{}/statusd.state", svc::run_dir())),
+        "status" => {
+            let mut v = read_kv_file(&format!("{}/statusd.state", svc::run_dir()));
+            merge(&mut v, read_kv_file(&format!("{}/capabilities", svc::run_dir())), "has.");
+            /* A USB adapter: there after all. */
+            for (has, dev) in [("has.wifi", "net/wlan0"), ("has.bluetooth", "bluetooth/hci0")] {
+                if v[has] == "0" && std::path::Path::new("/sys/class").join(dev).exists() {
+                    v[has] = "1".into();
+                }
+            }
+            v
+        }
         "system" => kv(&sock("systemd", "STATUS")?),
         "audio" => kv(&sock("audiod", "STATUS")?),
         "users" => kv(&sock("usersd", "STATUS")?),

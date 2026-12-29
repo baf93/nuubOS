@@ -1,0 +1,57 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] ASoC: jack: the speaker stays off after a sleep
+
+After every sleep the jack GPIO is looked at again, and the report set every
+pin of the jack anew: "Speaker", switched off by nuubos-audiod for the sleep,
+came on during the resume together with the DAC, a pop at every wake (user,
+CubeXX, 2026-12-29; recorded). A pin is only touched when the jack changes
+for it. The amplifier also waits 100 ms for the DAC that comes up with it.
+
+Signed-off-by: nuubOS
+---
+--- a/sound/soc/soc-jack.c
++++ b/sound/soc/soc-jack.c
+@@ -35,6 +35,7 @@
+ 	struct snd_soc_dapm_context *dapm;
+ 	struct snd_soc_jack_pin *pin;
+ 	unsigned int sync = 0;
++	int old;
+ 
+ 	if (!jack || !jack->jack)
+ 		return;
+@@ -44,6 +45,7 @@
+ 
+ 	mutex_lock(&jack->mutex);
+ 
++	old = jack->status;
+ 	jack->status &= ~mask;
+ 	jack->status |= status & mask;
+ 
+@@ -52,6 +54,14 @@
+ 	list_for_each_entry(pin, &jack->pins, list) {
+ 		int enable = pin->mask & jack->status;
+ 
++		/*
++		 * Nothing changed for this pin (the check after every sleep):
++		 * leave it as user space has set it. A mask of 0 comes from
++		 * snd_soc_jack_add_pins(), for the first state of new pins.
++		 */
++		if (mask && !(pin->mask & (old ^ jack->status)))
++			continue;
++
+ 		if (pin->invert)
+ 			enable = !enable;
+ 
+--- a/sound/soc/sunxi/sun4i-codec.c
++++ b/sound/soc/sunxi/sun4i-codec.c
+@@ -1670,6 +1670,10 @@
+ 	struct snd_soc_card *card = snd_soc_dapm_to_card(w->dapm);
+ 	struct sun4i_codec *scodec = snd_soc_card_get_drvdata(card);
+ 
++	/* The DAC and the line out have just come up: let them settle. */
++	if (SND_SOC_DAPM_EVENT_ON(event))
++		msleep(100);
++
+ 	gpiod_set_value_cansleep(scodec->gpio_pa,
+ 				 !!SND_SOC_DAPM_EVENT_ON(event));
+ 

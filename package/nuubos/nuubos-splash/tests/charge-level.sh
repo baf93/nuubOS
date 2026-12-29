@@ -35,5 +35,5 @@ bat Charging 50 3980000 1500000
 printf 'model=Anbernic RG34XX-SP\nruns=2\nlast_run=x\ncurve=3080,3365,3405,3445,3485,3505,3520,3535,3560,3585,3600,3620,3650,3685,3725,3780,3840,3900,3965,4015,4080\n' > "$T/curve"
 ck "the learned curve" "82 0 100 100" 100 0 "$T/curve"
 printf 'Other\0' > "$T/model"
-ck "another model's learned curve is not used" "74 0 100 100" 100 0 "$T/curve"
+ck "another model's learned curve is not used: the mean one" "75 0 100 100" 100 0 "$T/curve"
 exit $FAIL

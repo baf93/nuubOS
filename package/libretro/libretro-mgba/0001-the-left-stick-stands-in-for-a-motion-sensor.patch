@@ -1,0 +1,37 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] libretro: the left stick stands in for a motion sensor
+
+From birdOS (github.com/danielbuva/birdOS, mgba-tilt.patch). Games with a
+sensor in the cartridge could not be played on a console without one. Read
+only when a game reads its sensor, so nothing changes in other games.
+
+--- a/src/platform/libretro/libretro.c
++++ b/src/platform/libretro/libretro.c
+@@ -2593,12 +2593,27 @@
+ 	tiltY = 0;
+ 	gyroZ = 0;
+ 	_initSensors();
++	/* With no sensor, the left stick stands in (from birdOS). This runs only when
++	 * a game reads its sensor, and reading a stick turns RetroArch's stick-as-D-pad off. */
++	int x = 0;
++	int y = 0;
++	if (!tiltEnabled || !gyroEnabled) {
++		x = inputCallback(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
++		y = inputCallback(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y);
++	}
+ 	if (tiltEnabled) {
+ 		tiltX = sensorGetCallback(0, RETRO_SENSOR_ACCELEROMETER_X) * 3e8f;
+ 		tiltY = sensorGetCallback(0, RETRO_SENSOR_ACCELEROMETER_Y) * -3e8f;
++	} else {
++		/* The reach mGBA's own desktop program gives a stick. */
++		tiltX = x * 0x3800;
++		tiltY = y * 0x3800;
+ 	}
+ 	if (gyroEnabled) {
+ 		gyroZ = sensorGetCallback(0, RETRO_SENSOR_GYROSCOPE_Z) * -5.5e8f;
++	} else {
++		/* Turning speed by the square of the push: fine near the middle, fast at the end. */
++		gyroZ = x * (x < 0 ? -x : x) / 32 * 25;
+ 	}
+ }
+ 

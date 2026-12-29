@@ -4,6 +4,8 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
 #include <net/if.h>
 #include <poll.h>
 #include <signal.h>
@@ -33,6 +35,8 @@
 #define INTERFACES_CONF "/state/network/interfaces"
 #define WIFI_STATE_DIR "/state/network/wifi"
 #define WIFI_PROFILE_DIR WIFI_STATE_DIR "/profiles"
+#define STATUSD_PIDFILE "/run/nuubos/statusd.pid"
+#define STATUS_SERVICE "/etc/init.d/S48nuubos-status"
 #define WIFI_ENABLED_FILE WIFI_STATE_DIR "/enabled"
 #define WIFI_BACKEND_MARKER WIFI_STATE_DIR "/backend-v2"
 #define WPA_CTRL_SOCKET "/var/run/wpa_supplicant/" WIFI_IFACE
@@ -94,6 +98,10 @@ static volatile sig_atomic_t refresh_requested = 0;
 #define LOW_LATENCY_DIR "/run/nuubos/low-latency"
 static volatile sig_atomic_t power_save_dirty = 1;
 static int low_latency_fd = -1;
+/* The radio can come and go (on USB): the kernel's link events, and the index
+ * of wlan0 as last seen, 0 without one (radio_changed()). */
+static int link_fd = -1;
+static unsigned int radio_index;
 static bool scan_results_requested = false;
 /* Own wpa_supplicant control-interface monitor (ATTACH): unlike the
  * `wpa_cli -a` action script it receives every event, including
@@ -281,7 +289,7 @@ static bool open_wake_pipe(void)
  * DHCP lease, stop) or the next scan of an active scan session. */
 static void wait_for_work(DBusConnection *conn, int dbus_fd)
 {
-    struct pollfd fds[4];
+    struct pollfd fds[5];
     nfds_t count = 0;
     int timeout = -1;
     char buf[64];
@@ -314,7 +322,18 @@ static void wait_for_work(DBusConnection *conn, int dbus_fd)
         fds[count].fd = low_latency_fd;
         fds[count++].events = POLLIN;
     }
+    if (link_fd >= 0) {
+        fds[count].fd = link_fd;
+        fds[count++].events = POLLIN;
+    }
     (void)poll(fds, count, timeout);
+    if (link_fd >= 0) {
+        char events[4096];
+
+        /* What they say does not matter: radio_changed() looks. */
+        while (recv(link_fd, events, sizeof(events), MSG_DONTWAIT) > 0)
+            ;
+    }
     if (low_latency_fd >= 0) {
         char events[1024];
         bool changed = false;
@@ -718,6 +737,44 @@ static void set_user_disconnected(bool disconnected)
         (void)close(fd);
 }
 
+/* The top bar and the network time follow wpa_supplicant through statusd's
+ * event listener, which needs a running one: after a start with Wi-Fi off
+ * there was none, and the icon stayed "not connected" once Wi-Fi was turned
+ * on. Its start script attaches it to the new instance. At boot statusd is
+ * not there yet and S44nuubos-wifid does this. */
+static void restart_status_listener(void)
+{
+    pid_t pid;
+
+    if (access(STATUSD_PIDFILE, F_OK) != 0)
+        return;
+    pid = fork();
+    if (pid == 0) {
+        /* Twice: nobody waits for it. */
+        if (fork() == 0) {
+            execl(STATUS_SERVICE, STATUS_SERVICE, "start", (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    while (pid > 0 && waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+        ;
+}
+
+/* The top bar's icon at once: no wpa_supplicant event tells of a radio that is
+ * gone. */
+static void refresh_statusd(void)
+{
+    FILE *f = fopen(STATUSD_PIDFILE, "re");
+    int pid = 0;
+
+    if (f == NULL)
+        return;
+    if (fscanf(f, "%d", &pid) == 1 && pid > 1)
+        (void)kill(pid, SIGUSR1);
+    fclose(f);
+}
+
 static bool ensure_wpa_running(void)
 {
     pid_t pid;
@@ -754,6 +811,7 @@ static bool ensure_wpa_running(void)
     close_wpa_monitor();
     if (!open_wpa_monitor())
         fprintf(stderr, "nuubos-wifid: cannot attach to wpa_supplicant\n");
+    restart_status_listener();
     return true;
 }
 
@@ -1840,6 +1898,57 @@ static bool set_enabled(bool enabled, char *error, size_t error_size)
     return true;
 }
 
+/* wlan0 as the user left Wi-Fi: on with its wpa_supplicant, or down. */
+static void start_radio(void)
+{
+    char *link_up[] = {"ip", "link", "set", WIFI_IFACE, "up", NULL};
+    char *link_down[] = {"ip", "link", "set", WIFI_IFACE, "down", NULL};
+
+    if (!read_enabled_preference()) {
+        (void)run_quiet(link_down);
+        return;
+    }
+    (void)run_quiet(link_up);
+    if (ensure_wpa_running())
+        apply_sae_pwe();
+}
+
+static void watch_links(void)
+{
+    struct sockaddr_nl addr = { .nl_family = AF_NETLINK, .nl_groups = RTMGRP_LINK };
+
+    link_fd = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_ROUTE);
+    if (link_fd >= 0 && bind(link_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(link_fd);
+        link_fd = -1;
+    }
+}
+
+/* A USB radio plugged in, pulled out, or back after a sleep (another index):
+ * wpa_supplicant and the DHCP client belong to the one that was there. */
+static void radio_changed(void)
+{
+    unsigned int index = if_nametoindex(WIFI_IFACE);
+    char output[128];
+    char *const terminate[] = {"wpa_cli", "-i", WIFI_IFACE, "terminate", NULL};
+
+    if (index == radio_index)
+        return;
+    fprintf(stderr, "nuubos-wifid: " WIFI_IFACE " %s\n", index ? "is here" : "is gone");
+    if (radio_index) {
+        stop_dhcp();
+        (void)run_capture(terminate, output, sizeof(output));
+        close_wpa_monitor();
+        for (int i = 0; i < 20 && access(WPA_CTRL_SOCKET, F_OK) == 0; i++)
+            usleep(50000);
+    }
+    radio_index = index;
+    if (index)
+        start_radio(); /* with statusd's event listener */
+    refresh_statusd();
+    refresh_requested = 1;
+}
+
 static bool request_scan(char *error, size_t error_size)
 {
     char output[256];
@@ -2817,15 +2926,9 @@ int main(void)
 
     migrate_legacy_network();
 
-    if (read_enabled_preference()) {
-        char *link_up[] = {"ip", "link", "set", WIFI_IFACE, "up", NULL};
-        (void)run_quiet(link_up);
-        if (ensure_wpa_running())
-            apply_sae_pwe();
-    } else {
-        char *link_down[] = {"ip", "link", "set", WIFI_IFACE, "down", NULL};
-        (void)run_quiet(link_down);
-    }
+    watch_links();
+    radio_index = if_nametoindex(WIFI_IFACE);
+    start_radio();
 
     conn = dbus_bus_get(DBUS_BUS_SYSTEM, &error);
     if (conn == NULL) {
@@ -2886,6 +2989,7 @@ int main(void)
             dbus_message_unref(message);
         }
         drain_wpa_monitor(conn);
+        radio_changed();
 
         if (refresh_requested) {
             struct wifi_state next;

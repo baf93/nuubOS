@@ -1,0 +1,5 @@
+# USB Wi-Fi adapters that first show up as a disc with their Windows driver:
+# ejected, they come back as the adapter (usb_modeswitch's "StandardEject").
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0bda", ATTR{idProduct}=="1a2b", RUN+="/usr/lib/nuubos/nuubos-dongle-eject $devnode"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0e8d", ATTR{idProduct}=="2870", RUN+="/usr/lib/nuubos/nuubos-dongle-eject $devnode"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="148f", ATTR{idProduct}=="2878", RUN+="/usr/lib/nuubos/nuubos-dongle-eject $devnode"
