@@ -26,7 +26,7 @@ ISHA="$(sha256sum < "$T/system.img" | cut -d' ' -f1)"; ISIZE="$(wc -c < "$T/syst
 openssl genpkey -algorithm ed25519 -out "$T/key.pem" 2>/dev/null
 manifest() # CHANNEL SERIAL FILE
 {
-    printf 'format=2\nchannel=%s\nversion=0.6\nserial=%s\nbuild=test\npayload=v0.6-200/nuubos-system-0.6.img.gz\nsize=%s\nsha256=%s\nimage_size=%s\nimage_sha256=%s\nnotes=- First item\\n- Second \\\\ item\n' \
+    printf 'format=2\n'"${PLATFORM_LINE:-}"'channel=%s\nversion=0.6\nserial=%s\nbuild=test\npayload=v0.6-200/nuubos-system-0.6.img.gz\nsize=%s\nsha256=%s\nimage_size=%s\nimage_sha256=%s\nnotes=- First item\\n- Second \\\\ item\n' \
         "$1" "$2" "$SIZE" "$SHA" "$ISIZE" "$ISHA" > "$3"
     openssl pkeyutl -sign -inkey "$T/key.pem" -rawin -in "$3" -out "$3.sig"
 }
@@ -245,6 +245,18 @@ ck "platform: kernel not written, not tried" 'echo "$OUT" | grep -qx "@error sto
 rm "$T/platform.fail"; : > "$T/platform.log"
 ck "platform: hears of the start, safe mode too" '[ "$(A confirm)" = OK ] && A up && [ "$(tr "\n" , < "$T/platform.log")" = "confirm,up," ]'
 rm "$T/platform-boot"; ck "no platform-boot: nothing" 'A up'
+# Another chip: its own channels, never an update of another one.
+cc_updatectl "$T/updatectl-other" -DUPDATE_PUBKEY_HEX="\"$PUB\"" -DROUTE_FILE="\"$T/route\"" -DUPDATE_PLATFORM='"other"' || exit 1
+O="$T/updatectl-other"; rm -f "$U/manifest" "$U/manifest.sig"
+ck "another platform: the H700's channels are not its own" '[ "$($O check)" = "OK none" ]'
+mkdir -p "$W/channel-nightly-other"; manifest nightly 200 "$W/channel-nightly-other/nuubos-update.manifest"
+ck "another platform: a manifest without the name is not taken" '[ "$($O check)" = "OK none" ]'
+PLATFORM_LINE='platform=other\n' manifest nightly 200 "$W/channel-nightly-other/nuubos-update.manifest"
+ck "another platform: its own update" '$O check | grep -q "OK available 0.6"'
+ck "the H700 does not take it, even from the disk" '$C status | grep -q "available=0"'
+PLATFORM_LINE='platform=h700\n' manifest nightly 200 "$W/channel-nightly/nuubos-update.manifest"
+ck "the H700 takes one that names it" '$C check | grep -q "OK available"'
+rm -rf "$W/channel-nightly-other"; manifest nightly 200 "$W/channel-nightly/nuubos-update.manifest"
 # Daily automatic check: notifies a new release once, at most once a day.
 : > "$T/notified.log"
 mkdir -p "$R/run"; rm -f "$R/state/update/notified" "$R/state/update/last-check" "$U/manifest"

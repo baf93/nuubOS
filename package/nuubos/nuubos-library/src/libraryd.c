@@ -96,6 +96,15 @@
 #define SYSTEM_APPS_DIR SHARE_ROOT "/applications"
 #define USER_APPS_DIR USERDATA_ROOT "/applications"
 #define PICO8_DIR USERDATA_ROOT "/bios/pico-8"
+/* What can start a game (systems_without_emulator()). */
+#ifndef LIB_ROOT
+#define LIB_ROOT "/usr/lib"
+#endif
+#ifndef PORTSD
+#define PORTSD "/usr/sbin/nuubos-portsd"
+#endif
+#define CORES_CONF SHARE_ROOT "/emulation/cores.conf"
+#define SYSTEMS_OFF RUN_ROOT "/systems-off"
 /* Games card (docs/dev/platform.md "SD2 = games card"): nuubos-storagectl
  * publishes its ROM folder; its games are catalogued as "sd2:<path>".
  * ':' never occurs in a USERDATA path (exFAT forbids it). */
@@ -133,6 +142,8 @@ struct system_def {
 	 * the system itself for every other system. */
 	int base;
 	bool variant;
+	/* No emulator for it on this console: no folder, no games. */
+	bool off;
 };
 
 struct game {
@@ -754,6 +765,107 @@ static void load_registry(void)
 	log_msg("registry: %d systems", system_count);
 }
 
+static bool emulator_file(const char *fmt, const char *core)
+{
+	char path[PATH_MAX];
+	int n = snprintf(path, sizeof(path), fmt, core);
+
+	return n > 0 && (size_t)n < sizeof(path) && access(path, F_OK) == 0;
+}
+
+/* The systems named by the SYSTEMS= line of every emulator.conf in a folder
+ * (the bundled emulators' and the user's), appended as ",id,id,". */
+static void emulator_systems(const char *root, char *out, size_t size)
+{
+	DIR *dir = opendir(root);
+	struct dirent *de;
+
+	if (!dir)
+		return;
+	while ((de = readdir(dir)) != NULL) {
+		char path[PATH_MAX], line[512];
+		FILE *fp;
+
+		if (de->d_name[0] == '.' || !pathf(path, sizeof(path), "%s/%s/emulator.conf", root, de->d_name) ||
+		    !(fp = fopen(path, "r")))
+			continue;
+		while (fgets(line, sizeof(line), fp)) {
+			size_t len = strlen(out);
+
+			trim(line);
+			if (strncmp(line, "SYSTEMS=", 8))
+				continue;
+			for (char *c = line + 8; *c; c++)
+				if (*c == ' ' || *c == ';' || *c == '"')
+					*c = ',';
+			if (len + strlen(line + 8) + 3 < size)
+				snprintf(out + len, size - len, ",%s,", line + 8);
+		}
+		fclose(fp);
+	}
+	closedir(dir);
+}
+
+/*
+ * One registry for every console, but not every console has an emulator for
+ * every system (no 3D chip: no PSP). A system with no core here (cores.conf),
+ * neither bundled nor downloaded, and no emulator of the user's is off: no
+ * folder of its own and none of its games in the lists. The folder keeps its
+ * meaning, so a card that comes from another console does not get its PSP
+ * discs listed as something else. SYSTEMS_OFF tells the others. Looked at
+ * again at every scan: a new core or emulator brings it back.
+ */
+static void systems_without_emulator(void)
+{
+	static char on[8192];
+	struct strbuf list = { 0 };
+	char line[768];
+	FILE *fp = fopen(CORES_CONF, "r");
+
+	for (int i = 0; i < system_count; i++)
+		systems[i].off = false;
+	if (!fp)
+		return;
+	on[0] = '\0';
+	if (access(PORTSD, F_OK) == 0)
+		copy_text(on, sizeof(on), ",ports,");
+	emulator_systems(SHARE_ROOT "/emulators", on, sizeof(on));
+	emulator_systems(USERDATA_ROOT "/emulators", on, sizeof(on));
+	while (fgets(line, sizeof(line), fp)) {
+		char *cores, *save = NULL;
+		size_t len = strlen(on);
+
+		trim(line);
+		if (line[0] == '#' || !(cores = strchr(line, '|')))
+			continue;
+		*cores++ = '\0';
+		cores[strcspn(cores, "|")] = '\0';
+		for (char *c = strtok_r(cores, ",", &save); c; c = strtok_r(NULL, ",", &save)) {
+			if (!emulator_file(LIB_ROOT "/libretro/%s_libretro.so", c) &&
+			    !emulator_file(LIB_ROOT "/nuubos/standalone/%s", c) &&
+			    !emulator_file(USERDATA_ROOT "/retroarch/cores/%s_libretro.so", c))
+				continue;
+			if (len + strlen(line) + 3 < sizeof(on))
+				snprintf(on + len, sizeof(on) - len, ",%s,", line);
+			break;
+		}
+	}
+	fclose(fp);
+	for (int i = 0; i < system_count; i++) {
+		char id[32];
+
+		snprintf(id, sizeof(id), ",%s,", BASE_ID(i));
+		systems[i].off = !strstr(on, id);
+		if (systems[i].off && !systems[i].variant)
+			sb_append(&list, "%s\n", systems[i].id);
+	}
+	if (list.len)
+		write_atomic(SYSTEMS_OFF, list.data, list.len);
+	else
+		unlink(SYSTEMS_OFF);
+	free(list.data);
+}
+
 /* One folder per registered system, so users see a tidy layout; ROMs may
  * also be dropped anywhere under roms/ (EPIC-012 storage layout). */
 static void ensure_rom_dirs(void)
@@ -763,7 +875,7 @@ static void ensure_rom_dirs(void)
 	if (mkdir(ROMS_ROOT, 0755) != 0 && errno != EEXIST)
 		return;
 	for (int i = 0; i < system_count; i++)
-		if (!systems[i].variant && pathf(path, sizeof(path), ROMS_ROOT "/%s", systems[i].dir))
+		if (!systems[i].variant && !systems[i].off && pathf(path, sizeof(path), ROMS_ROOT "/%s", systems[i].dir))
 			mkdir(path, 0755);
 }
 
@@ -1711,13 +1823,10 @@ static int classify(const char *rel, const char *name, int folder_sys)
 
 
 	if (folder_sys >= 0)
-		return system_accepts(folder_sys, name) ? folder_sys : -1;
-	sys = system_by_extension(name);
-	if (sys >= 0)
-		return sys;
-	if (sys == -2)
-		return sniff_system(rel);
-	return -1;
+		sys = system_accepts(folder_sys, name) ? folder_sys : -1;
+	else if ((sys = system_by_extension(name)) == -2)
+		sys = sniff_system(rel);
+	return sys >= 0 && !systems[sys].off ? sys : -1;
 }
 
 /*
@@ -2242,7 +2351,7 @@ static void load_catalog(void)
 			continue;
 		sys = system_by_id(f[1]);
 		/* A system removed from the registry keeps no visible games. */
-		if (sys < 0)
+		if (sys < 0 || systems[sys].off)
 			continue;
 		g = add_game();
 		copy_text(g->id, sizeof(g->id), f[0]);
@@ -2428,6 +2537,8 @@ static void start_scan(void)
 	}
 	refresh_sd2_root();
 	refresh_ports_root();
+	systems_without_emulator();
+	ensure_rom_dirs();
 	if (pthread_create(&scan_thread, NULL, scan_main, NULL) != 0) {
 		log_msg("scan thread failed: %s", strerror(errno));
 		return;
@@ -4555,6 +4666,7 @@ int main(void)
 
 	mkdir_p(ACTIVE_DIR);
 	load_registry();
+	systems_without_emulator();
 	ensure_rom_dirs();
 	load_catalog();
 	load_apps();

@@ -23,10 +23,15 @@ NUUBOS_UPDATE_PUBKEY = $(shell tr -d ' \n' < $(BR2_EXTERNAL_NUUBOS_PATH)/board/n
 # `compile.sh NUUBOS_UPDATE_DEFAULT_CHANNEL=rc|stable nuubos-update-rebuild all`.
 NUUBOS_UPDATE_DEFAULT_CHANNEL ?= nightly
 
+# The platform's folder name (board/nuubos/platform/NAME): each has its own
+# channels, "channel-nightly" for the H700, "channel-nightly-NAME" otherwise.
+NUUBOS_UPDATE_PLATFORM = $(notdir $(patsubst %/rootfs-overlay,%,$(filter $(BR2_EXTERNAL_NUUBOS_PATH)/board/nuubos/platform/%,$(call qstrip,$(BR2_ROOTFS_OVERLAY)))))
+
 define NUUBOS_UPDATE_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-format-truncation \
 		-DUPDATE_PUBKEY_HEX='"$(NUUBOS_UPDATE_PUBKEY)"' \
+		-DUPDATE_PLATFORM='"$(or $(NUUBOS_UPDATE_PLATFORM),h700)"' \
 		-DUPDATE_DEFAULT_CHANNEL='"$(NUUBOS_UPDATE_DEFAULT_CHANNEL)"' \
 		$(@D)/updatectl.c -o $(@D)/nuubos-updatectl -lcurl -lsodium -lz
 endef

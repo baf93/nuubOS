@@ -176,6 +176,8 @@ pub fn topic(t: &str, q: &dyn Fn(&str) -> String) -> R {
          * and file types (upload targets, also systems without games). */
         "systems" => {
             let text = fs::read_to_string(format!("{}/usr/share/nuubos/systems.conf", crate::root())).unwrap_or_default();
+            /* Those with no emulator on this console (libraryd). */
+            let off = fs::read_to_string(format!("{}/run/nuubos/systems-off", crate::root())).unwrap_or_default();
             let list: Vec<Value> = text
                 .lines()
                 .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
@@ -183,7 +185,7 @@ pub fn topic(t: &str, q: &dyn Fn(&str) -> String) -> R {
                     let f: Vec<&str> = l.split('|').collect();
                     /* Regional and hack folders (8th field: the parent) are
                      * no upload target of their own. */
-                    (f.len() >= 6 && f.get(7).map_or(true, |p| p.trim().is_empty())).then(|| json!({ "id": f[0], "name": f[1], "folder": f[2], "extensions": f[3], "color": f[5],
+                    (f.len() >= 6 && !off.lines().any(|o| o == f[0]) && f.get(7).map_or(true, |p| p.trim().is_empty())).then(|| json!({ "id": f[0], "name": f[1], "folder": f[2], "extensions": f[3], "color": f[5],
                         "aliases": f.get(6).copied().unwrap_or("") }))
                 })
                 .collect();

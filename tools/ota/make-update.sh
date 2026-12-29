@@ -39,7 +39,11 @@ if [ -n "$NOTES_FILE" ]; then
     NOTES="$(sed 's/\\/\\\\/g' "$NOTES_FILE" | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }')"
 fi
 case "$CHANNEL" in stable|rc|nightly) ;; *) echo "[FAIL] channel must be stable, rc or nightly" >&2; exit 2 ;; esac
-IMAGES="$ROOT/output/h700/images"
+# NUUBOS_PLATFORM (default h700): each platform has its own channels; the
+# H700's names are the ones from before there were others.
+PLATFORM="${NUUBOS_PLATFORM:-h700}"
+SUFFIX=""; [ "$PLATFORM" = h700 ] || SUFFIX="-$PLATFORM"
+IMAGES="$ROOT/output/$PLATFORM/images"
 IMG="$IMAGES/rootfs.ext4"; TAR="$IMAGES/rootfs.tar"
 [ -f "$IMG" ] && [ -f "$TAR" ] || { echo "[FAIL] $IMG or $TAR missing: run a full image build" >&2; exit 1; }
 SERIAL="$(tar -xOf "$TAR" ./usr/share/nuubos/build-serial 2>/dev/null | tr -d ' \n')"
@@ -61,17 +65,17 @@ IMAGE_CHANNEL="$(tar -xOf "$TAR" ./usr/share/nuubos/release-channel 2>/dev/null 
 BUILD="$(tar -xOf "$TAR" ./usr/share/nuubos/build-id 2>/dev/null | tr -d ' \n')"
 case "$BUILD" in *-dirty) echo "[FAIL] the image was built from a dirty tree ($BUILD)" >&2; exit 1 ;; esac
 TAG="v$VERSION"
-PAYLOAD="nuubos-system-$VERSION.img.gz"
-mkdir -p "$OUT/$TAG" "$OUT/channel-$CHANNEL" || exit 1
+PAYLOAD="nuubos-system$SUFFIX-$VERSION.img.gz"
+mkdir -p "$OUT/$TAG" "$OUT/channel-$CHANNEL$SUFFIX" || exit 1
 echo "Compressing the system image..."
 IMAGE_SHA="$(sha256sum < "$IMG" | cut -d' ' -f1)"
 gzip -9 -n -c "$IMG" > "$OUT/$TAG/$PAYLOAD" || exit 1
 SHA="$(sha256sum < "$OUT/$TAG/$PAYLOAD" | cut -d' ' -f1)"
 SIZE="$(stat -c %s "$OUT/$TAG/$PAYLOAD")"
-M="$OUT/channel-$CHANNEL/nuubos-update.manifest"
-printf 'format=2\nchannel=%s\nversion=%s\nserial=%s\nbuild=%s\npayload=%s/%s\nsize=%s\nsha256=%s\nimage_size=%s\nimage_sha256=%s\nnotes=%s\nsources=%s\n' \
-    "$CHANNEL" "$VERSION" "$SERIAL" "$BUILD" "$TAG" "$PAYLOAD" "$SIZE" "$SHA" "$IMAGE_SIZE" "$IMAGE_SHA" "$NOTES" "$SOURCES" > "$M"
+M="$OUT/channel-$CHANNEL$SUFFIX/nuubos-update.manifest"
+printf 'format=2\nplatform=%s\nchannel=%s\nversion=%s\nserial=%s\nbuild=%s\npayload=%s/%s\nsize=%s\nsha256=%s\nimage_size=%s\nimage_sha256=%s\nnotes=%s\nsources=%s\n' \
+    "$PLATFORM" "$CHANNEL" "$VERSION" "$SERIAL" "$BUILD" "$TAG" "$PAYLOAD" "$SIZE" "$SHA" "$IMAGE_SIZE" "$IMAGE_SHA" "$NOTES" "$SOURCES" > "$M"
 python3 "$KEYTOOL" sign "$M" "$M.sig" || exit 1
-printf 'TAG=%s\nCHANNEL=%s\nVERSION=%s\nPAYLOAD=%s\n' "$TAG" "$CHANNEL" "$VERSION" "$PAYLOAD" > "$OUT/release.env"
+printf 'TAG=%s\nCHANNEL=%s\nSUFFIX=%s\nVERSION=%s\nPAYLOAD=%s\n' "$TAG" "$CHANNEL" "$SUFFIX" "$VERSION" "$PAYLOAD" > "$OUT/release.env"
 if [ -n "$NOTES_FILE" ]; then cp "$NOTES_FILE" "$OUT/release-notes.txt"; else rm -f "$OUT/release-notes.txt"; fi
 echo "[PASS] $OUT: $TAG/$PAYLOAD ($SIZE bytes), channel $CHANNEL manifest signed"

@@ -63,6 +63,8 @@ define NUUBOS_EMULATION_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/nuubos/emulators/pocketnative/emulator.conf
 	$(INSTALL) -D -m 0755 $(@D)/emulators/pocketnative/launch.sh \
 		$(TARGET_DIR)/usr/share/nuubos/emulators/pocketnative/launch.sh
+	# its engine is 64-bit
+	$(if $(BR2_aarch64),,rm -rf $(TARGET_DIR)/usr/share/nuubos/emulators/pocketnative)
 	$(INSTALL) -D -m 0755 $(@D)/50-emulation \
 		$(TARGET_DIR)/usr/lib/nuubos/lifecycle-hooks/pre-power.d/50-emulation
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-biosctl $(TARGET_DIR)/usr/bin/nuubos-biosctl

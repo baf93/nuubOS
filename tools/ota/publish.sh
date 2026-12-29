@@ -28,7 +28,7 @@ command -v gh >/dev/null || { echo "[FAIL] GitHub CLI (gh) not installed" >&2; e
 # host of nightly and RC releases too (pre-releases), listed in the signed
 # sources= of the manifest (make-update.sh), so SourceForge being down no
 # longer blocks a release. tools/ota/publish-all.sh publishes on both.
-M="$OUT/channel-$CHANNEL/nuubos-update.manifest"
+M="$OUT/channel-$CHANNEL$SUFFIX/nuubos-update.manifest"
 [ -f "$OUT/$TAG/$PAYLOAD" ] && [ -f "$M" ] && [ -f "$M.sig" ] || { echo "[FAIL] $OUT is incomplete" >&2; exit 1; }
 COMMIT="$(git -C "$(dirname "$0")/../.." rev-parse HEAD)"
 PRE=""; [ "$CHANNEL" = stable ] || PRE="--prerelease"
@@ -48,10 +48,10 @@ else
     gh release create "$TAG" $ASSETS --repo "$REPO" --target "$COMMIT" $PRE \
         --title "${NUUBOS_RELEASE_TITLE:-nuubOS $VERSION}" "$@" || exit 1
 fi
-if ! gh release view "channel-$CHANNEL" --repo "$REPO" >/dev/null 2>&1; then
-    gh release create "channel-$CHANNEL" --repo "$REPO" --target "$COMMIT" --prerelease --latest=false \
+if ! gh release view "channel-$CHANNEL$SUFFIX" --repo "$REPO" >/dev/null 2>&1; then
+    gh release create "channel-$CHANNEL$SUFFIX" --repo "$REPO" --target "$COMMIT" --prerelease --latest=false \
         --title "Update channel: $CHANNEL" \
         --notes "OTA pointer for nuubOS devices on the $CHANNEL channel: always the current signed manifest. Not a download." || exit 1
 fi
-gh release upload "channel-$CHANNEL" "$M" "$M.sig" --repo "$REPO" --clobber || exit 1
+gh release upload "channel-$CHANNEL$SUFFIX" "$M" "$M.sig" --repo "$REPO" --clobber || exit 1
 echo "[PASS] $TAG published, channel $CHANNEL points to it"
