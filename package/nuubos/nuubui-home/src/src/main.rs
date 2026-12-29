@@ -2100,6 +2100,10 @@ fn audio_socket_command(command: &str) -> std::io::Result<String> {
 }
 
 fn play_ui_sound(action: &str) {
+    /* The steps of one page jump: its sound was the first. */
+    if PAGING.with(|p| p.get()) {
+        return;
+    }
     let cue = match action {
         "menu_confirm" => Some("select"),
         "menu_back" => Some("back"),
@@ -3973,7 +3977,7 @@ fn controllers_menu_rows(ui: &HomeWindow) -> i32 {
 }
 
 thread_local! {
-    /* A page step (L2/R2) in progress: lists stop at their ends instead
+    /* A page step (L1/R1) in progress: lists stop at their ends instead
      * of wrapping, and the steps make no sound of their own. */
     static PAGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -4043,15 +4047,45 @@ pub(crate) fn flash_list_position(ui: &HomeWindow, index: i32, count: i32, visib
  * Game Settings, PortMaster, ...): afterwards the position chip of the
  * list it moved, as handle_settings_action does for Settings (nightly 3:
  * the chip showed only in the Settings router's lists). */
-fn routed(ui: &HomeWindow, action: &str, f: impl FnOnce()) {
-    LIST_POS.with(|p| p.set(None));
-    f();
-    if !PAGING.with(|p| p.get()) {
-        show_list_position(ui, action);
+fn routed(ui: &HomeWindow, action: &str, f: impl Fn(&str)) {
+    if matches!(action, "page_prev" | "page_next") {
+        page_routed_list(ui, action, f);
+        return;
     }
+    LIST_POS.with(|p| p.set(None));
+    f(action);
+    show_list_position(ui, action);
 }
 
-/* L2/R2 in a Settings list (Discord 2026-12-10, TraceFractal: a faster way
+/* L1/R1 in an app's list (Files, Game Settings, Moonlight, Netplay...;
+ * Discord TraceFractal 1580621582047379516): the same page step as in
+ * Settings, made of the app's own up/down. The first step tells how many
+ * rows that list shows; where nothing is a list it is the only one. */
+fn page_routed_list(ui: &HomeWindow, action: &str, f: impl Fn(&str)) {
+    /* Not over a keyboard, picker or dialog: those own the input. */
+    if ui.get_settings_view() == 6 || ui.get_avatar_picker_open() || ui.get_settings_dialog_open()
+        || ui.get_datetime_picker_open() || ui.get_notes_open() {
+        return;
+    }
+    let step = if action == "page_prev" { "menu_up" } else { "menu_down" };
+    play_ui_sound(step);
+    LIST_POS.with(|p| p.set(None));
+    PAGING.with(|p| p.set(true));
+    f(step);
+    let rows = match LIST_POS.with(|p| p.get()) {
+        Some((_, _, own)) if own > 0 => own,
+        Some(_) if ui.get_settings_choice_open() => ui.get_settings_choice_visible_rows(),
+        Some(_) => ui.get_settings_list_visible_rows(),
+        None => 1,
+    };
+    for _ in 1..rows {
+        f(step);
+    }
+    PAGING.with(|p| p.set(false));
+    show_list_position(ui, action);
+}
+
+/* L1/R1 in a Settings list (Discord 2026-12-10, TraceFractal: a faster way
  * through long lists, as in the game list): one screen of rows up or down,
  * stopping at the first or last row. Every list moves through
  * move_model_selection, so the steps are its own up/down. */
@@ -5111,9 +5145,7 @@ fn handle_settings_action_inner(
         beacon::action(ui, action);
         return;
     }
-    if !PAGING.with(|p| p.get()) {
-        play_ui_sound(action);
-    }
+    play_ui_sound(action);
     let view = ui.get_settings_view();
     if ui.get_datetime_picker_open(){datetime::action(ui,action);return;}
     if ui.get_notes_open() {
@@ -6007,14 +6039,15 @@ fn route_input_action(
         if matches!(
             action,
             "menu_up" | "menu_down" | "menu_left" | "menu_right" |
-            "menu_confirm" | "menu_back" | "face_north" | "face_west"
+            "menu_confirm" | "menu_back" | "face_north" | "face_west" |
+            "page_prev" | "page_next"
         ) {
             let action = action.to_owned();
             let weak = weak.clone();
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    routed(&ui, &action, || findui::handle_action(&ui, &action, &settings_active));
+                    routed(&ui, &action, |a| findui::handle_action(&ui, a, &settings_active));
                 }
             });
         }
@@ -6025,14 +6058,15 @@ fn route_input_action(
         if matches!(
             action,
             "menu_up" | "menu_down" | "menu_left" | "menu_right" |
-            "menu_confirm" | "menu_back" | "face_north" | "face_west"
+            "menu_confirm" | "menu_back" | "face_north" | "face_west" |
+            "page_prev" | "page_next"
         ) {
             let action = action.to_owned();
             let weak = weak.clone();
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    routed(&ui, &action, || webui::handle_action(&ui, &action, &settings_active));
+                    routed(&ui, &action, |a| webui::handle_action(&ui, a, &settings_active));
                 }
             });
         }
@@ -6050,7 +6084,7 @@ fn route_input_action(
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    routed(&ui, &action, || mediaui::handle_action(&ui, &action, &settings_active));
+                    routed(&ui, &action, |a| mediaui::handle_action(&ui, a, &settings_active));
                 }
             });
         }
@@ -6061,14 +6095,15 @@ fn route_input_action(
         if matches!(
             action,
             "menu_up" | "menu_down" | "menu_left" | "menu_right" |
-            "menu_confirm" | "menu_back" | "face_north" | "face_west" | "select"
+            "menu_confirm" | "menu_back" | "face_north" | "face_west" | "select" |
+            "page_prev" | "page_next"
         ) {
             let action = action.to_owned();
             let weak = weak.clone();
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    routed(&ui, &action, || filesui::handle_action(&ui, &action, &settings_active));
+                    routed(&ui, &action, |a| filesui::handle_action(&ui, a, &settings_active));
                 }
             });
         }
@@ -6079,14 +6114,15 @@ fn route_input_action(
         if matches!(
             action,
             "menu_up" | "menu_down" | "menu_left" | "menu_right" |
-            "menu_confirm" | "menu_back" | "face_west"
+            "menu_confirm" | "menu_back" | "face_west" |
+            "page_prev" | "page_next"
         ) {
             let action = action.to_owned();
             let weak = weak.clone();
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    routed(&ui, &action, || gameui::handle_details_action(&ui, &action, &settings_active));
+                    routed(&ui, &action, |a| gameui::handle_details_action(&ui, a, &settings_active));
                 }
             });
         }
@@ -6098,14 +6134,15 @@ fn route_input_action(
         if matches!(
             action,
             "menu_up" | "menu_down" | "menu_left" | "menu_right" |
-            "menu_confirm" | "menu_back" | "face_west"
+            "menu_confirm" | "menu_back" | "face_west" |
+            "page_prev" | "page_next"
         ) {
             let action = action.to_owned();
             let weak = weak.clone();
             let settings_active = settings_active.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    routed(&ui, &action, || moonlight::handle_action(&ui, &action, &settings_active));
+                    routed(&ui, &action, |a| moonlight::handle_action(&ui, a, &settings_active));
                     apppage::refresh(&ui);
                 }
             });
@@ -6120,7 +6157,7 @@ fn route_input_action(
             let weak = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    routed(&ui, &action, || getappui::handle_action(&ui, &action));
+                    routed(&ui, &action, |a| getappui::handle_action(&ui, a));
                 }
             });
         }
@@ -6133,7 +6170,7 @@ fn route_input_action(
             let weak = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    routed(&ui, &action, || portmasterui::handle_action(&ui, &action));
+                    routed(&ui, &action, |a| portmasterui::handle_action(&ui, a));
                 }
             });
         }
@@ -6141,12 +6178,13 @@ fn route_input_action(
     }
 
     if netplayui::ACTIVE.load(Ordering::SeqCst) {
-        if matches!(action, "menu_up" | "menu_down" | "menu_left" | "menu_right" | "menu_confirm" | "menu_back") {
+        if matches!(action, "menu_up" | "menu_down" | "menu_left" | "menu_right" | "menu_confirm" | "menu_back"
+            | "page_prev" | "page_next") {
             let action = action.to_owned();
             let weak = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    routed(&ui, &action, || netplayui::handle_action(&ui, &action));
+                    routed(&ui, &action, |a| netplayui::handle_action(&ui, a));
                     netplayui::refresh(&ui);
                 }
             });
@@ -6164,7 +6202,7 @@ fn route_input_action(
             let weak = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    routed(&ui, &action, || steamlink::handle_action(&ui, &action));
+                    routed(&ui, &action, |a| steamlink::handle_action(&ui, a));
                     apppage::refresh(&ui);
                 }
             });

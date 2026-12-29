@@ -413,7 +413,7 @@ static char pm_error[16];     /* last install failure */
  * <ports>/.nuubos, mounted at RT_MOUNT for a session only (never kept
  * open: an SD2 card with the ports must stay ejectable). */
 #ifndef ARMHF_RUNTIME_FILE
-#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-2.squashfs"
+#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-3.squashfs"
 #endif
 /* Its download size, shown before the download (bytes). */
 #ifndef ARMHF_RUNTIME_SIZE
@@ -2113,7 +2113,11 @@ static void scan_elves(const char *dir, int depth, int *budget, bool *arm32, boo
 		} else if (S_ISREG(st.st_mode) && st.st_size >= 64) {
 			unsigned char h[20];
 			int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-			ssize_t n = fd >= 0 ? read(fd, h, sizeof(h)) : -1;
+			ssize_t n;
+
+			if (fd >= 0)
+				(void)posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
+			n = fd >= 0 ? read(fd, h, sizeof(h)) : -1;
 
 			if (fd >= 0)
 				close(fd);
@@ -2186,11 +2190,28 @@ static void scan_x11(const char *dir, int depth, int *budget, bool *x11)
 		} else if (S_ISREG(st.st_mode) && st.st_size >= 64) {
 			static char buf[512 * 1024];
 			int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-			ssize_t n = fd >= 0 ? read(fd, buf, sizeof(buf)) : -1;
+			/* The first bytes tell a program from a game's data: half a
+			 * megabyte of every file took longer than Home waits for
+			 * the answer (8 s) in a big port, and it said "The game
+			 * could not be started" (Reddit, 2026-12-29). */
+			ssize_t n;
 
+			if (fd >= 0) /* no read-ahead for 64 bytes */
+				(void)posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
+			n = fd >= 0 ? read(fd, buf, 64) : -1;
+			if (n == 64 && memcmp(buf, "\177ELF", 4) == 0) {
+				ssize_t more;
+
+				(void)posix_fadvise(fd, 0, 0, POSIX_FADV_NORMAL);
+				more = read(fd, buf + 64, sizeof(buf) - 64);
+
+				n += more > 0 ? more : 0;
+			} else {
+				n = 0;
+			}
 			if (fd >= 0)
 				close(fd);
-			if (n > 64 && memcmp(buf, "\177ELF", 4) == 0 &&
+			if (n > 64 &&
 			    memmem(buf, (size_t)n, needle, sizeof(needle) - 1))
 				*x11 = true;
 		}

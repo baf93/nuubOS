@@ -215,6 +215,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | UI-3 | S | every Settings page and Quick Menu page on every resolution, manual visual pass |
 | UI-13 | N | Settings with the buttons (QA profile): Syncthing off and on again without the setup guide, the Beacon game opens, plays and closes |
 | UI-14 | N | One keyboard (QA profile): X, Y, L2/R2, Start and B do the same in Find a Game, the profile name and Game Details > Rename |
+| UI-15 | N | Files: L1/R1 move a screen of rows, stop at the ends, position chip (QA profile, nothing opened or changed) |
 
 ### Power and hardware (D + M)
 | ID | Level | Check |
@@ -243,6 +244,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | PORT-1 | R | portsd sandbox starts a harmless fixture port (shipped by the runner in a QA folder, removed after) |
 | PORT-2 | R | 32-bit ports: ERR armhf without the runtime, real runtime download (SourceForge), a 32-bit test program loads SDL2/EGL/GLES from it, unmounted after, removed (a user's runtime set aside and put back) |
 | PORT-3 | R | every port on the console, KOReader and the external applications: starts, draws a picture of its own (not Home's, not one colour), takes the D-pad, quits, Home is back |
+| PORT-5 | N | desktop OpenGL ports in 64 and 32 bit (`qa-gl`: shaders linked before the first draw, glBegin alone): right picture, 60 fps, no GPU fault; a port folder with thousands of files answers in time |
 | SCR-1 | N | scraper host test incl. failing sources (exists: `scraper.py`) |
 | MED-1 | S | media player: play a fixture video and audio file |
 | STR-1 | S | Moonlight/Steam Link/cast: daemons present; manual session on the maintainer's setup |

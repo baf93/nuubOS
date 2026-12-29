@@ -109,6 +109,8 @@ in the guide.
   application.
 - USB dongles for Wi-Fi and Bluetooth: plug one in and use it like the built-in radio,
   also on consoles that have none. USB network adapters with a cable already work.
+- Wi-Fi between two consoles with no network around: one opens it, the other joins, for
+  netplay and link cable games on the go.
 - To be evaluated: optional support for [retroshelf](https://retroshelf.org), a journal of
   what you play across your handhelds. Off unless you link your own account.
 

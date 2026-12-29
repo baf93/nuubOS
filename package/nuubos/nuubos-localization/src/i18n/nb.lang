@@ -1493,7 +1493,7 @@
 1492=Nederste knapp
 1493=Høyre knapp
 1494=Åpne lokket for å vekke
-1495=Når lokket åpnes, våkner konsollen. Hvilemodus med lukket lokk bruker mer batteri. Etter 3 timer går den over til HyperSleep.
+1495=Når lokket åpnes, våkner konsollen. Hvilemodus med lukket lokk bruker mer batteri. Etter 1 time går den over til HyperSleep.
 1496=Lukket lokk bruker HyperSleep: bare av/på-knappen vekker den.
 1497=EKSPERIMENTELT
 1498=Færre lagringsplasser?

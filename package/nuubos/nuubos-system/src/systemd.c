@@ -63,7 +63,7 @@
  * TraceFractal 1580961787246018680. The SoC RTC's alarm (sun6i-rtc, wake
  * source in the quick sleep) ends the quick sleep at that point. */
 #ifndef LID_DEEP_AFTER_S
-#define LID_DEEP_AFTER_S (3 * 3600)
+#define LID_DEEP_AFTER_S (1 * 3600)
 #endif
 #ifndef RTC_CLASS_DIR
 #define RTC_CLASS_DIR "/sys/class/rtc"

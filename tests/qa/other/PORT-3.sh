@@ -57,6 +57,8 @@ while IFS=$'\t' read -r verb name <&3; do
     # KOReader's file list: the selection moves (its buttons were dead when the
     # seat had no keyboard: SDL gives a window without focus no gamepad).
     if [ "$name" = koreader ]; then
+        # Once more Down: the four presses above end where they began.
+        remote "/tmp/evdev-press gpio-keys-gamepad 545 150" </dev/null >/dev/null 2>&1; sleep 0.8
         ui_shot "$s-b"
         check "$name: the D-pad changes the picture" bash -c "! cmp -s '$QA_RUN/shots/$s-a.ppm' '$QA_RUN/shots/$s-b.ppm'"
     fi

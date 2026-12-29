@@ -2057,7 +2057,7 @@ page('system', 'settings', () => C(8, 'System'), async (path) => {
       set: (v) => act('system.faststartup', { v: v ? '1' : '0' }, { topics: ['system'] }) }),
     /* Clamshells only. */
     s['lifecycle.lid'] && s['lifecycle.lid'] !== 'none' ? row({ key: 'lidwake', title: C(1494, 'Open Lid to Wake'), toggle: s.lid_wake !== '0',
-      detail: s.lid_wake !== '0' ? C(1495, 'Opening the lid wakes the console. Sleep with the lid closed uses more battery. After 3 hours it switches to HyperSleep.') : C(1496, 'Closing the lid uses HyperSleep: only the power button wakes it.'),
+      detail: s.lid_wake !== '0' ? C(1495, 'Opening the lid wakes the console. Sleep with the lid closed uses more battery. After 1 hour it switches to HyperSleep.') : C(1496, 'Closing the lid uses HyperSleep: only the power button wakes it.'),
       set: (v) => act('system.lidwake', { v: v ? '1' : '0' }, { topics: ['system'] }) }) : null,
     /* 5 V on the HDMI port on battery, for adapters (kernel hdmi-5v). */
     s['hdmi_5v.supported'] === '1' ? row({ key: 'hdmi5v', title: C(1521, 'Power HDMI Adapters'), toggle: s.hdmi_5v === '1',

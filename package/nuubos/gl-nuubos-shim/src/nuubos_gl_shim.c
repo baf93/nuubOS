@@ -1921,6 +1921,10 @@ static void detect_features(ShimCtx *c)
         ensure_gl_ext("glDrawElementsBaseVertexEXT") != NULL ||
         ensure_gl_ext("glDrawElementsBaseVertexOES") != NULL;
     c->features.ready = 1;
+    /* Limits this context does not know (compute, before ES 3.1) are our
+       questions, not the program's errors. */
+    for (int i = 0; i < 8 && real_glGetError && real_glGetError(); i++)
+        ;
     shim_trace("features: ES %d.%d s3tc=%d bgra=%d sw=%d clip=%d attrs=%d ubo=%d geom=%d tess=%d\n",
                c->features.es_major, c->features.es_minor, c->features.has_s3tc,
                c->features.has_bgra8888, c->features.software_renderer,
@@ -3266,7 +3270,10 @@ static void ff_prog_set(GLuint prog, uint32_t mask)
    the setters themselves. */
 static void ff_sync(ShimCtx *c)
 {
-    if (!c || !c->ff_dirty) return;
+    /* Not there yet counts as dirty: a program that draws with every state at
+       its default had no UBO, and the GPU read an unbound block
+       (JOB_BUS_FAULT, 500 ms a frame: glBegin only, 2026-12-29). */
+    if (!c || (c->ff_ready && !c->ff_dirty)) return;
     ensure_gl_symbols();
     if (!c->ff_ready) {
         if (!real_glGenBuffers || !real_glBindBuffer || !real_glBufferData ||
@@ -4771,6 +4778,13 @@ static void shim_glLinkProgram(GLuint prog)
     GLint ok = 0;
     if (real_glGetProgramiv) real_glGetProgramiv(prog, GL_LINK_STATUS, &ok);
     if (!ok) { ff_prog_set(prog, 0); return; }
+    /* The UBO first: its binding point is known only then. A program linked
+       before the first glUseProgram (a game that prepares all of them while
+       it loads) kept point 0, where nothing is: the GPU read an unbound
+       block, "JOB_BUS_FAULT", and each frame took the kernel's 500 ms
+       (2026-12-29). glUseProgram puts it right only for programs that also
+       use a legacy attribute. */
+    if (c && !c->ff_ready) ff_sync(c);
     if (c && real_glGetUniformBlockIndex && real_glUniformBlockBinding) {
         GLuint idx = real_glGetUniformBlockIndex(prog, "ShimFF");
         if (idx != GL_INVALID_INDEX && c->ff_ubo_binding >= 0)
@@ -4794,7 +4808,6 @@ static void shim_glUseProgram(GLuint prog)
     if (c) {
         c->cur_prog = prog;
         if (__atomic_load_n(&g_ff_shader_count, __ATOMIC_RELAXED) && !c->ff_ready) {
-            c->ff_dirty |= FFD_ALL;
             ff_sync(c);   /* create the UBO and assign its binding point */
         }
         if (c->ff_ready && ff_prog_mask(prog) &&
@@ -5602,8 +5615,7 @@ static const char *shim_ff_internal_vs =
     "out highp vec2 v_uv;\n"
     "uniform highp vec4 u_point;\n"   /* size, shade, set, 0 */
     "layout(std140) uniform ShimFF {\n"
-    " highp mat4 shim_ModelViewProjectionMatrix;\n"
-    " highp float shim_pad[896];\n"
+    " highp mat4 shim_ModelViewProjectionMatrix;\n" /* its first member; a block larger than the UBO is undefined */
     "};\n"
     "void main(){ gl_Position = shim_ModelViewProjectionMatrix * shim_Vertex;\n"
     " gl_PointSize = (u_point.z > 0.5) ? u_point.x : 1.0;\n"
