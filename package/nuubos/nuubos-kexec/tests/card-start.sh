@@ -1,9 +1,9 @@
 #!/bin/sh
 # Host test: the start from the card's first partition (start.sh, slot.sh in
-# board/nuubos/platform/miniflip, usr/share/nuubos/card) and nuubOS's side of it (platform-boot,
+# board/nuubos/platform/ssd202d, usr/share/nuubos/card) and nuubOS's side of it (platform-boot,
 # called by nuubos-update-apply and rcK).
 # Run: sh package/nuubos/nuubos-kexec/tests/card-start.sh
-N="$(cd "$(dirname "$0")/../../../.." && pwd)"; P="$N/board/nuubos/platform/miniflip"; PB="$P/rootfs-overlay/usr/lib/nuubos/platform-boot"
+N="$(cd "$(dirname "$0")/../../../.." && pwd)"; P="$N/board/nuubos/platform/ssd202d"; PB="$P/rootfs-overlay/usr/lib/nuubos/platform-boot"
 T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT; FAIL=0
 ck() { if [ "$2" = "$3" ]; then echo "[ok] $1"; else echo "[FAIL] $1: '$2' instead of '$3'"; FAIL=1; fi; }
 R="$T/r"; C="$R/mnt/SDCARD"
