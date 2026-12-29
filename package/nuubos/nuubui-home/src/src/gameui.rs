@@ -3524,7 +3524,8 @@ fn shown_version(v: &str) -> String {
 }
 
 /* Release notes from the manifest (one line, "\n" = new line, "\\" = \):
- * the non-empty lines, bullets dropped. */
+ * the non-empty lines. Only what is a point of a list there has the dot, not
+ * the headings and the greeting. */
 fn release_notes(escaped: &str) -> Vec<String> {
     let mut text = String::new();
     let mut chars = escaped.chars();
@@ -3536,9 +3537,19 @@ fn release_notes(escaped: &str) -> Vec<String> {
         }
     }
     text.lines()
-        .map(|l| l.trim().trim_start_matches(['-', '*', '•']).trim().to_owned())
-        .filter(|l| !l.is_empty())
+        .filter_map(|l| {
+            let text = l.trim().trim_start_matches(['-', '*', '•']).trim();
+            let dot = if text.len() < l.trim().len() { "•  " } else { "" };
+            (!text.is_empty()).then(|| format!("{dot}{text}"))
+        })
         .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn notes_have_dots_on_points_only() {
+    assert_eq!(release_notes("Welcome!\\n\\nNEW\\n- One \\\\ two\\n* Three\\n-\\n\\nFIXED\\n• Four"),
+        ["Welcome!", "NEW", "•  One \\ two", "•  Three", "FIXED", "•  Four"]);
 }
 
 fn channel_name(ui: &HomeWindow, id: &str) -> String {
@@ -3773,7 +3784,7 @@ fn page_confirm(ui: &HomeWindow, view: i32, key: &str) {
                 let get = |k: &str| st.update.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap_or_default();
                 (shown_version(&get("version")), get("notes"))
             });
-            let text = release_notes(&notes).iter().map(|l| format!("•  {l}")).collect::<Vec<_>>().join("\n\n");
+            let text = release_notes(&notes).join("\n\n");
             ui.set_notes_title(format!("{} • nuubOS {version}", tr(ui, 1005, "What's New")).into());
             ui.set_notes_text(text.into());
             ui.set_notes_scroll(0.0);

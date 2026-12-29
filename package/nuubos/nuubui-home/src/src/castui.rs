@@ -50,7 +50,8 @@ fn apply(ui: &HomeWindow, s: Option<Snapshot>) {
     let Some(s) = s else {
         if ui.get_cast_available() {
             /* The focus leaves the rows that disappear. */
-            ui.set_connectivity_selected_index(ui.get_connectivity_selected_index().min(5));
+            let last = if ui.get_bluetooth_fitted() { 5 } else if ui.get_wifi_fitted() { 2 } else { 6 };
+            ui.set_connectivity_selected_index(ui.get_connectivity_selected_index().min(last));
         }
         ui.set_cast_available(false);
         return;

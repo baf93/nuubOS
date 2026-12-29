@@ -192,6 +192,7 @@ body:not(.kbd) .btn.danger:hover, body.kbd .btn.danger:focus { background: var(-
 .sheet .filter { margin: 0 2px 10px; }
 .sheet .notes { gap: 10px; margin-bottom: 12px; }
 .sheet .notes p { margin: 0 4px; line-height: 1.45; }
+.sheet .notes .head { font-weight: 600; margin-top: 6px; }
 .dialog { width: min(460px, 100%); background: var(--sc-high); border-radius: var(--xl); padding: 24px; box-shadow: 0 18px 50px rgba(0,0,0,.5); animation: rise .2s var(--ease); }
 .dialog h3 { margin: 0 0 6px; font-size: 20px; font-weight: 600; }
 .dialog p { margin: 0 0 16px; color: var(--text-secondary); font-size: 14px; }

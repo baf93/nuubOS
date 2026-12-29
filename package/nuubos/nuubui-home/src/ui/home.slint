@@ -5439,10 +5439,12 @@ export component HomeWindow inherits Window {
     out property <int> system-storage-start: 0;
     out property <int> system-support-start: 4;
     out property <int> system-experimental-start: 6;
-    out property <int> system-rows: 8 + (root.system-lid-present ? 1 : 0) + (root.system-hdmi-5v-supported ? 1 : 0);
+    out property <int> system-rows: root.system-tv-row + (root.hdmi-fitted ? 1 : 0);
     /* Power HDMI Adapters: after Open Lid to Wake when that row is shown. */
     out property <int> system-hdmi-row: 7 + (root.system-lid-present ? 1 : 0);
-    /* TV Signal (480i/576i for CRT TVs): the last EXPERIMENTAL row. */
+    /* TV Signal (480i/576i for CRT TVs): the last EXPERIMENTAL row, on a
+     * console with HDMI (nuubos-capabilities). */
+    in-out property <bool> hdmi-fitted: true;
     out property <int> system-tv-row: root.system-hdmi-row + (root.system-hdmi-5v-supported ? 1 : 0);
     /* Power (category 5, settings-view 69): ENERGY SAVING (0-3), POWER
      * BUTTON (4-5), BATTERY (6-7, 8 Charge Limit when the battery driver has one), CONNECTED
@@ -5858,7 +5860,20 @@ export component HomeWindow inherits Window {
     /* WI-FI (0-2), BLUETOOTH (3-5), SCREEN CASTING (6-8, while nuubos-castd
      * runs), SERVICES. */
     out property <int> conn-services-start: root.cast-available ? 9 : 6;
-    out property <int> conn-split3: root.cast-available ? 9 : 0;
+    /* A console without Wi-Fi or Bluetooth (nuubos-capabilities) has no such
+     * section: its rows keep their numbers, the ones below move up. */
+    in-out property <bool> wifi-fitted: true;
+    in-out property <bool> bluetooth-fitted: true;
+    public pure function conn-pos(k: int) -> int {
+        k - (k >= 3 && !root.wifi-fitted ? 3 : 0) - (k >= 6 && !root.bluetooth-fitted ? 3 : 0)
+    }
+    pure function conn-there(k: int) -> bool {
+        k < 3 ? root.wifi-fitted : k < 6 ? root.bluetooth-fitted : true
+    }
+    /* Where the later sections start, in positions (0: no such section). */
+    out property <int> conn-split1: root.wifi-fitted && root.bluetooth-fitted ? 3 : 0;
+    out property <int> conn-split2: root.conn-pos(6);
+    out property <int> conn-split3: root.cast-available ? root.conn-pos(9) : 0;
     /* Gaming: GAMING (USER: RetroAchievements and the emulation settings),
      * then LIBRARY (DEVICE, from row gaming-split: Scan for New Games,
      * metadata source and account, Get Metadata for All Games, BIOS Files), then SYNCTHING (USER, from
@@ -6001,9 +6016,9 @@ export component HomeWindow inherits Window {
         : root.page-gaming ? (root.gaming-split3 > 0 && root.gaming-scroll-offset >= root.gaming-split3 ? root.gaming-label3
             : root.gaming-split2 > 0 && root.gaming-scroll-offset >= root.gaming-split2 ? root.gaming-label2
             : root.gaming-split > 0 && root.gaming-scroll-offset >= root.gaming-split ? root.gaming-label1 : root.gaming-label0)
-        : root.page-connectivity ? (root.connectivity-scroll-offset >= root.conn-services-start ? root.i18n-strings[727]
-            : root.connectivity-scroll-offset >= 6 ? root.i18n-strings[1224]
-            : root.connectivity-scroll-offset >= 3 ? root.i18n-strings[160] : root.i18n-strings[156])
+        : root.page-connectivity ? (root.connectivity-scroll-offset >= root.conn-pos(root.conn-services-start) ? root.i18n-strings[727]
+            : root.connectivity-scroll-offset >= root.conn-split2 ? root.i18n-strings[1224]
+            : !root.wifi-fitted || (root.conn-split1 > 0 && root.connectivity-scroll-offset >= root.conn-split1) ? root.i18n-strings[160] : root.i18n-strings[156])
         : root.settings-view >= 2 && root.settings-view <= 4 ? root.i18n-strings[156]
         : root.settings-view >= 7 && root.settings-view <= 9 ? root.i18n-strings[160]
         /* Controller Mapping: 17 button rows, then the sticks. */
@@ -6051,7 +6066,7 @@ export component HomeWindow inherits Window {
         : root.page-gaming ? root.gaming-scope
         : root.settings-section-label == "" ? ""
         /* SCREEN CASTING preferences are the user's. */
-        : root.page-connectivity && root.cast-available && root.connectivity-scroll-offset >= 6 && root.connectivity-scroll-offset < 9 ? root.i18n-strings[312]
+        : root.page-connectivity && root.cast-available && root.connectivity-scroll-offset >= root.conn-split2 && root.connectivity-scroll-offset < root.conn-split3 ? root.i18n-strings[312]
         : root.controllers-group ? root.i18n-strings[312]
         : root.i18n-strings[313];
 
@@ -7363,13 +7378,14 @@ export component HomeWindow inherits Window {
                 /* OOB: the rail shows setup progress; it never takes focus. */
                 for step[i] in root.oob-active ? [193, 1489, 46, 157, 275, 397] : []: SettingsCategory {
                     x: 8px;
-                    y: 8px + i * root.settings-row-step;
+                    /* No Wi-Fi in the console: no such step (oob_go skips it). */
+                    y: 8px + (i > 3 && !root.wifi-fitted ? i - 1 : i) * root.settings-row-step;
                     width: parent.width - 16px;
                     height: root.settings-row-height;
                     label: root.i18n-strings[step];
                     selected: root.oob-step == i;
                     opacity: i > root.oob-step ? 0.55 : 1.0;
-                    visible: root.oob-active;
+                    visible: root.oob-active && (i != 3 || root.wifi-fitted);
                 }
             }
 
@@ -7514,20 +7530,20 @@ export component HomeWindow inherits Window {
                 /* Inline headers for Connectivity's later sections while they
                  * are below the top. */
                 for section[i] in root.page-connectivity ? [
-                    { start: 3, label: root.i18n-strings[160], shown: true, scope: root.i18n-strings[313] },
-                    { start: 6, label: root.i18n-strings[root.cast-available ? 1224 : 727], shown: true,
+                    { start: 3, label: root.i18n-strings[160], shown: root.conn-split1 > 0, scope: root.i18n-strings[313] },
+                    { start: 6, label: root.i18n-strings[root.cast-available ? 1224 : 727], shown: root.conn-split2 > 0,
                       /* Casting preferences belong to the user (castd, appdata/cast). */
                       scope: root.i18n-strings[root.cast-available ? 312 : 313] },
                     { start: 9, label: root.i18n-strings[727], shown: root.cast-available, scope: root.i18n-strings[313] },
                 ] : []: SettingsSectionHeader {
                     x: root.settings-content-x;
-                    y: root.sec-row-y(section.start, root.connectivity-scroll-offset, 3, 6, root.conn-split3) - root.settings-section-gap;
+                    y: root.sec-row-y(root.conn-pos(section.start), root.connectivity-scroll-offset, root.conn-split1, root.conn-split2, root.conn-split3) - root.settings-section-gap;
                     width: root.settings-content-width;
                     label: section.label;
                     scope-label: section.scope;
                     visible: section.shown && root.page-connectivity
-                        && root.connectivity-scroll-offset < section.start
-                        && root.sec-row-visible(section.start, root.connectivity-scroll-offset, 3, 6, root.conn-split3);
+                        && root.connectivity-scroll-offset < root.conn-pos(section.start)
+                        && root.sec-row-visible(root.conn-pos(section.start), root.connectivity-scroll-offset, root.conn-split1, root.conn-split2, root.conn-split3);
                 }
 
                 /* Inline headers for General's later sections. */
@@ -8067,7 +8083,7 @@ export component HomeWindow inherits Window {
                     value: root.tv-signal-value;
                     detail: root.tv-signal-detail;
                     selected: root.settings-view == 19 && root.system-index == root.system-tv-row;
-                    visible: root.page-system
+                    visible: root.page-system && root.hdmi-fitted
                         && root.sec-row-visible(root.system-tv-row, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                 }
 
@@ -8563,7 +8579,7 @@ export component HomeWindow inherits Window {
                     },
                 ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
-                    y: root.sec-row-y(k, root.connectivity-scroll-offset, 3, 6, root.conn-split3);
+                    y: root.sec-row-y(root.conn-pos(k), root.connectivity-scroll-offset, root.conn-split1, root.conn-split2, root.conn-split3);
                     width: root.settings-content-width;
                     height: root.settings-row-height;
                     title: row.title;
@@ -8574,7 +8590,7 @@ export component HomeWindow inherits Window {
                     navigates: row.nav;
                     selected: root.settings-view == 1 && root.connectivity-selected-index == k;
                     visible: root.page-connectivity
-                        && root.sec-row-visible(k, root.connectivity-scroll-offset, 3, 6, root.conn-split3);
+                        && root.conn-there(k) && root.sec-row-visible(root.conn-pos(k), root.connectivity-scroll-offset, root.conn-split1, root.conn-split2, root.conn-split3);
                 }
 
                 /* SCREEN CASTING (rows 6-8, only while nuubos-castd runs). */
@@ -8595,7 +8611,7 @@ export component HomeWindow inherits Window {
                     },
                 ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
-                    y: root.sec-row-y(6 + k, root.connectivity-scroll-offset, 3, 6, root.conn-split3);
+                    y: root.sec-row-y(root.conn-pos(6 + k), root.connectivity-scroll-offset, root.conn-split1, root.conn-split2, root.conn-split3);
                     width: root.settings-content-width;
                     height: root.settings-row-height;
                     title: row.title;
@@ -8605,14 +8621,14 @@ export component HomeWindow inherits Window {
                     toggle-on: row.on;
                     selected: root.settings-view == 1 && root.connectivity-selected-index == 6 + k;
                     visible: root.cast-available && root.page-connectivity
-                        && root.sec-row-visible(6 + k, root.connectivity-scroll-offset, 3, 6, root.conn-split3);
+                        && root.sec-row-visible(root.conn-pos(6 + k), root.connectivity-scroll-offset, root.conn-split1, root.conn-split2, root.conn-split3);
                 }
 
                 /* SERVICES: the optional network services themselves (from
                  * conn-services-start, built by gameui.rs from nuubos-remotectl). */
                 for row[i] in root.page-connectivity ? root.connectivity-services : []: SettingsSelectableRow {
                     x: root.settings-content-x;
-                    y: root.sec-row-y(root.conn-services-start + i, root.connectivity-scroll-offset, 3, 6, root.conn-split3);
+                    y: root.sec-row-y(root.conn-pos(root.conn-services-start + i), root.connectivity-scroll-offset, root.conn-split1, root.conn-split2, root.conn-split3);
                     width: root.settings-content-width;
                     height: root.settings-row-height;
                     title: row.title;
@@ -8625,7 +8641,7 @@ export component HomeWindow inherits Window {
                     armed: row.armed;
                     selected: root.settings-view == 1 && root.connectivity-selected-index == root.conn-services-start + i;
                     visible: root.page-connectivity
-                        && root.sec-row-visible(root.conn-services-start + i, root.connectivity-scroll-offset, 3, 6, root.conn-split3);
+                        && root.sec-row-visible(root.conn-pos(root.conn-services-start + i), root.connectivity-scroll-offset, root.conn-split1, root.conn-split2, root.conn-split3);
                 }
 
                 /* Connect page. Entering this view starts a product-service scan

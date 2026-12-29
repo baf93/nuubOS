@@ -589,7 +589,9 @@ PROGRAM P > order.ld` and `order.py libraries NM PROGRAM P > libraries.hot`.
   else slowing the decoders the first picture came after 2.5 s. Now all that
   arrive within 40 ms are shown together (also on labwc). The first four of
   Recently Played are kept ready to draw on STATE (`covers-<user>`, 1.8 MB,
-  written only when they change): USERDATA answers late.
+  written only when they change): USERDATA answers late. Since RC2 `kept_wait()`
+  writes them 1 s after a change (8 s while starting) and `whole()` never a partial file: a
+  start without them took 0.55 s more (the 2.67 s of BOOT-7 after the RC1 update).
 - The kernel's text console lit the display before the root was mounted, 0.2 s:
   `fbcon=map:1`. `nuubos-splash` lights it, beside Home's start.
 - fontconfig, 0.25 s in the display's opening: its files are read ahead.

@@ -18,6 +18,8 @@ done
 # background, the boot goes on. BlueZ takes the adapter whenever it comes;
 # S44nuubos-wifid waits for wlan0 while /run/nuubos/wifi-probing exists.
 mkdir -p /run/nuubos
+# What this console has (Wi-Fi, HDMI, sticks...), for the menus: platform.md.
+nuubos-capabilities &
 : > /run/nuubos/wifi-probing
 (
     # Without labwc Home comes first: it is known at S03 (ui-first).

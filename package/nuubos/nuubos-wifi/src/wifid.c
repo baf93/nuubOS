@@ -33,6 +33,8 @@
 #define INTERFACES_CONF "/state/network/interfaces"
 #define WIFI_STATE_DIR "/state/network/wifi"
 #define WIFI_PROFILE_DIR WIFI_STATE_DIR "/profiles"
+#define STATUSD_PIDFILE "/run/nuubos/statusd.pid"
+#define STATUS_SERVICE "/etc/init.d/S48nuubos-status"
 #define WIFI_ENABLED_FILE WIFI_STATE_DIR "/enabled"
 #define WIFI_BACKEND_MARKER WIFI_STATE_DIR "/backend-v2"
 #define WPA_CTRL_SOCKET "/var/run/wpa_supplicant/" WIFI_IFACE
@@ -718,6 +720,30 @@ static void set_user_disconnected(bool disconnected)
         (void)close(fd);
 }
 
+/* The top bar and the network time follow wpa_supplicant through statusd's
+ * event listener, which needs a running one: after a start with Wi-Fi off
+ * there was none, and the icon stayed "not connected" once Wi-Fi was turned
+ * on. Its start script attaches it to the new instance. At boot statusd is
+ * not there yet and S44nuubos-wifid does this. */
+static void restart_status_listener(void)
+{
+    pid_t pid;
+
+    if (access(STATUSD_PIDFILE, F_OK) != 0)
+        return;
+    pid = fork();
+    if (pid == 0) {
+        /* Twice: nobody waits for it. */
+        if (fork() == 0) {
+            execl(STATUS_SERVICE, STATUS_SERVICE, "start", (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    while (pid > 0 && waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+        ;
+}
+
 static bool ensure_wpa_running(void)
 {
     pid_t pid;
@@ -754,6 +780,7 @@ static bool ensure_wpa_running(void)
     close_wpa_monitor();
     if (!open_wpa_monitor())
         fprintf(stderr, "nuubos-wifid: cannot attach to wpa_supplicant\n");
+    restart_status_listener();
     return true;
 }
 

@@ -906,7 +906,16 @@ thread_local! {
     static KEPT: RefCell<Vec<(String, Option<CoverStamp>)>> = const { RefCell::new(Vec::new()) };
     static KEPT_TIMER: slint::Timer = slint::Timer::default();
 }
-const KEPT_WAIT_S: u64 = 8;
+/* The start has better things to read and write. Later soon: who turns the
+ * console off right after a game found the old ones at the next start, 0.5 s
+ * slower (2026-12-29). */
+fn kept_wait(up: Duration) -> Duration { if up < Duration::from_secs(20) { Duration::from_secs(8) } else { Duration::from_secs(1) } }
+
+/* What to keep of the first covers, None while one is still to come: half of
+ * them in the file cost the next start as much as none. */
+fn whole<T>(first: impl Iterator<Item = Option<Option<T>>>) -> Option<Vec<T>> {
+    Some(first.collect::<Option<Vec<_>>>()?.into_iter().flatten().collect())
+}
 
 /* First thing in main(): read while the display opens. */
 pub fn read_first_covers() {
@@ -937,24 +946,30 @@ fn keep_first_covers(ui: &HomeWindow) {
     KEPT_TIMER.with(|t| {
         if t.running() { return; }
         let weak = ui.as_weak();
-        t.start(slint::TimerMode::SingleShot, Duration::from_secs(KEPT_WAIT_S), move || {
+        static START: OnceLock<std::time::Instant> = OnceLock::new();
+        t.start(slint::TimerMode::SingleShot, kept_wait(START.get_or_init(std::time::Instant::now).elapsed()), move || {
             if let Some(ui) = weak.upgrade() { write_first_covers(&ui); }
         });
     });
 }
 
 fn write_first_covers(ui: &HomeWindow) {
+    if COVERS_LENT.load(Ordering::SeqCst) { return; } // a game has their memory: Home asks again after it
     let target = cover_target(ui, false);
-    let covers: Vec<KeptCover> = STATE.with(|st| {
+    let covers = STATE.with(|st| {
         let st = st.borrow();
-        st.snap.recent.iter().take(FIRST_COVERS).filter_map(|g| {
+        whole(st.snap.recent.iter().take(FIRST_COVERS).filter(|g| !g.cover.is_empty()).map(|g| {
             let key = cover_key(&g.cover, target);
-            let Some(CoverState::Ready(img, aspect, stamp)) = st.covers.get(&key) else { return None };
-            let p = img.to_rgba8_premultiplied()?;
-            Some(KeptCover { key, stamp: *stamp, aspect: *aspect, width: p.width(), height: p.height(),
-                pixels: p.as_bytes().to_vec() })
-        }).collect()
+            match st.covers.get(&key)? {
+                CoverState::Ready(img, aspect, stamp) => Some(img.to_rgba8_premultiplied().map(|p| KeptCover { key, stamp: *stamp,
+                    aspect: *aspect, width: p.width(), height: p.height(), pixels: p.as_bytes().to_vec() })),
+                CoverState::Failed => Some(None),
+                CoverState::Loading => None,
+            }
+        }))
     });
+    /* Its arrival asks again (cover_arrived). */
+    let Some(covers) = covers else { return };
     let now: Vec<_> = covers.iter().map(|c| (c.key.clone(), c.stamp)).collect();
     if covers.is_empty() || KEPT.with(|k| *k.borrow() == now) { return; }
     let Some(file) = crate::warm::covers_file(ui.get_active_user_id().as_str()) else { return };
@@ -970,6 +985,13 @@ fn write_first_covers(ui: &HomeWindow) {
 #[cfg(test)]
 mod kept_tests {
     use super::*;
+    #[test]
+    fn only_whole_and_soon() {
+        assert_eq!(whole([Some(Some(1)), None, Some(Some(3))].into_iter()), None); // one still loading
+        assert_eq!(whole([Some(Some(1)), Some(None), Some(Some(3))].into_iter()), Some(vec![1, 3])); // one has no picture
+        assert_eq!(kept_wait(Duration::from_secs(5)), Duration::from_secs(8));
+        assert_eq!(kept_wait(Duration::from_secs(60)), Duration::from_secs(1));
+    }
     #[test]
     fn kept_covers_come_back() {
         let a = KeptCover { key: "/c/à.png@320r1".into(), stamp: Some((7, -1, 9)), aspect: 0.7, width: 2, height: 1, pixels: vec![1, 2, 3, 4, 5, 6, 7, 8] };

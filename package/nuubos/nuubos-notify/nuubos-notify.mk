@@ -18,6 +18,9 @@ define NUUBOS_NOTIFY_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror \
 		$(@D)/notifyctl.c -o $(@D)/nuubos-notifyctl
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
+		-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror \
+		$(@D)/capabilities.c -o $(@D)/nuubos-capabilities
 endef
 
 define NUUBOS_NOTIFY_INSTALL_STAGING_CMDS
@@ -32,6 +35,8 @@ define NUUBOS_NOTIFY_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/sbin/nuubos-notifyd
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-notifyctl \
 		$(TARGET_DIR)/usr/bin/nuubos-notifyctl
+	$(INSTALL) -D -m 0755 $(@D)/nuubos-capabilities \
+		$(TARGET_DIR)/usr/sbin/nuubos-capabilities
 	$(INSTALL) -D -m 0755 $(@D)/S40nuubos-notifyd \
 		$(TARGET_DIR)/etc/init.d/S40nuubos-notifyd
 endef
