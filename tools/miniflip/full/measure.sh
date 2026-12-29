@@ -1,7 +1,7 @@
 #!/bin/sh
 # measure.sh [SECONDS] : first day with the full system, by itself, no serial port: for one game of each
 # system speed, CPU, clock, temperature, memory and battery use; then Home at rest at four backlight levels.
-# Results in /userdata/measure/ (results.csv, log.txt). Nothing personal in them: no names, Wi-Fi or addresses;
+# Once: remove done to measure again. Results in /userdata/measure/ (results.csv, log.txt). Nothing personal in them: no names, Wi-Fi or addresses;
 # games are listed by system. Started by S99measure on a test card (mkcard.sh), or by hand.
 S=${1:-60}; O=/userdata/measure; mkdir -p $O; L=$O/log.txt
 say() { echo "$(cut -d' ' -f1 /proc/uptime) $*" >> $L; sync; }
@@ -21,7 +21,10 @@ sample() {
 		END { split(now,x," "); printf "%s,%.1f,%.1f,%.0f,%.0f,%.1f,%.3f,%.0f,%.0f,%.0f,%.0f,%s\n", name, f/NR, fm, 100*(x[1]-b0)/(x[2]-t0), c/NR/1000, tm/1000, v/NR/1e6, a/NR/1000, v/NR/1e6*a/NR/1000, mm/1024, sw/1024, state }' /tmp/m.samples >> $O/results.csv; sync
 }
 [ -s $O/results.csv ] || echo "what,fps,fps min,cpu %,MHz,C max,V,mA,mW,MB free min,MB swap,battery" > $O/results.csv
-i=0; while [ ! -e /run/nuubos/ui-ready ] && [ $i -lt 120 ]; do sleep 1; i=$((i + 1)); done
+[ ! -e $O/done ] || exit 0
+# after the first setup, with games on the card
+while [ ! -e /run/nuubos/ui-ready ] || [ ! -s /run/nuubos/user/active ] || ! grep -q '^[0-9a-f]' /userdata/library/catalog.tsv 2>/dev/null; do sleep 5; done
+sleep 60
 say "start: $(sed -n 's/^VERSION_ID=//p' /etc/os-release) $(tr '\0' ' ' < /proc/device-tree/compatible | cut -d' ' -f1), boot $(cut -d' ' -f1 /proc/uptime) s"
 OV=$(nuubos-emuctl settings | sed -n 's/^overlay=//p'); nuubos-emuctl set overlay 1 >/dev/null
 sleep 20; sample home
@@ -46,4 +49,4 @@ for d in /sys/class/backlight/*; do [ -d "$d" ] || continue
 	b=$(cat $d/brightness); m=$(cat $d/max_brightness)
 	for p in 100 50 25 5; do echo $((m * p / 100)) > $d/brightness; sleep 5; sample "home light $p%"; done; echo $b > $d/brightness; break
 done
-dmesg | grep -vi 'wlan\|80211\|usb.*serial' | grep -iE 'error|fail|timeout|oops|warn' > $O/kernel.txt; say end
+dmesg | grep -vi 'wlan\|80211\|usb.*serial' | grep -iE 'error|fail|timeout|oops|warn' > $O/kernel.txt; say end; touch $O/done; sync
