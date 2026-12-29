@@ -15,12 +15,12 @@ NUUBOS_CARD_BUSYBOX_CONFIG = $(BR2_EXTERNAL_NUUBOS_PATH)/package/nuubos/nuubos-c
 NUUBOS_CARD_BUSYBOX_MAKE = $(TARGET_MAKE_ENV) $(MAKE) -C $(@D) \
 	ARCH=arm CROSS_COMPILE="$(TARGET_CROSS)" CC="$(TARGET_CC)"
 
-# Nothing but our lines: they go last, oldconfig keeps the last value.
+# Nothing but our lines. busybox's oldconfig keeps the first value of an
+# option: ours go in front of allnoconfig's.
 define NUUBOS_CARD_BUSYBOX_CONFIGURE_CMDS
 	$(NUUBOS_CARD_BUSYBOX_MAKE) allnoconfig
-	$(SED) '/CONFIG_SH_IS_ASH/d' $(@D)/.config
-	echo '# CONFIG_SH_IS_ASH is not set' >> $(@D)/.config
-	cat $(NUUBOS_CARD_BUSYBOX_CONFIG) >> $(@D)/.config
+	{ cat $(NUUBOS_CARD_BUSYBOX_CONFIG); echo '# CONFIG_SH_IS_ASH is not set'; cat $(@D)/.config; } > $(@D)/.config.ours
+	mv $(@D)/.config.ours $(@D)/.config
 	yes "" | $(NUUBOS_CARD_BUSYBOX_MAKE) oldconfig
 	while read -r line; do grep -qx "$$line" $(@D)/.config || \
 		{ echo "nuubos-card-busybox: not taken: $$line"; exit 1; }; done < $(NUUBOS_CARD_BUSYBOX_CONFIG)
