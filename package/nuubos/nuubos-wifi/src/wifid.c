@@ -223,6 +223,33 @@ static const char introspection_xml[] =
     "<signal name='ScanStateChanged'>"
     "<arg name='scanning' type='b'/>"
     "</signal>"
+    "<method name='GetDirect'>"
+    "<arg name='supported' type='b' direction='out'/>"
+    "<arg name='role' type='s' direction='out'/>"
+    "<arg name='up' type='b' direction='out'/>"
+    "<arg name='name' type='s' direction='out'/>"
+    "<arg name='code' type='s' direction='out'/>"
+    "<arg name='guests' type='i' direction='out'/>"
+    "<arg name='ended' type='s' direction='out'/>"
+    "</method>"
+    "<method name='GetDirectNetworks'>"
+    "<arg name='networks' type='a(ssibb)' direction='out'/>"
+    "</method>"
+    "<method name='DirectHost'/>"
+    "<method name='DirectJoin'>"
+    "<arg name='name' type='s' direction='in'/>"
+    "<arg name='code' type='s' direction='in'/>"
+    "</method>"
+    "<method name='DirectLeave'/>"
+    "<signal name='DirectChanged'>"
+    "<arg name='supported' type='b'/>"
+    "<arg name='role' type='s'/>"
+    "<arg name='up' type='b'/>"
+    "<arg name='name' type='s'/>"
+    "<arg name='code' type='s'/>"
+    "<arg name='guests' type='i'/>"
+    "<arg name='ended' type='s'/>"
+    "</signal>"
     "<signal name='NetworksChanged'/>"
     "<signal name='NetworksSnapshotChanged'>"
     "<arg name='networks' type='a(ssibb)'/>"
@@ -256,6 +283,10 @@ static pid_t dhcp_pid = 0;
 static char dhcp_ssid[128];
 
 static uint64_t monotonic_ms(void);
+/* When the direct network needs a look (direct.h), 0 = not. */
+static uint64_t direct_due_ms(void);
+static bool direct_name(const char *ssid);
+static bool direct_hosting(void);
 
 static void on_signal(int signo)
 {
@@ -306,6 +337,12 @@ static void wait_for_work(DBusConnection *conn, int dbus_fd)
         int loss_timeout = loss_due_ms > now ? (int)(loss_due_ms - now) : 0;
         if (timeout < 0 || loss_timeout < timeout)
             timeout = loss_timeout;
+    }
+    if (timeout != 0 && direct_due_ms() != 0) {
+        uint64_t now = monotonic_ms(), due = direct_due_ms();
+        int direct_timeout = due > now ? (int)(due - now) : 0;
+        if (timeout < 0 || direct_timeout < timeout)
+            timeout = direct_timeout;
     }
 
     fds[count].fd = dbus_fd;
@@ -905,7 +942,7 @@ static void refresh_state(struct wifi_state *state)
     if (strcmp(wpa_state, "INTERFACE_DISABLED") == 0 && access(WIFI_ASLEEP_FILE, F_OK) == 0)
         copy_string(wpa_state, sizeof(wpa_state), "SCANNING");
     if (strcmp(wpa_state, "COMPLETED") == 0)
-        copy_string(state->state, sizeof(state->state), "connected");
+        copy_string(state->state, sizeof(state->state), direct_hosting() ? "hotspot" : "connected");
     else if (strcmp(wpa_state, "INTERFACE_DISABLED") != 0 &&
              access(USER_DISCONNECT_FILE, F_OK) == 0)
         /* As statusd: a scan is not a connection attempt then. */
@@ -971,8 +1008,10 @@ static bool ssid_in_network_list(const char *list, const char *ssid)
 }
 
 
+/* direct: the other consoles' direct networks, which are not for the Wi-Fi
+ * list; else the networks without them. */
 static size_t load_scan_networks(struct wifi_network *networks, size_t max_count,
-                                 const char *current_ssid)
+                                 const char *current_ssid, bool direct)
 {
     char output[MAX_CAPTURE];
     char *saveptr = NULL;
@@ -1010,7 +1049,7 @@ static size_t load_scan_networks(struct wifi_network *networks, size_t max_count
             cursor = tab + 1;
         }
         fields[field++] = cursor;
-        if (field < 5 || fields[4] == NULL || fields[4][0] == '\0') {
+        if (field < 5 || fields[4] == NULL || fields[4][0] == '\0' || direct_name(fields[4]) != direct) {
             line = strtok_r(NULL, "\n", &saveptr);
             continue;
         }
@@ -1065,7 +1104,7 @@ static size_t load_saved_networks(struct wifi_network *networks, size_t max_coun
     char *line;
     size_t count = 0;
     struct wifi_network scanned[MAX_NETWORKS];
-    size_t scanned_count = load_scan_networks(scanned, MAX_NETWORKS, current_ssid);
+    size_t scanned_count = load_scan_networks(scanned, MAX_NETWORKS, current_ssid, false);
     char *const argv[] = {"wpa_cli", "-i", WIFI_IFACE, "list_networks", NULL};
 
     if (run_capture(argv, output, sizeof(output)) != 0)
@@ -1984,6 +2023,11 @@ static bool request_scan(char *error, size_t error_size)
 {
     char output[256];
     char *const argv[] = {"wpa_cli", "-i", WIFI_IFACE, "scan", NULL};
+    /* An access point does not leave its channel. */
+    if (direct_hosting()) {
+        copy_string(error, error_size, "This console is a direct network");
+        return false;
+    }
     if (!read_enabled_preference()) {
         copy_string(error, error_size, "Wi-Fi is disabled");
         return false;
@@ -2236,7 +2280,7 @@ static void emit_empty_signal(DBusConnection *conn, const char *name)
 static void emit_networks_snapshot(DBusConnection *conn, const char *current_ssid)
 {
     struct wifi_network networks[MAX_NETWORKS];
-    size_t count = load_scan_networks(networks, MAX_NETWORKS, current_ssid);
+    size_t count = load_scan_networks(networks, MAX_NETWORKS, current_ssid, false);
     DBusMessage *signal =
         dbus_message_new_signal(OBJECT_PATH, INTERFACE_NAME, "NetworksSnapshotChanged");
 
@@ -2315,6 +2359,44 @@ static void post_wifi_notification(const char *event, const char *ssid)
  * used to take the "connecting" step without this logic, and the return
  * posted a "Connected" banner (user 2026-12-20, dual-band router, about
  * one roam in five). The handlers of user actions set the state directly. */
+#include "direct.h"
+
+static uint64_t direct_due_ms(void)
+{
+    return direct.role != DIRECT_NONE ? direct.due_ms : 0;
+}
+
+static bool direct_hosting(void)
+{
+    return direct.role == DIRECT_HOST;
+}
+
+/* GetDirect and DirectChanged: what this radio can do and what is open.
+ * ended: why the last one ended by itself ("" = asked, or none). */
+static bool append_direct(DBusMessage *message)
+{
+    dbus_bool_t supported = direct_supported() ? TRUE : FALSE, up = direct.up ? TRUE : FALSE;
+    const char *role = direct.role == DIRECT_HOST ? "host" : direct.role == DIRECT_GUEST ? "guest" : "";
+    const char *name = direct.name, *code = direct.code, *ended = direct.ended ? direct.ended : "";
+    dbus_int32_t guests = direct.guests;
+
+    return dbus_message_append_args(message, DBUS_TYPE_BOOLEAN, &supported, DBUS_TYPE_STRING, &role,
+                                    DBUS_TYPE_BOOLEAN, &up, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &code,
+                                    DBUS_TYPE_INT32, &guests, DBUS_TYPE_STRING, &ended, DBUS_TYPE_INVALID);
+}
+
+static void emit_direct_changed(DBusConnection *conn)
+{
+    DBusMessage *signal = dbus_message_new_signal(OBJECT_PATH, INTERFACE_NAME, "DirectChanged");
+
+    direct.changed = false;
+    if (signal == NULL)
+        return;
+    if (append_direct(signal))
+        (void)dbus_connection_send(conn, signal, NULL);
+    dbus_message_unref(signal);
+}
+
 static void observe_state(DBusConnection *conn, struct wifi_state *current,
                           const struct wifi_state *next)
 {
@@ -2330,7 +2412,8 @@ static void observe_state(DBusConnection *conn, struct wifi_state *current,
      * handshake keeps the association (same SSID) and is not a loss. */
     lost = strcmp(current->state, "connected") == 0 &&
         strcmp(next->state, "connected") != 0 && next->enabled &&
-        strcmp(next->ssid, current->ssid) != 0 && !wps_active;
+        strcmp(next->ssid, current->ssid) != 0 && !wps_active &&
+        direct.role == DIRECT_NONE && !direct_name(current->ssid);
     roamed = reconnect_step(current->state, current->ssid, next->state, next->ssid, monotonic_ms());
     copy_string(lost_ssid, sizeof(lost_ssid), current->ssid);
     *current = *next;
@@ -2353,6 +2436,65 @@ static void handle_message(DBusConnection *conn, DBusMessage *message,
                            struct wifi_state *state)
 {
     DBusMessage *reply;
+
+    /* Any other choice about the Wi-Fi ends the direct network. */
+    if (dbus_message_is_method_call(message, INTERFACE_NAME, "SetEnabled") ||
+        dbus_message_is_method_call(message, INTERFACE_NAME, "Connect") ||
+        dbus_message_is_method_call(message, INTERFACE_NAME, "Disconnect") ||
+        dbus_message_is_method_call(message, INTERFACE_NAME, "Forget") ||
+        dbus_message_is_method_call(message, INTERFACE_NAME, "StartWps"))
+        direct_end(NULL);
+
+    if (dbus_message_is_method_call(message, INTERFACE_NAME, "GetDirect")) {
+        reply = dbus_message_new_method_return(message);
+        if (reply == NULL)
+            return;
+        if (append_direct(reply))
+            (void)dbus_connection_send(conn, reply, NULL);
+        dbus_message_unref(reply);
+        return;
+    }
+
+    if (dbus_message_is_method_call(message, INTERFACE_NAME, "GetDirectNetworks")) {
+        struct wifi_network networks[MAX_NETWORKS];
+        size_t count = direct.role == DIRECT_NONE ? load_scan_networks(networks, MAX_NETWORKS, NULL, true) : 0;
+
+        reply = dbus_message_new_method_return(message);
+        if (reply == NULL)
+            return;
+        if (append_network_array(reply, networks, count))
+            (void)dbus_connection_send(conn, reply, NULL);
+        dbus_message_unref(reply);
+        return;
+    }
+
+    if (dbus_message_is_method_call(message, INTERFACE_NAME, "DirectHost") ||
+        dbus_message_is_method_call(message, INTERFACE_NAME, "DirectJoin")) {
+        bool host = dbus_message_is_method_call(message, INTERFACE_NAME, "DirectHost");
+        const char *name = "", *code = "";
+        char text[160];
+
+        if (!host && (!dbus_message_get_args(message, NULL, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &code,
+                                             DBUS_TYPE_INVALID) ||
+                      !direct_name(name) || !direct_code(code))) {
+            reply_error(conn, message, DBUS_ERROR_INVALID_ARGS, "Expected a direct network and its code");
+            return;
+        }
+        loss_due_ms = 0;
+        reconnect_forget();
+        if (!direct_start(host ? DIRECT_HOST : DIRECT_GUEST, name, code, text, sizeof(text))) {
+            reply_error(conn, message, "org.nuubOS.Wifi.Error.OperationFailed", text);
+            return;
+        }
+        reply_empty(conn, message);
+        return;
+    }
+
+    if (dbus_message_is_method_call(message, INTERFACE_NAME, "DirectLeave")) {
+        direct_end(NULL);
+        reply_empty(conn, message);
+        return;
+    }
 
     /* A user action supersedes a pending unrequested loss. */
     if (dbus_message_is_method_call(message, INTERFACE_NAME, "SetEnabled") ||
@@ -2471,7 +2613,7 @@ static void handle_message(DBusConnection *conn, DBusMessage *message,
         size_t count;
         refresh_state(&current);
         if (dbus_message_is_method_call(message, INTERFACE_NAME, "GetNetworks"))
-            count = load_scan_networks(networks, MAX_NETWORKS, current.ssid);
+            count = load_scan_networks(networks, MAX_NETWORKS, current.ssid, false);
         else
             count = load_saved_networks(networks, MAX_NETWORKS, current.ssid);
         reply = dbus_message_new_method_return(message);
@@ -2739,6 +2881,7 @@ static void handle_wpa_event(DBusConnection *conn, const char *event)
     if (event == NULL)
         return;
 
+    direct_event(event);
     if (strncmp(event, "CTRL-EVENT-SCAN-RESULTS", 23) == 0)
         scan_results_requested = true;
     else if (strncmp(event, "CTRL-EVENT-SCAN-FAILED", 22) == 0) {
@@ -2748,7 +2891,9 @@ static void handle_wpa_event(DBusConnection *conn, const char *event)
                strncmp(event, "CTRL-EVENT-DISCONNECTED", 23) == 0)
         refresh_requested = 1;
     else if (strncmp(event, "CTRL-EVENT-SSID-TEMP-DISABLED", 29) == 0) {
-        if (strstr(event, "WRONG_KEY") != NULL)
+        if (strstr(event, "\"" DIRECT_PREFIX) != NULL)
+            ; /* direct_event() */
+        else if (strstr(event, "WRONG_KEY") != NULL)
             emit_operation_failed(conn, "connect", "Authentication failed: wrong password");
         else if (strstr(event, "AUTH_FAILED") != NULL)
             emit_operation_failed(conn, "connect", "Authentication failed");
@@ -2867,7 +3012,7 @@ static void prefer_5ghz(const struct wifi_state *state)
     char *const status_argv[] = {"wpa_cli", "-i", WIFI_IFACE, "status", NULL};
     char *const scan_argv[] = {"wpa_cli", "-i", WIFI_IFACE, "scan_results", NULL};
 
-    if (strcmp(state->state, "connected") != 0 || state->ssid[0] == '\0')
+    if (strcmp(state->state, "connected") != 0 || state->ssid[0] == '\0' || direct.role != DIRECT_NONE)
         return;
     if (run_capture(status_argv, output, sizeof(output)) != 0)
         return;
@@ -2959,6 +3104,8 @@ int main(void)
 
     watch_links();
     radio_index = if_nametoindex(WIFI_IFACE);
+    if (access(DIRECT_FILE, F_OK) == 0)
+        direct_undo(); /* the wifid before this one died with it open */
     start_radio();
 
     conn = dbus_bus_get(DBUS_BUS_SYSTEM, &error);
@@ -3029,6 +3176,12 @@ int main(void)
             observe_state(conn, &current, &next);
         }
 
+        direct_step(&current);
+        if (refresh_requested) /* it ended: at once, not at the next event */
+            continue;
+        if (direct.changed)
+            emit_direct_changed(conn);
+
         if (loss_due_ms != 0 && monotonic_ms() >= loss_due_ms) {
             uint64_t suspended = suspended_ms();
             if (suspended > loss_suspended_ms + 1000ULL) {
@@ -3089,15 +3242,21 @@ int main(void)
         if (dhcp_pid > 0 && (!current.enabled || strcmp(current.ssid, dhcp_ssid) != 0))
             stop_dhcp();
 
-        for (pid_t pid; (pid = waitpid(-1, NULL, WNOHANG)) > 0;)
+        for (pid_t pid; (pid = waitpid(-1, NULL, WNOHANG)) > 0;) {
             if (pid == dhcp_pid)
                 dhcp_pid = 0;
+            if (pid == direct.dhcpd) {
+                direct.dhcpd = 0;
+                direct_end("failed");
+            }
+        }
 
         dbus_connection_flush(conn);
         if (!dbus_connection_get_is_connected(conn))
             break;
     }
 
+    direct_end(NULL);
     stop_dhcp();
     close_wpa_monitor();
     dbus_connection_unref(conn);

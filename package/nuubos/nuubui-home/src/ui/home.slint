@@ -294,10 +294,11 @@ component WifiStatus inherits Rectangle {
         y: 14px;
         width: 22px;
         height: 22px;
-        source: @image-url("assets/icons/wifi.svg");
+        /* hotspot: this console is a direct network of its own. */
+        source: root.state == "hotspot" ? @image-url("assets/icons/hotspot.svg") : @image-url("assets/icons/wifi.svg");
         image-fit: contain;
         colorize: root.ink;
-        opacity: root.state == "connected" ? 1.0 : root.state == "connecting" ? 0.82 : 0.34;
+        opacity: root.state == "connected" || root.state == "hotspot" ? 1.0 : root.state == "connecting" ? 0.82 : 0.34;
     }
 
     Image {
@@ -2546,6 +2547,7 @@ component DetailIcon inherits Image {
         : root.icon == 3 ? @image-url("assets/icons/sliders.svg")
         : root.icon == 37 ? @image-url("assets/icons/backward-step.svg")
         : root.icon == 38 ? @image-url("assets/icons/clock-rotate-left.svg")
+        : root.icon == 40 ? @image-url("assets/icons/hotspot.svg")
         : root.icon == 39 ? @image-url("assets/icons/ellipsis.svg")
         : root.icon == 4 ? @image-url("assets/icons/cloud-arrow-down.svg")
         : root.icon == 5 ? @image-url("assets/icons/rotate.svg")
@@ -4101,9 +4103,9 @@ component TopBarItem inherits Rectangle {
         source: @image-url("assets/icons/volume-xmark.svg"); image-fit: contain;
         colorize: Look.pick(root.ink, Look.pick(Look.bar-text, #d9dce1));
     }
-    if root.kind == "wifi" && !root.icon-ok: WifiStatus { x: 0; y: 0px; state: root.wifi; ink: root.icon-ink; }
+    if root.kind == "wifi" && (!root.icon-ok || root.wifi == "hotspot"): WifiStatus { x: 0; y: 0px; state: root.wifi; ink: root.icon-ink; }
     /* The theme's icon: faint while not connected. */
-    if root.kind == "wifi" && root.icon-ok: Image {
+    if root.kind == "wifi" && root.icon-ok && root.wifi != "hotspot": Image {
         x: 0; y: 12px; width: 25px; height: 25px;
         source: root.icon; image-fit: contain;
         opacity: root.wifi-on ? 1 : 0.35;
@@ -5712,6 +5714,7 @@ export component HomeWindow inherits Window {
     in-out property <[DetailAction]> app-page-actions: [];
     in-out property <[string]> app-page-captions: [];
     in-out property <string> app-page-pin;
+    in-out property <string> app-page-pin-label: root.i18n-strings[449];
     in-out property <float> app-page-progress: -1;
     in-out property <string> app-page-progress-label;
     /* Files (58, 60) and Media (65) drawn as application pages from
@@ -8960,7 +8963,7 @@ export component HomeWindow inherits Window {
                 index: root.app-page-gen || root.netplay-active || root.portmaster-active || root.getapp-active ? root.gen-index : root.steamlink-active ? root.steamlink-index : root.moonlight-index;
                 notice: root.app-page-gen || root.netplay-active || root.portmaster-active || root.getapp-active ? root.gen-notice : root.steamlink-active ? root.steamlink-notice : root.moonlight-notice;
                 pin: root.app-page-pin;
-                pin-label: root.i18n-strings[449];
+                pin-label: root.app-page-pin-label;
                 progress: root.app-page-progress;
                 progress-label: root.app-page-progress-label;
             }

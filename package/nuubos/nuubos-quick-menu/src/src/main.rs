@@ -3776,6 +3776,28 @@ fn net_value(ui: &QuickMenuWindow, game: &GameSnapshot) -> String {
 
 type SheetRow = (String, String, String, i32);
 
+/* GetDirect of nuubos-wifid (dbus-send's text): the name and the code of the
+ * direct network this console holds open. */
+fn direct_network(reply: &str) -> Option<(String, String)> {
+    let texts: Vec<&str> = reply
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("string \"").and_then(|v| v.strip_suffix('"')))
+        .collect();
+    match texts.as_slice() {
+        ["host", name, code, ..] if code.len() == 6 => Some((name.to_string(), format!("{} {}", &code[..3], &code[3..]))),
+        _ => None,
+    }
+}
+
+#[test]
+fn the_direct_network_of_this_console() {
+    let reply = |role: &str| format!("method return time=1.0\n   boolean true\n   string \"{role}\"\n   boolean true\n   string \"nuubOS-0042\"\n   string \"004213\"\n   int32 1\n   string \"\"\n");
+    assert_eq!(direct_network(&reply("host")), Some(("nuubOS-0042".into(), "004 213".into())));
+    assert_eq!(direct_network(&reply("guest")), None);
+    assert_eq!(direct_network(&reply("")), None);
+    assert_eq!(direct_network(""), None);
+}
+
 fn info_row(title: String) -> SheetRow {
     ("info".into(), title, String::new(), SHEET_INFO)
 }
@@ -3790,7 +3812,16 @@ fn netplay_rows(ui: &QuickMenuWindow, game: &GameSnapshot) -> Vec<SheetRow> {
     if game.native {
         return vec![info_row(tr(ui, 1579, "Not available with native PICO-8"))];
     }
-    match game.netplay.as_str() {
+    /* The other console still needs them to come in. */
+    let direct = || {
+        std::path::Path::new("/run/nuubos/wifi-direct")
+            .exists()
+            .then(|| radio_call("Wifi", "GetDirect", None))
+            .flatten()
+            .and_then(|r| direct_network(&r))
+            .map(|(name, code)| ("info".to_owned(), format!("{} • {name}", tr(ui, 1624, "Direct Network")), code, SHEET_INFO))
+    };
+    let mut rows = match game.netplay.as_str() {
         "host" | "starting" => vec![
             info_row(net_value(ui, game)),
             ("stop".into(), tr(ui, 1247, "Stop Hosting"), String::new(), SHEET_ACTION),
@@ -3803,7 +3834,9 @@ fn netplay_rows(ui: &QuickMenuWindow, game: &GameSnapshot) -> Vec<SheetRow> {
             info_row(tr(ui, 1271, "The game restarts from this point as a host")),
             ("host".into(), tr(ui, 1246, "Host Game"), String::new(), SHEET_ACTION),
         ],
-    }
+    };
+    rows.extend(direct());
+    rows
 }
 
 /* The running game's cheats (emud CHEATS), or the list picker. */

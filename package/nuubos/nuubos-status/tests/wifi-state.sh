@@ -28,6 +28,7 @@ EOC
     echo "#define USER_DISCONNECT_FILE \"$T/marker\""
     echo "#define WIFI_ASLEEP_FILE \"$T/asleep\""
     echo "#define WIFI_ENABLED_FILE \"$T/enabled\""
+    echo "#define WIFI_DIRECT_FILE \"$T/direct\""
     cat "$T/t.c.body"
 } > "$T/t.c"
 cc -o "$T/t" "$T/t.c" || { echo "[FAIL] build"; exit 1; }
@@ -58,6 +59,12 @@ run "" off
 run COMPLETED connected
 echo 1 > "$T/enabled"
 run "" disconnected
+# A direct network between two consoles: only the one that opened it says so.
+echo host > "$T/direct"
+run COMPLETED hotspot
+run SCANNING connecting
+echo guest > "$T/direct"
+run COMPLETED connected
 WIFID="$HERE/../../nuubos-wifi/src/wifid.c"
 MARKER="$(grep '^#define USER_DISCONNECT_FILE ' "$SRC")"
 [ -n "$MARKER" ] && [ "$MARKER" = "$(grep '^#define USER_DISCONNECT_FILE ' "$WIFID")" ] ||

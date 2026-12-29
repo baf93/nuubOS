@@ -214,6 +214,8 @@ static void refresh_user(struct topbar_state *state)
 /* "0": Wi-Fi switched off (nuubos-wifid). After a start in that state no
  * wpa_supplicant runs, so nothing answers INTERFACE_DISABLED. */
 #define WIFI_ENABLED_FILE "/state/network/wifi/enabled"
+/* "host": this console is a network of its own (nuubos-wifid, direct.h). */
+#define WIFI_DIRECT_FILE "/run/nuubos/wifi-direct"
 
 static void refresh_wifi(struct topbar_state *state)
 {
@@ -248,7 +250,11 @@ static void refresh_wifi(struct topbar_state *state)
     else if (strcmp(wpa_state, "INTERFACE_DISABLED") == 0 && access(WIFI_ASLEEP_FILE, F_OK) == 0)
         snprintf(wpa_state, sizeof(wpa_state), "SCANNING");
     if (strcmp(wpa_state, "COMPLETED") == 0) {
-        snprintf(state->wifi_state, sizeof(state->wifi_state), "connected");
+        char direct[16] = "";
+
+        (void)read_first_line(WIFI_DIRECT_FILE, direct, sizeof(direct));
+        snprintf(state->wifi_state, sizeof(state->wifi_state), "%s",
+                 strcmp(direct, "host") == 0 ? "hotspot" : "connected");
     } else if (strcmp(wpa_state, "INTERFACE_DISABLED") != 0 &&
                access(USER_DISCONNECT_FILE, F_OK) == 0) {
         /* A scan is not a connection attempt then, and no event follows

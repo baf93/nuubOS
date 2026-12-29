@@ -228,6 +228,7 @@ pub fn refresh(ui: &HomeWindow) {
     ui.set_app_page_actions(model(page.actions));
     ui.set_app_page_captions(model(page.captions.into_iter().map(SharedString::from).collect()));
     ui.set_app_page_pin(page.pin.into());
+    ui.set_app_page_pin_label(tr(ui, 449, "Enter this PIN on your PC").into());
     ui.set_app_page_progress(page.progress);
     ui.set_app_page_progress_label(page.progress_label.into());
 }

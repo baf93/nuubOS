@@ -1045,14 +1045,14 @@ fn apply_audio_product_state(ui: &HomeWindow, state: AudioProductState) {
 
 fn apply_wifi_product_state(ui: &HomeWindow, state: WifiProductState) {
     let status = match state.state.as_str() {
-        "connected" => "Connected",
+        "connected" | "hotspot" => "Connected",
         "connecting" => "Connecting",
         "off" => "Off",
         "disconnected" => "Disconnected",
         _ => "Unavailable",
     };
 
-    let detail = if state.state == "connected" {
+    let detail = if state.state == "connected" || state.state == "hotspot" {
         let mut parts = Vec::new();
         if !state.ssid.is_empty() {
             parts.push(state.ssid.clone());
@@ -1085,7 +1085,8 @@ fn apply_wifi_product_state(ui: &HomeWindow, state: WifiProductState) {
     ui.set_connectivity_wifi_status(status.into());
     ui.set_connectivity_wifi_detail(detail.into());
     let newly_connected = state.state == "connected" && !ui.get_connectivity_wifi_active();
-    ui.set_connectivity_wifi_active(state.state == "connected");
+    /* hotspot: a direct network of this console (netplayui.rs), by its name. */
+    ui.set_connectivity_wifi_active(state.state == "connected" || state.state == "hotspot");
     /* OOB: once the network list/detail pages (reused from Settings) reach a
      * connection, go back to the Wi-Fi step, which shows it, on Continue. */
     if newly_connected
@@ -1145,7 +1146,7 @@ fn apply_bluetooth_product_state(ui: &HomeWindow, state: BluetoothProductState) 
     ui.set_bluetooth_enabled(state.present && state.powered);
 }
 
-fn wifi_proxy(connection: &zbus::blocking::Connection) -> zbus::Result<zbus::blocking::Proxy<'_>> {
+pub(crate) fn wifi_proxy(connection: &zbus::blocking::Connection) -> zbus::Result<zbus::blocking::Proxy<'_>> {
     zbus::blocking::Proxy::new(
         connection,
         "org.nuubOS.Wifi",
@@ -3893,6 +3894,7 @@ fn finish_system_keyboard(ui: &HomeWindow) {
         mediaui::KEYBOARD_PLAYLIST | mediaui::KEYBOARD_PLAYLIST_RENAME => mediaui::keyboard_done(ui, purpose, value),
         webui::KEYBOARD_ADDRESS => webui::keyboard_done(ui, value),
         ztui::KEYBOARD_NETWORK => ztui::keyboard_done(ui, value),
+        netplayui::KEYBOARD_CODE => netplayui::keyboard_done(ui, value),
         findui::KEYBOARD_TITLE..=findui::KEYBOARD_RENAME_COLLECTION => findui::keyboard_done(ui, purpose, value),
         _ => navigate_settings_view(ui, return_view),
     }

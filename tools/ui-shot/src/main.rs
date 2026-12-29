@@ -2280,7 +2280,43 @@ fn main() {
         ui.set_app_page_actions(actions(&[(17, s(ui, 1263), true, false, false)]));
         ui.set_app_page_captions(captions(&[""]));
     })));
+    /* A direct network: found, opened here (its code), someone in it. */
+    let ap = app_page.clone();
+    scenes.push(("netplay_direct_found", Box::new(move |ui| {
+        ap(ui, "NETPLAY", "Netplay", "");
+        ui.set_netplay_active(true); ui.set_settings_view(72); ui.set_gen_index(0);
+        let v: Vec<AppEntry> = vec![AppEntry { title: "nuubOS-0042".into(), detail: s(ui, 1624).into(), value: s(ui, 1269).into(),
+            icon: 40, good: true, caption: s(ui, 1624).into() }];
+        ui.set_app_page_entries(ModelRc::from(Rc::new(VecModel::from(v))));
+        ui.set_app_page_actions(actions(&[(17, s(ui, 1263), false, false, false), (40, s(ui, 1625), false, false, false)]));
+        ui.set_app_page_captions(captions(&["", &s(ui, 1628)]));
+    })));
+    let ap = app_page.clone();
+    scenes.push(("netplay_direct_host", Box::new(move |ui| {
+        ap(ui, "NETPLAY", "Netplay", &format!("{} • nuubOS-0042", s(ui, 1624)));
+        ui.set_wifi_state("hotspot".into());
+        ui.set_netplay_active(true); ui.set_settings_view(72); ui.set_gen_index(1);
+        ui.set_app_page_entries(entries(&[]));
+        ui.set_app_page_pin("004 213".into());
+        ui.set_app_page_pin_label(s(ui, 1629).replace("{0}", "nuubOS-0042").into());
+        ui.set_app_page_actions(actions(&[(17, s(ui, 1263), true, false, false), (40, s(ui, 1626), true, false, false)]));
+        ui.set_app_page_captions(captions(&["", &s(ui, 1640)]));
+    })));
+    let ap = app_page.clone();
+    scenes.push(("netplay_direct_together", Box::new(move |ui| {
+        ap(ui, "NETPLAY", "Netplay", &format!("{} • nuubOS-0042", s(ui, 1624)));
+        ui.set_app_page_pin("".into());
+        ui.set_netplay_active(true); ui.set_settings_view(72); ui.set_gen_index(0);
+        ui.set_app_page_description(s(ui, 1638).into());
+        ui.set_app_page_entries(entries(&[]));
+        ui.set_app_page_actions(actions(&[(17, s(ui, 1263), true, false, false), (40, s(ui, 1627), true, false, false)]));
+        ui.set_app_page_captions(captions(&["", &s(ui, 1640)]));
+    })));
+    scenes.push(("home_hotspot", Box::new(|ui| {
+        ui.set_netplay_active(false); ui.set_settings_open(false); ui.set_settings_view(0);
+    })));
     scenes.push(("app_page_done", Box::new(|ui| {
+        ui.set_wifi_state("connected".into());
         ui.set_netplay_active(false);
         ui.set_steamlink_active(false); ui.set_moonlight_active(false); ui.set_settings_open(false); ui.set_settings_view(0);
     })));

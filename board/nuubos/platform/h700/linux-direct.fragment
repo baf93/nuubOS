@@ -1,0 +1,9 @@
+# The packet filter of a direct network between two consoles (nuubos-wifi,
+# src/firewall.h; docs/dev/connectivity.md). Modules, loaded only while one is
+# open. The table is set with the older interface: a few hundred bytes by
+# hand, no iptables in the image.
+CONFIG_NETFILTER_XTABLES_LEGACY=y
+CONFIG_IP_NF_IPTABLES=m
+CONFIG_IP_NF_IPTABLES_LEGACY=m
+CONFIG_IP_NF_FILTER=m
+# CONFIG_IP6_NF_IPTABLES_LEGACY is not set

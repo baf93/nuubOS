@@ -51,6 +51,8 @@ static bool up = true;
 static bool interface_up(const char *i) { (void)i; return up; }
 /* The radio's own supply (Mini Flip): here none. */
 static unsigned int if_nametoindex(const char *i) { (void)i; return 1; }
+static bool hosting;
+static bool direct_hosting(void) { return hosting; }
 static bool radio_has_power_switch(void) { return false; }
 static void radio_power(bool on) { (void)on; }
 static bool ensure_wpa_running(void) { return true; }
@@ -96,6 +98,9 @@ int main(void)
     check("Disconnect marks", marked());
     check("marked: a scan shows disconnected", shows("SCANNING", "disconnected"));
     check("marked: a real link still shows connected", shows("COMPLETED", "connected"));
+    hosting = true;
+    check("a direct network of our own shows hotspot", shows("COMPLETED", "hotspot"));
+    hosting = false;
     check("marked: interface disabled still shows off", shows("INTERFACE_DISABLED", "off"));
     check("new network: Connect clears", connect_network("a", "", false, err, sizeof(err)) && !marked());
     disconnect();

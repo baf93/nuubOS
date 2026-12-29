@@ -169,6 +169,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | NET-2 | R | throughput LAN (host <-> console) both ways, no rtw88/SDIO errors in dmesg during it |
 | NET-3 | S | Wi-Fi soak (`tools/wifi-soak.sh`) 30 min + reconnect after an AP drop (manual) |
 | NET-4 | N | USB radios without one: every dongle driver loads (firmware not tried); the built-in radio taken away and put back: wifid ends and starts wpa_supplicant, the top bar follows, connected again (Reddit, 2026-12-29) |
+| NET-5 | N | direct network (netplay without a router): opened, closed, and left by a wifid that is killed; the home Wi-Fi, the top bar, the packet filter and the address service are as before each time |
 | WEB-1 | N | web admin: enable (state saved), 80 -> 308, 443 TLS answers, certificate valid, sign-in with the device credential, restore state |
 | WEB-2 | N | web API: GET every topic, SSE stream sends a first snapshot, static assets load (status 200, CSP header) |
 | WEB-4 | N | Theme Studio round trip on the console: duplicate a colour theme, upload a picture, save, version saved/restored/removed, export holds the picture, delete, import again; the user's theme selected again |
