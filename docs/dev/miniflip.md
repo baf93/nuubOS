@@ -226,6 +226,8 @@ The console has no serial port, so the small system must speak on the screen: `t
 - Without a GPU RetroArch's menu is rgui: its letters for Asian languages are installed only there (without them a warning over each game).
 - **CPU clock** (found with the full start, 2026-12-29): cpufreq did not start. The mainline PLL driver ignores the post divider (0x1f206464), which the vendor sets to 4 below 800 MHz: started from the stock system the CPU could have run at half the speed asked for. `sstar,ssd20xd-cpupll` does it as the vendor's `ms_complex_clk.c`; 400 to 1200 MHz checked in QEMU by the registers, on a console still to be measured.
 - `sched_clock` was the chip's 32-bit timer, whose time jumped back and forth: now the ARM counter (56 bit).
+- **The real way works in QEMU** (`full/runstock.sh`): stock flash, U-Boot, stock system, our card, Home; flash unchanged, lid sleep and wake there too. Seen running: NES, SNES, GBA, Mega Drive, PlayStation (240p suite without a BIOS; 22 MB of RAM left, the least).
+- `HAS_CAST=0` in `platform.conf`: `nuubos-castd` does not start, so its rows are not there.
 - To put files on the test card: shut down cleanly and `e2fsck` first, or the journal undoes what `debugfs` wrote.
 - card-busybox: busybox's oldconfig keeps the first value of an option, not the last.
 - PCSX ReARMed and PicoDrive have their 32-bit ARM recompilers (checked in the built files).
