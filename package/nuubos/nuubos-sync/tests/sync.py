@@ -52,7 +52,10 @@ events, cond = [], threading.Condition()
 def emit(kind, data):
     with cond:
         events.append({"id": len(events) + 1, "type": kind, "data": data}); cond.notify_all()
-def save(): json.dump(st, open(home + "/state.json", "w"))
+def save():  # whole or not at all: the test reads it meanwhile; requests come on several threads
+    n = "%%s/state.json.%%d" %% (home, threading.get_ident())
+    with open(n, "w") as f: json.dump(st, f)
+    os.replace(n, home + "/state.json")
 save()
 class H(http.server.BaseHTTPRequestHandler):
     def address_string(self): return "unix"

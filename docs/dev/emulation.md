@@ -364,6 +364,11 @@ Why: GitHub #34 (NSMB coin bubbles alternating solid blue / translucent) is in t
 - Multiplayer: the sandbox shares the network, so Pocket Native's local wireless (UDP between Pocket Native devices on the same Wi-Fi, each with its own build of the game, Multiplayer page of its menu) is not blocked; not tested yet (needs a second console with the game). Download Play stays hidden: the child needs the console's full `aes_keys.txt` to build the lent copy, and libraryd lists `Download Play.sh` only when it starts a built game.
 - QA EMU-10 (static part always; the launch part with a user-built game on the console, including the shared shader cache). Open: local wireless between two consoles, input latency in ms (no 3DS probe).
 
+## From birdOS: tilt with the left stick, movies, Flycast's sound CPU (2026-12-29)
+- Motion sensor games (WarioWare Twisted, Yoshi Topsy-Turvy, Kirby Tilt 'n' Tumble): mGBA reads the left stick in the place of the sensor (`libretro-mgba` patch 0001, from birdOS): tilt in proportion, gyro by the square of the push. Read only when a game asks for its sensor, so elsewhere the stick stays the D-pad. Consoles without a stick: no change, no sensor. mGBA is the default for the Game Boy Advance; arqGBA reads the stick by itself. Gambatte has no tilt: Kirby on the Game Boy Color needs the mGBA core. Test EMU-23 (three tiny cartridges made in memory).
+- Flycast standalone patch 0011 (upstream 5eb5209): the sound processor's V flag survives logical operations. Our libretro core does it right already.
+- PSP movies that hang at the start (birdOS: WipEout Pure, Burnout Legends): not here. It needs an FFmpeg that takes 0 from the reader for "ask again"; PPSSPP's bundled one (libavformat 57.25) takes it for the end. Look at `MediaEngine::MpegReadbuffer` again if PPSSPP's FFmpeg is ever updated or `USE_SYSTEM_FFMPEG` turned on (return AVERROR_EOF for 0).
+
 ## J2ME (FreeJ2ME-Plus, 2026-12-20)
 
 - System `j2me` (`systems.conf`: folder `j2me`, extensions `jar,kjx`, aliases `java,javamobile,javamidlet,midlet`, icon `j2me.png` from the XMB Monochrome set) runs on `freej2me_plus` (`package/libretro/libretro-freej2me-plus`, stable 1.53 commit `52b25f75`; devel after 1.53 crashes at libretro startup because `Mobile.config.loadSystemSettings()` runs before `Mobile.setPlatform()` creates it).

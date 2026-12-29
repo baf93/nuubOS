@@ -1,0 +1,29 @@
+From f0db3ddb7ce17b15df2aca860a10472f2aa6da5c Mon Sep 17 00:00:00 2001
+From: Gabriel Balaich <freedesktop@ninburamail.com>
+Date: Sun, 13 Dec 2026 03:04:23 -0700
+Subject: [PATCH] alsa: fix negative double-to-uint64_t cast in update_time()
+
+When diff < 0, casting the negative double to uint64_t is undefined
+behavior. On aarch64 (fcvtzu) it saturates to 0, dropping the wakeup
+adjustment on quantum increases and risking playback underruns.
+
+Negate diff before casting to uint64_t and subtract instead.
+
+Fixes: 1ae4374ccfbf ("Fix compilation with -Werror=float-conversion")
+---
+ spa/plugins/alsa/alsa-pcm.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/spa/plugins/alsa/alsa-pcm.c b/spa/plugins/alsa/alsa-pcm.c
+index 7747120d8..4608d402e 100644
+--- a/spa/plugins/alsa/alsa-pcm.c
++++ b/spa/plugins/alsa/alsa-pcm.c
+@@ -3187,7 +3187,7 @@ static int update_time(struct state *state, uint64_t current_time, snd_pcm_sfram
+ 	}
+ 
+ 	if (diff < 0)
+-		state->next_time += (uint64_t)(diff / corr * 1e9 / state->rate);
++		state->next_time -= (uint64_t)(-(double)diff / corr * 1e9 / state->rate);
+ 
+ 	if (SPA_UNLIKELY((state->next_time - state->base_time) > BW_PERIOD)) {
+ 		double bw;

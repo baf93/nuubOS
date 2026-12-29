@@ -28,6 +28,8 @@ while IFS='|' read -r sys list <&3; do
         [ -z "${QA_CORES:-}" ] || grep -qw "$core" <<<"$QA_CORES" || continue   # only these, by hand
         qa_require_idle
         remote "nuubos-emuctl game-set $g $sys core $core" >/dev/null
+        # Before the launch: the game may learn it needs the full clock during this very run.
+        step="$(remote "sed -n 's/^cpu_step=//p' /userdata/users/$(qa_profile_id)/appdata/nuubos-emulation/games/$g.conf 2>/dev/null")"
         out="$(remote "nuubos-emuctl launch $g new")"
         fps=0 run=0
         for i in $(seq 1 25); do
@@ -67,7 +69,7 @@ while IFS='|' read -r sys list <&3; do
                 '"vulkan"':flycast*|'"vulkan"':ppsspp*) want='"4"' ;;
                 '"vulkan"':puae*) want='"3"' ;;
                 '"vulkan"':melonds*) want='"4"' ;; # uneven pictures from the video thread
-                '"vulkan"':*) want='"2"'; remote "grep -qx cpu_step=2 /userdata/users/$(qa_profile_id)/appdata/nuubos-emulation/games/$g.conf 2>/dev/null" && want='"3"'
+                '"vulkan"':*) want='"2"'; [ "$step" = 2 ] && want='"3"'
                     # CRT look or a shader of the user's: 3 too (30 fps with 2, EMU-1).
                     remote 'tr "\0" "\n" < /proc/$(pidof retroarch | cut -d" " -f1)/environ' | grep -qxE 'NUUBOS_PICTURE_FILTER=(crt|custom)' && want='"3"' ;;
                 *) want='"3"' ;;

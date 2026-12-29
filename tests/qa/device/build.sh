@@ -17,6 +17,13 @@ done
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace nuubos-dev:0.5 \
     output/h700/host/bin/aarch64-buildroot-linux-gnu-gcc -O2 -Wall -Wextra -I/workspace/output/h700/staging/usr/include/libdrm \
     -o .cache/nuubos/latency-probe tools/latency/latency-probe.c -ldrm -lasound
+# gl-* (EMU-22) and core-tilt (EMU-23), from birdOS.
+for t in gl-upload gl-block-pixels gl-discard-pixels core-tilt; do
+    extra=""; [ "$t" = gl-discard-pixels ] && extra="-lEGL -lGLESv2"
+    [ "$t" = core-tilt ] && extra="-Ioutput/h700/build/retroarch-1.22.2/libretro-common/include"
+    docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace nuubos-dev:0.5 \
+        output/h700/host/bin/aarch64-buildroot-linux-gnu-gcc -O2 -o ".cache/nuubos/$t" "tests/qa/device/$t.c" $extra -ldl -lm
+done
 # qa-gl (PORT-5): 64 bit here, 32 bit below.
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace nuubos-dev:0.5 \
     output/h700/host/bin/aarch64-buildroot-linux-gnu-gcc -O2 -Wall -Wextra -o .cache/nuubos/qa-gl tests/qa/device/qa-gl.c -ldl

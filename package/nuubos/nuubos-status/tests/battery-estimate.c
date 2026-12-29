@@ -52,7 +52,7 @@ int main(void)
 
     CHECK("curve ends", battery_percent_from_ocv(4250000) == 100 &&
           battery_percent_from_ocv(3000000) == 0);
-    CHECK("unknown model: 3.61-3.80 V, half charge on the three fitted cells, is 40-68 %",
+    CHECK("unknown model: 3.61-3.80 V, half charge on the four fitted cells, is 40-68 %",
           battery_percent_from_ocv(3615000) >= 38 && battery_percent_from_ocv(3796000) <= 68);
     CHECK("no voltage: gauge value", battery_estimate_update(&e, BATTERY_DISCHARGING, -1, 0, 63, t) == 63);
 
@@ -67,6 +67,8 @@ int main(void)
         CHECK("RG34XX SP: its own curve", m.curve == battery_curve_rg34xxsp);
         battery_curve_for_model(&m, "Anbernic RG40XX V");
         CHECK("RG40XX V: its own curve", m.curve == battery_curve_rg40xxv);
+        battery_curve_for_model(&m, "Anbernic RG35XX H");
+        CHECK("RG35XX H: its own curve", m.curve == battery_curve_rg35xxh);
         battery_curve_for_model(&m, "Anbernic RG40XX H");
         CHECK("RG40XX H: generic curve", m.curve == NULL);
         battery_curve_for_model(&m, "Anbernic RG CubeXX ");
@@ -119,6 +121,13 @@ int main(void)
         };
         replay("CubeXX", "Anbernic RG CubeXX", cubexx, (int)(sizeof(cubexx) / sizeof(cubexx[0])), 39);
         replay("RG34XX SP", "Anbernic RG34XX-SP", rg34xxsp, (int)(sizeof(rg34xxsp) / sizeof(rg34xxsp[0])), 48);
+        /* Discord laysiege0_04072, 2026-12-29 */
+        static const int rg35xxh[][2] = {
+            { 4095, 100 }, { 3963, 90 }, { 3855, 80 }, { 3754, 70 }, { 3655, 60 },
+            { 3594, 50 }, { 3557, 40 }, { 3523, 30 }, { 3467, 20 }, { 3387, 10 },
+            { 3165, 0 },
+        };
+        replay("RG35XX H", "Anbernic RG35XX H", rg35xxh, (int)(sizeof(rg35xxh) / sizeof(rg35xxh[0])), 47);
         replay("RG40XX V", "Anbernic RG40XX V", rg40xxv, (int)(sizeof(rg40xxv) / sizeof(rg40xxv[0])), 51);
     }
 

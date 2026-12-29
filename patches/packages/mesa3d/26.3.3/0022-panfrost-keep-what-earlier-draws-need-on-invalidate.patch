@@ -1,0 +1,62 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] panfrost: keep what other draws need when a framebuffer is invalidated
+
+From birdOS (tools/system/mesa-repairs/7-discard.patch), carried to 26.3.3.
+glInvalidateFramebuffer called the stencil constant at once, so the submission
+cleared it for draws that had already asked for it; and a draw that followed
+without a change of state was never stored.
+
+Upstream-Status: Pending
+
+---
+--- a/src/gallium/drivers/panfrost/pan_job.c
++++ b/src/gallium/drivers/panfrost/pan_job.c
+@@ -745,8 +745,9 @@
+          }
+       }
+ 
++      /* Invalidated and not drawn again: any value will do from now on. */
+       if (batch->draws & PIPE_CLEAR_STENCIL)
+-         z_rsrc->constant_stencil = false;
++         z_rsrc->constant_stencil = !(batch->resolve & PIPE_CLEAR_STENCIL);
+    }
+ 
+    struct pan_fb_info fb;
+--- a/src/gallium/drivers/panfrost/pan_resource.c
++++ b/src/gallium/drivers/panfrost/pan_resource.c
+@@ -2558,24 +2558,29 @@
+ {
+    struct panfrost_context *ctx = pan_context(pctx);
+    struct panfrost_batch *batch = panfrost_get_render_batch(ctx);
+-   struct panfrost_resource *rsrc = pan_resource(prsrc);
+ 
+    if (!batch) {
+       mesa_loge("panfrost_invalidate_resource failed");
+       return;
+    }
+ 
+-   rsrc->constant_stencil = true;
+-
+-   /* Handle the glInvalidateFramebuffer case */
+-   if (batch->key.zsbuf.texture == prsrc)
++   /* Handle the glInvalidateFramebuffer case. The draws so far still need
++    * what the attachment held before the batch, so the stencil may not be
++    * called constant until the batch is submitted. Later draws have to ask
++    * for the store again, even if no state changes in between.
++    */
++   if (batch->key.zsbuf.texture == prsrc) {
+       batch->resolve &= ~PIPE_CLEAR_DEPTHSTENCIL;
++      ctx->dirty |= PAN_DIRTY_ZS;
++   }
+ 
+    for (unsigned i = 0; i < batch->key.nr_cbufs; ++i) {
+       struct pipe_surface *surf = &batch->key.cbufs[i];
+ 
+-      if (surf->texture == prsrc)
++      if (surf->texture == prsrc) {
+          batch->resolve &= ~(PIPE_CLEAR_COLOR0 << i);
++         ctx->dirty |= PAN_DIRTY_BLEND;
++      }
+    }
+ }
+ 
