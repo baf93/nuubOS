@@ -1,0 +1,68 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] input: rg35xx-pro: leave the LED alone when the SoC goes off
+
+The LED's pin moves to the PWM for the blinking of a sleep that keeps the
+SoC on. In HyperSleep the SoC is off and nothing blinks, but the firmware
+puts the pins back as Linux left them: the LED, lit by the boot loader at
+the wake, went dark and came back with the resume (user, CubeXX,
+2026-12-29). nuubos-suspend says which sleep it is: parameter sleep_blink.
+
+Signed-off-by: nuubOS
+---
+--- a/drivers/input/misc/rg35xx-pro-haptics.c
++++ b/drivers/input/misc/rg35xx-pro-haptics.c
+@@ -30,6 +30,16 @@
+ #define RG40XX_V_SLEEP_PERIOD_NS		3000000000ULL
+ #define RG40XX_V_SLEEP_DUTY_NS		1000000000ULL
+ 
++/*
++ * Blink the power LED during the sleep. Off before a sleep that powers the
++ * SoC down: no PWM runs there, the LED is dark anyway, and at the wake the
++ * boot loader lights it, the firmware puts the pins back as they were, and a
++ * pin left on the PWM went dark until the resume (a blink at every wake).
++ */
++static bool sleep_blink = true;
++module_param(sleep_blink, bool, 0644);
++MODULE_PARM_DESC(sleep_blink, "Blink the power LED during the sleep");
++
+ struct rg35xx_pro_haptics {
+ 	struct device *dev;
+ 	struct pwm_device *pwm;
+@@ -47,6 +57,7 @@
+ 	u16 level;
+ 	bool led_on;
+ 	bool suspended;
++	bool led_kept;
+ 	bool has_haptics;
+ 	bool has_default_pinctrl;
+ };
+@@ -245,6 +256,12 @@
+ 			goto out_active;
+ 	}
+ 
++	h->led_kept = !READ_ONCE(sleep_blink);
++	if (h->led_kept) {
++		mutex_unlock(&h->lock);
++		return 0;
++	}
++
+ 	/*
+ 	 * The sunxi pinctrl driver uses strict ownership. Release PI12
+ 	 * as GPIO before selecting the state that routes PWM2 to PI12.
+@@ -278,11 +295,14 @@
+ static int rg35xx_pro_resume(struct device *dev)
+ {
+ 	struct rg35xx_pro_haptics *h = dev_get_drvdata(dev);
+-	int ret;
++	int ret = 0;
+ 
+ 	mutex_lock(&h->lock);
+ 
+-	ret = rg35xx_pro_restore_runtime(h);
++	if (h->led_kept)
++		h->suspended = false;
++	else
++		ret = rg35xx_pro_restore_runtime(h);
+ 	if (ret)
+ 		dev_err(dev, "failed to restore runtime state: %d\n", ret);
+ 

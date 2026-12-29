@@ -161,13 +161,17 @@ out:
  * cue. The server keeps one PCM (one stream node) open for its lifetime and
  * plays cues sent by nuubos-audiod on stdin, one per line:
  *
- *   PLAY <volume 0..100> <path to S16_LE mono/stereo WAV>  (0: only opens the sink)
+ *   PLAY <volume 0..100> <path to S16_LE mono/stereo WAV>
+ *
+ * Volume 0 is SILENCE_SECONDS of silence in that file's format, whatever its
+ * length: audiod wakes the codec with it (quiet_start()).
  *
  * Between cues the PCM is left prepared: the stream is inactive (no
  * processing, no wakeups) and the process sleeps in read(). A new cue
  * interrupts the one playing, as the previous kill-and-respawn did. EOF on
  * stdin (audiod closed the pipe) ends the server.
  */
+#define SILENCE_SECONDS 3
 static char line_buf[1024];
 static size_t line_len;
 
@@ -272,7 +276,8 @@ static int server_play(snd_pcm_t **pcm, const char *device,
 	}
 
 	frame_bytes = info.channels * 2U;
-	remaining = info.data_size;
+	remaining = volume > 0 ? info.data_size :
+		(uint32_t)(info.rate * frame_bytes * SILENCE_SECONDS);
 	total_frames = remaining / frame_bytes;
 	fade_frames = ((unsigned long long)info.rate * 4ULL) / 1000ULL;
 	if (fade_frames * 2ULL > total_frames)
@@ -286,11 +291,14 @@ static int server_play(snd_pcm_t **pcm, const char *device,
 
 	while (remaining > 0) {
 		size_t want = remaining < chunk ? remaining : chunk;
-		size_t got = fread(buffer, 1, want, fp);
+		size_t got = volume > 0 ? fread(buffer, 1, want, fp) : want;
 		size_t i;
 		snd_pcm_sframes_t frames;
 		unsigned char *p = buffer;
 		int pending = wait_line(0);
+
+		if (volume <= 0)
+			memset(buffer, 0, want);
 
 		if (pending != 0) {
 			snd_pcm_drop(*pcm);

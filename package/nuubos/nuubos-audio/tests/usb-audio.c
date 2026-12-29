@@ -343,7 +343,9 @@ static void test_quiet_start(void)
 	write_pcm(0, "closed", 0);
 	assert(quiet_start(&state) && !state.quiet_open_since);
 	assert(main_loop_timeout_ms(&state) <= 250);
-	write_pcm(0, "PREPARED", 0);
+	write_pcm(0, "SETUP", 0); /* open, but standing still: it would pop */
+	assert(quiet_start(&state) && !state.quiet_open_since);
+	write_pcm(0, "RUNNING", 0);
 	assert(quiet_start(&state) && state.quiet_open_since);
 	speaker_park(&state, false); /* a cue meanwhile does not bring it on */
 	assert(quiet_start(&state));
@@ -353,8 +355,18 @@ static void test_quiet_start(void)
 	assert(quiet_start(&state));
 	state.quiet_open_since -= QUIET_SETTLE_MS;
 	assert(!quiet_start(&state) && !quiet_start(&state));
+	/* The silence goes on past the amplifier; its player ends later. */
+	assert(state.quiet_stop_at > monotonic_ms() && main_loop_timeout_ms(&state) <= 250);
+	state.quiet_stop_at = 1;
+	assert(!quiet_start(&state) && !state.quiet_stop_at);
 	state.quiet_until = 1; /* its time has passed */
 	assert(!quiet_start(&state));
+
+	/* The same after a sleep. */
+	begin_quiet_start(&state);
+	assert(state.quiet_until > monotonic_ms() && !state.quiet_open_since && !state.quiet_prime_at);
+	speaker_park(&state, false);
+	assert(quiet_start(&state));
 }
 
 int main(void)

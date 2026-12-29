@@ -17,6 +17,9 @@ WATCHDOG=/etc/init.d/S12nuubos-watchdog
 SLEEP_MODE="${1:-hypersleep}"
 RESUME_MODE_REG=0x07000114
 RESUME_MODE_QUICK=0x5170c0de
+# The power LED blinks only in a sleep that keeps the SoC on. HyperSleep
+# leaves its pin alone, or it goes dark for a moment at the wake.
+LED_BLINK=/sys/module/rg35xx_pro_haptics/parameters/sleep_blink
 # Clamshells: the lid switch (gpio-keys-lid, PE7) is a static DT
 # wakeup-source, so the kernel arms its IRQ for every suspend regardless
 # of SLEEP_MODE. HyperSleep's firmware (BL31) separately cuts power to
@@ -213,14 +216,17 @@ if grep -qw deep "$MEM_SLEEP" 2>/dev/null; then
 	SLEEP_NAME=deep
 fi
 
+BLINK=Y
 if [ "$SLEEP_STATE" = mem ] && command -v devmem >/dev/null 2>&1; then
 	if [ "$SLEEP_MODE" = quick ]; then
 		devmem "$RESUME_MODE_REG" 32 "$RESUME_MODE_QUICK"
 	else
 		devmem "$RESUME_MODE_REG" 32 0
+		BLINK=N
 	fi
 	suspend_log "sleep mode $SLEEP_MODE"
 fi
+[ -w "$LED_BLINK" ] && echo "$BLINK" > "$LED_BLINK"
 
 # Not restored on a failed suspend entry below, or once resumed and
 # running: harmless either way, this has no effect outside an actual

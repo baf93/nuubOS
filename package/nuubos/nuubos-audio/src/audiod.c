@@ -190,7 +190,7 @@ struct audio_state {
 	bool lifecycle_parked;
 	/* The amplifier stays off after a start until the codec has settled, or
 	 * until quiet_until (quiet_start()). */
-	unsigned long long quiet_until, quiet_open_since, quiet_prime_at;
+	unsigned long long quiet_until, quiet_open_since, quiet_prime_at, quiet_stop_at;
 
 	bool hdmi_known;
 	bool hdmi_available;
@@ -1141,7 +1141,7 @@ static int main_loop_timeout_ms(const struct audio_state *state)
 		if (timeout < 0 || remaining < timeout)
 			timeout = remaining;
 	}
-	if (state->quiet_until && (timeout < 0 || timeout > 250))
+	if ((state->quiet_until || state->quiet_stop_at) && (timeout < 0 || timeout > 250))
 		timeout = 250; /* quiet_start() looks again */
 	return timeout > 60000 ? 60000 : (int)timeout;
 }
@@ -2167,8 +2167,8 @@ static void forget_pcm_pointers(struct audio_state *state)
 	state->pcm_watch_due = monotonic_ms() + PCM_WATCH_MS;
 }
 
-/* Is the codec's PCM open, playing or not? */
-static bool codec_pcm_open(void)
+/* Is the codec's PCM playing (silence too)? */
+static bool codec_pcm_running(void)
 {
 	for (int card = 0; card < PCM_WATCH_CARDS; card++) {
 		char path[128], line[32] = "";
@@ -2188,7 +2188,7 @@ static bool codec_pcm_open(void)
 		if (!fgets(line, sizeof(line), fp))
 			line[0] = '\0';
 		fclose(fp);
-		return strncmp(line, "state:", 6) == 0;
+		return strncmp(line, "state: RUNNING", 14) == 0;
 	}
 	return false;
 }
@@ -2198,29 +2198,38 @@ static bool codec_pcm_open(void)
  * start (user, CubeXX, 2026-12-28). The analog sink stays open once it has
  * played (session.suspend-timeout-seconds = 0) but starts closed, and
  * WirePlumber opens and closes it once by itself. So, with the speaker pin
- * off: a system sound at volume 0 opens it, and the amplifier follows when it
- * has been open for QUIET_SETTLE_MS. Nothing on the codec (HDMI, Bluetooth):
- * over after QUIET_START_MS.
+ * off: a system sound at volume 0 starts it, and the amplifier follows when it
+ * has been running for QUIET_SETTLE_MS. Nothing on the codec (HDMI,
+ * Bluetooth): over after QUIET_START_MS. The same after every sleep: open but
+ * standing still, it popped there too (user, CubeXX, 2026-12-29).
  */
 #define QUIET_START_MS 10000
 #define QUIET_SETTLE_MS 800
 #define QUIET_PRIME_MS 3000
+#define QUIET_STOP_MS 2000
 static bool system_player_play(struct audio_state *state, int volume, const char *path);
 static bool quiet_start(struct audio_state *state)
 {
 	unsigned long long now = monotonic_ms();
 
-	if (!state->quiet_until)
+	if (!state->quiet_until) {
+		if (state->quiet_stop_at && now >= state->quiet_stop_at) {
+			state->quiet_stop_at = 0;
+			if (state->volume_system <= 0)
+				stop_system_sound(state); /* no cue will need it */
+		}
 		return false;
-	if (!codec_pcm_open())
+	}
+	if (!codec_pcm_running())
 		state->quiet_open_since = 0;
 	else if (!state->quiet_open_since)
 		state->quiet_open_since = now;
 	if (now >= state->quiet_until ||
 	    (state->quiet_open_since && now - state->quiet_open_since >= QUIET_SETTLE_MS)) {
+		/* The silence (3 s) goes on past the pin: a codec that stops
+		 * right before it pops too. */
 		state->quiet_until = 0;
-		if (state->volume_system <= 0)
-			stop_system_sound(state); /* no cue will need it */
+		state->quiet_stop_at = now + QUIET_STOP_MS;
 		return false;
 	}
 	if (!state->quiet_open_since && now >= state->quiet_prime_at) {
@@ -2228,6 +2237,13 @@ static bool quiet_start(struct audio_state *state)
 		(void)system_player_play(state, 0, SYSTEM_SOUND_DIR "/navigation.wav");
 	}
 	return true;
+}
+
+static void begin_quiet_start(struct audio_state *state)
+{
+	state->quiet_until = monotonic_ms() + QUIET_START_MS;
+	state->quiet_open_since = 0;
+	state->quiet_prime_at = 0;
 }
 
 static void speaker_park(struct audio_state *state, bool park)
@@ -2814,6 +2830,9 @@ static void handle_command(struct audio_state *state,
 	if (strcmp(command, "LIFECYCLE PARK") == 0) {
 		state->lifecycle_parked = true;
 		forget_pcm_pointers(state);
+		/* Written in any case: after a restart of audiod alone the
+		 * amplifier can be on while it is taken as parked. */
+		state->speaker_parked = false;
 		speaker_park(state, true);
 		snprintf(reply, reply_size,
 			 state->speaker_parked ? "OK\n" : "ERR park failed\n");
@@ -2821,6 +2840,8 @@ static void handle_command(struct audio_state *state,
 	}
 
 	if (strcmp(command, "LIFECYCLE RESUME") == 0) {
+		if (state->lifecycle_parked && state->speaker_parked)
+			begin_quiet_start(state);
 		state->lifecycle_parked = false;
 		forget_pcm_pointers(state);
 		reopen_hdmi_pcms();
@@ -4068,7 +4089,7 @@ int main(int argc, char **argv)
 	 * now (the codec settles first, no power-up pop): the first
 	 * reconcile_speaker_park() then writes the real state. */
 	state.speaker_parked = true;
-	state.quiet_until = monotonic_ms() + QUIET_START_MS;
+	begin_quiet_start(&state);
 	if (run_applications_volume_helper(&state, state.volume_applications) != 0)
 		fprintf(stderr, "nuubos-audiod: failed to apply Applications volume policy\n");
 	/* Hardware DAC stays at unity. Product master volume is handled in
