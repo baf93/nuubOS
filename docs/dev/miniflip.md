@@ -210,14 +210,21 @@ The console has no serial port, so the small system must speak on the screen: `t
 - Kernel driver of the plane (`mstar_gop.c`): it left a plane lit when taken off the screen, had no XRGB8888 (Home's format), said yes to scaling it does not do, ignored which part of the picture was asked for. To check on a console: that its per-pixel alpha is really ignored (the vendor sets a constant 255), or Home may come out transparent.
 - To measure as soon as it builds: RAM with PipeWire and Home (98 MB free after the start of the small system).
 
-## First Buildroot build (2026-12-29, running)
+## First Buildroot build (2026-12-29, done)
 - `NUUBOS_PLATFORM=ssd202d ./scripts/compile.sh -k` in the usual Docker command, in this worktree's own `output/ssd202d`. `-k`: goes on with what does not depend on a failed package.
 - Fixed in shared files, the H700 asks for the same as before: headers' series 7.2 instead of 7.1 (a from-scratch H700 build stopped there too); Mesa, SDL2 Wayland and BlueZ only with a GPU or Bluetooth; libvpx for armv7; `gameturn.c` without EGL headers.
 - Downloads that were 64 bit only: Tailscale (`arm`); emulators from the libretro buildbot (its armhf and armv7 builds stopped in November 2020: "Get More Emulators" and RetroArch's own downloader are not offered on 32 bit). `core-check.h` read 64-bit ELF files only.
 - Casting (user, 2026-12-29): not in the first nightly for the Flip, the menu entry is hidden there. Then two things: (1) Google Cast for light systems only, by encoding the game's own small picture (GBA 240x160) in VP8 and letting the TV enlarge it, after measuring it on the console; (2) photos, music and video files sent to the TV, for every console, with the 1.2 work on the system apps. Not planned: the picture in a browser. No Miracast: Cisco's 32-bit OpenH264 has the soft-float ABI, our glibc refuses to load it.
 - Open: `BR2_TIME_BITS_64` is off, so 32-bit programs' clock ends in 2038. Turning it on rebuilds every target package: at the next Buildroot version.
 - **H700 physical addresses in shared code** (found when `boot-stages.c` did not build, 2026-12-29): `nuubos-boot-stages`, `-dram-blob`, `-dram-mark` are built only with TF-A; the register that `nuubos-suspend` writes at each sleep is `RESUME_MODE_REG` in the H700's `platform.conf`. On another chip those addresses are something else.
-- Open: Settings rows that mean nothing here (Fast Startup, HyperSleep or quick sleep), for the capabilities list.
+- HyperSleep and Fast Startup are done by the H700's own boot firmware: `HAS_HYPERSLEEP=1`, `HAS_FASTSTART=1` in its `platform.conf`; elsewhere Settings does not show them. The web interface too.
+- **First start of the full image in QEMU** (kernel started directly): splash, first setup, Home, library, a NES game with sound service and menu. RAM of 111 MB: Home 42-53 MB used, NES game 70 MB (RetroArch 37 MB), 35 MB left.
+- Found with it: power profiles were never applied without a GPU or a zone called `cpu-thermal` (here `cpu0-thermal`): `power.sh`, `nuubos-power-mode`, `systemd.c`. No `THERMAL_K_PO` in `platform.conf` = the kernel's own governor stays.
+- Before the choice in the first setup, B (bottom) confirms, as on the H700. In QEMU a card needs 8 GB (two 2 GB slots), and its first format takes four minutes because the model writes every erased block. The model ignores the AXP's power off, so the clock's fallback (`rtc-ssd20xd-rtcpwc`) runs there: it slept in atomic context, fixed.
+- **Sleep in the full system** (QEMU): "Sleep After" put it to sleep by itself with the RAM in self refresh, the power key woke it; closing the lid put it to sleep, opening it woke it (`lifecycle.last_wake=lid`). Home came back, music too.
+- HyperSleep must never be used here: after a long time with the lid closed it leaves the lid out of the wake sources. `systemd.c` reads `hypersleep=0` from the capabilities and then only uses the quick sleep (`tests/sleep-mode.sh`).
+- Without a GPU RetroArch's menu is rgui: its letters for Asian languages are installed only there (without them a warning over each game).
+- To put files on the test card: shut down cleanly and `e2fsck` first, or the journal undoes what `debugfs` wrote.
 - card-busybox: busybox's oldconfig keeps the first value of an option, not the last.
 - PCSX ReARMed and PicoDrive have their 32-bit ARM recompilers (checked in the built files).
 - **No Nintendo DS**: melonDS has recompilers for 64 bit only, so it is not built. The stock system and the other firmwares use DraStic, closed source: not in our image; whether a user's own copy could be run is open.

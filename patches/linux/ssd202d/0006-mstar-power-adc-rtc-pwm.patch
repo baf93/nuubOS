@@ -1709,7 +1709,7 @@ index 27fc95734..a50fa1abe 100644
  
 diff --git a/drivers/rtc/rtc-ssd20xd-rtcpwc.c b/drivers/rtc/rtc-ssd20xd-rtcpwc.c
 new file mode 100644
-index 000000000..fc825cef8
+index 000000000..004319d4f
 --- /dev/null
 +++ b/drivers/rtc/rtc-ssd20xd-rtcpwc.c
 @@ -0,0 +1,479 @@
@@ -1783,6 +1783,7 @@ index 000000000..fc825cef8
 +	struct regmap_field *int_clr;
 +};
 +
++/* Busy waiting: the power off handler runs in atomic context. */
 +static int ssd20xd_rtcpwc_isoctrl(struct ssd20xd_rtcpwc *rtcpwc)
 +{
 +	static const unsigned int sequence[] = {
@@ -1818,7 +1819,7 @@ index 000000000..fc825cef8
 +		 * Vendor code sleeps for 100us per loop and loops up
 +		 * to 20 times.
 +		 */
-+		ret = regmap_field_read_poll_timeout(rtcpwc->iso_ctrl_ack, val, val != ack, 100, 20 * 100);
++		ret = regmap_field_read_poll_timeout_atomic(rtcpwc->iso_ctrl_ack, val, val != ack, 100, 20 * 100);
 +		if(ret) {
 +			dev_err(dev, "Timeout waiting for ack byte %i (%x) of sequence\n", i, sequence[i]);
 +			return ret;
@@ -1829,7 +1830,7 @@ index 000000000..fc825cef8
 +	 * Same deal as above. No idea of the right values here.
 +	 * Vendor code loops 22 times with 100us delay.
 +	 */
-+	ret = regmap_field_read_poll_timeout(rtcpwc->iso_en, val, val, 100, 22 * 100);
++	ret = regmap_field_read_poll_timeout_atomic(rtcpwc->iso_en, val, val, 100, 22 * 100);
 +	if(ret)
 +		dev_err(dev, "Timeout waiting for iso en\n");
 +
@@ -2003,9 +2004,8 @@ index 000000000..fc825cef8
 +	regmap_field_write(poweroff_rtc->pwr_en, 0);
 +	ssd20xd_rtcpwc_isoctrl(poweroff_rtc);
 +
-+	while(1) {
-+		pr_info(".\n");
-+	}
++	/* It takes a moment. */
++	mdelay(1000);
 +}
 +
 +static const struct regmap_config ssd20xd_rtcpwc_regmap_config = {

@@ -2014,7 +2014,7 @@ page('power', 'settings', () => C(813, 'Power'), async () => {
       on: () => pickAndAct(C(53, 'Automatic Battery Saver'), [0, 10, 15, 20, 25, 30, 40, 50].map((v) => ({ value: String(v), label: v ? '≤ ' + v + '%' : C(54, 'Off') })), s['auto_battery.threshold'], 'system.autobattery') }),
     row({ key: 'sleep', title: C(56, 'Sleep After'), value: Number(s.sleep_after_min) ? s.sleep_after_min + C(215, ' min') : C(54, 'Off'), chevron: true,
       on: () => pickAndAct(C(56, 'Sleep After'), [0, 1, 2, 5, 10, 15, 30, 45, 60, 120].map((v) => ({ value: String(v), label: v ? v + C(215, ' min') : C(54, 'Off') })), s.sleep_after_min, 'system.sleep') }),
-    row({ key: 'hypersleep', title: C(1347, 'HyperSleep'), toggle: s.hypersleep !== '0',
+    st['has.hypersleep'] === '0' ? null : row({ key: 'hypersleep', title: C(1347, 'HyperSleep'), toggle: s.hypersleep !== '0',
       detail: s.hypersleep !== '0' ? C(1348, 'Almost no battery use. Wake with the power button.') : C(1349, 'START and the lid also wake it. Uses more battery.'),
       set: (v) => act('system.hypersleep', { v: v ? '1' : '0' }, { topics: ['system'] }) })),
   section(C(1621, 'POWER BUTTON'), 'device'), group(
@@ -2045,7 +2045,19 @@ page('system', 'settings', () => C(8, 'System'), async (path) => {
   if (path[0] === 'diagnostics') return diagnosticsPage();
   if (path[0] === 'backup') return path[1] === 'content' ? backupContentPage() : backupPage();
   if (path[0] === 'recovery') return recoveryPage();
-  const [s, rec] = await Promise.all([get('system'), get('recovery').catch(() => ({}))]);
+  const [s, rec, st] = await Promise.all([get('system'), get('recovery').catch(() => ({})), get('status').catch(() => ({}))]);
+  const experimental = [
+    st['has.faststart'] === '0' ? null : row({ key: 'faststartup', title: C(1354, 'Fast Startup'), toggle: s.fast_startup !== '0',
+      detail: s.fast_startup !== '0' ? C(1355, 'Experimental: starts about 5 seconds faster, but can make the console freeze or restart by itself.') : C(1356, 'Checks the memory at every start. Can help if the console freezes or restarts by itself.'),
+      set: (v) => act('system.faststartup', { v: v ? '1' : '0' }, { topics: ['system'] }) }),
+    /* Clamshells only; without HyperSleep the lid always wakes. */
+    st['has.hypersleep'] !== '0' && s['lifecycle.lid'] && s['lifecycle.lid'] !== 'none' ? row({ key: 'lidwake', title: C(1494, 'Open Lid to Wake'), toggle: s.lid_wake !== '0',
+      detail: s.lid_wake !== '0' ? C(1495, 'Opening the lid wakes the console. Sleep with the lid closed uses more battery. After 1 hour it switches to HyperSleep.') : C(1496, 'Closing the lid uses HyperSleep: only the power button wakes it.'),
+      set: (v) => act('system.lidwake', { v: v ? '1' : '0' }, { topics: ['system'] }) }) : null,
+    /* 5 V on the HDMI port on battery, for adapters (kernel hdmi-5v). */
+    s['hdmi_5v.supported'] === '1' ? row({ key: 'hdmi5v', title: C(1521, 'Power HDMI Adapters'), toggle: s.hdmi_5v === '1',
+      detail: s.hdmi_5v === '1' ? C(1522, 'The HDMI port also powers adapters on battery. Uses more battery.') : C(1523, 'Adapters powered by the HDMI port work only while charging.'),
+      set: (v) => act('system.hdmi5v', { v: v ? '1' : '0' }, { topics: ['system'] }) }) : null].filter(Boolean);
   const nodes = [section(C(732, 'STORAGE & SOFTWARE'), 'device'), group(
     row({ key: 'storage', title: C(19, 'Storage'), value: ['ready', 'readonly'].includes(s['storage.sd2.state']) ? C(912, 'SD1') + ' • ' + C(64, 'SD2') : C(912, 'SD1'), chevron: true, on: () => go('system/storage') }),
     row({ key: 'backup', title: C(982, 'Backup'), chevron: true, on: () => go('system/backup') }),
@@ -2055,18 +2067,7 @@ page('system', 'settings', () => C(8, 'System'), async (path) => {
     row({ key: 'diag', title: C(498, 'Diagnostics'), chevron: true, on: () => go('system/diagnostics') }),
     row({ key: 'rec', title: C(499, 'Recovery'), value: rec['safe-mode'] === '1' ? C(518, 'Safe Mode') : '', chevron: true, on: () => go('system/recovery') })),
   /* Experimental features in one place (user decision 2026-11-19). */
-  section(C(1497, 'EXPERIMENTAL'), 'device'), group(
-    row({ key: 'faststartup', title: C(1354, 'Fast Startup'), toggle: s.fast_startup !== '0',
-      detail: s.fast_startup !== '0' ? C(1355, 'Experimental: starts about 5 seconds faster, but can make the console freeze or restart by itself.') : C(1356, 'Checks the memory at every start. Can help if the console freezes or restarts by itself.'),
-      set: (v) => act('system.faststartup', { v: v ? '1' : '0' }, { topics: ['system'] }) }),
-    /* Clamshells only. */
-    s['lifecycle.lid'] && s['lifecycle.lid'] !== 'none' ? row({ key: 'lidwake', title: C(1494, 'Open Lid to Wake'), toggle: s.lid_wake !== '0',
-      detail: s.lid_wake !== '0' ? C(1495, 'Opening the lid wakes the console. Sleep with the lid closed uses more battery. After 1 hour it switches to HyperSleep.') : C(1496, 'Closing the lid uses HyperSleep: only the power button wakes it.'),
-      set: (v) => act('system.lidwake', { v: v ? '1' : '0' }, { topics: ['system'] }) }) : null,
-    /* 5 V on the HDMI port on battery, for adapters (kernel hdmi-5v). */
-    s['hdmi_5v.supported'] === '1' ? row({ key: 'hdmi5v', title: C(1521, 'Power HDMI Adapters'), toggle: s.hdmi_5v === '1',
-      detail: s.hdmi_5v === '1' ? C(1522, 'The HDMI port also powers adapters on battery. Uses more battery.') : C(1523, 'Adapters powered by the HDMI port work only while charging.'),
-      set: (v) => act('system.hdmi5v', { v: v ? '1' : '0' }, { topics: ['system'] }) }) : null)];
+  ...(experimental.length ? [section(C(1497, 'EXPERIMENTAL'), 'device'), group(...experimental)] : [])];
   return { title: C(8, 'System'), nodes, topics: ['system'] };
 });
 

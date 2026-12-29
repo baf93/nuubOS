@@ -9,8 +9,8 @@
  * A radio in the device tree is the one the console uses: the drivers of USB
  * ones then stay out (they could take its name, wlan0 or hci0, first).
  *
- * What a device tree cannot tell (a Wi-Fi chip on USB) is in platform.conf:
- * HAS_WIFI=1.
+ * What a device tree cannot tell is in platform.conf: HAS_WIFI=1 (a chip on
+ * USB), HAS_HYPERSLEEP=1 and HAS_FASTSTART=1 (our own boot firmware does them).
  */
 #include <dirent.h>
 #include <errno.h>
@@ -22,8 +22,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { WIFI, BLUETOOTH, HDMI, STICKS, LID, VIBRATION, COUNT };
-static const char *const names[COUNT] = { "wifi", "bluetooth", "hdmi", "sticks", "lid", "vibration" };
+enum { WIFI, BLUETOOTH, HDMI, STICKS, LID, VIBRATION, HYPERSLEEP, FASTSTART, COUNT };
+static const char *const names[COUNT] = { "wifi", "bluetooth", "hdmi", "sticks", "lid", "vibration", "hypersleep", "faststart" };
 static int has[COUNT];
 static int axes;
 

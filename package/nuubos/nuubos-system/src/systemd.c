@@ -107,6 +107,7 @@ struct config_state {
 
 struct runtime_state {
     struct config_state cfg;
+    bool no_hypersleep;         /* no such sleep here (nuubos-capabilities): every sleep is the quick one */
     bool lid_deep;              /* the lid has been closed past LID_DEEP_AFTER_S */
     enum profile_mode effective_profile;
     int battery_percent;
@@ -594,9 +595,14 @@ static int connect_unix(const char *path)
  * have been lid-woken at all. Kept as one formula so the two can't drift
  * out of sync.
  */
+static bool hyper_on(const struct runtime_state *st)
+{
+    return st->cfg.hypersleep && !st->no_hypersleep;
+}
+
 static bool sleep_is_hyper(const struct runtime_state *st, bool by_lid)
 {
-    return st->cfg.hypersleep && !(by_lid && st->cfg.lid_wake && !st->lid_deep);
+    return hyper_on(st) && !(by_lid && st->cfg.lid_wake && !st->lid_deep);
 }
 
 static void refresh_lid(struct runtime_state *st);
@@ -1038,7 +1044,7 @@ static void lid_sleep(struct runtime_state *st)
         bool was_hyper = sleep_is_hyper(st, true);
         /* A quick lid sleep while HyperSleep is on: an alarm at the
          * deadline (CLOCK_BOOTTIME counts the sleep), then HyperSleep. */
-        bool alarm = !was_hyper && st->cfg.hypersleep &&
+        bool alarm = !was_hyper && hyper_on(st) &&
                      set_wake_alarm(((deep_at - boottime_ms()) / 1000) + 1);
 
         enter_sleep_mode(st, true);
@@ -1126,7 +1132,8 @@ static long long read_temp_millic(const char *type)
         long long v;
         snprintf(p,sizeof(p),"/sys/class/thermal/thermal_zone%d/type",i);
         if (read_text_file(p,t,sizeof(t))!=0) continue;
-        if (strcmp(t,type)) continue;
+        /* H700 cpu-thermal, SSD202D cpu0-thermal. */
+        if (strcmp(t,type) && !(!strcmp(type,"cpu-thermal") && !strcmp(t,"cpu0-thermal"))) continue;
         snprintf(p,sizeof(p),"/sys/class/thermal/thermal_zone%d/temp",i);
         if (read_int_file(p,&v)==0) return v;
     }
@@ -1962,6 +1969,12 @@ int main(void)
     for(int i=0;i<MAX_CLIENTS;i++)clients[i].fd=-1;
     mkdir("/run/nuubos",0755);
     load_config(&st.cfg);
+    {
+        char caps[512] = "";
+
+        (void)read_text_file("/run/nuubos/capabilities", caps, sizeof(caps));
+        st.no_hypersleep = strstr(caps, "hypersleep=0") != NULL;
+    }
     st.charge_threshold=-1;
     st.hdmi_5v_on=-1;
     st.hdmi_mute=false;
