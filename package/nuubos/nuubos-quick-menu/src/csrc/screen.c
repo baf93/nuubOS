@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "screen.h"
+#include "screenflat.h"
 #include <drm_fourcc.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -82,6 +83,11 @@ static uint64_t top_z;
  * does both and takes its place for such pictures. */
 static struct layer spare;
 static bool on_spare, to_spare, base_scales, menu_scales;
+/* One plane only: what is on it is the picture itself or, with a menu or a
+ * picture the plane cannot show as it is, a copy of ours (screenflat.c). */
+static bool flat, mixed, plane_scales;
+static bool copied;	/* the copy on the display is of the pictures shown: neither has to be read whole again */
+static struct { uint32_t fb, base, menu; int64_t base_asked, menu_asked; } ready;	/* made, not taken yet */
 static uint32_t spare_formats[64];
 static int nspare;
 static uint32_t lit_fb;			/* the mode was set with it */
@@ -132,22 +138,30 @@ static struct screen_pic pic(const struct layer *l)
 	return (struct screen_pic){ l->want, l->format, l->width, l->height, l->x, l->y, l->w, l->h, l->empty };
 }
 
-static void put(drmModeAtomicReq *q, struct layer *l)
+/* The part s of the picture and its place d on the display, both in the panel's
+ * own pixels. */
+static void place(const struct screen_pic *p, bool fits, int64_t s[4], int64_t d[4])
 {
-	struct screen_pic p = pic(l);
-	int64_t s[4], d[4], mw = now.mode.hdisplay, mh = now.mode.vdisplay;
+	int64_t mw = now.mode.hdisplay, mh = now.mode.vdisplay;
 	int turn = now.turn;
 	if (turn & 1) { int64_t x = mw; mw = mh; mh = x; }
-	screen_place(&p, width, height, turn, l == &menu ? menu_scales : base_scales, s, d);
+	screen_place(p, width, height, turn, fits, s, d);
 	/* From the pictures' pixels to the mode's: both edges, so that what
 	 * fills the picture fills the screen. */
 	int64_t x0 = d[0] * mw / width, y0 = d[1] * mh / height;
 	d[2] = (d[0] + d[2]) * mw / width - x0;
 	d[3] = (d[1] + d[3]) * mh / height - y0;
 	d[0] = x0; d[1] = y0;
-	bool scaled = d[2] != s[2] || d[3] != s[3];
-	turn_rect(turn, turn & 1 ? l->height : l->width, turn & 1 ? l->width : l->height, s);
+	turn_rect(turn, turn & 1 ? p->height : p->width, turn & 1 ? p->width : p->height, s);
 	turn_rect(turn, mw, mh, d);
+}
+
+static void put(drmModeAtomicReq *q, struct layer *l)
+{
+	struct screen_pic p = pic(l);
+	int64_t s[4], d[4];
+	place(&p, l == &menu ? menu_scales : base_scales, s, d);
+	bool scaled = d[2] != s[2] || d[3] != s[3];
 	uint32_t plane = l->plane;
 	if (l == &base && spare.plane) {
 		to_spare = scaled || !listed(formats, nformats, l->format);
@@ -172,6 +186,47 @@ static void put(drmModeAtomicReq *q, struct layer *l)
 static int64_t base_shown_at;
 static int base_late;
 
+/* What the only plane gets: false when it can stay as it is. *fb 0: failed. */
+static bool flat_put(drmModeAtomicReq *q, uint32_t *fb)
+{
+	struct screen_pic b = base.want ? pic(&base) : base.shown ? base.on : (struct screen_pic){ 0 };
+	struct screen_pic m = menu.want ? pic(&menu) : menu.shown && !menu_off ? menu.on : (struct screen_pic){ .empty = true };
+	struct flat_pic below = { .fb = b.fb, .format = b.format }, top = { .fb = m.fb, .format = m.format };
+	bool straight = m.empty && b.fb;
+	if (b.fb) {
+		place(&b, true, below.s, below.d);
+		straight = straight && listed(formats, nformats, b.format) && (plane_scales || (below.s[2] == below.d[2] && below.s[3] == below.d[3]));
+	}
+	if (m.empty && !base.want && (straight || !b.fb) && !mixed) return false;
+	*fb = b.fb;
+	if (!straight) {
+		if (!m.empty) place(&m, true, top.s, top.d);
+		if (!ready.fb || ready.base != b.fb || ready.menu != (m.empty ? 0 : m.fb) || ready.base_asked != base.asked || ready.menu_asked != menu.asked) {
+			ready.fb = flat_mix(card, now.mode.hdisplay, now.mode.vdisplay, &below, base.want || !copied, m.empty ? NULL : &top, menu.want || !copied);
+			copied = false;
+			ready.base = b.fb; ready.menu = m.empty ? 0 : m.fb;
+			ready.base_asked = base.asked; ready.menu_asked = menu.asked;
+		}
+		*fb = ready.fb;
+		below = (struct flat_pic){ .s = { 0, 0, now.mode.hdisplay, now.mode.vdisplay }, .d = { 0, 0, now.mode.hdisplay, now.mode.vdisplay } };
+	}
+	drmModeAtomicAddProperty(q, base.plane, base.p_fb, *fb);
+	drmModeAtomicAddProperty(q, base.plane, base.p_crtc, crtc);
+	for (int i = 0; i < 4; i++) {
+		drmModeAtomicAddProperty(q, base.plane, base.p_src[i], (uint64_t)below.s[i] << 16);
+		drmModeAtomicAddProperty(q, base.plane, base.p_dst[i], (uint64_t)below.d[i]);
+	}
+	return true;
+}
+
+/* An empty menu over a picture that is there already: nothing to send. */
+static void flat_done(void)
+{
+	if (menu.want) { menu.on = pic(&menu); menu.shown = menu.want; menu.want = 0; menu_changes++; changes++; if (watching) ring(watch_fd); }
+	if (menu_off) { menu.shown = 0; menu_off = false; flat_free(card); }
+	pthread_cond_broadcast(&done);
+}
+
 static void kick(void)
 {
 	int64_t t = now_us();
@@ -179,8 +234,24 @@ static void kick(void)
 	if (leaving || moving || fence >= 0 || (!base.want && !menu.want && !curve_want && !menu_off) || t < retry_at) return;
 	if (!base.want && menu.want && t - base_at < MOVING_US && t - menu.asked < SHARE_US) return;
 	drmModeAtomicReq *q = drmModeAtomicAlloc();
-	if (base.want) put(q, &base);
-	if (menu.want) put(q, &menu);
+	uint32_t one = 0;
+	if (flat) {
+		bool send = flat_put(q, &one);
+		if (!send && !curve_want) { drmModeAtomicFree(q); flat_done(); return; }
+		if (send && !one) {
+			/* No memory for the copy, or a picture we cannot read. */
+			SAY("no picture with the menu in it");
+			drmModeAtomicFree(q);
+			base.want = menu.want = 0;
+			menu_off = false;
+			ring(event[owner]);
+			pthread_cond_broadcast(&done);
+			return;
+		}
+	}
+	else if (base.want) put(q, &base);
+	if (flat) { /* in it already */ }
+	else if (menu.want) put(q, &menu);
 	else if (menu_off) {
 		drmModeAtomicAddProperty(q, menu.plane, menu.p_fb, 0);
 		drmModeAtomicAddProperty(q, menu.plane, menu.p_crtc, 0);
@@ -194,9 +265,16 @@ static void kick(void)
 		SAY("commit (base %u, menu %u): %s", base.want, menu.want, strerror(-rc));
 		base.want = menu.want = 0;
 		curve_want = menu_off = false;
+		ready.fb = 0;
 		ring(event[owner]);
 		pthread_cond_broadcast(&done);
 		return;
+	}
+	if (one) {
+		mixed = one == ready.fb;
+		if (mixed) flat_sent();
+		copied = mixed;
+		ready.fb = 0;
 	}
 	if (base.want) { base.sent = pic(&base); on_spare = to_spare; base.flying = base.want; base.want = 0; base_at = t; handing = taken; taken = false; }
 	if (menu.want) { menu.sent = pic(&menu); menu.flying = menu.want; menu.want = 0; }
@@ -254,7 +332,7 @@ static void *run(void *arg)
 				base_shown_at = t;
 			}
 			if (menu.flying) { menu.on = menu.sent; menu.shown = menu.flying; menu.flying = 0; menu_changes++; }
-			if (menu_leaving) { menu.shown = 0; menu_leaving = false; }
+			if (menu_leaving) { menu.shown = 0; menu_leaving = false; if (flat && !mixed) flat_free(card); }
 			if (watching) ring(watch_fd);
 			if (moved) drop_black();
 			/* The other one only when its last picture has just left the
@@ -531,7 +609,14 @@ static bool aim(void)
 	base_scales |= spare.plane != 0;
 	menu_scales = fit.plane || (m.plane && scales(&m, false));
 	drmModeFreePlaneResources(pr);
-	if (!b.plane || !m.plane) return false;
+	if (!b.plane) return false;
+	flat = !m.plane;
+	mixed = copied = false;
+	ready.fb = 0;
+	flat_free(card);
+	plane_scales = base_scales;
+	/* What the plane cannot scale, the copy does. */
+	if (flat) base_scales = menu_scales = true;
 	base = b;
 	menu = fit.plane ? fit : m;
 	if (other && !menu_scales) SAY("no plane scales the menu");
@@ -539,6 +624,7 @@ static bool aim(void)
 	p_curve = prop(crtc, DRM_MODE_OBJECT_CRTC, "GAMMA_LUT", NULL);
 	curve_size = p_curve && prop(crtc, DRM_MODE_OBJECT_CRTC, "GAMMA_LUT_SIZE", &size) ? (int)size : 0;
 	SAY("%s %.2f Hz, pictures %dx%d, turned %d, crtc %u, plane %u (scaled: %u), menu on %u", now.mode.name, refresh / 1000.0, width, height, now.turn, crtc, base.plane, spare.plane ? spare.plane : base.plane, menu.plane);
+	if (flat) SAY("one plane: the menu is drawn into the picture");
 	return true;
 }
 

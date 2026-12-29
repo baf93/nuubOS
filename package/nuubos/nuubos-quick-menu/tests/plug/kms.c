@@ -31,7 +31,7 @@ static struct plane { uint32_t id; int pipe; bool vi, primary; uint64_t v[NPROP]
 #define NP 6
 static struct { drmModeModeInfo mode; bool on; } crtcs[2];	/* ids 30, 31 */
 #ifndef PC
-static struct { int w, h; bool live; } fbs[300];
+static struct { int w, h; bool live; uint32_t handle, format, pitch; } fbs[300];
 static uint32_t nfb = 1;
 static bool fb_size(uint32_t id, int *w, int *h) { *w = fbs[id].w; *h = fbs[id].h; return fbs[id].live; }
 #else
@@ -47,6 +47,7 @@ static bool fb_size(uint32_t id, int *w, int *h)
 	return true;
 }
 #endif
+static bool one_plane;	/* the Mini Flip: a primary plane that does not scale, nothing else */
 static bool tv, bad_link, master = true, side, top_scales = true, told = true;
 static int plug_fd[2], commits, mode_sets;
 #ifndef PC
@@ -159,8 +160,10 @@ int drmModeSetCrtc(int fd, uint32_t id, uint32_t fb, uint32_t x, uint32_t y, uin
 drmModePlaneResPtr drmModeGetPlaneResources(int fd)
 {
 	static uint32_t p[NP] = { 40, 41, 45, 50, 51, 52 };
-	static drmModePlaneRes r = { .count_planes = NP, .planes = p };
+	static uint32_t q[1] = { 41 };
+	static drmModePlaneRes r = { .count_planes = NP, .planes = p }, o = { .count_planes = 1, .planes = q };
 	(void)fd;
+	if (one_plane) return &o;
 	return &r;
 }
 void drmModeFreePlaneResources(drmModePlaneResPtr p) { (void)p; }
@@ -273,8 +276,67 @@ int drmModeRmFB(int fd, uint32_t id)
 	pthread_mutex_unlock(&lock);
 	return 0;
 }
-int drmModeCreateDumbBuffer(int fd, uint32_t w, uint32_t h, uint32_t bpp, uint32_t flags, uint32_t *handle, uint32_t *pitch, uint64_t *size) { (void)fd; (void)bpp; (void)flags; *handle = 1; *pitch = w * 4; *size = (uint64_t)*pitch * h; dumbs++; return 0; }
+/* The buffers' memory: one file, which is also the card. Rows with a gap. */
+#define ROOM (4 << 20)
+static uint32_t nhandles;
+static int memory = -1;
+int drmModeCreateDumbBuffer(int fd, uint32_t w, uint32_t h, uint32_t bpp, uint32_t flags, uint32_t *handle, uint32_t *pitch, uint64_t *size)
+{
+	(void)fd; (void)flags;
+	*handle = ++nhandles; *pitch = w * bpp / 8 + 64; *size = (uint64_t)*pitch * h; dumbs++;
+	if (memory >= 0 && (*size > ROOM || ftruncate(memory, (off_t)(nhandles + 1) * ROOM))) return -1;
+	return 0;
+}
 int drmModeDestroyDumbBuffer(int fd, uint32_t handle) { (void)fd; (void)handle; dumbs--; return 0; }
+int drmIoctl(int fd, unsigned long what, void *arg)
+{
+	struct drm_mode_map_dumb *m = arg;
+	(void)fd;
+	if (what != DRM_IOCTL_MODE_MAP_DUMB || !m->handle || m->handle > nhandles) DIE("mapped a buffer that is not there");
+	m->offset = (uint64_t)m->handle * ROOM;
+	return 0;
+}
+int drmModeAddFB2(int fd, uint32_t w, uint32_t h, uint32_t format, const uint32_t hs[4], const uint32_t ps[4], const uint32_t os[4], uint32_t *id, uint32_t flags)
+{
+	(void)fd; (void)os; (void)flags;
+	*id = new_fb((int)w, (int)h);
+	fbs[*id].handle = hs[0]; fbs[*id].format = format; fbs[*id].pitch = ps[0];
+	return 0;
+}
+drmModeFB2Ptr drmModeGetFB2(int fd, uint32_t id)
+{
+	drmModeFB2 *f = calloc(1, sizeof *f);
+	(void)fd;
+	if (!fbs[id].live) DIE("read a dead framebuffer");
+	*f = (drmModeFB2){ .fb_id = id, .width = (uint32_t)fbs[id].w, .height = (uint32_t)fbs[id].h, .pixel_format = fbs[id].format, .handles = { fbs[id].handle }, .pitches = { fbs[id].pitch } };
+	return f;
+}
+void drmModeFreeFB2(drmModeFB2Ptr f) { free(f); }
+int drmCloseBufferHandle(int fd, uint32_t handle) { (void)fd; (void)handle; return 0; }
+
+/* A picture with memory, and its pixels. */
+static uint32_t *drawn_fb(int w, int h, uint32_t format, uint32_t *id)
+{
+	uint32_t hs[4] = { 0 }, ps[4] = { 0 }, os[4] = { 0 };
+	uint64_t size;
+	drmModeCreateDumbBuffer(memory, (uint32_t)w, (uint32_t)h, format == DRM_FORMAT_RGB565 ? 16 : 32, 0, &hs[0], &ps[0], &size);
+	dumbs--;	/* not screen.c's */
+	drmModeAddFB2(memory, (uint32_t)w, (uint32_t)h, format, hs, ps, os, id, 0);
+	return mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, memory, (off_t)hs[0] * ROOM);
+}
+static void fill(uint32_t *px, int pitch, int x, int y, int w, int h, uint32_t c) { for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) px[j * pitch / 4 + i] = c; }
+/* What the display shows there. */
+static uint32_t seen(int x, int y)
+{
+	pthread_mutex_lock(&lock);
+	struct plane p = planes[1];
+	pthread_mutex_unlock(&lock);
+	uint32_t id = (uint32_t)p.v[FB_ID], v = 0;
+	x += (int)(p.v[SX] >> 16) - (int)p.v[CX]; y += (int)(p.v[SY] >> 16) - (int)p.v[CY];
+	if (x < 0 || y < 0 || x >= fbs[id].w || y >= fbs[id].h) return 0;
+	if (pread(memory, &v, 4, (off_t)fbs[id].handle * ROOM + (off_t)y * fbs[id].pitch + x * 4) != 4) DIE("no memory there");
+	return v & 0xffffff;
+}
 
 /* On screen: this framebuffer, at this place. */
 static bool shows(uint32_t id, uint32_t fb, int x, int y, int w, int h)
@@ -360,6 +422,62 @@ int main(int argc, char **argv)
 		tv = true;
 		if (!screen_open(3, &w, &h) || !screen_start(new_fb(w, h), w, h)) DIE("start");
 		CK("crt: TV Signal 576i, pictures not scaled", w == 720 && h == 576 && lit(1, "720x576i"));
+		return 0;
+	}
+	if (!strcmp(t, "flat")) {
+		uint32_t home, home2, m1, m2, game, small, on;
+		const int P = 720 * 4 + 64;
+		one_plane = true;
+		memory = memfd_create("card", 0);
+		if (!screen_open(memory, &w, &h)) DIE("open");
+		uint32_t *ph = drawn_fb(w, h, DRM_FORMAT_XRGB8888, &home), *ph2 = drawn_fb(w, h, DRM_FORMAT_XRGB8888, &home2);
+		uint32_t *p1 = drawn_fb(w, h, DRM_FORMAT_ARGB8888, &m1), *p2 = drawn_fb(w, h, DRM_FORMAT_ARGB8888, &m2);
+		fill(ph, P, 0, 0, 720, 720, 0x204060); fill(ph2, P, 0, 0, 720, 720, 0x006000);
+		if (!screen_start(home, w, h)) DIE("start");
+		int before = commits;
+		CK("flat: an empty menu costs nothing", screen_menu(m1, w, h, true) && commits == before && !dumbs && planes[1].v[FB_ID] == home && screen_idle(m2));
+		screen_show(SCREEN_HOME, home2, w, h); usleep(50000);
+		CK("flat: Home goes straight to the display", planes[1].v[FB_ID] == home2 && !dumbs);
+		screen_show(SCREEN_HOME, home, w, h); usleep(50000);
+		/* A box at 100,200 of 50x60, half see-through, and one solid pixel. */
+		fill(p2, P, 100, 200, 50, 60, 0x80800000); p2[719 * P / 4 + 719] = 0xffffffff;
+		CK("flat: the menu is over it", screen_menu(m2, w, h, false) && seen(100, 200) == 0x902030 && seen(149, 259) == 0x902030 && seen(719, 719) == 0xffffff);
+		CK("flat: all around it is Home", seen(99, 200) == 0x204060 && seen(150, 259) == 0x204060 && seen(100, 199) == 0x204060 && seen(100, 260) == 0x204060 && seen(0, 0) == 0x204060 && seen(718, 719) == 0x204060);
+		CK("flat: Home's picture stays Home's, untouched, not given back", !screen_idle(home) && ph[200 * P / 4 + 100] == 0x204060 && dumbs == 1);
+		fill(p1, P, 300, 10, 20, 20, 0xff0000ff);
+		CK("flat: the menu moves", screen_menu(m1, w, h, false) && seen(300, 10) == 0xff && seen(100, 200) == 0x204060 && seen(719, 719) == 0x204060);
+		fill(p2, P, 0, 0, 720, 720, 0); fill(p2, P, 310, 10, 20, 20, 0xff0000ff);
+		CK("flat: and again, in the first copy", screen_menu(m2, w, h, false) && seen(300, 10) == 0x204060 && seen(329, 29) == 0xff && seen(100, 200) == 0x204060 && seen(719, 719) == 0x204060 && dumbs == 2);
+		screen_show(SCREEN_HOME, home2, w, h); usleep(80000);
+		CK("flat: Home changes under it", seen(329, 29) == 0xff && seen(300, 10) == 0x6000 && seen(719, 0) == 0x6000 && screen_idle(home) && !screen_idle(home2));
+		struct screen_view v;
+		screen_look(&v);
+		CK("flat: casting sees the two pictures", v.base.fb == home2 && v.menu.fb == m2);
+		/* A game with small pictures of 16 bits, scaled by nobody but us. */
+		screen_take(SCREEN_GAME);
+		usleep(30000);
+		CK("flat: the owner changes, nothing moves", seen(0, 0) == 0x6000);
+		uint16_t *pg = (uint16_t *)drawn_fb(240, 160, DRM_FORMAT_RGB565, &game);
+		for (int y = 0; y < 160; y++) for (int x = 0; x < 240; x++) pg[y * (240 * 2 + 64) / 2 + x] = x < 120 ? 0xf800 : 0x001f;
+		screen_show_at(SCREEN_GAME, game, DRM_FORMAT_RGB565, 240, 160, 0, 120, 720, 480); usleep(80000);
+		CK("flat: a small game, scaled, under the menu", seen(0, 120) == 0xff0000 && seen(359, 599) == 0xff0000 && seen(360, 120) == 0xff && seen(0, 119) == 0 && seen(719, 600) == 0 && seen(329, 29) == 0xff);
+		CK("flat: the menu closes, the game is still scaled", screen_menu(m1, w, h, true) && seen(329, 29) == 0 && seen(359, 300) == 0xff0000);
+		uint32_t *ps = drawn_fb(640, 480, DRM_FORMAT_XRGB8888, &small);
+		fill(ps, 640 * 4 + 64, 0, 0, 640, 480, 0x123456);
+		screen_show(SCREEN_GAME, small, 640, 480); usleep(80000);
+		on = (uint32_t)planes[1].v[FB_ID];
+		CK("flat: one of its own size goes straight, in the middle", on == small && shows(41, small, 40, 120, 640, 480));
+		screen_menu_rest(); usleep(50000);
+		CK("flat: at rest the copies' memory is given back", !dumbs);
+		CK("flat: a menu over it, black around", screen_menu(m2, w, h, false) && seen(310, 10) == 0xff && seen(0, 0) == 0 && seen(40, 120) == 0x123456 && seen(39, 120) == 0);
+		/* The same framebuffer drawn again after it had left the display. */
+		screen_menu(m1, w, h, true);
+		screen_show(SCREEN_GAME, game = home2, w, h); usleep(80000);
+		fill(ps, 640 * 4 + 64, 0, 0, 640, 480, 0x654321);
+		screen_show(SCREEN_GAME, small, 640, 480); usleep(80000);
+		CK("flat: nothing old comes back", screen_menu(m2, w, h, false) && seen(40, 120) == 0x654321);
+		kill(getpid(), SIGUSR2); usleep(100000);
+		CK("flat: power off, the picture stays", !master && seen(40, 120) == 0x654321);
 		return 0;
 	}
 	if (!screen_open(3, &w, &h)) DIE("open");
