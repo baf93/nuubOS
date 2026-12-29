@@ -1,4 +1,4 @@
 #!/bin/sh
 
-/usr/sbin/nuubos-lifecycle-finalize reboot || exit 1
+/usr/sbin/nuubos-lifecycle-finalize reboot
 exec /bin/busybox reboot "$@"

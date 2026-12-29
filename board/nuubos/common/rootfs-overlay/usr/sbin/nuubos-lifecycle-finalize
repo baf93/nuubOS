@@ -33,11 +33,15 @@ log "mode=$MODE"
 # (reboot, poweroff in a shell) announces it now.
 SHOWN=/run/nuubos/leaving-shown
 if [ ! -e "$SHOWN" ] && pidof nuubui-home >/dev/null 2>&1 && [ -p /run/nuubos/ui-control ]; then
-    printf '%s\n' "$MODE" > /run/nuubos/ui-control
+    # In the background: a Home that hangs never opens its end.
+    (printf '%s\n' "$MODE" > /run/nuubos/ui-control) >/dev/null 2>&1 &
     log "picture=asked"
 fi
+# 0.5 s, and up to 3 s while who draws it is alive (nuubUI, the Quick Menu
+# over a game): a slow console draws it late (4 s once: 128 MB, a busy card).
 I=0
-while [ ! -e "$SHOWN" ] && [ "$I" -lt 25 ]; do
+while [ ! -e "$SHOWN" ] && [ "$I" -lt 150 ]; do
+    [ "$I" -lt 25 ] || pidof nuubui-home nuubos-quick-menu >/dev/null 2>&1 || break
     sleep 0.02
     I=$((I + 1))
 done
@@ -63,8 +67,9 @@ fi
 if /usr/bin/nuubos-splash --prepare "$MODE" >>"$LOG" 2>&1; then
     log "fbdev-prepare=ok"
 else
+    # Never a reason to stay on: a restart that ended here left the console
+    # on its "Restart" picture for good (a 16-bit fb0, the picture late).
     log "fbdev-prepare=fail"
-    exit 1
 fi
 
 sync
@@ -126,10 +131,9 @@ fi
 
 if pidof labwc >/dev/null 2>&1; then
     log "labwc-release=still-running"
-    exit 1
+else
+    log "labwc-release=done"
 fi
-
-log "labwc-release=done"
 
 if [ "$HANDOFF" = 1 ]; then
     handoff_wait && log "drm-handoff=shown" || log "drm-handoff=not-shown"

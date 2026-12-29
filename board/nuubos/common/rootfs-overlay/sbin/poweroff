@@ -1,4 +1,4 @@
 #!/bin/sh
 
-/usr/sbin/nuubos-lifecycle-finalize poweroff || exit 1
+/usr/sbin/nuubos-lifecycle-finalize poweroff
 exec /bin/busybox poweroff "$@"
