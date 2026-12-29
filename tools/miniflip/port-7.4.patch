@@ -1142,10 +1142,10 @@ index 000000000..1227ecca4
 +};
 diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-flip.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-flip.dts
 new file mode 100644
-index 000000000..8fdd80f31
+index 000000000..f7ee82093
 --- /dev/null
 +++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-flip.dts
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,189 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
 + * Miyoo Mini Flip: what is known from its official firmware, on top of the
@@ -1256,6 +1256,7 @@ index 000000000..8fdd80f31
 +
 +	opp-400000000 {
 +		opp-microvolt = <900000>;
++		opp-suspend;
 +	};
 +
 +	opp-600000000 {
@@ -7380,10 +7381,10 @@ index 274c4f0df..850797c22 100644
  DT_MACHINE_START(MSTARV7_DT, "MStar/Sigmastar Armv7 (Device Tree)")
 diff --git a/arch/arm/mach-mstar/pm-ssd20xd.c b/arch/arm/mach-mstar/pm-ssd20xd.c
 new file mode 100644
-index 000000000..3166130ff
+index 000000000..9cdb00f41
 --- /dev/null
 +++ b/arch/arm/mach-mstar/pm-ssd20xd.c
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,130 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
 + * Suspend to RAM and second core off for the SSD20xD
@@ -7391,6 +7392,7 @@ index 000000000..3166130ff
 +#include <linux/delay.h>
 +#include <linux/genalloc.h>
 +#include <linux/io.h>
++#include <linux/moduleparam.h>
 +#include <linux/of.h>
 +#include <linux/of_platform.h>
 +#include <linux/platform_device.h>
@@ -7399,20 +7401,39 @@ index 000000000..3166130ff
 +#include "pm-ssd20xd.h"
 +
 +#define MIU_BASE	0x1f202000
++#define MIUPLL_BASE	0x1f206200
 +#define SMPCTRL_BASE	0x1f204000
 +#define SRAM_SIZE	SZ_4K
 +#define SRAM_PARK	0x800
++#define SRAM_ARGS	0xf80
 +#define SRAM_FLAG	0xff0
 +#define PARKED		0xbabe
 +
-+extern void ssd20xd_sleep_sram(void __iomem *miu);
++/* What the code in the SRAM reads and saves while there is no DRAM */
++struct ssd20xd_sleep {
++	u32 level;
++	void __iomem *miupll;
++	u32 saved[5];
++};
++
++/*
++ * How much of the DRAM interface goes off with the DRAM in self refresh:
++ * 0 nothing, 1 pads and analog part, 2 also its PLL. This chip cannot cut
++ * the power of its own cores: the vendor's way ends in a pin, PM_GPIO4, that
++ * the package does not have. Above 0 only once tried on the console: the
++ * vendor trains the DRAM again after this, we put the old values back.
++ */
++static unsigned int sleep_level;
++module_param(sleep_level, uint, 0644);
++
++extern void ssd20xd_sleep_sram(void __iomem *miu, void __iomem *args);
 +extern const u32 ssd20xd_sleep_sram_sz;
 +extern void ssd20xd_park_sram(void __iomem *smpctrl, void __iomem *parked);
 +extern const u32 ssd20xd_park_sram_sz;
 +
-+static void (*sleep_fn)(void __iomem *miu);
++static void (*sleep_fn)(void __iomem *miu, void __iomem *args);
 +static void (*park_fn)(void __iomem *smpctrl, void __iomem *parked);
-+static void __iomem *miu, *smpctrl, *sram;
++static void __iomem *miu, *miupll, *smpctrl, *sram;
 +
 +#ifdef CONFIG_HOTPLUG_CPU
 +/* Comes back when the core is wanted again: the caller then restarts it */
@@ -7443,7 +7464,9 @@ index 000000000..3166130ff
 +	if (num_present_cpus() > 1 && readl(sram + SRAM_FLAG) != PARKED)
 +		return -EBUSY;
 +
-+	sleep_fn(miu);
++	writel(sleep_level, sram + SRAM_ARGS + offsetof(struct ssd20xd_sleep, level));
++	writel((u32 __force)miupll, sram + SRAM_ARGS + offsetof(struct ssd20xd_sleep, miupll));
++	sleep_fn(miu, sram + SRAM_ARGS);
 +
 +	return 0;
 +}
@@ -7476,11 +7499,12 @@ index 000000000..3166130ff
 +	sram = __arm_ioremap_exec(gen_pool_virt_to_phys(pool, va), SRAM_SIZE, false);
 +	miu = ioremap(MIU_BASE, SZ_4K);
 +	smpctrl = ioremap(SMPCTRL_BASE, 0x200);
-+	if (!sram || !miu || !smpctrl)
++	miupll = ioremap(MIUPLL_BASE, 0x200);
++	if (!sram || !miu || !miupll || !smpctrl)
 +		return -ENOMEM;
 +
 +	if (WARN_ON(ssd20xd_sleep_sram_sz > SRAM_PARK ||
-+		    ssd20xd_park_sram_sz > SRAM_FLAG - SRAM_PARK))
++		    ssd20xd_park_sram_sz > SRAM_ARGS - SRAM_PARK))
 +		return -EINVAL;
 +
 +	writel(0, sram + SRAM_FLAG);
@@ -7970,10 +7994,10 @@ index 000000000..57b737762
 +.ltorg
 diff --git a/arch/arm/mach-mstar/suspend-ssd20xd.S b/arch/arm/mach-mstar/suspend-ssd20xd.S
 new file mode 100644
-index 000000000..b66771ba4
+index 000000000..b2e189072
 --- /dev/null
 +++ b/arch/arm/mach-mstar/suspend-ssd20xd.S
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,199 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/*
 + * Suspend to RAM of the SSD20xD, the part that runs from the on-chip SRAM.
@@ -8007,7 +8031,19 @@ index 000000000..b66771ba4
 +	dsb
 +	.endm
 +
-+/* void ssd20xd_sleep_sram(void __iomem *miu), interrupts off */
++/* struct ssd20xd_sleep, in the SRAM: what is still off the stack */
++#define SLEEP_LEVEL	0x00
++#define SLEEP_MIUPLL	0x04
++#define SLEEP_DIG	0x08
++#define SLEEP_ANA00	0x0c
++#define SLEEP_ANA10	0x10
++#define SLEEP_ANAA8	0x14
++#define SLEEP_PLL	0x18
++
++#define MIUPLL_CTRL	0x04
++#define MIUPLL_CTRL_PD	0x100
++
++/* void ssd20xd_sleep_sram(void __iomem *miu, struct ssd20xd_sleep *s), interrupts off */
 +	.align	3
 +ENTRY(ssd20xd_sleep_sram)
 +	stmfd	sp!, {r4 - r11, lr}
@@ -8020,6 +8056,18 @@ index 000000000..b66771ba4
 +	ldr	r9, [r0, #EXTRA_REG(MIU_EXTRA_GROUP4_REQ_MASK)]
 +	ldr	r10, [r0, #EXTRA_REG(MIU_EXTRA_GROUP5_REQ_MASK)]
 +	ldr	r11, [r0, #DIG_REG(MIU_DIG_MRX)]
++	mov	r12, r1
++	ldr	lr, [r12, #SLEEP_MIUPLL]
++	ldr	r1, [lr, #MIUPLL_CTRL]
++	str	r1, [r12, #SLEEP_PLL]
++	ldr	r1, [r0, #DIG_REG(MIU_DIG_CONFIG0)]
++	str	r1, [r12, #SLEEP_DIG]
++	ldr	r1, [r0, #MIU_ANA_00]
++	str	r1, [r12, #SLEEP_ANA00]
++	ldr	r1, [r0, #MIU_ANA_10]
++	str	r1, [r12, #SLEEP_ANA10]
++	ldr	r1, [r0, #MIU_ANA_A8]
++	str	r1, [r12, #SLEEP_ANAA8]
 +	dsb
 +	isb
 +
@@ -8048,11 +8096,58 @@ index 000000000..b66771ba4
 +	ctrl	0x202e
 +	wait
 +
-+	/* no DRAM from here ... */
++	/* level 1: the pads and the analog part of the DRAM interface off, as the vendor */
++	ldr	r3, [r12, #SLEEP_LEVEL]
++	cmp	r3, #1
++	blo	1f
++	ldr	r1, [r12, #SLEEP_DIG]
++	orr	r1, r1, #0xf000
++	str	r1, [r0, #DIG_REG(MIU_DIG_CONFIG0)]
++	ldr	r1, [r12, #SLEEP_ANA00]
++	orr	r1, r1, #0x18
++	str	r1, [r0, #MIU_ANA_00]
++	movw	r1, #0xc070
++	str	r1, [r0, #MIU_ANA_A8]
++	mov	r1, #0
++	str	r1, [r0, #MIU_ANA_10]
 +	dsb
++	wait
++
++	/* level 2: its PLL too */
++	cmp	r3, #2
++	blo	1f
++	ldr	r1, [r12, #SLEEP_PLL]
++	orr	r1, r1, #MIUPLL_CTRL_PD
++	str	r1, [lr, #MIUPLL_CTRL]
++
++	/* no DRAM from the self refresh on ... */
++1:	dsb
 +	wfi
++
++	cmp	r3, #2
++	blo	2f
++	ldr	r1, [r12, #SLEEP_PLL]
++	str	r1, [lr, #MIUPLL_CTRL]
++	dsb
++	/* the IPL gives it 1 ms; this is 1.3 ms at 400 MHz */
++	.rept	8
++	wait
++	.endr
++2:	cmp	r3, #1
++	blo	3f
++	ldr	r1, [r12, #SLEEP_ANA10]
++	str	r1, [r0, #MIU_ANA_10]
++	ldr	r1, [r12, #SLEEP_ANAA8]
++	str	r1, [r0, #MIU_ANA_A8]
++	ldr	r1, [r12, #SLEEP_ANA00]
++	str	r1, [r0, #MIU_ANA_00]
++	ldr	r1, [r12, #SLEEP_DIG]
++	str	r1, [r0, #DIG_REG(MIU_DIG_CONFIG0)]
++	dsb
++	wait
 +	/* ... to here */
 +
++3:
 +	ctrl	0x002e
 +	wait
 +	movw	r1, #(MIU_DIG_CNTRL0_CMD_ISSUE | MIU_DIG_CNTRL0_CMD_WE | \

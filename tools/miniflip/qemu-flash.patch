@@ -111,13 +111,15 @@ index ad0052a..05c6d6c 100644
       * HACK (see the comment on MIYOOMINI_CHARGER_PM_PAD): keep the UI up
       * by faking "charger plugged in" so keymon does not idle-off, and by
 diff --git a/hw/arm/mstarv7.c b/hw/arm/mstarv7.c
-index 877de29..ccc02cc 100644
+index 877de29..3e14590 100644
 --- a/hw/arm/mstarv7.c
 +++ b/hw/arm/mstarv7.c
-@@ -65,11 +65,14 @@ static const MemoryRegionOps mstarv7_did_ops = {
+@@ -65,11 +65,16 @@ static const MemoryRegionOps mstarv7_did_ops = {
   * (training, BIST) which read as done, and the DDR PLL frequency-set
   * pair which reads back what the IPL programs on real hardware.
   */
++static bool miu_phy_off;
++static uint16_t miupll_ctrl;
 +static uint32_t miu_cntrl0;     /* only one of these machines per process */
 +static MemoryRegion *miu_dram;
 +
@@ -130,7 +132,7 @@ index 877de29..ccc02cc 100644
      case MSTARV7_MIU_DIG_BIST_CTRL:
          /* Self test done, no error; emulated DRAM never fails */
          return MSTARV7_MIU_DIG_BIST_DONE;
-@@ -82,10 +85,56 @@ static uint64_t mstarv7_miu_read(void *opaque, hwaddr addr, unsigned size)
+@@ -82,12 +87,89 @@ static uint64_t mstarv7_miu_read(void *opaque, hwaddr addr, unsigned size)
      }
  }
  
@@ -165,6 +167,14 @@ index 877de29..ccc02cc 100644
                                unsigned size)
  {
      /* No DRAM PHY to program; training writes are no-ops */
++    if (addr == 0x00) {
++        if (((val & 0x18) == 0x18) != miu_phy_off) {
++            miu_phy_off = !miu_phy_off;
++            fprintf(stderr, "MIU PHY %s%s\n", miu_phy_off ? "off" : "on",
++                    !(miu_cntrl0 & (1 << 13)) ? " ERROR: DRAM in use" :
++                    miupll_ctrl & 0x100 ? " ERROR: PLL off" : "");
++        }
++    }
 +    if (addr == MSTARV7_MIU_DIG_CNTRL0) {
 +        bool was = miu_cntrl0 & (1 << 13), on = val & (1 << 13);
 +
@@ -180,14 +190,39 @@ index 877de29..ccc02cc 100644
 +        }
 +        miu_cntrl0 = val;
 +        if (miu_dram && was != on) {
-+            fprintf(stderr, "MIU self refresh %s\n", on ? "on" : "off");
++            fprintf(stderr, "MIU self refresh %s%s\n", on ? "on" : "off",
++                    miu_phy_off || (miupll_ctrl & 0x100) ? " ERROR: PHY or PLL off" : "");
 +            mstarv7_miu_self_refresh(on);
 +        }
 +    }
++}
++
++static uint64_t mstarv7_miupll_read(void *opaque, hwaddr addr, unsigned size)
++{
++    return miupll_ctrl;
++}
++
++static void mstarv7_miupll_write(void *opaque, hwaddr addr, uint64_t val,
++                                 unsigned size)
++{
++    if ((val ^ miupll_ctrl) & 0x100) {
++        fprintf(stderr, "MIU PLL %s%s\n", val & 0x100 ? "off" : "on",
++                miu_cntrl0 & (1 << 13) ? "" : " ERROR: DRAM in use");
++    }
++    miupll_ctrl = val;
  }
  
++static const MemoryRegionOps mstarv7_miupll_ops = {
++    .read = mstarv7_miupll_read,
++    .write = mstarv7_miupll_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .impl.min_access_size = 2,
++};
++
  static const MemoryRegionOps mstarv7_miu_ops = {
-@@ -496,6 +545,7 @@ static void mstarv7_soc_init(Object *obj)
+     .read = mstarv7_miu_read,
+     .write = mstarv7_miu_write,
+@@ -496,6 +578,7 @@ static void mstarv7_soc_init(Object *obj)
      object_initialize_child(obj, "ge", &s->ge, TYPE_MSTAR_GE);
      object_initialize_child(obj, "bach", &s->bach, TYPE_MSTAR_BACH);
      object_initialize_child(obj, "gpio", &s->gpio, TYPE_MSTAR_GPIO);
@@ -195,7 +230,7 @@ index 877de29..ccc02cc 100644
      object_initialize_child(obj, "rtcpwc", &s->rtcpwc, TYPE_MSTAR_RTCPWC);
      object_initialize_child(obj, "fcie", &s->fcie, TYPE_MSTAR_FCIE);
  }
-@@ -508,6 +558,38 @@ static const unsigned int mstarv7_timer_intc_fiq[MSTARV7_NUM_TIMERS] = {
+@@ -508,6 +591,38 @@ static const unsigned int mstarv7_timer_intc_fiq[MSTARV7_NUM_TIMERS] = {
      0, 1, 12
  };
  
@@ -234,7 +269,7 @@ index 877de29..ccc02cc 100644
  static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
  {
      ERRP_GUARD();
-@@ -576,6 +658,7 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -576,6 +691,7 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
          unsigned int line;
  
          qdev_prop_set_uint32(DEVICE(intc), "num-irqs", num);
@@ -242,7 +277,23 @@ index 877de29..ccc02cc 100644
          if (!sysbus_realize(SYS_BUS_DEVICE(intc), errp)) {
              return;
          }
-@@ -642,6 +725,11 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -616,6 +732,15 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+     memory_region_add_subregion(get_system_memory(), MSTARV7_MIU_BASE,
+                                 &s->miu);
+ 
++    {
++        MemoryRegion *pll = g_new(MemoryRegion, 1);
++
++        memory_region_init_io(pll, OBJECT(dev), &mstarv7_miupll_ops, s,
++                              "mstarv7.miupll", 4);
++        memory_region_add_subregion_overlap(get_system_memory(), 0x1f206204,
++                                            pll, 1);
++    }
++
+     memory_region_init_io(&s->smpctrl_mr, OBJECT(dev), &mstarv7_smpctrl_ops,
+                           s, "mstarv7.smpctrl", MSTARV7_SMPCTRL_SIZE);
+     memory_region_add_subregion(get_system_memory(), MSTARV7_SMPCTRL_BASE,
+@@ -642,6 +767,11 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
          return;
      }
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->sar), 0, MSTARV7_SAR_BASE);
@@ -254,7 +305,7 @@ index 877de29..ccc02cc 100644
  
      if (!sysbus_realize(SYS_BUS_DEVICE(&s->rng), errp)) {
          return;
-@@ -716,6 +804,9 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -716,6 +846,9 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
          return;
      }
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->dsi), 0, MSTARV7_DSI_BASE);
@@ -264,7 +315,7 @@ index 877de29..ccc02cc 100644
  
      if (!sysbus_realize(SYS_BUS_DEVICE(&s->dphy), errp)) {
          return;
-@@ -761,6 +852,24 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -761,6 +894,24 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
      }
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->gpio), 0, MSTARV7_GPIO_BASE);
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->gpio), 1, MSTARV7_PM_GPIO_BASE);
