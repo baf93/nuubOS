@@ -242,8 +242,9 @@ struct scan_result {
 	size_t cap;
 	bool dir_present[MAX_SYSTEMS];
 	/* The folders walk() read, for the roms watches (watch_rom_dirs()),
-	 * and when it started. */
+	 * their dates then, and when it started. */
 	char **dirs;
+	struct timespec *dir_times;
 	size_t dir_count;
 	time_t started;
 };
@@ -1901,12 +1902,20 @@ static void walk(struct scan_ctx *ctx, const char *sub, int depth, int folder_sy
 	char path[PATH_MAX];
 	DIR *dir;
 	struct dirent *de;
+	struct stat dir_st;
 
 	if (!(sub[0] ? rom_path(path, sizeof(path), sub) : pathf(path, sizeof(path), ROMS_ROOT)))
 		return;
 	dir = opendir(path);
 	if (!dir)
 		return;
+	if (fstat(dirfd(dir), &dir_st) != 0)
+		memset(&dir_st, 0, sizeof(dir_st));
+	/* As ref_add() grows its list. */
+	if (ctx->dirs.count == ctx->dirs.cap)
+		ctx->out->dir_times = xrealloc(ctx->out->dir_times,
+			(ctx->dirs.cap ? ctx->dirs.cap * 2 : 32) * sizeof(*ctx->out->dir_times));
+	ctx->out->dir_times[ctx->dirs.count] = dir_st.st_mtim;
 	ref_add(&ctx->dirs, path);
 	while ((de = readdir(dir)) != NULL) {
 		char rel[PATH_MAX];
@@ -2525,6 +2534,7 @@ static void free_scan(struct scan_result *scan)
 	for (size_t i = 0; i < scan->dir_count; i++)
 		free(scan->dirs[i]);
 	free(scan->dirs);
+	free(scan->dir_times);
 	free(scan);
 }
 
@@ -4617,7 +4627,13 @@ static void watch_rom_dirs(const struct scan_result *scan)
 		/* The same inode reached twice (a bind, sd2 on the same card). */
 		if (!is_rom_wd(wd))
 			rom_wds[rom_wd_count++] = wd;
-		if (stat(scan->dirs[i], &st) == 0 && st.st_mtime >= scan->started - 2)
+		/* A date in the future says nothing: with a clock that was never
+		 * set (no Wi-Fi, a card filled on a PC) every folder is "newer"
+		 * than the scan, and the scans never ended (2026-12-29). */
+		if (stat(scan->dirs[i], &st) == 0 &&
+		    (st.st_mtim.tv_sec != scan->dir_times[i].tv_sec ||
+		     st.st_mtim.tv_nsec != scan->dir_times[i].tv_nsec ||
+		     (st.st_mtime >= scan->started - 2 && st.st_mtime <= time(NULL))))
 			late = true;
 	}
 	if (late)

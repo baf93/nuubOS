@@ -27,7 +27,10 @@ define NUUBOS_CARD_BUSYBOX_CONFIGURE_CMDS
 endef
 
 define NUUBOS_CARD_BUSYBOX_BUILD_CMDS
-	$(NUUBOS_CARD_BUSYBOX_MAKE) busybox
+	$(TARGET_CC) $(TARGET_CFLAGS) -fomit-frame-pointer -fno-stack-protector -Wall -Wextra -Werror \
+		-c $(NUUBOS_CARD_BUSYBOX_PKGDIR)/old-kernel.c -o $(@D)/old-kernel.o
+	rm -f $(@D)/busybox $(@D)/busybox_unstripped
+	CFLAGS_busybox="$(@D)/old-kernel.o" $(NUUBOS_CARD_BUSYBOX_MAKE) busybox
 endef
 
 define NUUBOS_CARD_BUSYBOX_INSTALL_TARGET_CMDS

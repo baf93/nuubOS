@@ -231,6 +231,8 @@ The console has no serial port, so the small system must speak on the screen: `t
 - Off on the Mini Flip, no emulator (`/run/nuubos/systems-off`): N64, DS, 3DS, Saturn, Dreamcast, Atomiswave, Naomi, PSP, J2ME, Ports and the 13 MAME-only computers and handhelds.
 - RetroArch read its whole OSD font into memory: 20 MB with Japanese, Korean or Chinese (Noto Sans CJK), 62 MB against 37 with English. FreeType maps it now (`retroarch/0022`).
 - On-demand start of tsd, ztd and syncd is not worth it: about 2 MB of their own for the three, 4-5 MB with their libraries (measured 2026-12-29).
+- **The card's busybox runs on the stock kernel 4.9, our glibc is built for a newer one** (2026-12-29): `clock_gettime64` and `statx` do not exist there and glibc has no way back. Now and then malloc's start looped for ever (no random number ready yet), so the console stayed in the stock system; `cp`, `mv` and `rm` always failed, so an update's system would never have been tried. `nuubos-card-busybox/old-kernel.c` gives both calls; `tests/old-kernel.py` reads the built program for calls newer than 4.9. Any other program of ours that runs before our kernel has the same problem.
+- Power cut while an update is written: the old system starts, nothing pending. Asleep while it is written: it goes on afterwards.
 - To put files on the test card: shut down cleanly and `e2fsck` first, or the journal undoes what `debugfs` wrote.
 - card-busybox: busybox's oldconfig keeps the first value of an option, not the last.
 - PCSX ReARMed and PicoDrive have their 32-bit ARM recompilers (checked in the built files).

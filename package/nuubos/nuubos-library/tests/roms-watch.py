@@ -86,6 +86,19 @@ open(ud + '/roms/snes/.cache', 'w').write('x')
 time.sleep(4)
 check('hidden file rescans nothing', rescans() == before)
 
+# A console whose clock is behind the folders' dates (never set, a card filled
+# on a PC): one scan, not one after the other.
+proc.terminate(); proc.wait()
+for d in (ud + '/roms', ud + '/roms/snes', ud + '/roms/snes/Collection'):
+    os.utime(d, (time.time() + 86400 * 365,) * 2)
+before = rescans()
+proc = subprocess.Popen([exe], stderr=open(t + '/log', 'a'))
+check('start scan with dates in the future', wait_games(4, 5))
+time.sleep(8)
+check('dates in the future: no scan after scan (%d)' % (rescans() - before), rescans() == before)
+open(ud + '/roms/snes/Later.sfc', 'w').write('l')
+check('a copied game is still seen', wait_games(5, 8))
+
 proc.terminate(); proc.wait()
 print('roms-watch: %s' % ('FAIL' if fails else 'PASS'))
 sys.exit(1 if fails else 0)
