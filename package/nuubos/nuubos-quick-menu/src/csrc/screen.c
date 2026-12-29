@@ -731,11 +731,14 @@ void screen_mode(int *w, int *h, int *mhz)
 	*w = width; *h = height; *mhz = refresh;
 	pthread_mutex_unlock(&lock);
 }
-/* The policy of nuubos-wl-output-apply: dense built-in panels 1.125. */
+/* Dense built-in panels: the interface is laid out for 640x480.
+ * 720x720 and 720x480: 1.125; 752x560 (Mini Flip): 7/6 = 644x480. */
 int screen_scale120(void)
 {
 	pthread_mutex_lock(&lock);
-	int s = !now.tv && width == 720 && (height == 720 || height == 480) ? 135 : 120;
+	int s = now.tv ? 120 :
+		width == 720 && (height == 720 || height == 480) ? 135 :
+		width == 752 && height == 560 ? 140 : 120;
 	pthread_mutex_unlock(&lock);
 	return s;
 }

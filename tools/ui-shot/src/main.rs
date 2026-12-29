@@ -186,7 +186,17 @@ fn strings() -> ModelRc<SharedString> {
  * gives the UI the 640 px width it is laid out for (640x640 / 640x427
  * logical) with larger text. */
 fn output_scale(w: u32, h: u32) -> f32 {
-    if w == 720 && (h == 720 || h == 480) { 1.125 } else { 1.0 }
+    if w == 720 && (h == 720 || h == 480) { 1.125 }
+    /* Mini Flip: 644x480 logical */
+    else if (w, h) == (752, 560) { 140.0 / 120.0 }
+    else { 1.0 }
+}
+
+/* SIZES="752x560 ...": other screens than the usual five */
+fn sizes() -> Vec<(u32, u32)> {
+    let v: Vec<(u32, u32)> = std::env::var("SIZES").unwrap_or_default().split_whitespace()
+        .filter_map(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))).collect();
+    if v.is_empty() { vec![(640, 480), (720, 720), (720, 480), (1280, 720), (1920, 1080)] } else { v }
 }
 
 fn shot(win: &Rc<MinimalSoftwareWindow>, w: u32, h: u32, name: &str) {
@@ -240,7 +250,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_switch_user_visible(true);
     qm.set_confirm_face_position(2);
     qm.set_back_face_position(1);
-    let sizes = [(640u32, 480u32), (720, 720), (720, 480), (1280, 720), (1920, 1080)];
+    let sizes = sizes();
     /* SYSTEM Wi-Fi on, Bluetooth off (rows 53/54). */
     qm.set_wifi_row_visible(true);
     qm.set_wifi_on(true);
@@ -253,7 +263,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
         let o: Vec<SharedString> = ["Automatic", "Bluetooth Audio", "Speaker", "HDMI"].iter().map(|s| (*s).into()).collect();
         qm.set_audio_output_options(ModelRc::from(Rc::new(VecModel::from(o))));
         qm.set_audio_output_dropdown_index(2);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(win, w, h, name);
         }
     }
@@ -265,7 +275,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     for (name, index, confirm) in [("power_menu", 0, false), ("power_armed", 2, true)] {
         qm.set_power_osd_index(index);
         qm.set_power_osd_confirm(confirm);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(win, w, h, name);
         }
     }
@@ -284,7 +294,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     for (name, sel, confirm) in [("qm_game", 8, -1), ("qm_game_slot", 11, -1), ("qm_game_overlay", 28, -1), ("qm_game_quit", 14, 14)] {
         qm.set_selected_index(sel);
         qm.set_game_confirm_index(confirm);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(win, w, h, name);
         }
     }
@@ -293,7 +303,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_confirm_index(-1);
     for (name, sel) in [("qm_game_retroarch", 13), ("qm_game_retroarch_quit", 14)] {
         qm.set_selected_index(sel);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(win, w, h, name);
         }
     }
@@ -307,7 +317,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_slot_dropdown_index(2);
     qm.set_game_slot_dropdown_scroll(0);
     qm.set_game_slot_dropdown_open(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_slot_dropdown");
     }
     qm.set_game_slot_dropdown_open(false);
@@ -319,14 +329,14 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_nds_layout(1);
     for (name, sel) in [("qm_game_nds_stylus", 42), ("qm_game_nds_layout", 43), ("qm_game_nds_restart", 12)] {
         qm.set_selected_index(sel);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(win, w, h, name);
         }
     }
     qm.set_selected_index(43);
     qm.set_game_layout_dropdown_index(2);
     qm.set_game_layout_dropdown_open(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_nds_layout_dropdown");
     }
     qm.set_game_layout_dropdown_open(false);
@@ -335,7 +345,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_nds_layout(2);
     qm.set_game_nds_corner(3);
     qm.set_selected_index(52);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_nds_corner");
     }
     qm.set_game_nds_corner(0);
@@ -345,7 +355,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_discs(3);
     qm.set_game_disc_label("2 of 3".into());
     qm.set_selected_index(51);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_disc");
     }
     let disc_options: Vec<slint::SharedString> = (1..=3).map(|n| format!("Disc {n}").into()).collect();
@@ -354,7 +364,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_slot_dropdown_index(1);
     qm.set_game_slot_dropdown_scroll(0);
     qm.set_game_slot_dropdown_open(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_disc_dropdown");
     }
     qm.set_game_slot_dropdown_open(false);
@@ -367,7 +377,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_cheats_value("2 on".into());
     qm.set_game_net_value("Hosting • 1 connected".into());
     qm.set_selected_index(40);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_cheats_row");
     }
     qm.set_game_sheet_row(40);
@@ -379,7 +389,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_sheet_index(1);
     qm.set_game_sheet_scroll(0);
     qm.set_game_sheet_open(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_cheats");
     }
     qm.set_selected_index(41);
@@ -389,7 +399,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_sheet_values(model(vec!["", ""]));
     qm.set_game_sheet_kinds(kinds(vec![3, 0]));
     qm.set_game_sheet_index(1);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_netplay");
     }
     qm.set_game_sheet_open(false);
@@ -401,7 +411,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_net_value("Not available in Hardcore Mode".into());
     for (name, sel) in [("qm_game_hardcore", 8), ("qm_game_hardcore_quit", 14), ("qm_game_hardcore_cheats", 40)] {
         qm.set_selected_index(sel);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(win, w, h, name);
         }
     }
@@ -411,7 +421,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_game_sheet_values(model(vec![""]));
     qm.set_game_sheet_kinds(kinds(vec![3]));
     qm.set_game_sheet_open(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_hardcore_cheats_sheet");
     }
     qm.set_game_sheet_open(false);
@@ -422,7 +432,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
      * dropdown opens above it. */
     qm.set_selected_index(3);
     qm.set_audio_output_dropdown_open(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_audio_dropdown");
     }
     qm.set_audio_output_dropdown_open(false);
@@ -441,7 +451,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
         qm.set_stream_overlay_on(overlay);
         qm.set_selected_index(sel);
         qm.set_game_confirm_index(confirm);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(win, w, h, name);
         }
     }
@@ -449,7 +459,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_stream_steamlink(true);
     qm.set_selected_index(16);
     qm.set_game_confirm_index(-1);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_steamlink");
     }
     qm.set_stream_steamlink(false);
@@ -463,7 +473,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
         qm.set_port_game_menu(!portmaster);
         qm.set_port_menu_key(!portmaster);
         qm.set_selected_index(sel);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(win, w, h, name);
         }
     }
@@ -475,7 +485,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_ra_section_visible(true);
     for (name, sel) in [("qm_retroarch", 49), ("qm_retroarch_quit", 50)] {
         qm.set_selected_index(sel);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(win, w, h, name);
         }
     }
@@ -495,12 +505,12 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_closing_accent(slint::Color::from_rgb_u8(0x8b, 0x95, 0x6d));
     qm.set_closing_has_cover(true);
     qm.set_closing_cover(slint::Image::from_rgba8(cover));
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_closing");
     }
     qm.set_closing_has_cover(false);
     qm.set_closing_cover(slint::Image::default());
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_game_closing_nocover");
     }
     qm.set_surface_mode(0);
@@ -511,7 +521,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_web_zoom_label("110%".into());
     qm.set_web_ime_active(false);
     qm.set_selected_index(24);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_web");
     }
     qm.set_web_section_visible(false);
@@ -525,7 +535,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     for (name, game, sel) in [("qm_music_home", false, 31), ("qm_music_game", true, 34)] {
         qm.set_game_section_visible(game);
         qm.set_selected_index(sel);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(win, w, h, name);
         }
     }
@@ -536,7 +546,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_cast_row_visible(true);
     qm.set_cast_label("Living Room TV".into());
     qm.set_selected_index(39);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_cast");
     }
     let opts = |items: &[&str]| -> ModelRc<SharedString> {
@@ -550,14 +560,14 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     ]));
     qm.set_cast_dropdown_index(1);
     qm.set_cast_dropdown_open(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_cast_dropdown");
     }
     qm.set_game_section_visible(true);
     qm.set_cast_label("Off".into());
     qm.set_cast_options(opts(&["Living Room TV • Google Cast", "Office PC • Miracast"]));
     qm.set_cast_dropdown_index(0);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "qm_cast_game");
     }
     qm.set_cast_dropdown_open(false);
@@ -606,7 +616,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_toast_detail(format!("Xbox Wireless Controller • {}1", t(220)).into());
     qm.set_toast_battery(64);
     qm.set_toast_progress(-1.0);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "notif_over_menu");
     }
     /* A theme with a red accent (Jingle): good news is green, not red. */
@@ -643,14 +653,14 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     look.set_toast_position(2);
     look.set_toast_fill(c(0x2a, 0x1d, 0x10));
     look.set_toast_fill_set(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "theme_qm");
     }
     look.set_toast_icon(2);
     look.set_toast_pill(false);
     look.set_row_flat(true);
     look.set_row_pill(false);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "theme_qm_flat");
     }
     look.set_toggle_square(true);
@@ -662,7 +672,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     look.set_popup_radius(4.0);
     qm.set_toast_visible(false);
     qm.set_audio_output_dropdown_open(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "theme_qm_controls");
     }
     /* Controls style of the Quick Menu: row text, border, size and
@@ -684,18 +694,18 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     look.set_panel_border_w(2.0);
     look.set_popup_border(c(0xff, 0xb3, 0x47));
     look.set_popup_border_w(2.0);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "theme_qm_style");
     }
     /* quick_menu.side right: the panel and its dropdowns on the right. */
     look.set_panel_right(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "theme_qm_right");
     }
     look.set_panel_right(false);
     /* quick_menu.variant sheet: a floating card with a margin. */
     look.set_panel_sheet(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "theme_qm_sheet");
     }
     look.set_panel_sheet(false);
@@ -707,7 +717,7 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     qm.set_volume_osd_detail("64%".into());
     qm.set_volume_osd_fraction(0.64);
     qm.set_volume_osd_visible(true);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "theme_osd_card");
     }
     look.set_osd_variant(1);
@@ -715,12 +725,12 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
     look.set_osd_fill(c(0x2a, 0x1d, 0x10));
     look.set_osd_border(c(0xff, 0xb3, 0x47));
     look.set_osd_border_w(2.0);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "theme_osd_pill");
     }
     look.set_osd_variant(2);
     look.set_osd_position(2);
-    for (w, h) in sizes {
+    for (w, h) in sizes.iter().copied() {
         shot(win, w, h, "theme_osd_bar");
     }
     qm.set_volume_osd_visible(false);
@@ -846,7 +856,7 @@ fn main() {
         3 => pa(3, "bt-8bitdo", "8BitDo Pro 2", false),
         n => pa(n, "", "", false) }).collect::<Vec<_>>()))));
 
-    let sizes = [(640u32, 480u32), (720, 720), (720, 480), (1280, 720), (1920, 1080)];
+    let sizes = sizes();
     let mut scenes: Vec<(&str, Box<dyn Fn(&HomeWindow)>)> = vec![
         ("home", Box::new(|ui| { ui.set_settings_open(false); })),
         ("general_preview", Box::new(|ui| { ui.set_settings_open(true); ui.set_settings_view(0); ui.set_settings_selected_index(0); ui.set_general_scroll_offset(0); })),
@@ -2943,7 +2953,7 @@ fn main() {
                 ui.set_home_recent(ModelRc::from(Rc::new(VecModel::from(cards))));
             }
             sync_focus(&ui);
-            for (w, h) in sizes {
+            for (w, h) in sizes.iter().copied() {
                 if w == 1920 {
                     continue;
                 }
@@ -2961,7 +2971,7 @@ fn main() {
              * every list of Home focused and scrolled, a system's games,
              * Game Details, Settings, the login screen. */
             if std::env::var("THEME_TOUR").is_ok() {
-                let each = |name: &str| for (w, h) in sizes {
+                let each = |name: &str| for (w, h) in sizes.iter().copied() {
                     if w == 1920 {
                         continue;
                     }
@@ -3028,7 +3038,7 @@ fn main() {
             ui.global::<Theme>().set_text_scale(k);
         }
         sync_focus(&ui);
-        for (w, h) in sizes {
+        for (w, h) in sizes.iter().copied() {
             shot(&win, w, h, name);
         }
         ui.set_settings_choice_open(false);
