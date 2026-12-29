@@ -17,6 +17,7 @@ p mstar-display "mstar: display, panel, 2D engine" '^drivers/gpu/'
 p mstar-audio "mstar: audio" '^sound/'
 p mstar-sleep "mstar: suspend to RAM, second core" '^arch/arm/mach-mstar/'
 p miyoo-mini-dts "ARM: dts: Miyoo Mini Flip and Mini Plus" '^arch/arm/boot/'
+p mstar-watchdog "mstar: watchdog armed for the next kernel" '^drivers/watchdog/'
 p mstar-rest "mstar: the rest" '.'
 T=$(mktemp -d); git worktree add -q --detach "$T/w" HEAD; ( cd "$T/w"; for x in "$OUT"/0*.patch; do patch -s -p1 < "$x" || exit 1; done; git add -A . ) && a=$(cd "$T/w" && git write-tree) && b=$(git write-tree) && [ "$a" = "$b" ] && r="same tree" || r="NOT THE SAME TREE"
 git worktree remove --force "$T/w"; rmdir "$T"; echo "$r"; ls -la "$OUT" | cut -c24-; [ "$r" = "same tree" ]

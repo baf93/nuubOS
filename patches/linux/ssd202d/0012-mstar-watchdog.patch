@@ -1,0 +1,53 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] mstar: watchdog armed for the next kernel
+
+SigmaStar SSD202D (Miyoo Mini Flip, Mini Plus). Partly from linux-chenxing's work (Daniel Palmer and others, GPL-2.0), brought to 7.4; docs/dev/miniflip.md.
+
+diff --git a/drivers/watchdog/msc313e_wdt.c b/drivers/watchdog/msc313e_wdt.c
+index a88825a17..a7aacb833 100644
+--- a/drivers/watchdog/msc313e_wdt.c
++++ b/drivers/watchdog/msc313e_wdt.c
+@@ -9,6 +9,7 @@
+ 
+ #include <linux/clk.h>
+ #include <linux/io.h>
++#include <linux/kexec.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/watchdog.h>
+@@ -19,6 +20,7 @@
+ 
+ #define MSC313E_WDT_MIN_TIMEOUT		1
+ #define MSC313E_WDT_DEFAULT_TIMEOUT	30
++#define MSC313E_WDT_KEXEC_TIMEOUT	120
+ 
+ static unsigned int timeout;
+ 
+@@ -184,6 +186,19 @@ static int msc313e_wdt_probe(struct platform_device *pdev)
+ 	return ret;
+ }
+ 
++/*
++ * The core stops the watchdog before a restart. For a kexec it runs again:
++ * a next kernel that hangs before its own driver is up is reset, one that
++ * gets there finds the watchdog running and takes it over.
++ */
++static void msc313e_wdt_shutdown(struct platform_device *pdev)
++{
++	struct msc313e_wdt_priv *priv = platform_get_drvdata(pdev);
++
++	if (kexec_in_progress && !clk_prepare_enable(priv->clk))
++		msc313e_wdt_set_hw_timeout(priv, MSC313E_WDT_KEXEC_TIMEOUT);
++}
++
+ static int msc313e_wdt_suspend(struct device *dev)
+ {
+ 	struct msc313e_wdt_priv *priv = dev_get_drvdata(dev);
+@@ -217,6 +232,7 @@ static struct platform_driver msc313e_wdt_driver = {
+ 		.pm = pm_sleep_ptr(&msc313e_wdt_pm_ops),
+ 	},
+ 	.probe = msc313e_wdt_probe,
++	.shutdown = msc313e_wdt_shutdown,
+ };
+ module_platform_driver(msc313e_wdt_driver);
+ 
