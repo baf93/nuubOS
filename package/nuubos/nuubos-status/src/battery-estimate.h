@@ -164,7 +164,8 @@ static const int battery_curve_rg34xxsp[][2] = {
  * (Discord K1aus, 2026-12-19/21: from 4.12 V to the shutdown at ~3.07 V,
  * backlight 50; level = remaining time awake). Flatter than the CubeXX and
  * the SP: 3.80 V is half charge (the generic curve read ~38 %, the gauge
- * reached 0 % with ~10 % left).
+ * reached 0 % with ~10 % left). A second unit (2026-12-27, 125 min awake)
+ * agrees from 86 to 60 %: 26 points for 862 mAh of 3200.
  */
 static const int battery_curve_rg40xxv[][2] = {
     { 3100, 0 }, { 3366, 5 }, { 3418, 10 }, { 3472, 15 }, { 3527, 20 },
