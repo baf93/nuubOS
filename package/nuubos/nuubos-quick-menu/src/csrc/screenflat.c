@@ -1,9 +1,12 @@
 #define _GNU_SOURCE
 #include "screenflat.h"
+#include "engine2d.h"
 #include <drm_fourcc.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 
@@ -11,13 +14,15 @@ struct box { int x0, y0, x1, y1; };	/* x1 <= x0: empty */
 struct map { uint8_t *at; void *start; size_t size; uint32_t pitch; int width, height; };
 
 /* Two: the one on the display and the next. */
-static struct buf { uint32_t fb, handle; struct map m; uint64_t below; struct box menu; } bufs[2];
+static struct buf { uint32_t fb, handle; struct map m; uint64_t below; struct box menu;
+	int fd; struct box framed; } bufs[2];	/* framed: all around this is black */
 static int next, W, H;
 /* The picture below as the display has it, in cached memory: a KMS buffer is
  * slow to read, and the menu moves over a picture that mostly stands still. */
 static uint32_t *under, *line;
 static int line_w;
 static uint64_t under_n;	/* counts its pictures; 0: none yet */
+static bool under_old;	/* the engine has made pictures it has not seen */
 static struct box menu_box;	/* what of the menu is not transparent, on the display */
 
 bool flat_reads(uint32_t f) { return f == DRM_FORMAT_XRGB8888 || f == DRM_FORMAT_ARGB8888 || f == DRM_FORMAT_RGB565; }
@@ -51,7 +56,10 @@ static bool make(int card, struct buf *b)
 	if (drmModeCreateDumbBuffer(card, (uint32_t)W, (uint32_t)H, 32, 0, &b->handle, &pitch, &size)) return false;
 	handles[0] = b->handle; pitches[0] = pitch;
 	if (!map_handle(card, b->handle, 0, W, H, pitch, PROT_READ | PROT_WRITE, &b->m)) goto no;
-	if (!drmModeAddFB2(card, (uint32_t)W, (uint32_t)H, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &b->fb, 0)) return true;
+	if (!drmModeAddFB2(card, (uint32_t)W, (uint32_t)H, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &b->fb, 0)) {
+		if (!engine2d_on() || drmPrimeHandleToFD(card, b->handle, DRM_CLOEXEC, &b->fd)) b->fd = -1;
+		return true;
+	}
 	munmap(b->m.start, b->m.size);
 no:
 	drmModeDestroyDumbBuffer(card, b->handle);
@@ -66,6 +74,7 @@ void flat_free(int card)
 		if (!b->fb) continue;
 		drmModeRmFB(card, b->fb);
 		munmap(b->m.start, b->m.size);
+		if (b->fd >= 0) close(b->fd);
 		drmModeDestroyDumbBuffer(card, b->handle);
 		*b = (struct buf){ 0 };
 	}
@@ -146,7 +155,38 @@ static bool take_under(int card, const struct flat_pic *p)
 	}
 	if (m.start) munmap(m.start, m.size);
 	under_n++;
+	under_old = false;
 	return ok;
+}
+
+/* A picture alone, scaled: the 2D engine's work, straight from the picture. */
+static bool by_engine(int card, struct buf *b, const struct flat_pic *p)
+{
+	struct engine_pic from = { .fd = -1, .format = p->format }, to = { b->fd, (uint32_t)W, (uint32_t)H, b->m.pitch, DRM_FORMAT_XRGB8888, { 0 } };
+	struct box d = on_display(p);
+	bool ok = false;
+	if (b->fd < 0 || !flat_reads(p->format) || d.x1 - d.x0 != p->d[2] || d.y1 - d.y0 != p->d[3]) return false;
+	drmModeFB2 *f = drmModeGetFB2(card, p->fb);
+	if (f && f->handles[0]) {
+		if (f->offsets[0] || drmPrimeHandleToFD(card, f->handles[0], DRM_CLOEXEC, &from.fd)) from.fd = -1;
+		drmCloseBufferHandle(card, f->handles[0]);
+		from.width = f->width; from.height = f->height; from.pitch = f->pitches[0];
+	}
+	if (f) drmModeFreeFB2(f);
+	if (from.fd < 0) return false;
+	if (memcmp(&b->framed, &d, sizeof d)) {
+		memset(b->m.at, 0, (size_t)H * b->m.pitch);
+		b->framed = d;
+	}
+	memcpy(from.r, p->s, sizeof from.r);
+	memcpy(to.r, p->d, sizeof to.r);
+	ok = engine2d_copy(&from, &to);
+	close(from.fd);
+	if (!ok) return false;
+	b->below = 0;
+	b->menu = menu_box = (struct box){ 0 };
+	under_old = true;
+	return true;
 }
 
 uint32_t flat_mix(int card, int w, int h, const struct flat_pic *base, bool base_new, const struct flat_pic *menu, bool menu_new)
@@ -166,7 +206,9 @@ uint32_t flat_mix(int card, int w, int h, const struct flat_pic *base, bool base
 	if (!under && !(under = malloc((size_t)W * (size_t)H * 4))) return 0;
 	struct buf *b = &bufs[next];
 	if (!b->fb && !make(card, b)) return 0;
-	if ((base_new || !under_n) && !take_under(card, base ? base : &(struct flat_pic){ 0 })) return 0;
+	if (!menu && base && engine2d_on() && by_engine(card, b, base)) return b->fb;
+	b->framed = (struct box){ 0 };
+	if ((base_new || !under_n || under_old) && !take_under(card, base ? base : &(struct flat_pic){ 0 })) return 0;
 	struct box m = menu ? on_display(menu) : (struct box){ 0 };
 	if (m.x1 > m.x0 && !map_fb(card, menu->fb, &top)) return 0;
 	uint32_t *menu_row = line + line_w, *out = menu_row + line_w;

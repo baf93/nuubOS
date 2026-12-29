@@ -206,6 +206,13 @@ Never writes the internal flash. Leaves in `nuubos-check/` on the card: system i
 - Kernel driver of the plane (`mstar_gop.c`): it left a plane lit when taken off the screen, had no XRGB8888 (Home's format), said yes to scaling it does not do, ignored which part of the picture was asked for. To check on a console: that its per-pixel alpha is really ignored (the vendor sets a constant 255), or Home may come out transparent.
 - To measure as soon as it builds: RAM with PipeWire and Home (98 MB free after the start of the small system).
 
+## The 2D engine (GE; written 2026-12-29, not tried on a console)
+- There is no 3D GPU, but the 2D engine copies and stretches (RGB565, X/ARGB8888) through `/dev/mstar-ge`, buffers as dma-buf. Use: a game's small picture, alone on the display, goes to the panel's size without the CPU (`engine2d.c`, called by `by_engine()` in `screenflat.c`). With the menu over it, or when the engine refuses, the CPU as before.
+- On only with `DISPLAY_2D_ENGINE=1` in `platform.conf`; 0 until day one has shown that it is faster and the picture is right. `getest` (step `disegno-2d` of the measuring script) times CPU and engine, compares every pixel and leaves both pictures on the card. Whether the engine filters or takes the nearest pixel is not known: "same" may be low and the picture still good.
+- Limits: at most 2:1 smaller (the step has one bit before the point), upright only. Blending (the menu over the picture) is in the registers (`REG_BLENDFLAGS`, `abl`) but not enabled in the driver: only with a real console to compare with.
+- Driver fixes of ours: every error path of the queue ioctl gave nothing back (buffers, memory), a failed job stayed in the queue after being freed, coordinates were not checked against the buffers, sizes in a stretch were one pixel short, buffers in several pieces were accepted, runtime PM in the interrupt. A timeout is 1 s and takes its jobs out of the queue.
+- QEMU: only flipped blits were modelled; now also those from the top left and the stretch (nearest pixel).
+
 ## Not usable
 - Zetarancio/zlyme is for the Miyoo Flip (RK3566), another console: no drivers for us. The Mini Flip has no Bluetooth.
 

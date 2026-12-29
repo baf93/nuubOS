@@ -3,6 +3,7 @@
  * on the top one, as before the kernel's patch 0130). A mistake the real driver refuses, or shows, ends the test. */
 #define _GNU_SOURCE
 #include "screen.h"
+#include "engine2d.h"
 #include <drm_fourcc.h>
 #include <errno.h>
 #include <pthread.h>
@@ -314,6 +315,40 @@ drmModeFB2Ptr drmModeGetFB2(int fd, uint32_t id)
 void drmModeFreeFB2(drmModeFB2Ptr f) { free(f); }
 int drmCloseBufferHandle(int fd, uint32_t handle) { (void)fd; (void)handle; return 0; }
 
+int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *out);
+/* The 2D engine made up (engine2d.c is not in this test): which buffer an fd is,
+ * and the work, checked. */
+static bool engine_there, engine_refuses;
+static int engine_jobs;
+static uint32_t of_fd[1024];
+int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *out)
+{
+	(void)fd; (void)flags;
+	*out = dup(memory);
+	if (*out < 0 || *out >= 1024) DIE("files left open");
+	of_fd[*out] = handle;
+	return 0;
+}
+bool engine2d_on(void) { return engine_there; }
+bool engine2d_copy(const struct engine_pic *s, const struct engine_pic *d)
+{
+	if (engine_refuses) return false;
+	for (int i = 0; i < 2; i++) {
+		const struct engine_pic *p = i ? d : s;
+		if (p->r[0] < 0 || p->r[1] < 0 || p->r[2] < 1 || p->r[3] < 1 || p->r[0] + p->r[2] > p->width || p->r[1] + p->r[3] > p->height) DIE("engine: outside the buffer");
+	}
+	for (int64_t y = 0; y < d->r[3]; y++) for (int64_t x = 0; x < d->r[2]; x++) {
+		int64_t sx = s->r[0] + x * s->r[2] / d->r[2], sy = s->r[1] + y * s->r[3] / d->r[3];
+		uint32_t v = 0;
+		int bytes = s->format == DRM_FORMAT_RGB565 ? 2 : 4;
+		if (pread(memory, &v, (size_t)bytes, (off_t)of_fd[s->fd] * ROOM + sy * s->pitch + sx * bytes) != bytes) DIE("engine: read");
+		if (bytes == 2) v = (v >> 11) * 255 / 31 << 16 | (v >> 5 & 63) * 255 / 63 << 8 | (v & 31) * 255 / 31;
+		if (pwrite(memory, &v, 4, (off_t)of_fd[d->fd] * ROOM + (d->r[1] + y) * d->pitch + (d->r[0] + x) * 4) != 4) DIE("engine: write");
+	}
+	engine_jobs++;
+	return true;
+}
+
 /* A picture with memory, and its pixels. */
 static uint32_t *drawn_fb(int w, int h, uint32_t format, uint32_t *id)
 {
@@ -459,6 +494,7 @@ int main(int argc, char **argv)
 		CK("flat: the owner changes, nothing moves", seen(0, 0) == 0x6000);
 		uint16_t *pg = (uint16_t *)drawn_fb(240, 160, DRM_FORMAT_RGB565, &game);
 		for (int y = 0; y < 160; y++) for (int x = 0; x < 240; x++) pg[y * (240 * 2 + 64) / 2 + x] = x < 120 ? 0xf800 : 0x001f;
+		const uint32_t first = game;
 		screen_show_at(SCREEN_GAME, game, DRM_FORMAT_RGB565, 240, 160, 0, 120, 720, 480); usleep(80000);
 		CK("flat: a small game, scaled, under the menu", seen(0, 120) == 0xff0000 && seen(359, 599) == 0xff0000 && seen(360, 120) == 0xff && seen(0, 119) == 0 && seen(719, 600) == 0 && seen(329, 29) == 0xff);
 		CK("flat: the menu closes, the game is still scaled", screen_menu(m1, w, h, true) && seen(329, 29) == 0 && seen(359, 300) == 0xff0000);
@@ -476,6 +512,28 @@ int main(int argc, char **argv)
 		fill(ps, 640 * 4 + 64, 0, 0, 640, 480, 0x654321);
 		screen_show(SCREEN_GAME, small, 640, 480); usleep(80000);
 		CK("flat: nothing old comes back", screen_menu(m2, w, h, false) && seen(40, 120) == 0x654321);
+		/* A 2D engine scales the game alone; with the menu over it, the CPU. */
+		screen_menu(m1, w, h, true);
+		screen_menu_rest();
+		screen_show(SCREEN_GAME, home2, w, h); usleep(80000);
+		engine_there = true;
+		screen_show_at(SCREEN_GAME, game = first, DRM_FORMAT_RGB565, 240, 160, 0, 120, 720, 480); usleep(250000);
+		CK("engine: the game, scaled, black around", engine_jobs == 1 && seen(0, 120) == 0xff0000 && seen(719, 599) == 0xff && seen(0, 119) == 0 && seen(719, 600) == 0);
+		for (int x = 0; x < 240; x++) pg[x] = 0x07e0;
+		screen_show_at(SCREEN_GAME, small, DRM_FORMAT_XRGB8888, 640, 480, 0, 90, 720, 540); usleep(250000);
+		CK("engine: another shape", engine_jobs == 2 && seen(0, 90) == 0x654321 && seen(719, 629) == 0x654321 && seen(0, 89) == 0 && seen(0, 630) == 0);
+		screen_show_at(SCREEN_GAME, game, DRM_FORMAT_RGB565, 240, 160, 0, 120, 720, 480); usleep(250000);
+		CK("engine: back, nothing of the other one around it", engine_jobs == 3 && seen(0, 120) == 0xff00 && seen(0, 100) == 0 && seen(0, 610) == 0);
+		CK("engine: the menu opens over what is there now", screen_menu(m2, w, h, false) && engine_jobs == 3 && seen(310, 10) == 0xff && seen(0, 120) == 0xff00 && seen(0, 123) == 0xff0000);
+		screen_menu(m1, w, h, true); usleep(250000);
+		CK("engine: it closes", seen(310, 10) == 0 && seen(0, 120) == 0xff00 && seen(0, 123) == 0xff0000);
+		engine_refuses = true;
+		int jobs = engine_jobs;
+		for (int x = 0; x < 240; x++) pg[x] = 0xf800;
+		screen_show_at(SCREEN_GAME, small, DRM_FORMAT_XRGB8888, 640, 480, 0, 90, 720, 540); usleep(80000);
+		screen_show_at(SCREEN_GAME, game, DRM_FORMAT_RGB565, 240, 160, 0, 120, 720, 480); usleep(80000);
+		CK("engine: it refuses, the CPU does it", engine_jobs == jobs && seen(0, 120) == 0xff0000 && seen(719, 599) == 0xff && seen(0, 119) == 0);
+		screen_show(SCREEN_GAME, small, 640, 480); usleep(80000);
 		kill(getpid(), SIGUSR2); usleep(100000);
 		CK("flat: power off, the picture stays", !master && seen(40, 120) == 0x654321);
 		return 0;
