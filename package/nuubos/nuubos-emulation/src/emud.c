@@ -7067,6 +7067,8 @@ static bool ports_running(void)
 /* SPLORE: PICO-8's own BBS browser, no game (EPIC-057). */
 static const char *launch_splore(void)
 {
+	struct game_overrides sys;
+
 	if (session.state != SESSION_IDLE || ports_running())
 		return "busy";
 	if (!pico8_engine_present())
@@ -7082,7 +7084,9 @@ static const char *launch_splore(void)
 	session.game[0] = '\0';
 	session.content[0] = '\0';
 	session.rom[0] = '\0';
-	session.remap[0] = '\0';
+	/* No game of the library: the Controls of PICO-8's System Settings. */
+	load_system_overrides(session.user, session.system, &sys);
+	remap_list(&sys, session.remap, sizeof(session.remap));
 	session.hardcore = false;
 	return launch_native(true, "");
 }

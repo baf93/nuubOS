@@ -208,6 +208,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | EMU-15 | N | Dreamcast standalone: every button of the console reaches the game, a state saves and loads while it runs, its picture, quit |
 | EMU-18 | N | Every bundled core loads, starts and takes or refuses a file that is no game, without BIOS (`tests/qa/device/core-probe.c`, three at a time): crashes, hangs and missing symbols after an update of the ~20 cores no test game can reach. The probe answers options with their defaults (cap32 crashes without). Not coverage: a core counts only when it plays. vice_x128 waits for ever without its ROMs; emud asks for them first |
 | EMU-19 | N | Amiga, C64, Saturn, Mega-CD: a game of the console runs at a speed and its picture changes (QA profile); a system without BIOS or game is named in the log |
+| EMU-24 | N | PICO-8 Splore: the Controls of the PICO-8 System Settings reach the user's own PICO-8 (a stand-in on a tmpfs over `bios/pico-8`, the console's real button) (Discord, 2026-12-29) |
 | (planned) | S | 1 h soak per heavy core (PSP, N64, NDS, DC): no crash, temperature and fps logged |
 
 ### UI on the device (U)
