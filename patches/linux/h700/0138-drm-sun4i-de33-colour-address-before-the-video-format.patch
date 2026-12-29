@@ -1,0 +1,35 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] drm/sun4i: de33: the colour address before the video format
+
+Since 0131 a picture smaller than the one before is written after the blank,
+address and format together. The format acts at once, the address a frame
+later: with the thread awake too late, an NV12 video after an RGB desktop was
+read with the colour address of the video before, already unmapped (IOMMU page
+fault, 3 of 5 runs of the MIN-6 test, 2026-12-29). The addresses of the planes
+the old format does not have are written before the wait.
+
+Signed-off-by: nuubOS
+---
+--- a/drivers/gpu/drm/sun4i/sun8i_vi_layer.c
++++ b/drivers/gpu/drm/sun4i/sun8i_vi_layer.c
+@@ -334,6 +334,20 @@
+ 									 layer->overlay, i),
+ 				     lower_32_bits(drm_fb_dma_get_gem_addr(new_state->fb,
+ 									    new_state, i)));
++	/*
++	 * Planes the old format does not have (RGB desktop -> NV12 video) in any
++	 * case: nothing reads them yet, and when this thread wakes up after the
++	 * blank the new format would read the colours from where the video
++	 * before had them, memory given back since (IOMMU page fault).
++	 */
++	else
++		for (i = old_state->fb->format->num_planes;
++		     i < new_state->fb->format->num_planes; i++)
++			regmap_write(layer->regs,
++				     SUN8I_MIXER_CHAN_VI_LAYER_TOP_LADDR(ch_base,
++									 layer->overlay, i),
++				     lower_32_bits(drm_fb_dma_get_gem_addr(new_state->fb,
++									    new_state, i)));
+ 	drm_crtc_wait_one_vblank(new_state->crtc);
+ }
+ 

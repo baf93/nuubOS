@@ -19,7 +19,7 @@ buttons, on the console's screen and on a TV.
 | Version | For | |
 |---|---|---|
 | **1.0 "Atlas"** | Everyone | The stable release |
-| **1.1 "Beacon" nightly 5** | Testers | [What's new](https://nuubos.github.io/docs/Nightly-and-RC-Notes) |
+| **1.1 "Beacon" RC 1** | Testers | [What's new](https://nuubos.github.io/docs/Nightly-and-RC-Notes) |
 
 > nuubOS does **not** include games, BIOS files or any other copyrighted material, and is
 > against piracy. You add your own, legally obtained.
@@ -68,7 +68,7 @@ exact names. More devices are on the way: see the [Roadmap](ROADMAP.md).
 
 ## Quick start
 
-1. Download the image from the [website](https://nuubos.github.io), stable or nightly.
+1. Download the image from the [website](https://nuubos.github.io), stable or release candidate.
    Every version is also on [SourceForge](https://sourceforge.net/projects/nuubos/files/).
 2. Write it to a microSD card (8 GB or larger) with
    [Raspberry Pi Imager](https://www.raspberrypi.com/software/): *Choose OS* →

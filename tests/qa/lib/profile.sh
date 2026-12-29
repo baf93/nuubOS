@@ -64,6 +64,16 @@ qa_in_qa_profile() {
     [ "$(remote 'nuubos-usersctl status' | kv active)" = "$(qa_profile_id)" ]
 }
 
+# qa_profile_ensure: before every test that needs it; back in the QA profile when
+# a restart left the default one active. Fails rather than let a test run elsewhere.
+qa_profile_ensure() {
+    qa_in_qa_profile && return 0
+    [ -f "$QA_RUN/qa-profile" ] && qa_idle || { echo "no QA profile, or console busy"; return 1; }
+    echo "QA profile not active any more, activated again: $(remote "nuubos-usersctl activate $(qa_profile_id)")"
+    sleep 1
+    qa_in_qa_profile
+}
+
 # qa_emu_overlay_on: emud measures fps only with the performance overlay on;
 # turned on in the QA profile only (it goes away with the profile).
 qa_emu_overlay_on() {

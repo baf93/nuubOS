@@ -26,7 +26,12 @@ if [ "$sp" -gt 0 ] && [ "$sp" -lt 100 ]; then
 fi
 check "volume adjust 0 (answers the status, volume unchanged)" bash -c "remote 'nuubos-audioctl volume adjust 0' | grep -qx 'volume.speaker=$sp'"
 check "interface sound (navigation)" bash -c "remote 'nuubos-audioctl sfx navigation' | grep -q '^OK'"
-check "test sound start" bash -c "remote 'nuubos-audioctl test-sound start' | grep -q '^OK'"
+# At volume 0 the test sound does not start (nothing to hear).
+if [ "$sp" -gt 0 ]; then
+    check "test sound start" bash -c "remote 'nuubos-audioctl test-sound start' | grep -q '^OK'"
+else
+    qa_log "volume 0: test sound not started"
+fi
 sleep 1
 check "test sound stop" bash -c "remote 'nuubos-audioctl test-sound stop' | grep -q '^OK'"
 playing="$(kv home_music.playing <<<"$st0")"

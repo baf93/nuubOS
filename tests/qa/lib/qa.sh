@@ -44,7 +44,9 @@ qa_done() { exit "$QA_FAILED"; }
 # check "description" command...: ok/FAIL line, test continues.
 check() {
     local what="$1"; shift
-    if "$@"; then qa_ok "$what"; else qa_bad "$what"; fi
+    # The result too: "check ... || qa_done" stops the test (it never did
+    # until 2026-12-29).
+    if "$@"; then qa_ok "$what"; else qa_bad "$what"; return 1; fi
 }
 
 # Record something user-visible that the test changed and restored.
