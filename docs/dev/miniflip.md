@@ -48,6 +48,12 @@ code for this chip (`arch/arm/mach-sstar/infinity2m/pm.c`, `sram.S`); chenxing h
 RAM in self-refresh), to be ported. chenxing's clock table goes to 1.8 GHz with 1.0 V at every step: lower voltages at low
 clocks are the thing to try for battery and heat.
 
+## Hiding what a console does not have (user, 2026-12-29: agreed, after RC1, in the common code)
+- One list of capabilities made at start by one system service from the device tree (Bluetooth, HDMI, sticks, lights, lid, vibration, second card, GPU); Settings, Quick Menu, first setup, hotkeys and emulators read it. Never a check on the console's name.
+- "Not there" is not "does not answer now": the list says what the console should have, so a Bluetooth that fails stays visible, with its error.
+- Already so: lights page (`lighting_supported`), audio outputs (`audiod`), Wi-Fi and Bluetooth rows of the Quick Menu. A hidden row leaves no gap and the cursor skips it.
+- To check on the PC with ui-shot and a simulated Flip.
+
 ## Order
 1. QEMU (kvnshroom/qemu, `-M miyoomini-plus`): vendor kernel -> module -> mainline. Decides everything.
 2. Console: read-only collection (flash dump twice, `/proc/config.gz`, cmdline, kallsyms, iomem, modules, MI libraries), then the same jump.
