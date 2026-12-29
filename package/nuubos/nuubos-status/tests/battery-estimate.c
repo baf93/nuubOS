@@ -3,6 +3,7 @@
  * Run: sh package/nuubos/nuubos-status/tests/battery-estimate.sh (HOST-1)
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include "../src/battery-estimate.h"
 
 static int fails;
@@ -72,6 +73,30 @@ int main(void)
         CHECK("CubeXX: its own curve", m.curve != NULL);
         CHECK("CubeXX 3.584 V loaded = ~50 %",
               battery_estimate_update(&m, BATTERY_DISCHARGING, 3584000, 0, 40, t) == 50);
+    }
+    /* A second RG34XX SP (Discord mosthigh777, 2026-12-29), not used for the
+     * curve: charge left, voltage read, load. Playing (load 4) it read up to
+     * 8 points low before the load was counted. */
+    {
+        static const struct { int left, mv; double load; } run[] = {
+            { 95, 4002, 0.3 }, { 90, 3940, 0.4 }, { 85, 3848, 4.1 }, { 75, 3752, 4.6 }, { 65, 3668, 3.8 },
+            { 55, 3587, 4.1 }, { 50, 3566, 4.0 }, { 45, 3547, 3.8 }, { 40, 3520, 3.8 }, { 35, 3522, 0.9 },
+            { 30, 3508, 0.1 }, { 25, 3452, 4.5 }, { 20, 3444, 3.9 }, { 15, 3404, 4.5 }, { 10, 3355, 4.8 },
+        };
+        size_t k;
+        int worst = 0;
+
+        for (k = 0; k < sizeof(run) / sizeof(run[0]); k++) {
+            struct battery_estimate m = { 0 };
+            int r;
+
+            battery_curve_for_model(&m, "Anbernic RG34XX-SP");
+            battery_estimate_load(&m, run[k].load);
+            r = abs(battery_estimate_update(&m, BATTERY_DISCHARGING, run[k].mv * 1000L, 0, 50, t) - run[k].left);
+            worst = r > worst ? r : worst;
+        }
+        printf("  another RG34XX SP: worst %d points\n", worst);
+        CHECK("another RG34XX SP, playing and idle: within 5 points", worst <= 5);
     }
     /* The rundowns replayed, a sample a minute: loaded voltage, true %
      * (CubeXX 2026-12-17; RG34XX SP and RG40XX V community logs,

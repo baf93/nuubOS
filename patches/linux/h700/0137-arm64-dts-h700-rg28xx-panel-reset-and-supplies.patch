@@ -1,0 +1,25 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] arm64: dts: h700: rg28xx: panel reset and supplies
+
+The RG28XX inherits the panel node of the RG35XX Plus, written for its
+NV3052C. The ST7701 driver drives the reset line as the level on the pin
+(low = reset), so with GPIO_ACTIVE_LOW the panel stayed in reset for ever,
+and it asks for VCC and IOVCC, not "power": nobody switched the LCD supply
+on. Music and a black screen (GitHub #50). As in the example of the
+sitronix,st7701 binding.
+
+Signed-off-by: nuubOS
+---
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg28xx.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg28xx.dts
+@@ -13,6 +13,10 @@
+ 
+ &panel {
+ 	compatible = "anbernic,rg28xx-panel";
++	/delete-property/ power-supply;
++	VCC-supply = <&reg_lcd>;
++	IOVCC-supply = <&reg_lcd>;
++	reset-gpios = <&pio 8 14 GPIO_ACTIVE_HIGH>; // PI14
+ 	/* 480x640 panel mounted sideways (labwc applies the orientation) */
+ 	rotation = <270>;
+ };

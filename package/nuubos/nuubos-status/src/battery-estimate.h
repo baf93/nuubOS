@@ -8,7 +8,9 @@
  *   - on the charger the PMIC measures the charge current (current_now):
  *     open-circuit voltage ~ V - I * R;
  *   - on battery there is no discharge-current ADC (platform.md): a typical
- *     handheld load (~0.35 A) is assumed, V + 30 mV.
+ *     handheld load (~0.35 A) is assumed, V + 30 mV, and 7 mV more or less
+ *     for each unit of load average around the usual 1.25: three consoles'
+ *     logs, a minute against the next (CubeXX, two RG34XX SP, 2026-12-29).
  * R ~ 0.08 ohm: an RG34XX SP report (4.186 V charging at 1.486 A, 4.039 V
  * right after unplugging under ~0.35 A: 147 mV over 1.84 A) and the CubeXX
  * (3.96 V at 1.98 A, 3.81 V a few seconds after the charge stopped, some
@@ -32,6 +34,8 @@
 #define GAUGE_ONLY_FILE "/state/battery-gauge-only"
 #define BATTERY_R_MOHM 80
 #define BATTERY_LOAD_COMP_UV 30000
+#define BATTERY_LOAD_UV 7000
+#define BATTERY_LOAD_USUAL 1.25
 #define BATTERY_UNPLUG_HOLD_S 180
 /* Longer than this without a sample (sleep): the last value stands for
  * BATTERY_SETTLE_S while a faster smoothing finds the new level, unless
@@ -57,6 +61,7 @@ struct battery_estimate {
     long long settle_until_s;  /* fast smoothing before this time */
     long long moved_s;         /* last time shown moved or was right */
     int gauge;                 /* the gauge at the last sample */
+    double load_uv;            /* battery_estimate_load(); 0: the usual load */
     bool resumed;              /* shown and gauge are from before a restart */
     /* the model's curve (battery_curve_for_model); NULL: the generic one */
     const int (*curve)[2];
@@ -193,6 +198,19 @@ static inline int battery_estimate_percent(const struct battery_estimate *e, dou
                     : battery_percent_from_ocv(uv);
 }
 
+/* What the voltage loses to this load average beyond the usual one. Four busy
+ * cores are the most there is: more waiting programs draw no more. */
+static inline double battery_load_uv(double load)
+{
+    return load < 0 ? 0 : BATTERY_LOAD_UV * ((load > 4 ? 4 : load) - BATTERY_LOAD_USUAL);
+}
+
+/* The load average of the next samples; < 0: unknown. */
+static inline void battery_estimate_load(struct battery_estimate *e, double load)
+{
+    e->load_uv = battery_load_uv(load);
+}
+
 /*
  * One sample. voltage_uv <= 0: no reading (gauge_percent is returned, or -1).
  * current_ua: the charge current (only used while charging). now_s: a
@@ -243,7 +261,7 @@ static inline int battery_estimate_update(struct battery_estimate *e,
     else if (flow == BATTERY_CHARGING || flow == BATTERY_IDLE)
         ocv = (double)voltage_uv;
     else
-        ocv = (double)voltage_uv + BATTERY_LOAD_COMP_UV;
+        ocv = (double)voltage_uv + BATTERY_LOAD_COMP_UV + e->load_uv;
 
     was_charging = e->flow != BATTERY_DISCHARGING;
     gauge_before = e->gauge;

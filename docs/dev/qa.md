@@ -130,6 +130,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | IMG-1 | N | version, build id and default update channel match the level being released |
 | IMG-2 | N | rootfs: every nuubOS daemon, init script and CLI present and executable; expected libretro cores list (diff against a committed list) |
 | IMG-3 | N | final rootfs (`rootfs.tar`): our overrides of upstream files survive a reinstall of that package (BlueZ `main.conf`, no `/etc/ssh`, no `S50lighttpd`), kernel interface names kept (`80-net-name-slot.rules` override), every NEEDED library of the target ELFs present |
+| IMG-4 | N | Device trees: each panel gets the reset level and the supply its driver asks for (GitHub #50) |
 | KER-1 | N | kernel config guards: KFENCE off, debug options off, required drivers built (list committed) |
 | KER-2 | N | kernel patches/DT: SDIO speed mode and other "known dangerous" settings match the committed expectation |
 | KER-3 | N | A 32-bit program with CP15 barriers runs, on the processor itself (`abi.cp15_barrier` = 2) |

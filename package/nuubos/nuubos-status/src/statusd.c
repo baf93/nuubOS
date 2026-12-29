@@ -425,6 +425,11 @@ static void refresh_battery(struct topbar_state *state)
      * nightly 2 community test, docs/dev/platform.md "Battery percentage"). */
     if (access(GAUGE_ONLY_FILE, F_OK) == 0)
         voltage_uv = -1;
+    {
+        char load[64];
+
+        battery_estimate_load(&battery_est, read_first_line("/proc/loadavg", load, sizeof(load)) ? atof(load) : -1);
+    }
     state->battery_percent = battery_estimate_update(&battery_est, flow, voltage_uv,
                                                      current_ua < 0 ? -current_ua : current_ua,
                                                      percent, (long long)now.tv_sec);

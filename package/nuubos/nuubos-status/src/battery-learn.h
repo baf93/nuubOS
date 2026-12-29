@@ -43,6 +43,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "battery-estimate.h"
+
 #define LEARN_POINTS 21
 #define LEARN_MIN_AWAKE_S 5400
 #define LEARN_MIN_START 75
@@ -116,6 +118,8 @@ static inline int learn_line(const char *p, size_t len, struct learn_sample *out
                &out->mv, &ma, &backlight, &load) < 6 || out->mv <= 0)
         return 0;
     out->use = learn_use(backlight, load);
+    /* the voltage under the usual load: + 30 mV is right for it below */
+    out->mv += (int)(battery_load_uv(load) / 1000);
     *discharging = strcmp(status, "Discharging") == 0;
     snprintf(out->time, sizeof(out->time), "%.*s", (int)strcspn(line, ","), line);
     return 1;

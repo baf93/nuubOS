@@ -107,6 +107,8 @@ in the guide.
 - A built-in [RomM](https://romm.app) client: browse and download the games of your own
   server, and sync saves with it. Until then a client can be added as an external
   application.
+- USB dongles for Wi-Fi and Bluetooth: plug one in and use it like the built-in radio,
+  also on consoles that have none. USB network adapters with a cable already work.
 - To be evaluated: optional support for [retroshelf](https://retroshelf.org), a journal of
   what you play across your handhelds. Off unless you link your own account.
 

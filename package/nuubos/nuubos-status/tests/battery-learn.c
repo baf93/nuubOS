@@ -30,6 +30,7 @@ static void rundown_mixed(int from, int to, int idle_below, const char *tail, in
 
         mv = k >= 20 ? model[20] : (int)(model[k] + f * (model[k + 1] - model[k]));
         mv += shift_mv - 30; /* the log holds the loaded voltage */
+        mv -= (int)(battery_load_uv(idle ? 0.0 : 2.7) / 1000);
         /* the current reads the same whatever the load (AXP717) */
         o += (size_t)snprintf(logbuf + o, sizeof(logbuf) - o, "2026-12-20T%02d:%02d:00,%lld,Discharging,50,50,%d,390,0,1000,%s\n",
             1 + minute / 60, minute % 60, boot, mv, idle ? "0,0.0" : "80,2.7");
