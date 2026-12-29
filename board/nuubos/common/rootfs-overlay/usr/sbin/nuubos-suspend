@@ -20,7 +20,9 @@ SLEEP_MODE="${1:-hypersleep}"
 # while falling asleep) stops the sleep, and that counts as a wake.
 WAKEUP_COUNT_FILE=/sys/power/wakeup_count
 WAKEUP_COUNT="$2"
-RESUME_MODE_REG=0x07000114
+# Its address comes from platform.conf (RESUME_MODE_REG, read below): without
+# one (Mini Flip) nothing is written.
+RESUME_MODE_REG=""
 RESUME_MODE_QUICK=0x5170c0de
 # The power LED blinks only in a sleep that keeps the SoC on. HyperSleep
 # leaves its pin alone, or it goes dark for a moment at the wake.
@@ -250,7 +252,7 @@ if grep -qw deep "$MEM_SLEEP" 2>/dev/null; then
 fi
 
 BLINK=Y
-if [ "$SLEEP_STATE" = mem ] && command -v devmem >/dev/null 2>&1; then
+if [ -n "$RESUME_MODE_REG" ] && [ "$SLEEP_STATE" = mem ] && command -v devmem >/dev/null 2>&1; then
 	if [ "$SLEEP_MODE" = quick ]; then
 		devmem "$RESUME_MODE_REG" 32 "$RESUME_MODE_QUICK"
 	else

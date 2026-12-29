@@ -216,6 +216,9 @@ The console has no serial port, so the small system must speak on the screen: `t
 - Downloads that were 64 bit only: Tailscale (`arm`); emulators from the libretro buildbot (its armhf and armv7 builds stopped in November 2020: "Get More Emulators" and RetroArch's own downloader are not offered on 32 bit). `core-check.h` read 64-bit ELF files only.
 - Casting (user, 2026-12-29): not in the first nightly for the Flip, the menu entry is hidden there. Then two things: (1) Google Cast for light systems only, by encoding the game's own small picture (GBA 240x160) in VP8 and letting the TV enlarge it, after measuring it on the console; (2) photos, music and video files sent to the TV, for every console, with the 1.2 work on the system apps. Not planned: the picture in a browser. No Miracast: Cisco's 32-bit OpenH264 has the soft-float ABI, our glibc refuses to load it.
 - Open: `BR2_TIME_BITS_64` is off, so 32-bit programs' clock ends in 2038. Turning it on rebuilds every target package: at the next Buildroot version.
+- **H700 physical addresses in shared code** (found when `boot-stages.c` did not build, 2026-12-29): `nuubos-boot-stages`, `-dram-blob`, `-dram-mark` are built only with TF-A; the register that `nuubos-suspend` writes at each sleep is `RESUME_MODE_REG` in the H700's `platform.conf`. On another chip those addresses are something else.
+- Open: Settings rows that mean nothing here (Fast Startup, HyperSleep or quick sleep), for the capabilities list.
+- card-busybox: busybox's oldconfig keeps the first value of an option, not the last.
 - To check in the built files, a build does not fail for it: PCSX ReARMed and PicoDrive must use their ARM dynamic recompilers and NEON.
 
 ## The 2D engine (GE; written 2026-12-29, not tried on a console)

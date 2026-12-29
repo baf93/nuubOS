@@ -10,13 +10,27 @@ NUUBOS_RECOVERY_SITE_METHOD = local
 NUUBOS_RECOVERY_LICENSE = GPL-3.0+
 NUUBOS_RECOVERY_LICENSE_FILES = LICENSE
 
-define NUUBOS_RECOVERY_BUILD_CMDS
+# These use what our H700 U-Boot and firmware leave in registers and memory:
+# physical addresses of that chip, something else on any other.
+ifeq ($(BR2_TARGET_ARM_TRUSTED_FIRMWARE),y)
+define NUUBOS_RECOVERY_BUILD_FIRMWARE
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
 		-Wall -Wextra -Werror $(@D)/boot-stages.c -o $(@D)/nuubos-boot-stages
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
 		-Wall -Wextra -Werror $(@D)/dram-blob.c -o $(@D)/nuubos-dram-blob
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
 		-Wall -Wextra -Werror $(@D)/dram-mark.c -o $(@D)/nuubos-dram-mark
+endef
+define NUUBOS_RECOVERY_INSTALL_FIRMWARE
+	$(INSTALL) -D -m 0755 $(@D)/nuubos-boot-stages $(TARGET_DIR)/usr/libexec/nuubos-boot-stages
+	$(INSTALL) -D -m 0755 $(@D)/nuubos-dram-blob $(TARGET_DIR)/usr/libexec/nuubos-dram-blob
+	$(INSTALL) -D -m 0755 $(@D)/nuubos-dram-mark $(TARGET_DIR)/usr/libexec/nuubos-dram-mark
+	$(INSTALL) -D -m 0755 $(@D)/S04nuubos-dram-blob $(TARGET_DIR)/etc/init.d/S04nuubos-dram-blob
+endef
+endif
+
+define NUUBOS_RECOVERY_BUILD_CMDS
+	$(NUUBOS_RECOVERY_BUILD_FIRMWARE)
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
 		-Wall -Wextra -Werror $(@D)/errlog.c -o $(@D)/nuubos-errlog
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=c11 -D_GNU_SOURCE \
@@ -26,10 +40,7 @@ define NUUBOS_RECOVERY_BUILD_CMDS
 endef
 
 define NUUBOS_RECOVERY_INSTALL_TARGET_CMDS
-	$(INSTALL) -D -m 0755 $(@D)/nuubos-boot-stages $(TARGET_DIR)/usr/libexec/nuubos-boot-stages
-	$(INSTALL) -D -m 0755 $(@D)/nuubos-dram-blob $(TARGET_DIR)/usr/libexec/nuubos-dram-blob
-	$(INSTALL) -D -m 0755 $(@D)/nuubos-dram-mark $(TARGET_DIR)/usr/libexec/nuubos-dram-mark
-	$(INSTALL) -D -m 0755 $(@D)/S04nuubos-dram-blob $(TARGET_DIR)/etc/init.d/S04nuubos-dram-blob
+	$(NUUBOS_RECOVERY_INSTALL_FIRMWARE)
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-diag $(TARGET_DIR)/usr/bin/nuubos-diag
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-diag-persist $(TARGET_DIR)/usr/libexec/nuubos-diag-persist
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-state-tidy $(TARGET_DIR)/usr/libexec/nuubos-state-tidy
