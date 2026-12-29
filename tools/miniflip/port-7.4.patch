@@ -1142,10 +1142,10 @@ index 000000000..1227ecca4
 +};
 diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-flip.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-flip.dts
 new file mode 100644
-index 000000000..6ba2eb79a
+index 000000000..8fdd80f31
 --- /dev/null
 +++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-flip.dts
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,188 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
 + * Miyoo Mini Flip: what is known from its official firmware, on top of the
@@ -1189,13 +1189,19 @@ index 000000000..6ba2eb79a
 +		key_r2 {	/* 47 */
 +			gpios = <&gpio SSD20XD_GPIO_UART0_RX GPIO_ACTIVE_LOW>;
 +		};
++	};
 +
-+		/* 0 = closed (vendor interrupt handler). TODO: interrupt, to wake up */
++	/* 0 = closed (vendor interrupt handler) */
++	lid-switch {
++		compatible = "gpio-keys";
++
 +		lid {		/* 35 */
 +			label = "lid";
 +			gpios = <&gpio SSD20XD_GPIO_TTL16 GPIO_ACTIVE_LOW>;
 +			linux,input-type = <EV_SW>;
 +			linux,code = <SW_LID>;
++			debounce-interval = <30>;
++			wakeup-source;
 +		};
 +	};
 +
@@ -1313,7 +1319,8 @@ index 000000000..6ba2eb79a
 +
 +/* 800 Hz and these eleven duty steps are the vendor's (table in keymon) */
 +&backlight {
-+	pwms = <&pwm 0 1250000>;
++	/* 17 kHz: the vendor's 800 Hz is heard from the speaker */
++	pwms = <&pwm 0 58800>;
 +	brightness-levels = <0 4 10 20 30 40 50 60 70 80 90 100>;
 +	default-brightness-level = <7>;
 +};
@@ -1329,10 +1336,10 @@ index 000000000..6ba2eb79a
 +};
 diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-plus.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-plus.dts
 new file mode 100644
-index 000000000..97f7259a5
+index 000000000..161884ba9
 --- /dev/null
 +++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini-plus.dts
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,375 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
 + * Copyright (c) 2021 thingy.jp.
@@ -1702,6 +1709,11 @@ index 000000000..97f7259a5
 +/* On-chip BACH audio (codec + I2S), for the speaker/headphone output. */
 +&bach {
 +	status = "okay";
++};
++
++/* the power key wakes the console up */
++&sar {
++	mstar,wakeup-pad = <0>;
 +};
 diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini.dts b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd202d-miyoo-mini.dts
 index 1bbbf4713..e496ef528 100644
@@ -7275,18 +7287,20 @@ index fa9709f30..44465d937 100644
 +
  endif
 diff --git a/arch/arm/mach-mstar/Makefile b/arch/arm/mach-mstar/Makefile
-index 93b0391ed..701bd3eed 100644
+index 93b0391ed..e7f5c63b4 100644
 --- a/arch/arm/mach-mstar/Makefile
 +++ b/arch/arm/mach-mstar/Makefile
-@@ -1 +1,6 @@
+@@ -1 +1,8 @@
  obj-$(CONFIG_ARCH_MSTARV7) += mstarv7.o
 +
 +ifeq ($(CONFIG_SUSPEND),y)
 +obj-$(CONFIG_MACH_INFINITY) += pm.o
 +obj-$(CONFIG_MACH_INFINITY) += suspend-msc313.o
++obj-$(CONFIG_MACH_INFINITY) += pm-ssd20xd.o
++obj-$(CONFIG_MACH_INFINITY) += suspend-ssd20xd.o
 +endif
 diff --git a/arch/arm/mach-mstar/mstarv7.c b/arch/arm/mach-mstar/mstarv7.c
-index 274c4f0df..ad7fab4c3 100644
+index 274c4f0df..850797c22 100644
 --- a/arch/arm/mach-mstar/mstarv7.c
 +++ b/arch/arm/mach-mstar/mstarv7.c
 @@ -6,11 +6,13 @@
@@ -7303,7 +7317,16 @@ index 274c4f0df..ad7fab4c3 100644
  #include <linux/io.h>
  
  /*
-@@ -42,9 +44,15 @@ static void __iomem *l3bridge;
+@@ -26,6 +28,8 @@
+  * ethernet doesn't work reliably for example.
+  */
+ 
++#include "pm-ssd20xd.h"
++
+ #define MSTARV7_L3BRIDGE_FLUSH		0x14
+ #define MSTARV7_L3BRIDGE_STATUS		0x40
+ #define MSTARV7_L3BRIDGE_FLUSH_TRIGGER	BIT(0)
+@@ -42,9 +46,15 @@ static void __iomem *l3bridge;
  
  static const char * const mstarv7_board_dt_compat[] __initconst = {
  	"mstar,infinity",
@@ -7319,7 +7342,14 @@ index 274c4f0df..ad7fab4c3 100644
  	NULL,
  };
  
-@@ -110,16 +118,26 @@ static const struct smp_operations __initdata mstarv7_smp_ops = {
+@@ -107,19 +117,35 @@ static int mstarv7_boot_secondary(unsigned int cpu, struct task_struct *idle)
+ 
+ static const struct smp_operations __initdata mstarv7_smp_ops = {
+ 	.smp_boot_secondary = mstarv7_boot_secondary,
++#if defined(CONFIG_HOTPLUG_CPU) && defined(CONFIG_SUSPEND) && defined(CONFIG_MACH_INFINITY)
++	.cpu_die = ssd20xd_cpu_die,
++	.cpu_kill = ssd20xd_cpu_kill,
++#endif
  };
  #endif
  
@@ -7341,11 +7371,135 @@ index 274c4f0df..ad7fab4c3 100644
  		pr_warn("Failed to install memory barrier, DMA will be broken!\n");
 +
 +#if defined(CONFIG_SUSPEND) & defined(CONFIG_MACH_INFINITY)
-+        msc313_pm_init();
++	/* the infinity2m has its own, and must not be powered off this way */
++	if (!of_machine_is_compatible("mstar,infinity2m"))
++		msc313_pm_init();
 +#endif
  }
  
  DT_MACHINE_START(MSTARV7_DT, "MStar/Sigmastar Armv7 (Device Tree)")
+diff --git a/arch/arm/mach-mstar/pm-ssd20xd.c b/arch/arm/mach-mstar/pm-ssd20xd.c
+new file mode 100644
+index 000000000..3166130ff
+--- /dev/null
++++ b/arch/arm/mach-mstar/pm-ssd20xd.c
+@@ -0,0 +1,107 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Suspend to RAM and second core off for the SSD20xD
++ */
++#include <linux/delay.h>
++#include <linux/genalloc.h>
++#include <linux/io.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/suspend.h>
++#include <asm/fncpy.h>
++#include "pm-ssd20xd.h"
++
++#define MIU_BASE	0x1f202000
++#define SMPCTRL_BASE	0x1f204000
++#define SRAM_SIZE	SZ_4K
++#define SRAM_PARK	0x800
++#define SRAM_FLAG	0xff0
++#define PARKED		0xbabe
++
++extern void ssd20xd_sleep_sram(void __iomem *miu);
++extern const u32 ssd20xd_sleep_sram_sz;
++extern void ssd20xd_park_sram(void __iomem *smpctrl, void __iomem *parked);
++extern const u32 ssd20xd_park_sram_sz;
++
++static void (*sleep_fn)(void __iomem *miu);
++static void (*park_fn)(void __iomem *smpctrl, void __iomem *parked);
++static void __iomem *miu, *smpctrl, *sram;
++
++#ifdef CONFIG_HOTPLUG_CPU
++/* Comes back when the core is wanted again: the caller then restarts it */
++void ssd20xd_cpu_die(unsigned int cpu)
++{
++	if (park_fn)
++		park_fn(smpctrl, sram + SRAM_FLAG);
++}
++
++int ssd20xd_cpu_kill(unsigned int cpu)
++{
++	int i;
++
++	if (!park_fn)
++		return 0;
++
++	for (i = 0; i < 100; i++) {
++		if (readl(sram + SRAM_FLAG) == PARKED)
++			return 1;
++		mdelay(1);
++	}
++	return 0;
++}
++#endif
++
++static int ssd20xd_suspend_enter(suspend_state_t state)
++{
++	if (num_present_cpus() > 1 && readl(sram + SRAM_FLAG) != PARKED)
++		return -EBUSY;
++
++	sleep_fn(miu);
++
++	return 0;
++}
++
++static const struct platform_suspend_ops ssd20xd_suspend_ops = {
++	.enter	= ssd20xd_suspend_enter,
++	.valid	= suspend_valid_only_mem,
++};
++
++static int __init ssd20xd_pm_init(void)
++{
++	struct platform_device *pdev;
++	struct device_node *node;
++	struct gen_pool *pool;
++	unsigned long va;
++
++	if (!of_machine_is_compatible("mstar,infinity2m"))
++		return 0;
++
++	node = of_find_compatible_node(NULL, NULL, "mmio-sram");
++	pdev = of_find_device_by_node(node);
++	of_node_put(node);
++	pool = pdev ? gen_pool_get(&pdev->dev, NULL) : NULL;
++	va = pool ? gen_pool_alloc(pool, SRAM_SIZE) : 0;
++	if (!va) {
++		pr_warn("ssd20xd: no SRAM, no suspend to RAM\n");
++		return -ENODEV;
++	}
++
++	sram = __arm_ioremap_exec(gen_pool_virt_to_phys(pool, va), SRAM_SIZE, false);
++	miu = ioremap(MIU_BASE, SZ_4K);
++	smpctrl = ioremap(SMPCTRL_BASE, 0x200);
++	if (!sram || !miu || !smpctrl)
++		return -ENOMEM;
++
++	if (WARN_ON(ssd20xd_sleep_sram_sz > SRAM_PARK ||
++		    ssd20xd_park_sram_sz > SRAM_FLAG - SRAM_PARK))
++		return -EINVAL;
++
++	writel(0, sram + SRAM_FLAG);
++	sleep_fn = fncpy((void __force *)sram, &ssd20xd_sleep_sram, ssd20xd_sleep_sram_sz);
++	park_fn = fncpy((void __force *)sram + SRAM_PARK, &ssd20xd_park_sram, ssd20xd_park_sram_sz);
++	suspend_set_ops(&ssd20xd_suspend_ops);
++
++	return 0;
++}
++device_initcall(ssd20xd_pm_init);
+diff --git a/arch/arm/mach-mstar/pm-ssd20xd.h b/arch/arm/mach-mstar/pm-ssd20xd.h
+new file mode 100644
+index 000000000..216163631
+--- /dev/null
++++ b/arch/arm/mach-mstar/pm-ssd20xd.h
+@@ -0,0 +1,3 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++void ssd20xd_cpu_die(unsigned int cpu);
++int ssd20xd_cpu_kill(unsigned int cpu);
 diff --git a/arch/arm/mach-mstar/pm.c b/arch/arm/mach-mstar/pm.c
 new file mode 100755
 index 000000000..4ba1f96f2
@@ -7814,6 +7968,140 @@ index 000000000..57b737762
 +	 .long 0xffffffff
 +ENDPROC(msc313_resume_imi)
 +.ltorg
+diff --git a/arch/arm/mach-mstar/suspend-ssd20xd.S b/arch/arm/mach-mstar/suspend-ssd20xd.S
+new file mode 100644
+index 000000000..b66771ba4
+--- /dev/null
++++ b/arch/arm/mach-mstar/suspend-ssd20xd.S
+@@ -0,0 +1,128 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Suspend to RAM of the SSD20xD, the part that runs from the on-chip SRAM.
++ *
++ * The DRAM goes into self refresh and the core waits for an interrupt with
++ * everything it needs still powered, so any pad can wake it up. The MSC313
++ * code instead powers the core down, and only the always-on pads end that.
++ */
++#include <linux/bits.h>
++#include <linux/linkage.h>
++#include <asm/assembler.h>
++#include <soc/mstar/miu.h>
++
++#define DIG	0x400
++#define EXTRA	0x200
++#define DIG_REG(x)	(DIG + (x))
++#define EXTRA_REG(x)	(EXTRA + (x))
++
++	.arch	armv7-a
++	.arm
++
++	.macro	wait
++	mov	r1, #0x10000
++99:	subs	r1, r1, #1
++	bne	99b
++	.endm
++
++	.macro	ctrl, val
++	movw	r1, #\val
++	str	r1, [r0, #DIG_REG(MIU_DIG_CNTRL0)]
++	dsb
++	.endm
++
++/* void ssd20xd_sleep_sram(void __iomem *miu), interrupts off */
++	.align	3
++ENTRY(ssd20xd_sleep_sram)
++	stmfd	sp!, {r4 - r11, lr}
++	/* these reads also put the registers in the TLB */
++	ldr	r4, [r0, #DIG_REG(MIU_DIG_CNTRL0)]
++	ldr	r5, [r0, #DIG_REG(MIU_DIG_GROUP0_REQ_MASK)]
++	ldr	r6, [r0, #DIG_REG(MIU_DIG_GROUP1_REQ_MASK)]
++	ldr	r7, [r0, #DIG_REG(MIU_DIG_GROUP2_REQ_MASK)]
++	ldr	r8, [r0, #DIG_REG(MIU_DIG_GROUP3_REQ_MASK)]
++	ldr	r9, [r0, #EXTRA_REG(MIU_EXTRA_GROUP4_REQ_MASK)]
++	ldr	r10, [r0, #EXTRA_REG(MIU_EXTRA_GROUP5_REQ_MASK)]
++	ldr	r11, [r0, #DIG_REG(MIU_DIG_MRX)]
++	dsb
++	isb
++
++	/* only the core may still ask for memory */
++	movw	r2, #0xffff
++	movw	r3, #0xfffe
++	str	r3, [r0, #DIG_REG(MIU_DIG_GROUP0_REQ_MASK)]
++	str	r2, [r0, #DIG_REG(MIU_DIG_GROUP1_REQ_MASK)]
++	str	r2, [r0, #DIG_REG(MIU_DIG_GROUP2_REQ_MASK)]
++	str	r2, [r0, #DIG_REG(MIU_DIG_GROUP3_REQ_MASK)]
++	str	r2, [r0, #EXTRA_REG(MIU_EXTRA_GROUP4_REQ_MASK)]
++	str	r2, [r0, #EXTRA_REG(MIU_EXTRA_GROUP5_REQ_MASK)]
++	dsb
++	wait
++
++	/* the vendor's values: refresh by hand off, precharge all, refresh */
++	movw	r1, #0x0400
++	str	r1, [r0, #DIG_REG(MIU_DIG_MRX)]
++	ctrl	0x002f
++	ctrl	0x052e
++	ctrl	0x002e
++	ctrl	0x032e
++	ctrl	0x002e
++	wait
++	str	r2, [r0, #DIG_REG(MIU_DIG_GROUP0_REQ_MASK)]
++	ctrl	0x202e
++	wait
++
++	/* no DRAM from here ... */
++	dsb
++	wfi
++	/* ... to here */
++
++	ctrl	0x002e
++	wait
++	movw	r1, #(MIU_DIG_CNTRL0_CMD_ISSUE | MIU_DIG_CNTRL0_CMD_WE | \
++		      MIU_DIG_CNTRL0_CMD_CAS | MIU_DIG_CNTRL0_CMD_RAS | \
++		      MIU_DIG_CNTRL0_SELF_REFRESH)
++	bic	r1, r4, r1
++	str	r1, [r0, #DIG_REG(MIU_DIG_CNTRL0)]
++	str	r11, [r0, #DIG_REG(MIU_DIG_MRX)]
++	dsb
++	wait
++	str	r5, [r0, #DIG_REG(MIU_DIG_GROUP0_REQ_MASK)]
++	str	r6, [r0, #DIG_REG(MIU_DIG_GROUP1_REQ_MASK)]
++	str	r7, [r0, #DIG_REG(MIU_DIG_GROUP2_REQ_MASK)]
++	str	r8, [r0, #DIG_REG(MIU_DIG_GROUP3_REQ_MASK)]
++	str	r9, [r0, #EXTRA_REG(MIU_EXTRA_GROUP4_REQ_MASK)]
++	str	r10, [r0, #EXTRA_REG(MIU_EXTRA_GROUP5_REQ_MASK)]
++	dsb
++	isb
++	ldmfd	sp!, {r4 - r11, pc}
++	.ltorg
++ENDPROC(ssd20xd_sleep_sram)
++ENTRY(ssd20xd_sleep_sram_sz)
++	.word	. - ssd20xd_sleep_sram
++
++/*
++ * void ssd20xd_park_sram(void __iomem *smpctrl, u32 *parked)
++ * The second core while it is off: as in the boot ROM, sleep until the magic
++ * number is there. Must not touch the DRAM, which may be in self refresh.
++ */
++	.align	3
++ENTRY(ssd20xd_park_sram)
++	mov	r2, #0
++	strh	r2, [r0, #0x58]
++	movw	r3, #0xbabe
++	dsb
++	str	r3, [r1]
++	dsb
++1:	wfi
++	ldrh	r2, [r0, #0x58]
++	cmp	r2, r3
++	bne	1b
++	mov	r2, #0
++	str	r2, [r1]
++	dsb
++	isb
++	bx	lr
++ENDPROC(ssd20xd_park_sram)
++ENTRY(ssd20xd_park_sram_sz)
++	.word	. - ssd20xd_park_sram
 diff --git a/drivers/bus/Kconfig b/drivers/bus/Kconfig
 index e4b1db809..b479b320b 100644
 --- a/drivers/bus/Kconfig
@@ -10646,10 +10934,10 @@ index 000000000..2ab175bc3
 +obj-$(CONFIG_SSTAR_SSD20XD_MOVEDMA) += sstar-ssd20xd-movedma.o
 diff --git a/drivers/dma/mstar/mstar-msc313-bdma.c b/drivers/dma/mstar/mstar-msc313-bdma.c
 new file mode 100644
-index 000000000..58833a113
+index 000000000..7963a5449
 --- /dev/null
 +++ b/drivers/dma/mstar/mstar-msc313-bdma.c
-@@ -0,0 +1,858 @@
+@@ -0,0 +1,857 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2021 Daniel Palmer <daniel@thingy.jp>
@@ -11205,10 +11493,11 @@ index 000000000..58833a113
 +	return 0;
 +}
 +
-+static UNIVERSAL_DEV_PM_OPS(msc313_bdma_pm_ops,
-+			    msc313_bdma_suspend,
-+			    msc313_bdma_resume,
-+			    NULL);
++/* system sleep goes through runtime PM, or the clock is stopped twice */
++static const struct dev_pm_ops msc313_bdma_pm_ops = {
++	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
++	SET_RUNTIME_PM_OPS(msc313_bdma_suspend, msc313_bdma_resume, NULL)
++};
 +
 +static int msc313_bdma_probe(struct platform_device *pdev)
 +{
@@ -11438,7 +11727,7 @@ index 000000000..58833a113
 +{
 +	struct msc313_bdma *bdma = platform_get_drvdata(pdev);
 +	struct device *dev = &pdev->dev;
-+	int ret, i;
++	int i;
 +
 +	of_dma_controller_free(dev->of_node);
 +
@@ -11448,9 +11737,7 @@ index 000000000..58833a113
 +	}
 +
 +#ifndef CONFIG_PM
-+	ret = msc313_bdma_suspend(dev);
-+	if (ret)
-+		return ret;
++	msc313_bdma_suspend(dev);
 +#endif
 +}
 +
@@ -13133,7 +13420,7 @@ index 000000000..0c5591aa4
 +};
 +builtin_platform_driver(msc313_pm_gpio_driver);
 diff --git a/drivers/gpio/gpio-msc313.c b/drivers/gpio/gpio-msc313.c
-index 45227413d..a086802f1 100644
+index 45227413d..b899a0ae6 100644
 --- a/drivers/gpio/gpio-msc313.c
 +++ b/drivers/gpio/gpio-msc313.c
 @@ -11,12 +11,21 @@
@@ -13223,7 +13510,7 @@ index 45227413d..a086802f1 100644
  			     SSD20XD_GPIO_OFF_GPIO10, \
  			     SSD20XD_GPIO_OFF_GPIO11, \
  			     SSD20XD_GPIO_OFF_GPIO12, \
-@@ -477,10 +499,56 @@ static const unsigned int ssd20xd_offsets[] = {
+@@ -477,20 +499,71 @@ static const unsigned int ssd20xd_offsets[] = {
  	SSD20XD_GPIO_OFFSETS,
  };
  
@@ -13281,54 +13568,113 @@ index 45227413d..a086802f1 100644
  	void __iomem *base;
  	const struct msc313_gpio_data *gpio_data;
  	u8 *saved;
-@@ -489,8 +557,11 @@ struct msc313_gpio {
++	/* lines that want both edges, the parent only does one at a time */
++	unsigned long *both_edges;
+ };
+ 
  static int msc313_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
  {
  	struct msc313_gpio *gpio = gpiochip_get_data(chip);
 -	u8 gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
 +	u8 gpioreg;
-+
-+	guard(spinlock_irqsave)(&gpio->lock);
  
++	guard(spinlock_irqsave)(&gpio->lock);
++
 +	gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
  	if (value)
  		gpioreg |= MSC313_GPIO_OUT;
  	else
-@@ -511,8 +582,11 @@ static int msc313_gpio_get(struct gpio_chip *chip, unsigned int offset)
+@@ -511,8 +584,11 @@ static int msc313_gpio_get(struct gpio_chip *chip, unsigned int offset)
  static int msc313_gpio_direction_input(struct gpio_chip *chip, unsigned int offset)
  {
  	struct msc313_gpio *gpio = gpiochip_get_data(chip);
 -	u8 gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
 +	u8 gpioreg;
- 
-+	guard(spinlock_irqsave)(&gpio->lock);
 +
++	guard(spinlock_irqsave)(&gpio->lock);
+ 
 +	gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
  	gpioreg |= MSC313_GPIO_OEN;
  	writeb_relaxed(gpioreg, gpio->base + gpio->gpio_data->offsets[offset]);
  
-@@ -522,8 +596,11 @@ static int msc313_gpio_direction_input(struct gpio_chip *chip, unsigned int offs
+@@ -522,8 +598,11 @@ static int msc313_gpio_direction_input(struct gpio_chip *chip, unsigned int offs
  static int msc313_gpio_direction_output(struct gpio_chip *chip, unsigned int offset, int value)
  {
  	struct msc313_gpio *gpio = gpiochip_get_data(chip);
 -	u8 gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
 +	u8 gpioreg;
-+
-+	guard(spinlock_irqsave)(&gpio->lock);
  
++	guard(spinlock_irqsave)(&gpio->lock);
++
 +	gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
  	gpioreg &= ~MSC313_GPIO_OEN;
  	if (value)
  		gpioreg |= MSC313_GPIO_OUT;
-@@ -557,6 +634,7 @@ static void msc313_gpio_irq_unmask(struct irq_data *d)
+@@ -551,17 +630,59 @@ static void msc313_gpio_irq_unmask(struct irq_data *d)
+ }
+ 
+ /*
+- * The interrupt handling happens in the parent interrupt controller,
+- * we don't do anything here.
++ * Arm the parent for the edge that leaves the current level. The level can
++ * change in the meantime, so look again.
+  */
++static int msc313_gpio_irq_arm_both(struct irq_data *d)
++{
++	struct gpio_chip *gc = irq_data_get_irq_chip_data(d);
++	int tries = 4, level, ret;
++
++	do {
++		level = !!msc313_gpio_get(gc, d->hwirq);
++		ret = irq_chip_set_type_parent(d, level ? IRQ_TYPE_EDGE_FALLING :
++							  IRQ_TYPE_EDGE_RISING);
++		if (ret)
++			return ret;
++	} while (level != !!msc313_gpio_get(gc, d->hwirq) && --tries);
++
++	return 0;
++}
++
++static int msc313_gpio_irq_set_type(struct irq_data *d, unsigned int type)
++{
++	struct gpio_chip *gc = irq_data_get_irq_chip_data(d);
++	struct msc313_gpio *gpio = gpiochip_get_data(gc);
++
++	if (type == IRQ_TYPE_EDGE_BOTH) {
++		set_bit(d->hwirq, gpio->both_edges);
++		return msc313_gpio_irq_arm_both(d);
++	}
++
++	clear_bit(d->hwirq, gpio->both_edges);
++	return irq_chip_set_type_parent(d, type);
++}
++
++static void msc313_gpio_irq_ack(struct irq_data *d)
++{
++	struct gpio_chip *gc = irq_data_get_irq_chip_data(d);
++	struct msc313_gpio *gpio = gpiochip_get_data(gc);
++
++	irq_chip_ack_parent(d);
++	if (test_bit(d->hwirq, gpio->both_edges))
++		msc313_gpio_irq_arm_both(d);
++}
++
++/* The rest of the interrupt handling happens in the parent */
  static const struct irq_chip msc313_gpio_irqchip = {
  	.name = "GPIO",
  	.irq_eoi = irq_chip_eoi_parent,
-+	.irq_ack = irq_chip_ack_parent,
++	.irq_ack = msc313_gpio_irq_ack,
  	.irq_mask = msc313_gpio_irq_mask,
  	.irq_unmask = msc313_gpio_irq_unmask,
- 	.irq_set_type = irq_chip_set_type_parent,
-@@ -609,6 +687,39 @@ static int msc313e_gpio_child_to_parent_hwirq(struct gpio_chip *chip,
+-	.irq_set_type = irq_chip_set_type_parent,
++	.irq_set_type = msc313_gpio_irq_set_type,
+ 	.irq_set_affinity = irq_chip_set_affinity_parent,
+-	.flags = IRQCHIP_IMMUTABLE,
++	.flags = IRQCHIP_IMMUTABLE | IRQCHIP_SKIP_SET_WAKE | IRQCHIP_MASK_ON_SUSPEND,
+ 	GPIOCHIP_IRQ_RESOURCE_HELPERS,
+ };
+ 
+@@ -609,6 +730,39 @@ static int msc313e_gpio_child_to_parent_hwirq(struct gpio_chip *chip,
  	return -EINVAL;
  }
  
@@ -13368,7 +13714,7 @@ index 45227413d..a086802f1 100644
  static int msc313_gpio_probe(struct platform_device *pdev)
  {
  	const struct msc313_gpio_data *match_data;
-@@ -635,6 +746,8 @@ static int msc313_gpio_probe(struct platform_device *pdev)
+@@ -635,12 +789,18 @@ static int msc313_gpio_probe(struct platform_device *pdev)
  	if (!gpio)
  		return -ENOMEM;
  
@@ -13377,18 +13723,34 @@ index 45227413d..a086802f1 100644
  	gpio->gpio_data = match_data;
  
  	gpio->saved = devm_kcalloc(dev, gpio->gpio_data->num, sizeof(*gpio->saved), GFP_KERNEL);
-@@ -667,8 +780,8 @@ static int msc313_gpio_probe(struct platform_device *pdev)
+ 	if (!gpio->saved)
+ 		return -ENOMEM;
+ 
++	gpio->both_edges = devm_bitmap_zalloc(dev, match_data->num, GFP_KERNEL);
++	if (!gpio->both_edges)
++		return -ENOMEM;
++
+ 	gpio->base = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(gpio->base))
+ 		return PTR_ERR(gpio->base);
+@@ -667,9 +827,13 @@ static int msc313_gpio_probe(struct platform_device *pdev)
  	gpio_irq_chip_set_chip(gpioirqchip, &msc313_gpio_irqchip);
  	gpioirqchip->fwnode = dev_fwnode(dev);
  	gpioirqchip->parent_domain = parent_domain;
 -	gpioirqchip->child_to_parent_hwirq = msc313e_gpio_child_to_parent_hwirq;
 -	gpioirqchip->populate_parent_alloc_arg = msc313_gpio_populate_parent_fwspec;
+-	gpioirqchip->handler = handle_bad_irq;
 +	gpioirqchip->child_to_parent_hwirq = match_data->child_to_parent_hwirq;
 +	gpioirqchip->populate_parent_alloc_arg = match_data->populate_parent_fwspec;
- 	gpioirqchip->handler = handle_bad_irq;
++	/*
++	 * The parent sets its own when it allocates the line. Not handle_bad_irq:
++	 * that acks the line at once, before it has a parent.
++	 */
++	gpioirqchip->handler = handle_edge_irq;
  	gpioirqchip->default_type = IRQ_TYPE_NONE;
  
-@@ -685,6 +798,12 @@ static const struct of_device_id msc313_gpio_of_match[] = {
+ 	return devm_gpiochip_add_data(dev, gpiochip, gpio);
+@@ -685,6 +849,12 @@ static const struct of_device_id msc313_gpio_of_match[] = {
  		.compatible = "sstar,ssd20xd-gpio",
  		.data = &ssd20xd_data,
  	},
@@ -19867,10 +20229,10 @@ index 9e82c21db..a92abb490 100644
 +obj-$(CONFIG_MSC313E_SAR) += msc313e_sar.o
 diff --git a/drivers/iio/adc/msc313e_sar.c b/drivers/iio/adc/msc313e_sar.c
 new file mode 100644
-index 000000000..127e929a5
+index 000000000..80ea1f96f
 --- /dev/null
 +++ b/drivers/iio/adc/msc313e_sar.c
-@@ -0,0 +1,827 @@
+@@ -0,0 +1,883 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2019 Daniel Palmer
@@ -19881,6 +20243,8 @@ index 000000000..127e929a5
 +#include <linux/err.h>
 +#include <linux/io.h>
 +#include <linux/interrupt.h>
++#include <linux/irq.h>
++#include <linux/pm_wakeup.h>
 +#include <linux/module.h>
 +#include <linux/of.h>
 +#include <linux/of_device.h>
@@ -20207,6 +20571,11 @@ index 000000000..127e929a5
 +
 +	int wakeirq_sar, wakeirq_gpio;
 +
++	/* a gpio pad, a key, that ends a system sleep when it changes */
++	int wakepad_irq;
++	u32 wakepad;
++	bool wakepad_armed, wakepad_fired;
++
 +	struct regmap *pmsleep;
 +};
 +
@@ -20361,6 +20730,37 @@ index 000000000..127e929a5
 +	struct msc313e_sar *sar = gpiochip_get_data(chip);
 +
 +	return sar->gpio_irqs[offset];
++}
++
++/* The key is still held: the level would interrupt forever */
++static irqreturn_t msc313e_sar_wakepad_irq(int irq, void *data)
++{
++	struct msc313e_sar *sar = data;
++
++	disable_irq_nosync(irq);
++	sar->wakepad_fired = true;
++	/* pressed while falling asleep, before the core watches the wake irqs */
++	pm_wakeup_hard_event(sar->gpiochip.parent);
++
++	return IRQ_HANDLED;
++}
++
++static int msc313e_sar_probe_wakepad(struct platform_device *pdev, struct msc313e_sar *sar)
++{
++	int ret;
++
++	if (of_property_read_u32(pdev->dev.of_node, "mstar,wakeup-pad", &sar->wakepad))
++		return 0;
++
++	if (sar->wakepad >= sar->gpiochip.ngpio || sar->gpio_irqs[sar->wakepad] <= 0)
++		return -EINVAL;
++
++	ret = devm_request_irq(&pdev->dev, sar->gpio_irqs[sar->wakepad],
++			       msc313e_sar_wakepad_irq, IRQF_NO_AUTOEN, "sar-wakeup-pad", sar);
++	if (!ret)
++		sar->wakepad_irq = sar->gpio_irqs[sar->wakepad];
++
++	return ret;
 +}
 +
 +static const char *gpionames[] = {
@@ -20596,6 +20996,10 @@ index 000000000..127e929a5
 +	if (ret)
 +		return ret;
 +
++	ret = msc313e_sar_probe_wakepad(pdev, sar);
++	if (ret)
++		dev_warn(&pdev->dev, "no wake up from the pad: %d\n", ret);
++
 +	clk_prepare_enable(sar->clk);
 +
 +	regmap_write(sar->regmap, REG_SAMPLE_PERIOD, 0x0f);
@@ -20626,11 +21030,17 @@ index 000000000..127e929a5
 +	/* turn the tempsensor off */
 +	regmap_update_bits(sar->pmsleep, REG_PMSLEEP_PD, REG_PMSLEEP_TS_PD, 0);
 +
-+	if (sar->wakeirq_gpio >= 0) {
-+		if (device_may_wakeup(dev))
-+			enable_irq_wake(sar->wakeirq_gpio);
-+		else
-+			disable_irq_wake(sar->wakeirq_gpio);
++	if (sar->wakeirq_gpio >= 0 && device_may_wakeup(dev))
++		enable_irq_wake(sar->wakeirq_gpio);
++
++	if (sar->wakepad_irq && device_may_wakeup(dev)) {
++		bool high = msc313e_sar_gpio_get(&sar->gpiochip, sar->wakepad);
++
++		irq_set_irq_type(sar->wakepad_irq, high ? IRQ_TYPE_LEVEL_LOW : IRQ_TYPE_LEVEL_HIGH);
++		sar->wakepad_fired = false;
++		sar->wakepad_armed = true;
++		enable_irq(sar->wakepad_irq);
++		enable_irq_wake(sar->wakepad_irq);
 +	}
 +
 +	return 0;
@@ -20639,6 +21049,14 @@ index 000000000..127e929a5
 +static int __maybe_unused msc313e_sar_resume(struct device *dev)
 +{
 +	struct msc313e_sar *sar = iio_priv(platform_get_drvdata(to_platform_device(dev)));
++
++	if (sar->wakepad_armed) {
++		sar->wakepad_armed = false;
++		disable_irq_wake(sar->wakepad_irq);
++		disable_irq(sar->wakepad_irq);
++		if (sar->wakepad_fired)	/* off twice: here and in the handler */
++			enable_irq(sar->wakepad_irq);
++	}
 +
 +	/* turn the tempsensor on */
 +	regmap_update_bits(sar->pmsleep, REG_PMSLEEP_PD, REG_PMSLEEP_TS_PD, REG_PMSLEEP_TS_PD);
@@ -20887,10 +21305,10 @@ index 000000000..29a9e652f
 +module_platform_driver(msc313_pm_intc_driver);
 diff --git a/drivers/irqchip/irq-msc313-pm-wakeup.c b/drivers/irqchip/irq-msc313-pm-wakeup.c
 new file mode 100644
-index 000000000..11c983d73
+index 000000000..597d1bcf7
 --- /dev/null
 +++ b/drivers/irqchip/irq-msc313-pm-wakeup.c
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,144 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2020 Daniel Palmer
@@ -20951,6 +21369,7 @@ index 000000000..11c983d73
 +	.irq_unmask	= msc313_pm_wakeup_intc_unmask_irq,
 +	.irq_eoi	= msc313_pm_wakeup_intc_irq_eoi,
 +	.irq_set_type	= msc313_pm_wakeup_intc_set_type_irq,
++	.flags		= IRQCHIP_SKIP_SET_WAKE | IRQCHIP_MASK_ON_SUSPEND,
 +};
 +
 +static irqreturn_t msc313_pm_wakeup_intc_chainedhandler(int irq, void *data)
@@ -27210,7 +27629,7 @@ index 46f1a0fc2..0e062b607 100644
  obj-$(CONFIG_RTC_DRV_ZYNQMP)	+= rtc-zynqmp.o
 +obj-$(CONFIG_RTC_DRV_SSD20XD_RTCPWC) += rtc-ssd20xd-rtcpwc.o
 diff --git a/drivers/rtc/rtc-msc313.c b/drivers/rtc/rtc-msc313.c
-index 27fc95734..3d01ed6c1 100644
+index 27fc95734..9172fbc5d 100644
 --- a/drivers/rtc/rtc-msc313.c
 +++ b/drivers/rtc/rtc-msc313.c
 @@ -44,6 +44,7 @@
@@ -27238,7 +27657,7 @@ index 27fc95734..3d01ed6c1 100644
  	clk = devm_clk_get_enabled(dev, NULL);
  	if (IS_ERR(clk)) {
  		dev_err(dev, "No input reference clock\n");
-@@ -226,6 +237,33 @@ static int msc313_rtc_probe(struct platform_device *pdev)
+@@ -226,6 +237,29 @@ static int msc313_rtc_probe(struct platform_device *pdev)
  	return devm_rtc_register_device(priv->rtc_dev);
  }
  
@@ -27246,12 +27665,8 @@ index 27fc95734..3d01ed6c1 100644
 +{
 +	struct msc313_rtc *rtc = dev_get_drvdata(dev);
 +
-+	if (rtc->wakeirq >= 0) {
-+		if (device_may_wakeup(dev))
-+			enable_irq_wake(rtc->wakeirq);
-+		else
-+			disable_irq_wake(rtc->wakeirq);
-+	}
++	if (rtc->wakeirq >= 0 && device_may_wakeup(dev))
++		enable_irq_wake(rtc->wakeirq);
 +
 +	return 0;
 +}
@@ -27272,7 +27687,7 @@ index 27fc95734..3d01ed6c1 100644
  static const struct of_device_id msc313_rtc_of_match_table[] = {
  	{ .compatible = "mstar,msc313-rtc" },
  	{ }
-@@ -237,6 +275,7 @@ static struct platform_driver msc313_rtc_driver = {
+@@ -237,6 +271,7 @@ static struct platform_driver msc313_rtc_driver = {
  	.driver = {
  		.name = "msc313-rtc",
  		.of_match_table = msc313_rtc_of_match_table,

@@ -1,3 +1,41 @@
+diff --git a/hw/adc/mstar_sar.c b/hw/adc/mstar_sar.c
+index d1ab51b..237585c 100644
+--- a/hw/adc/mstar_sar.c
++++ b/hw/adc/mstar_sar.c
+@@ -56,6 +56,9 @@ static uint64_t mstar_sar_read(void *opaque, hwaddr addr, unsigned size)
+ {
+     MStarSarState *s = MSTAR_SAR(opaque);
+ 
++    if (addr == SAR_GPIO_DATA) {
++        return (s->regs[addr / 4] & 0xff) | s->gpio_level << 8;
++    }
+     return s->regs[addr / 4];
+ }
+ 
+@@ -109,6 +112,14 @@ static void mstar_sar_reset(DeviceState *dev)
+     memset(s->regs, 0, sizeof(s->regs));
+ }
+ 
++static void mstar_sar_set_pad(void *opaque, int n, int level)
++{
++    MStarSarState *s = MSTAR_SAR(opaque);
++
++    s->gpio_level = deposit32(s->gpio_level, n, 1, !!level);
++    qemu_set_irq(s->gpio_irq[n], level);
++}
++
+ static void mstar_sar_init(Object *obj)
+ {
+     MStarSarState *s = MSTAR_SAR(obj);
+@@ -117,6 +128,8 @@ static void mstar_sar_init(Object *obj)
+                           MSTAR_SAR_REGION_SIZE);
+     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
+     sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qdev_init_gpio_in_named(DEVICE(obj), mstar_sar_set_pad, "pad", 4);
++    qdev_init_gpio_out_named(DEVICE(obj), s->gpio_irq, "pad-irq", 4);
+ }
+ 
+ static const Property mstar_sar_properties[] = {
 diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
 index 13f6557..d53c0ce 100644
 --- a/hw/arm/Kconfig
@@ -11,7 +49,7 @@ index 13f6557..d53c0ce 100644
      select MSTAR_BACH
      select MSTAR_DISP
 diff --git a/hw/arm/miyoomini.c b/hw/arm/miyoomini.c
-index ad0052a..7c7d09e 100644
+index ad0052a..05c6d6c 100644
 --- a/hw/arm/miyoomini.c
 +++ b/hw/arm/miyoomini.c
 @@ -91,6 +91,9 @@ static const MiyooMiniButton miyoomini_buttons[] = {
@@ -24,7 +62,25 @@ index ad0052a..7c7d09e 100644
  };
  
  #define TYPE_MIYOOMINI_KEYS "miyoomini-keys"
-@@ -139,6 +142,12 @@ static void miyoomini_keys_event(DeviceState *dev, QemuConsole *src,
+@@ -103,6 +106,7 @@ struct MiyooMiniKeysState {
+ 
+     QemuInputHandlerState *hs;
+     qemu_irq pads[ARRAY_SIZE(miyoomini_buttons)];
++    qemu_irq power;             /* Plus and Flip: SAR pad 0, active low */
+ };
+ 
+ struct MiyooMiniMachineState {
+@@ -132,6 +136,9 @@ static void miyoomini_keys_event(DeviceState *dev, QemuConsole *src,
+ 
+     /* HACK: input trace to help map keys to pads; remove with the hack */
+     fprintf(stderr, "INPUT key=%d down=%d\n", evt->key.key, evt->key.down);
++    if (evt->key.key == KEY_F12) {
++        qemu_set_irq(s->power, !evt->key.down);
++    }
+     for (i = 0; i < ARRAY_SIZE(miyoomini_buttons); i++) {
+         const MiyooMiniButton *b = &miyoomini_buttons[i];
+ 
+@@ -139,6 +146,12 @@ static void miyoomini_keys_event(DeviceState *dev, QemuConsole *src,
              /* active low: pressed pulls the pad to 0, released to 1 */
              fprintf(stderr, "INPUT   -> %s %s\n", b->name,
                      evt->key.down ? "press" : "release");
@@ -37,11 +93,101 @@ index ad0052a..7c7d09e 100644
              qemu_set_irq(s->pads[i], !evt->key.down);
              break;
          }
+@@ -277,6 +290,16 @@ static void miyoomini_init(MachineState *machine)
+         qemu_irq_raise(pad);
+     }
+ 
++    for (i = 0; i < 4; i++) {
++        qemu_irq pad = qdev_get_gpio_in_named(DEVICE(&MSTARV7_SOC(&s->soc)->sar),
++                                              "pad", i);
++
++        if (i == 0) {
++            s->keys.power = pad;
++        }
++        qemu_irq_raise(pad);
++    }
++
+     /*
+      * HACK (see the comment on MIYOOMINI_CHARGER_PM_PAD): keep the UI up
+      * by faking "charger plugged in" so keymon does not idle-off, and by
 diff --git a/hw/arm/mstarv7.c b/hw/arm/mstarv7.c
-index 877de29..6867877 100644
+index 877de29..ccc02cc 100644
 --- a/hw/arm/mstarv7.c
 +++ b/hw/arm/mstarv7.c
-@@ -496,6 +496,7 @@ static void mstarv7_soc_init(Object *obj)
+@@ -65,11 +65,14 @@ static const MemoryRegionOps mstarv7_did_ops = {
+  * (training, BIST) which read as done, and the DDR PLL frequency-set
+  * pair which reads back what the IPL programs on real hardware.
+  */
++static uint32_t miu_cntrl0;     /* only one of these machines per process */
++static MemoryRegion *miu_dram;
++
+ static uint64_t mstarv7_miu_read(void *opaque, hwaddr addr, unsigned size)
+ {
+     switch (addr) {
+     case MSTARV7_MIU_DIG_CNTRL0:
+-        return MSTARV7_MIU_DIG_CNTRL0_INITDONE;
++        return MSTARV7_MIU_DIG_CNTRL0_INITDONE | (miu_cntrl0 & 0x3fff);
+     case MSTARV7_MIU_DIG_BIST_CTRL:
+         /* Self test done, no error; emulated DRAM never fails */
+         return MSTARV7_MIU_DIG_BIST_DONE;
+@@ -82,10 +85,56 @@ static uint64_t mstarv7_miu_read(void *opaque, hwaddr addr, unsigned size)
+     }
+ }
+ 
++static void mstarv7_miu_self_refresh(bool on)
++{
++    static uint8_t *kept;
++    uint8_t *ram = memory_region_get_ram_ptr(miu_dram);
++    uint64_t size = memory_region_size(miu_dram), i, bad = 0;
++
++    if (on) {
++        kept = g_malloc(size);
++        memcpy(kept, ram, size);
++        memset(ram, 0xa5, size);
++        return;
++    }
++    if (!kept) {
++        return;
++    }
++    for (i = 0; i < size; i++) {
++        if (ram[i] != 0xa5 && !bad++) {
++            fprintf(stderr, "MIU DRAM written during self refresh at 0x%"
++                    PRIx64 "\n", i);
++        }
++    }
++    fprintf(stderr, "MIU self refresh: %" PRIu64 " bytes written\n", bad);
++    memcpy(ram, kept, size);
++    g_free(kept);
++    kept = NULL;
++}
++
+ static void mstarv7_miu_write(void *opaque, hwaddr addr, uint64_t val,
+                               unsigned size)
+ {
+     /* No DRAM PHY to program; training writes are no-ops */
++    if (addr == MSTARV7_MIU_DIG_CNTRL0) {
++        bool was = miu_cntrl0 & (1 << 13), on = val & (1 << 13);
++
++        /*
++         * Self refresh: the DRAM reads as garbage until it ends, and nobody
++         * may write to it. Not unmapped, as that would also empty the TLB,
++         * which the real core keeps.
++         */
++        if (!miu_dram) {
++            MemoryRegionSection sec = memory_region_find(get_system_memory(),
++                                                         MSTARV7_MIU0_BASE, 4);
++            miu_dram = sec.mr;
++        }
++        miu_cntrl0 = val;
++        if (miu_dram && was != on) {
++            fprintf(stderr, "MIU self refresh %s\n", on ? "on" : "off");
++            mstarv7_miu_self_refresh(on);
++        }
++    }
+ }
+ 
+ static const MemoryRegionOps mstarv7_miu_ops = {
+@@ -496,6 +545,7 @@ static void mstarv7_soc_init(Object *obj)
      object_initialize_child(obj, "ge", &s->ge, TYPE_MSTAR_GE);
      object_initialize_child(obj, "bach", &s->bach, TYPE_MSTAR_BACH);
      object_initialize_child(obj, "gpio", &s->gpio, TYPE_MSTAR_GPIO);
@@ -49,7 +195,7 @@ index 877de29..6867877 100644
      object_initialize_child(obj, "rtcpwc", &s->rtcpwc, TYPE_MSTAR_RTCPWC);
      object_initialize_child(obj, "fcie", &s->fcie, TYPE_MSTAR_FCIE);
  }
-@@ -508,6 +509,38 @@ static const unsigned int mstarv7_timer_intc_fiq[MSTARV7_NUM_TIMERS] = {
+@@ -508,6 +558,38 @@ static const unsigned int mstarv7_timer_intc_fiq[MSTARV7_NUM_TIMERS] = {
      0, 1, 12
  };
  
@@ -88,7 +234,27 @@ index 877de29..6867877 100644
  static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
  {
      ERRP_GUARD();
-@@ -716,6 +749,9 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -576,6 +658,7 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+         unsigned int line;
+ 
+         qdev_prop_set_uint32(DEVICE(intc), "num-irqs", num);
++        qdev_prop_set_uint64(DEVICE(intc), "pad-lines", i ? 0xfULL << 24 : 0);
+         if (!sysbus_realize(SYS_BUS_DEVICE(intc), errp)) {
+             return;
+         }
+@@ -642,6 +725,11 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+         return;
+     }
+     sysbus_mmio_map(SYS_BUS_DEVICE(&s->sar), 0, MSTARV7_SAR_BASE);
++    for (i = 0; i < 4; i++) {
++        qdev_connect_gpio_out_named(DEVICE(&s->sar), "pad-irq", i,
++                                    qdev_get_gpio_in(DEVICE(&s->intc_fiq),
++                                                     24 + i));
++    }
+ 
+     if (!sysbus_realize(SYS_BUS_DEVICE(&s->rng), errp)) {
+         return;
+@@ -716,6 +804,9 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
          return;
      }
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->dsi), 0, MSTARV7_DSI_BASE);
@@ -98,10 +264,14 @@ index 877de29..6867877 100644
  
      if (!sysbus_realize(SYS_BUS_DEVICE(&s->dphy), errp)) {
          return;
-@@ -762,6 +798,21 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+@@ -761,6 +852,24 @@ static void mstarv7_soc_realize(DeviceState *dev, Error **errp)
+     }
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->gpio), 0, MSTARV7_GPIO_BASE);
      sysbus_mmio_map(SYS_BUS_DEVICE(&s->gpio), 1, MSTARV7_PM_GPIO_BASE);
- 
++    sysbus_mmio_map(SYS_BUS_DEVICE(&s->gpio), 2, MSTARV7_RIU_BASE + 0x207a00);
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->gpio), 0,
++                       qdev_get_gpio_in(DEVICE(&s->intc_irq), 56));
++
 +    /* USB host of the Wi-Fi port; its DMA addresses start at 0 = start of DRAM */
 +    memory_region_init_alias(&s->uhc1_dram, OBJECT(dev), "uhc1-dram", get_system_memory(),
 +                             MSTARV7_MIU0_BASE, 0x10000000);
@@ -116,10 +286,9 @@ index 877de29..6867877 100644
 +                                        &s->uhc1_riu, 1);
 +    sysbus_connect_irq(SYS_BUS_DEVICE(&s->uhc1), 0,
 +                       qdev_get_gpio_in(DEVICE(&s->intc_irq), 55));
-+
+ 
      if (!sysbus_realize(SYS_BUS_DEVICE(&s->rtcpwc), errp)) {
          return;
-     }
 diff --git a/hw/display/mstar_dsi.c b/hw/display/mstar_dsi.c
 index 59569c7..c20e7ca 100644
 --- a/hw/display/mstar_dsi.c
@@ -183,6 +352,179 @@ index 8e8c4c5..30f6813 100644
      chan->regs[BDMA_STATUS / 4] = (chan->regs[BDMA_STATUS / 4] &
                                     ~BDMA_STATUS_BUSY) |
                                    BDMA_STATUS_INT | BDMA_STATUS_DONE |
+diff --git a/hw/gpio/mstar_gpio.c b/hw/gpio/mstar_gpio.c
+index 66b9b9f..c1b1b87 100644
+--- a/hw/gpio/mstar_gpio.c
++++ b/hw/gpio/mstar_gpio.c
+@@ -27,6 +27,7 @@
+ #include "qemu/osdep.h"
+ #include "system/blockdev.h"
+ #include "hw/block/block.h"
++#include "hw/core/irq.h"
+ #include "hw/gpio/mstar_gpio.h"
+ 
+ /*
+@@ -134,9 +135,95 @@ static const MemoryRegionOps mstar_gpio_pm_ops = {
+     .valid.max_access_size = 4,
+ };
+ 
++/*
++ * GPI: pad edge interrupts, as mainline's irq-ssd20xd-gpi drives them.
++ * 16 lines per register, registers 4 bytes apart: mask, ack (write 1),
++ * type (1 = falling edge), status.
++ */
++#define MSTAR_GPI_MASK      0x00
++#define MSTAR_GPI_ACK       0x28
++#define MSTAR_GPI_TYPE      0x40
++#define MSTAR_GPI_STATUS    0xc0
++#define MSTAR_GPI_BANKS     5
++
++static uint16_t mstar_gpi_status(MStarGpioState *s, int bank)
++{
++    return (s->gpi_pending[bank / 4] >> ((bank % 4) * 16)) &
++           ~s->gpi_regs[MSTAR_GPI_MASK / 4 + bank];
++}
++
++static void mstar_gpi_update(MStarGpioState *s)
++{
++    int i, on = 0;
++
++    for (i = 0; i < MSTAR_GPI_BANKS; i++) {
++        on |= mstar_gpi_status(s, i) != 0;
++    }
++    qemu_set_irq(s->gpi_irq, on);
++}
++
++static uint64_t mstar_gpi_read(void *opaque, hwaddr addr, unsigned size)
++{
++    MStarGpioState *s = MSTAR_GPIO(opaque);
++
++    if (addr >= MSTAR_GPI_STATUS &&
++        addr < MSTAR_GPI_STATUS + MSTAR_GPI_BANKS * 4) {
++        return mstar_gpi_status(s, (addr - MSTAR_GPI_STATUS) / 4);
++    }
++    return s->gpi_regs[addr / 4];
++}
++
++static void mstar_gpi_write(void *opaque, hwaddr addr, uint64_t val,
++                            unsigned size)
++{
++    MStarGpioState *s = MSTAR_GPIO(opaque);
++
++    if (addr >= MSTAR_GPI_ACK && addr < MSTAR_GPI_ACK + MSTAR_GPI_BANKS * 4) {
++        int bank = (addr - MSTAR_GPI_ACK) / 4;
++
++        s->gpi_pending[bank / 4] &= ~((val & 0xffff) << ((bank % 4) * 16));
++    } else {
++        s->gpi_regs[addr / 4] = val;
++    }
++    mstar_gpi_update(s);
++}
++
++static const MemoryRegionOps mstar_gpi_ops = {
++    .read = mstar_gpi_read,
++    .write = mstar_gpi_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid.min_access_size = 1,
++    .valid.max_access_size = 4,
++};
++
++/* pad register offset / 4 to GPI line, as in mainline's gpio-msc313 */
++static int mstar_gpi_line(int pad)
++{
++    if (pad >= 0x80 / 4 && pad <= 0xec / 4) {
++        return pad - 0x80 / 4 + 4;
++    } else if (pad <= 0x38 / 4) {
++        return pad + 45;
++    } else if (pad >= 0x50 / 4 && pad <= 0x5c / 4) {
++        return pad - 0x50 / 4 + 60;
++    }
++    return -1;
++}
++
+ static void mstar_gpio_main_set(void *opaque, int line, int level)
+ {
+     MStarGpioState *s = MSTAR_GPIO(opaque);
++    bool old = extract32(s->main_ext[line / 32], line % 32, 1);
++    int gpi = mstar_gpi_line(line);
++
++    if (gpi >= 0 && old != !!level) {
++        bool falling = s->gpi_regs[MSTAR_GPI_TYPE / 4 + gpi / 16] &
++                       (1 << (gpi % 16));
++
++        if (falling == !level) {
++            s->gpi_pending[gpi / 64] |= 1ULL << (gpi % 64);
++        }
++        mstar_gpi_update(s);
++    }
+ 
+     s->main_ext[line / 32] = deposit32(s->main_ext[line / 32],
+                                        line % 32, 1, !!level);
+@@ -160,6 +247,9 @@ static void mstar_gpio_reset(DeviceState *dev)
+      */
+     memset(s->main_regs, MSTAR_GPIO_MAIN_OEN, sizeof(s->main_regs));
+     memset(s->pm_regs, MSTAR_GPIO_PM_OEN, sizeof(s->pm_regs));
++    memset(s->gpi_regs, 0, sizeof(s->gpi_regs));
++    memset(s->gpi_regs, 0xff, MSTAR_GPI_BANKS * sizeof(s->gpi_regs[0]));
++    memset(s->gpi_pending, 0, sizeof(s->gpi_pending));
+ }
+ 
+ static void mstar_gpio_init(Object *obj)
+@@ -173,6 +263,10 @@ static void mstar_gpio_init(Object *obj)
+     memory_region_init_io(&s->pm, obj, &mstar_gpio_pm_ops, s,
+                           "mstar-gpio.pm", MSTAR_GPIO_BANK_SIZE);
+     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->pm);
++    memory_region_init_io(&s->gpi, obj, &mstar_gpi_ops, s,
++                          "mstar-gpio.gpi", 0x200);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->gpi);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->gpi_irq);
+ 
+     qdev_init_gpio_in_named(dev, mstar_gpio_main_set, MSTAR_GPIO_MAIN_PAD,
+                             MSTAR_GPIO_NUM_PADS);
+diff --git a/hw/intc/mstar_intc.c b/hw/intc/mstar_intc.c
+index 53de6d2..22147e5 100644
+--- a/hw/intc/mstar_intc.c
++++ b/hw/intc/mstar_intc.c
+@@ -31,6 +31,11 @@ static void mstar_intc_update_one(MStarIntcState *s, unsigned int n)
+     bool masked = s->mask[n / 16] & (1u << (n % 16));
+     bool active = (s->level >> n) & 1;
+ 
++    /* only for the lines wired to a pad: the other models raise theirs */
++    if ((s->pad_lines >> n) & 1) {
++        active ^= !!(s->polarity[n / 16] & (1u << (n % 16)));
++    }
++
+     qemu_set_irq(s->irq_out[n], active && !masked);
+ }
+ 
+@@ -69,6 +74,9 @@ static void mstar_intc_write(void *opaque, hwaddr addr, uint64_t val,
+         }
+     } else if (addr < INTC_EOI) {
+         s->polarity[idx] = val;
++        for (i = idx * 16; i < (idx + 1) * 16 && i < s->num_irqs; i++) {
++            mstar_intc_update_one(s, i);
++        }
+     }
+     /* EOI: forwarding is level based, nothing to acknowledge */
+ }
+@@ -93,7 +101,8 @@ static void mstar_intc_reset(DeviceState *dev)
+      */
+     memset(s->mask, 0, sizeof(s->mask));
+     memset(s->polarity, 0, sizeof(s->polarity));
+-    s->level = 0;
++    /* the pads keep their level over a reset */
++    s->level &= s->pad_lines;
+ }
+ 
+ static void mstar_intc_realize(DeviceState *dev, Error **errp)
+@@ -124,6 +133,7 @@ static void mstar_intc_init(Object *obj)
+ static const Property mstar_intc_properties[] = {
+     DEFINE_PROP_UINT32("num-irqs", MStarIntcState, num_irqs,
+                        MSTAR_INTC_MAX_IRQS),
++    DEFINE_PROP_UINT64("pad-lines", MStarIntcState, pad_lines, 0),
+ };
+ 
+ static void mstar_intc_class_init(ObjectClass *oc, const void *data)
 diff --git a/hw/ssi/mstar_fsp.c b/hw/ssi/mstar_fsp.c
 index 322adf5..cc2803e 100644
 --- a/hw/ssi/mstar_fsp.c
@@ -275,6 +617,19 @@ index 322adf5..cc2803e 100644
          }
          break;
      case FSP_DONE_CLR:
+diff --git a/include/hw/adc/mstar_sar.h b/include/hw/adc/mstar_sar.h
+index 53af5cf..b547eb4 100644
+--- a/include/hw/adc/mstar_sar.h
++++ b/include/hw/adc/mstar_sar.h
+@@ -26,6 +26,8 @@ struct MStarSarState {
+ 
+     MemoryRegion iomem;
+     qemu_irq irq;
++    qemu_irq gpio_irq[4];       /* the pads' levels, to the FIQ intc */
++    uint8_t gpio_level;
+ 
+     uint16_t regs[MSTAR_SAR_NUM_REGS];
+     /* Synthesised sample per channel ("channelN" properties) */
 diff --git a/include/hw/arm/mstarv7.h b/include/hw/arm/mstarv7.h
 index 7fddd36..da9ddab 100644
 --- a/include/hw/arm/mstarv7.h
@@ -306,6 +661,44 @@ index 7fddd36..da9ddab 100644
      MStarRtcpwcState rtcpwc;
      MStarFcieState fcie;
      MStarTimerState timer[MSTARV7_NUM_TIMERS];
+diff --git a/include/hw/gpio/mstar_gpio.h b/include/hw/gpio/mstar_gpio.h
+index 8cadb14..e4a683c 100644
+--- a/include/hw/gpio/mstar_gpio.h
++++ b/include/hw/gpio/mstar_gpio.h
+@@ -16,6 +16,7 @@
+ OBJECT_DECLARE_SIMPLE_TYPE(MStarGpioState, MSTAR_GPIO)
+ 
+ #define MSTAR_GPIO_BANK_SIZE 0x200
++#define MSTAR_GPI_NUM_IRQS   77
+ #define MSTAR_GPIO_NUM_PADS  (MSTAR_GPIO_BANK_SIZE / 4)
+ 
+ /* Input line names, one line per pad register (index = offset / 4) */
+@@ -30,6 +31,11 @@ struct MStarGpioState {
+     MemoryRegion main;      /* main pad bank @0x1f207800 */
+     MemoryRegion pm;        /* PM pad bank   @0x1f001e00 */
+ 
++    MemoryRegion gpi;       /* pad interrupts @0x1f207a00 */
++    qemu_irq gpi_irq;
++    uint16_t gpi_regs[0x80];
++    uint64_t gpi_pending[2];
++
+     uint8_t main_regs[MSTAR_GPIO_NUM_PADS];
+     uint8_t pm_regs[MSTAR_GPIO_NUM_PADS];
+     /* External level driven onto each pad (buttons, straps, ...) */
+diff --git a/include/hw/intc/mstar_intc.h b/include/hw/intc/mstar_intc.h
+index 49387e4..3586af8 100644
+--- a/include/hw/intc/mstar_intc.h
++++ b/include/hw/intc/mstar_intc.h
+@@ -25,7 +25,8 @@ struct MStarIntcState {
+ 
+     MemoryRegion iomem;
+ 
+-    uint32_t num_irqs;          /* "num-irqs" property */
++    uint32_t num_irqs;
++    uint64_t pad_lines;          /* "num-irqs" property */
+     uint16_t mask[MSTAR_INTC_MAX_IRQS / 16];
+     uint16_t polarity[MSTAR_INTC_MAX_IRQS / 16];
+     uint64_t level;             /* current input line levels */
 diff --git a/include/hw/ssi/mstar_fsp.h b/include/hw/ssi/mstar_fsp.h
 index 1bfc645..7a2e0e5 100644
 --- a/include/hw/ssi/mstar_fsp.h

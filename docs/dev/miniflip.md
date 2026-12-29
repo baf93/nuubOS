@@ -4,9 +4,11 @@ Sources in `tools/miniflip` (work area `~/nuubos-diag/miniflip`). Branch `minifl
 below comes from sources and other people's notes. "Plus" = seen on the Mini Plus, to be checked on the Flip.
 
 ## Decisions (user, 2026-12-28)
-- Only the Mini Flip for now. The kernel is the same version as the H700 one (7.4 today), moved together; 6.5 is only for the first tests.
+- The Mini Flip first; the Mini Plus after it, as a beta (2026-12-29, see "Mini Plus"). The kernel is the same version as the H700 one (7.4 today), moved together; 6.5 is only for the first tests.
 - Mainline kernel is the goal. Miyoo's kernel (4.9.84) is the springboard and the term of comparison, not the end.
 - No serial adapter. Nothing written to the internal flash.
+- **Start from the card through the stock system is the way for the Flip and the Plus** (2026-12-29): stock runs our script, `nbjump` jumps to our kernel, at every power on. The 4 KB environment write (way c) stays as an option the user can turn on for a faster start, never the default (user, 2026-12-29).
+  To do for it: start at every power on instead of one try, with a guard that goes back to stock after a failed start; shortest time in stock (measure on the console); our own restarts without passing through stock (kexec from our kernel); stock must not show its menu or messages in between.
 - One nuubOS for H700, Mini Flip and later Raspberry Pi: one code base, same functions (less only what the hardware cannot do). A build takes its platform's drivers and hardware description (`board/nuubos/platform/<name>`, `patches/linux/<name>`), nothing else differs. This branch is temporary: back into the common one in small steps after RC1.
 - Until RC1 is out: no builds in `output/h700`, no CubeXX, no changes in the main tree.
 
@@ -178,3 +180,37 @@ Never writes the internal flash. Leaves in `nuubos-check/` on the card: system i
 
 ## Not usable
 - Zetarancio/zlyme is for the Miyoo Flip (RK3566), another console: no drivers for us. The Mini Flip has no Bluetooth.
+
+## Mini Plus, from its official image (2026-12-29, "0628 Firmware", 202306282128, the only one on Miyoo's site)
+Decision (user, 2026-12-29): no Plus here, so it is developed in QEMU only and comes out as a beta, after the Flip. Proposed: the first beta starts from the card only (trial start); no flash write until testers confirm it. `~/nuubos-diag/miniflip/firmware-354`, `mknor354.py`, `stock354/`.
+- Device tree of the stock kernel: same as the Flip's, less the lid sensor. Same flash layout, `bootcmd` (only `sleepms 200` missing), boot arguments, modules' ABI (4.9.84, same vermagic and `struct module`).
+- Different: id 354 (`miyoo354_fw.img`, `/mnt/SDCARD/miyoo354`), 640x480, `dispout=K101_IM2BVL`, U-Boot of 2023-06-28, no `sdldisplay` (the first-day script cannot show its screens), stock `main` does not raise GPIO 44 (the Flip's amplifier): how the Plus switches its amplifier is to be found.
+- QEMU: the official Plus system starts, runs our `runtime.sh`, the same `nbjump.ko` jumps to our 7.4 with the Plus device tree: checks pass (640x480 screen, USB, button), flash unchanged. Only the amplifier check fails: our Plus device tree has no amplifier or headphones yet.
+- Unknown without a console: panel variants, consumption, heat, sound, suspend; whether the first-day script recognises its U-Boot (sha256 to be added).
+
+## Sleep and wake up (2026-12-29; works in QEMU, not tried on a console)
+- Killer feature for the user: a real deep sleep that the lid ends. Reported on other firmwares: closed for a while it powers off, and the lid does not turn it on again.
+- Pads of this chip in the always-on (PM) part: 58 SD card detect, 59 IRIN, 69 and 70 (PM_LED0/1), 71-74 (SAR). On the Flip: 69 = Down, 70 = Left, **71 = power key**; 72 and 73 are outputs. The lid is on 35 (TTL16), in the normal part: the number is the physical pad, not a choice of Miyoo's kernel.
+- So the power key can probably wake from the deepest sleep; the lid only if it is also wired to 59, 74 or the AXP223. The first-day script now records those with the lid (`lid.txt`: `pm` = 58 59 74, `axp` = interrupt registers 48-4c); this part is not yet run in QEMU.
+
+Done in the 7.4 kernel (`arch/arm/mach-mstar/pm-ssd20xd.c`, `suspend-ssd20xd.S`), test `sleep74.sh freeze|mem`:
+- `echo mem > /sys/power/state`: second core parked in the on-chip SRAM, DRAM in self refresh, first core in WFI from the SRAM **with its power on**. So every interrupt wakes it, the lid's included, although its pad is not in the always-on domain. The way of the MSC313 code (core off, boot ROM resumes) would leave the lid out, so `msc313_pm_init()` is skipped on this chip.
+- To measure on a console: what the powered core costs in this state. If too much: core off, with a look at the lid from the RTC every second or so.
+- Wake up: lid = GPI line 20, both edges, own `gpio-keys` node; power key = SAR pad 0, `INT_FIQ_SAR_GPIO_0` (fiq 24), property `mstar,wakeup-pad` in the SAR node (it stays a polled key while awake). `/sys/power/pm_wakeup_irq` tells who did it.
+- A key pressed while it is falling asleep comes before the core watches the wake interrupts: the handler must call `pm_wakeup_hard_event()`, or the press is lost and the key stays disabled for the whole sleep.
+- QEMU: self refresh = the DRAM reads as garbage and is checked for writes at the end (0 bytes). Unmapping it instead also empties the TLB, which the real core keeps, and gives false aborts. Pads must keep their level over a device reset. F12 = power key.
+- Results: lid twice and power key, `freeze` and `mem`, started directly and through the stock kernel (`trial/`): all pass, card readable afterwards. What QEMU cannot show: consumption, whether the real DRAM comes back, refresh timing.
+- Left: wake on the charger, keys ignored with the lid closed, screen/backlight/amplifier/Wi-Fi supplies off in sleep, harmless "IRQ59: set affinity failed" at each sleep (the GPI controller has no affinity).
+
+## What people report on Mini Flip and Plus (web, 2026-12-29), and what we do about it
+- **No real sleep.** Allium's author (issue 58): the device "does not support a low-power suspend/sleep mode", RetroArch is stopped, the screen off, power off after 5 minutes. Onion's keymon does the same (SIGSTOP). One Flip review: 50 % to 6 % in standby, warm. -> suspend to RAM.
+- Lid: unreliable on Onion builds (no wake while charging, keys wake it closed, sensor bounces: kelsin/Onion PR 1). -> debounce, ignore keys while closed, wake on the charger too.
+- Screen still faintly lit in sleep (Allium 58, 166, PR 183: brightness 0 was duty 3). -> PWM off, panel off.
+- Battery 2-4 h on the Flip (reviews, estimates). -> clocks and voltages, idle menu, Wi-Fi off when unused.
+- Heat in menus: Onion menus keep a core at 100 % (coorasse/Onion README). -> our Home at rest.
+- **Buzz from the speaker** (Allium 154): backlight PWM at 800; 17000 (Hz) is much better. Our Flip device tree has 800 Hz (`<&pwm 0 1250000>`): change to about 58800 ns, listen on the console. Pop when closing or powering off.
+- USB-C headphones: the speaker stays on in some firmwares (Allium 111, fixed). Only the supplied analog adapter works, normal USB-C ones cannot. Our jack detection covers it.
+- Wi-Fi (Plus, Onion 1117): some networks not seen; one report blames 802.11b rates on the router. Hidden networks, special characters in passwords. -> test with the mainline driver.
+- DraStic: freeze on resume after power off (Onion 1406, open since 2024). Clock wrong after power off on some models. Settings lost on a flat battery (coorasse).
+- Not fixable: green LED wired to power (Allium 168), stiff shoulder buttons, no 3.5 mm jack, no Bluetooth.
+- Bar set by RedOnion 4.6 (its own figures, Plus): menu in ~8 s, menu at rest ~1 % CPU.

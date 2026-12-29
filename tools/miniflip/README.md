@@ -6,7 +6,7 @@ The scripts expect to live in `~/nuubos-diag/miniflip` (copy this folder there),
 - `port-7.4.patch`: SSD202D support on plain Linux 7.4 (from linux-chenxing, plus our drivers); `build/linux-7.4.config`: its configuration.
 - `qemu-flash.patch`: changes to the QEMU tree with the Miyoo Mini model; `docker/`: build container (`miniflip-dev:1`).
 - `trial/`: module that starts our kernel from the stock system, no flash write. `firstday/`: script that reads a new console.
-- `autotest*.sh`, `mkinstall.py`: automatic start through U-Boot. `run74.sh`, `rootfs/`: small test system. `window.sh`: emulated console on the PC.
+- `autotest*.sh`, `mkinstall.py`: automatic start through U-Boot. `run74.sh`, `rootfs/`: small test system; `sleep74.sh`: lid, power key and deep sleep. `window.sh`: emulated console on the PC.
 
 Not here, never to be added: Miyoo firmware and files, SigmaStar libraries and headers. busybox goes in the two `.tmp_update` folders.
 

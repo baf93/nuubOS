@@ -57,12 +57,14 @@ say "uboot: $uboot; env: $env"; $B sync
 
 # 4. keys and lid: raw input events, lid and headphone pins
 show 2-tasti; say "keys"
-[ -d /sys/class/gpio/gpio45 ] || echo 45 > /sys/class/gpio/export 2>/dev/null
+# 45 = headphones; 58 59 74 = pads that stay on in deep sleep: does one of them follow the lid (35) too?
+for g in 45 58 59 74; do [ -d /sys/class/gpio/gpio$g ] || echo $g > /sys/class/gpio/export; done 2>/dev/null
+axpirq() { for r in 0x48 0x49 0x4a 0x4b 0x4c; do $B i2cget -f -y 1 0x34 $r b; done | $B tr '\n' ' '; }
 pids=
 for e in /dev/input/event*; do $B cat $e > $O/keys-${e##*/}.bin & pids="$pids $!"; done
 n=300; [ $FAST = 1 ] && n=20
 while [ $n -gt 0 ]; do
-	echo "$($B cut -d' ' -f1 /proc/uptime) lid $($B cat /sys/devices/soc0/soc/soc:hall-mh248/hallvalue) hp $($B cat /sys/class/gpio/gpio45/value)"
+	echo "$($B cut -d' ' -f1 /proc/uptime) lid $($B cat /sys/devices/soc0/soc/soc:hall-mh248/hallvalue) hp $($B cat /sys/class/gpio/gpio45/value) pm $(for g in 58 59 74; do $B cat /sys/class/gpio/gpio$g/value; done | $B tr '\n' ' ')axp $(axpirq)"
 	$B usleep 200000; n=$((n - 1))
 done > $O/lid.txt 2>&1
 kill $pids 2>/dev/null

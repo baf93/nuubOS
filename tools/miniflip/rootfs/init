@@ -4,6 +4,29 @@ export PATH=/bin:/sbin
 mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs dev /dev 2>/dev/null; mount -t tmpfs tmp /tmp
 ok() { n=$1; shift; if "$@" >/tmp/o 2>&1; then echo "T PASS $n"; else echo "T FAIL $n: $(tail -1 /tmp/o)"; fi; }
 echo "T START $(uname -r) up $(cut -d' ' -f1 /proc/uptime)"
+# only the sleep test: kernel argument test=sleep, state to try in sleep=
+if grep -q test=sleep /proc/cmdline; then
+	st=$(sed 's/.*sleep=\([a-z]*\).*/\1/' /proc/cmdline); dmesg -n 7
+	mount -t debugfs d /sys/kernel/debug
+	for d in /sys/class/input/event*; do grep -q lid $d/device/name && l=/dev/input/${d##*/}; done
+	echo "T INFO lid $l wakeup $(cat $(dirname $(readlink -f /sys/class/input/${l##*/}/device))/../power/wakeup 2>&1) states: $(cat /sys/power/state) mem: $(cat /sys/power/mem_sleep)"
+	wk() { echo "T INFO woken by $(grep "^ *$(cat /sys/power/pm_wakeup_irq):" /proc/interrupts | tr -s ' ')"; }
+	cat $l > /tmp/lid & sleep 2
+	for n in 1 2; do
+		o=$(wc -c < /tmp/lid); [ $n = 1 ] && grep -E "sar|lid" /proc/interrupts; echo "T LID"; i=0; while [ $(wc -c < /tmp/lid) = $o ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; a=$(cut -d. -f1 /proc/uptime); c=$(wc -c < /tmp/lid)
+		echo $st > /sys/power/state; r=$?
+		sleep 1; echo "T INFO sleep $n: result $r, $(($(cut -d. -f1 /proc/uptime) - a)) s, lid bytes $c -> $(wc -c < /tmp/lid)"
+		[ $r = 0 ] && [ $c -gt 0 ] && [ $(wc -c < /tmp/lid) -gt $c ] && echo "T PASS sleep-lid $n" || echo "T FAIL sleep-lid $n"
+		wk
+		sleep 2
+	done
+	c=$(wc -c < /tmp/lid); grep -E "sar|lid" /proc/interrupts; echo "T PWR"; echo $st > /sys/power/state; r=$?
+	wk; w=$(cat /sys/power/pm_wakeup_irq); sleep 1; [ $r = 0 ] && [ $(wc -c < /tmp/lid) = $c ] && grep -q "^ *$w:.*sar-wakeup-pad" /proc/interrupts && echo "T PASS sleep-power" || echo "T FAIL sleep-power"
+	for f in success fail failed_freeze failed_suspend failed_suspend_noirq last_failed_dev last_failed_step; do echo "T INFO $f $(cat /sys/power/suspend_stats/$f)"; done
+	cat /screen-$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size).raw > /dev/fb0; echo "T READY"; sleep 2
+	mkdir -p /tmp/f; mount -t vfat /dev/mmcblk0p1 /mnt && ls /mnt >/dev/null && echo "T PASS card-after-sleep"
+	echo "T END"; poweroff -f
+fi
 ok cpus sh -c '[ $(grep -c ^processor /proc/cpuinfo) = 2 ]'
 fat() { mount -t vfat /dev/mmcblk0p1 /mnt && dd if=/dev/urandom of=/tmp/r bs=64k count=16 && cp /tmp/r /mnt/r.bin && sync && umount /mnt && mount -t vfat /dev/mmcblk0p1 /mnt && cmp /tmp/r /mnt/r.bin && rm /mnt/r.bin; }
 ok sd-fat-write fat
