@@ -445,16 +445,8 @@ fn chip_confirm(ui: &HomeWindow) {
  * keyboard first). */
 pub fn find_action(ui: &HomeWindow, action: &str) {
     if ui.get_settings_view() == 6 {
-        match action {
-            "menu_left" => crate::move_keyboard_horizontal(ui, -1),
-            "menu_right" => crate::move_keyboard_horizontal(ui, 1),
-            "menu_up" => crate::move_keyboard_vertical(ui, -1),
-            "menu_down" => crate::move_keyboard_vertical(ui, 1),
-            "menu_confirm" => crate::handle_system_keyboard_confirm(ui),
-            "face_north" => crate::keyboard_toggle_shift(ui),
-            "face_west" => crate::keyboard_backspace(ui),
-            "menu_back" => navigate_settings_view(ui, 0),
-            _ => {}
+        if !crate::keyboard_press(ui, action) && action == "menu_back" {
+            navigate_settings_view(ui, 0);
         }
         return;
     }

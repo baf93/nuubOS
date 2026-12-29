@@ -63,7 +63,7 @@
  * TraceFractal 1580961787246018680. The SoC RTC's alarm (sun6i-rtc, wake
  * source in the quick sleep) ends the quick sleep at that point. */
 #ifndef LID_DEEP_AFTER_S
-#define LID_DEEP_AFTER_S (3 * 3600)
+#define LID_DEEP_AFTER_S (1 * 3600)
 #endif
 #ifndef RTC_CLASS_DIR
 #define RTC_CLASS_DIR "/sys/class/rtc"
@@ -717,6 +717,18 @@ static void power_event(const char *what)
     time_t now = time(NULL);
     FILE *fp;
 
+    /* statusd keeps its lines in RAM for some minutes: a battery that dies
+     * asleep would take them along. */
+    {
+        FILE *pf = fopen("/run/nuubos/statusd.pid", "r");
+        int pid = 0;
+
+        if (pf) {
+            if (fscanf(pf, "%d", &pid) == 1 && pid > 1)
+                (void)kill((pid_t)pid, SIGUSR2);
+            fclose(pf);
+        }
+    }
     /* Only into a log statusd already started: its header is line one. */
     if (access(BATTERY_EVENT_LOG, W_OK) != 0)
         return;

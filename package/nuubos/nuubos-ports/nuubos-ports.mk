@@ -14,9 +14,9 @@ NUUBOS_PORTS_DEPENDENCIES = nuubos-notify bubblewrap python3 sdl2 sdl2_image sdl
 
 # The downloadable 32-bit runtime (docs/dev/ports-armhf.md): its file on
 # SourceForge (runtime/) and SHA-256, from tools/armhf-runtime/build.sh.
-NUUBOS_PORTS_ARMHF_FILE = nuubos-armhf-runtime-2.squashfs
-NUUBOS_PORTS_ARMHF_SHA256 = 8567a734e59791df86924f37b8d52ef2cf5bf4d69f773021c95ec2606c63e624
-NUUBOS_PORTS_ARMHF_SIZE = 80211968
+NUUBOS_PORTS_ARMHF_FILE = nuubos-armhf-runtime-3.squashfs
+NUUBOS_PORTS_ARMHF_SHA256 = 35d32cc37a649cd6981a4699cda770bca4c77226e7b5c21756a84d2125642060
+NUUBOS_PORTS_ARMHF_SIZE = 80224256
 NUUBOS_PORTS_ARMHF_DEFS = -DARMHF_RUNTIME_FILE='"$(NUUBOS_PORTS_ARMHF_FILE)"' \
 	-DARMHF_RUNTIME_SHA256='"$(NUUBOS_PORTS_ARMHF_SHA256)"' \
 	-DARMHF_RUNTIME_SIZE=$(NUUBOS_PORTS_ARMHF_SIZE)ULL
@@ -53,6 +53,11 @@ define NUUBOS_PORTS_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/nuubos/ports/mod_nuubOS.txt
 	$(INSTALL) -D -m 0644 $(@D)/portmaster/bash-env.sh \
 		$(TARGET_DIR)/usr/lib/nuubos/ports/bash-env.sh
+	# libxkbcommon's compose table: Godot 4.6 and later crash without one.
+	$(INSTALL) -D -m 0644 $(@D)/x11-locale/compose.dir \
+		$(TARGET_DIR)/usr/share/X11/locale/compose.dir
+	$(INSTALL) -D -m 0644 $(@D)/x11-locale/Compose \
+		$(TARGET_DIR)/usr/share/X11/locale/en_US.UTF-8/Compose
 	$(INSTALL) -D -m 0755 $(@D)/S49nuubos-portsd $(TARGET_DIR)/etc/init.d/S49nuubos-portsd
 	$(INSTALL) -D -m 0755 $(@D)/57-ports \
 		$(TARGET_DIR)/usr/lib/nuubos/lifecycle-hooks/pre-power.d/57-ports

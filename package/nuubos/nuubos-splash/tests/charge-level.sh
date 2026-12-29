@@ -18,22 +18,22 @@ bat() { # STATUS GAUGE UV UA
     echo "$3" > "$T/s/battery/voltage_now"; echo "$4" > "$T/s/battery/current_now"
 }
 printf 'Anbernic RG34XX-SP\0' > "$T/model"
-# 3.802 V open circuit = 80 % on this model's curve, the gauge says 50.
-bat Charging 50 3922000 1500000
+# 3.860 V open circuit = 80 % on this model's curve, the gauge says 50.
+bat Charging 50 3980000 1500000
 ck "the percentage of nuubOS, not the gauge's" "80 0 100 100" 100 0
 ck "no change over time at the same voltage" "80 0 100 100" 100 60
 ck "at the limit: full, charging held at the gauge" "80 1 80 50" 80 0
 ck "below the limit: the gauge plus what is missing" "80 0 90 60" 90 0
 bat Full 100 4150000 0
 ck "a complete charge is 100 %" "100 1 100 100" 100 0
-bat Full 88 3802000 0
+bat Full 88 3860000 0
 ck "held by the limit is not 100 %" "80 1 80 88" 80 0
 bat Charging 50 -1 0
 ck "no voltage: the gauge" "50 0 100 100" 100 0
 # The curve this console learned (20 mV lower everywhere): more charge.
-bat Charging 50 3922000 1500000
-printf 'model=Anbernic RG34XX-SP\nruns=2\nlast_run=x\ncurve=3080,3357,3396,3440,3476,3500,3517,3528,3545,3569,3588,3601,3622,3650,3684,3719,3782,3828,3866,3929,4017\n' > "$T/curve"
+bat Charging 50 3980000 1500000
+printf 'model=Anbernic RG34XX-SP\nruns=2\nlast_run=x\ncurve=3080,3365,3405,3445,3485,3505,3520,3535,3560,3585,3600,3620,3650,3685,3725,3780,3840,3900,3965,4015,4080\n' > "$T/curve"
 ck "the learned curve" "82 0 100 100" 100 0 "$T/curve"
 printf 'Other\0' > "$T/model"
-ck "another model's learned curve is not used" "41 0 100 100" 100 0 "$T/curve"
+ck "another model's learned curve is not used" "74 0 100 100" 100 0 "$T/curve"
 exit $FAIL

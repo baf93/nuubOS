@@ -1,5 +1,6 @@
 mod gpu;
 mod ime;
+pub mod keyboard;
 mod kms;
 pub mod screen;
 mod splash;
@@ -1139,6 +1140,11 @@ fn refresh_hint_mapping(ui: &QuickMenuWindow) {
         binding_code("face_north")
             .map(face_position)
             .unwrap_or(0),
+    );
+    ui.set_delete_face_position(
+        binding_code("face_west")
+            .map(face_position)
+            .unwrap_or(3),
     );
 }
 
@@ -5105,28 +5111,13 @@ struct WebKeyboard {
     visible: bool,
     /* Closed by the user for this field: not reopened by its updates. */
     dismissed: bool,
-    page: i32,
-    shift: bool,
-    layout: String,
+    keys: keyboard::Keyboard,
     /* Typing into the terminal (nuubos-termd): terminal keys on the
-     * bottom row, Ctrl held for the next key, what was typed since the
-     * last Enter as the preview (foot reports no surrounding text). */
+     * bottom row, what was typed since the last Enter as the preview
+     * (foot reports no surrounding text). */
     terminal: bool,
-    ctrl: bool,
     typed: String,
 }
-
-const KEY_SHIFT: &str = "⇧";
-const KEY_BACKSPACE: &str = "⌫";
-const KEY_SPACE: &str = "␣";
-const KEY_NUMBERS: &str = "123";
-const KEY_SYMBOLS: &str = "#+=";
-const KEY_LETTERS: &str = "abc";
-const KEY_DONE: &str = "\u{1}done";
-const KEY_CTRL: &str = "\u{1}ctrl";
-const KEY_ESC: &str = "\u{1}esc";
-const KEY_TAB: &str = "\u{1}tab";
-const KEY_ENTER: &str = "\u{1}enter";
 
 fn keyboard_layout() -> String {
     let reply = (|| -> std::io::Result<String> {
@@ -5146,102 +5137,34 @@ fn keyboard_layout() -> String {
     }
 }
 
-fn keyboard_rows(kb: &WebKeyboard) -> [Vec<&'static str>; 4] {
-    let bottom = |page: &'static str| {
-        if kb.terminal {
-            /* Shell keys instead of Done (Back closes the keyboard). */
-            if page == KEY_LETTERS {
-                vec![page, KEY_SYMBOLS, KEY_CTRL, "/", KEY_SPACE, KEY_SPACE, "|", "-", KEY_BACKSPACE, KEY_ENTER]
-            } else {
-                vec![page, KEY_CTRL, KEY_ESC, KEY_TAB, KEY_SPACE, KEY_SPACE, ".", "-", KEY_BACKSPACE, KEY_ENTER]
-            }
-        } else {
-            vec![page, KEY_SYMBOLS, "@", "/", KEY_SPACE, KEY_SPACE, ".", "-", KEY_BACKSPACE, KEY_DONE]
-        }
-    };
-    match kb.page {
-        1 => [
-            vec!["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-            vec!["!", "?", "#", "$", "%", "&", "*", "(", ")", "'"],
-            vec!["+", "=", ":", ";", ",", "_", "\"", "<", ">", "~"],
-            bottom(KEY_LETTERS),
-        ],
-        2 => [
-            vec!["`", "^", "€", "£", "¥", "°", "§", "|", "\\", "¿"],
-            vec!["[", "]", "{", "}", "¡", "«", "»", "·", "¨", "´"],
-            vec!["à", "è", "é", "ì", "ò", "ù", "ç", "ñ", "ä", "ö"],
-            if kb.terminal {
-                vec![KEY_LETTERS, KEY_NUMBERS, KEY_CTRL, KEY_ESC, KEY_SPACE, KEY_SPACE, KEY_TAB, "@", KEY_BACKSPACE, KEY_ENTER]
-            } else {
-                vec![KEY_LETTERS, KEY_NUMBERS, "ü", "ß", KEY_SPACE, KEY_SPACE, "ê", "â", KEY_BACKSPACE, KEY_DONE]
-            },
-        ],
-        _ => {
-            let (r0, r1, r2): (Vec<&'static str>, Vec<&'static str>, Vec<&'static str>) = match kb.layout.as_str() {
-                "azerty" => (
-                    vec!["a", "z", "e", "r", "t", "y", "u", "i", "o", "p"],
-                    vec!["q", "s", "d", "f", "g", "h", "j", "k", "l", "m"],
-                    vec![KEY_SHIFT, "w", "x", "c", "v", "b", "n", ",", "'", "?"],
-                ),
-                "qwertz" => (
-                    vec!["q", "w", "e", "r", "t", "z", "u", "i", "o", "p"],
-                    vec!["a", "s", "d", "f", "g", "h", "j", "k", "l", "'"],
-                    vec![KEY_SHIFT, "y", "x", "c", "v", "b", "n", "m", ",", "?"],
-                ),
-                _ => (
-                    vec!["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
-                    vec!["a", "s", "d", "f", "g", "h", "j", "k", "l", "'"],
-                    vec![KEY_SHIFT, "z", "x", "c", "v", "b", "n", "m", ",", "?"],
-                ),
-            };
-            [r0, r1, r2, bottom(KEY_NUMBERS)]
-        }
+fn keyboard_delete(kb: &mut WebKeyboard) {
+    if kb.terminal {
+        kb.typed.pop();
     }
-}
-
-fn key_label(ui: &QuickMenuWindow, kb: &WebKeyboard, key: &str) -> String {
-    if key == KEY_DONE {
-        tr(ui, 697, "Done")
-    } else if key == KEY_CTRL {
-        /* Key cap names, as printed on keyboards. */
-        if kb.ctrl { "CTRL".into() } else { "Ctrl".into() }
-    } else if key == KEY_ESC {
-        "Esc".into()
-    } else if key == KEY_TAB {
-        "Tab".into()
-    } else if key == KEY_ENTER {
-        "↵".into()
-    } else if kb.shift && kb.page == 0 && key.chars().count() == 1 && key.chars().all(char::is_alphabetic) {
-        key.to_uppercase()
-    } else {
-        key.to_owned()
+    if let Some(ime) = kb.ime.as_ref() {
+        if kb.terminal {
+            ime.commit_text("\u{7f}");
+        } else {
+            ime.delete_before(&kb.field);
+        }
     }
 }
 
 fn apply_keyboard(ui: &QuickMenuWindow, kb: &WebKeyboard) {
-    let rows = keyboard_rows(kb);
-    let model = |row: &Vec<&'static str>| -> ModelRc<SharedString> {
-        /* The space bar is two keys wide (columns 4 and 5 of the bottom
-         * row): one key drawn twice as wide, keys after it one column on
-         * (quick_menu.slint). */
-        let labels: Vec<SharedString> = row
-            .iter()
-            .enumerate()
-            .filter(|(i, k)| !(**k == KEY_SPACE && *i > 0 && row[*i - 1] == KEY_SPACE))
-            .map(|(_, k)| key_label(ui, kb, k).into())
-            .collect();
-        ModelRc::from(Rc::new(VecModel::from(labels)))
-    };
-    ui.set_kb_row_zero(model(&rows[0]));
-    ui.set_kb_row_one(model(&rows[1]));
-    ui.set_kb_row_two(model(&rows[2]));
-    ui.set_kb_row_three(model(&rows[3]));
-    ui.set_kb_preview(if kb.terminal { kb.typed.clone() } else { kb.field.surrounding.clone() }.into());
-    ui.set_kb_mode_label(match kb.page {
-        1 => "123".into(),
-        2 => "#+=".into(),
-        _ => kb.layout.to_uppercase().into(),
+    let [a, b, c, d] = kb.keys.labels(&tr(ui, 697, "Done")).map(|row| {
+        ModelRc::from(Rc::new(VecModel::from(row.into_iter().map(SharedString::from).collect::<Vec<_>>())))
     });
+    ui.set_kb_row_zero(a);
+    ui.set_kb_row_one(b);
+    ui.set_kb_row_two(c);
+    ui.set_kb_row_three(d);
+    ui.set_kb_index(kb.keys.index);
+    ui.set_kb_has_shift(kb.keys.has_shift());
+    ui.set_kb_shift(kb.keys.shift);
+    ui.set_kb_caps(kb.keys.caps);
+    let text = if kb.terminal { &kb.typed } else { &kb.field.surrounding };
+    ui.set_kb_preview(text.into());
+    ui.set_kb_caret_prefix(if kb.terminal { text.as_str() } else { text.get(..kb.field.cursor).unwrap_or(text) }.into());
 }
 
 fn show_keyboard(ui: &QuickMenuWindow, kb: &mut WebKeyboard) {
@@ -5253,14 +5176,13 @@ fn show_keyboard(ui: &QuickMenuWindow, kb: &mut WebKeyboard) {
     ui.set_kb_terminal(kb.terminal);
     TERMINAL_SHEET.store(kb.terminal, std::sync::atomic::Ordering::SeqCst);
     kb.dismissed = false;
-    kb.page = 0;
-    kb.shift = false;
-    kb.ctrl = false;
     kb.typed.clear();
-    kb.layout = keyboard_layout();
+    kb.keys = keyboard::Keyboard::new(
+        if kb.terminal { keyboard::Kind::Terminal } else { keyboard::Kind::Text },
+        &keyboard_layout(),
+    );
     refresh_i18n(ui);
     refresh_hint_mapping(ui);
-    ui.set_kb_index(0);
     apply_keyboard(ui, kb);
     set_menu_capture(true);
 }
@@ -5274,37 +5196,12 @@ fn hide_keyboard(ui: &QuickMenuWindow, kb: &mut WebKeyboard) {
     set_menu_capture(false);
 }
 
-fn keyboard_move(ui: &QuickMenuWindow, kb: &WebKeyboard, dx: i32, dy: i32) {
-    let rows = keyboard_rows(kb);
-    let index = ui.get_kb_index();
-    let row = (index / 10 + dy).rem_euclid(4);
-    let keys = &rows[row as usize];
-    let len = keys.len() as i32;
-    let mut col = (index % 10).min(len - 1);
-    if dx != 0 {
-        /* The space bar is two keys wide: one step crosses it. */
-        let from_space = keys[col as usize] == KEY_SPACE;
-        col = (col + dx).rem_euclid(len);
-        if from_space && keys[col as usize] == KEY_SPACE {
-            col = (col + dx).rem_euclid(len);
-        }
-    }
-    /* Its second half is not drawn: the focus sits on the first. */
-    if col > 0 && keys[col as usize] == KEY_SPACE && keys[col as usize - 1] == KEY_SPACE {
-        col -= 1;
-    }
-    ui.set_kb_index(row * 10 + col);
-}
-
-/* One controller action while the keyboard is shown. Returns false when
- * the keyboard closed. */
+/* One controller action while the keyboard is shown: keyboard.rs says what
+ * it means, here it reaches the page's field or the terminal. Returns
+ * false when the keyboard closed. */
 fn keyboard_action(ui: &QuickMenuWindow, kb: &mut WebKeyboard, action: &str) -> bool {
-    match action {
-        "menu_up" => keyboard_move(ui, kb, 0, -1),
-        "menu_down" => keyboard_move(ui, kb, 0, 1),
-        "menu_left" => keyboard_move(ui, kb, -1, 0),
-        "menu_right" => keyboard_move(ui, kb, 1, 0),
-        "menu_back" => {
+    match kb.keys.button(action) {
+        Some(keyboard::Out::Close) => {
             kb.dismissed = true;
             hide_keyboard(ui, kb);
             if kb.terminal {
@@ -5313,104 +5210,42 @@ fn keyboard_action(ui: &QuickMenuWindow, kb: &mut WebKeyboard, action: &str) -> 
             }
             return false;
         }
-        /* Start: Enter in the terminal, Done in a page's field (as the
-         * system keyboard of Settings). */
-        "settings" if kb.terminal => {
-            terminal_type(ui, kb, "\r");
-            kb.typed.clear();
-            kb.ctrl = false;
-            apply_keyboard(ui, kb);
-        }
-        "settings" => {
+        Some(keyboard::Out::Done) => {
             kb.dismissed = true;
             hide_keyboard(ui, kb);
             return false;
         }
-        "face_north" if kb.terminal => {
-            terminal_type(ui, kb, "\u{7f}");
-            kb.typed.pop();
-            apply_keyboard(ui, kb);
+        Some(keyboard::Out::Delete) => keyboard_delete(kb),
+        /* The input method cannot move the cursor of a page's field; the
+         * terminal takes the arrow keys. */
+        Some(keyboard::Out::Cursor(by)) if kb.terminal => {
+            terminal_type(kb, if by < 0 { "\u{1b}[D" } else { "\u{1b}[C" });
+            kb.typed.clear();
         }
-        "face_north" => {
+        Some(keyboard::Out::Insert(text)) if kb.terminal => {
+            terminal_type(kb, &text);
+            if text == "\r" {
+                kb.typed.clear();
+            } else if !text.chars().any(char::is_control) {
+                kb.typed.push_str(&text);
+            }
+        }
+        Some(keyboard::Out::Insert(text)) => {
             if let Some(ime) = kb.ime.as_ref() {
-                ime.delete_before(&kb.field);
+                ime.commit_text(&text);
             }
         }
-        "menu_confirm" => {
-            let index = ui.get_kb_index();
-            let rows = keyboard_rows(kb);
-            let Some(key) = rows.get((index / 10) as usize).and_then(|r| r.get((index % 10) as usize)).copied() else {
-                return true;
-            };
-            match key {
-                KEY_DONE => {
-                    kb.dismissed = true;
-                    hide_keyboard(ui, kb);
-                    return false;
-                }
-                KEY_SHIFT => kb.shift = !kb.shift,
-                KEY_CTRL => kb.ctrl = !kb.ctrl,
-                KEY_ESC => terminal_type(ui, kb, "\u{1b}"),
-                KEY_TAB => terminal_type(ui, kb, "\t"),
-                KEY_ENTER => {
-                    terminal_type(ui, kb, "\r");
-                    kb.typed.clear();
-                }
-                KEY_BACKSPACE if kb.terminal => {
-                    terminal_type(ui, kb, "\u{7f}");
-                    kb.typed.pop();
-                }
-                KEY_NUMBERS => kb.page = 1,
-                KEY_SYMBOLS => kb.page = 2,
-                KEY_LETTERS => kb.page = 0,
-                KEY_BACKSPACE => {
-                    if let Some(ime) = kb.ime.as_ref() {
-                        ime.delete_before(&kb.field);
-                    }
-                }
-                _ if kb.terminal => {
-                    let text = if key == KEY_SPACE { " ".to_owned() } else { key_label(ui, kb, key) };
-                    let mut chars = text.chars();
-                    match (kb.ctrl, chars.next(), chars.next()) {
-                        /* Ctrl + a letter (or @ [ \ ] ^ _): the control
-                         * character, as a keyboard sends it. */
-                        (true, Some(c), None) if c.is_ascii_alphabetic() || "@[\\]^_".contains(c) => {
-                            let code = (c.to_ascii_uppercase() as u8) & 0x1f;
-                            terminal_type(ui, kb, &(code as char).to_string());
-                            kb.ctrl = false;
-                        }
-                        _ => {
-                            terminal_type(ui, kb, &text);
-                            kb.typed.push_str(&text);
-                            kb.ctrl = false;
-                        }
-                    }
-                    if kb.shift && kb.page == 0 && key != KEY_SPACE {
-                        kb.shift = false;
-                    }
-                }
-                _ => {
-                    let text = if key == KEY_SPACE { " ".to_owned() } else { key_label(ui, kb, key) };
-                    if let Some(ime) = kb.ime.as_ref() {
-                        ime.commit_text(&text);
-                    }
-                    /* One capital, like a phone keyboard. */
-                    if kb.shift && kb.page == 0 && key != KEY_SPACE {
-                        kb.shift = false;
-                    }
-                }
-            }
-            apply_keyboard(ui, kb);
-        }
-        _ => {}
+        Some(_) => {}
+        None => return true,
     }
+    apply_keyboard(ui, kb);
     true
 }
 
 /* Text (or a control character) straight to the terminal's shell: foot
  * writes the input method's commits to the terminal as they are. Only the
  * end of what was typed stays in the preview. */
-fn terminal_type(_ui: &QuickMenuWindow, kb: &mut WebKeyboard, text: &str) {
+fn terminal_type(kb: &mut WebKeyboard, text: &str) {
     if let Some(ime) = kb.ime.as_ref() {
         ime.commit_text(text);
     }

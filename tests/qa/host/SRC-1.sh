@@ -31,6 +31,9 @@ check "Saturn: the US/EU BIOS under the usual name is accepted (GitHub #43)" gre
 for k in fceumm_overscan_h_left fceumm_overscan_h_right nestopia_overscan_h_left nestopia_overscan_h_right; do
     check "NES: $k 8 for new and for existing users" bash -c "grep -qx '$k = \"8\"' package/nuubos/nuubos-emulation/src/retroarch-core-options.cfg && grep -q '|$k|0|8' package/nuubos/nuubos-emulation/src/core-option-updates.conf"
 done
+# The lid timer's text says what nuubos-systemd does (1 h since RC1, before 3).
+h="$(sed -n 's/^#define LID_DEEP_AFTER_S (\([0-9]*\) \* 3600)$/\1/p' package/nuubos/nuubos-system/src/systemd.c)"
+check "Lid closed: HyperSleep after ${h:-?} h, and every language says so" bash -c "[ -n '$h' ] && ! grep -h '^1495=' package/nuubos/nuubos-localization/src/i18n/*.lang | grep -vE '(^|[^0-9])$h([^0-9]|$)'"
 # A patch that two packages share is a relative link: legal-info keeps it dead,
 # the release needs the file (nightly 5: add-image.sh stopped there).
 check "Legal-info: patches shared by two packages become files" python3 -I - "$REPO" <<'PY'

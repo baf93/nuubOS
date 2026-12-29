@@ -130,6 +130,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | IMG-1 | N | version, build id and default update channel match the level being released |
 | IMG-2 | N | rootfs: every nuubOS daemon, init script and CLI present and executable; expected libretro cores list (diff against a committed list) |
 | IMG-3 | N | final rootfs (`rootfs.tar`): our overrides of upstream files survive a reinstall of that package (BlueZ `main.conf`, no `/etc/ssh`, no `S50lighttpd`), kernel interface names kept (`80-net-name-slot.rules` override), every NEEDED library of the target ELFs present |
+| IMG-4 | N | Device trees: each panel gets the reset level and the supply its driver asks for (GitHub #50) |
 | KER-1 | N | kernel config guards: KFENCE off, debug options off, required drivers built (list committed) |
 | KER-2 | N | kernel patches/DT: SDIO speed mode and other "known dangerous" settings match the committed expectation |
 | KER-3 | N | A 32-bit program with CP15 barriers runs, on the processor itself (`abi.cp15_barrier` = 2) |
@@ -213,6 +214,8 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | UI-2 | R | captures of the main screens compared to the ui-shot goldens of that resolution |
 | UI-3 | S | every Settings page and Quick Menu page on every resolution, manual visual pass |
 | UI-13 | N | Settings with the buttons (QA profile): Syncthing off and on again without the setup guide, the Beacon game opens, plays and closes |
+| UI-14 | N | One keyboard (QA profile): X, Y, L2/R2, Start and B do the same in Find a Game, the profile name and Game Details > Rename |
+| UI-15 | N | Files: L1/R1 move a screen of rows, stop at the ends, position chip (QA profile, nothing opened or changed) |
 
 ### Power and hardware (D + M)
 | ID | Level | Check |
@@ -241,6 +244,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | PORT-1 | R | portsd sandbox starts a harmless fixture port (shipped by the runner in a QA folder, removed after) |
 | PORT-2 | R | 32-bit ports: ERR armhf without the runtime, real runtime download (SourceForge), a 32-bit test program loads SDL2/EGL/GLES from it, unmounted after, removed (a user's runtime set aside and put back) |
 | PORT-3 | R | every port on the console, KOReader and the external applications: starts, draws a picture of its own (not Home's, not one colour), takes the D-pad, quits, Home is back |
+| PORT-5 | N | desktop OpenGL ports in 64 and 32 bit (`qa-gl`: shaders linked before the first draw, glBegin alone): right picture, 60 fps, no GPU fault; a port folder with thousands of files answers in time |
 | SCR-1 | N | scraper host test incl. failing sources (exists: `scraper.py`) |
 | MED-1 | S | media player: play a fixture video and audio file |
 | STR-1 | S | Moonlight/Steam Link/cast: daemons present; manual session on the maintainer's setup |

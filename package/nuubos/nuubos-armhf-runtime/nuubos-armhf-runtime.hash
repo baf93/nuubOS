@@ -1,2 +1,2 @@
 # tools/armhf-runtime/build.sh (runtime 2, ports-armhf.md)
-sha256  8567a734e59791df86924f37b8d52ef2cf5bf4d69f773021c95ec2606c63e624  nuubos-armhf-runtime-2.squashfs
+sha256  35d32cc37a649cd6981a4699cda770bca4c77226e7b5c21756a84d2125642060  nuubos-armhf-runtime-3.squashfs

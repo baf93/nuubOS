@@ -46,6 +46,12 @@ d=/roms/ports/qa-port
   ( export EGL_PLATFORM=surfaceless ) 2>/dev/null && echo "egl_platform=writable" || echo "egl_platform=pinned"
   # PortMaster's device_info runs libc itself for CFW_GLIBC: with the shim
   # preloaded it aborted ("aborting" became the glibc version).
+  # Two ports that did not start (Discord crathiin, 2026-12-25): a launcher
+  # that empties WAYLAND_DISPLAY, and Godot 4.7 without a compose table.
+  echo "wl=$(WAYLAND_DISPLAY= DISPLAY= python3 -c 'import os; print(os.environ["WAYLAND_DISPLAY"])')"
+  echo "compose=$(python3 -c 'import ctypes as c
+x = c.CDLL("libxkbcommon.so.0"); x.xkb_context_new.restype = x.xkb_compose_table_new_from_locale.restype = c.c_void_p
+print(int(bool(x.xkb_compose_table_new_from_locale(c.c_void_p(x.xkb_context_new(0)), b"C.UTF-8", 0))))' 2>/dev/null)"
   echo "glibc=$(/lib/libc.so.6 2>&1 | head -n 1 | awk '{print $NF}')"
   # PipeWire's pulse server for libpulse clients, in the sandbox's runtime dir.
   [ -S /run/user/pulse/native ] && echo "pulse=ok" || echo "pulse=missing"
@@ -130,6 +136,8 @@ check "mount helper: umount" grep -q '^umount=ok' <<<"$res"
 check "mount helper: squashfs image (read-only runtime)" grep -q '^squashfs=ok' <<<"$res"
 check "GL shim preloaded in the game session (bash-env.sh)" grep -q '^preload=shim' <<<"$res"
 check "EGL_PLATFORM pinned against late launcher exports" grep -q '^egl_platform=pinned' <<<"$res"
+check "an emptied WAYLAND_DISPLAY comes back (GLFW ports)" grep -qx "wl=wayland-0" <<<"$res"
+check "a compose table exists (Godot 4.6 and later)" grep -qx "compose=1" <<<"$res"
 check "libc runs under the GL shim (PortMaster CFW_GLIBC)" grep -q "^glibc=2\\.[0-9]" <<<"$res"
 check "pulse server socket in the session" grep -q '^pulse=ok' <<<"$res"
 check "compatibility libraries load by name (ld.so.cache)" grep -q '^compat=ok' <<<"$res"

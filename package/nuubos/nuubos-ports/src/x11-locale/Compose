@@ -1,0 +1,348 @@
+# nuubOS: accents typed with a dead key or the Compose key, for the programs
+# that ask libxkbcommon for a table and stop without one (Godot 4.6 and later
+# crash, GLFW reports an error). Latin letters only; made by script, Unicode data.
+<dead_grave> <space> : "`"
+<dead_grave> <dead_grave> : "`"
+<dead_grave> <A> : "À" U00C0
+<dead_grave> <a> : "à" U00E0
+<dead_grave> <E> : "È" U00C8
+<dead_grave> <e> : "è" U00E8
+<dead_grave> <I> : "Ì" U00CC
+<dead_grave> <i> : "ì" U00EC
+<dead_grave> <N> : "Ǹ" U01F8
+<dead_grave> <n> : "ǹ" U01F9
+<dead_grave> <O> : "Ò" U00D2
+<dead_grave> <o> : "ò" U00F2
+<dead_grave> <U> : "Ù" U00D9
+<dead_grave> <u> : "ù" U00F9
+<dead_grave> <W> : "Ẁ" U1E80
+<dead_grave> <w> : "ẁ" U1E81
+<dead_grave> <Y> : "Ỳ" U1EF2
+<dead_grave> <y> : "ỳ" U1EF3
+<dead_acute> <space> : "'"
+<dead_acute> <dead_acute> : "'"
+<dead_acute> <A> : "Á" U00C1
+<dead_acute> <a> : "á" U00E1
+<dead_acute> <C> : "Ć" U0106
+<dead_acute> <c> : "ć" U0107
+<dead_acute> <E> : "É" U00C9
+<dead_acute> <e> : "é" U00E9
+<dead_acute> <G> : "Ǵ" U01F4
+<dead_acute> <g> : "ǵ" U01F5
+<dead_acute> <I> : "Í" U00CD
+<dead_acute> <i> : "í" U00ED
+<dead_acute> <K> : "Ḱ" U1E30
+<dead_acute> <k> : "ḱ" U1E31
+<dead_acute> <L> : "Ĺ" U0139
+<dead_acute> <l> : "ĺ" U013A
+<dead_acute> <N> : "Ń" U0143
+<dead_acute> <n> : "ń" U0144
+<dead_acute> <O> : "Ó" U00D3
+<dead_acute> <o> : "ó" U00F3
+<dead_acute> <R> : "Ŕ" U0154
+<dead_acute> <r> : "ŕ" U0155
+<dead_acute> <S> : "Ś" U015A
+<dead_acute> <s> : "ś" U015B
+<dead_acute> <U> : "Ú" U00DA
+<dead_acute> <u> : "ú" U00FA
+<dead_acute> <W> : "Ẃ" U1E82
+<dead_acute> <w> : "ẃ" U1E83
+<dead_acute> <Y> : "Ý" U00DD
+<dead_acute> <y> : "ý" U00FD
+<dead_acute> <Z> : "Ź" U0179
+<dead_acute> <z> : "ź" U017A
+<dead_circumflex> <space> : "^"
+<dead_circumflex> <dead_circumflex> : "^"
+<dead_circumflex> <A> : "Â" U00C2
+<dead_circumflex> <a> : "â" U00E2
+<dead_circumflex> <C> : "Ĉ" U0108
+<dead_circumflex> <c> : "ĉ" U0109
+<dead_circumflex> <E> : "Ê" U00CA
+<dead_circumflex> <e> : "ê" U00EA
+<dead_circumflex> <G> : "Ĝ" U011C
+<dead_circumflex> <g> : "ĝ" U011D
+<dead_circumflex> <H> : "Ĥ" U0124
+<dead_circumflex> <h> : "ĥ" U0125
+<dead_circumflex> <I> : "Î" U00CE
+<dead_circumflex> <i> : "î" U00EE
+<dead_circumflex> <J> : "Ĵ" U0134
+<dead_circumflex> <j> : "ĵ" U0135
+<dead_circumflex> <O> : "Ô" U00D4
+<dead_circumflex> <o> : "ô" U00F4
+<dead_circumflex> <S> : "Ŝ" U015C
+<dead_circumflex> <s> : "ŝ" U015D
+<dead_circumflex> <U> : "Û" U00DB
+<dead_circumflex> <u> : "û" U00FB
+<dead_circumflex> <W> : "Ŵ" U0174
+<dead_circumflex> <w> : "ŵ" U0175
+<dead_circumflex> <Y> : "Ŷ" U0176
+<dead_circumflex> <y> : "ŷ" U0177
+<dead_circumflex> <Z> : "Ẑ" U1E90
+<dead_circumflex> <z> : "ẑ" U1E91
+<dead_tilde> <space> : "~"
+<dead_tilde> <dead_tilde> : "~"
+<dead_tilde> <A> : "Ã" U00C3
+<dead_tilde> <a> : "ã" U00E3
+<dead_tilde> <E> : "Ẽ" U1EBC
+<dead_tilde> <e> : "ẽ" U1EBD
+<dead_tilde> <I> : "Ĩ" U0128
+<dead_tilde> <i> : "ĩ" U0129
+<dead_tilde> <N> : "Ñ" U00D1
+<dead_tilde> <n> : "ñ" U00F1
+<dead_tilde> <O> : "Õ" U00D5
+<dead_tilde> <o> : "õ" U00F5
+<dead_tilde> <U> : "Ũ" U0168
+<dead_tilde> <u> : "ũ" U0169
+<dead_tilde> <Y> : "Ỹ" U1EF8
+<dead_tilde> <y> : "ỹ" U1EF9
+<dead_diaeresis> <space> : "\""
+<dead_diaeresis> <dead_diaeresis> : "\""
+<dead_diaeresis> <A> : "Ä" U00C4
+<dead_diaeresis> <a> : "ä" U00E4
+<dead_diaeresis> <E> : "Ë" U00CB
+<dead_diaeresis> <e> : "ë" U00EB
+<dead_diaeresis> <H> : "Ḧ" U1E26
+<dead_diaeresis> <h> : "ḧ" U1E27
+<dead_diaeresis> <I> : "Ï" U00CF
+<dead_diaeresis> <i> : "ï" U00EF
+<dead_diaeresis> <O> : "Ö" U00D6
+<dead_diaeresis> <o> : "ö" U00F6
+<dead_diaeresis> <t> : "ẗ" U1E97
+<dead_diaeresis> <U> : "Ü" U00DC
+<dead_diaeresis> <u> : "ü" U00FC
+<dead_diaeresis> <W> : "Ẅ" U1E84
+<dead_diaeresis> <w> : "ẅ" U1E85
+<dead_diaeresis> <Y> : "Ÿ" U0178
+<dead_diaeresis> <y> : "ÿ" U00FF
+<dead_cedilla> <space> : ","
+<dead_cedilla> <dead_cedilla> : ","
+<dead_cedilla> <C> : "Ç" U00C7
+<dead_cedilla> <c> : "ç" U00E7
+<dead_cedilla> <D> : "Ḑ" U1E10
+<dead_cedilla> <d> : "ḑ" U1E11
+<dead_cedilla> <E> : "Ȩ" U0228
+<dead_cedilla> <e> : "ȩ" U0229
+<dead_cedilla> <G> : "Ģ" U0122
+<dead_cedilla> <g> : "ģ" U0123
+<dead_cedilla> <H> : "Ḩ" U1E28
+<dead_cedilla> <h> : "ḩ" U1E29
+<dead_cedilla> <K> : "Ķ" U0136
+<dead_cedilla> <k> : "ķ" U0137
+<dead_cedilla> <L> : "Ļ" U013B
+<dead_cedilla> <l> : "ļ" U013C
+<dead_cedilla> <N> : "Ņ" U0145
+<dead_cedilla> <n> : "ņ" U0146
+<dead_cedilla> <R> : "Ŗ" U0156
+<dead_cedilla> <r> : "ŗ" U0157
+<dead_cedilla> <S> : "Ş" U015E
+<dead_cedilla> <s> : "ş" U015F
+<dead_cedilla> <T> : "Ţ" U0162
+<dead_cedilla> <t> : "ţ" U0163
+<dead_caron> <A> : "Ǎ" U01CD
+<dead_caron> <a> : "ǎ" U01CE
+<dead_caron> <C> : "Č" U010C
+<dead_caron> <c> : "č" U010D
+<dead_caron> <D> : "Ď" U010E
+<dead_caron> <d> : "ď" U010F
+<dead_caron> <E> : "Ě" U011A
+<dead_caron> <e> : "ě" U011B
+<dead_caron> <G> : "Ǧ" U01E6
+<dead_caron> <g> : "ǧ" U01E7
+<dead_caron> <H> : "Ȟ" U021E
+<dead_caron> <h> : "ȟ" U021F
+<dead_caron> <I> : "Ǐ" U01CF
+<dead_caron> <i> : "ǐ" U01D0
+<dead_caron> <j> : "ǰ" U01F0
+<dead_caron> <K> : "Ǩ" U01E8
+<dead_caron> <k> : "ǩ" U01E9
+<dead_caron> <L> : "Ľ" U013D
+<dead_caron> <l> : "ľ" U013E
+<dead_caron> <N> : "Ň" U0147
+<dead_caron> <n> : "ň" U0148
+<dead_caron> <O> : "Ǒ" U01D1
+<dead_caron> <o> : "ǒ" U01D2
+<dead_caron> <R> : "Ř" U0158
+<dead_caron> <r> : "ř" U0159
+<dead_caron> <S> : "Š" U0160
+<dead_caron> <s> : "š" U0161
+<dead_caron> <T> : "Ť" U0164
+<dead_caron> <t> : "ť" U0165
+<dead_caron> <U> : "Ǔ" U01D3
+<dead_caron> <u> : "ǔ" U01D4
+<dead_caron> <Z> : "Ž" U017D
+<dead_caron> <z> : "ž" U017E
+<dead_abovering> <space> : "°"
+<dead_abovering> <dead_abovering> : "°"
+<dead_abovering> <A> : "Å" U00C5
+<dead_abovering> <a> : "å" U00E5
+<dead_abovering> <U> : "Ů" U016E
+<dead_abovering> <u> : "ů" U016F
+<dead_abovering> <w> : "ẘ" U1E98
+<dead_abovering> <y> : "ẙ" U1E99
+<dead_doubleacute> <space> : "\""
+<dead_doubleacute> <dead_doubleacute> : "\""
+<dead_doubleacute> <O> : "Ő" U0150
+<dead_doubleacute> <o> : "ő" U0151
+<dead_doubleacute> <U> : "Ű" U0170
+<dead_doubleacute> <u> : "ű" U0171
+<dead_ogonek> <A> : "Ą" U0104
+<dead_ogonek> <a> : "ą" U0105
+<dead_ogonek> <E> : "Ę" U0118
+<dead_ogonek> <e> : "ę" U0119
+<dead_ogonek> <I> : "Į" U012E
+<dead_ogonek> <i> : "į" U012F
+<dead_ogonek> <O> : "Ǫ" U01EA
+<dead_ogonek> <o> : "ǫ" U01EB
+<dead_ogonek> <U> : "Ų" U0172
+<dead_ogonek> <u> : "ų" U0173
+<dead_breve> <A> : "Ă" U0102
+<dead_breve> <a> : "ă" U0103
+<dead_breve> <E> : "Ĕ" U0114
+<dead_breve> <e> : "ĕ" U0115
+<dead_breve> <G> : "Ğ" U011E
+<dead_breve> <g> : "ğ" U011F
+<dead_breve> <I> : "Ĭ" U012C
+<dead_breve> <i> : "ĭ" U012D
+<dead_breve> <O> : "Ŏ" U014E
+<dead_breve> <o> : "ŏ" U014F
+<dead_breve> <U> : "Ŭ" U016C
+<dead_breve> <u> : "ŭ" U016D
+<dead_abovedot> <A> : "Ȧ" U0226
+<dead_abovedot> <a> : "ȧ" U0227
+<dead_abovedot> <C> : "Ċ" U010A
+<dead_abovedot> <c> : "ċ" U010B
+<dead_abovedot> <D> : "Ḋ" U1E0A
+<dead_abovedot> <d> : "ḋ" U1E0B
+<dead_abovedot> <E> : "Ė" U0116
+<dead_abovedot> <e> : "ė" U0117
+<dead_abovedot> <G> : "Ġ" U0120
+<dead_abovedot> <g> : "ġ" U0121
+<dead_abovedot> <H> : "Ḣ" U1E22
+<dead_abovedot> <h> : "ḣ" U1E23
+<dead_abovedot> <I> : "İ" U0130
+<dead_abovedot> <N> : "Ṅ" U1E44
+<dead_abovedot> <n> : "ṅ" U1E45
+<dead_abovedot> <O> : "Ȯ" U022E
+<dead_abovedot> <o> : "ȯ" U022F
+<dead_abovedot> <R> : "Ṙ" U1E58
+<dead_abovedot> <r> : "ṙ" U1E59
+<dead_abovedot> <S> : "Ṡ" U1E60
+<dead_abovedot> <s> : "ṡ" U1E61
+<dead_abovedot> <T> : "Ṫ" U1E6A
+<dead_abovedot> <t> : "ṫ" U1E6B
+<dead_abovedot> <W> : "Ẇ" U1E86
+<dead_abovedot> <w> : "ẇ" U1E87
+<dead_abovedot> <Y> : "Ẏ" U1E8E
+<dead_abovedot> <y> : "ẏ" U1E8F
+<dead_abovedot> <Z> : "Ż" U017B
+<dead_abovedot> <z> : "ż" U017C
+<dead_macron> <A> : "Ā" U0100
+<dead_macron> <a> : "ā" U0101
+<dead_macron> <E> : "Ē" U0112
+<dead_macron> <e> : "ē" U0113
+<dead_macron> <G> : "Ḡ" U1E20
+<dead_macron> <g> : "ḡ" U1E21
+<dead_macron> <I> : "Ī" U012A
+<dead_macron> <i> : "ī" U012B
+<dead_macron> <O> : "Ō" U014C
+<dead_macron> <o> : "ō" U014D
+<dead_macron> <U> : "Ū" U016A
+<dead_macron> <u> : "ū" U016B
+<dead_macron> <Y> : "Ȳ" U0232
+<dead_macron> <y> : "ȳ" U0233
+<Multi_key> <grave> <A> : "À" U00C0
+<Multi_key> <grave> <a> : "à" U00E0
+<Multi_key> <grave> <E> : "È" U00C8
+<Multi_key> <grave> <e> : "è" U00E8
+<Multi_key> <grave> <I> : "Ì" U00CC
+<Multi_key> <grave> <i> : "ì" U00EC
+<Multi_key> <grave> <N> : "Ǹ" U01F8
+<Multi_key> <grave> <n> : "ǹ" U01F9
+<Multi_key> <grave> <O> : "Ò" U00D2
+<Multi_key> <grave> <o> : "ò" U00F2
+<Multi_key> <grave> <U> : "Ù" U00D9
+<Multi_key> <grave> <u> : "ù" U00F9
+<Multi_key> <grave> <Y> : "Ỳ" U1EF2
+<Multi_key> <grave> <y> : "ỳ" U1EF3
+<Multi_key> <apostrophe> <A> : "Á" U00C1
+<Multi_key> <apostrophe> <a> : "á" U00E1
+<Multi_key> <apostrophe> <C> : "Ć" U0106
+<Multi_key> <apostrophe> <c> : "ć" U0107
+<Multi_key> <apostrophe> <E> : "É" U00C9
+<Multi_key> <apostrophe> <e> : "é" U00E9
+<Multi_key> <apostrophe> <I> : "Í" U00CD
+<Multi_key> <apostrophe> <i> : "í" U00ED
+<Multi_key> <apostrophe> <N> : "Ń" U0143
+<Multi_key> <apostrophe> <n> : "ń" U0144
+<Multi_key> <apostrophe> <O> : "Ó" U00D3
+<Multi_key> <apostrophe> <o> : "ó" U00F3
+<Multi_key> <apostrophe> <S> : "Ś" U015A
+<Multi_key> <apostrophe> <s> : "ś" U015B
+<Multi_key> <apostrophe> <U> : "Ú" U00DA
+<Multi_key> <apostrophe> <u> : "ú" U00FA
+<Multi_key> <apostrophe> <Y> : "Ý" U00DD
+<Multi_key> <apostrophe> <y> : "ý" U00FD
+<Multi_key> <asciicircum> <A> : "Â" U00C2
+<Multi_key> <asciicircum> <a> : "â" U00E2
+<Multi_key> <asciicircum> <C> : "Ĉ" U0108
+<Multi_key> <asciicircum> <c> : "ĉ" U0109
+<Multi_key> <asciicircum> <E> : "Ê" U00CA
+<Multi_key> <asciicircum> <e> : "ê" U00EA
+<Multi_key> <asciicircum> <I> : "Î" U00CE
+<Multi_key> <asciicircum> <i> : "î" U00EE
+<Multi_key> <asciicircum> <O> : "Ô" U00D4
+<Multi_key> <asciicircum> <o> : "ô" U00F4
+<Multi_key> <asciicircum> <S> : "Ŝ" U015C
+<Multi_key> <asciicircum> <s> : "ŝ" U015D
+<Multi_key> <asciicircum> <U> : "Û" U00DB
+<Multi_key> <asciicircum> <u> : "û" U00FB
+<Multi_key> <asciicircum> <Y> : "Ŷ" U0176
+<Multi_key> <asciicircum> <y> : "ŷ" U0177
+<Multi_key> <asciitilde> <A> : "Ã" U00C3
+<Multi_key> <asciitilde> <a> : "ã" U00E3
+<Multi_key> <asciitilde> <E> : "Ẽ" U1EBC
+<Multi_key> <asciitilde> <e> : "ẽ" U1EBD
+<Multi_key> <asciitilde> <I> : "Ĩ" U0128
+<Multi_key> <asciitilde> <i> : "ĩ" U0129
+<Multi_key> <asciitilde> <N> : "Ñ" U00D1
+<Multi_key> <asciitilde> <n> : "ñ" U00F1
+<Multi_key> <asciitilde> <O> : "Õ" U00D5
+<Multi_key> <asciitilde> <o> : "õ" U00F5
+<Multi_key> <asciitilde> <U> : "Ũ" U0168
+<Multi_key> <asciitilde> <u> : "ũ" U0169
+<Multi_key> <asciitilde> <Y> : "Ỹ" U1EF8
+<Multi_key> <asciitilde> <y> : "ỹ" U1EF9
+<Multi_key> <quotedbl> <A> : "Ä" U00C4
+<Multi_key> <quotedbl> <a> : "ä" U00E4
+<Multi_key> <quotedbl> <E> : "Ë" U00CB
+<Multi_key> <quotedbl> <e> : "ë" U00EB
+<Multi_key> <quotedbl> <I> : "Ï" U00CF
+<Multi_key> <quotedbl> <i> : "ï" U00EF
+<Multi_key> <quotedbl> <O> : "Ö" U00D6
+<Multi_key> <quotedbl> <o> : "ö" U00F6
+<Multi_key> <quotedbl> <U> : "Ü" U00DC
+<Multi_key> <quotedbl> <u> : "ü" U00FC
+<Multi_key> <quotedbl> <Y> : "Ÿ" U0178
+<Multi_key> <quotedbl> <y> : "ÿ" U00FF
+<Multi_key> <comma> <C> : "Ç" U00C7
+<Multi_key> <comma> <c> : "ç" U00E7
+<Multi_key> <comma> <E> : "Ȩ" U0228
+<Multi_key> <comma> <e> : "ȩ" U0229
+<Multi_key> <comma> <N> : "Ņ" U0145
+<Multi_key> <comma> <n> : "ņ" U0146
+<Multi_key> <comma> <S> : "Ş" U015E
+<Multi_key> <comma> <s> : "ş" U015F
+<Multi_key> <s> <s> : "ß" U00DF
+<Multi_key> <a> <e> : "æ" U00E6
+<Multi_key> <A> <E> : "Æ" U00C6
+<Multi_key> <o> <e> : "œ" U0153
+<Multi_key> <O> <E> : "Œ" U0152
+<Multi_key> <slash> <o> : "ø" U00F8
+<Multi_key> <slash> <O> : "Ø" U00D8
+<Multi_key> <o> <a> : "å" U00E5
+<Multi_key> <o> <A> : "Å" U00C5
+<Multi_key> <C> <equal> : "€" U20AC
+<Multi_key> <exclam> <exclam> : "¡" U00A1
+<Multi_key> <question> <question> : "¿" U00BF
+<Multi_key> <less> <less> : "«" U00AB
+<Multi_key> <greater> <greater> : "»" U00BB

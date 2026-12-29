@@ -2235,7 +2235,11 @@ fn launch_external_app(ui: &HomeWindow, id: String) {
 
 pub(crate) fn ports_command(command: &str) -> std::io::Result<String> {
     let mut stream = UnixStream::connect(PORTS_SOCKET)?;
-    stream.set_read_timeout(Some(Duration::from_secs(8)))?;
+    /* A start answers once portsd has looked through the port's folder: on a
+     * slow card with thousands of files that is more than a moment, and a
+     * port that starts must not be called failed. */
+    let wait = if command.starts_with("LAUNCH") { 30 } else { 8 };
+    stream.set_read_timeout(Some(Duration::from_secs(wait)))?;
     stream.write_all(command.as_bytes())?;
     stream.write_all(b"\n")?;
     let mut reply = String::new();

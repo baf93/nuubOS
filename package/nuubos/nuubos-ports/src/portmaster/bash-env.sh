@@ -44,3 +44,11 @@ esac
 if [ -z "${NUUBOS_SHIM_DESKTOP_GL:-}" ] && grep -q '^runtime="pyxel_' "$0" 2>/dev/null; then
   export NUUBOS_SHIM_DESKTOP_GL=0
 fi
+# Java ports on GLFW (libGDX: Shattered Pixel Dungeon, 2026-12-28) ask for
+# desktop GL and draw nothing through the shim's desktop identity either. Their
+# launchers empty WAYLAND_DISPLAY (put back by the shim); SDL ones such as
+# Mindustry do not and keep the default.
+if [ -z "${NUUBOS_SHIM_DESKTOP_GL:-}" ] && grep -q '^java_runtime=' "$0" 2>/dev/null &&
+   grep -q 'WAYLAND_DISPLAY= ' "$0" 2>/dev/null; then
+  export NUUBOS_SHIM_DESKTOP_GL=0
+fi

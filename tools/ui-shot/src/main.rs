@@ -569,15 +569,25 @@ fn quick_menu(win: &Rc<MinimalSoftwareWindow>) {
         ModelRc::from(Rc::new(VecModel::from(keys.iter().map(|k| SharedString::from(*k)).collect::<Vec<_>>())))
     };
     qm.set_kb_row_zero(row(&["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"]));
-    qm.set_kb_row_one(row(&["a", "s", "d", "f", "g", "h", "j", "k", "l", "'"]));
-    qm.set_kb_row_two(row(&["⇧", "z", "x", "c", "v", "b", "n", "m", ",", "?"]));
-    qm.set_kb_row_three(row(&["123", "#+=", "@", "/", "␣", "␣", ".", "-", "⌫", "Done"]));
+    qm.set_kb_row_one(row(&["a", "s", "d", "f", "g", "h", "j", "k", "l", "⌫"]));
+    qm.set_kb_row_two(row(&["z", "x", "c", "v", "b", "n", "m", ".", "-", "_"]));
+    qm.set_kb_row_three(row(&["⇧", "123", "#+=", "@", "/", ":", ";", "'", "␣", "Done"]));
     qm.set_kb_preview("nuubos handheld".into());
-    qm.set_kb_mode_label("QWERTY".into());
+    qm.set_kb_caret_prefix("nuubos handheld".into());
     qm.set_kb_index(14);
     for w in [640u32, 720, 1280] {
         shot(win, w, 270, "qm_keyboard");
     }
+    /* The terminal's: shell keys, Caps Lock on. */
+    qm.set_kb_terminal(true);
+    qm.set_kb_shift(true); qm.set_kb_caps(true);
+    qm.set_kb_row_three(row(&["⇧", "123", "#+=", "Ctrl", "/", ":", "|", "'", "␣", "↵"]));
+    qm.set_kb_preview("ls -la".into()); qm.set_kb_caret_prefix("ls -la".into());
+    for w in [640u32, 720, 1280] {
+        shot(win, w, 270, "qm_keyboard_terminal");
+    }
+    qm.set_kb_terminal(false);
+    qm.set_kb_shift(false); qm.set_kb_caps(false);
     qm.set_surface_mode(0);
     qm.set_menu_panel_visible(true);
     qm.set_switch_user_visible(true);
@@ -885,14 +895,15 @@ fn main() {
                 ModelRc::from(Rc::new(VecModel::from(keys.iter().map(|k| SharedString::from(*k)).collect::<Vec<_>>())))
             };
             ui.set_keyboard_return_view(2);
-            ui.set_keyboard_row_zero(row(&["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]));
-            ui.set_keyboard_row_one(row(&["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"]));
-            ui.set_keyboard_row_two(row(&["a", "s", "d", "f", "g", "h", "j", "k", "l", "⌫"]));
-            ui.set_keyboard_row_three(row(&["⇧", "z", "x", "c", "v", "b", "n", "m", "Space", "Done"]));
+            ui.set_keyboard_row_zero(row(&["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"]));
+            ui.set_keyboard_row_one(row(&["a", "s", "d", "f", "g", "h", "j", "k", "l", "⌫"]));
+            ui.set_keyboard_row_two(row(&["z", "x", "c", "v", "b", "n", "m", ".", "-", "_"]));
+            ui.set_keyboard_row_three(row(&["⇧", "123", "#+=", "@", "/", ":", ";", "'", "␣", &s(ui, 697)]));
             ui.set_keyboard_title(format!("{} • MyHome-5G", s(ui, 172)).into());
             ui.set_keyboard_value("nuubos handheld".into());
+            ui.set_keyboard_shown_text("nuubos handheld".into()); ui.set_keyboard_caret_prefix("nuubos hand".into());
             ui.set_keyboard_index(14);
-            ui.set_keyboard_input_kind("password".into()); ui.set_keyboard_page(0);
+            ui.set_keyboard_input_kind("password".into());
             ui.set_launch_open(false); ui.set_settings_open(true); ui.set_settings_selected_index(1);
             ui.set_settings_view(6);
         })),
@@ -903,13 +914,14 @@ fn main() {
             };
             ui.set_settings_open(true); ui.set_settings_selected_index(3);
             ui.set_keyboard_row_zero(row(&["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"]));
-            ui.set_keyboard_row_one(row(&["A", "S", "D", "F", "G", "H", "J", "K", "L", "Back"]));
+            ui.set_keyboard_row_one(row(&["A", "S", "D", "F", "G", "H", "J", "K", "L", "⌫"]));
             ui.set_keyboard_row_two(row(&["Z", "X", "C", "V", "B", "N", "M", ".", "-", "_"]));
-            ui.set_keyboard_row_three(row(&["Shift", "123", "SYM", "@", "/", ":", ";", "'", "Space", "Done"]));
+            ui.set_keyboard_row_three(row(&["⇧", "123", "#+=", "@", "/", ":", ";", "'", "␣", &s(ui, 697)]));
             ui.set_keyboard_title(s(ui, 172).into());
-            ui.set_keyboard_input_kind("password".into()); ui.set_keyboard_secret(true); ui.set_keyboard_page(0);
+            ui.set_keyboard_input_kind("password".into()); ui.set_keyboard_secret(true);
             ui.set_keyboard_shift(true); ui.set_keyboard_caps(true);
             ui.set_keyboard_value("Secret".into());
+            ui.set_keyboard_shown_text("●●●●●●".into()); ui.set_keyboard_caret_prefix("●●●●●●".into());
             ui.set_keyboard_index(30);
             ui.set_settings_view(6);
         })),
@@ -1977,7 +1989,14 @@ fn main() {
     })));
     scenes.push(("home_find_results", Box::new(|ui| { ui.set_find_zone(2); ui.set_find_result_index(1); })));
     scenes.push(("home_find_surprise", Box::new(|ui| { ui.set_find_zone(3); ui.set_find_surprise_index(0); })));
-    scenes.push(("home_apps", Box::new(|ui| { ui.set_find_open(false); ui.set_home_sheet_open(false); ui.set_home_row(3); ui.set_home_apps_index(0); ui.set_library_scanning(true); ui.set_library_scan_told(true); })));
+    /* The one keyboard over Find a Game: same keys, same hints. */
+    scenes.push(("keyboard_find", Box::new(|ui| {
+        ui.set_find_zone(0); ui.set_settings_view(6);
+        ui.set_keyboard_title(s(ui, 831).into()); ui.set_keyboard_input_kind("text".into());
+        ui.set_keyboard_value("mario".into());
+        ui.set_keyboard_shown_text("mario".into()); ui.set_keyboard_caret_prefix("mario".into());
+    })));
+    scenes.push(("home_apps", Box::new(|ui| { ui.set_settings_view(0); ui.set_find_open(false); ui.set_home_sheet_open(false); ui.set_home_row(3); ui.set_home_apps_index(0); ui.set_library_scanning(true); ui.set_library_scan_told(true); })));
     scenes.push(("home_apps_notice", Box::new(|ui| {
         ui.set_library_scanning(false); ui.set_library_scan_told(false);
         ui.set_home_notice(ui.get_i18n_strings().row_data(411).unwrap_or_default());

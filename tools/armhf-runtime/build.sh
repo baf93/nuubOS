@@ -21,7 +21,7 @@
 # (package/nuubos/nuubos-ports, ARMHF_RUNTIME_*); tools/armhf-runtime/publish.sh
 # puts the files on SourceForge.
 set -euo pipefail
-RUNTIME_VERSION=2
+RUNTIME_VERSION=3
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 LOCK="$HERE/packages.lock"

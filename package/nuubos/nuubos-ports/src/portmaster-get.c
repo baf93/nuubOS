@@ -66,7 +66,7 @@
  * name and SHA-256 come from nuubos-ports.mk. Kept as one squashfs file in
  * <root>/.nuubos, mounted read-only by nuubos-portsd for port sessions. */
 #ifndef ARMHF_RUNTIME_FILE
-#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-2.squashfs"
+#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-3.squashfs"
 #endif
 #ifndef ARMHF_RUNTIME_SHA256
 #define ARMHF_RUNTIME_SHA256 ""

@@ -265,7 +265,11 @@ logs_dir()
         tail -n 2000 "$R/state/diagnostics/errors.log" | redact > "$1/logs/errors.log"
     fi
     # Battery log (statusd, one line a minute; community rundowns for the
-    # voltage curve per model, user decision 2026-12-17).
+    # voltage curve per model, user decision 2026-12-17). statusd holds the
+    # last minutes in RAM: SIGUSR2 writes them.
+    if [ -z "$R" ] && [ -r /run/nuubos/statusd.pid ]; then
+        kill -USR2 "$(cat /run/nuubos/statusd.pid)" 2>/dev/null && sleep 0.2
+    fi
     for f in "$R"/userdata/.nuubos/logs/battery.csv "$R"/userdata/.nuubos/logs/battery.csv.1; do
         [ -f "$f" ] || continue
         mkdir -p "$1/logs"

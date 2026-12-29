@@ -75,6 +75,28 @@ pointer after `realloc`, in-place widening over unread input indices;
 reading it; `GL_GENERATE_MIPMAP` never ran (`ff_has_mipmap_id(0)`);
 `ensure_scratch_key` raced between threads (now `pthread_once`).
 
+## Unbound block (2026-12-29, Shovel Knight on Reddit)
+Translated shaders read legacy state from the `ShimFF` UBO. It was created at
+the first `glUseProgram` or the first draw after a state change, and its binding
+point (`max_ubo_bindings - 1`) was known only then:
+- programs linked before that kept point 0, where nothing is bound. Only those
+  with a legacy attribute were put right in `glUseProgram`: a game that links all
+  its shaders while it loads drew from address 0;
+- a program that draws with every state at its default (`glBegin` alone) never
+  got a UBO at all (`ff_sync` returned on "not dirty").
+
+On Panfrost: `Unhandled Page fault ... JOB_BUS_FAULT`, then `gpu sched timeout`,
+500 ms a frame (4 fps). Now `ff_sync` creates it whenever it is missing, and
+`glLinkProgram` asks for it. The internal glBegin program declared a 14 KB block
+over the 3.8 KB buffer (undefined): only the matrix now. Limits asked at the start
+on a context below ES 3.1 left GL_INVALID_ENUM for the game: cleared. In 32 and
+64 bit alike. Test PORT-5 (`tests/qa/device/qa-gl.c`).
+
+How to look at an x86 port without the game (box86, gl4es redirect): a small i386
+SDL2 + GL program (`gcc -m32` in an ubuntu:22.04 container) under the game's file
+name. Checked that way with Shovel Knight's own launcher: 4 -> 60 fps, picture
+right. The real game was not at hand.
+
 ## doukutsu-rs (2026-12-12, WhatPriceLJN's black screen on 1.0.0)
 - 1.0.0 (no shim): the launcher points SDL at the bundled gl4es, whose desktop
   GL path draws black on nuubOS (sound and input work).
