@@ -220,6 +220,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | UI-13 | N | Settings with the buttons (QA profile): Syncthing off and on again without the setup guide, the Beacon game opens, plays and closes |
 | UI-14 | N | One keyboard (QA profile): X, Y, L2/R2, Start and B do the same in Find a Game, the profile name and Game Details > Rename |
 | UI-15 | N | Files: L1/R1 move a screen of rows, stop at the ends, position chip (QA profile, nothing opened or changed) |
+| UI-16 | N | Netplay: a game joined (a stand-in host on the console, `netplay-host`) opens with its cover, also one that is not on Home (user, 2026-12-29) |
 
 ### Power and hardware (D + M)
 | ID | Level | Check |

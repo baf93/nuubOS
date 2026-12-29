@@ -1966,6 +1966,8 @@ const LAUNCH_SCREEN_TIMEOUT_MS: u64 = 60_000;
 thread_local! {
     /* Closes the loading screen if no session ever starts. */
     static LAUNCH_TIMER: Timer = Timer::default();
+    /* The game on the loading screen. */
+    static LAUNCH_ID: RefCell<String> = RefCell::default();
 }
 
 /* Wait for Sync After Sleep (user request 2026-12-19): a game started
@@ -1987,7 +1989,8 @@ thread_local! {
 }
 
 /* Loading screen for the game being launched, from the card Home shows
- * for it (Recently Played, the open grid, else a title-only screen). */
+ * for it (Recently Played, the open grid); what no card has (a netplay game
+ * joined, a cover not read yet) comes from the library a moment later. */
 fn show_launch_screen(ui: &HomeWindow, id: &str) {
     let card = [ui.get_home_recent(), ui.get_library_games()]
         .into_iter()
@@ -2008,9 +2011,50 @@ fn show_launch_screen(ui: &HomeWindow, id: &str) {
             ui.set_launch_has_cover(false);
         }
     }
+    LAUNCH_ID.with(|l| *l.borrow_mut() = id.to_owned());
+    if !ui.get_launch_has_cover() {
+        fill_launch_screen(ui, id.to_owned());
+    }
     ui.set_launch_busy(true);
     ui.set_launch_open(true);
     arm_launch_timer(ui);
+}
+
+/* The opening screen still shows this game. */
+fn launching(ui: &HomeWindow, id: &str) -> bool {
+    ui.get_launch_open() && LAUNCH_ID.with(|l| *l.borrow() == id)
+}
+
+/* The loading screen from libraryd's DETAILS: the title and the system at
+ * once, then the cover, read and shaped off the UI thread. */
+fn fill_launch_screen(ui: &HomeWindow, id: String) {
+    let weak = ui.as_weak();
+    let target = cover_target(ui, false);
+    let radius = crate::themes::cover_radius(ui.window().scale_factor(), target, 0.06);
+    thread::spawn(move || {
+        let reply = library_command(&format!("DETAILS\t{id}")).unwrap_or_default();
+        let Some(game) = reply.lines().find_map(|l| l.strip_prefix("game=")).and_then(parse_game) else { return };
+        let path = game.cover.clone();
+        let (w, i) = (weak.clone(), id.clone());
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = w.upgrade().filter(|ui| launching(ui, &i)) else { return };
+            let snap = STATE.with(|st| st.borrow().snap.clone());
+            let (system, _, accent) = system_lookup(&snap, &game.system);
+            ui.set_launch_title(game.title.into());
+            ui.set_launch_system(system.into());
+            ui.set_launch_accent(accent);
+        });
+        if path.is_empty() {
+            return;
+        }
+        let Some(cover) = Image::load_from_path(std::path::Path::new(&path)).ok()
+            .and_then(|i| shape_cover(&i, target, radius)) else { return };
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade().filter(|ui| launching(ui, &id)) else { return };
+            ui.set_launch_cover(Image::from_rgba8_premultiplied(cover.0));
+            ui.set_launch_has_cover(true);
+        });
+    });
 }
 
 fn arm_launch_timer(ui: &HomeWindow) {
