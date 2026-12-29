@@ -16,6 +16,8 @@
 #                      is announced once with a notification
 #                      ; then the bootloader this system ships is written
 #                      to SD1 when it differs (see bootloader below)
+#   up                 nuubUI is ready in safe mode: the start counts, nothing is
+#                      decided about an update
 #   status             slot= pending= trying= result= battery=ok|low|absent end=1
 #
 # An installation needs the battery above MIN_BATTERY % (user request
@@ -52,12 +54,17 @@ MIN_BATTERY_BOOTLOADER=20
 BATTERY_DIR="${NUUBOS_BATTERY_DIR:-/sys/class/power_supply}"
 STATUS_STATE="${NUUBOS_STATUS_STATE:-/run/nuubos/statusd.state}"
 MOUNT_DIR=/run/nuubos/update
+# Only on platforms that do not start through our U-Boot: it keeps each
+# slot's kernel where that start finds it, and hears that the start went well.
+PLATFORM_BOOT="${NUUBOS_PLATFORM_BOOT:-/usr/lib/nuubos/platform-boot}"
 # SPL + TF-A + U-Boot as flashed by genimage (offset 8 KiB, before p1 at
 # 1 MiB); NUUBOS_TEST_DISK replaces SD1 with a file.
 BOOTLOADER="$R/usr/share/nuubos/bootloader/u-boot-sunxi-with-spl.bin"
 BOOTLOADER_OFFSET_KB=8
 
 . "${NUUBOS_PARTITIONS:-/usr/lib/nuubos/partitions.sh}"
+
+platform_boot() { [ ! -x "$PLATFORM_BOOT" ] || "$PLATFORM_BOOT" "$@"; }
 
 log() { echo "nuubos-update: $*" >&2; }
 
@@ -87,7 +94,7 @@ slot_device()
     elif [ "$1" = b ]; then
         nuubos_partition "$NUUBOS_PART_SLOT_B"
     else
-        nuubos_partition 1
+        nuubos_partition "$NUUBOS_PART_SLOT_A"
     fi
 }
 
@@ -116,11 +123,15 @@ sheets_for()
     "$SCRAPER" unpack >/dev/null 2>&1 && log "sheets unpacked for an older system" || log "sheets not unpacked"
 }
 
-# Per-device files kept on the system slot that the new one starts with.
+# DEVICE SLOT: per-device files kept on the system slot that the new one starts
+# with, and its kernel (2 = not written, the slot cannot start).
 carry_over()
 {
+    KERNEL=0
     if [ -n "${NUUBOS_TEST_SLOTS:-}" ]; then
-        [ -z "${NUUBOS_TEST_SLOT_DIR:-}" ] || sheets_for "$NUUBOS_TEST_SLOT_DIR"
+        [ -n "${NUUBOS_TEST_SLOT_DIR:-}" ] || return 0
+        sheets_for "$NUUBOS_TEST_SLOT_DIR"
+        platform_boot slot "$NUUBOS_TEST_SLOT_DIR" "$2" || return 2
         return 0
     fi
     dir="$MOUNT_DIR/slot"
@@ -129,8 +140,10 @@ carry_over()
     for f in etc/nuubos/splash.palette; do
         [ -f "/$f" ] && cp -p "/$f" "$dir/$f"
     done
+    platform_boot slot "$dir" "$2" || KERNEL=2
     sync
-    umount "$dir"
+    umount "$dir" || [ "$KERNEL" = 2 ] || return 1
+    return "$KERNEL"
 }
 
 # DIR of the power supplies is the console's battery, not a controller's.
@@ -216,7 +229,12 @@ install()
     [ -n "${NUUBOS_JOB_ID:-}" ] && echo "@progress 0"
     pre_backup
     step 15 100 keep "$UPDATECTL" write "$dev" || return 1
-    carry_over "$dev" || log "per-device files not carried over"
+    carry_over "$dev" "$target"
+    case $? in
+        0) ;;
+        2) echo "@error storage"; return 1 ;;
+        *) log "per-device files not carried over" ;;
+    esac
     state_set target "$target" && state_set pending 1 || { echo "@error storage"; return 1; }
     sync
     log "slot $target installed, tried on the next restart"
@@ -378,6 +396,7 @@ confirm()
         sync
         log "slot $running kept"
     fi
+    platform_boot confirm || log "start files on the card not updated"
     announce
     bootloader || log "bootloader update failed"
     echo OK
@@ -391,11 +410,12 @@ case "${1:-}" in
         ;;
     boot) boot ;;
     confirm) confirm ;;
+    up) platform_boot up ;;
     status)
         battery=ok; battery_ok || battery=low
         battery_absent && battery=absent
         printf 'slot=%s\npending=%s\ntrying=%s\nresult=%s\nbattery=%s\nend=1\n' \
             "$(running_slot)" "$(state_get pending || echo 0)" "$(state_get trying)" "$(state_get result)" "$battery"
         ;;
-    *) echo "Usage: nuubos-update-apply install [restart]|apply [ACTION]|boot|confirm|status" >&2; exit 2 ;;
+    *) echo "Usage: nuubos-update-apply install [restart]|apply [ACTION]|boot|confirm|up|status" >&2; exit 2 ;;
 esac

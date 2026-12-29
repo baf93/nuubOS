@@ -19,7 +19,7 @@ new()
 prog() { mkdir -p "$T/proc/$1"; echo "$2" > "$T/proc/$1/comm"; printf '%s' "${3-/bin/$2}" > "$T/proc/$1/cmdline"; }
 go()
 (
-	export NUUBOS_PROC="$T/proc" NUUBOS_INITD="$T/init" NUUBOS_RUN="$T/run"
+	export NUUBOS_PROC="$T/proc" NUUBOS_INITD="$T/init" NUUBOS_RUN="$T/run" NUUBOS_PLATFORM_BOOT="$T/platform-boot"
 	kill() { SIG="$1"; shift; echo "$SIG $*" >> "$T/log"; for p; do [ "$SIG" = -TERM ] && [ "$p" = "$DEAF" ] || rm -rf "${T:?}/proc/$p"; done; }
 	umount() { echo "umount $*" >> "$T/log"; }
 	C=1000; sleep() { C=$((C + 2)); echo "${C%??}.${C#??} 5.00" > "$T/proc/uptime"; }
@@ -44,5 +44,10 @@ ck "nobody keeps the picture: Home ends too" "$(has "-TERM 32 40 41 50")" 1
 new; DEAF=41; go; DEAF=; ck "one that does not end" "$(has "-KILL 41")" 1
 new; echo "/dev/x /state ext4 rw 0 0" > "$T/proc/mounts"; go; ck "STATE in use: init goes on" "$(grep -c '^end' "$T/log")" 0
 new; rm "$T/run/shutdown-mode"; go; ck "not asked by us: init goes on" "$(grep -c '^end' "$T/log")" 0
+# A platform that starts its next kernel itself.
+printf '#!/bin/sh\necho "direct $1" >> "%s"\n[ ! -e "%s/no-$1" ]\n' "$T/log" "$T" > "$T/platform-boot"; chmod +x "$T/platform-boot"
+new; go; ck "restart into the next kernel" "$(tail -5 "$T/log" | tr '\n' ',')" "direct load,sync,umount -a -r,direct go,end reboot,"
+: > "$T/no-load"; new; go; ck "it cannot: the usual way" "$(tail -4 "$T/log" | tr '\n' ',')" "direct load,sync,umount -a -r,end reboot,"
+new; echo poweroff > "$T/run/shutdown-mode"; go; ck "power off is not concerned" "$(grep -c direct "$T/log")" 0
 [ "$FAIL" = 0 ] && echo "[PASS] rck"
 exit "$FAIL"

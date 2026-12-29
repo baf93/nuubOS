@@ -1,0 +1,6 @@
+config BR2_PACKAGE_NUUBOS_KEXEC
+	bool "nuubOS restart into a kernel (32-bit SigmaStar)"
+	depends on BR2_arm
+	help
+	  Restarts straight into a kernel, for consoles whose start goes
+	  through the maker's system (platform-boot).

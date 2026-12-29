@@ -7,12 +7,13 @@
 # Then the scripts with something to do on the card, the file systems, and the
 # end: init would only wait another second or two.
 #
-# NUUBOS_PROC, NUUBOS_INITD, NUUBOS_RUN: for the host test, which reads this
+# NUUBOS_PROC, NUUBOS_INITD, NUUBOS_RUN, NUUBOS_PLATFORM_BOOT: for the host test, which reads this
 # file with its own kill, umount and end_now.
 
 PROC="${NUUBOS_PROC:-/proc}"
 INITD="${NUUBOS_INITD:-/etc/init.d}"
 RUN="${NUUBOS_RUN:-/run/nuubos}"
+PLATFORM_BOOT="${NUUBOS_PLATFORM_BOOT:-/usr/lib/nuubos/platform-boot}"
 
 # The programs with one of these names (a|b), "*" = all but this script, init and who
 # keeps the last picture on the screen (nuubos-lifecycle-finalize), and those
@@ -102,10 +103,15 @@ end_programs '*' 20
 
 MODE=""
 read -r MODE < "$RUN/shutdown-mode" 2>/dev/null
+# Where our U-Boot does not start the console, a restart goes straight to the
+# next kernel; when that is not possible, the usual way.
+DIRECT=""
+[ "$MODE" != reboot ] || [ ! -x "$PLATFORM_BOOT" ] || ! "$PLATFORM_BOOT" load || DIRECT=1
 sync
 umount -a -r 2>/dev/null
 # STATE still in use: init's own way.
 ! grep -q ' /state ' "$PROC/mounts" || exit 0
+[ -z "$DIRECT" ] || "$PLATFORM_BOOT" go
 case "$MODE" in
 	reboot|poweroff) end_now "$MODE" ;;
 esac

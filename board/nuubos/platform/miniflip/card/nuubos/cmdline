@@ -1,0 +1,1 @@
+rootfstype=ext4 rootwait rw rootflags=inode_readahead_blks=1 quiet loglevel=3 vt.global_cursor_default=0 panic=10 fbcon=map:1 init=/usr/sbin/nuubos-first

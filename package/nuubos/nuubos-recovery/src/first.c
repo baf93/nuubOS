@@ -137,7 +137,8 @@ static int clean_ext4(const char *path)
 	       !orphan && !errors && ((int16_t)most <= 0 || mounts < most);
 }
 
-/* The running slot is p1 or p5 of the card, STATE its p3 (partitions.sh). */
+/* The running slot is p1 (p2 on some platforms) or p5 of the card, STATE its p3
+ * (partitions.sh). */
 static int state_device(char *to, size_t size)
 {
 	char line[2048];
@@ -150,7 +151,7 @@ static int state_device(char *to, size_t size)
 	r += strlen("root=");
 	r[strcspn(r, " \n")] = 0;
 	p = strrchr(r, 'p');
-	if (!p || (strcmp(p, "p1") && strcmp(p, "p5")))
+	if (!p || (strcmp(p, "p1") && strcmp(p, "p2") && strcmp(p, "p5")))
 		return -1;
 	*p = 0;
 	return snprintf(to, size, "%sp3", r) < (int)size ? 0 : -1;
@@ -357,7 +358,7 @@ static void open_image(void)
 static void read_ahead(const char *binary)
 {
 	static const char *const first_files[] = {
-		"/lib/ld-linux-aarch64.so.1", "/usr/bin/nuubos-splash",
+		"/lib/ld-linux-*.so.*", "/usr/bin/nuubos-splash",
 		/* For fontconfig; its settings are in the image. */
 		"/var/lib/fontconfig/*-12", "/usr/share/fonts/cantarell/Cantarell-[BR]*[dr].otf", NULL,
 	};

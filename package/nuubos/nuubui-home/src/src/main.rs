@@ -7023,11 +7023,10 @@ fn main() -> Result<(), slint::PlatformError> {
             if !warm::on() { mark_ready(); }
             /* nuubUI is up: an installed update is kept (EPIC-048). Never
              * from safe mode, which exists because nuubUI kept failing. */
-            if std::env::var("NUUBOS_SAFE_MODE").as_deref() != Ok("1") {
-                thread::spawn(|| {
-                    let _ = std::process::Command::new("/usr/sbin/nuubos-update-apply").arg("confirm").output();
-                });
-            }
+            let safe = std::env::var("NUUBOS_SAFE_MODE").as_deref() == Ok("1");
+            thread::spawn(move || {
+                let _ = std::process::Command::new("/usr/sbin/nuubos-update-apply").arg(if safe { "up" } else { "confirm" }).output();
+            });
         }
     });
 
