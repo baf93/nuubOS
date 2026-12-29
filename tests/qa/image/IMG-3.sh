@@ -21,6 +21,11 @@ check "bluetooth main.conf is nuubOS's" bt_conf_ours
 check "no /etc/ssh (Dropbear is the only SSH daemon)" no_etc_ssh
 check "no lighttpd example init script" no_lighttpd_init
 check "kernel interface names kept (80-net-name-slot.rules override)" net_names_kept
+# Every file our packages install by name: Buildroot's locale purge took the
+# compose table of the ports away (first 1.1.0-rc.1 image, 2026-12-29; on the
+# test console it was there, copied by hand).
+missing="$(python3 -I "$REPO/tests/qa/lib/installed.py" "$REPO" "$TAR" | paste -sd' ')"
+check "every file our packages install is in the image${missing:+: $missing}" test -z "$missing"
 
 # Every NEEDED library of the target ELFs exists (the Steam Link runtime
 # and glibc gconv modules load theirs from their own folders). The ports'

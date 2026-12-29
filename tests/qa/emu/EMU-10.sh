@@ -38,7 +38,7 @@ check "it reads nuubOS's battery level, not the gauge's (report 2026-12-27)" rem
 check "saves in the profile, never in the kit folder" has "$envs" '^ZAKURO_DATA=/saves/'
 check "caches shared by every profile" has "$envs" '^XDG_CACHE_HOME=/cache$'
 check "Pocket Native's program cache is filled" remote 'test -n "$(find /userdata/cache/emulators/pocketnative/zakuro -type f 2>/dev/null | head -n 1)"'
-check "Mesa's shader cache is filled" remote 'test -n "$(find /userdata/cache/emulators/pocketnative/mesa_shader_cache -type f 2>/dev/null | head -n 1)"'
+check "Mesa's shader cache is filled" remote 'test -n "$(find /userdata/cache/emulators/pocketnative/mesa_shader_cache_db -name mesa_cache.db -size +0 2>/dev/null | head -n 1)"'
 profile="$(qa_profile_id)"
 check "Video Driver written into Pocket Native's settings" remote "grep -qx 'renderer = \"gles\"' /userdata/users/$profile/appdata/user_pocketnative/settings.toml"
 check "60 fps cap default written once" remote "test -e /userdata/users/$profile/appdata/user_pocketnative/.nuubos-defaults-1"

@@ -193,6 +193,12 @@ for t in "${SELECTED[@]}"; do
         bash -c "source '$QA_ROOT/lib/qa.sh'; source '$QA_ROOT/lib/profile.sh'; qa_profile_setup" \
             >>"$QA_RUN/logs/qa-profile.log" 2>&1 || { echo "  FAIL QA profile setup (logs/qa-profile.log)"; RESULT[$id]=FAIL; FAIL=$((FAIL+1)); continue; }
     fi
+    # A restart (WEB-3, BOOT-8) or a test that failed half way leaves the user's
+    # own profile active: games launched then write their saves (2026-12-29).
+    if [[ " $needs " == *" qa-profile "* ]]; then
+        bash -c "source '$QA_ROOT/lib/qa.sh'; source '$QA_ROOT/lib/profile.sh'; qa_profile_ensure" \
+            >>"$QA_RUN/logs/qa-profile.log" 2>&1 || { echo "  FAIL not in the QA profile, test not run (logs/qa-profile.log)"; RESULT[$id]=FAIL; FAIL=$((FAIL+1)); continue; }
+    fi
     if [[ " $needs " == *" fixtures "* ]] && [ ! -f "$QA_RUN/fixtures" ]; then
         # Only the test games of the systems the selected tests name ("# games:",
         # none named: all of them): the console's card is written less.

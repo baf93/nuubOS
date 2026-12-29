@@ -26,6 +26,8 @@ Each level includes the one below. Times are targets for one device.
 - **M** manual checklist: what needs hands and eyes (buttons, lid, rumble, LEDs, HDMI plug, headphones, picture quality). Printed by the runner as a checklist in the report.
 
 ## Safety rules (every D/U test)
+
+- (2026-12-29) `qa_profile_ensure` before EVERY test with `needs: qa-profile`: a restart (WEB-3, BOOT-8) starts in the default profile, and the RC1 run went on in the user's own: three games launched and saved there (six new files, removed; nothing overwritten, shown by md5). The tests' own guard did not help because `check ... || qa_done` never stopped (`check` always returned 0): it returns 1 now. After a run compare the user's `saves` and `states` (md5) with before.
 The test consoles are also used to play (the RG40XX-V is Eli's console). The runner enforces:
 1. **Idle gate**: `nuubos-emuctl status` = `state=idle` before the run and before every test that launches or restarts anything; abort otherwise. Never quit or kill a session the runner did not start (pid check).
 2. **QA profile**: launches, states, favorites and history happen ONLY in a temporary profile "QA" that the runner creates and activates at the start, and at the end it reactivates the user's profile and deletes QA (trap on exit and on Ctrl+C). The user's `/userdata/users/<id>/` is never written. The QA profile has no Syncthing.
