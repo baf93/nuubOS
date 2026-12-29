@@ -1,0 +1,3 @@
+#!/bin/sh
+# only on a test card (mkcard.sh)
+[ "$1" = start ] && setsid sh /usr/sbin/measure.sh >/dev/null 2>&1 < /dev/null &

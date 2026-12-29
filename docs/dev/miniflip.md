@@ -230,7 +230,7 @@ The console has no serial port, so the small system must speak on the screen: `t
 - `HAS_CAST=0` in `platform.conf`: `nuubos-castd` does not start, so its rows are not there.
 - Off on the Mini Flip, no emulator (`/run/nuubos/systems-off`): N64, DS, 3DS, Saturn, Dreamcast, Atomiswave, Naomi, PSP, J2ME, Ports and the 13 MAME-only computers and handhelds.
 - RetroArch read its whole OSD font into memory: 20 MB with Japanese, Korean or Chinese (Noto Sans CJK), 62 MB against 37 with English. FreeType maps it now (`retroarch/0022`).
-- On-demand start of tsd, ztd and syncd is not worth it: about 2 MB private each at most, 4-5 MB in all with their libraries (measured 2026-12-29).
+- On-demand start of tsd, ztd and syncd is not worth it: about 2 MB of their own for the three, 4-5 MB with their libraries (measured 2026-12-29).
 - To put files on the test card: shut down cleanly and `e2fsck` first, or the journal undoes what `debugfs` wrote.
 - card-busybox: busybox's oldconfig keeps the first value of an option, not the last.
 - PCSX ReARMed and PicoDrive have their 32-bit ARM recompilers (checked in the built files).
