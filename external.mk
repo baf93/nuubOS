@@ -49,10 +49,17 @@ LIBPLACEBO_CONF_OPTS += -Dvulkan=disabled -Dd3d11=disabled -Dshaderc=disabled -D
 COG_CONF_OPTS += -Dcog_dbus_system_owner=root
 
 # License metadata for legal-info (LICENSING.md). DejaVu: Buildroot leaves it
-# "unknown". linux-firmware: nuubOS ships only the Realtek rtw88 Wi-Fi and
-# rtl_bt Bluetooth firmware, binary-only but redistributable (WHENCE).
+# "unknown". linux-firmware: nuubOS ships only the firmware of Wi-Fi and
+# Bluetooth chips, binary-only but redistributable (WHENCE).
 DEJAVU_LICENSE = Bitstream-Vera, Public-Domain (DejaVu changes), Arev fonts license
-LINUX_FIRMWARE_LICENSE = Redistributable binary firmware (LICENCE.rtlwifi_firmware.txt)
+LINUX_FIRMWARE_LICENSE = Redistributable binary firmware
+# USB radios: files Buildroot's options do not list, or only with 30 MB more
+# (rtw89). The consoles that have them have the MT7601U option.
+ifeq ($(BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7601U),y)
+LINUX_FIRMWARE_FILES += mediatek/mt7610u.bin rtlwifi/rtl8192fufw.bin \
+	rtlwifi/rtl8710bufw_SMIC.bin rtlwifi/rtl8710bufw_UMC.bin \
+	rtw89/rtw8851b_fw-1.bin rtw89/rtw8852b_fw-2.bin
+endif
 
 # Mesa (Panfrost, the GL path of every core and of the UI) at -O3:
 # Buildroot's -O2 (BR2_OPTIMIZE_2) otherwise overrides meson's buildtype

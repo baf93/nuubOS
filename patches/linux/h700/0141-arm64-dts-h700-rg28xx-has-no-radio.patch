@@ -1,0 +1,27 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] arm64: dts: h700: rg28xx: there is no radio inside
+
+The RG28XX inherits the Wi-Fi and Bluetooth of the RG35XX Plus, but has
+neither (Reddit, 2026-12-29): the menus offered a Wi-Fi that could not be
+turned on, and a USB adapter must not wait for a built-in one.
+
+Signed-off-by: nuubOS
+---
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg28xx.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg28xx.dts
+@@ -11,6 +11,15 @@
+ 	compatible = "anbernic,rg28xx", "allwinner,sun50i-h700";
+ };
+ 
++/* No Wi-Fi and no Bluetooth inside, unlike the RG35XX Plus. */
++&mmc1 {
++	status = "disabled";
++};
++
++&uart1 {
++	status = "disabled";
++};
++
+ &panel {
+ 	compatible = "anbernic,rg28xx-panel";
+ 	/delete-property/ power-supply;

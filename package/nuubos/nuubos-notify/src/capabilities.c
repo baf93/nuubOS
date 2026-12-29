@@ -6,15 +6,20 @@
  * there, not what answers: a Bluetooth that fails stays in the menus with its
  * error. Never a check on the console's name.
  *
+ * A radio in the device tree is the one the console uses: the drivers of USB
+ * ones then stay out (they could take its name, wlan0 or hci0, first).
+ *
  * What a device tree cannot tell (a Wi-Fi chip on USB) is in platform.conf:
  * HAS_WIFI=1.
  */
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 enum { WIFI, BLUETOOTH, HDMI, STICKS, LID, VIBRATION, COUNT };
@@ -106,11 +111,25 @@ static void overrides(const char *path)
 		fclose(f);
 }
 
+/* modprobe and udev read DIR (/run/modprobe.d): a list of drivers not to load
+ * for a device that turns up. */
+static void no_dongles(const char *dir, const char *kind)
+{
+	char to[512], from[128];
+
+	snprintf(from, sizeof(from), "/usr/lib/nuubos/no-%s-dongles.conf", kind);
+	snprintf(to, sizeof(to), "%s/no-%s-dongles.conf", dir, kind);
+	(void)mkdir(dir, 0755);
+	if (symlink(from, to) != 0 && errno != EEXIST)
+		fprintf(stderr, "nuubos-capabilities: %s: %s\n", to, strerror(errno));
+}
+
 int main(int argc, char **argv)
 {
 	const char *tree = argc > 1 ? argv[1] : "/proc/device-tree";
 	const char *conf = argc > 2 ? argv[2] : "/usr/lib/nuubos/platform.conf";
 	const char *out = argc > 3 ? argv[3] : "/run/nuubos/capabilities";
+	const char *modprobe = argc > 4 ? argv[4] : "/run/modprobe.d";
 	char tmp[512];
 	FILE *f;
 
@@ -119,6 +138,11 @@ int main(int argc, char **argv)
 		return 1;
 	node(AT_FDCWD, tree, false);
 	has[STICKS] = axes / 2;
+	/* Before platform.conf: a Wi-Fi it names is a USB one. */
+	if (has[WIFI])
+		no_dongles(modprobe, "wifi");
+	if (has[BLUETOOTH])
+		no_dongles(modprobe, "bluetooth");
 	overrides(conf);
 	snprintf(tmp, sizeof(tmp), "%s.new", out);
 	f = fopen(tmp, "we");

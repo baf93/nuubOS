@@ -153,8 +153,10 @@ pub fn topic(t: &str, q: &dyn Fn(&str) -> String) -> R {
             let mut v = read_kv_file(&format!("{}/statusd.state", svc::run_dir()));
             merge(&mut v, read_kv_file(&format!("{}/capabilities", svc::run_dir())), "has.");
             /* A USB adapter: there after all. */
-            if v["has.wifi"] == "0" && std::path::Path::new("/sys/class/net/wlan0").exists() {
-                v["has.wifi"] = "1".into();
+            for (has, dev) in [("has.wifi", "net/wlan0"), ("has.bluetooth", "bluetooth/hci0")] {
+                if v[has] == "0" && std::path::Path::new("/sys/class").join(dev).exists() {
+                    v[has] = "1".into();
+                }
             }
             v
         }
