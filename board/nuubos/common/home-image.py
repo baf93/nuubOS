@@ -46,10 +46,11 @@ def pack(mkfs, folder, image):
 
 
 def sections(elf):
-    """name -> (offset, size) of a 64 bit little endian ELF file."""
-    shoff = struct.unpack_from("<Q", elf, 40)[0]
-    size, count, names = struct.unpack_from("<HHH", elf, 58)
-    heads = [struct.unpack_from("<IIQQQQ", elf, shoff + i * size) for i in range(count)]
+    """name -> (offset, size) of a little endian ELF file, 64 or 32 bit."""
+    wide = elf[4] == 2
+    shoff = struct.unpack_from("<Q", elf, 40)[0] if wide else struct.unpack_from("<I", elf, 32)[0]
+    size, count, names = struct.unpack_from("<HHH", elf, 58 if wide else 46)
+    heads = [struct.unpack_from("<IIQQQQ" if wide else "<IIIIII", elf, shoff + i * size) for i in range(count)]
     base = heads[names][4]
     return {elf[base + h[0]:elf.index(b"\0", base + h[0])].decode(): (h[4], h[5]) for h in heads}
 
@@ -60,7 +61,8 @@ def needed(elf):
     if ".dynamic" not in at:
         return []
     names, (start, size) = at[".dynstr"][0], at[".dynamic"]
-    tags = [struct.unpack_from("<QQ", elf, start + i) for i in range(0, size, 16)]
+    tag, step = ("<QQ", 16) if elf[4] == 2 else ("<II", 8)
+    tags = [struct.unpack_from(tag, elf, start + i) for i in range(0, size, step)]
     return [elf[names + v:elf.index(b"\0", names + v)].decode() for t, v in tags if t == 1]
 
 
