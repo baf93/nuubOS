@@ -599,10 +599,28 @@ static bool sleep_is_hyper(const struct runtime_state *st, bool by_lid)
     return st->cfg.hypersleep && !(by_lid && st->cfg.lid_wake && !st->lid_deep);
 }
 
-static int run_suspend(const struct runtime_state *st, bool by_lid)
+static void refresh_lid(struct runtime_state *st);
+
+/*
+ * A lid opened while the console falls asleep: its interrupt comes before
+ * the kernel arms it as a wake source, and the console stayed asleep with
+ * the lid open. The count of wake events is read first, then the lid;
+ * nuubos-suspend gives the count back to the kernel, which refuses to sleep
+ * after any later event. 0 without sleeping is a normal wake for lid_sleep().
+ */
+static int run_suspend(struct runtime_state *st, bool by_lid)
 {
     bool hyper = sleep_is_hyper(st, by_lid);
-    char *argv[]={"/usr/sbin/nuubos-suspend", hyper ? "hypersleep" : "quick",NULL};
+    char count[32] = "";
+    char *argv[]={"/usr/sbin/nuubos-suspend", hyper ? "hypersleep" : "quick",NULL,NULL};
+
+    if (by_lid && !hyper) {
+        if (read_text_file("/sys/power/wakeup_count", count, sizeof(count)) == 0 && count[0])
+            argv[2] = count;
+        refresh_lid(st);
+        if (!st->lid_closed)
+            return 0;
+    }
     return run_argv(argv);
 }
 
