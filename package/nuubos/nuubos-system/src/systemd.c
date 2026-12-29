@@ -895,7 +895,7 @@ static bool hdmi_active(void)
  * every power-key wake from a lid-close HyperSleep was mislabeled "lid"
  * just because the lid was open afterward, with no check of what
  * actually caused it). */
-/* The SoC RTC (sun6i-rtc: the PCF8563 has no interrupt wired) wakes the
+/* The SoC RTC (sun6i-rtc, msc313-rtc: the PCF8563 has no interrupt wired) wakes the
  * console after `seconds`; 0 clears the alarm. False without such an RTC. */
 static bool set_wake_alarm(long long seconds)
 {
@@ -912,7 +912,7 @@ static bool set_wake_alarm(long long seconds)
         if (strncmp(e->d_name, "rtc", 3) != 0)
             continue;
         snprintf(path, sizeof(path), RTC_CLASS_DIR "/%s/name", e->d_name);
-        if (read_text_file(path, name, sizeof(name)) != 0 || !strstr(name, "sun6i"))
+        if (read_text_file(path, name, sizeof(name)) != 0 || (!strstr(name, "sun6i") && !strstr(name, "msc313")))
             continue;
         snprintf(path, sizeof(path), RTC_CLASS_DIR "/%s/wakealarm", e->d_name);
         /* A set alarm must be cleared before another is written. */

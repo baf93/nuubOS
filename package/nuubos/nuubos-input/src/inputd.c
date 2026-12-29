@@ -1086,6 +1086,9 @@ static size_t role_subscriber_count(enum client_role role)
 	return count;
 }
 
+static bool lid_closed;
+static void set_lid(bool closed);
+
 static bool capture_active(void)
 {
 	return menu_open || settings_open;
@@ -1331,6 +1334,14 @@ static void rescan_inputs(void)
 	}
 
 	log_message("rescan complete inputs=%zu", input_count);
+	for (i = 0; i < input_count; i++) {
+		unsigned long has[NBITS(SW_MAX + 1)] = { 0 }, now[NBITS(SW_MAX + 1)] = { 0 };
+
+		if (ioctl(inputs[i].fd, EVIOCGBIT(EV_SW, sizeof(has)), has) >= 0 &&
+		    bit_is_set(has, SW_LID) &&
+		    ioctl(inputs[i].fd, EVIOCGSW(sizeof(now)), now) >= 0)
+			set_lid(bit_is_set(now, SW_LID));
+	}
 	apply_stick_poll();
 
 	reconcile_start_wake_guard();
@@ -4294,6 +4305,9 @@ static void resync_input(struct input_dev *input)
 	size_t count = 0;
 	unsigned int code;
 
+	/* Read again when the lid opens. */
+	if (lid_closed && strcmp(input->controller_id, "builtin") == 0)
+		return;
 	memset(now, 0, sizeof(now));
 	if (ioctl(input->fd, EVIOCGKEY(sizeof(now)), now) < 0)
 		memcpy(now, input->keys, sizeof(now));
@@ -4333,6 +4347,77 @@ static void resync_input(struct input_dev *input)
 	process_events(input, events, count);
 }
 
+/*
+ * A clamshell's lid (SW_LID, only read here). While it is closed whatever
+ * lies on the console's own controls is not a player: the lid presses them as
+ * it closes, a bag afterwards. Power and volume are outside and go on, other
+ * controllers too.
+ */
+static bool lid_covers(const struct input_dev *input, const struct input_event *ev)
+{
+	if (!lid_closed || strcmp(input->controller_id, "builtin") != 0)
+		return false;
+	if (ev->type == EV_ABS)
+		return true;
+	/* START's release ends its wake guard. */
+	return ev->type == EV_KEY && ev->code != KEY_POWER && ev->code != KEY_VOLUMEUP &&
+	       ev->code != KEY_VOLUMEDOWN &&
+	       !(ev->code == BTN_START && suppress_start_marker_present());
+}
+
+/* Nothing stays held on the console's own controls: a game must not go on
+ * running to the left while it is put away. */
+static void let_go(struct input_dev *input)
+{
+	struct input_event events[64];
+	size_t count = 0;
+	unsigned int code;
+
+	memset(events, 0, sizeof(events));
+	for (code = BTN_MISC; code <= KEY_MAX && count < 64; code++) {
+		if (!bit_is_set(input->keys, code))
+			continue;
+		events[count].type = EV_KEY;
+		events[count++].code = (unsigned short)code;
+	}
+	process_events(input, events, count);
+	memset(events, 0, sizeof(events));
+	for (code = 0, count = 0; code <= ABS_MAX && count < 64; code++) {
+		const struct input_absinfo *a = &input->absinfo[code];
+
+		if (!bit_is_set(input->abs_bits, code))
+			continue;
+		events[count].type = EV_ABS;
+		events[count].code = (unsigned short)code;
+		events[count++].value = a->minimum + (a->maximum - a->minimum) / 2;
+	}
+	process_events(input, events, count);
+}
+
+static void set_lid(bool closed)
+{
+	size_t i;
+
+	if (closed == lid_closed)
+		return;
+	log_message("lid closed=%d", closed ? 1 : 0);
+	for (i = 0; i < input_count; i++) {
+		if (strcmp(inputs[i].controller_id, "builtin") != 0)
+			continue;
+		if (closed) {
+			let_go(&inputs[i]);
+			continue;
+		}
+		/* What is held as it opens was not pressed by anyone; the
+		 * sticks are read again. */
+		lid_closed = false;
+		if (ioctl(inputs[i].fd, EVIOCGKEY(sizeof(inputs[i].keys)), inputs[i].keys) < 0)
+			memset(inputs[i].keys, 0, sizeof(inputs[i].keys));
+		resync_input(&inputs[i]);
+	}
+	lid_closed = closed;
+}
+
 static void process_input(struct input_dev *input)
 {
 	struct input_event events[16];
@@ -4345,8 +4430,15 @@ static void process_input(struct input_dev *input)
 
 	count = (size_t)n / sizeof(events[0]);
 	for (i = 0; i < count; i++) {
-		const struct input_event *ev = &events[i];
+		struct input_event *ev = &events[i];
 
+		if (ev->type == EV_SW && ev->code == SW_LID)
+			set_lid(ev->value != 0);
+		if (lid_covers(input, ev)) {
+			memset(ev, 0, sizeof(*ev));
+			ev->type = EV_MSC;
+			continue;
+		}
 		if (ev->type == EV_SYN && ev->code == SYN_DROPPED) {
 			/* What came before the drop is still valid. */
 			process_events(input, events + first, i - first);
