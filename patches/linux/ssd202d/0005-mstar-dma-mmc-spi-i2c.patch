@@ -1,0 +1,4772 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] mstar: DMA, SD card, SPI, I2C
+
+SigmaStar SSD202D (Miyoo Mini Flip, Mini Plus). Partly from linux-chenxing's work (Daniel Palmer and others, GPL-2.0), brought to 7.4; docs/dev/miniflip.md.
+
+diff --git a/drivers/dma/Kconfig b/drivers/dma/Kconfig
+index 01f96a825..bec7df036 100644
+--- a/drivers/dma/Kconfig
++++ b/drivers/dma/Kconfig
+@@ -774,6 +774,8 @@ source "drivers/dma/loongson/Kconfig"
+ 
+ source "drivers/dma/stm32/Kconfig"
+ 
++source "drivers/dma/mstar/Kconfig"
++
+ # clients
+ comment "DMA Clients"
+ 	depends on DMA_ENGINE
+diff --git a/drivers/dma/Makefile b/drivers/dma/Makefile
+index f62d12b08..726f27277 100644
+--- a/drivers/dma/Makefile
++++ b/drivers/dma/Makefile
+@@ -93,3 +93,4 @@ obj-y += qcom/
+ obj-y += stm32/
+ obj-y += ti/
+ obj-y += xilinx/
++obj-y += mstar/
+diff --git a/drivers/dma/mstar/Kconfig b/drivers/dma/mstar/Kconfig
+new file mode 100644
+index 000000000..65babb608
+--- /dev/null
++++ b/drivers/dma/mstar/Kconfig
+@@ -0,0 +1,18 @@
++# SPDX-License-Identifier: GPL-2.0-only
++
++config MSTAR_MSC313_BDMA
++	tristate "MStar MSC313 BDMA support"
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	default ARCH_MSTARV7
++	select DMA_ENGINE
++
++config MSTAR_MSC313_URDMA
++	tristate "MStar MSC313 URDMA support"
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	default ARCH_MSTARV7
++	select DMA_ENGINE
++
++config SSTAR_SSD20XD_MOVEDMA
++	tristate "SigmaStar SSD20xD MOVEDMA support"
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	select DMA_ENGINE
+diff --git a/drivers/dma/mstar/Makefile b/drivers/dma/mstar/Makefile
+new file mode 100644
+index 000000000..2ab175bc3
+--- /dev/null
++++ b/drivers/dma/mstar/Makefile
+@@ -0,0 +1,4 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_MSTAR_MSC313_BDMA) += mstar-msc313-bdma.o
++obj-$(CONFIG_MSTAR_MSC313_URDMA) += mstar-msc313-urdma.o
++obj-$(CONFIG_SSTAR_SSD20XD_MOVEDMA) += sstar-ssd20xd-movedma.o
+diff --git a/drivers/dma/mstar/mstar-msc313-bdma.c b/drivers/dma/mstar/mstar-msc313-bdma.c
+new file mode 100644
+index 000000000..7963a5449
+--- /dev/null
++++ b/drivers/dma/mstar/mstar-msc313-bdma.c
+@@ -0,0 +1,857 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2021 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include <linux/platform_device.h>
++#include <linux/clk.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of_dma.h>
++#include <linux/of_irq.h>
++#include <linux/of_platform.h>
++#include <linux/pm_runtime.h>
++#include <linux/regmap.h>
++
++#include "../dmaengine.h"
++
++#define DRIVER_NAME "msc313-bdma"
++#define BDMA_AUTOSUSPEND_DELAY	100
++
++#define REG_CTRL	0x0
++#define REG_STATUS	0x4
++#define REG_CONFIG	0x8
++#define REG_MISC	0xc
++#define REG_SRC_ADDR_L	0x10
++#define REG_SRC_ADDR_H	0x14
++#define REG_DST_ADDR_L	0x18
++#define REG_DST_ADDR_H	0x1c
++#define REG_SIZE_L	0x20
++#define REG_SIZE_H	0x24
++
++#define WIDTH_1			0x0
++#define WIDTH_8			0x3
++#define WIDTH_16		0x4
++#define SLAVE_ID_MIU		0
++#define SLAVE_WIDTH_MIU		WIDTH_16
++
++#define TIMEOUTMS	5000
++
++struct msc313_bdma_info {
++	unsigned int channels;
++	unsigned int channel_size;
++	/* Some versions of this have a single IRQ for all channels. */
++	bool single_irq;
++};
++
++struct msc313_bdma;
++
++struct msc313_bdma_chan {
++	struct msc313_bdma *bdma;
++
++	struct dma_chan chan;
++
++	spinlock_t lock;
++	struct tasklet_struct tasklet;
++
++	struct list_head queue;
++	struct list_head completed;
++
++	u8 slave_id;
++	enum dma_slave_buswidth slave_width;
++	u32 slave_offset;
++
++	/* status */
++	struct regmap_field *queued;
++	struct regmap_field *busy;
++	struct regmap_field *done;
++	struct regmap_field *result0;
++
++	/* interrupt handling */
++	struct regmap_field *irq;
++	struct regmap_field *int_en;
++
++	/* transfer controls */
++	struct regmap_field *trigger;
++	struct regmap_field *stop;
++
++	/* transfer settings */
++	struct regmap_field *src_addr_l, *src_addr_h;
++	struct regmap_field *dst_addr_l, *dst_addr_h;
++	struct regmap_field *size_l, *size_h;
++
++	struct regmap_field *src;
++	struct regmap_field *src_width;
++	struct regmap_field *dst;
++	struct regmap_field *dst_width;
++	struct regmap_field *miu_sel_ch0;
++
++	struct msc313_bdma_desc* inflight;
++
++	/* for working around dma getting stuck */
++	struct timer_list watchdog;
++};
++
++struct msc313_bdma {
++	const struct msc313_bdma_info *info;
++
++	spinlock_t lock;
++	int runningchannels;
++
++	struct dma_device dma_device;
++	struct clk *clk;
++
++	struct msc313_bdma_chan chans[];
++};
++
++#define to_chan(ch) container_of(ch, struct msc313_bdma_chan, chan)
++
++struct msc313_bdma_desc {
++	struct dma_async_tx_descriptor tx;
++	struct dmaengine_result result;
++
++	size_t len;
++	dma_addr_t dst;
++	dma_addr_t src;
++	u8 src_id;
++	u8 dst_id;
++	u8 src_width;
++	u8 dst_width;
++	struct list_head queue_node;
++};
++
++#define to_desc(desc) container_of(desc, struct msc313_bdma_desc, tx);
++
++static void msc313_bdma_write_low_high_pair(struct regmap_field *low,
++		struct regmap_field *high, u32 value)
++{
++	regmap_field_write(low, value);
++	regmap_field_write(high, value >> 16);
++}
++
++static unsigned int msc313_bdma_read_low_high_pair(struct regmap_field *low,
++		struct regmap_field *high)
++{
++	unsigned int tmp, result;
++
++	regmap_field_read(high, &tmp);
++	result = tmp << 16;
++	regmap_field_read(low, &tmp);
++	result |= tmp;
++
++	return result;
++}
++
++static void msc313_bdma_do_single(struct msc313_bdma_chan *chan,
++		struct msc313_bdma_desc *desc)
++{
++	struct msc313_bdma *bdma = chan->bdma;
++
++	BUG_ON(chan->inflight);
++
++	chan->inflight = desc;
++
++	pm_runtime_get_sync(chan->bdma->dma_device.dev);
++
++	regmap_field_write(chan->src, desc->src_id);
++	regmap_field_write(chan->src_width, desc->src_width);
++	regmap_field_write(chan->dst, desc->dst_id);
++	regmap_field_write(chan->dst_width, desc->dst_width);
++
++	msc313_bdma_write_low_high_pair(chan->src_addr_l, chan->src_addr_h, desc->src);
++	msc313_bdma_write_low_high_pair(chan->dst_addr_l, chan->dst_addr_h, desc->dst);
++	msc313_bdma_write_low_high_pair(chan->size_l, chan->size_h, desc->len);
++
++	spin_lock(&bdma->lock);
++	bdma->runningchannels++;
++	spin_unlock(&bdma->lock);
++
++	/*
++	 * setup the watchdog just in case we get stuck.
++	 * This doesn't happen if things are setup correctly,..
++	 */
++	mod_timer(&chan->watchdog, jiffies + msecs_to_jiffies(TIMEOUTMS));
++
++	regmap_field_force_write(chan->trigger, 1);
++}
++
++static void msc313_bdma_tasklet(unsigned long data)
++{
++	struct msc313_bdma_chan *chan = (struct msc313_bdma_chan*) data;
++	struct msc313_bdma_desc *next;
++	struct list_head *cur, *tmp;
++	unsigned long flags;
++
++	spin_lock_irqsave(&chan->lock, flags);
++
++	/* Start next descriptor if there is one */
++	next = list_first_entry_or_null(&chan->queue, struct msc313_bdma_desc, queue_node);
++	if (next)
++		msc313_bdma_do_single(chan, next);
++
++	list_for_each_safe(cur, tmp, &chan->completed) {
++		struct msc313_bdma_desc *desc =
++				list_entry(cur, struct msc313_bdma_desc, queue_node);
++		list_del(&desc->queue_node);
++
++		dma_cookie_complete(&desc->tx);
++		dma_descriptor_unmap(&desc->tx);
++
++		dmaengine_desc_get_callback_invoke(&desc->tx, &desc->result);
++
++		dma_run_dependencies(&desc->tx);
++
++		this_cpu_ptr(chan->chan.local)->bytes_transferred += desc->len;
++		kfree(desc);
++
++		pm_runtime_mark_last_busy(chan->bdma->dma_device.dev);
++		pm_runtime_put_autosuspend(chan->bdma->dma_device.dev);
++	}
++
++	spin_unlock_irqrestore(&chan->lock, flags);
++}
++
++static enum dma_status msc313_bdma_tx_status(struct dma_chan *chan,
++		dma_cookie_t cookie, struct dma_tx_state *txstate)
++{
++	enum dma_status ret;
++
++	ret = dma_cookie_status(chan, cookie, txstate);
++	return ret;
++}
++
++static void msc313_bdma_issue_pending(struct dma_chan *chan)
++{
++	struct msc313_bdma_desc *desc;
++	struct msc313_bdma_chan *ch = to_chan(chan);
++	unsigned long flags;
++
++	spin_lock_irqsave(&ch->lock, flags);
++	if (ch->inflight) {
++		dev_warn(chan->device->dev, "issue pending while something inflight\n");
++		goto unlock;
++	}
++
++	desc = list_first_entry_or_null(&ch->queue, struct msc313_bdma_desc, queue_node);
++	if(desc)
++		msc313_bdma_do_single(ch, desc);
++
++unlock:
++	spin_unlock_irqrestore(&ch->lock, flags);
++}
++
++static dma_cookie_t msc313_tx_submit(struct dma_async_tx_descriptor *tx)
++{
++	struct msc313_bdma_desc *desc;
++	struct msc313_bdma_chan *chan;
++	unsigned long flags;
++
++	chan = to_chan(tx->chan);
++	desc = to_desc(tx);
++
++	spin_lock_irqsave(&chan->lock, flags);
++	list_add_tail(&desc->queue_node, &chan->queue);
++	spin_unlock_irqrestore(&chan->lock, flags);
++
++	return dma_cookie_assign(tx);
++}
++
++static struct dma_async_tx_descriptor* msc313_bdma_prep_dma_memcpy(
++		struct dma_chan *chan, dma_addr_t dst, dma_addr_t src,
++		size_t len, unsigned long flags)
++{
++	struct msc313_bdma_desc *desc = kzalloc(sizeof(*desc), GFP_NOWAIT);
++	if (!desc)
++		return NULL;
++
++	dma_async_tx_descriptor_init(&desc->tx, chan);
++
++	desc->len = len;
++	desc->src_id = SLAVE_ID_MIU;
++	desc->src = src - 0x20000000;
++	desc->src_width = SLAVE_WIDTH_MIU;
++	desc->dst_id = SLAVE_ID_MIU;
++	desc->dst = dst - 0x20000000;
++	desc->dst_width = SLAVE_WIDTH_MIU;
++
++	//printk("memcpy %08x %08x\n", desc->dst, desc->src);
++
++	desc->tx.tx_submit = msc313_tx_submit;
++
++	return &desc->tx;
++};
++
++static int msc313_towidth(struct msc313_bdma_chan *ch)
++{
++	switch (ch->slave_width) {
++	case DMA_SLAVE_BUSWIDTH_1_BYTE:
++		return WIDTH_1;
++	case DMA_SLAVE_BUSWIDTH_8_BYTES:
++		return WIDTH_8;
++	case DMA_SLAVE_BUSWIDTH_16_BYTES:
++		return WIDTH_16;
++	default:
++		dev_err(ch->chan.device->dev, "unsupported width: %d", ch->slave_width);
++		return -EINVAL;
++	}
++}
++
++static struct dma_async_tx_descriptor* msc313_bdma_prep_slave_sg(
++		struct dma_chan *chan, struct scatterlist *sgl,
++		unsigned int sg_len, enum dma_transfer_direction direction,
++		unsigned long flags, void *context)
++{
++	struct msc313_bdma_chan *ch = to_chan(chan);
++	struct msc313_bdma_desc *desc;
++	u32 dmaaddr, dmalen;
++	int width;
++
++	if (sg_len != 1) {
++		dev_info(chan->device->dev, "only one sg for now\n");
++		return NULL;
++	}
++
++	dmaaddr = sg_dma_address(sgl);
++	dmalen = sg_dma_len(sgl);
++
++	if (dmalen % ch->slave_width) {
++		dev_info(chan->device->dev, "len (0x%x) must be a multiple of the slave width (0x%x)\n",
++				dmalen, ch->slave_width);
++	}
++
++	width = msc313_towidth(ch);
++	if(width < 0)
++		return NULL;
++
++	desc = kzalloc(sizeof(*desc), GFP_NOWAIT);
++	if (!desc)
++		return NULL;
++
++	dma_async_tx_descriptor_init(&desc->tx, chan);
++
++	desc->len = dmalen;
++
++	switch(direction){
++		case DMA_DEV_TO_MEM:
++			desc->dst_id = SLAVE_ID_MIU;
++			desc->dst = dmaaddr;
++			desc->dst_width = SLAVE_WIDTH_MIU;
++			desc->src_id = ch->slave_id;
++			desc->src = ch->slave_offset;
++			desc->src_width = width;
++			break;
++		case DMA_MEM_TO_DEV:
++			desc->src_id = SLAVE_ID_MIU;
++			desc->src = dmaaddr;
++			desc->src_width = SLAVE_WIDTH_MIU;
++			desc->dst_id = ch->slave_id;
++			desc->dst = ch->slave_offset;
++			desc->dst_width = width;
++			break;
++		default:
++			goto free_desc;
++	}
++
++	desc->tx.tx_submit = msc313_tx_submit;
++
++	//if(ch->slave_id == 0x7)
++	//	printk("sg %d:%08x -> %d:%08x\n", (int) desc->src_id, desc->src, (int) desc->dst_id, desc->dst);
++
++	return &desc->tx;
++
++free_desc:
++	kfree(desc);
++	return NULL;
++}
++
++static int msc313_bdma_config(struct dma_chan *chan,
++		struct dma_slave_config *config)
++{
++	struct msc313_bdma_chan *ch = to_chan(chan);
++
++	switch(config->direction){
++	case DMA_MEM_TO_DEV:
++		ch->slave_offset = config->dst_addr;
++		break;
++	case DMA_DEV_TO_MEM:
++		ch->slave_offset = config->src_addr;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static const struct regmap_config regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++	.fast_io = true,
++};
++
++static inline void msc313_bdma_moveinflighttocomplete(struct msc313_bdma_chan *chan,
++		bool success, size_t residue)
++{
++	struct msc313_bdma_desc *inflight = chan->inflight;
++	struct msc313_bdma *bdma = chan->bdma;
++	unsigned long flags;
++
++	BUG_ON(!inflight);
++	chan->inflight = NULL;
++
++	/* update status */
++	inflight->result.result = success ? DMA_TRANS_NOERROR : DMA_TRANS_ABORTED;
++	inflight->result.residue = residue;
++
++	/* Move inflight descriptor to complete list */
++	list_move_tail(&inflight->queue_node, &chan->completed);
++
++	spin_lock_irqsave(&bdma->lock, flags);
++	bdma->runningchannels--;
++	BUG_ON(bdma->runningchannels < 0);
++	spin_unlock_irqrestore(&bdma->lock, flags);
++}
++
++static irqreturn_t msc313_bdma_irq(int irq, void *data)
++{
++	struct msc313_bdma_chan *chan = data;
++	unsigned int irqflag, done, result0;
++	unsigned long flags;
++
++	regmap_field_read(chan->irq, &irqflag);
++	if (!irqflag)
++		return IRQ_NONE;
++
++	regmap_field_read(chan->done, &done);
++	regmap_field_read(chan->result0, &result0);
++
++	/* clear flags */
++	regmap_field_write(chan->busy, 1);
++	regmap_field_write(chan->irq, 1);
++	regmap_field_write(chan->done, 1);
++	regmap_field_write(chan->result0, 1);
++
++	spin_lock_irqsave(&chan->lock, flags);
++
++	/* call off the watchdog */
++	timer_delete(&chan->watchdog);
++	msc313_bdma_moveinflighttocomplete(chan, true, 0);
++
++	spin_unlock_irqrestore(&chan->lock, flags);
++
++	/* Kick tasklet to finish up completed descriptors */
++	tasklet_schedule(&chan->tasklet);
++
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t msc313_bdma_irq_single(int irq, void *data)
++{
++	struct msc313_bdma *bdma = data;
++	int i, ret = IRQ_NONE;
++
++	for (i = 0; i < bdma->info->channels; i++) {
++		struct msc313_bdma_chan *chan = &bdma->chans[i];
++
++		if (msc313_bdma_irq(irq, chan) == IRQ_HANDLED)
++			ret = IRQ_HANDLED;
++	}
++
++	return ret;
++}
++
++static struct dma_chan *msc313_bdma_of_xlate(struct of_phandle_args *dma_spec,
++					 struct of_dma *ofdma)
++{
++	struct dma_device *dev = ofdma->of_dma_data;
++	struct dma_chan *chan, *candidate = NULL;
++	struct msc313_bdma_chan *bdmachan;
++
++	if (!dev || dma_spec->args_count != 3)
++		return NULL;
++
++	list_for_each_entry(chan, &dev->channels, device_node)
++		if (chan->chan_id == dma_spec->args[0]) {
++			candidate = chan;
++			break;
++		}
++
++	if (!candidate)
++		return NULL;
++
++	bdmachan = to_chan(chan);
++	bdmachan->slave_id = dma_spec->args[1];
++	bdmachan->slave_width = dma_spec->args[2];
++
++	return dma_get_slave_channel(candidate);
++}
++
++static void msc313_bdma_watchdog(struct timer_list *t)
++{
++	struct msc313_bdma_chan *chan = timer_container_of(chan, t, watchdog);
++	struct msc313_bdma_desc *desc = chan->inflight;
++	unsigned int queued, busy, irq, done;
++	unsigned int srcid, dstid, residue, src, dst;
++	struct device *dev = chan->chan.device->dev;
++	unsigned long flags;
++
++	spin_lock_irqsave(&chan->lock, flags);
++
++	regmap_field_read(chan->queued, &queued);
++	regmap_field_read(chan->busy, &busy);
++	regmap_field_read(chan->irq, &irq);
++	regmap_field_read(chan->done, &done);
++	regmap_field_read(chan->src, &srcid);
++	regmap_field_read(chan->dst, &dstid);
++	src = msc313_bdma_read_low_high_pair(chan->src_addr_l, chan->src_addr_h);
++	dst = msc313_bdma_read_low_high_pair(chan->dst_addr_l, chan->dst_addr_h);
++	residue = msc313_bdma_read_low_high_pair(chan->size_l, chan->size_h);
++
++	/* stop the channel, unused in the vendor code :/ */
++	regmap_field_force_write(chan->stop, 1);
++	regmap_field_force_write(chan->stop, 0);
++
++	dev_warn(dev, "timeout waiting for completion irq, queued: %d, busy %d, irq: %d, done: %d\n"
++			"src 0x%x (id 0x%x), dst 0x%x (id 0x%x), residue 0x%x (from 0x%x)\n",
++			queued, busy, irq, done,
++			src, srcid, dst, dstid,
++			residue, desc->len);
++
++	msc313_bdma_moveinflighttocomplete(chan, false, residue);
++
++	spin_unlock_irqrestore(&chan->lock, flags);
++
++	tasklet_schedule(&chan->tasklet);
++}
++
++static int msc313_bdma_suspend(struct device *dev)
++{
++	struct msc313_bdma *bdma = dev_get_drvdata(dev);
++	int i;
++
++	for (i = 0; i < bdma->info->channels; i++)
++		regmap_field_write(bdma->chans[i].int_en, 0);
++
++	clk_disable(bdma->clk);
++
++	return 0;
++}
++
++static int msc313_bdma_resume(struct device *dev)
++{
++	struct msc313_bdma *bdma = dev_get_drvdata(dev);
++	int i, ret;
++
++	ret = clk_enable(bdma->clk);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < bdma->info->channels; i++)
++		regmap_field_write(bdma->chans[i].int_en, 1);
++
++	return 0;
++}
++
++/* system sleep goes through runtime PM, or the clock is stopped twice */
++static const struct dev_pm_ops msc313_bdma_pm_ops = {
++	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
++	SET_RUNTIME_PM_OPS(msc313_bdma_suspend, msc313_bdma_resume, NULL)
++};
++
++static int msc313_bdma_probe(struct platform_device *pdev)
++{
++	const struct msc313_bdma_info *match_data;
++	struct device *dev = &pdev->dev;
++	struct msc313_bdma *bdma;
++	struct regmap *regmap;
++	void __iomem *base;
++	unsigned int irq;
++	int i, ret;
++
++	match_data = of_device_get_match_data(&pdev->dev);
++	if (!match_data)
++		return -EINVAL;
++
++	bdma = devm_kzalloc(dev, struct_size(bdma, chans, match_data->channels), GFP_KERNEL);
++	if (!bdma)
++		return -ENOMEM;
++
++	bdma->info = match_data;
++	spin_lock_init(&bdma->lock);
++
++	platform_set_drvdata(pdev, bdma);
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	regmap = devm_regmap_init_mmio(dev, base, &regmap_config);
++	if(IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	bdma->clk = devm_clk_get_prepared(&pdev->dev, NULL);
++	if (IS_ERR(bdma->clk))
++		return PTR_ERR(bdma->clk);
++
++	bdma->dma_device.dev = dev;
++	bdma->dma_device.device_tx_status = msc313_bdma_tx_status;
++	bdma->dma_device.device_issue_pending = msc313_bdma_issue_pending;
++	bdma->dma_device.src_addr_widths = BIT(4);
++	bdma->dma_device.dst_addr_widths = BIT(4);
++	bdma->dma_device.directions = BIT(DMA_MEM_TO_MEM) |
++				      BIT(DMA_DEV_TO_MEM) |
++				      BIT(DMA_MEM_TO_DEV);
++	bdma->dma_device.device_prep_dma_memcpy = msc313_bdma_prep_dma_memcpy;
++	bdma->dma_device.device_prep_slave_sg = msc313_bdma_prep_slave_sg;
++	bdma->dma_device.device_config = msc313_bdma_config;
++	bdma->dma_device.copy_align = 2;
++
++	INIT_LIST_HEAD(&bdma->dma_device.channels);
++
++	dma_cap_set(DMA_MEMCPY, bdma->dma_device.cap_mask);
++
++	for (i = 0; i < match_data->channels; i++) {
++		struct msc313_bdma_chan *chan = &bdma->chans[i];
++		const unsigned int offset = match_data->channel_size * i;
++		const struct reg_field ctrl_trigger = REG_FIELD(REG_CTRL + offset, 0, 0);
++		const struct reg_field ctrl_stop = REG_FIELD(REG_CTRL + offset, 4, 4);
++		const struct reg_field status_queued = REG_FIELD(REG_STATUS + offset, 0, 0);
++		const struct reg_field status_busy = REG_FIELD(REG_STATUS + offset, 1, 1);
++		const struct reg_field status_int = REG_FIELD(REG_STATUS + offset, 2, 2);
++		const struct reg_field status_done = REG_FIELD(REG_STATUS + offset, 3, 3);
++		const struct reg_field status_result0 = REG_FIELD(REG_STATUS + offset, 4, 4);
++		const struct reg_field config_src = REG_FIELD(REG_CONFIG + offset, 0, 3);
++		const struct reg_field config_src_width = REG_FIELD(REG_CONFIG + offset, 4, 6);
++		const struct reg_field misc_int_en = REG_FIELD(REG_MISC + offset, 1, 1);
++		const struct reg_field miu_sel_ch0 = REG_FIELD(REG_MISC + offset, 12, 13);
++		const struct reg_field config_dst = REG_FIELD(REG_CONFIG + offset, 8, 11);
++		const struct reg_field config_dst_width = REG_FIELD(REG_CONFIG + offset, 12, 14);
++
++		const struct reg_field src_addr_l = REG_FIELD(REG_SRC_ADDR_L + offset, 0, 15);
++		const struct reg_field src_addr_h = REG_FIELD(REG_SRC_ADDR_H + offset, 0, 15);
++		const struct reg_field dst_addr_l = REG_FIELD(REG_DST_ADDR_L + offset, 0, 15);
++		const struct reg_field dst_addr_h = REG_FIELD(REG_DST_ADDR_H + offset, 0, 15);
++		const struct reg_field size_l = REG_FIELD(REG_SIZE_L + offset, 0, 15);
++		const struct reg_field size_h = REG_FIELD(REG_SIZE_H + offset, 0, 15);
++
++		chan->bdma = bdma;
++		spin_lock_init(&chan->lock);
++		INIT_LIST_HEAD(&chan->queue);
++		INIT_LIST_HEAD(&chan->completed);
++
++		chan->irq = devm_regmap_field_alloc(dev, regmap, status_int);
++		if(IS_ERR(chan->irq))
++			return PTR_ERR(chan->irq);
++
++		chan->queued = devm_regmap_field_alloc(dev, regmap, status_queued);
++		if(IS_ERR(chan->queued))
++			return PTR_ERR(chan->queued);
++
++		chan->busy = devm_regmap_field_alloc(dev, regmap, status_busy);
++		if(IS_ERR(chan->busy))
++			return PTR_ERR(chan->busy);
++
++		chan->done = devm_regmap_field_alloc(dev, regmap, status_done);
++		if(IS_ERR(chan->done))
++			return PTR_ERR(chan->done);
++
++		chan->result0 = devm_regmap_field_alloc(dev, regmap, status_result0);
++		if(IS_ERR(chan->result0))
++			return PTR_ERR(chan->result0);
++
++		chan->trigger = devm_regmap_field_alloc(dev, regmap, ctrl_trigger);
++		if(IS_ERR(chan->trigger))
++			return PTR_ERR(chan->trigger);
++
++		chan->stop = devm_regmap_field_alloc(dev, regmap, ctrl_stop);
++		if(IS_ERR(chan->stop))
++			return PTR_ERR(chan->stop);
++
++		chan->int_en = devm_regmap_field_alloc(dev, regmap, misc_int_en);
++		if(IS_ERR(chan->int_en))
++			return PTR_ERR(chan->int_en);
++
++		chan->src = devm_regmap_field_alloc(dev, regmap, config_src);
++		if(IS_ERR(chan->src))
++			return PTR_ERR(chan->src);
++
++		chan->src_width = devm_regmap_field_alloc(dev, regmap, config_src_width);
++		if(IS_ERR(chan->src_width))
++			return PTR_ERR(chan->src_width);
++
++		chan->dst = devm_regmap_field_alloc(dev, regmap, config_dst);
++		if(IS_ERR(chan->dst))
++			return PTR_ERR(chan->dst);
++
++		chan->dst_width = devm_regmap_field_alloc(dev, regmap, config_dst_width);
++		if(IS_ERR(chan->dst_width))
++			return PTR_ERR(chan->dst_width);
++
++		chan->src_addr_l = devm_regmap_field_alloc(dev, regmap, src_addr_l);
++		if(IS_ERR(chan->src_addr_l))
++			return PTR_ERR(chan->src_addr_l);
++
++		chan->src_addr_h = devm_regmap_field_alloc(dev, regmap, src_addr_h);
++		if(IS_ERR(chan->src_addr_h))
++			return PTR_ERR(chan->src_addr_h);
++
++		chan->dst_addr_l = devm_regmap_field_alloc(dev, regmap, dst_addr_l);
++		if(IS_ERR(chan->dst_addr_l))
++			return PTR_ERR(chan->dst_addr_l);
++
++		chan->dst_addr_h = devm_regmap_field_alloc(dev, regmap, dst_addr_h);
++		if(IS_ERR(chan->dst_addr_h))
++			return PTR_ERR(chan->dst_addr_h);
++
++		chan->size_l = devm_regmap_field_alloc(dev, regmap, size_l);
++		if(IS_ERR(chan->size_l))
++			return PTR_ERR(chan->size_l);
++
++		chan->size_h = devm_regmap_field_alloc(dev, regmap, size_h);
++		if(IS_ERR(chan->size_h))
++			return PTR_ERR(chan->size_h);
++
++		chan->miu_sel_ch0 = devm_regmap_field_alloc(dev, regmap, miu_sel_ch0);
++		if(IS_ERR(chan->miu_sel_ch0))
++			return PTR_ERR(chan->miu_sel_ch0);
++		/*
++		 * For now force MIU0, this fixes SPI flash access as the
++		 * boot rom leaves this with IMI selected.
++		 */
++		regmap_field_write(chan->miu_sel_ch0, 0);
++
++		if(!match_data->single_irq) {
++			irq = irq_of_parse_and_map(pdev->dev.of_node, i);
++			if (!irq)
++				return -EINVAL;
++			ret = devm_request_irq(&pdev->dev, irq, msc313_bdma_irq, IRQF_SHARED,
++					dev_name(&pdev->dev), chan);
++			if(ret)
++				return ret;
++		}
++
++		chan->chan.device = &bdma->dma_device;
++
++		tasklet_init(&chan->tasklet, msc313_bdma_tasklet, (unsigned long) chan);
++
++		dma_cookie_init(&chan->chan);
++
++		timer_setup(&chan->watchdog, msc313_bdma_watchdog, 0);
++
++		list_add_tail(&chan->chan.device_node, &bdma->dma_device.channels);
++	}
++
++	/*
++	 * For the single IRQ versions of this get the single irq
++	 * and use the special handler to check all of the channels.
++	 */
++	if(match_data->single_irq) {
++		irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
++		if (!irq)
++			return -EINVAL;
++		ret = devm_request_irq(&pdev->dev, irq, msc313_bdma_irq_single, IRQF_SHARED,
++			dev_name(&pdev->dev), bdma);
++		if(ret)
++			return ret;
++	}
++
++	ret = dmaenginem_async_device_register(&bdma->dma_device);
++	if(ret)
++		return ret;
++
++#ifdef CONFIG_PM
++	/*
++	 * balance the clock, suspend will get called and call clk_disable()
++	 * the clk needs to be enabled before that happens to avoid warnings.
++	 */
++	clk_enable(bdma->clk);
++
++	pm_runtime_irq_safe(dev);
++	pm_runtime_set_autosuspend_delay(dev, BDMA_AUTOSUSPEND_DELAY);
++	pm_runtime_use_autosuspend(dev);
++	pm_runtime_mark_last_busy(dev);
++	pm_runtime_set_active(dev);
++	pm_runtime_enable(dev);
++#else
++	ret = msc313_bdma_resume(dev);
++	if (ret)
++		return ret;
++#endif
++
++	return of_dma_controller_register(pdev->dev.of_node,
++			msc313_bdma_of_xlate, &bdma->dma_device);
++}
++
++static void msc313_bdma_remove(struct platform_device *pdev)
++{
++	struct msc313_bdma *bdma = platform_get_drvdata(pdev);
++	struct device *dev = &pdev->dev;
++	int i;
++
++	of_dma_controller_free(dev->of_node);
++
++	for (i = 0; i < bdma->info->channels; i++){
++		struct msc313_bdma_chan *chan = &bdma->chans[i];
++		tasklet_kill(&chan[i].tasklet);
++	}
++
++#ifndef CONFIG_PM
++	msc313_bdma_suspend(dev);
++#endif
++}
++
++static const struct msc313_bdma_info msc313_info = {
++	.channels = 2,
++	.channel_size = 0x40,
++	.single_irq = false,
++};
++
++static const struct msc313_bdma_info ssd20xd_info = {
++	.channels = 4,
++	.channel_size = 0x40,
++	.single_irq = false,
++};
++
++#ifdef CONFIG_MACH_PIONEER3
++static const struct msc313_bdma_info ssd210_info = {
++	.channels = 4,
++	.channel_size = 0x80,
++	.single_irq = true,
++};
++#endif
++
++static const struct of_device_id msc313_bdma_of_match[] = {
++	{
++		.compatible = "mstar,msc313-bdma",
++		.data = &msc313_info,
++	},
++	{
++		.compatible = "sstar,ssd20xd-bdma",
++		.data = &ssd20xd_info,
++	},
++#ifdef CONFIG_MACH_PIONEER3
++	{
++		.compatible = "sstar,ssd210-bdma",
++		.data = &ssd210_info,
++	},
++#endif
++	{},
++};
++MODULE_DEVICE_TABLE(of, msc313_bdma_of_match);
++
++static struct platform_driver msc313_bdma_driver = {
++	.probe = msc313_bdma_probe,
++	.remove = msc313_bdma_remove,
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = msc313_bdma_of_match,
++		.pm = &msc313_bdma_pm_ops,
++	},
++};
++module_platform_driver(msc313_bdma_driver);
++
++MODULE_ALIAS("platform:" DRIVER_NAME);
++MODULE_DESCRIPTION("MStar MSC313 BDMA driver");
++MODULE_AUTHOR("Daniel Palmer <daniel@thingy.jp>");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/dma/mstar/mstar-msc313-urdma.c b/drivers/dma/mstar/mstar-msc313-urdma.c
+new file mode 100644
+index 000000000..dc8e33638
+--- /dev/null
++++ b/drivers/dma/mstar/mstar-msc313-urdma.c
+@@ -0,0 +1,742 @@
++// SPDX-License-Identifier: GPL-2.0
++
++#include <linux/platform_device.h>
++#include <linux/clk.h>
++#include <linux/dma-mapping.h>
++#include <linux/dmaengine.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of_platform.h>
++#include <linux/of_dma.h>
++#include <linux/of_irq.h>
++#include <linux/regmap.h>
++#include <linux/pm_runtime.h>
++
++#include "../dmaengine.h"
++
++#define DRIVER_NAME		"msc313-urdma"
++#define CHANNELS		2
++#define AUTOSUSPEND_DELAY	100
++#define BUFFSZ			PAGE_SIZE
++#define TIMEOUTMS		5000
++
++#define REG_CTRL 0x0
++static const struct reg_field ctrl_sw_rst	= REG_FIELD(REG_CTRL, 0, 0);
++static const struct reg_field ctrl_urdma_mode	= REG_FIELD(REG_CTRL, 1, 1);
++static const struct reg_field ctrl_tx_urdma_en	= REG_FIELD(REG_CTRL, 2, 2);
++static const struct reg_field ctrl_rx_urdma_en	= REG_FIELD(REG_CTRL, 3, 3);
++static const struct reg_field ctrl_tx_endian	= REG_FIELD(REG_CTRL, 4, 4);
++static const struct reg_field ctrl_rx_endian	= REG_FIELD(REG_CTRL, 5, 5);
++static const struct reg_field ctrl_tx_sw_rst	= REG_FIELD(REG_CTRL, 6, 6);
++static const struct reg_field ctrl_rx_sw_rst	= REG_FIELD(REG_CTRL, 7, 7);
++static const struct reg_field ctrl_rx_op_mode	= REG_FIELD(REG_CTRL, 11, 11);
++static const struct reg_field ctrl_tx_busy	= REG_FIELD(REG_CTRL, 12, 12);
++static const struct reg_field ctrl_rx_busy	= REG_FIELD(REG_CTRL, 13, 13);
++
++#define REG_INTR_THRESHOLD 0x4
++
++#define REG_TX_BUF_BASE_H 0x8
++static const struct reg_field tx_buf_h_field	= REG_FIELD(REG_TX_BUF_BASE_H, 0, 11);
++#define REG_TX_BUF_BASE_L 0xc
++static const struct reg_field tx_buf_l_field	= REG_FIELD(REG_TX_BUF_BASE_L, 0, 15);
++#define REG_TX_BUF_SIZE 0x10
++static const struct reg_field tx_buf_sz_field	= REG_FIELD(REG_TX_BUF_SIZE, 0, 15);
++#define REG_TX_BUF_RPTR 0x14
++static const struct reg_field tx_buf_rptr_field	= REG_FIELD(REG_TX_BUF_RPTR, 0, 15);
++#define REG_TX_BUF_WPTR 0x18
++static const struct reg_field tx_buf_wptr_field	= REG_FIELD(REG_TX_BUF_WPTR, 0, 15);
++#define REG_TX_TIMEOUT 0x1c
++static const struct reg_field tx_timeout_field	= REG_FIELD(REG_TX_TIMEOUT, 0, 3);
++
++#define REG_RX_BUF_BASE_H 0x20
++static const struct reg_field rx_buf_h_field	= REG_FIELD(REG_RX_BUF_BASE_H, 0, 11);
++#define REG_RX_BUF_BASE_L 0x24
++static const struct reg_field rx_buf_l_field	= REG_FIELD(REG_RX_BUF_BASE_L, 0, 15);
++#define REG_RX_BUF_SIZE 0x28
++static const struct reg_field rx_buf_sz_field	= REG_FIELD(REG_RX_BUF_SIZE, 0, 15);
++#define REG_RX_BUF_WPTR 0x2c
++#define REG_RX_TIMEOUT 0x30
++
++#define REG_STATUS 0x34
++static const struct reg_field status_rx_intr_clr_field = REG_FIELD(REG_STATUS, 0, 0);
++static const struct reg_field status_rx_intr_en1_field = REG_FIELD(REG_STATUS, 1, 1);
++static const struct reg_field status_rx_intr_en2_field = REG_FIELD(REG_STATUS, 2, 2);
++static const struct reg_field status_rx_intr1_field = REG_FIELD(REG_STATUS, 4, 4);
++static const struct reg_field status_rx_intr2_field = REG_FIELD(REG_STATUS, 5, 5);
++static const struct reg_field status_rx_mcu_intr_field = REG_FIELD(REG_STATUS, 7, 7);
++static const struct reg_field status_tx_intr_clr_field = REG_FIELD(REG_STATUS, 8, 8);
++static const struct reg_field status_tx_intr_en_field = REG_FIELD(REG_STATUS, 9, 9);
++static const struct reg_field status_tx_mcu_intr_field = REG_FIELD(REG_STATUS, 15, 15);
++
++static const struct regmap_config msc313_urdma_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4
++};
++
++struct msc313_urdma_desc {
++	struct dma_async_tx_descriptor tx;
++	struct dmaengine_result result;
++	dma_addr_t buf;
++	int rptr, wptr;
++	size_t len;
++	struct list_head queue_node;
++
++	bool wptrhack;
++};
++
++#define to_desc(desc) container_of(desc, struct msc313_urdma_desc, tx);
++
++struct msc313_urdma;
++
++struct msc313_urdma_chan {
++	struct msc313_urdma *urdma;
++
++	spinlock_t lock;
++	struct dma_chan chan;
++	dma_cookie_t cookie;
++	bool rxchan;
++
++	/* queue management */
++	struct tasklet_struct tasklet;
++	struct list_head queue;
++	struct list_head complete;
++	struct msc313_urdma_desc *inflight;
++
++	struct regmap_field *en;
++	struct regmap_field *endian;
++	struct regmap_field *sw_rst;
++	struct regmap_field *busy;
++
++	/* interrupts */
++	struct regmap_field *int_clr;
++	struct regmap_field *int_en1;
++	struct regmap_field *int_en2;
++	struct regmap_field *int1;
++	struct regmap_field *int2;
++	struct regmap_field *mcu_int;
++
++	/* buffer */
++	struct regmap_field *buf_h, *buf_l, *buf_sz;
++	struct regmap_field *rptr, *wptr;
++	struct regmap_field *timeout;
++
++	/* Just in case we get stuck */
++	struct timer_list watchdog;
++
++	bool empty;
++	bool borked;
++};
++
++struct msc313_urdma {
++	/* lock for urdma_mode en/dis */
++	spinlock_t lock;
++
++	struct dma_device dma_device;
++	struct clk *clk;
++
++	/* global regfields */
++	struct regmap_field *sw_rst;
++	struct regmap_field *urdma_mode;
++	int enrefcount;
++
++	struct msc313_urdma_chan chans[CHANNELS];
++};
++
++#define to_chan(ch) container_of(ch, struct msc313_urdma_chan, chan);
++
++static const struct of_device_id msc313_urdma_of_match[] = {
++	{ .compatible = "mstar,msc313-urdma", },
++	{},
++};
++
++static void msc313_urdma_finish_inflight(struct msc313_urdma_chan *chan,
++		enum dmaengine_tx_result result)
++{
++	struct msc313_urdma *urdma = chan->urdma;
++	struct msc313_urdma_desc *inflight;
++	unsigned int rptr = ~0;
++	unsigned long flags;
++
++	spin_lock_irqsave(&chan->lock, flags);
++	regmap_field_write(chan->en, 0);
++	inflight = chan->inflight;
++	chan->inflight = NULL;
++
++	/* potentially terminating when not running.. */
++	if (!inflight)
++		goto unlock;
++
++	/*
++	 * if we are coming from the irq or terminate all
++	 * then the watchdog could still be configured.
++	 */
++	timer_delete(&chan->watchdog);
++
++	if (chan->rptr)
++		regmap_field_read(chan->rptr, &rptr);
++	// debug!
++	{
++		unsigned int wptr = ~0;
++
++		if (chan->wptr)
++			regmap_field_read(chan->wptr, &wptr);
++		printk("%s:%d - rptr %d, wptr %d, desc rptr %d, desc wptr %d - rx? %d\n", __func__, __LINE__,
++				rptr, wptr, inflight->rptr, inflight->wptr, chan->rxchan);
++	}
++
++	inflight->result.result = result;
++	inflight->result.residue = 0;
++
++	if (rptr != inflight->wptr) {
++		printk("premature termination\n");
++	}
++
++	/* move the descriptor to the done list */
++	list_move_tail(&inflight->queue_node, &chan->complete);
++
++	/*
++	 * decrement the counter for global enable
++	 * and disable if there are no more users.
++	 */
++	spin_lock_irqsave(&urdma->lock, flags);
++	urdma->enrefcount--;
++	if (!urdma->enrefcount)
++		regmap_field_write(urdma->urdma_mode, 0);
++	spin_unlock_irqrestore(&urdma->lock, flags);
++
++unlock:
++	spin_unlock_irqrestore(&chan->lock, flags);
++
++	tasklet_schedule(&chan->tasklet);
++}
++
++static irqreturn_t msc313_urdma_irq(int irq, void *data)
++{
++	struct msc313_urdma *urdma = data;
++
++	//printk("%s:%d\n", __func__, __LINE__);
++
++	for (int i = 0; i < CHANNELS; i++) {
++		unsigned int mcu = 0, int1 = 0, int2 = 0;
++		struct msc313_urdma_chan *chan = &urdma->chans[i];
++
++		if (chan->rxchan) {
++			regmap_field_read(chan->int1, &int1);
++			regmap_field_read(chan->int2, &int2);
++		}
++		regmap_field_read(chan->mcu_int, &mcu);
++
++		printk("%s:%d - %d int1: %d, int2: %d, mcu: %d\n", __func__, __LINE__, i, int1, int2, mcu);
++
++		if (!mcu)
++			continue;
++
++		msc313_urdma_finish_inflight(chan, DMA_TRANS_NOERROR);
++
++		regmap_field_force_write(chan->int_clr, 1);
++	}
++
++	return IRQ_HANDLED;
++}
++
++static enum dma_status msc313_urdma_tx_status(struct dma_chan *chan,
++		dma_cookie_t cookie, struct dma_tx_state *txstate)
++{
++	printk("%s:%d\n", __func__, __LINE__);
++
++	return DMA_ERROR;
++}
++
++static void msc313_urdma_dump_state(struct msc313_urdma_chan *chan)
++{
++	unsigned int rptr0 = -1, wptr0 = -1;
++
++	if (chan->rptr)
++		regmap_field_read(chan->rptr, &rptr0);
++	if (chan->wptr)
++		regmap_field_read(chan->wptr, &wptr0);
++
++	printk("%s:%d - rptr0 %d, wptr0 %d\n", __func__, __LINE__,
++				rptr0, wptr0);
++}
++
++static int msc313_urdma_chan_reset(struct msc313_urdma_chan *chan)
++{
++	unsigned int busy;
++	unsigned int rptr0 = -1, wptr0 = -1, rptr1 = -1, wptr1 = -1;
++	int ret;
++
++	chan->empty = true;
++	chan->borked = false;
++
++	if (chan->rptr)
++		regmap_field_read(chan->rptr, &rptr0);
++	if (chan->wptr)
++		regmap_field_read(chan->wptr, &wptr0);
++
++	/* reset channel */
++	regmap_field_write(chan->sw_rst, 1);
++	ret = regmap_field_read_poll_timeout(chan->busy, busy, !busy, 1000, 1000000);
++	if (ret) {
++		printk("timeout doing channel reset \n");
++		return ret;
++	}
++
++	/* We track the wptr locally, we don't need to reset it here
++	 * if (chan->wptr)
++	 * regmap_field_force_write(chan->wptr, 0);
++	 */
++
++	regmap_field_write(chan->sw_rst, 0);
++
++	if (chan->rptr)
++		regmap_field_read(chan->rptr, &rptr1);
++	if (chan->wptr)
++		regmap_field_read(chan->wptr, &wptr1);
++
++	printk("%s:%d - rptr0 %d, wptr0 %d, rptr1 %d, wptr1 %d\n", __func__, __LINE__,
++			rptr0, wptr0, rptr1, wptr1);
++
++	regmap_field_write(chan->buf_sz, BUFFSZ / 8);
++
++	return 0;
++}
++
++static void msc313_urdma_terminate_inflight(struct msc313_urdma_chan *chan)
++{
++	msc313_urdma_finish_inflight(chan, DMA_TRANS_ABORTED);
++}
++
++static void msc313_urdma_watchdog(struct timer_list *t)
++{
++	struct msc313_urdma_chan *chan = timer_container_of(chan, t, watchdog);
++
++	printk("%s:%d\n", __func__, __LINE__);
++	msc313_urdma_dump_state(chan);
++
++	msc313_urdma_terminate_inflight(chan);
++}
++
++static void msc313_urdma_do_single(struct msc313_urdma_chan *chan,
++		struct msc313_urdma_desc *desc)
++{
++	struct msc313_urdma *urdma = chan->urdma;
++	unsigned int rptr, wptr;
++	unsigned long flags;
++
++	chan->inflight = desc;
++
++	/* globally enable udma */
++	spin_lock_irqsave(&urdma->lock, flags);
++	regmap_field_write(chan->urdma->urdma_mode, 1);
++	urdma->enrefcount++;
++	spin_unlock_irqrestore(&urdma->lock, flags);
++
++	/* set the major part of the buffer address */
++	regmap_field_write(chan->buf_h, desc->buf >> 16);
++	regmap_field_write(chan->buf_l, desc->buf);
++
++	regmap_field_write(chan->en, 1);
++
++	regmap_field_read(chan->rptr, &rptr);
++	/* Make sure we agree on where we'll start reading */
++	/* The would need to be special cased for the initial state */
++	//WARN_ON(rptr != desc->rptr);
++
++	regmap_field_read(chan->wptr, &wptr);
++
++//
++//	printk("%s:%d - krptr %d, rptr %d, kwptr %d, wptr %d\n", __func__, __LINE__,
++//			desc->rptr, rptr, desc->wptr, wptr);
++
++	/* Arm the watchdog */
++	mod_timer(&chan->watchdog, jiffies + msecs_to_jiffies(TIMEOUTMS));
++
++	/*
++	 * writing a wptr that is bigger than the current rptr will start
++	 * the transfer..
++	 */
++	//if (unlikely(desc->wptrhack)) {
++		//regmap_field_force_write(chan->wptr, 4096);
++	//	regmap_field_force_write(chan->wptr, 0);
++	//}
++	//else
++		regmap_field_force_write(chan->wptr, desc->wptr);
++}
++
++static void msc313_urdma_issue_pending(struct dma_chan *chan)
++{
++	struct msc313_urdma_desc *desc;
++	struct msc313_urdma_chan *ch = to_chan(chan);
++	unsigned long flags;
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	spin_lock_irqsave(&ch->lock, flags);
++	desc = list_first_entry_or_null(&ch->queue, struct msc313_urdma_desc, queue_node);
++	if (desc)
++		msc313_urdma_do_single(ch, desc);
++	spin_unlock_irqrestore(&ch->lock, flags);
++}
++
++static int msc313_urdma_chan_config(struct dma_chan *chan,
++				    struct dma_slave_config *config)
++{
++	struct msc313_urdma_chan *ch = to_chan(chan);
++	int ret;
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	ret = msc313_urdma_chan_reset(ch);
++	if (ret)
++		return ret;
++
++	regmap_field_write(ch->int_en1, 1);
++
++	return 0;
++}
++
++static int msc313_urdma_chan_pause(struct dma_chan *chan)
++{
++	struct msc313_urdma_chan *ch = to_chan(chan);
++	struct msc313_urdma *urdma = ch->urdma;
++	unsigned long flags;
++
++	spin_lock_irqsave(&urdma->lock, flags);
++	if (urdma->enrefcount) {
++		printk("%s:%d - %d\n", __func__, __LINE__, urdma->enrefcount);
++		regmap_field_write(urdma->urdma_mode, 0);
++	}
++	spin_unlock_irqrestore(&urdma->lock, flags);
++
++	return -EINVAL;
++}
++
++static int msc313_urdma_chan_resume(struct dma_chan *chan)
++{
++	struct msc313_urdma_chan *ch = to_chan(chan);
++	struct msc313_urdma *urdma = ch->urdma;
++	unsigned long flags;
++
++	spin_lock_irqsave(&urdma->lock, flags);
++	if (urdma->enrefcount) {
++		printk("%s:%d - %d\n", __func__, __LINE__, urdma->enrefcount);
++		regmap_field_write(urdma->urdma_mode, 1);
++	}
++	spin_unlock_irqrestore(&urdma->lock, flags);
++
++	return -EINVAL;
++}
++
++static int msc313_urdma_terminate_all(struct dma_chan *chan)
++{
++	struct msc313_urdma_chan *ch = to_chan(chan);
++	struct msc313_urdma *urdma = ch->urdma;
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	/* End the running job if there is one */
++	msc313_urdma_terminate_inflight(ch);
++
++	/* make sure the tasklet runs */
++	schedule();
++
++	return 0;
++}
++
++static dma_cookie_t msc313_urdma_tx_submit(struct dma_async_tx_descriptor *tx)
++{
++	struct msc313_urdma_desc *desc = to_desc(tx);
++	struct msc313_urdma_chan *chan = to_chan(tx->chan);
++	unsigned long flags;
++
++	spin_lock_irqsave(&chan->lock, flags);
++	list_add_tail(&desc->queue_node, &chan->queue);
++	spin_unlock_irqrestore(&chan->lock, flags);
++
++	return dma_cookie_assign(tx);
++}
++
++static struct dma_async_tx_descriptor* msc313_urdma_prep_slave_sg(
++		struct dma_chan *chan, struct scatterlist *sgl,
++		unsigned int sg_len, enum dma_transfer_direction direction,
++		unsigned long flags, void *context)
++{
++	struct msc313_urdma_chan *ch = to_chan(chan);
++	struct device *dev = chan->device->dev;
++	struct msc313_urdma_desc *desc;
++	u32 dmaaddr, dmalen;
++	unsigned krptr, rptr;
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	if (ch->rxchan && direction != DMA_DEV_TO_MEM) {
++		dev_err(dev, "Wrong DMA direction for RX channel\n");
++		return NULL;
++	}
++	else if (direction != DMA_MEM_TO_DEV) {
++		dev_err(dev, "Wrong DMA direction for TX channel\n");
++		return NULL;
++	}
++
++	if (sg_len != 1) {
++		dev_info(dev, "only one sg for now\n");
++		return NULL;
++	}
++
++	dmaaddr = sg_dma_address(sgl);
++	dmalen = sg_dma_len(sgl);
++
++	if (ch->borked) {
++		dev_info(dev, "Channel is borked\n");
++		return NULL;
++	}
++
++	if (dmalen == 1 && ch->empty) {
++		dev_err(dev, "Sorry, this hardware is a pos and cannot dma 1 byte for the first tx\n");
++		ch->borked = true;
++		return NULL;
++	}
++
++	krptr =  (dmaaddr % BUFFSZ) - 1;
++	if (krptr < 0)
++		krptr = BUFFSZ - 1;
++
++	regmap_field_read(ch->rptr, &rptr);
++
++	desc = kzalloc(sizeof(*desc), GFP_NOWAIT);
++	if (!desc)
++		return NULL;
++
++	desc->buf = dmaaddr - (dmaaddr % BUFFSZ);
++	desc->len = dmalen;
++	desc->rptr = krptr;
++	desc->wptr = (desc->rptr + desc->len) % BUFFSZ;
++
++	dma_async_tx_descriptor_init(&desc->tx, chan);
++
++	desc->tx.tx_submit = msc313_urdma_tx_submit;
++
++	return &desc->tx;
++}
++
++static void msc313_urdma_tasklet(unsigned long data)
++{
++	struct msc313_urdma_chan *chan = (struct msc313_urdma_chan*) data;
++	struct device *dev = chan->chan.device->dev;
++	unsigned long flags;
++
++	printk("%s:%d %d\n", __func__, __LINE__, chan->rxchan);
++
++	while (true) {
++		struct msc313_urdma_desc *desc;
++
++		spin_lock_irqsave(&chan->lock, flags);
++		desc = list_first_entry_or_null(&chan->complete, struct msc313_urdma_desc, queue_node);
++		if (desc)
++			list_del(&desc->queue_node);
++		spin_unlock_irqrestore(&chan->lock, flags);
++
++		if (!desc)
++			break;
++
++		dma_cookie_complete(&desc->tx);
++		dma_descriptor_unmap(&desc->tx);
++		dmaengine_desc_get_callback_invoke(&desc->tx, &desc->result);
++		dma_run_dependencies(&desc->tx);
++		this_cpu_ptr(chan->chan.local)->bytes_transferred += desc->len;
++		kfree(desc);
++		pm_runtime_mark_last_busy(dev);
++	}
++}
++
++static int msc313_urdma_alloc_chan_resources(struct dma_chan *chan)
++{
++	struct msc313_urdma_chan *ch = to_chan(chan);
++	struct device *dev = ch->chan.device->dev;
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	pm_runtime_get_sync(dev);
++
++	dma_cookie_init(&ch->chan);
++
++	return 0;
++}
++
++static void msc313_urdma_free_chan_resources(struct dma_chan *chan)
++{
++	struct msc313_urdma_chan *ch = to_chan(chan);
++	struct device *dev = ch->chan.device->dev;
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	pm_runtime_put_autosuspend(dev);
++}
++
++static int msc313_urdma_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct msc313_urdma *urdma;
++	struct regmap *regmap;
++	void __iomem *base;
++	int i, irq, ret;
++
++	printk("urdma probe\n");
++
++	urdma = devm_kzalloc(dev, sizeof(*urdma), GFP_KERNEL);
++	if (!urdma)
++		return -ENOMEM;
++
++	spin_lock_init(&urdma->lock);
++	platform_set_drvdata(pdev, urdma);
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	regmap = devm_regmap_init_mmio(dev, base,
++			&msc313_urdma_regmap_config);
++	if (IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	urdma->clk = devm_clk_get_enabled(dev, NULL);
++	if (IS_ERR(urdma->clk))
++		return PTR_ERR(urdma->clk);
++
++	urdma->dma_device.dev = dev;
++	urdma->dma_device.device_tx_status = msc313_urdma_tx_status;
++	urdma->dma_device.device_issue_pending = msc313_urdma_issue_pending;
++	urdma->dma_device.device_prep_slave_sg = msc313_urdma_prep_slave_sg;
++	urdma->dma_device.device_terminate_all = msc313_urdma_terminate_all;
++	urdma->dma_device.device_alloc_chan_resources = msc313_urdma_alloc_chan_resources;
++	urdma->dma_device.device_free_chan_resources = msc313_urdma_free_chan_resources;
++	urdma->dma_device.device_config = msc313_urdma_chan_config;
++	urdma->dma_device.device_pause = msc313_urdma_chan_pause;
++	urdma->dma_device.device_resume = msc313_urdma_chan_resume;
++	urdma->dma_device.src_addr_widths = BIT(4);
++	urdma->dma_device.dst_addr_widths = BIT(4);
++	urdma->dma_device.directions = BIT(DMA_MEM_TO_DEV) | BIT(DMA_DEV_TO_MEM);
++	urdma->dma_device.residue_granularity = DMA_RESIDUE_GRANULARITY_SEGMENT;
++
++	dma_cap_set(DMA_SLAVE, urdma->dma_device.cap_mask);
++
++	INIT_LIST_HEAD(&urdma->dma_device.channels);
++
++	irq = irq_of_parse_and_map(dev->of_node, i);
++	if (!irq)
++		return -EINVAL;
++	ret = devm_request_irq(dev, irq, msc313_urdma_irq, IRQF_SHARED, dev_name(dev), urdma);
++	if (ret)
++		return ret;
++
++	/* global regfields */
++	urdma->sw_rst = devm_regmap_field_alloc(dev, regmap, ctrl_sw_rst);
++	urdma->urdma_mode = devm_regmap_field_alloc(dev, regmap, ctrl_urdma_mode);
++
++	for (i = 0; i < CHANNELS; i++) {
++		struct msc313_urdma_chan *chan = &urdma->chans[i];
++
++		chan->urdma = urdma;
++		spin_lock_init(&chan->lock);
++		INIT_LIST_HEAD(&chan->queue);
++		INIT_LIST_HEAD(&chan->complete);
++		chan->chan.device = &urdma->dma_device;
++		tasklet_init(&chan->tasklet, msc313_urdma_tasklet, (unsigned long) chan);
++
++		if (i == 0) {
++			chan->en = devm_regmap_field_alloc(dev, regmap, ctrl_tx_urdma_en);
++			chan->endian = devm_regmap_field_alloc(dev, regmap, ctrl_tx_endian);
++			chan->sw_rst = devm_regmap_field_alloc(dev, regmap, ctrl_tx_sw_rst);
++			chan->busy = devm_regmap_field_alloc(dev, regmap, ctrl_tx_busy);
++
++			chan->int_clr = devm_regmap_field_alloc(dev, regmap, status_tx_intr_clr_field);
++			chan->int_en1 = devm_regmap_field_alloc(dev, regmap, status_tx_intr_en_field);
++			chan->mcu_int = devm_regmap_field_alloc(dev, regmap, status_tx_mcu_intr_field);
++
++			chan->buf_h = devm_regmap_field_alloc(dev, regmap, tx_buf_h_field);
++			chan->buf_l = devm_regmap_field_alloc(dev, regmap, tx_buf_l_field);
++			chan->buf_sz = devm_regmap_field_alloc(dev, regmap, tx_buf_sz_field);
++			chan->rptr = devm_regmap_field_alloc(dev, regmap, tx_buf_rptr_field);
++			chan->wptr = devm_regmap_field_alloc(dev, regmap, tx_buf_wptr_field);
++			chan->timeout = devm_regmap_field_alloc(dev, regmap, tx_timeout_field);
++
++			/* janky vendor code says this causes transmit to start right away */
++			regmap_field_write(chan->timeout, 1);
++		}
++		else {
++			chan->en = devm_regmap_field_alloc(dev, regmap, ctrl_rx_urdma_en);
++			chan->endian = devm_regmap_field_alloc(dev, regmap, ctrl_rx_endian);
++			chan->sw_rst = devm_regmap_field_alloc(dev, regmap, ctrl_rx_sw_rst);
++			chan->busy = devm_regmap_field_alloc(dev, regmap, ctrl_rx_busy);
++
++			chan->int_clr = devm_regmap_field_alloc(dev, regmap, status_rx_intr_clr_field);
++			chan->int_en1 = devm_regmap_field_alloc(dev, regmap, status_rx_intr_en1_field);
++			chan->int_en2 = devm_regmap_field_alloc(dev, regmap, status_rx_intr_en2_field);
++			chan->int1 = devm_regmap_field_alloc(dev, regmap, status_rx_intr1_field);
++			chan->int2 = devm_regmap_field_alloc(dev, regmap, status_rx_intr2_field);
++			chan->mcu_int = devm_regmap_field_alloc(dev, regmap, status_rx_mcu_intr_field);
++
++			chan->buf_h = devm_regmap_field_alloc(dev, regmap, rx_buf_h_field);
++			chan->buf_l = devm_regmap_field_alloc(dev, regmap, rx_buf_l_field);
++			chan->buf_sz = devm_regmap_field_alloc(dev, regmap, rx_buf_sz_field);
++
++			chan->rxchan = true;
++		}
++
++		timer_setup(&chan->watchdog, msc313_urdma_watchdog, 0);
++		list_add_tail(&chan->chan.device_node, &urdma->dma_device.channels);
++	}
++
++	ret = dma_async_device_register(&urdma->dma_device);
++	if (ret)
++		return ret;
++
++	/* runtime pm */
++	pm_runtime_irq_safe(dev);
++	pm_runtime_set_autosuspend_delay(dev, AUTOSUSPEND_DELAY);
++	pm_runtime_use_autosuspend(dev);
++	pm_runtime_mark_last_busy(dev);
++	pm_runtime_set_active(dev);
++	pm_runtime_enable(dev);
++
++	return of_dma_controller_register(pdev->dev.of_node,
++			of_dma_xlate_by_chan_id, &urdma->dma_device);
++}
++
++static int msc313_urdma_suspend(struct device *dev)
++{
++	struct msc313_urdma *urdma = dev_get_drvdata(dev);
++
++	regmap_field_write(urdma->sw_rst, 1);
++
++	return 0;
++}
++
++static int msc313_urdma_resume(struct device *dev)
++{
++	struct msc313_urdma *urdma = dev_get_drvdata(dev);
++
++	/* global rst */
++	regmap_field_write(urdma->sw_rst, 1);
++	mdelay(10);
++	regmap_field_write(urdma->sw_rst, 0);
++
++	return 0;
++}
++
++static UNIVERSAL_DEV_PM_OPS(msc313_urdma_pm_ops,
++			    msc313_urdma_suspend,
++			    msc313_urdma_resume,
++			    NULL);
++
++static struct platform_driver msc313_urdma_driver = {
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = msc313_urdma_of_match,
++		.pm = &msc313_urdma_pm_ops,
++	},
++	.probe = msc313_urdma_probe,
++};
++builtin_platform_driver(msc313_urdma_driver);
+diff --git a/drivers/dma/mstar/sstar-ssd20xd-movedma.c b/drivers/dma/mstar/sstar-ssd20xd-movedma.c
+new file mode 100644
+index 000000000..204f77c49
+--- /dev/null
++++ b/drivers/dma/mstar/sstar-ssd20xd-movedma.c
+@@ -0,0 +1,404 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2022 Daniel Palmer<daniel@thingy.jp>
++ */
++
++#include <linux/platform_device.h>
++#include <linux/clk.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of_platform.h>
++#include <linux/regmap.h>
++#include <linux/of_irq.h>
++#include <linux/dmaengine.h>
++#include <linux/of_dma.h>
++
++#include "../dmaengine.h"
++
++#define DRIVER_NAME "ssd20xd-movedma"
++#define CHANNELS 1
++
++#define REG_EN			0x0
++#define REG_OFFSETEN		0x4
++#define REG_ENSTATUS		0x8
++#define REG_SRC_START_ADDR_L	0xc
++#define REG_SRC_START_ADDR_H	0x10
++#define REG_DST_START_ADDR_L	0x14
++#define REG_DST_START_ADDR_H	0x18
++#define REG_BYTE_CNT_L		0x1c
++#define REG_BYTE_CNT_H		0x20
++#define REG_SWRST		0x90
++/* only bit zero? */
++#define REG_IRQMASK		0x98
++#define REG_IRQCLR		0xa0
++#define REG_IRQSTATUS		0xa8
++#define REG_MIUCFG		0xc0
++#define REG_DMADIR		0x140
++#define REG_DMAMODE		0x144
++#define REG_DEVSEL		0x148
++
++static const struct reg_field en_field			= REG_FIELD(REG_EN, 0, 0);
++static const struct reg_field offseten_field		= REG_FIELD(REG_OFFSETEN, 0, 0);
++/* txfr config */
++static const struct reg_field srcstartaddrl_field	= REG_FIELD(REG_SRC_START_ADDR_L, 0, 15);
++static const struct reg_field srcstartaddrh_field	= REG_FIELD(REG_SRC_START_ADDR_H, 0, 15);
++static const struct reg_field deststartaddrl_field	= REG_FIELD(REG_DST_START_ADDR_L, 0, 15);
++static const struct reg_field deststartaddrh_field	= REG_FIELD(REG_DST_START_ADDR_H, 0, 15);
++static const struct reg_field bytecntl_field		= REG_FIELD(REG_BYTE_CNT_L, 0, 15);
++static const struct reg_field bytecnth_field		= REG_FIELD(REG_BYTE_CNT_H, 0, 11);
++/* */
++static const struct reg_field swrst_field		= REG_FIELD(REG_SWRST, 0 , 0);
++/* irq */
++static const struct reg_field irqmask_field		= REG_FIELD(REG_IRQMASK, 0, 0);
++static const struct reg_field irqclear_field		= REG_FIELD(REG_IRQCLR, 0, 0);
++/* miu */
++static const struct reg_field miuselen_field		= REG_FIELD(REG_MIUCFG, 0, 0);
++static const struct reg_field miusrcsel_field		= REG_FIELD(REG_MIUCFG, 1, 1);
++static const struct reg_field miudstsel_field		= REG_FIELD(REG_MIUCFG, 2, 2);
++/* dma settings */
++static const struct reg_field dmadir_field		= REG_FIELD(REG_DMADIR, 0, 0);
++static const struct reg_field dmamode_field		= REG_FIELD(REG_DMAMODE, 0, 0);
++#define DMAMODE_DEVICE	1
++static const struct reg_field devsel_field		= REG_FIELD(REG_DEVSEL, 0, 0);
++
++static const struct regmap_config ssd20xd_movedma_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4
++};
++
++struct ssd20xd_movedma_desc {
++	struct dma_async_tx_descriptor tx;
++	size_t len;
++	dma_addr_t addr;
++	struct list_head queue_node;
++	bool success;
++};
++
++struct ssd20xd_movedma {
++	struct dma_device dma_device;
++	struct clk *clk;
++	int irq;
++
++	spinlock_t lock;
++	struct tasklet_struct tasklet;
++
++	struct regmap *regmap;
++	struct regmap_field *en;
++
++	/* tfxr settings */
++	struct regmap_field *offseten;
++	struct regmap_field *srcstartaddrl, *srcstartaddrh;
++	struct regmap_field *dststartaddrl, *dststartaddrh;
++	struct regmap_field *bytecntl, *bytecnth;
++
++	struct regmap_field *swrst;
++
++	/* dma settings */
++	struct regmap_field *dmadir;
++	struct regmap_field *dmamode;
++	struct regmap_field *devsel;
++
++	/* miu */
++	struct regmap_field *miuselen;
++	struct regmap_field *miusrcsel;
++	struct regmap_field *miudstsel;
++
++	/* irqs */
++	struct regmap_field *irqmask;
++	struct regmap_field *irqclr;
++
++	struct ssd20xd_movedma_desc *inflight;
++	struct list_head queue;
++	struct list_head completed;
++
++	/* watchdog to workaround stuck dma */
++	struct timer_list watchdog;
++};
++
++struct ssd20xd_movedma_chan {
++	struct ssd20xd_movedma *movedma;
++	struct dma_chan chan;
++};
++
++#define to_chan(ch) container_of(ch, struct ssd20xd_movedma_chan, chan)
++#define to_desc(desc) container_of(desc, struct ssd20xd_movedma_desc, tx)
++
++static void ssd20xd_movedma_tasklet(unsigned long data) {
++	struct ssd20xd_movedma *movedma = (struct ssd20xd_movedma*) data;
++	struct ssd20xd_movedma_desc *desc;
++	struct list_head *cur, *tmp;
++	unsigned long flags;
++
++	spin_lock_irqsave(&movedma->lock, flags);
++	list_for_each_safe(cur, tmp, &movedma->completed) {
++		desc = list_entry(cur, struct ssd20xd_movedma_desc, queue_node);
++		list_del(&desc->queue_node);
++		dma_cookie_complete(&desc->tx);
++		dma_descriptor_unmap(&desc->tx);
++		dmaengine_desc_get_callback_invoke(&desc->tx, NULL);
++		dma_run_dependencies(&desc->tx);
++		this_cpu_ptr(desc->tx.chan->local)->bytes_transferred += desc->len;
++		kfree(desc);
++	}
++	spin_unlock_irqrestore(&movedma->lock, flags);
++}
++
++static void ssd20xd_movedma_markinflightfinished(struct ssd20xd_movedma *movedma)
++{
++	if (movedma->inflight) {
++		list_move_tail(&movedma->inflight->queue_node, &movedma->completed);
++		movedma->inflight = NULL;
++	}
++}
++
++static irqreturn_t ssd20xd_movedma_irq(int irq, void *data)
++{
++	struct ssd20xd_movedma *movedma = data;
++	unsigned long flags;
++	unsigned int value;
++
++	regmap_read(movedma->regmap, REG_IRQSTATUS, &value);
++	regmap_field_force_write(movedma->irqclr, 1);
++
++	spin_lock_irqsave(&movedma->lock, flags);
++
++	ssd20xd_movedma_markinflightfinished(movedma);
++
++	timer_delete(&movedma->watchdog);
++
++	spin_unlock_irqrestore(&movedma->lock, flags);
++
++	tasklet_schedule(&movedma->tasklet);
++
++	return IRQ_HANDLED;
++}
++
++static enum dma_status ssd20xd_movedma_tx_status(struct dma_chan *chan,
++		dma_cookie_t cookie, struct dma_tx_state *txstate)
++{
++	return DMA_ERROR;
++}
++
++static void ssd20xd_movedma_do_single(struct ssd20xd_movedma_chan *chan, struct ssd20xd_movedma_desc *desc)
++{
++	struct ssd20xd_movedma *movedma = chan->movedma;
++	bool read = false;
++	unsigned long flags;
++
++	//printk("%s:%d\n", __func__, __LINE__);
++	//printk("movedma doing 0x%08x(0x%x) %s\n", desc->addr, desc->len, read ? "read" : "write");
++
++	spin_lock_irqsave(&movedma->lock, flags);
++	movedma->inflight = desc;
++	spin_unlock_irqrestore(&movedma->lock, flags);
++
++	regmap_field_force_write(movedma->swrst, 1);
++	mdelay(1);
++	regmap_field_write(movedma->offseten, 0);
++	regmap_field_write(movedma->miuselen, 1);
++	regmap_field_write(movedma->miusrcsel, 0);
++	regmap_field_write(movedma->miudstsel, 0);
++	regmap_field_write(movedma->dmamode, DMAMODE_DEVICE);
++	regmap_field_write(movedma->devsel, 0);
++	regmap_field_write(movedma->irqmask, 0);
++
++	regmap_field_write(movedma->dmadir, read ? 1 : 0);
++	regmap_field_write(movedma->srcstartaddrl, desc->addr);
++	regmap_field_write(movedma->srcstartaddrh, desc->addr >> 16);
++	regmap_field_write(movedma->bytecntl, desc->len);
++	regmap_field_write(movedma->bytecnth, desc->len >> 16);
++
++	/* setup the watchdog just in case we get stuck */
++	mod_timer(&movedma->watchdog, jiffies + msecs_to_jiffies(500));
++
++	regmap_field_force_write(movedma->en, 1);
++}
++
++static void ssd20xd_movedma_issue_pending(struct dma_chan *chan)
++{
++	struct ssd20xd_movedma_desc *desc;
++	struct ssd20xd_movedma_chan *ch = to_chan(chan);
++	struct ssd20xd_movedma *movedma = ch->movedma;
++	unsigned long flags;
++
++	spin_lock_irqsave(&movedma->lock, flags);
++	desc = list_first_entry_or_null(&movedma->queue,
++			struct ssd20xd_movedma_desc, queue_node);
++	spin_unlock_irqrestore(&movedma->lock, flags);
++
++	if (desc)
++		ssd20xd_movedma_do_single(ch, desc);
++}
++
++static dma_cookie_t ssd20xd_movedma_tx_submit(struct dma_async_tx_descriptor *tx)
++{
++	struct ssd20xd_movedma_chan *chan = to_chan(tx->chan);
++	struct ssd20xd_movedma_desc *desc = to_desc(tx);
++	struct ssd20xd_movedma *movedma = chan->movedma;
++	dma_cookie_t cookie;
++	unsigned long flags;
++
++	spin_lock_irqsave(&movedma->lock, flags);
++	list_add_tail(&desc->queue_node, &movedma->queue);
++	spin_unlock_irqrestore(&movedma->lock, flags);
++
++	cookie = dma_cookie_assign(tx);
++
++	return cookie;
++}
++
++static struct dma_async_tx_descriptor* ssd20xd_movedma_prep_slave_sg(struct dma_chan *chan,
++		struct scatterlist *sgl, unsigned int sg_len, enum dma_transfer_direction direction,
++		unsigned long flags, void *context)
++{
++	struct ssd20xd_movedma_desc *desc;
++	u32 dmaaddr, dmalen;
++
++	if (sg_len != 1) {
++		printk("only one sg for now\n");
++		return NULL;
++	}
++
++	if (direction != DMA_DEV_TO_MEM && direction != DMA_MEM_TO_DEV)
++		return NULL;
++
++	dmaaddr = sg_dma_address(sgl);
++	dmalen = sg_dma_len(sgl);
++
++	desc = kzalloc(sizeof(*desc), GFP_NOWAIT);
++	if (!desc)
++		return NULL;
++
++	dma_async_tx_descriptor_init(&desc->tx, chan);
++	desc->len = dmalen;
++	desc->addr = dmaaddr;
++	desc->tx.tx_submit = ssd20xd_movedma_tx_submit;
++
++	return &desc->tx;
++}
++
++static void ssd20xd_movedma_watchdog(struct timer_list *t)
++{
++	struct ssd20xd_movedma *movedma = timer_container_of(movedma, t, watchdog);
++	unsigned long flags;
++
++	dev_warn(movedma->dma_device.dev, "timeout waiting for completion irq\n");
++
++	spin_lock_irqsave(&movedma->lock, flags);
++	ssd20xd_movedma_markinflightfinished(movedma);
++	spin_unlock_irqrestore(&movedma->lock, flags);
++
++	/* Kick tasklet to finish up completed descriptors */
++	tasklet_schedule(&movedma->tasklet);
++}
++
++static int ssd20xd_movedma_probe(struct platform_device *pdev)
++{
++	struct ssd20xd_movedma_chan *chan;
++	struct ssd20xd_movedma *movedma;
++	struct device *dev = &pdev->dev;
++	void __iomem *base;
++	int i, ret;
++
++	printk("movedma probe\n");
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	movedma = devm_kzalloc(&pdev->dev, sizeof(*movedma), GFP_KERNEL);
++	if (!movedma)
++		return -ENOMEM;
++
++	spin_lock_init(&movedma->lock);
++	INIT_LIST_HEAD(&movedma->queue);
++	INIT_LIST_HEAD(&movedma->completed);
++	tasklet_init(&movedma->tasklet, ssd20xd_movedma_tasklet, (unsigned long) movedma);
++
++	movedma->irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
++	if (!movedma->irq)
++		return -EINVAL;
++	ret = devm_request_irq(&pdev->dev, movedma->irq, ssd20xd_movedma_irq, IRQF_SHARED,
++			dev_name(&pdev->dev), movedma);
++	if (ret)
++		return ret;
++
++	movedma->clk = devm_clk_get(&pdev->dev, NULL);
++	if (IS_ERR(movedma->clk))
++		return PTR_ERR(movedma->clk);
++
++	clk_prepare_enable(movedma->clk);
++
++	movedma->dma_device.dev = &pdev->dev;
++	movedma->dma_device.device_tx_status = ssd20xd_movedma_tx_status;
++	movedma->dma_device.device_issue_pending = ssd20xd_movedma_issue_pending;
++	movedma->dma_device.src_addr_widths = BIT(4);
++	movedma->dma_device.dst_addr_widths = BIT(4);
++	movedma->dma_device.directions = BIT(DMA_DEV_TO_MEM) |
++					 BIT(DMA_MEM_TO_DEV);
++	movedma->dma_device.device_prep_slave_sg = ssd20xd_movedma_prep_slave_sg;
++
++	INIT_LIST_HEAD(&movedma->dma_device.channels);
++
++	for(i = 0; i < CHANNELS; i++){
++		chan = devm_kzalloc(&pdev->dev, sizeof(*chan), GFP_KERNEL);
++		if (!chan)
++			return -ENOMEM;
++
++		chan->movedma = movedma;
++		chan->chan.device = &movedma->dma_device;
++
++		list_add_tail(&chan->chan.device_node, &movedma->dma_device.channels);
++	}
++
++	movedma->regmap = devm_regmap_init_mmio(&pdev->dev, base, &ssd20xd_movedma_regmap_config);
++	if (IS_ERR(movedma->regmap))
++		return PTR_ERR(movedma->regmap);
++
++	movedma->en = devm_regmap_field_alloc(dev, movedma->regmap, en_field);
++
++	movedma->offseten = devm_regmap_field_alloc(dev, movedma->regmap, offseten_field);
++	movedma->dmadir = devm_regmap_field_alloc(dev, movedma->regmap, dmadir_field);
++	movedma->dmamode = devm_regmap_field_alloc(dev, movedma->regmap, dmamode_field);
++	movedma->devsel = devm_regmap_field_alloc(dev, movedma->regmap, devsel_field);
++
++	movedma->srcstartaddrl = devm_regmap_field_alloc(dev, movedma->regmap, srcstartaddrl_field);
++	movedma->srcstartaddrh = devm_regmap_field_alloc(dev, movedma->regmap, srcstartaddrh_field);
++	movedma->dststartaddrl = devm_regmap_field_alloc(dev, movedma->regmap, deststartaddrl_field);
++	movedma->dststartaddrh = devm_regmap_field_alloc(dev, movedma->regmap, deststartaddrh_field);
++	movedma->bytecntl = devm_regmap_field_alloc(dev, movedma->regmap, bytecntl_field);
++	movedma->bytecnth = devm_regmap_field_alloc(dev, movedma->regmap, bytecnth_field);
++
++	movedma->miuselen = devm_regmap_field_alloc(dev, movedma->regmap, miuselen_field);
++	movedma->miusrcsel = devm_regmap_field_alloc(dev, movedma->regmap, miusrcsel_field);
++	movedma->miudstsel = devm_regmap_field_alloc(dev, movedma->regmap, miudstsel_field);
++
++	movedma->swrst = devm_regmap_field_alloc(dev, movedma->regmap, swrst_field);
++
++	movedma->irqmask = devm_regmap_field_alloc(dev, movedma->regmap, irqmask_field);
++	movedma->irqclr = devm_regmap_field_alloc(dev, movedma->regmap, irqclear_field);
++
++	timer_setup(&movedma->watchdog, ssd20xd_movedma_watchdog, 0);
++
++	ret = dma_async_device_register(&movedma->dma_device);
++	if(ret)
++		return ret;
++
++	return of_dma_controller_register(pdev->dev.of_node,
++			of_dma_xlate_by_chan_id, &movedma->dma_device);
++}
++
++static const struct of_device_id ssd20xd_movedma_of_match[] = {
++	{ .compatible = "sstar,ssd20xd-movedma", },
++	{},
++};
++
++static struct platform_driver ssd20xd_movedma_driver = {
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = ssd20xd_movedma_of_match,
++	},
++	.probe = ssd20xd_movedma_probe,
++};
++builtin_platform_driver(ssd20xd_movedma_driver);
+diff --git a/drivers/i2c/busses/Kconfig b/drivers/i2c/busses/Kconfig
+index 275aaa7f3..af713cc19 100644
+--- a/drivers/i2c/busses/Kconfig
++++ b/drivers/i2c/busses/Kconfig
+@@ -1614,4 +1614,11 @@ config I2C_VIRTIO
+           This driver can also be built as a module. If so, the module
+           will be called i2c-virtio.
+ 
++config I2C_MSC313E
++	tristate "MStar MSC313E I2C driver"
++	select REGMAP_MMIO
++	depends on ARCH_MSTARV7
++	help
++	  MStar MSC313E I2C master driver
++
+ endmenu
+diff --git a/drivers/i2c/busses/Makefile b/drivers/i2c/busses/Makefile
+index e5440de0f..05063865a 100644
+--- a/drivers/i2c/busses/Makefile
++++ b/drivers/i2c/busses/Makefile
+@@ -132,6 +132,7 @@ obj-$(CONFIG_I2C_XILINX)	+= i2c-xiic.o
+ obj-$(CONFIG_I2C_XLP9XX)	+= i2c-xlp9xx.o
+ obj-$(CONFIG_I2C_RCAR)		+= i2c-rcar.o
+ obj-$(CONFIG_I2C_GXP)		+= i2c-gxp.o
++obj-$(CONFIG_I2C_MSC313E)        += i2c-msc313e.o
+ 
+ # External I2C/SMBus adapter drivers
+ obj-$(CONFIG_I2C_DIOLAN_U2C)	+= i2c-diolan-u2c.o
+diff --git a/drivers/i2c/busses/i2c-msc313e.c b/drivers/i2c/busses/i2c-msc313e.c
+new file mode 100644
+index 000000000..968a4f375
+--- /dev/null
++++ b/drivers/i2c/busses/i2c-msc313e.c
+@@ -0,0 +1,867 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2019 Daniel Palmer
++ */
++
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/pwm.h>
++#include <linux/interrupt.h>
++#include <linux/of_irq.h>
++#include <linux/i2c.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/pm_runtime.h>
++
++/*
++ * MSC313 i2c controller
++ *
++ * 0x00 : ctrl
++ *   2   |   1   |   0
++ * enint | endma |  rst
++ *
++ * 0x04 : start/stop
++ *   8  |   0
++ * stop | start
++ *
++ * 0x08 : write data
++ *  8	| 7 - 0
++ * ack  | data
++ *
++ * 0x0c : read data
++ *   9  |  8   | 7 - 0
++ *  ack | trig | data
++ *
++ * ack and trig have to be written together to trigger a read with the correct
++ * ack/nack at the end
++ *
++ * 0x10 : int ctl
++ *
++ * 0x14 : status/int status
++ *   13   |   12   |   11   |   10   |    9    |    8     |  4 - 0
++ * sclerr | clkstr | txdone | rxdone | stopdet | startdet | hw state
++ *                                                        | 0 - idle
++ *                                                        | 1 or 2 - start
++ *                                                        | 3,4,5 or 6 - write
++ *                                                        | 7,8,9,10 - read
++ *                                                        | 11 - interrupt
++ *                                                        | 12 - wait
++ *                                                        | 13,14,15 - stop
++ *
++ * 0x18 : Raw pad status
++ *
++ *     4       |     1      |     0
++ * SCLO (out?) | SDAI (in?) | SCLI (in?)
++ *
++ * The below registers are apparently for the number of clocks per state
++ * 0x20: stp_cnt (stop clock count?)
++ * 0x24: ckh_cnt (clock high count?)
++ * 0x28: ckl_cnt (clock low count?)
++ * 0x2c: sda_cnt
++ * 0x30: stt_cnt
++ * 0x34: lth_cnt
++ * 0x38: tmt_cnt
++ *
++ * 0x3c: scli delay?
++ *
++ * todo: each controller has it's own DMA controller
++ */
++
++#define DRIVER_NAME "msc313e-i2c"
++
++#define REG_CTRL		0x00
++#define REG_STARTSTOP		0x04
++#define REG_WDATA		0x08
++#define REG_RDATA		0x0c
++#define REG_INT_CTRL 		0x10
++#define REG_INT_STAT		0x14
++#define REG_PAD			0x18
++#define REG_STOP_CNT		0x20
++#define REG_CKH_CNT		0x24
++#define REG_CKL_CNT		0x28
++#define REG_SDA_CNT		0x2c
++#define REG_START_CNT		0x30
++#define REG_DATA_LATCH_CNT	0x34
++#define REG_DMA_CFG		0x80
++#define REG_DMA_ADDRL		0x84
++#define REG_DMA_ADDRH		0x88
++#define REG_DMA_CTL		0x8c
++#define REG_DMA_TXR		0x90
++#define REG_DMA_CMDDAT0_1	0x94
++#define REG_DMA_CMDDAT2_3	0x98
++#define REG_DMA_CMDDAT4_5	0x9c
++#define REG_DMA_CMDDAT6_7	0xa0
++#define REG_DMA_CMDLEN		0xa4
++#define REG_DMA_DATALEN		0xa8
++#define REG_DMA_TCL		0xb0
++#define REG_DMA_TCH		0xb4
++#define REG_DMA_SLAVECFG	0xb8
++#define REG_DMA_TRIGGER		0xbc
++#define REG_DMA_STATE		0xc4
++
++static const struct reg_field ctrl_rst_field = REG_FIELD(REG_CTRL, 0, 0);
++static const struct reg_field ctrl_endma_field = REG_FIELD(REG_CTRL, 1, 1);
++static const struct reg_field ctrl_enint_field = REG_FIELD(REG_CTRL, 2, 2);
++/* This causes a flag to be set for clock stretching each time the hardware is triggered.. */
++static const struct reg_field ctrl_enclkstr_field = REG_FIELD(REG_CTRL, 3, 3);
++static const struct reg_field ctrl_pushpullen_field = REG_FIELD(REG_CTRL, 6, 6);
++
++static const struct reg_field startstop_start_field = REG_FIELD(REG_STARTSTOP, 0, 0);
++static const struct reg_field startstop_stop_field = REG_FIELD(REG_STARTSTOP, 8, 8);
++
++static const struct reg_field wdata_data_field = REG_FIELD(REG_WDATA, 0, 7);
++static const struct reg_field wdata_nack_field = REG_FIELD(REG_WDATA, 8, 8);
++
++static const struct reg_field rdata_data_field = REG_FIELD(REG_RDATA, 0, 7);
++static const struct reg_field rdata_readack_field = REG_FIELD(REG_RDATA, 9, 9);
++static const struct reg_field rdata_readtrig_field = REG_FIELD(REG_RDATA, 8, 8);
++
++static const struct reg_field status_state_field = REG_FIELD(REG_INT_STAT, 0, 4);
++static const struct reg_field status_int_field = REG_FIELD(REG_INT_STAT, 8, 13);
++#define INT_STAT_IDLE		0
++/*
++ * The two det flags seem to be for
++ * when we are a slave but start_det
++ * is set when we send our start condition.
++ * Stop is not set though. But if that's
++ * the case how do we go into slave
++ * mode?
++ */
++#define INT_STAT_START_DET	BIT(0)
++#define INT_STAT_STOP_DET	BIT(1)
++#define INT_STAT_RX_DONE	BIT(2)
++#define INT_STAT_TX_DONE	BIT(3)
++#define INT_STAT_CLKSTR		BIT(4)
++#define INT_STAT_SCL_ERR	BIT(5)
++#define INT_STAT_TIMEOUT	BIT(6)
++
++/* raw pad status */
++static const struct reg_field scli_field = REG_FIELD(REG_PAD, 0, 0);
++static const struct reg_field sdai_field = REG_FIELD(REG_PAD, 1, 1);
++static const struct reg_field sclo_field = REG_FIELD(REG_PAD, 4, 4);
++
++/* timing */
++static const struct reg_field stopcnt_field = REG_FIELD(REG_STOP_CNT, 0, 15);
++static const struct reg_field ckhcnt_field = REG_FIELD(REG_CKH_CNT, 0, 15);
++static const struct reg_field cklcnt_field = REG_FIELD(REG_CKL_CNT, 0, 15);
++static const struct reg_field sdacnt_field = REG_FIELD(REG_SDA_CNT, 0, 15);
++static const struct reg_field startcnt_field = REG_FIELD(REG_START_CNT, 0, 15);
++static const struct reg_field datalatchcnt_field = REG_FIELD(REG_DATA_LATCH_CNT, 0, 15);
++
++/* dma */
++static const struct reg_field dma_reset_field = REG_FIELD(REG_DMA_CFG, 1, 1);
++static const struct reg_field dma_inten_field = REG_FIELD(REG_DMA_CFG, 2, 2);
++static const struct reg_field dma_miurst_field = REG_FIELD(REG_DMA_CFG, 3, 3);
++static const struct reg_field dma_txrdone_field = REG_FIELD(REG_DMA_TXR, 0, 0);
++static const struct reg_field dma_addrl_field = REG_FIELD(REG_DMA_ADDRL, 0, 15);
++static const struct reg_field dma_addrh_field = REG_FIELD(REG_DMA_ADDRH, 0, 15);
++
++static const struct reg_field dma_read_field = REG_FIELD(REG_DMA_CTL, 6, 6);
++static const struct reg_field dma_stopdis_field = REG_FIELD(REG_DMA_CTL, 5, 5);
++static const struct reg_field dma_command_data_field[] = {
++	REG_FIELD(REG_DMA_CMDDAT0_1, 0, 15),
++	REG_FIELD(REG_DMA_CMDDAT2_3, 0, 15),
++	REG_FIELD(REG_DMA_CMDDAT4_5, 0, 15),
++	REG_FIELD(REG_DMA_CMDDAT6_7, 0, 15),
++};
++static const struct reg_field dma_commandlen_field = REG_FIELD(REG_DMA_CMDLEN, 0, 3);
++static const struct reg_field dma_datalen_field = REG_FIELD(REG_DMA_DATALEN, 0, 15);
++static const struct reg_field dma_tcl_field = REG_FIELD(REG_DMA_TCL, 0, 15);
++static const struct reg_field dma_tch_field = REG_FIELD(REG_DMA_TCH, 0, 15);
++static const struct reg_field dma_slaveaddr_field = REG_FIELD(REG_DMA_SLAVECFG, 0, 9);
++static const struct reg_field dma_10biten_field = REG_FIELD(REG_DMA_SLAVECFG, 10, 10);
++static const struct reg_field dma_trig_field = REG_FIELD(REG_DMA_TRIGGER, 0, 0);
++static const struct reg_field dma_retrig_field = REG_FIELD(REG_DMA_TRIGGER, 8, 8);
++static const struct reg_field dma_state_field = REG_FIELD(REG_DMA_STATE, 0, 7);
++static const struct reg_field dma_miulastdonez_field = REG_FIELD(REG_DMA_STATE, 8, 8);
++
++struct msc313e_i2c {
++	struct device *dev;
++	struct i2c_adapter i2c;
++	struct clk_hw sclk;
++	struct clk* clk;
++	struct regmap *regmap;
++
++	struct i2c_timings timings;
++
++	/* config */
++	struct regmap_field *rst;
++	struct regmap_field *endma;
++	struct regmap_field *enint;
++	struct regmap_field *pushpullen;
++	struct regmap_field *start;
++
++	/* rx data fields */
++	struct regmap_field *rdata;
++	struct regmap_field *read_trig;
++	struct regmap_field *read_ack;
++
++	/* tx data fields */
++	struct regmap_field *wdata;
++	struct regmap_field *write_nack;
++
++	struct regmap_field *stop;
++	struct regmap_field *state;
++
++	/* timing */
++	struct regmap_field *stop_count;
++	struct regmap_field *clkhcount;
++	struct regmap_field *clklcount;
++	struct regmap_field *sda_count;
++	struct regmap_field *start_count;
++	struct regmap_field *data_latch_count;
++
++	/* dma */
++	struct regmap_field *dma_reset;
++	struct regmap_field *dma_inten;
++	struct regmap_field *dma_miurst;
++	struct regmap_field *dma_addrl;
++	struct regmap_field *dma_addrh;
++	struct regmap_field *dma_read;
++	struct regmap_field *dma_stopdis;
++	/* ack a dma complete irq */
++	struct regmap_field *dma_txr_done;
++	//struct regmap_field *dma_command_data;
++	struct regmap_field *dma_command_len;
++	struct regmap_field *dma_data_len;
++	struct regmap_field *dma_tcl;
++	struct regmap_field *dma_tch;
++	struct regmap_field *dma_slave_addr;
++	struct regmap_field *dma_10bit_en;
++	struct regmap_field *dma_trigger;
++	struct regmap_field *dma_retrigger;
++	struct regmap_field *dma_state;
++
++	/* irq stuff */
++	wait_queue_head_t wait;
++	struct regmap_field *intstat;
++
++	/* bus recovery bits */
++	struct regmap_field *scli;
++	struct regmap_field *sclo;
++	struct regmap_field *sdai;
++
++	spinlock_t lock;
++	unsigned int int_status;
++	bool waiting;
++	bool done;
++	bool atomic;
++};
++
++static const struct regmap_config msc313e_i2c_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4
++};
++
++static irqreturn_t msc313_i2c_irq(int irq, void *data)
++{
++	struct msc313e_i2c *bus = data;
++	unsigned int_status;
++	unsigned long flags;
++
++	regmap_field_read(bus->intstat, &int_status);
++	regmap_write(bus->regmap, REG_INT_CTRL, 1);
++	regmap_field_force_write(bus->dma_txr_done, 1);
++
++	spin_lock_irqsave(&bus->lock, flags);
++	if (!bus->waiting)
++		printk("irq came when not waiting for one!\n");
++
++	bus->int_status = int_status;
++	bus->waiting = false;
++	bus->done = true;
++	wake_up(&bus->wait);
++	spin_unlock_irqrestore(&bus->lock, flags);
++
++	return IRQ_HANDLED;
++}
++
++static void msc313_i2c_printhwstate(struct msc313e_i2c *i2c)
++{
++	unsigned int pio_state, dma_state, dma_tcl = 0xaa, dma_tch = 0x55, dma_txr_done;
++
++	regmap_field_read(i2c->state, &pio_state);
++	regmap_field_read(i2c->dma_state, &dma_state);
++	regmap_field_read(i2c->dma_tcl, &dma_tcl);
++	regmap_field_read(i2c->dma_tch, &dma_tch);
++	dev_info(&i2c->i2c.dev, "pio state %d, dma state %d, dma tc %08x",
++			(int) pio_state, (int) dma_state, (int)(dma_tcl | (dma_tch << 16)));
++
++	regmap_field_read(i2c->dma_txr_done, &dma_txr_done);
++	dev_info(&i2c->i2c.dev, "dma done %d\n", dma_txr_done);
++}
++
++/* Without interrupts (power off): look at the status until the step is done */
++static void msc313e_i2c_poll(struct msc313e_i2c *i2c)
++{
++	unsigned int int_status;
++	int i;
++
++	for (i = 0; i < 10000; i++) {
++		regmap_field_read(i2c->intstat, &int_status);
++		if (int_status) {
++			regmap_write(i2c->regmap, REG_INT_CTRL, 1);
++			i2c->int_status = int_status;
++			i2c->waiting = false;
++			i2c->done = true;
++			return;
++		}
++		udelay(10);
++	}
++}
++
++static int msc313e_i2c_waitforidle(struct msc313e_i2c *i2c, unsigned wantedint)
++{
++	if (i2c->atomic)
++		msc313e_i2c_poll(i2c);
++	else
++		wait_event_timeout(i2c->wait, i2c->done, HZ * 2);
++
++	if (!i2c->done) {
++		unsigned int_status;
++
++		regmap_field_read(i2c->intstat, &int_status);
++		dev_err(&i2c->i2c.dev, "timeout waiting for hardware to become idle\n");
++		msc313_i2c_printhwstate(i2c);
++
++		regmap_field_read(i2c->intstat, &int_status);
++		dev_err(&i2c->i2c.dev, "int stat: %x", int_status);
++		/* do a reset */
++		regmap_field_force_write(i2c->rst, 1);
++		mdelay(10);
++		regmap_field_force_write(i2c->rst, 0);
++		mdelay(10);
++
++		return -ETIMEDOUT;
++	}
++
++	if (wantedint && !(i2c->int_status & wantedint)) {
++		dev_err(&i2c->i2c.dev, "unexpected interrupt status, wanted %x, got %x\n",
++				       wantedint, i2c->int_status);
++		return -ENXIO;
++	}
++
++	udelay(10);
++
++	return 0;
++}
++
++static int msc313_i2c_xfer_dma(struct msc313e_i2c *i2c, struct i2c_msg *msg, u8 *dma_buf, bool last)
++{
++	bool read = msg->flags & I2C_M_RD;
++	unsigned long flags;
++	enum dma_data_direction dir = read ? DMA_FROM_DEVICE : DMA_TO_DEVICE;
++	dma_addr_t dma_addr;
++	int ret = 0;
++
++	//printk("dma i2c addr: %02x, read: %d, len: %d, %px\n", msg->addr, read, msg->len, dma_buf);
++
++	dma_addr = dma_map_single(i2c->dev, dma_buf, msg->len, dir);
++	if (dma_mapping_error(i2c->dev, dma_addr)) {
++		return -ENOMEM;
++	};
++
++	/* controller setup */
++	regmap_field_write(i2c->endma, 1);
++
++	/* slave address setup */
++	regmap_field_write(i2c->dma_read, read ? 1 : 0);
++	regmap_field_write(i2c->dma_stopdis, last ? 0 : 1);
++	regmap_field_write(i2c->dma_slave_addr, msg->addr);
++	regmap_field_write(i2c->dma_10bit_en, (msg->flags & I2C_M_TEN) ? 1 : 0);
++
++	/* transfer setup */
++	regmap_field_write(i2c->dma_addrl, dma_addr);
++	regmap_field_write(i2c->dma_addrh, dma_addr >> 16);
++	regmap_field_write(i2c->dma_command_len, 0);
++	regmap_field_write(i2c->dma_data_len, msg->len);
++
++	/* trigger and wait */
++	spin_lock_irqsave(&i2c->lock, flags);
++	i2c->waiting = true;
++	i2c->done = false;
++	regmap_field_force_write(i2c->dma_txr_done, 1);
++	regmap_field_force_write(i2c->dma_trigger, 1);
++	spin_unlock_irqrestore(&i2c->lock, flags);
++
++	if (msc313e_i2c_waitforidle(i2c, 0)) { //fix int!
++		dev_err(&i2c->i2c.dev, "dma transfer timedout\n");
++		ret = -ETIMEDOUT;
++	}
++
++	dma_unmap_single(i2c->dev, dma_addr, msg->len, dir);
++
++	i2c_put_dma_safe_msg_buf(dma_buf, msg, true);
++
++	return ret;
++}
++
++static int msc313_i2c_rxbyte(struct msc313e_i2c *i2c, bool last)
++{
++	unsigned long flags;
++	unsigned int data;
++	int ret;
++
++	spin_lock_irqsave(&i2c->lock, flags);
++	i2c->waiting = true;
++	i2c->done = false;
++	regmap_field_write(i2c->read_ack, (last ? 1 : 0));
++	regmap_field_force_write(i2c->read_trig, 1);
++	spin_unlock_irqrestore(&i2c->lock, flags);
++
++	ret = msc313e_i2c_waitforidle(i2c, INT_STAT_RX_DONE);
++	if (ret) {
++		dev_err(&i2c->i2c.dev, "Failed to rx byte\n");
++		return ret;
++	}
++	regmap_field_read(i2c->rdata, &data);
++
++
++	return data;
++}
++
++static int msc313_i2c_txbyte(struct msc313e_i2c *i2c, u8 byte)
++{
++	unsigned long flags;
++	unsigned int nack;
++	int ret;
++
++	spin_lock_irqsave(&i2c->lock, flags);
++	i2c->waiting = true;
++	i2c->done = false;
++	regmap_field_force_write(i2c->wdata, byte);
++	spin_unlock_irqrestore(&i2c->lock, flags);
++
++	ret = msc313e_i2c_waitforidle(i2c, INT_STAT_TX_DONE);
++	if (ret) {
++		dev_err(&i2c->i2c.dev, "Failed to tx byte\n");
++		return ret;
++	}
++
++	regmap_field_read(i2c->write_nack, &nack);
++	return nack ? -ENXIO : 0;
++}
++
++
++static void msc313_i2c_reset(struct msc313e_i2c *i2c) {
++	regmap_field_force_write(i2c->rst, 1);
++	regmap_field_force_write(i2c->rst, 0);
++}
++
++static int msc313_i2c_xfer_pio(struct msc313e_i2c *i2c, struct i2c_msg *msg, bool first, bool last)
++{
++	bool read = msg->flags & I2C_M_RD;
++	unsigned long flags;
++	int i, ret = 0;
++
++	regmap_field_write(i2c->endma, 0);
++
++	spin_lock_irqsave(&i2c->lock, flags);
++	i2c->waiting = true;
++	i2c->done = false;
++
++	/*
++	 * Seems weird but to send a repeated start we need to do
++	 * a reset. Otherwise scl stays low and a proper start
++	 * condition is not generated.
++	 */
++	if (!first)
++		msc313_i2c_reset(i2c);
++
++	regmap_field_force_write(i2c->start, 1);
++	spin_unlock_irqrestore(&i2c->lock, flags);
++	/*
++	 * We get the flag here on the first start and then nothing
++	 * on repeated starts.
++	 */
++	ret = msc313e_i2c_waitforidle(i2c, INT_STAT_START_DET);
++	if (ret) {
++		dev_err(&i2c->i2c.dev, "Failed to trigger start\n");
++		goto error;
++	}
++
++	ret = msc313_i2c_txbyte(i2c, (msg->addr << 1) | (read ? 1 : 0));
++	if (ret) {
++		/* Making this an error makes i2cdetect very noisy */
++		dev_err(&i2c->i2c.dev, "Failed to send address\n");
++		goto error;
++	}
++	for (i = 0; i < msg->len; i++) {
++		if (read) {
++			int b = msc313_i2c_rxbyte(i2c, i + 1 == msg->len);
++			if(b < 0) {
++				ret = b;
++				goto error;
++			}
++
++			*(msg->buf + i) = b;
++		}
++		else {
++			ret = msc313_i2c_txbyte(i2c, *(msg->buf + i));
++			if (ret)
++				goto error;
++		}
++	}
++
++error:
++	if (last || ret) {
++		spin_lock_irqsave(&i2c->lock, flags);
++		i2c->waiting = true;
++		i2c->done = false;
++		regmap_field_force_write(i2c->stop, 1);
++		spin_unlock_irqrestore(&i2c->lock, flags);
++		if (msc313e_i2c_waitforidle(i2c, INT_STAT_IDLE))
++			dev_err(&i2c->i2c.dev, "Failed to trigger stop\n");
++	}
++	return ret;
++}
++
++#define DISABLE_DMA
++
++#define DMA_THRESHOLD 8
++
++static void msc313_fixstuckbus(struct msc313e_i2c *bus)
++{
++	unsigned int sdai;
++
++	/* Check if the bus is stuck */
++	regmap_field_write(bus->pushpullen, 1);
++	udelay(100);
++	regmap_field_read(bus->sdai, &sdai);
++	if (!sdai) {
++		dev_info(bus->dev, "sda is low, bus is probably stuck\n");
++	}
++	else
++		dev_info(bus->dev, "sda is good, woot\n");
++	regmap_field_write(bus->pushpullen, 0);
++}
++
++static int msc313_i2c_xfer(struct i2c_adapter *i2c_adap, struct i2c_msg msgs[],
++			   int num)
++{
++	struct msc313e_i2c *bus = i2c_get_adapdata(i2c_adap);
++	int i, txed = 0, ret = 0;
++
++	ret = pm_runtime_get_sync(bus->dev);
++	if (ret < 0) {
++		dev_err(bus->dev, "runtime resume failed %d\n", ret);
++		pm_runtime_put_noidle(bus->dev);
++		return ret;
++	}
++
++	//msc313_fixstuckbus(bus);
++
++	for (i = 0; i < num; i++) {
++		struct i2c_msg *msg = &msgs[i];
++		bool first = i == 0;
++		bool last = i + 1 == num;
++#ifndef DISABLE_DMA
++		u8 *dma_buf = i2c_get_dma_safe_msg_buf(msg, DMA_THRESHOLD);
++
++		if(dma_buf)
++			ret = msc313_i2c_xfer_dma(bus, msg, dma_buf, last);
++		else
++#endif
++			ret = msc313_i2c_xfer_pio(bus, msg, first, last);
++
++		if(ret)
++			goto abort;
++
++		txed++;
++
++		udelay(20);
++	}
++
++	ret = txed;
++
++abort:
++	pm_runtime_put(bus->dev);
++
++	return ret;
++}
++
++/*
++ * Last transfers before power off, interrupts are off: the PMIC is switched
++ * off through this bus. The shutdown callback has left the bus powered.
++ */
++static int msc313_i2c_xfer_atomic(struct i2c_adapter *i2c_adap,
++				  struct i2c_msg msgs[], int num)
++{
++	struct msc313e_i2c *bus = i2c_get_adapdata(i2c_adap);
++	int i, ret = 0;
++
++	bus->atomic = true;
++	regmap_field_write(bus->enint, 0);
++
++	for (i = 0; i < num; i++) {
++		ret = msc313_i2c_xfer_pio(bus, &msgs[i], i == 0, i + 1 == num);
++		if (ret)
++			break;
++		udelay(20);
++	}
++
++	regmap_field_write(bus->enint, 1);
++	bus->atomic = false;
++
++	return ret ? ret : num;
++}
++
++static u32 msc313_i2c_func(struct i2c_adapter *adap)
++{
++	return I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL;
++}
++
++static const struct i2c_algorithm msc313_i2c_algo = {
++	.xfer = msc313_i2c_xfer,
++	.xfer_atomic = msc313_i2c_xfer_atomic,
++	.functionality = msc313_i2c_func,
++};
++
++static unsigned long msc313e_i2c_sclk_recalc_rate(struct clk_hw *hw,
++						  unsigned long parent_rate)
++{
++	struct msc313e_i2c *i2c = container_of(hw, struct msc313e_i2c, sclk);
++	unsigned count_high, count_low;
++
++	regmap_field_read(i2c->clkhcount, &count_high);
++	regmap_field_read(i2c->clklcount, &count_low);
++
++	return parent_rate / (count_high + count_low);
++}
++
++static int msc313_sclk_determine_rate(struct clk_hw *hw,
++		struct clk_rate_request *req)
++{
++	struct msc313e_i2c *i2c = container_of(hw, struct msc313e_i2c, sclk);
++
++	return 0;
++}
++
++static int msc313_sclk_set_rate(struct clk_hw *hw, unsigned long rate,
++				unsigned long parent_rate)
++{
++	struct msc313e_i2c *i2c = container_of(hw, struct msc313e_i2c, sclk);
++	unsigned divider = parent_rate / rate;
++
++	//printk("i2c set rate %d\n", rate);
++
++	regmap_field_write(i2c->clkhcount, divider/2);
++	regmap_field_write(i2c->clklcount, divider/2);
++
++	return 0;
++}
++
++static const struct clk_ops sclk_ops = {
++	.recalc_rate = msc313e_i2c_sclk_recalc_rate,
++	.determine_rate = msc313_sclk_determine_rate,
++	.set_rate = msc313_sclk_set_rate,
++};
++
++static const struct clk_parent_data sclk_parent = {
++	.index	= 0,
++};
++
++static int msc313e_i2c_probe(struct platform_device *pdev)
++{
++	struct clk_init_data sclk_init = {
++		.ops = &sclk_ops,
++		.parent_data = &sclk_parent,
++		.num_parents = 1,
++	};
++	struct device *dev = &pdev->dev;
++	struct msc313e_i2c *msc313ei2c;
++	struct i2c_adapter *adap;
++	void* __iomem base;
++	int irq, ret;
++
++	msc313ei2c = devm_kzalloc(&pdev->dev, sizeof(*msc313ei2c), GFP_KERNEL);
++	if (!msc313ei2c)
++		return -ENOMEM;
++
++	spin_lock_init(&msc313ei2c->lock);
++
++	msc313ei2c->dev = dev;
++	init_waitqueue_head(&msc313ei2c->wait);
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	msc313ei2c->regmap = devm_regmap_init_mmio(&pdev->dev, base,
++			&msc313e_i2c_regmap_config);
++	if(IS_ERR(msc313ei2c->regmap))
++		return PTR_ERR(msc313ei2c->regmap);
++
++	i2c_parse_fw_timings(&pdev->dev, &msc313ei2c->timings, true);
++
++	/* config */
++	msc313ei2c->rst = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, ctrl_rst_field);
++	msc313ei2c->endma = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, ctrl_endma_field);
++	msc313ei2c->enint = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, ctrl_enint_field);
++	msc313ei2c->pushpullen = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, ctrl_pushpullen_field);
++	msc313ei2c->start = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, startstop_start_field);
++	msc313ei2c->stop = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, startstop_stop_field);
++
++	msc313ei2c->rdata = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, rdata_data_field);
++	msc313ei2c->read_trig = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, rdata_readtrig_field);
++	msc313ei2c->read_ack = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, rdata_readack_field);
++
++	msc313ei2c->write_nack = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, wdata_nack_field);
++	msc313ei2c->wdata = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, wdata_data_field);
++
++	msc313ei2c->state = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, status_state_field);
++	msc313ei2c->intstat = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, status_int_field);
++
++	/* timing */
++	msc313ei2c->stop_count = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, stopcnt_field);
++	msc313ei2c->clkhcount = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, ckhcnt_field);
++	msc313ei2c->clklcount = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, cklcnt_field);
++	msc313ei2c->sda_count = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, sdacnt_field);
++	msc313ei2c->start_count = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, startcnt_field);
++	msc313ei2c->data_latch_count = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, datalatchcnt_field);
++
++	/* dma */
++	msc313ei2c->dma_reset =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_reset_field);
++	msc313ei2c->dma_inten =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_inten_field);
++	msc313ei2c->dma_miurst =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_miurst_field);
++
++	msc313ei2c->dma_addrl =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_addrl_field);
++	msc313ei2c->dma_addrh =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_addrh_field);
++	msc313ei2c->dma_read =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_read_field);
++	msc313ei2c->dma_stopdis =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_stopdis_field);
++	msc313ei2c->dma_txr_done =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_txrdone_field);
++	//devm_regmap_field_bulk_alloc(dev, msc313ei2c->regmap,
++	//		&msc313ei2c->dma_command_data, dma_command_data_field, ARRAY_SIZE(dma_command_data_field));
++	msc313ei2c->dma_command_len = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, dma_commandlen_field);
++	msc313ei2c->dma_data_len = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, dma_datalen_field);
++	msc313ei2c->dma_tcl = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, dma_tcl_field);
++	msc313ei2c->dma_tch = devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, dma_tch_field);
++	msc313ei2c->dma_slave_addr =  devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, dma_slaveaddr_field);
++	msc313ei2c->dma_10bit_en =  devm_regmap_field_alloc(&pdev->dev, msc313ei2c->regmap, dma_10biten_field);
++	msc313ei2c->dma_trigger =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_trig_field);
++	msc313ei2c->dma_retrigger =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_retrig_field);
++	msc313ei2c->dma_state =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, dma_state_field);
++
++	/* bus recovery */
++	msc313ei2c->sdai =  devm_regmap_field_alloc(dev, msc313ei2c->regmap, sdai_field);
++
++	irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
++	if (!irq)
++		return -EINVAL;
++	ret = devm_request_irq(&pdev->dev, irq, msc313_i2c_irq, IRQF_SHARED,
++			dev_name(&pdev->dev), msc313ei2c);
++
++	sclk_init.name = devm_kasprintf(dev, GFP_KERNEL, "%s_sclk", dev_name(dev));
++	msc313ei2c->sclk.init = &sclk_init;
++	ret = devm_clk_hw_register(dev, &msc313ei2c->sclk);
++	if (ret)
++		return ret;
++
++	msc313ei2c->clk = devm_clk_hw_get_clk(dev, &msc313ei2c->sclk, "what?!");
++
++	platform_set_drvdata(pdev, msc313ei2c);
++
++	pm_runtime_enable(dev);
++
++	adap = &msc313ei2c->i2c;
++	i2c_set_adapdata(adap, msc313ei2c);
++	snprintf(adap->name, sizeof(adap->name), dev_name(&pdev->dev));
++	adap->owner = THIS_MODULE;
++	adap->timeout = 2 * HZ;
++	adap->retries = 0;
++	adap->algo = &msc313_i2c_algo;
++	adap->dev.parent = &pdev->dev;
++	adap->dev.of_node = pdev->dev.of_node;
++
++	return i2c_add_adapter(adap);
++}
++
++static void msc313e_i2c_remove(struct platform_device *pdev)
++{
++	struct msc313e_i2c *bus = platform_get_drvdata(pdev);
++
++	i2c_del_adapter(&bus->i2c);
++	pm_runtime_force_suspend(bus->dev);
++}
++
++static void msc313e_i2c_shutdown(struct platform_device *pdev)
++{
++	/* No runtime resume is possible later, see msc313_i2c_xfer_atomic() */
++	pm_runtime_get_sync(&pdev->dev);
++}
++
++static const struct of_device_id msc313e_i2c_dt_ids[] = {
++	{ .compatible = "mstar,msc313e-i2c" },
++	{},
++};
++MODULE_DEVICE_TABLE(of, msc313e_i2c_dt_ids);
++
++static int __maybe_unused msc313_i2c_runtime_suspend(struct device *dev)
++{
++	struct msc313e_i2c *i2c = dev_get_drvdata(dev);
++
++	regmap_field_force_write(i2c->enint, 0);
++	regmap_field_force_write(i2c->dma_miurst, 1);
++	regmap_field_force_write(i2c->dma_reset, 1);
++	regmap_field_force_write(i2c->rst, 1);
++	mdelay(10);
++
++	clk_disable_unprepare(i2c->clk);
++
++	return 0;
++}
++
++static int __maybe_unused msc313_i2c_runtime_resume(struct device *dev)
++{
++	struct msc313e_i2c *i2c = dev_get_drvdata(dev);
++	long clk_rate;
++
++	clk_rate = clk_round_rate(i2c->clk, i2c->timings.bus_freq_hz);
++
++	//printk("i2c rounded rated %d\n", (int) clk_rate);
++
++	// Timing from vendor driver, probably based on 12mhz clock
++	regmap_field_write(i2c->start_count, 38);
++	regmap_field_write(i2c->stop_count, 38);
++	regmap_field_write(i2c->sda_count, 5);
++	regmap_field_write(i2c->data_latch_count, 5);
++
++	clk_set_rate(i2c->clk, i2c->timings.bus_freq_hz);
++	clk_prepare_enable(i2c->clk);
++
++	regmap_field_force_write(i2c->rst, 0);
++	mdelay(10);
++	regmap_field_force_write(i2c->dma_reset, 0);
++	regmap_field_force_write(i2c->dma_miurst, 0);
++	mdelay(10);
++
++	regmap_field_write(i2c->enint, 1);
++	regmap_field_write(i2c->dma_inten, 1);
++
++	return 0;
++}
++
++static const struct dev_pm_ops msc313_i2c_pm = {
++	SET_RUNTIME_PM_OPS(msc313_i2c_runtime_suspend, msc313_i2c_runtime_resume, NULL)
++};
++
++static struct platform_driver msc313e_i2c_driver = {
++	.probe = msc313e_i2c_probe,
++	.remove = msc313e_i2c_remove,
++	.shutdown = msc313e_i2c_shutdown,
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = msc313e_i2c_dt_ids,
++		.pm = &msc313_i2c_pm,
++	},
++};
++module_platform_driver(msc313e_i2c_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("Mstar MSC313E i2c driver");
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/mmc/host/Kconfig b/drivers/mmc/host/Kconfig
+index 79bfc425e..f65b9aabd 100644
+--- a/drivers/mmc/host/Kconfig
++++ b/drivers/mmc/host/Kconfig
+@@ -1110,6 +1110,13 @@ config MMC_LOONGSON2
+ 
+ 	  If unsure, say N.
+ 
++config MMC_MSTAR_FCIE
++	tristate "MStar FCIE SD/MMC Host Controller support"
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	help
++	  This selects support for the SD/MMC Host Controller on
++	  MStar SoCs.
++
+ config MMC_SDHCI_EXTERNAL_DMA
+ 	bool
+ 
+diff --git a/drivers/mmc/host/Makefile b/drivers/mmc/host/Makefile
+index fd043afab..b81f4dd4b 100644
+--- a/drivers/mmc/host/Makefile
++++ b/drivers/mmc/host/Makefile
+@@ -108,6 +108,7 @@ cqhci-y					+= cqhci-core.o
+ cqhci-$(CONFIG_MMC_CRYPTO)		+= cqhci-crypto.o
+ obj-$(CONFIG_MMC_HSQ)			+= mmc_hsq.o
+ obj-$(CONFIG_MMC_LITEX)			+= litex_mmc.o
++obj-$(CONFIG_MMC_MSTAR_FCIE)            += mstar-fcie.o
+ 
+ ifeq ($(CONFIG_CB710_DEBUG),y)
+ 	CFLAGS-cb710-mmc	+= -DDEBUG
+diff --git a/drivers/mmc/host/mstar-fcie.c b/drivers/mmc/host/mstar-fcie.c
+new file mode 100644
+index 000000000..091c5870e
+--- /dev/null
++++ b/drivers/mmc/host/mstar-fcie.c
+@@ -0,0 +1,993 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Copyright (C) 2021 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include <linux/bitfield.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/clk.h>
++#include <linux/of_irq.h>
++#include <linux/interrupt.h>
++#include <linux/dma-mapping.h>
++#include <linux/mmc/host.h>
++#include <linux/mmc/mmc.h>
++#include <linux/mmc/sdio.h>
++#include <linux/mmc/slot-gpio.h>
++#include <linux/regulator/consumer.h>
++
++#include "mstar-fcie.h"
++
++#define DRIVER_NAME "msc313-fcie"
++
++/*
++ * MSC313 FCIE - flash card interface engine?
++ * There seem to be multiple generations of this controller called
++ * FCIEv<n> and then a reduced version called "sdio". The full version
++ * seems to also be able to work with raw nand.. honestly the vendor
++ * driver for this thing is a mess so it's hard to work out.
++ *
++ * The MSC313(e) version of this controller is apparently v5. This
++ * driver will be for that version
++ *
++ * 0x00 - interrupt/event status
++ *      7        |     6       |      5      |       4      |     3    |    2    |    1    |     0
++ * card 2 change | card change | r2n rdy int | busy end int | sdio int | err sts | cmd end | data end
++ *
++ * 0x04 - interrupt mask
++ * - same order as above
++ *
++ * 0x08 - pri
++ *
++ * 0x0c - dma address, low word
++ * 0x10 - dma address, high word
++ * 0x14 - dma length, low word
++ * 0x18 - dma length, high word
++ *
++ * 0x1c - function control
++ *     2     |   1    |  0
++ * sdio mode | sd en  | emmc
++ *
++ * 0x20 - job blk cnt
++ * 0x24 - blk size
++ * 0x28 - cmd rsp size
++ *    15 - 8 | 7 - 0
++ *  cmd size | rsp size
++ *
++ * 0x2c - SD mode
++ *
++ *      2      |     1       |    0
++ * bus width 8 | bus width 4 | clk en
++ *
++ * 0x30 - sd ctl, seems to be for triggering transfers
++ *      9     |      8      |    7    |     6     |    5    |    4      |    3    |   2     |   1    |    0
++ * err_det_on | busy_det_on | chk_cmd | job_start | adma_en | job dir   | dtrx_en | cmd_en  | rsp_en | rspr2_en
++ *            |             |         |           |         | 0 - read  |         |         |        |
++ *            |             |         |           |         | 1 - write |         |         |        |
++ *
++ * rsp_en and rspr2_en control the type of response, everything but no response enables rsp_en, 136 bit responses
++ * enable rspr2_en
++ *
++ * 0x34 - sd sts
++ *
++ *  15   |   14  |   13  |   12  |   11  |   10  |   9   |   8
++ * dat 7 | dat 6 | dat 5 | dat 4 | dat 3 | dat 2 | dat 1 | dat 0
++ *
++ *    7     |      6     |      5      |      4      |      3     |       2      |       1      |      0
++ *    ?     |  card_busy | dat_rd_tout | cmdrsp_cerr |  cmd_norsp |  dat_wr_tout |  dat_wr_cerr | dat_rd_cerr
++ *
++ * 0x3c - ddr mod - default value is 0x6400
++ *
++ *     15      |     14     |     13     |       12       |      11       |     10      | 9 |    8
++ * pad in mask | fall latch | pad in sel | ddr macro32 en | pad in sel ip | pad clk sel | ? | ddr en
++ *       7      | 6 | 5 | 4 |        3       |        2       |       1        |      0
++ * ddr macro en | ? | ? | ? | pre full sel 1 | pre full sel 0 | pad in rdy sel | pad in bypass
++ *
++ * 0x44 - sdio mod
++ *
++ * 0x54 - test mod
++ *
++ * 0x80 - cmd/rsp fifo
++ *  ..
++ * 0xa0?
++ *
++ * These are listed but not used AFAIK
++ * 0xc0 - cifd event
++ * 0xc4 - cifd int
++ * 0xe4 - cifd "debug"?
++ *
++ * 0xfc - fcie rst
++ *      4     |      3     |      2     |      1     |   0
++ * ecc status | mcu status | mie status | miu status | sw rst
++ */
++
++//#define SUPERDEBUG
++
++#define FCIE_CMD_TIMEOUT_NS (NSEC_PER_SEC/10)
++
++struct msc313_fcie {
++	struct device *dev;
++	struct regmap *regmap;
++	struct clk *clk;
++	bool use_polling;
++
++	/* io control */
++	struct regmap_field *clk_en;
++	struct regmap_field *bus_width;
++
++	/* transfer control */
++	struct regmap_field *blk_sz;
++	struct regmap_field *blk_cnt;
++	struct regmap_field *rspr2_en;
++	struct regmap_field *rsp_en;
++	struct regmap_field *cmd_en;
++	struct regmap_field *dtrf_en;
++	struct regmap_field *jobdir;
++	struct regmap_field *adma_en;
++	struct regmap_field *busydet_en;
++	struct regmap_field *errdet_en;
++	struct regmap_field *cmd_sz;
++	struct regmap_field *rsp_sz;
++	struct regmap_field *job_start;
++
++	/* status */
++	struct regmap_field *status;
++	struct regmap_field *card_busy;
++	struct regmap_field *d0;
++
++	/* reset */
++	struct regmap_field *nrst;
++	struct regmap_field *rst_status;
++
++	/* misc */
++	struct regmap_field *func_ctrl;
++
++	wait_queue_head_t wait;
++	bool error;
++	bool cmd_done;
++	bool busy_done;
++	bool data_done;
++
++	struct msc313_sdio_adma_desc descs[64];
++};
++
++static const struct of_device_id msc313_fcie_dt_ids[] = {
++	{ .compatible = "mstar,msc313-sdio" },
++	{},
++};
++MODULE_DEVICE_TABLE(of, msc313_fcie_dt_ids);
++
++static const struct regmap_config msc313_fcie_regmap_config = {
++	.name = "msc313-fcie",
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++};
++
++static void msc313_fcie_parse_int_flags(struct msc313_fcie *fcie, unsigned int flags)
++{
++	if (flags & INT_CMD_END) {
++		if(fcie->cmd_done)
++			dev_err(fcie->dev, "spurious cmd end interrupt\n");
++		fcie->cmd_done = true;
++		flags &= ~INT_CMD_END;
++	}
++	if (flags & INT_DATA_END) {
++		if(fcie->data_done)
++			dev_err(fcie->dev, "spurious data end interrupt\n");
++		fcie->data_done = true;
++		flags &= ~INT_DATA_END;
++	}
++	if (flags & INT_BUSY_END) {
++		if(fcie->busy_done)
++			dev_err(fcie->dev, "spurious busy end interrupt\n");
++		fcie->busy_done = true;
++		flags &= ~INT_BUSY_END;
++	}
++	if (flags & INT_ERR) {
++		if(fcie->error)
++			dev_err(fcie->dev, "spurious error interrupt\n");
++		//printk("err int!\n");
++		fcie->error = true;
++		flags &= ~INT_ERR;
++	}
++
++	if(flags)
++		dev_warn(fcie->dev, "left over interrupt flags: %02x\n", flags);
++}
++
++static unsigned int msc313_fcie_parse_and_clear_int_flags(struct msc313_fcie *fcie)
++{
++	unsigned int flags;
++
++	regmap_read(fcie->regmap, REG_INT, &flags);
++	regmap_write(fcie->regmap, REG_INT, ~0);
++
++#ifdef SUPERDEBUG
++	printk("int: %x\n", flags);
++#endif
++
++	msc313_fcie_parse_int_flags(fcie, flags);
++
++	return flags;
++}
++
++static irqreturn_t msc313_fcie_irq(int irq, void *data)
++{
++	struct msc313_fcie *fcie = data;
++
++	msc313_fcie_parse_and_clear_int_flags(fcie);
++
++	if (fcie->cmd_done ||
++	    fcie->data_done ||
++	    fcie->busy_done ||
++	    fcie->error)
++		wake_up(&fcie->wait);
++
++	return IRQ_HANDLED;
++}
++
++static void mstar_fcie_writecmd(struct msc313_fcie *fcie, u8 cmd, u32 arg)
++{
++	int i;
++	u8 fifo[6] = {0};
++	u8 *bytes = fifo;
++	u16 *words = (u16*) fifo;
++
++	*bytes++ = cmd | 0x40 ;
++
++	arg = cpu_to_be32(arg);
++	memcpy(bytes, &arg, sizeof(arg));
++
++	for (i = 0; i < ARRAY_SIZE(fifo) / 2; i++) {
++		regmap_write(fcie->regmap, REG_FIFO + (i * 4), words[i]);
++	}
++}
++
++static int mstar_fcie_readrsp(struct msc313_fcie *fcie, u8 cmd, u32* rsp, int len, bool hasopcode)
++{
++	u8 *buf = (u8*) rsp;
++	unsigned int value;
++	int i, j;
++
++	int words = (len % 2 ? len + 1 : len) / 2;
++
++	for (i = 0; i < words; i++) {
++		regmap_read(fcie->regmap, REG_FIFO + (i * 4), &value);
++#ifdef SUPERDEBUG
++		printk("fifo <- %04x\n", value);
++#endif
++		for (j = 0; j < 2 && ((i * 2) + j) < len; j++) {
++			if (i == 0 && j == 0) {
++				/*
++				 * if the first byte is the opcode
++				 * check that it matches the expected opcode
++				 * as the fifo content could be stale.
++				 * This was added because sometimes the
++				 * error interrupt was not firing.
++				 */
++				if(hasopcode && (value & 0xff) != cmd)
++					return EILSEQ;
++
++				/* always strip the first byte. */
++				continue;
++			}
++			*buf++ = (value >> (8 * j));
++		}
++	}
++
++	rsp[0] = be32_to_cpu(rsp[0]);
++	rsp[1] = be32_to_cpu(rsp[1]);
++	rsp[2] = be32_to_cpu(rsp[2]);
++	rsp[3] = be32_to_cpu(rsp[3]);
++
++	return 0;
++}
++
++static bool mstar_fcie_parse_and_check_flags(struct msc313_fcie *fcie, unsigned int flags,
++						bool cmd, bool data, bool busy)
++{
++	bool ret = true;
++
++	msc313_fcie_parse_int_flags(fcie, flags);
++	if (cmd)
++		ret &= fcie->cmd_done;
++	if (data)
++		ret &= fcie->data_done;
++	if (busy)
++		ret &= fcie->busy_done;
++
++	return ret;
++}
++
++static int mstar_fcie_start_transfer_and_wait(struct msc313_fcie *fcie,
++		bool cmd, bool data, bool busy, unsigned int timeout_ns,
++		unsigned int* status)
++{
++	unsigned long timeout_jiffies = nsecs_to_jiffies(timeout_ns);
++	unsigned int job_start, intflags, ctrl, blkcnt,
++			blksz, cmdrspsz, poll_timeout;
++
++	/* clear the flags and start the transfer */
++	regmap_field_force_write(fcie->status, ~0);
++	fcie->error = false;
++	fcie->cmd_done = false;
++	fcie->data_done = false;
++	fcie->busy_done = false;
++
++	/* enable interrupts */
++	regmap_write(fcie->regmap, REG_INTMASK, data ? INT_DATA_END : 0 |
++						cmd ? INT_CMD_END : 0   |
++						busy ? INT_BUSY_END : 0 |
++						INT_ERR);
++
++	regmap_field_read(fcie->job_start, &job_start);
++	if (job_start)
++		dev_warn(fcie->dev, "job start was 1 before triggering!\n");
++
++	//printk("%s:%d, t:%d\n", __func__, __LINE__, timeout_ns);
++
++	regmap_field_force_write(fcie->job_start, 1);
++
++	if (fcie->use_polling) {
++		/*
++		 * we have to wait some time before polling the flags otherwise
++		 * the controller starts corrupting memory, probably because the
++		 * flags we have are old
++		 */
++		mdelay(100);
++
++		poll_timeout = regmap_read_poll_timeout(fcie->regmap, REG_INT, intflags,
++				mstar_fcie_parse_and_check_flags(fcie,intflags,cmd,data,busy), HZ/10, HZ * 10);
++		regmap_write(fcie->regmap, REG_INT, ~0);
++		if (poll_timeout) {
++			dev_warn(fcie->dev, "timeout while polling\n");
++			return 1;
++		}
++	}
++	else {
++		/* wait until the interrupt fires and sets cmd_done */
++		if (cmd && !fcie->cmd_done) {
++			if(wait_event_timeout(fcie->wait, fcie->cmd_done || fcie->error,
++					timeout_jiffies) == 0)
++				goto irq_timeout;
++		}
++
++		/* wait until the interrupt fires and sets data_done */
++		if (data && !fcie->data_done) {
++			if(wait_event_timeout(fcie->wait, fcie->data_done || fcie->error,
++					timeout_jiffies) == 0)
++				goto irq_timeout;
++		}
++
++		/* wait until the interrupt fires and sets busy_done */
++		if (busy && !fcie->busy_done) {
++			if(wait_event_timeout(fcie->wait, fcie->busy_done || fcie->error,
++					timeout_jiffies) == 0)
++				goto irq_timeout;
++		}
++
++	}
++
++	regmap_field_read(fcie->status, status);
++
++	/* If an error occurred sometimes it's useful to dump out some registers */
++	if (fcie->error) {
++		regmap_read(fcie->regmap, REG_SD_CTL, &ctrl);
++		regmap_read(fcie->regmap, REG_BLOCK_COUNT, &blkcnt);
++		regmap_read(fcie->regmap, REG_BLOCK_SIZE, &blksz);
++		regmap_read(fcie->regmap, REG_CMDRSP_SIZE, &cmdrspsz);
++
++		dev_info(fcie->dev, "err during job; status: %04x, ctrl: %04x, "
++				"blksz: %04x, blkcnt: %04x, cmdrspsz: %04x\n",
++				*status, ctrl, blksz, blkcnt, cmdrspsz);
++		dev_info(fcie->dev, "err during job; cmd %d (%d), data %d (%d), busy %d (%d)\n",
++				fcie->cmd_done, cmd, fcie->data_done, data, fcie->busy_done, busy);
++	}
++
++	/* disable interrupts */
++	regmap_write(fcie->regmap, REG_INTMASK, 0);
++
++	/*
++	 * When the card is ejected we get an error interrupt but no status
++	 * bits. So if we have an error but no status bits report that there
++	 * was a timeout. If there are status bits we need to check if it's
++	 * a false CRC error etc. Only timeouts are handled here.
++	 */
++	if (fcie->error && *status == 0)
++		return 1;
++
++	return 0;
++
++irq_timeout:
++	/* disable interrupts */
++	regmap_write(fcie->regmap, REG_INTMASK, 0);
++//printk("%s:%d\n", __func__, __LINE__);
++	intflags = msc313_fcie_parse_and_clear_int_flags(fcie);
++	regmap_field_read(fcie->status, status);
++	regmap_read(fcie->regmap, REG_SD_CTL, &ctrl);
++	regmap_read(fcie->regmap, REG_BLOCK_COUNT, &blkcnt);
++	regmap_read(fcie->regmap, REG_BLOCK_SIZE, &blksz);
++	regmap_read(fcie->regmap, REG_CMDRSP_SIZE, &cmdrspsz);
++
++	dev_warn(fcie->dev, "timeout waiting for interrupt, timeout: %d, int: %04x, "
++			"status: %04x, ctrl: %04x, blksz: %04x, blkcnt: %04x, cmdrspsz: %04x\n",
++		timeout_ns, intflags, *status, ctrl, blksz, blkcnt, cmdrspsz);
++	if ((cmd && !fcie->cmd_done) || (data && !fcie->data_done) || (busy && !fcie->busy_done)) {
++		dev_err(fcie->dev, "timedout and no status flags were set");
++		return -ETIMEDOUT;
++	}
++	return 0;
++}
++
++static int mstar_fcie_request_setupcmd(struct msc313_fcie *fcie, struct mmc_command *cmd)
++{
++	int rspsz = 0;
++
++	/* clear any existing flags */
++	regmap_write(fcie->regmap, REG_SD_CTL, 0);
++
++	/* load the command into the fifo */
++	mstar_fcie_writecmd(fcie, cmd->opcode, cmd->arg);
++
++	/* configure the response length */
++	// not needed?
++	regmap_field_write(fcie->rsp_en, 0);
++	// not needed?
++	regmap_field_write(fcie->rspr2_en, 0);
++	if (cmd->flags & MMC_RSP_PRESENT) {
++		regmap_field_write(fcie->rsp_en, 1);
++		if(cmd->flags & MMC_RSP_136){
++			regmap_field_write(fcie->rspr2_en, 1);
++			rspsz = 16;
++		}
++		else
++			rspsz = 5;
++	}
++
++	regmap_field_write(fcie->busydet_en, cmd->flags & MMC_RSP_BUSY ? 1 : 0);
++	regmap_field_write(fcie->errdet_en, cmd->flags & MMC_RSP_CRC ? 1 : 0);
++	regmap_field_write(fcie->cmd_en, 1);
++	/* this is always the case right? */
++	regmap_field_write(fcie->cmd_sz, 0x5);
++	regmap_field_write(fcie->rsp_sz, rspsz);
++
++	return rspsz;
++}
++
++/*
++ * Check for errors and if everything is good and there is a response
++ * read it out. Sets cmd->err.
++ */
++static int mstar_fcie_request_capturecmdresult(struct msc313_fcie *fcie,
++		struct mmc_command *cmd, unsigned int status, int rspsz)
++{
++	/*
++	 * There is a no response status flag but I don't think I've
++	 * ever seen this get set. If the card is removed we get an
++	 * error interrupt and zero in the status.
++	 */
++	if (status & SD_STS_NORSP) {
++		/*
++		 * No response to the command. This is expected and normal for
++		 * the optional probe commands the MMC core always issues -
++		 * CMD5/CMD52 (SDIO) and CMD8 - to a plain SD memory card that
++		 * does not implement them. Report it as a timeout (which is
++		 * what it is) and stay quiet; the core interprets that as
++		 * "feature not present" and carries on enumerating the card.
++		 */
++		dev_dbg(fcie->dev, "no response to cmd %d\n", cmd->opcode);
++		cmd->error = -ETIMEDOUT;
++		return cmd->error;
++	}
++
++	if (status & SD_STS_CMDRSPCRCERR) {
++		/*
++		 * The vendor driver suggests that the CRC flag
++		 * is broken for R3 and R4 responses. But I think
++		 * this is for anything without a CRC.
++		 */
++		if(cmd->flags & MMC_RSP_CRC){
++			cmd->error = -EILSEQ;
++			return cmd->error;
++		}
++		status &= ~SD_STS_CMDRSPCRCERR;
++	}
++
++	/* card busy isn't really an error .. */
++	if (status & SD_STS_CARDBUSY) {
++		return 0;
++	}
++
++	/*
++	 * I guess eventually we'll find situations where the other
++	 * bits are set. warn about unhandled bits here so someone's
++	 * dmesg copy/paste is useful.
++	 */
++	if (status)
++		dev_warn(fcie->dev, "unhandled status bits: %x\n", status);
++
++	if (rspsz > 0) {
++		cmd->error = mstar_fcie_readrsp(fcie, cmd->opcode,
++				cmd->resp, rspsz, cmd->flags & MMC_RSP_OPCODE);
++		if(cmd->error)
++			return cmd->error;
++	}
++
++	return 0;
++}
++
++/* Prepare a command, transmit it and set cmd->error if there was an issue */
++static int mstar_fcie_request_prepcmd_and_tx(struct msc313_fcie *fcie, struct mmc_command *cmd)
++{
++	unsigned int timeout = cmd->busy_timeout ? cmd->busy_timeout * 1000000 : FCIE_CMD_TIMEOUT_NS;
++	int rspsz = mstar_fcie_request_setupcmd(fcie, cmd);
++	unsigned int status;
++
++	cmd->error = mstar_fcie_start_transfer_and_wait(fcie, true, false,
++			cmd->flags & MMC_RSP_BUSY, timeout, &status);
++	if (cmd->error)
++		return cmd->error;
++
++	mstar_fcie_request_capturecmdresult(fcie, cmd, status, rspsz);
++
++	return cmd->error;
++}
++
++static void msc313_fcie_build_adma(struct msc313_fcie *fcie, struct scatterlist *data_sg,
++		int count, int blksz, u32 *tfxlen)
++{
++	struct scatterlist *sg;
++	int i;
++	for_each_sg(data_sg, sg, count, i) {
++		struct msc313_sdio_adma_desc *desc = &fcie->descs[i];
++		desc->dmaaddr = sg_dma_address(sg);
++		desc->dmalen = sg_dma_len(sg);
++		desc->ctrl = FIELD_PREP(ADMA_DESC_CTRL_END, i + 1 == count) |
++			     FIELD_PREP(ADMA_DESC_MIU_SEL, 0) |
++			     FIELD_PREP(ADMA_DESC_JOB_CNT, desc->dmalen / blksz);
++		dev_dbg(fcie->dev, "desc %d:%d: ctrl: 0x%08x, dmaaddr: 0x%08x, dmalen: 0x%08x",
++				i, count, desc->ctrl, desc->dmaaddr, desc->dmalen);
++		*tfxlen += desc->dmalen;
++	}
++}
++static void mstar_fcie_request(struct mmc_host *mmc, struct mmc_request *mrq)
++{
++	struct msc313_fcie *fcie = mmc_priv(mmc);
++	int rspsz, i, count, dir_data, blks, ret;
++	struct mmc_command *cmd = mrq->cmd;
++	struct mmc_command *sbc = mrq->sbc;
++	struct mmc_data *data = mrq->data;
++	bool dataread, sbcdone, useadma, busydet;
++	unsigned int status, cardbusy;
++	u32 dmaaddr, dmalen, tfrlen;
++
++	/* If there is just a command, send it and return */
++	if (data == NULL) {
++		if(mstar_fcie_request_prepcmd_and_tx(fcie, cmd)) {
++			/*
++			 * A timeout here is an expected non-response to an
++			 * optional probe command (see SD_STS_NORSP above), so
++			 * only shout about genuine failures.
++			 */
++			if (cmd->error != -ETIMEDOUT)
++				dev_err(fcie->dev, "failed to send command; cmd: %d arg: 0x%08x\n",
++						cmd->opcode, cmd->arg);
++			goto tfr_err;
++		}
++		mmc_request_done(mmc, mrq);
++		return;
++	}
++
++	/* There is data, but read or write is not set.. */
++	if (!(data->flags & (MMC_DATA_READ | MMC_DATA_WRITE))) {
++		dev_err(fcie->dev, "don't know what to do with this data, flags 0x%08x\n", data->flags);
++		goto tfr_err;
++	}
++
++	/* If we have a set-block-count command send it now */
++	if (sbc) {
++		if(mstar_fcie_request_prepcmd_and_tx(fcie, sbc)) {
++			dev_err(fcie->dev, "failed to sbc; cmd: 0x%02x arg: 0x%08x\n",
++					sbc->opcode, sbc->arg);
++			goto tfr_err;
++		}
++		sbcdone = true;
++	}
++
++	/*
++	 * If there is data to read the cmd goes with the first block
++	 * of data coming in if there is no data or we're writing
++	 * run the command on it's own.
++	 *
++	 * It's possible we don't actually need to do this for writes
++	 * but I haven't got it to work any other way.
++	 */
++	dataread = data->flags & MMC_DATA_READ;
++	if (!dataread) {
++		if(mstar_fcie_request_prepcmd_and_tx(fcie, cmd)) {
++			dev_err(fcie->dev, "failed to send command; cmd: 0x%02x arg: 0x%08x\n",
++					cmd->opcode, cmd->arg);
++			goto tfr_err;
++		}
++	}
++
++	/* If we're doing a read setup the command for the first block */
++	if (dataread)
++		rspsz = mstar_fcie_request_setupcmd(fcie, mrq->cmd);
++	else
++		regmap_write(fcie->regmap, REG_SD_CTL, 0);
++
++	dir_data = dataread ? DMA_FROM_DEVICE : DMA_TO_DEVICE;
++	count = dma_map_sg(fcie->dev, data->sg, data->sg_len, dir_data);
++	if (count == 0)
++		goto drv_err;
++
++	/* if there is more than one sg use ADMA */
++	useadma = count > 1;
++	if (useadma) {
++		//printk("using ADMA\n");
++		msc313_fcie_build_adma(fcie, data->sg, count, data->blksz, &tfrlen);
++		dmaaddr = dma_map_single(fcie->dev, &fcie->descs, sizeof(fcie->descs), DMA_TO_DEVICE);
++		ret = dma_mapping_error(fcie->dev, dmaaddr);
++		if (ret) {
++			printk("dma map fail\n");
++			data->error = ret;
++			goto tfr_err;
++		}
++		dmalen = 0x10;
++		blks = 1;
++		regmap_field_write(fcie->adma_en, 1);
++	}
++	/* otherwise use direct dma */
++	else {
++		//printk("Using single dma\n");
++		dmaaddr = sg_dma_address(data->sg);
++		dmalen = sg_dma_len(data->sg);
++		blks = dmalen / data->blksz;
++		tfrlen = dmalen;
++	}
++
++	/* Setup this transfer */
++	regmap_field_write(fcie->jobdir, dataread ? 0 : 1);
++	regmap_field_write(fcie->dtrf_en, 1);
++	regmap_field_write(fcie->blk_sz, data->blksz);
++	regmap_write(fcie->regmap, REG_DMA_ADDR_H, dmaaddr >> 16);
++	regmap_write(fcie->regmap, REG_DMA_ADDR_L, dmaaddr & 0xffff);
++	regmap_write(fcie->regmap, REG_DMA_LEN_H, dmalen >> 16);
++	regmap_write(fcie->regmap, REG_DMA_LEN_L, dmalen & 0xffff);
++	regmap_field_write(fcie->blk_cnt, blks);
++
++#ifdef SUPERDEBUG
++	printk("%d - 0x%08x %s 0x%08x\n", cmd->opcode, dmaaddr,
++			dataread ? "<-" : "->", dmalen);
++#endif
++
++	busydet = dataread && (cmd->flags & MMC_RSP_BUSY);
++	ret = mstar_fcie_start_transfer_and_wait(fcie, dataread,
++			true, busydet, data->timeout_ns, &status);
++	if (ret) {
++		data->error = ret;
++		dev_err(fcie->dev, "data %s error; cmd: 0x%02x arg: 0x%08x, blk_sz: %d, blk_cnt %d .. %d:%d\n",
++				dataread ? "read" : "write", cmd->opcode, cmd->arg, data->blksz, blks, i, count);
++		goto tfr_err;
++	}
++	/*
++	 * the first block will have also triggered sending the cmd
++	 * if this was a read so capture the rsp etc for that here
++	 * and clear the cmd flags for the next block
++	 */
++	if (dataread) {
++		ret = mstar_fcie_request_capturecmdresult(fcie, mrq->cmd, status, rspsz);
++		if (ret && ret != -EBUSY)
++			goto tfr_err;
++	}
++
++	{
++		unsigned int cardbusy;
++		regmap_field_read_poll_timeout(fcie->d0, cardbusy, cardbusy, 0, 1000);
++	}
++
++	/* check for errors */
++	if (status & SD_STS_DATRDCERR) {
++		dev_err(fcie->dev, "data read CRC error\n");
++		data->error = -EILSEQ;
++	}
++
++	if (status & SD_STS_DATWRCERR) {
++		dev_err(fcie->dev, "data write CRC error\n");
++		data->error = -EILSEQ;
++
++	}
++
++	data->bytes_xfered += tfrlen;
++
++	/*
++	 * If sbc wasn't sent then send the stop command here.
++	 * The card doesn't respond to this if sbc was sent.
++	 *
++	 * We probably also need to do this if there was an error during the transfer.
++	 */
++	if (!sbcdone && data->stop) {
++		struct mmc_command *stop = data->stop;
++		int ret = mstar_fcie_request_prepcmd_and_tx(fcie, stop);
++
++		if (ret)
++			dev_err(fcie->dev, "data stop command timeout; cmd: 0x%02x arg: 0x%08x, flags: 0x%08x\n",
++				stop->opcode, stop->arg, stop->flags);
++	}
++
++	if (useadma)
++		dma_unmap_single(fcie->dev, dmaaddr, sizeof(fcie->descs), DMA_TO_DEVICE);
++	dma_unmap_sg(fcie->dev, data->sg, data->sg_len, dir_data);
++
++done:
++	mmc_request_done(mmc, mrq);
++	return;
++
++drv_err:
++	mrq->cmd->error = -EINVAL;
++tfr_err:
++	if (mrq->stop)
++		mstar_fcie_request_prepcmd_and_tx(fcie, mrq->stop);
++	mmc_request_done(mmc, mrq);
++}
++
++static void mstar_fcie_card_power(struct mmc_host *mmc,
++				 struct mmc_ios *ios)
++{
++	int ret;
++
++	switch (ios->power_mode) {
++	case MMC_POWER_UP:
++		dev_dbg(mmc_dev(mmc), "Powering card up\n");
++
++		if (!IS_ERR(mmc->supply.vmmc)) {
++			ret = mmc_regulator_set_ocr(mmc, mmc->supply.vmmc, ios->vdd);
++			if (ret)
++				return;
++		}
++
++		if (!IS_ERR(mmc->supply.vqmmc)) {
++			ret = regulator_enable(mmc->supply.vqmmc);
++			if (ret) {
++				dev_err(mmc_dev(mmc),
++					"failed to enable vqmmc\n");
++				return;
++			}
++		}
++		break;
++
++	case MMC_POWER_OFF:
++		dev_dbg(mmc_dev(mmc), "Powering card off\n");
++
++		if (!IS_ERR(mmc->supply.vmmc))
++			mmc_regulator_set_ocr(mmc, mmc->supply.vmmc, 0);
++
++		if (!IS_ERR(mmc->supply.vqmmc))
++			regulator_disable(mmc->supply.vqmmc);
++		break;
++
++	default:
++		dev_dbg(mmc_dev(mmc), "Ignoring unknown card power state\n");
++		break;
++	}
++}
++
++static void mstar_fcie_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
++{
++	struct msc313_fcie *fcie = mmc_priv(mmc);
++	unsigned int bw;
++
++	mstar_fcie_card_power(mmc, ios);
++
++	/* setup the bus width */
++	switch(ios->bus_width){
++		case MMC_BUS_WIDTH_1:
++			bw = 0;
++			break;
++		case MMC_BUS_WIDTH_4:
++			bw = 1;
++			break;
++		case MMC_BUS_WIDTH_8:
++			bw = 2;
++			break;
++		default:
++			return;
++	}
++	regmap_field_write(fcie->bus_width, bw);
++
++	/* setup the clock */
++	regmap_field_write(fcie->clk_en, 0);
++
++	if (ios->clock) {
++		long roundedclk = clk_round_rate(fcie->clk, ios->clock);
++		if(roundedclk < 0)
++			dev_dbg(fcie->dev, "error rounding clock to %u: %ld, leaving clock alone\n", ios->clock, roundedclk);
++		else {
++			clk_set_rate(fcie->clk, roundedclk);
++			dev_dbg(fcie->dev, "requested clock rate %u became %ld\n", ios->clock, roundedclk);
++		}
++		regmap_field_write(fcie->clk_en, 1);
++	}
++}
++
++static void mstar_fcie_hw_reset(struct mmc_host *host)
++{
++	struct msc313_fcie *fcie = mmc_priv(host);
++	unsigned int value;
++
++	// not sure if this is really needed but the vendor driver says
++	// "clear for safe".
++	regmap_write(fcie->regmap, REG_SD_CTL, 0);
++
++	regmap_field_force_write(fcie->nrst, 0);
++	// there are 4 documented rst status bits but the vendor driver only checks
++	// the first three
++	regmap_field_read_poll_timeout(fcie->rst_status, value, value == 0x7,
++			10000, 100000);
++	regmap_field_force_write(fcie->nrst, 1);
++	regmap_field_read_poll_timeout(fcie->rst_status, value, value == 0, 10000,
++			100000);
++}
++
++static struct mmc_host_ops mstar_fcie_ops = {
++	.request	= mstar_fcie_request,
++	.set_ios	= mstar_fcie_set_ios,
++	.get_cd		= mmc_gpio_get_cd,
++	.get_ro		= mmc_gpio_get_ro,
++	.card_hw_reset	= mstar_fcie_hw_reset,
++};
++
++static int msc313_fcie_probe(struct platform_device *pdev)
++{
++	struct msc313_fcie *fcie;
++	struct mmc_host *mmc;
++	__iomem void *base;
++	int irq, ret = 0;
++
++	mmc = devm_mmc_alloc_host(&pdev->dev, sizeof(*fcie));
++	if (!mmc) {
++		return -ENOMEM;
++	}
++	platform_set_drvdata(pdev, mmc);
++
++	ret = mmc_regulator_get_supply(mmc);
++	if(ret)
++		return ret;
++
++	mmc->ops = &mstar_fcie_ops;
++
++	fcie = mmc_priv(mmc);
++	init_waitqueue_head(&fcie->wait);
++
++	ret = mmc_of_parse(mmc);
++	if(ret)
++		return ret;
++
++	mmc->ocr_avail	= MMC_VDD_32_33 | MMC_VDD_33_34;
++
++	fcie->dev = &pdev->dev;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	fcie->regmap = devm_regmap_init_mmio(&pdev->dev, base, &msc313_fcie_regmap_config);
++	if(IS_ERR(fcie->regmap))
++		return PTR_ERR(fcie->regmap);
++
++	fcie->clk_en = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, sd_mode_clken_field);
++	fcie->bus_width = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, sd_mode_buswidth_field);
++
++	fcie->blk_cnt = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, blockcount_field);
++	fcie->blk_sz = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, blocksize_field);
++
++	fcie->rspr2_en = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, st_ctl_rspr2en_field);
++	fcie->rsp_en = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, st_ctl_rspen_field);
++	fcie->adma_en = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, st_ctl_admaen_field);
++	fcie->dtrf_en = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, st_ctl_dtrfen_field);
++	fcie->jobdir = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, st_ctl_jobdir_field);
++	fcie->cmd_en = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, st_ctl_cmden_field);
++	fcie->busydet_en = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, st_ctl_busydeten_field);
++	fcie->errdet_en = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, st_ctl_errdeten_field);
++
++	fcie->cmd_sz = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, cmd_rsp_size_cmdsz_field);
++	fcie->rsp_sz = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, cmd_rsp_size_rspsz_field);
++	fcie->job_start = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, st_ctl_jobstart_field);
++
++	fcie->status = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, sd_sts_status_field);
++	fcie->card_busy = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, sd_sts_cardbusy_field);
++	fcie->d0 = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, sd_sts_d0_field);
++
++	fcie->nrst = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, rst_nrst_field);
++	fcie->rst_status = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, rst_status_field);
++
++	fcie->func_ctrl = devm_regmap_field_alloc(&pdev->dev, fcie->regmap, func_ctrl_field);
++	regmap_field_write(fcie->func_ctrl, FUNC_CTRL_SDIO);
++
++	irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
++	if (!irq){
++		dev_warn(fcie->dev, "no interrupt provided, will use polling");
++		fcie->use_polling = true;
++	}
++	else {
++		ret = devm_request_irq(&pdev->dev, irq, msc313_fcie_irq, IRQF_SHARED,
++			dev_name(&pdev->dev), fcie);
++		if (ret)
++			return ret;
++	}
++
++	fcie->clk = of_clk_get(pdev->dev.of_node, 0);
++	if (IS_ERR(fcie->clk)) {
++			return PTR_ERR(fcie->clk);
++	}
++	
++	ret = clk_prepare_enable(fcie->clk);
++	if (ret)
++		return ret;
++
++	mmc->caps |= MMC_CAP_CMD23;
++
++	mmc->f_min = clk_round_rate(fcie->clk, 400000);
++	if (mmc->f_min < 0)
++		return ((int) mmc->f_min);
++
++	mmc->f_max = clk_round_rate(fcie->clk, ~0);
++	if (mmc->f_max < 0)
++		return ((int) mmc->f_max);
++
++	mmc->max_blk_count = 128;
++	mmc->max_blk_size = 512;
++	mmc->max_segs = ARRAY_SIZE(fcie->descs);
++	mmc->max_req_size = mmc->max_blk_count * mmc->max_blk_size;
++
++	ret = mmc_add_host(mmc);
++
++	return ret;
++}
++
++static void msc313_fcie_remove(struct platform_device *pdev)
++{
++	struct mmc_host	*mmc = platform_get_drvdata(pdev);
++
++	mmc_remove_host(mmc);
++}
++
++/* The core has already put the card to sleep and cut its power */
++static int msc313_fcie_suspend(struct device *dev)
++{
++	struct mmc_host *mmc = dev_get_drvdata(dev);
++	struct msc313_fcie *fcie = mmc_priv(mmc);
++
++	clk_disable_unprepare(fcie->clk);
++
++	return 0;
++}
++
++static int msc313_fcie_resume(struct device *dev)
++{
++	struct mmc_host *mmc = dev_get_drvdata(dev);
++	struct msc313_fcie *fcie = mmc_priv(mmc);
++
++	return clk_prepare_enable(fcie->clk);
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(msc313_fcie_pm_ops, msc313_fcie_suspend, msc313_fcie_resume);
++
++static struct platform_driver msc313_fcie_driver = {
++	.probe = msc313_fcie_probe,
++	.remove = msc313_fcie_remove,
++	.driver = {
++		   .name = DRIVER_NAME,
++		   .pm = pm_sleep_ptr(&msc313_fcie_pm_ops),
++		   .of_match_table = msc313_fcie_dt_ids,
++	},
++};
++module_platform_driver(msc313_fcie_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("Mstar MSC313 FCIE driver");
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/mmc/host/mstar-fcie.h b/drivers/mmc/host/mstar-fcie.h
+new file mode 100644
+index 000000000..6ef82f8a7
+--- /dev/null
++++ b/drivers/mmc/host/mstar-fcie.h
+@@ -0,0 +1,71 @@
++#define REG_INT			0x00
++#define INT_DATA_END		(1 << 0)
++#define INT_CMD_END		(1 << 1)
++#define INT_ERR			(1 << 2)
++#define INT_BUSY_END		(1 << 4)
++#define INT_R2N_RDY		(1 << 5)
++#define INT_CARDCHANGE		(1 << 6)
++#define INT_CARD2CHANGE		(1 << 7)
++#define REG_INTMASK		0x04
++#define REG_MIUPRIORITY		0x08
++#define REG_DMA_ADDR_L		0x0c
++#define REG_DMA_ADDR_H		0x10
++#define REG_DMA_LEN_L		0x14
++#define REG_DMA_LEN_H		0x18
++#define REG_FUNC_CTRL		0x1c
++#define FUNC_CTRL_SDIO		0x4
++#define REG_BLOCK_COUNT		0x20
++#define REG_BLOCK_SIZE		0x24
++#define REG_CMDRSP_SIZE		0x28
++#define REG_SD_MODE		0x2c
++#define REG_SD_CTL		0x30
++#define REG_SD_STS		0x34
++#define SD_STS_DATRDCERR	(1 << 0)
++#define SD_STS_DATWRCERR	(1 << 1)
++#define SD_STS_DATWRTOUT	(1 << 2)
++#define SD_STS_NORSP		(1 << 3)
++#define SD_STS_CMDRSPCRCERR	(1 << 4)
++#define SD_STS_CARDBUSY		(1 << 6)
++#define REG_FIFO		0x80
++#define REG_RST			0xfc
++#define RST_NRST		0
++
++static struct reg_field sd_mode_clken_field = REG_FIELD(REG_SD_MODE, 0, 0);
++static struct reg_field sd_mode_buswidth_field = REG_FIELD(REG_SD_MODE, 1, 2);
++
++static struct reg_field func_ctrl_field = REG_FIELD(REG_FUNC_CTRL, 0, 2);
++
++static struct reg_field st_ctl_rspr2en_field = REG_FIELD(REG_SD_CTL, 0, 0);
++static struct reg_field st_ctl_rspen_field = REG_FIELD(REG_SD_CTL, 1, 1);
++static struct reg_field st_ctl_cmden_field = REG_FIELD(REG_SD_CTL, 2, 2);
++static struct reg_field st_ctl_dtrfen_field = REG_FIELD(REG_SD_CTL, 3, 3);
++static struct reg_field st_ctl_jobdir_field = REG_FIELD(REG_SD_CTL, 4, 4);
++static struct reg_field st_ctl_admaen_field = REG_FIELD(REG_SD_CTL, 5, 5);
++static struct reg_field st_ctl_busydeten_field = REG_FIELD(REG_SD_CTL, 8, 8);
++static struct reg_field st_ctl_errdeten_field = REG_FIELD(REG_SD_CTL, 9, 9);
++static struct reg_field st_ctl_jobstart_field = REG_FIELD(REG_SD_CTL, 6, 6);
++
++static struct reg_field cmd_rsp_size_cmdsz_field = REG_FIELD(REG_CMDRSP_SIZE, 8, 15);
++static struct reg_field cmd_rsp_size_rspsz_field = REG_FIELD(REG_CMDRSP_SIZE, 0, 7);
++
++static struct reg_field sd_sts_status_field = REG_FIELD(REG_SD_STS, 0, 6);
++static struct reg_field sd_sts_cardbusy_field = REG_FIELD(REG_SD_STS, 6, 6);
++static struct reg_field sd_sts_d0_field = REG_FIELD(REG_SD_STS, 8, 8);
++
++static struct reg_field blocksize_field = REG_FIELD(REG_BLOCK_SIZE, 0, 15);
++static struct reg_field blockcount_field = REG_FIELD(REG_BLOCK_COUNT, 0, 15);
++
++static struct reg_field rst_nrst_field = REG_FIELD(REG_RST, RST_NRST, RST_NRST);
++static struct reg_field rst_status_field = REG_FIELD(REG_RST, 1, 4);
++
++struct msc313_sdio_adma_desc
++{
++	u32 ctrl;
++	u32 dmaaddr;
++	u32 dmalen;
++	u32 pad;
++};
++
++#define ADMA_DESC_CTRL_END	BIT(0)
++#define ADMA_DESC_MIU_SEL	GENMASK(2,1)
++#define ADMA_DESC_JOB_CNT	GENMASK(31,16)
+diff --git a/drivers/spi/Kconfig b/drivers/spi/Kconfig
+index 49088e588..95013268f 100644
+--- a/drivers/spi/Kconfig
++++ b/drivers/spi/Kconfig
+@@ -1359,6 +1359,28 @@ config SPI_ZYNQMP_GQSPI
+ 	  Enables Xilinx GQSPI controller driver for Zynq UltraScale+ MPSoC.
+ 	  This controller only supports SPI memory interface.
+ 
++config SPI_MSC313_ISP
++	tristate "MStar MSC313 ISP SPI controller"
++	select REGMAP_MMIO
++	depends on ARCH_MSTARV7 && SPI_MASTER
++	help
++	  Enables MStar MSC313 SPI ISP controller driver.
++
++config SPI_MSC313
++	tristate "MStar MSC313 SPI controller"
++	select REGMAP_MMIO
++	select SSTAR_SSD20XD_MOVEDMA
++	depends on ARCH_MSTARV7 && SPI_MASTER
++	help
++	  Enables MStar MSC313 SPI controller driver.
++
++config SPI_SSD210_PSPI
++	tristate "SigmaStar SSD210 PSPI controller"
++	select REGMAP_MMIO
++	depends on ARCH_MSTARV7 && SPI_MASTER
++	help
++	  Enables SigmaStar SSD210 PSPI controller driver.
++
+ #
+ # Add new SPI master controllers in alphabetical order above this line
+ #
+diff --git a/drivers/spi/Makefile b/drivers/spi/Makefile
+index b493f50b9..23b532028 100644
+--- a/drivers/spi/Makefile
++++ b/drivers/spi/Makefile
+@@ -183,3 +183,4 @@ obj-$(CONFIG_SPI_SLAVE_SYSTEM_CONTROL)	+= spi-slave-system-control.o
+ # SPI offload triggers
+ obj-$(CONFIG_SPI_OFFLOAD_TRIGGER_PWM)	+= spi-offload-trigger-pwm.o
+ obj-$(CONFIG_SPI_OFFLOAD_TRIGGER_ADI_UTIL_SD) += spi-offload-trigger-adi-util-sigma-delta.o
++obj-$(CONFIG_SPI_MSC313)		+= spi-msc313.o
+diff --git a/drivers/spi/spi-msc313.c b/drivers/spi/spi-msc313.c
+new file mode 100644
+index 000000000..7988f6c0f
+--- /dev/null
++++ b/drivers/spi/spi-msc313.c
+@@ -0,0 +1,635 @@
++// SPDX-License-Identifier: GPL-2.0
++//
++
++#include <linux/platform_device.h>
++#include <linux/debugfs.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio.h>
++#include <linux/interrupt.h>
++#include <linux/iopoll.h>
++#include <linux/module.h>
++#include <linux/of_platform.h>
++#include <linux/reset.h>
++#include <linux/spi/spi.h>
++#include <linux/regmap.h>
++#include <linux/of_irq.h>
++#include <linux/clk-provider.h>
++#include <linux/dmaengine.h>
++#include <linux/dma-mapping.h>
++
++#ifdef CONFIG_MACH_PIONEER3
++#include <linux/mfd/syscon.h>
++#include <linux/regmap.h>
++#endif
++
++/*
++ * 0x1f222100
++ * 0x1f222300
++ * 0x00: write buffer
++ * 0x10: read buffer
++ * 0x20: size
++ * 	11 - 8 | 3 - 0
++ * 	 rdsz  | wrsz
++ * 0x24: ctrl
++ *          | 15 - 8 |  7   |  6   |  2  |  1  | 0
++ *          | clkdiv | cpol | cpha | int | rst | en
++ * 0x28: dc
++ * 0x2c: dc
++ * 0x30: frame config
++ * 0x38: frame config
++ * 0x40: lsb first
++ * 0x68: trigger
++ * 	   0
++ * 	trigger
++ * 0x6c: done - transfer done
++ *     0
++ *   done
++ * 0x70: done clear - write to clear done
++ *     0
++ *   done clear
++ * 0x7c: chip select
++ * clearing bit enables chip select
++ *
++ * 0xe0 - ef -- Full duplex read buffer?
++ *
++ * The vendor driver has defines for these locations
++ * calling them "FULL_DEPLUX_RD<n>". There are apparently
++ * 16 of them and they each hold 2 bytes of the data that was
++ * read in so you can have a total of 32 bytes. But you can only
++ * write 8 bytes at a time and the pointer for this buffer seems
++ * to reset to 0 when a write happens. TL;DR; not 100% sure how
++ * it works.
++ */
++
++#define DRIVER_NAME "spi_msc313"
++
++/* DMA registers might only exist on SSD20XD and later */
++#define REG_DMALEN_L	0xc0
++#define REG_DMALEN_H	0xc4
++#define REG_DMAEN	0xc8
++#define REG_DMARW	0xcc
++
++static const struct reg_field dmalenl_field	= REG_FIELD(REG_DMALEN_L, 0, 15);
++static const struct reg_field dmalenh_field	= REG_FIELD(REG_DMALEN_H, 0, 7);
++static const struct reg_field dmaen_field	= REG_FIELD(REG_DMAEN, 0, 0);
++static const struct reg_field dmarw_field	= REG_FIELD(REG_DMARW, 0, 0);
++
++/* SPI registers that are present in all versions */
++#define REG_WRITEBUF	0x100
++#define REG_READBUF	0x110
++#define REG_SIZE	0x120
++#define REG_CTRL	0x124
++#define REG_TRIGGER	0x168
++#define REG_DONE	0x16c
++#define REG_DONECLR	0x170
++#define REG_CS		0x17c
++
++/* newer chips (ssd210+) only? */
++#define REG_CLOCKNOTGATED	0x1d8
++
++#define REG_FDREADBUF	0x1e0
++
++#define DIV_SHIFT	8
++#define DIV_WIDTH	3
++
++#define FIFOSZ		8
++
++/*
++ * There seems to be a minimum size for DMA transfers.
++ * If a <32 bytes transfer is triggered the following transfer
++ * will be short and the SPI controller will never signal
++ * complete.
++ *
++ * This doesn't seem to be just a case of the transfer
++ * has to be longer than N bytes as some mixes of sizes <32
++ * bytes don't trigger the issue.
++ *
++ * Anyhow, making sure everything is above 32 bytes
++ * long seems to work.
++ */
++#define DMA_MIN		32
++
++static const struct reg_field size_write_field	= REG_FIELD(REG_SIZE, 0, 3);
++static const struct reg_field size_read_field	= REG_FIELD(REG_SIZE, 8, 11);
++static const struct reg_field ctrl_en_field		= REG_FIELD(REG_CTRL, 0, 0);
++static const struct reg_field ctrl_rst_field	= REG_FIELD(REG_CTRL, 1, 1);
++static const struct reg_field ctrl_int_field	= REG_FIELD(REG_CTRL, 2, 2);
++static const struct reg_field ctrl_cpha_field	= REG_FIELD(REG_CTRL, 6, 6);
++static const struct reg_field ctrl_cpol_field	= REG_FIELD(REG_CTRL, 7, 7);
++static const struct reg_field trigger_field		= REG_FIELD(REG_TRIGGER, 0, 0);
++static const struct reg_field done_done_field	= REG_FIELD(REG_DONE, 0, 0);
++static const struct reg_field doneclr_field		= REG_FIELD(REG_DONECLR, 0, 0);
++static const struct reg_field cs_field			= REG_FIELD(REG_CS, 0, 0);
++
++struct msc313_spi {
++	struct device *dev;
++	struct spi_master *master;
++	struct clk_hw *divider;
++
++	struct regmap *regmap;
++
++	struct regmap_field *en;
++	struct regmap_field *inten;
++	struct regmap_field *rst;
++
++	struct regmap_field *cpol;
++	struct regmap_field *cpha;
++	struct regmap_field *wrsz;
++	struct regmap_field *rdsz;
++	struct regmap_field *done;
++	struct regmap_field *doneclr;
++
++	struct regmap_field *trigger;
++	struct regmap_field *cs;
++
++	struct completion tfr_done;
++
++	spinlock_t lock;
++
++	/* dma */
++	struct regmap_field *dmalenl, *dmalenh;
++	struct regmap_field *dmaen;
++	struct regmap_field *dmarw;
++
++	struct dma_chan *dmachan;
++	struct completion dma_done;
++	bool dma_success;
++};
++
++static const struct regmap_config msc313_spi_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++	.fast_io = true,
++};
++
++static int msc313_spi_setup(struct spi_device *spi)
++{
++	struct msc313_spi *mspi = spi_master_get_devdata(spi->master);
++
++	regmap_field_write(mspi->cpha, spi->mode & SPI_CPHA ? 1 : 0);
++	regmap_field_write(mspi->cpol, spi->mode & SPI_CPOL ? 1 : 0);
++
++	return 0;
++}
++
++static void msc313_spi_loadtxbuff(struct msc313_spi *mspi, const u8 *txbuff, unsigned int len)
++{
++	int i, j, b, reg;
++	unsigned int value;
++
++	for (i = 0; (i < FIFOSZ/2) && (i * 2 < len); i++) {
++		value = 0;
++		b = i * 2;
++		for (j = 0; j < 2 && (b + j < len); j++) {
++			value |= (unsigned int)(*txbuff++) << (8 * j);
++		}
++		reg = REG_WRITEBUF + (i * 0x4);
++		regmap_write(mspi->regmap, reg, value);
++		//printk("wrote %d -> %x\n", i, value);
++	}
++}
++
++static void msc313_spi_saverxbuff(struct msc313_spi *mspi, unsigned int bufoff,
++		u8 *rxbuff, unsigned int len)
++{
++	int i, j, reg;
++	unsigned int value;
++
++	for (i = 0; (i < FIFOSZ/2) && (i * 2 < len); i++) {
++		reg = bufoff + (i * 0x4);
++		regmap_read(mspi->regmap, reg, &value);
++		//printk("read %d -> %x\n", i, value);
++		for (j = i * 2; (j < ((i * 2) + 2)) && (j < len); j++) {
++			*rxbuff++ = value & 0xff;
++			value = value >> 8;
++		}
++	}
++}
++
++static void msc313_spi_set_cs(struct spi_device *spi, bool enable)
++{
++	struct msc313_spi *mspi = spi_master_get_devdata(spi->master);
++
++	regmap_field_write(mspi->cs, enable ? 1 : 0);
++}
++
++static void msc313_spi_dma_callback(void *dma_async_param,
++				    const struct dmaengine_result *result)
++{
++	struct msc313_spi *mspi = dma_async_param;
++
++	mspi->dma_success = result->result == DMA_TRANS_NOERROR;
++
++	complete_all(&mspi->dma_done);
++}
++
++static void msc313_spi_reset(struct msc313_spi *mspi)
++{
++	regmap_field_write(mspi->rst, 0);
++	udelay(10);
++	regmap_field_write(mspi->rst, 1);
++	udelay(10);
++}
++
++static inline int msc313_spi_trigger(struct msc313_spi *mspi, bool dma)
++{
++	regmap_field_force_write(mspi->trigger, 1);
++
++	if (dma) {
++		/* DMA should finish first */
++		wait_for_completion(&mspi->dma_done);
++
++		if (!mspi->dma_success) {
++			dev_err(mspi->dev, "dma failure\n");
++			return -EIO;
++		}
++	}
++
++	if (!wait_for_completion_timeout(&mspi->tfr_done, HZ * 10))  {
++		dev_err(mspi->dev, "timeout waiting for transfer to complete, dma: %d\n", dma);
++		return -EIO;
++	}
++
++	return 0;
++}
++
++static int msc313_spi_transfer_one_dma(struct spi_controller *ctlr,
++		struct spi_device *spi, struct spi_transfer *transfer)
++{
++	struct msc313_spi *mspi = spi_controller_get_devdata(ctlr);
++	struct dma_async_tx_descriptor *dmadesc;
++	const u8 *txbuf = transfer->tx_buf;
++	unsigned int len = transfer->len;
++	u8 *rxbuf = transfer->rx_buf;
++	dma_addr_t dmaaddr = 0;
++	bool read = rxbuf ? true : false;
++	enum dma_data_direction dmadir = read ? DMA_FROM_DEVICE : DMA_TO_DEVICE;
++	enum dma_transfer_direction dmatrans = read ? DMA_DEV_TO_MEM : DMA_MEM_TO_DEV;
++	int ret;
++
++	/* Setup the spi controller side of the DMA */
++	regmap_field_write(mspi->dmaen, 1);
++	regmap_field_write(mspi->dmarw, read ? 1 : 0);
++	regmap_field_write(mspi->dmalenl, len);
++	regmap_field_write(mspi->dmalenh, len >> 16);
++	regmap_field_write(mspi->rdsz, 0);
++	regmap_field_write(mspi->wrsz, 0);
++
++	dmaaddr = dma_map_single(mspi->dev, read ? rxbuf : txbuf, len, dmadir);
++	ret = dma_mapping_error(mspi->dev, dmaaddr);
++	if (ret)
++		return ret;
++
++	dmadesc = dmaengine_prep_slave_single(mspi->dmachan, dmaaddr, len, dmatrans, 0);
++	if (!dmadesc) {
++		ret = -ENOMEM;
++		goto out;
++	}
++
++	dmadesc->callback_result = msc313_spi_dma_callback;
++	dmadesc->callback_param = mspi;
++	reinit_completion(&mspi->dma_done);
++	reinit_completion(&mspi->tfr_done);
++
++	dmaengine_submit(dmadesc);
++	dma_async_issue_pending(mspi->dmachan);
++
++	ret = msc313_spi_trigger(mspi, true);
++
++out:
++	regmap_field_write(mspi->dmaen, 0);
++	dma_unmap_single(mspi->dev, dmaaddr, len, dmadir);
++
++	return ret;
++}
++
++static int msc313_spi_transfer_one_pio(struct spi_controller *ctlr, struct spi_device *spi,
++									   struct spi_transfer *transfer)
++{
++	struct msc313_spi *mspi = spi_controller_get_devdata(ctlr);
++	const u8 *txbuf = transfer->tx_buf;
++	unsigned int len = transfer->len;
++	u8 *rxbuf = transfer->rx_buf;
++	int txed = 0;
++	int ret;
++
++	while (len - txed > 0) {
++		int blksz = min(len - txed, (unsigned int) FIFOSZ);
++		unsigned int rdbuf = REG_READBUF;
++
++		reinit_completion(&mspi->tfr_done);
++
++		if (txbuf) {
++			msc313_spi_loadtxbuff(mspi, txbuf, blksz);
++			txbuf += blksz;
++			regmap_field_write(mspi->wrsz, blksz);
++			regmap_field_write(mspi->rdsz, 0);
++			/*
++			 * If there was a txbuf then we did a write and the
++			 * read back data will be in the other read buffer.
++			 */
++			rdbuf = REG_FDREADBUF;
++		} else if (rxbuf) {
++			regmap_field_write(mspi->wrsz, 0);
++			regmap_field_write(mspi->rdsz, blksz);
++		} else
++			return -EINVAL;
++
++		ret = msc313_spi_trigger(mspi, false);
++		if (ret)
++			return ret;
++
++		/* save any incoming data into the buffer */
++		if (rxbuf) {
++			msc313_spi_saverxbuff(mspi, rdbuf, rxbuf, blksz);
++			rxbuf += blksz;
++		}
++
++		txed += blksz;
++	}
++
++	return 0;
++}
++
++static bool msc313_spi_transfer_dmaok(struct msc313_spi *mspi, struct spi_transfer *transfer)
++{
++	if (!mspi->dmachan)
++		return false;
++
++	/* DMA only works for half duplex */
++	if (transfer->tx_buf && transfer->rx_buf)
++		return false;
++
++	if (transfer->len < DMA_MIN)
++		return false;
++
++	/*
++	 * max transfer size is enforced by
++	 * the spi layer, don't need to check here.
++	 */
++
++	return true;
++}
++
++static int msc313_spi_transfer_one(struct spi_controller *ctlr,
++		struct spi_device *spi, struct spi_transfer *transfer)
++{
++	struct msc313_spi *mspi = spi_controller_get_devdata(ctlr);
++	int ret;
++
++	clk_set_rate(mspi->divider->clk, transfer->speed_hz);
++
++	if (msc313_spi_transfer_dmaok(mspi, transfer))
++		ret = msc313_spi_transfer_one_dma(ctlr, spi, transfer);
++	else
++		ret = msc313_spi_transfer_one_pio(ctlr, spi, transfer);
++
++	/*
++	 * A failed DMA transfer etc causes the controller to lock up
++	 * so if there was an error reset the controller.
++	 */
++	if (ret)
++		msc313_spi_reset(mspi);
++
++	//mdelay(20);
++
++	spi_finalize_current_transfer(ctlr);
++
++	return ret;
++}
++
++static irqreturn_t msc313_spi_irq(int irq, void *data)
++{
++	struct msc313_spi *mspi = data;
++	unsigned int done;
++
++	regmap_field_read(mspi->done, &done);
++	if (!done)
++		return IRQ_NONE;
++
++	regmap_field_force_write(mspi->doneclr, 1);
++	complete_all(&mspi->tfr_done);
++
++	return IRQ_HANDLED;
++}
++
++static const struct clk_div_table div_table[] = {
++	{0, 2},
++	{1, 4},
++	{2, 8},
++	{3, 16},
++	{4, 32},
++	{5, 64},
++	{6, 128},
++	{7, 256},
++	{ 0 },
++};
++
++struct msc313_spi_data {
++	int (*dma_probe)(struct msc313_spi *mspi, struct device *dev);
++	size_t (*max_transfer_size)(struct spi_device *spi);
++};
++
++static const struct msc313_spi_data msc313_data = {
++};
++
++static size_t msc313_spi_dmalimit_maxtransfer(struct spi_device *spi)
++{
++	return 0xffffff;
++}
++
++static int msc313_spi_ssd20xd_dma_probe(struct msc313_spi *mspi, struct device *dev)
++{
++	struct dma_chan *dmachan;
++
++	dmachan = dma_request_chan(dev, "movedma");
++		if (IS_ERR(dmachan))
++			return -EPROBE_DEFER;
++
++	mspi->dmachan = dmachan;
++
++	return 0;
++}
++
++static const struct msc313_spi_data ssd20xd_data = {
++	.dma_probe = msc313_spi_ssd20xd_dma_probe,
++	.max_transfer_size = msc313_spi_dmalimit_maxtransfer,
++};
++
++#ifdef CONFIG_MACH_PIONEER3
++static int msc313_spi_ssd210_dma_probe(struct msc313_spi *mspi, struct device *dev)
++{
++	struct regmap *bdmasel = syscon_regmap_lookup_by_phandle(dev->of_node, "mstar,bdmaselwtf");
++	struct dma_chan *dmachan;
++
++	if (IS_ERR(bdmasel))
++		return PTR_ERR(bdmasel);
++
++	// THIS IS A HACK!!
++	regmap_write(bdmasel, 0x0, 0x11);
++
++	// Vendor kernel does this?
++	//regmap_write(mspi->regmap, REG_CLOCKNOTGATED, 0x100);
++
++	dmachan = dma_request_chan(dev, "bdma");
++	if (IS_ERR(dmachan))
++		return -EPROBE_DEFER;
++
++	mspi->dmachan = dmachan;
++
++	return 0;
++}
++
++static const struct msc313_spi_data ssd210_data = {
++		.dma_probe = msc313_spi_ssd210_dma_probe,
++		.max_transfer_size = msc313_spi_dmalimit_maxtransfer,
++};
++#endif
++
++static int msc313_spi_probe(struct platform_device *pdev)
++{
++	const struct msc313_spi_data *match_data;
++	struct device *dev = &pdev->dev;
++	struct spi_master *master;
++	int ret, irq, numparents;
++	struct msc313_spi *spi;
++	const char *parents[1];
++	void __iomem *base;
++	char *sclk_name;
++	struct clk *sclk;
++
++	match_data = of_device_get_match_data(dev);
++	if (!match_data)
++		return -EINVAL;
++
++	numparents = of_clk_parent_fill(pdev->dev.of_node, parents, ARRAY_SIZE(parents));
++	if (numparents != 1)
++		return -EINVAL;
++
++	master = spi_alloc_master(&pdev->dev, sizeof(struct msc313_spi));
++	if (!master)
++		return -ENOMEM;
++
++	platform_set_drvdata(pdev, master);
++
++	spi = spi_master_get_devdata(master);
++	spin_lock_init(&spi->lock);
++	spi->dev = &pdev->dev;
++	spi->master = master;
++	init_completion(&spi->tfr_done);
++	init_completion(&spi->dma_done);
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	spi->regmap = devm_regmap_init_mmio(spi->dev, base,
++			&msc313_spi_regmap_config);
++	if (IS_ERR(spi->regmap))
++		return PTR_ERR(spi->regmap);
++
++	spi->wrsz = devm_regmap_field_alloc(spi->dev, spi->regmap, size_write_field);
++	spi->rdsz = devm_regmap_field_alloc(spi->dev, spi->regmap, size_read_field);
++
++	spi->en = devm_regmap_field_alloc(spi->dev, spi->regmap, ctrl_en_field);
++	spi->rst = devm_regmap_field_alloc(spi->dev, spi->regmap, ctrl_rst_field);
++	spi->inten = devm_regmap_field_alloc(spi->dev, spi->regmap, ctrl_int_field);
++
++	spi->cpha = devm_regmap_field_alloc(spi->dev, spi->regmap, ctrl_cpha_field);
++	spi->cpol = devm_regmap_field_alloc(spi->dev, spi->regmap, ctrl_cpol_field);
++
++	spi->trigger = devm_regmap_field_alloc(spi->dev, spi->regmap, trigger_field);
++	spi->done = devm_regmap_field_alloc(spi->dev, spi->regmap, done_done_field);
++	spi->doneclr = devm_regmap_field_alloc(spi->dev, spi->regmap, doneclr_field);
++	spi->cs = devm_regmap_field_alloc(spi->dev, spi->regmap, cs_field);
++
++	spi->dmalenl = devm_regmap_field_alloc(spi->dev, spi->regmap, dmalenl_field);
++	spi->dmalenh = devm_regmap_field_alloc(spi->dev, spi->regmap, dmalenh_field);
++	spi->dmaen = devm_regmap_field_alloc(spi->dev, spi->regmap, dmaen_field);
++	spi->dmarw = devm_regmap_field_alloc(spi->dev, spi->regmap, dmarw_field);
++
++	sclk_name = devm_kasprintf(dev, GFP_KERNEL, "%s_sclk", dev_name(dev));
++	spi->divider = devm_clk_hw_register_divider_table(dev, sclk_name, parents[0], 0,
++			base + REG_CTRL, DIV_SHIFT, DIV_WIDTH,
++			0, div_table, &spi->lock);
++	if (IS_ERR(spi->divider))
++		return PTR_ERR(spi->divider);
++
++	sclk = spi->divider->clk;
++
++	ret = clk_prepare_enable(sclk);
++	if (ret)
++		dev_err(&pdev->dev, "clk enable failed: %d\n", ret);
++
++	irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
++	if (!irq)
++		return -EINVAL;
++
++	ret = devm_request_irq(&pdev->dev, irq, msc313_spi_irq, IRQF_SHARED,
++			dev_name(&pdev->dev), spi);
++
++	master->dev.of_node = pdev->dev.of_node;
++	master->bus_num = pdev->id;
++	master->num_chipselect = 1;
++	master->mode_bits = SPI_CPHA | SPI_CPOL;
++	master->max_speed_hz = clk_round_rate(sclk, ~0);
++	master->min_speed_hz = clk_round_rate(sclk, 0);
++	master->setup = msc313_spi_setup;
++	master->set_cs = msc313_spi_set_cs;
++	master->transfer_one = msc313_spi_transfer_one;
++	master->bits_per_word_mask = SPI_BPW_MASK(8);
++
++	/*
++	 * When DMA is enabled there is a tx limit,
++	 * DMA enabled compatibles should provide a function
++	 * to find the limit.
++	 */
++	master->max_transfer_size = match_data->max_transfer_size;
++
++	regmap_field_write(spi->rst, 1);
++	regmap_field_write(spi->inten, 1);
++	regmap_field_write(spi->en, 1);
++
++	if (match_data->dma_probe) {
++		int ret = match_data->dma_probe(spi, dev);
++		if (ret)
++			return ret;
++	}
++
++	return devm_spi_register_master(&pdev->dev, master);
++}
++
++static const struct of_device_id msc313_spi_of_match[] = {
++	{
++		.compatible = "mstar,msc313-spi",
++		.data = &msc313_data,
++	},
++	{
++		.compatible = "sstar,ssd20xd-spi",
++		.data = &ssd20xd_data,
++	},
++#ifdef CONFIG_MACH_PIONEER3
++	{
++		.compatible = "sstar,ssd210-spi",
++		.data = &ssd210_data,
++	},
++#endif
++	{},
++};
++MODULE_DEVICE_TABLE(of, msc313_spi_of_match);
++
++static struct platform_driver msc313_spi_driver = {
++	.probe = msc313_spi_probe,
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = msc313_spi_of_match,
++	},
++};
++module_platform_driver(msc313_spi_driver);
++
++MODULE_ALIAS("platform:" DRIVER_NAME);
++MODULE_DESCRIPTION("MStar MSC313 SPI driver");
++MODULE_AUTHOR("Daniel Palmer <daniel@thingy.jp>");
++MODULE_LICENSE("GPL v2");

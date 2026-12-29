@@ -1,0 +1,5685 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] mstar: display, panel, 2D engine
+
+SigmaStar SSD202D (Miyoo Mini Flip, Mini Plus). Partly from linux-chenxing's work (Daniel Palmer and others, GPL-2.0), brought to 7.4; docs/dev/miniflip.md.
+
+diff --git a/drivers/gpu/drm/Kconfig b/drivers/gpu/drm/Kconfig
+index 61111d50b..4ff08bf07 100644
+--- a/drivers/gpu/drm/Kconfig
++++ b/drivers/gpu/drm/Kconfig
+@@ -326,6 +326,7 @@ source "drivers/gpu/drm/kmb/Kconfig"
+ source "drivers/gpu/drm/lima/Kconfig"
+ source "drivers/gpu/drm/logicvc/Kconfig"
+ source "drivers/gpu/drm/loongson/Kconfig"
++source "drivers/gpu/drm/mstar/Kconfig"
+ source "drivers/gpu/drm/mcde/Kconfig"
+ source "drivers/gpu/drm/mediatek/Kconfig"
+ source "drivers/gpu/drm/meson/Kconfig"
+diff --git a/drivers/gpu/drm/Makefile b/drivers/gpu/drm/Makefile
+index 2c6bc093a..923a37bc8 100644
+--- a/drivers/gpu/drm/Makefile
++++ b/drivers/gpu/drm/Makefile
+@@ -256,3 +256,4 @@ quiet_cmd_hdrtest = HDRTEST $(patsubst %.hdrtest,%.h,$@)
+ 
+ $(obj)/%.hdrtest: $(src)/%.h FORCE
+ 	$(call if_changed_dep,hdrtest)
++obj-$(CONFIG_DRM_MSTAR) += mstar/
+diff --git a/drivers/gpu/drm/mstar/Kconfig b/drivers/gpu/drm/mstar/Kconfig
+new file mode 100644
+index 000000000..6675c24bc
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/Kconfig
+@@ -0,0 +1,20 @@
++# SPDX-License-Identifier: GPL-2.0-only
++config DRM_MSTAR
++	tristate "DRM Support for MStar"
++	depends on DRM && (ARM || ARM64) && COMMON_CLK
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	select DRM_GEM_DMA_HELPER
++	select DRM_KMS_HELPER
++	select DRM_CLIENT_SELECTION
++	select DRM_DISPLAY_HELPER
++	select DRM_BRIDGE_CONNECTOR
++	select DRM_MIPI_DSI
++	select DRM_PANEL
++	select REGMAP_MMIO
++	select VIDEOMODE_HELPERS
++	help
++	  MStar DRM
++
++config DRM_MSTAR_GE_SELFTEST
++	bool "Run selftests on GE at boot"
++	depends on DRM_MSTAR
+diff --git a/drivers/gpu/drm/mstar/Makefile b/drivers/gpu/drm/mstar/Makefile
+new file mode 100644
+index 000000000..08fc97782
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/Makefile
+@@ -0,0 +1,11 @@
++# SPDX-License-Identifier: GPL-2.0
++obj-$(CONFIG_DRM_MSTAR)		+= mstar_gop.o \
++				   mstar_ge.o \
++				   mstar_mop.o \
++				   mstar_moprot.o \
++				   mstar_op2.o \
++				   mstar_top.o \
++				   mstar_ttl.o \
++				   mstar_dsi.o \
++				   mstar_framebuffer.o \
++				   mstar_drv.o
+diff --git a/drivers/gpu/drm/mstar/mstar_drm.h b/drivers/gpu/drm/mstar/mstar_drm.h
+new file mode 100644
+index 000000000..9c58bfc07
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_drm.h
+@@ -0,0 +1,13 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#ifndef _MSTAR_DRM_H_
++#define _MSTAR_MSTAR_DRM_H_
++
++struct mstar_top;
++
++struct mstar_drv {
++	struct device *dev;
++	struct mstar_top* top;
++};
++
++#endif /* _MSTAR_DRM_H_ */
+diff --git a/drivers/gpu/drm/mstar/mstar_drv.c b/drivers/gpu/drm/mstar/mstar_drv.c
+new file mode 100644
+index 000000000..6ce99174d
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_drv.c
+@@ -0,0 +1,213 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Based on the sunxi DRM driver
++ */
++
++#include <linux/component.h>
++#include <linux/module.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_drv.h>
++#include <drm/clients/drm_client_setup.h>
++#include <drm/drm_fbdev_dma.h>
++#include <drm/drm_fb_dma_helper.h>
++#include <drm/drm_gem_dma_helper.h>
++#include <drm/drm_gem_framebuffer_helper.h>
++#include <drm/drm_modeset_helper.h>
++#include <drm/drm_of.h>
++#include <drm/drm_probe_helper.h>
++#include <drm/drm_vblank.h>
++
++#include "mstar_drm.h"
++#include "mstar_framebuffer.h"
++
++#define DRIVER_NAME "mstar-drm"
++
++DEFINE_DRM_GEM_DMA_FOPS(mstar_drv_fops);
++
++static const struct drm_driver mstar_drv_driver = {
++	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_ATOMIC,
++
++	.fops = &mstar_drv_fops,
++	.name = "mstar-drm",
++	.desc = "MStar DRM driver",
++	.major = 1,
++	.minor = 0,
++
++	DRM_GEM_DMA_DRIVER_OPS,
++	DRM_FBDEV_DMA_DRIVER_OPS,
++};
++
++static const struct drm_mode_config_funcs drv_mode_config_funcs = {
++	/*
++	 * Without an fb_create hook, userspace DRM_IOCTL_MODE_ADDFB[2] returns
++	 * -EINVAL, so no userspace client (a GE demo, a KMS app, ...) can create
++	 * a framebuffer to scan out - only the in-kernel fbdev worked. Use the
++	 * standard GEM helper (buffers are drm_gem_dma objects).
++	 */
++	.fb_create = drm_gem_fb_create,
++	.atomic_check = drm_atomic_helper_check,
++	.atomic_commit = drm_atomic_helper_commit,
++};
++
++static int mstar_drv_bind(struct device *dev)
++{
++	struct drm_device *drm;
++	struct mstar_drv *drv;
++	int ret;
++
++	drm = drm_dev_alloc(&mstar_drv_driver, dev);
++	if (IS_ERR(drm))
++		return PTR_ERR(drm);
++
++	drv = devm_kzalloc(dev, sizeof(*drv), GFP_KERNEL);
++	if (!drv) {
++		ret = -ENOMEM;
++		goto free_drm;
++	}
++
++	dev_set_drvdata(dev, drm);
++	drm->dev_private = drv;
++
++	ret = of_reserved_mem_device_init(dev);
++	if (ret && ret != -ENODEV) {
++		dev_err(drm->dev, "Couldn't claim our memory region\n");
++		goto free_drm;
++	}
++
++	drm_mode_config_init(drm);
++	//drm->mode_config.allow_fb_modifiers = true;
++	drm->mode_config.min_width = 0;
++	drm->mode_config.min_height = 0;
++	drm->mode_config.max_width = 8198;
++	drm->mode_config.max_height = 8198;
++	drm->mode_config.funcs = &drv_mode_config_funcs;
++
++	ret = component_bind_all(drm->dev, drm);
++	if (ret) {
++		dev_err(drm->dev, "Couldn't bind all pipelines components\n");
++		goto cleanup_mode_config;
++	}
++
++	/* drm_vblank_init calls kcalloc, which can fail */
++	ret = drm_vblank_init(drm, drm->mode_config.num_crtc);
++	if (ret)
++		goto cleanup_mode_config;
++
++	//drm->irq_enabled = true;
++
++	/* Remove early framebuffers (ie. simplefb) */
++	//remove_conflicting_framebuffers(NULL, "xx", false);
++
++	mstar_framebuffer_init(drm);
++
++	/* Enable connectors polling */
++	drm_kms_helper_poll_init(drm);
++
++	ret = drm_dev_register(drm, 0);
++	if (ret)
++		goto finish_poll;
++
++	drm_client_setup_with_color_mode(drm, 16);
++
++	return 0;
++
++finish_poll:
++	drm_kms_helper_poll_fini(drm);
++cleanup_mode_config:
++	drm_mode_config_cleanup(drm);
++	of_reserved_mem_device_release(dev);
++
++free_drm:
++	drm_dev_put(drm);
++
++	return ret;
++}
++
++static void mstar_drv_unbind(struct device *dev)
++{
++	struct drm_device *drm = dev_get_drvdata(dev);
++
++	drm_dev_unregister(drm);
++	drm_kms_helper_poll_fini(drm);
++	drm_atomic_helper_shutdown(drm);
++	drm_mode_config_cleanup(drm);
++
++	component_unbind_all(dev, NULL);
++	of_reserved_mem_device_release(dev);
++
++	drm_dev_put(drm);
++}
++
++static const struct component_master_ops mstar_drv_master_ops = {
++	.bind	= mstar_drv_bind,
++	.unbind	= mstar_drv_unbind,
++};
++
++static int compare_of(struct device *dev, void *data)
++{
++	struct device_node *np = data;
++
++	return dev->of_node == np;
++}
++
++static int mstar_drm_probe(struct platform_device *pdev)
++{
++	return drm_of_component_probe(&pdev->dev, compare_of, &mstar_drv_master_ops);
++}
++
++static void mstar_drm_remove(struct platform_device *pdev)
++{
++}
++
++/* The drvdata is only there once every part of the pipeline is bound */
++static int mstar_drm_suspend(struct device *dev)
++{
++	struct drm_device *drm = dev_get_drvdata(dev);
++
++	return drm ? drm_mode_config_helper_suspend(drm) : 0;
++}
++
++static int mstar_drm_resume(struct device *dev)
++{
++	struct drm_device *drm = dev_get_drvdata(dev);
++
++	return drm ? drm_mode_config_helper_resume(drm) : 0;
++}
++
++/* Or the display goes on reading memory that the next kernel (kexec) uses */
++static void mstar_drm_shutdown(struct platform_device *pdev)
++{
++	struct drm_device *drm = platform_get_drvdata(pdev);
++
++	if (drm)
++		drm_atomic_helper_shutdown(drm);
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(mstar_drm_pm_ops, mstar_drm_suspend, mstar_drm_resume);
++
++static const struct of_device_id mstar_drm_dt_ids[] = {
++	{ .compatible = "sstar,ssd20xd-drm" },
++	{},
++};
++MODULE_DEVICE_TABLE(of, mstar_drm_dt_ids);
++
++static struct platform_driver mstar_drm_driver = {
++	.probe = mstar_drm_probe,
++	.remove = mstar_drm_remove,
++	.shutdown = mstar_drm_shutdown,
++	.driver = {
++		   .name = DRIVER_NAME,
++		   .pm = pm_sleep_ptr(&mstar_drm_pm_ops),
++		   .of_match_table = mstar_drm_dt_ids,
++	},
++};
++
++module_platform_driver(mstar_drm_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("Mstar DRM Driver");
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/gpu/drm/mstar/mstar_dsi.c b/drivers/gpu/drm/mstar/mstar_dsi.c
+new file mode 100644
+index 000000000..65bc27043
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_dsi.c
+@@ -0,0 +1,1219 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * MStar DSI driver. Probably the same hardware as the MediaTek one.
++ *
++ * Copytight (c) 2021 Daniel Palmer <daniel@thingy.jp>
++ * Copyright (c) 2015 MediaTek Inc.
++ */
++
++#include <linux/of_device.h>
++#include <linux/clk.h>
++#include <linux/component.h>
++#include <linux/iopoll.h>
++#include <linux/irq.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/phy/phy.h>
++#include <linux/platform_device.h>
++
++#include <video/mipi_display.h>
++#include <video/videomode.h>
++
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_atomic_state_helper.h>
++#include <drm/drm_bridge.h>
++#include <drm/drm_bridge_connector.h>
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_of.h>
++#include <drm/drm_panel.h>
++#include <drm/drm_print.h>
++#include <drm/drm_probe_helper.h>
++#include <drm/drm_simple_kms_helper.h>
++
++//#include "mtk_disp_drv.h"
++//#include "mtk_drm_ddp_comp.h"
++
++#define DRIVER_NAME	"mstar-dsi"
++
++#define DSI_START		0x00
++
++#define DSI_INTEN		0x08
++
++#define DSI_INTSTA		0x0c
++#define LPRX_RD_RDY_INT_FLAG		BIT(0)
++#define CMD_DONE_INT_FLAG		BIT(1)
++#define TE_RDY_INT_FLAG			BIT(2)
++#define VM_DONE_INT_FLAG		BIT(3)
++#define EXT_TE_RDY_INT_FLAG		BIT(4)
++#define DSI_BUSY			BIT(31)
++
++#define DSI_CON_CTRL		0x10
++#define DSI_RESET			BIT(0)
++#define DSI_EN				BIT(1)
++#define DPHY_RESET			BIT(2)
++
++#define DSI_MODE_CTRL		0x14
++#define MODE				(3)
++#define CMD_MODE			0
++#define SYNC_PULSE_MODE			1
++#define SYNC_EVENT_MODE			2
++#define BURST_MODE			3
++#define FRM_MODE			BIT(16)
++#define MIX_MODE			BIT(17)
++
++#define DSI_TXRX_CTRL		0x18
++#define VC_NUM				BIT(1)
++#define LANE_NUM			(0xf << 2)
++#define DIS_EOT				BIT(6)
++#define NULL_EN				BIT(7)
++#define TE_FREERUN			BIT(8)
++#define EXT_TE_EN			BIT(9)
++#define EXT_TE_EDGE			BIT(10)
++#define MAX_RTN_SIZE			(0xf << 12)
++#define HSTX_CKLP_EN			BIT(16)
++
++#define DSI_PSCTRL		0x1c
++#define DSI_PS_WC			0x3fff
++#define DSI_PS_SEL			(3 << 16)
++#define PACKED_PS_16BIT_RGB565		(0 << 16)
++#define LOOSELY_PS_18BIT_RGB666		(1 << 16)
++#define PACKED_PS_18BIT_RGB666		(2 << 16)
++#define PACKED_PS_24BIT_RGB888		(3 << 16)
++
++#define DSI_VSA_NL		0x20
++#define DSI_VBP_NL		0x24
++#define DSI_VFP_NL		0x28
++#define DSI_VACT_NL		0x2C
++#define DSI_SIZE_CON		0x38
++#define DSI_HSA_WC		0x50
++#define DSI_HBP_WC		0x54
++#define DSI_HFP_WC		0x58
++
++#define DSI_CMDQ_SIZE		0x60
++#define CMDQ_SIZE			0x3f
++
++#define DSI_HSTX_CKL_WC		0x64
++
++#define DSI_RX_DATA0		0x74
++#define DSI_RX_DATA1		0x78
++#define DSI_RX_DATA2		0x7c
++#define DSI_RX_DATA3		0x80
++
++#define DSI_RACK		0x84
++#define RACK				BIT(0)
++
++#define DSI_PHY_LCCON		0x104
++#define LC_HS_TX_EN			BIT(0)
++#define LC_ULPM_EN			BIT(1)
++#define LC_WAKEUP_EN			BIT(2)
++
++#define DSI_PHY_LD0CON		0x108
++#define LD0_HS_TX_EN			BIT(0)
++#define LD0_ULPM_EN			BIT(1)
++#define LD0_WAKEUP_EN			BIT(2)
++
++#define DSI_PHY_TIMECON0	0x110
++#define LPX				(0xff << 0)
++#define HS_PREP				(0xff << 8)
++#define HS_ZERO				(0xff << 16)
++#define HS_TRAIL			(0xff << 24)
++
++#define DSI_PHY_TIMECON1	0x114
++#define TA_GO				(0xff << 0)
++#define TA_SURE				(0xff << 8)
++#define TA_GET				(0xff << 16)
++#define DA_HS_EXIT			(0xff << 24)
++
++#define DSI_PHY_TIMECON2	0x118
++#define CONT_DET			(0xff << 0)
++#define CLK_ZERO			(0xff << 16)
++#define CLK_TRAIL			(0xff << 24)
++
++#define DSI_PHY_TIMECON3	0x11c
++#define CLK_HS_PREP			(0xff << 0)
++#define CLK_HS_POST			(0xff << 8)
++#define CLK_HS_EXIT			(0xff << 16)
++
++#define DSI_VM_CMD_CON		0x130
++#define VM_CMD_EN			BIT(0)
++#define TS_VFP_EN			BIT(5)
++
++#define DSI_SHADOW_DEBUG	0x190U
++#define FORCE_COMMIT			BIT(0)
++#define BYPASS_SHADOW			BIT(1)
++
++#define CONFIG				(0xff << 0)
++#define SHORT_PACKET			0
++#define LONG_PACKET			2
++#define BTA				BIT(2)
++#define DATA_ID				(0xff << 8)
++#define DATA_0				(0xff << 16)
++#define DATA_1				(0xff << 24)
++
++#define NS_TO_CYCLE(n, c)    ((n) / (c) + (((n) % (c)) ? 1 : 0))
++
++#define MTK_DSI_HOST_IS_READ(type) \
++	((type == MIPI_DSI_GENERIC_READ_REQUEST_0_PARAM) || \
++	(type == MIPI_DSI_GENERIC_READ_REQUEST_1_PARAM) || \
++	(type == MIPI_DSI_GENERIC_READ_REQUEST_2_PARAM) || \
++	(type == MIPI_DSI_DCS_READ))
++
++struct mtk_phy_timing {
++	u32 lpx;
++	u32 da_hs_prepare;
++	u32 da_hs_zero;
++	u32 da_hs_trail;
++
++	u32 ta_go;
++	u32 ta_sure;
++	u32 ta_get;
++	u32 da_hs_exit;
++
++	u32 clk_hs_zero;
++	u32 clk_hs_trail;
++
++	u32 clk_hs_prepare;
++	u32 clk_hs_post;
++	u32 clk_hs_exit;
++};
++
++struct phy;
++
++struct mstar_dsi_driver_data {
++	const u32 reg_cmdq_off;
++	bool has_shadow_ctl;
++	bool has_size_ctl;
++};
++
++struct mstar_dsi {
++	//struct device *dev;
++	struct mipi_dsi_host host;
++	struct drm_encoder encoder;
++	struct drm_bridge bridge;
++	struct drm_bridge *next_bridge;
++	struct drm_connector *connector;
++	struct phy *phy;
++
++	void __iomem *regs;
++
++	struct clk *engine_clk;
++	struct clk *digital_clk;
++	struct clk *hs_clk;
++
++	u32 data_rate;
++
++	unsigned long mode_flags;
++	enum mipi_dsi_pixel_format format;
++	unsigned int lanes;
++	struct videomode vm;
++	struct mtk_phy_timing phy_timing;
++	int refcount;
++	bool enabled;
++	bool clocks_held;
++	u32 irq_data;
++	wait_queue_head_t irq_wait_queue;
++	const struct mstar_dsi_driver_data *driver_data;
++};
++
++static inline struct mstar_dsi *bridge_to_dsi(struct drm_bridge *b)
++{
++	return container_of(b, struct mstar_dsi, bridge);
++}
++
++static inline struct mstar_dsi *host_to_dsi(struct mipi_dsi_host *h)
++{
++	return container_of(h, struct mstar_dsi, host);
++}
++
++static void mstar_dsi_mask(struct mstar_dsi *dsi, u32 offset, u32 mask, u32 data)
++{
++	u32 temp = readl(dsi->regs + offset);
++
++	writel((temp & ~mask) | (data & mask), dsi->regs + offset);
++}
++
++static void mstar_dsi_phy_timconfig(struct mstar_dsi *dsi)
++{
++	u32 timcon0, timcon1, timcon2, timcon3;
++	u32 data_rate_mhz = DIV_ROUND_UP(dsi->data_rate, 1000000);
++	struct mtk_phy_timing *timing = &dsi->phy_timing;
++
++	timing->lpx = (60 * data_rate_mhz / (8 * 1000)) + 1;
++	timing->da_hs_prepare = (80 * data_rate_mhz + 4 * 1000) / 8000;
++	timing->da_hs_zero = (170 * data_rate_mhz + 10 * 1000) / 8000 + 1 -
++			     timing->da_hs_prepare;
++	timing->da_hs_trail = timing->da_hs_prepare + 1;
++
++	timing->ta_go = 4 * timing->lpx - 2;
++	timing->ta_sure = timing->lpx + 2;
++	timing->ta_get = 4 * timing->lpx;
++	timing->da_hs_exit = 2 * timing->lpx + 1;
++
++	timing->clk_hs_prepare = 70 * data_rate_mhz / (8 * 1000);
++	timing->clk_hs_post = timing->clk_hs_prepare + 8;
++	timing->clk_hs_trail = timing->clk_hs_prepare;
++	timing->clk_hs_zero = timing->clk_hs_trail * 4;
++	timing->clk_hs_exit = 2 * timing->clk_hs_trail;
++
++	timcon0 = timing->lpx | timing->da_hs_prepare << 8 |
++		  timing->da_hs_zero << 16 | timing->da_hs_trail << 24;
++	timcon1 = timing->ta_go | timing->ta_sure << 8 |
++		  timing->ta_get << 16 | timing->da_hs_exit << 24;
++	timcon2 = 1 << 8 | timing->clk_hs_zero << 16 |
++		  timing->clk_hs_trail << 24;
++	timcon3 = timing->clk_hs_prepare | timing->clk_hs_post << 8 |
++		  timing->clk_hs_exit << 16;
++
++	writel(timcon0, dsi->regs + DSI_PHY_TIMECON0);
++	writel(timcon1, dsi->regs + DSI_PHY_TIMECON1);
++	writel(timcon2, dsi->regs + DSI_PHY_TIMECON2);
++	writel(timcon3, dsi->regs + DSI_PHY_TIMECON3);
++}
++
++static void mstar_dsi_enable(struct mstar_dsi *dsi)
++{
++	mstar_dsi_mask(dsi, DSI_CON_CTRL, DSI_EN, DSI_EN);
++}
++
++static void mstar_dsi_disable(struct mstar_dsi *dsi)
++{
++	mstar_dsi_mask(dsi, DSI_CON_CTRL, DSI_EN, 0);
++}
++
++static void mstar_dsi_reset_engine(struct mstar_dsi *dsi)
++{
++	mstar_dsi_mask(dsi, DSI_CON_CTRL, DSI_RESET, DSI_RESET);
++	mstar_dsi_mask(dsi, DSI_CON_CTRL, DSI_RESET, 0);
++}
++
++static void mstar_dsi_reset_dphy(struct mstar_dsi *dsi)
++{
++	mstar_dsi_mask(dsi, DSI_CON_CTRL, DPHY_RESET, DPHY_RESET);
++	mstar_dsi_mask(dsi, DSI_CON_CTRL, DPHY_RESET, 0);
++}
++
++static void mstar_dsi_clk_ulp_mode_enter(struct mstar_dsi *dsi)
++{
++	mstar_dsi_mask(dsi, DSI_PHY_LCCON, LC_HS_TX_EN, 0);
++	mstar_dsi_mask(dsi, DSI_PHY_LCCON, LC_ULPM_EN, 0);
++}
++
++static void mstar_dsi_clk_ulp_mode_leave(struct mstar_dsi *dsi)
++{
++	mstar_dsi_mask(dsi, DSI_PHY_LCCON, LC_ULPM_EN, 0);
++	mstar_dsi_mask(dsi, DSI_PHY_LCCON, LC_WAKEUP_EN, LC_WAKEUP_EN);
++	mstar_dsi_mask(dsi, DSI_PHY_LCCON, LC_WAKEUP_EN, 0);
++}
++
++static void mstar_dsi_lane0_ulp_mode_enter(struct mstar_dsi *dsi)
++{
++	mstar_dsi_mask(dsi, DSI_PHY_LD0CON, LD0_HS_TX_EN, 0);
++	mstar_dsi_mask(dsi, DSI_PHY_LD0CON, LD0_ULPM_EN, 0);
++}
++
++static void mstar_dsi_lane0_ulp_mode_leave(struct mstar_dsi *dsi)
++{
++	mstar_dsi_mask(dsi, DSI_PHY_LD0CON, LD0_ULPM_EN, 0);
++	mstar_dsi_mask(dsi, DSI_PHY_LD0CON, LD0_WAKEUP_EN, LD0_WAKEUP_EN);
++	mstar_dsi_mask(dsi, DSI_PHY_LD0CON, LD0_WAKEUP_EN, 0);
++}
++
++static bool mstar_dsi_clk_hs_state(struct mstar_dsi *dsi)
++{
++	return readl(dsi->regs + DSI_PHY_LCCON) & LC_HS_TX_EN;
++}
++
++static void mstar_dsi_clk_hs_mode(struct mstar_dsi *dsi, bool enter)
++{
++	if (enter && !mstar_dsi_clk_hs_state(dsi))
++		mstar_dsi_mask(dsi, DSI_PHY_LCCON, LC_HS_TX_EN, LC_HS_TX_EN);
++	else if (!enter && mstar_dsi_clk_hs_state(dsi))
++		mstar_dsi_mask(dsi, DSI_PHY_LCCON, LC_HS_TX_EN, 0);
++}
++
++static void mstar_dsi_set_mode(struct mstar_dsi *dsi)
++{
++	u32 vid_mode = CMD_MODE;
++
++	if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO) {
++		if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO_BURST)
++			vid_mode = BURST_MODE;
++		else if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO_SYNC_PULSE)
++			vid_mode = SYNC_PULSE_MODE;
++		else
++			vid_mode = SYNC_EVENT_MODE;
++	}
++
++	writel(vid_mode, dsi->regs + DSI_MODE_CTRL);
++}
++
++static void mstar_dsi_set_vm_cmd(struct mstar_dsi *dsi)
++{
++	mstar_dsi_mask(dsi, DSI_VM_CMD_CON, VM_CMD_EN, VM_CMD_EN);
++	mstar_dsi_mask(dsi, DSI_VM_CMD_CON, TS_VFP_EN, TS_VFP_EN);
++}
++
++static void mstar_dsi_ps_control_vact(struct mstar_dsi *dsi)
++{
++	struct videomode *vm = &dsi->vm;
++	u32 dsi_buf_bpp, ps_wc;
++	u32 ps_bpp_mode;
++
++	if (dsi->format == MIPI_DSI_FMT_RGB565)
++		dsi_buf_bpp = 2;
++	else
++		dsi_buf_bpp = 3;
++
++	ps_wc = vm->hactive * dsi_buf_bpp;
++	ps_bpp_mode = ps_wc;
++
++	switch (dsi->format) {
++	case MIPI_DSI_FMT_RGB888:
++		ps_bpp_mode |= PACKED_PS_24BIT_RGB888;
++		break;
++	case MIPI_DSI_FMT_RGB666:
++		ps_bpp_mode |= PACKED_PS_18BIT_RGB666;
++		break;
++	case MIPI_DSI_FMT_RGB666_PACKED:
++		ps_bpp_mode |= LOOSELY_PS_18BIT_RGB666;
++		break;
++	case MIPI_DSI_FMT_RGB565:
++		ps_bpp_mode |= PACKED_PS_16BIT_RGB565;
++		break;
++	}
++
++	writel(vm->vactive, dsi->regs + DSI_VACT_NL);
++	writel(ps_bpp_mode, dsi->regs + DSI_PSCTRL);
++	writel(ps_wc, dsi->regs + DSI_HSTX_CKL_WC);
++}
++
++static void mstar_dsi_rxtx_control(struct mstar_dsi *dsi)
++{
++	u32 tmp_reg;
++
++	switch (dsi->lanes) {
++	case 1:
++		tmp_reg = 1 << 2;
++		break;
++	case 2:
++		tmp_reg = 3 << 2;
++		break;
++	case 3:
++		tmp_reg = 7 << 2;
++		break;
++	case 4:
++		tmp_reg = 0xf << 2;
++		break;
++	default:
++		tmp_reg = 0xf << 2;
++		break;
++	}
++
++	if (dsi->mode_flags & MIPI_DSI_CLOCK_NON_CONTINUOUS)
++		tmp_reg |= HSTX_CKLP_EN;
++
++	if (!(dsi->mode_flags & MIPI_DSI_MODE_NO_EOT_PACKET))
++		tmp_reg |= DIS_EOT;
++
++	writel(tmp_reg, dsi->regs + DSI_TXRX_CTRL);
++}
++
++static void mstar_dsi_ps_control(struct mstar_dsi *dsi)
++{
++	u32 dsi_tmp_buf_bpp;
++	u32 tmp_reg;
++
++	switch (dsi->format) {
++	case MIPI_DSI_FMT_RGB888:
++		tmp_reg = PACKED_PS_24BIT_RGB888;
++		dsi_tmp_buf_bpp = 3;
++		break;
++	case MIPI_DSI_FMT_RGB666:
++		tmp_reg = LOOSELY_PS_18BIT_RGB666;
++		dsi_tmp_buf_bpp = 3;
++		break;
++	case MIPI_DSI_FMT_RGB666_PACKED:
++		tmp_reg = PACKED_PS_18BIT_RGB666;
++		dsi_tmp_buf_bpp = 3;
++		break;
++	case MIPI_DSI_FMT_RGB565:
++		tmp_reg = PACKED_PS_16BIT_RGB565;
++		dsi_tmp_buf_bpp = 2;
++		break;
++	default:
++		tmp_reg = PACKED_PS_24BIT_RGB888;
++		dsi_tmp_buf_bpp = 3;
++		break;
++	}
++
++	tmp_reg += dsi->vm.hactive * dsi_tmp_buf_bpp & DSI_PS_WC;
++	writel(tmp_reg, dsi->regs + DSI_PSCTRL);
++}
++
++static void mstar_dsi_config_vdo_timing(struct mstar_dsi *dsi)
++{
++	u32 horizontal_sync_active_byte;
++	u32 horizontal_backporch_byte;
++	u32 horizontal_frontporch_byte;
++	u32 horizontal_front_back_byte;
++	u32 data_phy_cycles_byte;
++	u32 dsi_tmp_buf_bpp, data_phy_cycles;
++	u32 delta;
++	struct mtk_phy_timing *timing = &dsi->phy_timing;
++
++	struct videomode *vm = &dsi->vm;
++
++	if (dsi->format == MIPI_DSI_FMT_RGB565)
++		dsi_tmp_buf_bpp = 2;
++	else
++		dsi_tmp_buf_bpp = 3;
++
++	writel(vm->vsync_len, dsi->regs + DSI_VSA_NL);
++	writel(vm->vback_porch, dsi->regs + DSI_VBP_NL);
++	writel(vm->vfront_porch, dsi->regs + DSI_VFP_NL);
++	writel(vm->vactive, dsi->regs + DSI_VACT_NL);
++
++	if (dsi->driver_data->has_size_ctl)
++		writel(vm->vactive << 16 | vm->hactive,
++		       dsi->regs + DSI_SIZE_CON);
++
++	horizontal_sync_active_byte = (vm->hsync_len * dsi_tmp_buf_bpp - 10);
++
++	if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO_SYNC_PULSE)
++		horizontal_backporch_byte = vm->hback_porch * dsi_tmp_buf_bpp - 10;
++	else
++		horizontal_backporch_byte = (vm->hback_porch + vm->hsync_len) *
++					    dsi_tmp_buf_bpp - 10;
++
++	data_phy_cycles = timing->lpx + timing->da_hs_prepare +
++			  timing->da_hs_zero + timing->da_hs_exit + 3;
++
++	delta = dsi->mode_flags & MIPI_DSI_MODE_VIDEO_BURST ? 18 : 12;
++	delta += dsi->mode_flags & MIPI_DSI_MODE_NO_EOT_PACKET ? 2 : 0;
++
++	horizontal_frontporch_byte = vm->hfront_porch * dsi_tmp_buf_bpp;
++	horizontal_front_back_byte = horizontal_frontporch_byte + horizontal_backporch_byte;
++	data_phy_cycles_byte = data_phy_cycles * dsi->lanes + delta;
++
++	if (horizontal_front_back_byte > data_phy_cycles_byte) {
++		horizontal_frontporch_byte -= data_phy_cycles_byte *
++					      horizontal_frontporch_byte /
++					      horizontal_front_back_byte;
++
++		horizontal_backporch_byte -= data_phy_cycles_byte *
++					     horizontal_backporch_byte /
++					     horizontal_front_back_byte;
++	} else {
++		DRM_WARN("HFP + HBP less than d-phy, FPS will under 60Hz\n");
++	}
++
++	writel(horizontal_sync_active_byte, dsi->regs + DSI_HSA_WC);
++	writel(horizontal_backporch_byte, dsi->regs + DSI_HBP_WC);
++	writel(horizontal_frontporch_byte, dsi->regs + DSI_HFP_WC);
++
++	mstar_dsi_ps_control(dsi);
++}
++
++static void mstar_dsi_start(struct mstar_dsi *dsi)
++{
++	printk("%s:%d\n", __func__, __LINE__);
++	writel(0, dsi->regs + DSI_START);
++	writel(1, dsi->regs + DSI_START);
++}
++
++static void mstar_dsi_stop(struct mstar_dsi *dsi)
++{
++	writel(0, dsi->regs + DSI_START);
++}
++
++static void mstar_dsi_set_cmd_mode(struct mstar_dsi *dsi)
++{
++	writel(CMD_MODE, dsi->regs + DSI_MODE_CTRL);
++}
++
++static void mstar_dsi_set_interrupt_enable(struct mstar_dsi *dsi)
++{
++	u32 inten = LPRX_RD_RDY_INT_FLAG | CMD_DONE_INT_FLAG | VM_DONE_INT_FLAG;
++
++	writel(inten, dsi->regs + DSI_INTEN);
++}
++
++static void mstar_dsi_irq_data_set(struct mstar_dsi *dsi, u32 irq_bit)
++{
++	dsi->irq_data |= irq_bit;
++}
++
++static void mstar_dsi_irq_data_clear(struct mstar_dsi *dsi, u32 irq_bit)
++{
++	dsi->irq_data &= ~irq_bit;
++}
++
++static s32 mstar_dsi_wait_for_irq_done(struct mstar_dsi *dsi, u32 irq_flag,
++				     unsigned int timeout)
++{
++	s32 ret = 0;
++	unsigned long jiffies = msecs_to_jiffies(timeout);
++
++	ret = wait_event_interruptible_timeout(dsi->irq_wait_queue,
++					       dsi->irq_data & irq_flag,
++					       jiffies);
++	if (ret == 0) {
++		DRM_WARN("Wait DSI IRQ(0x%08x) Timeout\n", irq_flag);
++
++		mstar_dsi_enable(dsi);
++		mstar_dsi_reset_engine(dsi);
++	}
++
++	return ret;
++}
++
++static irqreturn_t mstar_dsi_irq(int irq, void *dev_id)
++{
++	struct mstar_dsi *dsi = dev_id;
++	u32 status, tmp;
++	u32 flag = LPRX_RD_RDY_INT_FLAG | CMD_DONE_INT_FLAG | VM_DONE_INT_FLAG;
++
++	status = readl(dsi->regs + DSI_INTSTA) & flag;
++
++	if (status) {
++		do {
++			mstar_dsi_mask(dsi, DSI_RACK, RACK, RACK);
++			tmp = readl(dsi->regs + DSI_INTSTA);
++		} while (tmp & DSI_BUSY);
++
++		mstar_dsi_mask(dsi, DSI_INTSTA, status, 0);
++		mstar_dsi_irq_data_set(dsi, status);
++		wake_up_interruptible(&dsi->irq_wait_queue);
++	}
++
++	return IRQ_HANDLED;
++}
++
++static s32 mstar_dsi_switch_to_cmd_mode(struct mstar_dsi *dsi, u8 irq_flag, u32 t)
++{
++	mstar_dsi_irq_data_clear(dsi, irq_flag);
++	mstar_dsi_set_cmd_mode(dsi);
++
++	if (!mstar_dsi_wait_for_irq_done(dsi, irq_flag, t)) {
++		DRM_ERROR("failed to switch cmd mode\n");
++		return -ETIME;
++	} else {
++		return 0;
++	}
++}
++
++static int mstar_dsi_poweron(struct mstar_dsi *dsi)
++{
++	struct device *dev = dsi->host.dev;
++	int ret;
++	u32 bit_per_pixel;
++
++	if (++dsi->refcount != 1)
++		return 0;
++
++	switch (dsi->format) {
++	case MIPI_DSI_FMT_RGB565:
++		bit_per_pixel = 16;
++		break;
++	case MIPI_DSI_FMT_RGB666_PACKED:
++		bit_per_pixel = 18;
++		break;
++	case MIPI_DSI_FMT_RGB666:
++	case MIPI_DSI_FMT_RGB888:
++	default:
++		bit_per_pixel = 24;
++		break;
++	}
++
++	dsi->data_rate = DIV_ROUND_UP_ULL(dsi->vm.pixelclock * bit_per_pixel,
++					  dsi->lanes);
++
++	ret = clk_set_rate(dsi->hs_clk, dsi->data_rate);
++	if (ret < 0) {
++		dev_err(dev, "Failed to set data rate: %d\n", ret);
++		goto err_refcount;
++	}
++
++	phy_power_on(dsi->phy);
++
++	ret = clk_prepare_enable(dsi->engine_clk);
++	if (ret < 0) {
++		dev_err(dev, "Failed to enable engine clock: %d\n", ret);
++		goto err_phy_power_off;
++	}
++
++	ret = clk_prepare_enable(dsi->digital_clk);
++	if (ret < 0) {
++		dev_err(dev, "Failed to enable digital clock: %d\n", ret);
++		goto err_disable_engine_clk;
++	}
++
++	mstar_dsi_enable(dsi);
++
++	if (dsi->driver_data->has_shadow_ctl)
++		writel(FORCE_COMMIT | BYPASS_SHADOW,
++		       dsi->regs + DSI_SHADOW_DEBUG);
++
++	mstar_dsi_reset_engine(dsi);
++	mstar_dsi_phy_timconfig(dsi);
++
++	mstar_dsi_rxtx_control(dsi);
++	usleep_range(30, 100);
++	mstar_dsi_reset_dphy(dsi);
++	mstar_dsi_ps_control_vact(dsi);
++	mstar_dsi_set_vm_cmd(dsi);
++	mstar_dsi_config_vdo_timing(dsi);
++	mstar_dsi_set_interrupt_enable(dsi);
++
++	mstar_dsi_clk_ulp_mode_leave(dsi);
++	mstar_dsi_lane0_ulp_mode_leave(dsi);
++	mstar_dsi_clk_hs_mode(dsi, 0);
++
++	return 0;
++err_disable_engine_clk:
++	clk_disable_unprepare(dsi->engine_clk);
++err_phy_power_off:
++	phy_power_off(dsi->phy);
++err_refcount:
++	dsi->refcount--;
++	return ret;
++}
++
++static void mstar_dsi_poweroff(struct mstar_dsi *dsi)
++{
++	if (WARN_ON(dsi->refcount == 0))
++		return;
++
++	if (--dsi->refcount != 0)
++		return;
++
++	/*
++	 * mstar_dsi_stop() and mstar_dsi_start() is asymmetric, since
++	 * mstar_dsi_stop() should be called after mtk_drm_crtc_atomic_disable(),
++	 * which needs irq for vblank, and mstar_dsi_stop() will disable irq.
++	 * mstar_dsi_start() needs to be called in mstar_output_dsi_enable(),
++	 * after dsi is fully set.
++	 */
++	mstar_dsi_stop(dsi);
++
++	mstar_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
++	mstar_dsi_reset_engine(dsi);
++	mstar_dsi_lane0_ulp_mode_enter(dsi);
++	mstar_dsi_clk_ulp_mode_enter(dsi);
++
++	mstar_dsi_disable(dsi);
++
++	clk_disable_unprepare(dsi->engine_clk);
++	clk_disable_unprepare(dsi->digital_clk);
++
++	phy_power_off(dsi->phy);
++}
++
++static void mstar_output_dsi_enable(struct mstar_dsi *dsi)
++{
++	int ret;
++
++	if (dsi->enabled)
++		return;
++
++	ret = mstar_dsi_poweron(dsi);
++	if (ret < 0) {
++		DRM_ERROR("failed to power on dsi\n");
++		return;
++	}
++
++	mstar_dsi_set_mode(dsi);
++	mstar_dsi_clk_hs_mode(dsi, 1);
++
++	mstar_dsi_start(dsi);
++
++	dsi->enabled = true;
++}
++
++static void mstar_output_dsi_disable(struct mstar_dsi *dsi)
++{
++	if (!dsi->enabled)
++		return;
++
++	mstar_dsi_poweroff(dsi);
++
++	dsi->enabled = false;
++}
++
++static int mstar_dsi_bridge_attach(struct drm_bridge *bridge,
++				 struct drm_encoder *encoder,
++				 enum drm_bridge_attach_flags flags)
++{
++	struct mstar_dsi *dsi = bridge_to_dsi(bridge);
++
++	/* Attach the panel or bridge to the dsi bridge */
++	return drm_bridge_attach(encoder, dsi->next_bridge,
++				 &dsi->bridge, flags);
++}
++
++static void mstar_dsi_bridge_mode_set(struct drm_bridge *bridge,
++				    const struct drm_display_mode *mode,
++				    const struct drm_display_mode *adjusted)
++{
++	struct mstar_dsi *dsi = bridge_to_dsi(bridge);
++
++	drm_display_mode_to_videomode(adjusted, &dsi->vm);
++}
++
++static const struct drm_encoder_funcs mstar_dsi_encoder_funcs = {
++	.destroy = drm_encoder_cleanup,
++};
++
++static void mstar_dsi_wait_for_idle(struct mstar_dsi *dsi)
++{
++	int ret;
++	u32 val;
++
++	ret = readl_poll_timeout(dsi->regs + DSI_INTSTA, val, !(val & DSI_BUSY),
++				 4, 2000000);
++	if (ret) {
++		DRM_WARN("polling dsi wait not busy timeout!\n");
++
++		mstar_dsi_enable(dsi);
++		mstar_dsi_reset_engine(dsi);
++	}
++}
++
++/*
++ * The boot loader leaves the link up with the picture on. It is never taken
++ * down here, only moved between video mode (picture) and command mode (panel
++ * commands), so its PHY settings stay valid. The first enable finds it in
++ * video mode and leaves it alone.
++ */
++static void mstar_dsi_bridge_atomic_pre_enable(struct drm_bridge *bridge,
++					       struct drm_atomic_commit *state)
++{
++	struct mstar_dsi *dsi = bridge_to_dsi(bridge);
++
++	if (!dsi->clocks_held) {
++		clk_prepare_enable(dsi->engine_clk);
++		clk_prepare_enable(dsi->digital_clk);
++		dsi->clocks_held = true;
++	}
++
++	mstar_dsi_set_interrupt_enable(dsi);
++}
++
++static void mstar_dsi_bridge_atomic_enable(struct drm_bridge *bridge,
++					   struct drm_atomic_commit *state)
++{
++	struct mstar_dsi *dsi = bridge_to_dsi(bridge);
++
++	if (readl(dsi->regs + DSI_MODE_CTRL) & MODE)
++		return;
++
++	mstar_dsi_wait_for_idle(dsi);
++	mstar_dsi_set_mode(dsi);
++	mstar_dsi_clk_hs_mode(dsi, 1);
++	mstar_dsi_start(dsi);
++}
++
++static void mstar_dsi_bridge_atomic_disable(struct drm_bridge *bridge,
++					    struct drm_atomic_commit *state)
++{
++	struct mstar_dsi *dsi = bridge_to_dsi(bridge);
++
++	mstar_dsi_stop(dsi);
++	mstar_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
++	mstar_dsi_reset_engine(dsi);
++	mstar_dsi_clk_hs_mode(dsi, 0);
++}
++
++static const struct drm_bridge_funcs mstar_dsi_bridge_funcs = {
++	.attach = mstar_dsi_bridge_attach,
++	.atomic_pre_enable = mstar_dsi_bridge_atomic_pre_enable,
++	.atomic_enable = mstar_dsi_bridge_atomic_enable,
++	.atomic_disable = mstar_dsi_bridge_atomic_disable,
++	.mode_set = mstar_dsi_bridge_mode_set,
++	.atomic_create_state = drm_atomic_helper_bridge_create_state,
++	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
++};
++
++void mstar_dsi_ddp_start(struct device *dev)
++{
++	struct mstar_dsi *dsi = dev_get_drvdata(dev);
++
++	mstar_dsi_poweron(dsi);
++}
++
++void mstar_dsi_ddp_stop(struct device *dev)
++{
++	struct mstar_dsi *dsi = dev_get_drvdata(dev);
++
++	mstar_dsi_poweroff(dsi);
++}
++
++static int mstar_dsi_host_attach(struct mipi_dsi_host *host,
++			       struct mipi_dsi_device *device)
++{
++	struct mstar_dsi *dsi = host_to_dsi(host);
++
++	printk("%s\n", __func__);
++
++	/*
++	 * lanes is used as a divisor when computing the D-PHY data rate in
++	 * mstar_dsi_poweron(); a panel/DT reporting 0 lanes would divide by
++	 * zero on the next modeset. Reject anything the controller can't drive.
++	 */
++	if (device->lanes < 1 || device->lanes > 4)
++		return -EINVAL;
++
++	dsi->lanes = device->lanes;
++	dsi->format = device->format;
++	dsi->mode_flags = device->mode_flags;
++
++	return 0;
++}
++
++static u32 mstar_dsi_recv_cnt(u8 type, u8 *read_data)
++{
++	switch (type) {
++	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_1BYTE:
++	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_1BYTE:
++		return 1;
++	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_2BYTE:
++	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_2BYTE:
++		return 2;
++	case MIPI_DSI_RX_GENERIC_LONG_READ_RESPONSE:
++	case MIPI_DSI_RX_DCS_LONG_READ_RESPONSE:
++		return read_data[1] + read_data[2] * 16;
++	case MIPI_DSI_RX_ACKNOWLEDGE_AND_ERROR_REPORT:
++		DRM_INFO("type is 0x02, try again\n");
++		break;
++	default:
++		DRM_INFO("type(0x%x) not recognized\n", type);
++		break;
++	}
++
++	return 0;
++}
++
++static void mstar_dsi_cmdq(struct mstar_dsi *dsi, const struct mipi_dsi_msg *msg)
++{
++	const char *tx_buf = msg->tx_buf;
++	u8 config, cmdq_size, cmdq_off, type = msg->type;
++	u32 reg_val, cmdq_mask, i;
++	u32 reg_cmdq_off = dsi->driver_data->reg_cmdq_off;
++
++	if (MTK_DSI_HOST_IS_READ(type))
++		config = BTA;
++	else
++		config = (msg->tx_len > 2) ? LONG_PACKET : SHORT_PACKET;
++
++	if (msg->tx_len > 2) {
++		cmdq_size = 1 + (msg->tx_len + 3) / 4;
++		cmdq_off = 4;
++		cmdq_mask = CONFIG | DATA_ID | DATA_0 | DATA_1;
++		reg_val = (msg->tx_len << 16) | (type << 8) | config;
++	} else {
++		cmdq_size = 1;
++		cmdq_off = 2;
++		cmdq_mask = CONFIG | DATA_ID;
++		reg_val = (type << 8) | config;
++	}
++
++	for (i = 0; i < msg->tx_len; i++)
++		mstar_dsi_mask(dsi, (reg_cmdq_off + cmdq_off + i) & (~0x3U),
++			     (0xffUL << (((i + cmdq_off) & 3U) * 8U)),
++			     tx_buf[i] << (((i + cmdq_off) & 3U) * 8U));
++
++	mstar_dsi_mask(dsi, reg_cmdq_off, cmdq_mask, reg_val);
++	mstar_dsi_mask(dsi, DSI_CMDQ_SIZE, CMDQ_SIZE, cmdq_size);
++}
++
++static ssize_t mstar_dsi_host_send_cmd(struct mstar_dsi *dsi,
++				     const struct mipi_dsi_msg *msg, u8 flag)
++{
++	mstar_dsi_wait_for_idle(dsi);
++	mstar_dsi_irq_data_clear(dsi, flag);
++	mstar_dsi_cmdq(dsi, msg);
++	mstar_dsi_start(dsi);
++
++	if (!mstar_dsi_wait_for_irq_done(dsi, flag, 2000))
++		return -ETIME;
++	else
++		return 0;
++}
++
++static ssize_t mstar_dsi_host_transfer(struct mipi_dsi_host *host,
++				     const struct mipi_dsi_msg *msg)
++{
++	struct mstar_dsi *dsi = host_to_dsi(host);
++	u32 recv_cnt, i;
++	u8 read_data[16];
++	void *src_addr;
++	u8 irq_flag = CMD_DONE_INT_FLAG;
++
++	printk("%s\n", __func__);
++
++	if (readl(dsi->regs + DSI_MODE_CTRL) & MODE) {
++		DRM_ERROR("dsi engine is not command mode\n");
++		return -EINVAL;
++	}
++
++	if (MTK_DSI_HOST_IS_READ(msg->type))
++		irq_flag |= LPRX_RD_RDY_INT_FLAG;
++
++	if (mstar_dsi_host_send_cmd(dsi, msg, irq_flag) < 0)
++		return -ETIME;
++
++	if (!MTK_DSI_HOST_IS_READ(msg->type))
++		return 0;
++
++	if (!msg->rx_buf) {
++		DRM_ERROR("dsi receive buffer size may be NULL\n");
++		return -EINVAL;
++	}
++
++	for (i = 0; i < 16; i++)
++		*(read_data + i) = readb(dsi->regs + DSI_RX_DATA0 + i);
++
++	recv_cnt = mstar_dsi_recv_cnt(read_data[0], read_data);
++
++	if (recv_cnt > 2)
++		src_addr = &read_data[4];
++	else
++		src_addr = &read_data[1];
++
++	if (recv_cnt > 10)
++		recv_cnt = 10;
++
++	if (recv_cnt > msg->rx_len)
++		recv_cnt = msg->rx_len;
++
++	if (recv_cnt)
++		memcpy(msg->rx_buf, src_addr, recv_cnt);
++
++	/* tx_buf may be NULL for a 0-parameter read; don't deref it. */
++	DRM_INFO("dsi get %d byte data from the panel address(0x%x)\n",
++		 recv_cnt, msg->tx_len ? *((const u8 *)msg->tx_buf) : 0);
++
++	return recv_cnt;
++}
++
++static const struct mipi_dsi_host_ops mstar_dsi_ops = {
++	.attach = mstar_dsi_host_attach,
++	.transfer = mstar_dsi_host_transfer,
++};
++
++static int mstar_dsi_encoder_init(struct drm_device *drm, struct mstar_dsi *dsi)
++{
++	int ret;
++
++	printk("%s\n", __func__);
++
++	ret = drm_encoder_init(drm, &dsi->encoder, &mstar_dsi_encoder_funcs,
++			       DRM_MODE_ENCODER_DSI, NULL);
++	if (ret) {
++		DRM_ERROR("Failed to encoder init to drm\n");
++		return ret;
++	}
++
++	dsi->encoder.possible_crtcs = drm_of_find_possible_crtcs(drm,
++			dsi->host.dev->of_node);
++
++	ret = drm_bridge_attach(&dsi->encoder, &dsi->bridge, NULL,
++				DRM_BRIDGE_ATTACH_NO_CONNECTOR);
++	if (ret)
++		goto err_cleanup_encoder;
++
++	dsi->connector = drm_bridge_connector_init(drm, &dsi->encoder);
++	if (IS_ERR(dsi->connector)) {
++		DRM_ERROR("Unable to create bridge connector\n");
++		ret = PTR_ERR(dsi->connector);
++		goto err_cleanup_encoder;
++	}
++
++//	ret = drm_connector_init_panel_orientation_property(dsi->connector);
++//	if (ret) {
++//		DRM_ERROR("Unable to init panel orientation\n");
++//		goto err_cleanup_encoder;
++//	}
++
++	drm_connector_attach_encoder(dsi->connector, &dsi->encoder);
++
++	return 0;
++
++err_cleanup_encoder:
++	drm_encoder_cleanup(&dsi->encoder);
++	return ret;
++}
++
++static int mstar_dsi_bind(struct device *dev, struct device *master, void *data)
++{
++	int ret;
++	struct drm_device *drm = data;
++	struct mstar_dsi *dsi = dev_get_drvdata(dev);
++
++	ret = mstar_dsi_encoder_init(drm, dsi);
++
++	return ret;
++}
++
++static void mstar_dsi_unbind(struct device *dev, struct device *master,
++			   void *data)
++{
++	struct mstar_dsi *dsi = dev_get_drvdata(dev);
++
++	drm_encoder_cleanup(&dsi->encoder);
++}
++
++static const struct component_ops mstar_dsi_component_ops = {
++	.bind = mstar_dsi_bind,
++	.unbind = mstar_dsi_unbind,
++};
++
++static int mstar_dsi_probe(struct platform_device *pdev)
++{
++	struct mstar_dsi *dsi;
++	struct device *dev = &pdev->dev;
++	struct drm_panel *panel;
++	struct resource *regs;
++	int irq_num;
++	int ret;
++
++	dsi = devm_drm_bridge_alloc(dev, struct mstar_dsi, bridge,
++				    &mstar_dsi_bridge_funcs);
++	if (IS_ERR(dsi))
++		return PTR_ERR(dsi);
++
++	dsi->host.ops = &mstar_dsi_ops;
++	dsi->host.dev = dev;
++	ret = mipi_dsi_host_register(&dsi->host);
++	if (ret < 0) {
++		dev_err(dev, "failed to register DSI host: %d\n", ret);
++		return ret;
++	}
++
++	ret = drm_of_find_panel_or_bridge(dev->of_node, 0, 0,
++					  &panel, &dsi->next_bridge);
++	if (ret)
++		goto err_unregister_host;
++
++	if (panel) {
++		dsi->next_bridge = devm_drm_panel_bridge_add(dev, panel);
++		if (IS_ERR(dsi->next_bridge)) {
++			ret = PTR_ERR(dsi->next_bridge);
++			goto err_unregister_host;
++		}
++	}
++
++	dsi->driver_data = of_device_get_match_data(dev);
++
++	dsi->engine_clk = devm_clk_get(dev, "engine");
++	if (IS_ERR(dsi->engine_clk)) {
++		ret = PTR_ERR(dsi->engine_clk);
++
++		if (ret != -EPROBE_DEFER)
++			dev_err(dev, "Failed to get engine clock: %d\n", ret);
++		goto err_unregister_host;
++	}
++
++	dsi->digital_clk = devm_clk_get(dev, "digital");
++	if (IS_ERR(dsi->digital_clk)) {
++		ret = PTR_ERR(dsi->digital_clk);
++
++		if (ret != -EPROBE_DEFER)
++			dev_err(dev, "Failed to get digital clock: %d\n", ret);
++		goto err_unregister_host;
++	}
++
++	dsi->hs_clk = devm_clk_get(dev, "hs");
++	if (IS_ERR(dsi->hs_clk)) {
++		ret = PTR_ERR(dsi->hs_clk);
++		dev_err(dev, "Failed to get hs clock: %d\n", ret);
++		goto err_unregister_host;
++	}
++
++	regs = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	dsi->regs = devm_ioremap_resource(dev, regs);
++	if (IS_ERR(dsi->regs)) {
++		ret = PTR_ERR(dsi->regs);
++		dev_err(dev, "Failed to ioremap memory: %d\n", ret);
++		goto err_unregister_host;
++	}
++
++	dsi->phy = devm_phy_get(dev, "dphy");
++	if (IS_ERR(dsi->phy)) {
++		ret = PTR_ERR(dsi->phy);
++		dev_err(dev, "Failed to get MIPI-DPHY: %d\n", ret);
++		goto err_unregister_host;
++	}
++
++	irq_num = platform_get_irq(pdev, 0);
++	if (irq_num < 0) {
++		dev_err(&pdev->dev, "failed to get dsi irq_num: %d\n", irq_num);
++		ret = irq_num;
++		goto err_unregister_host;
++	}
++
++	ret = devm_request_irq(&pdev->dev, irq_num, mstar_dsi_irq,
++			       IRQF_TRIGGER_NONE, dev_name(&pdev->dev), dsi);
++	if (ret) {
++		dev_err(&pdev->dev, "failed to request mediatek dsi irq\n");
++		goto err_unregister_host;
++	}
++
++	init_waitqueue_head(&dsi->irq_wait_queue);
++
++	platform_set_drvdata(pdev, dsi);
++
++	dsi->bridge.of_node = dev->of_node;
++	dsi->bridge.type = DRM_MODE_CONNECTOR_DSI;
++
++	drm_bridge_add(&dsi->bridge);
++	ret = component_add(&pdev->dev, &mstar_dsi_component_ops);
++	if (ret) {
++		dev_err(&pdev->dev, "failed to add component: %d\n", ret);
++		goto err_unregister_host;
++	}
++
++	return 0;
++
++err_unregister_host:
++	mipi_dsi_host_unregister(&dsi->host);
++	return ret;
++}
++
++static void mstar_dsi_remove(struct platform_device *pdev)
++{
++	struct mstar_dsi *dsi = platform_get_drvdata(pdev);
++
++	mstar_output_dsi_disable(dsi);
++	drm_bridge_remove(&dsi->bridge);
++	component_del(&pdev->dev, &mstar_dsi_component_ops);
++	mipi_dsi_host_unregister(&dsi->host);
++}
++
++static const struct mstar_dsi_driver_data ssd20xd_dsi_driver_data = {
++	.reg_cmdq_off = 0x200,
++};
++
++static const struct of_device_id mstar_dsi_of_match[] = {
++	{
++		.compatible = "sstar,ssd20xd-dsi",
++		.data = &ssd20xd_dsi_driver_data
++	},
++	{}
++};
++MODULE_DEVICE_TABLE(of, mstar_dsi_of_match);
++
++struct platform_driver mstar_dsi_driver = {
++	.probe = mstar_dsi_probe,
++	.remove = mstar_dsi_remove,
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = mstar_dsi_of_match,
++	},
++};
++module_platform_driver(mstar_dsi_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION(DRIVER_NAME);
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/gpu/drm/mstar/mstar_framebuffer.c b/drivers/gpu/drm/mstar/mstar_framebuffer.c
+new file mode 100644
+index 000000000..abea9ad8a
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_framebuffer.c
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#include <drm/drm_atomic.h>
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_gem_framebuffer_helper.h>
++
++#include "mstar_framebuffer.h"
++
++static const struct drm_mode_config_funcs mstar_framebuffer_mode_config_funcs = {
++	.atomic_check		= drm_atomic_helper_check,
++	.atomic_commit		= drm_atomic_helper_commit,
++	.fb_create		= drm_gem_fb_create,
++};
++
++void mstar_framebuffer_init(struct drm_device *drm)
++{
++	drm_mode_config_reset(drm);
++	drm->mode_config.max_width = 8192;
++	drm->mode_config.max_height = 8192;
++	drm->mode_config.funcs = &mstar_framebuffer_mode_config_funcs;
++}
+diff --git a/drivers/gpu/drm/mstar/mstar_framebuffer.h b/drivers/gpu/drm/mstar/mstar_framebuffer.h
+new file mode 100644
+index 000000000..57ecfc366
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_framebuffer.h
+@@ -0,0 +1,6 @@
++#ifndef DRIVERS_GPU_DRM_MSTAR_MSTAR_FRAMEBUFFER_H_
++#define DRIVERS_GPU_DRM_MSTAR_MSTAR_FRAMEBUFFER_H_
++
++void mstar_framebuffer_init(struct drm_device *drm);
++
++#endif /* DRIVERS_GPU_DRM_MSTAR_MSTAR_FRAMEBUFFER_H_ */
+diff --git a/drivers/gpu/drm/mstar/mstar_ge.c b/drivers/gpu/drm/mstar/mstar_ge.c
+new file mode 100644
+index 000000000..73a80d8d8
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_ge.c
+@@ -0,0 +1,1907 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#include <drm/drm_fourcc.h>
++#include <linux/clk.h>
++#include <linux/devfreq.h>
++#include <linux/dma-buf.h>
++#include <linux/dma-mapping.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/miscdevice.h>
++#include <linux/of_device.h>
++#include <linux/of_graph.h>
++#include <linux/of_irq.h>
++#include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
++#include <linux/regmap.h>
++#include <linux/slab.h>
++
++#include <uapi/drm/mstar_ge.h>
++
++#define DRIVER_NAME "mstar-ge"
++
++#define REG_CTRL		0x0
++#define REG_CTRL1		0x4
++#define REG_CMQ_STATUS		0x1c
++#define REG_IRQ			0x78
++#define REG_SRCL		0x80
++#define REG_SRCH		0x84
++#define REG_DSTL		0x98
++#define REG_DSTH		0x9c
++/* This seems to be for descriptors in DRAM */
++#define REG_VCMQ_BASE		0xa0
++#define REG_BLENDFLAGS		0xac
++#define REG_CONST		0xb0
++#define REG_P256_GB		0xb4
++#define REG_P256_AR		0xb8
++#define REG_P256_INDEX		0xbc
++#define REG_SRCPITCH		0xc0
++#define REG_TAGL		0xc4
++#define REG_TAGH		0xc8
++#define REG_DSTPITCH		0xcc
++#define REG_COLORFMT		0xd0
++#define REG_I0_C		0xd4
++#define REG_I1_C		0xdc
++#define REG_CLIP_LEFT		0x154
++#define REG_CLIP_RIGHT		0x158
++#define REG_CLIP_TOP		0x15c
++#define REG_CLIP_BOTTOM		0x160
++#define REG_ROT			0x164
++#define REG_STBB_INI_DX		0x178
++#define REG_STBB_INI_DY		0x17c
++#define REG_CMD			0x180
++#define REG_LINE_CTRL0		0x184
++#define REG_LINE_CTRL1		0x188
++#define REG_LINE_LENGTH		0x18c
++#define REG_STBB_DX		0x190
++#define REG_STBB_DY		0x194
++#define REG_X0			0x1a0
++#define REG_Y0			0x1a4
++#define REG_X1			0x1a8
++#define REG_Y1			0x1ac
++#define REG_X2			0x1b0
++#define REG_Y2			0x1b4
++#define REG_BITBLT_SRCWIDTH	0x1b8
++#define REG_BITBLT_SRCHEIGHT	0x1bc
++#define REG_BG_ST		0x1c0
++#define REG_RA_ST		0x1c4
++
++static const struct reg_field en_field = REG_FIELD(REG_CTRL, 0, 0);
++static const struct reg_field abl_field = REG_FIELD(REG_CTRL, 2, 2);
++static const struct reg_field dfb_field = REG_FIELD(REG_CTRL, 10, 10);
++
++static const struct reg_field clk_en_field = REG_FIELD(REG_CTRL1, 15, 15);
++
++static const struct reg_field gebusy_field = REG_FIELD(REG_CMQ_STATUS, 0, 0);
++static const struct reg_field cmq_free_field = REG_FIELD(REG_CMQ_STATUS, 3, 7);
++static const struct reg_field cmq2_free_field = REG_FIELD(REG_CMQ_STATUS, 11, 15);
++
++static const struct reg_field irq_mask_field = REG_FIELD(REG_IRQ, 6, 7);
++static const struct reg_field irq_force_field = REG_FIELD(REG_IRQ, 8, 9);
++static const struct reg_field irq_clr_field = REG_FIELD(REG_IRQ, 10, 11);
++static const struct reg_field irq_status_field = REG_FIELD(REG_IRQ, 12, 13);
++
++/* src buffer */
++static const struct reg_field srcl_field = REG_FIELD(REG_SRCL, 0, 15);
++static const struct reg_field srch_field = REG_FIELD(REG_SRCH, 0, 12);
++
++/* dst buffer */
++static const struct reg_field dstl_field = REG_FIELD(REG_DSTL, 0, 15);
++static const struct reg_field dsth_field = REG_FIELD(REG_DSTH, 0, 12);
++
++/* blend flags */
++static const struct reg_field bld_coloralpha_field	= REG_FIELD(REG_BLENDFLAGS, 0, 0);
++static const struct reg_field bld_alphachan_field	= REG_FIELD(REG_BLENDFLAGS, 1, 1);
++static const struct reg_field bld_colorize_field	= REG_FIELD(REG_BLENDFLAGS, 2, 2);
++static const struct reg_field bld_srcpremul_field	= REG_FIELD(REG_BLENDFLAGS, 3, 3);
++static const struct reg_field bld_srcpremulcol_field	= REG_FIELD(REG_BLENDFLAGS, 4, 4);
++static const struct reg_field bld_dstpremul_field	= REG_FIELD(REG_BLENDFLAGS, 5, 5);
++static const struct reg_field bld_xor_field		= REG_FIELD(REG_BLENDFLAGS, 6, 6);
++static const struct reg_field bld_demultiply_field	= REG_FIELD(REG_BLENDFLAGS, 7, 7);
++
++/* const */
++static const struct reg_field const_b_field		= REG_FIELD(REG_BLENDFLAGS, 8, 15);
++static const struct reg_field const_g_field		= REG_FIELD(REG_CONST, 0, 8);
++static const struct reg_field const_r_field		= REG_FIELD(REG_CONST, 8, 15);
++
++static const struct reg_field srcpitch_field = REG_FIELD(REG_SRCPITCH, 0, 13);
++static const struct reg_field dstpitch_field = REG_FIELD(REG_DSTPITCH, 0, 13);
++
++static const struct reg_field src_colorfmt_field = REG_FIELD(REG_COLORFMT, 0, 4);
++static const struct reg_field dst_colorfmt_field = REG_FIELD(REG_COLORFMT, 8, 12);
++#define COLOR_FORMAT_RGB565	0x8
++#define COLOR_FORMAT_ARGB8888	0xf
++
++static const struct reg_field clip_left_field = REG_FIELD(REG_CLIP_LEFT, 0, 11);
++static const struct reg_field clip_right_field = REG_FIELD(REG_CLIP_RIGHT, 0, 11);
++static const struct reg_field clip_top_field = REG_FIELD(REG_CLIP_TOP, 0, 11);
++static const struct reg_field clip_bottom_field = REG_FIELD(REG_CLIP_BOTTOM, 0, 11);
++
++static const struct reg_field rot_field = REG_FIELD(REG_ROT, 0, 1);
++
++static const struct reg_field prim_type_field = REG_FIELD(REG_CMD, 4, 6);
++#define PRIM_TYPE_LINE		1
++#define PRIM_TYPE_RECTFILL	3
++#define PRIM_TYPE_BITBLT	4
++#define PRIM_TYPE_FREEZE	7
++
++static const struct reg_field pri_s_y_dir_field = REG_FIELD(REG_CMD, 8, 8);
++static const struct reg_field pri_x_dir_field = REG_FIELD(REG_CMD, 9, 9);
++static const struct reg_field pri_y_dir_field = REG_FIELD(REG_CMD, 10, 10);
++
++/* s1.12 */
++static const struct reg_field line_delta_field = REG_FIELD(REG_LINE_CTRL0, 1, 14);
++static const struct reg_field line_major_field = REG_FIELD(REG_LINE_CTRL0, 15, 15);
++static const struct reg_field line_ptn_field = REG_FIELD(REG_LINE_CTRL1, 0, 5);
++static const struct reg_field line_ptnrpf_field = REG_FIELD(REG_LINE_CTRL1, 6, 7);
++static const struct reg_field line_ptnrst_field = REG_FIELD(REG_LINE_CTRL1, 8, 8);
++static const struct reg_field line_last_field = REG_FIELD(REG_LINE_CTRL1, 9, 9);
++static const struct reg_field line_length_field = REG_FIELD(REG_LINE_LENGTH, 0, 11);
++
++static const struct reg_field x0_field = REG_FIELD(REG_X0, 0, 11);
++static const struct reg_field y0_field = REG_FIELD(REG_Y0, 0, 11);
++static const struct reg_field x1_field = REG_FIELD(REG_X1, 0, 11);
++static const struct reg_field y1_field = REG_FIELD(REG_Y1, 0, 11);
++static const struct reg_field x2_field = REG_FIELD(REG_X2, 0, 11);
++static const struct reg_field y2_field = REG_FIELD(REG_Y2, 0, 11);
++
++static const struct reg_field b_st_field = REG_FIELD(REG_BG_ST, 0, 7);
++static const struct reg_field g_st_field = REG_FIELD(REG_BG_ST, 8, 15);
++static const struct reg_field r_st_field = REG_FIELD(REG_RA_ST, 0, 7);
++static const struct reg_field a_st_field = REG_FIELD(REG_RA_ST, 8, 15);
++
++static const struct reg_field tagh_field = REG_FIELD(REG_TAGL, 0, 15);
++static const struct reg_field tagl_field = REG_FIELD(REG_TAGH, 0, 15);
++
++static const struct reg_field p256_b_field = REG_FIELD(REG_P256_GB, 0, 7);
++static const struct reg_field p256_g_field = REG_FIELD(REG_P256_GB, 8, 15);
++static const struct reg_field p256_r_field = REG_FIELD(REG_P256_AR, 0, 7);
++static const struct reg_field p256_a_field = REG_FIELD(REG_P256_AR, 8, 15);
++static const struct reg_field p256_index_field = REG_FIELD(REG_P256_INDEX, 0, 7);
++static const struct reg_field p256_rw_field = REG_FIELD(REG_P256_INDEX, 8, 8);
++
++/* stretch blit */
++static const struct reg_field stbb_en_field = REG_FIELD(REG_CTRL1, 4, 4);
++static const struct reg_field stbb_ini_dx_field = REG_FIELD(REG_STBB_INI_DX, 0, 12);
++static const struct reg_field stbb_ini_dy_field = REG_FIELD(REG_STBB_INI_DY, 0, 12);
++static const struct reg_field stbb_dx_field = REG_FIELD(REG_STBB_DX, 0, 12);
++static const struct reg_field stbb_dy_field = REG_FIELD(REG_STBB_DY, 0, 12);
++static const struct reg_field bitblt_srcwidth_field = REG_FIELD(REG_BITBLT_SRCWIDTH, 0, 11);
++static const struct reg_field bitblt_srcheight_field = REG_FIELD(REG_BITBLT_SRCHEIGHT, 0, 11);
++
++struct mstar_ge {
++	struct device *dev;
++	struct drm_device *drm_device;
++	struct clk *clk;
++	u32 tag;
++
++	struct regmap *regmap;
++
++	struct regmap_field *en, *abl, *dfb, *clk_en, *busy;
++	struct regmap_field *cmq_free, *cmq2_free;
++	struct regmap_field *irq_mask, *irq_force, *irq_clr, *irq_status;
++	struct regmap_field *srcl, *srch;
++	struct regmap_field *dstl, *dsth;
++
++	struct regmap_field *bld_alphachan;
++
++	struct regmap_field *srcpitch, *dstpitch;
++	struct regmap_field *srcclrfmt, *dstclrfmt;
++	struct regmap_field *clip_left, *clip_right, *clip_top, *clip_bottom;
++	struct regmap_field *rot;
++	struct regmap_field *prim_type, *pri_s_y_dir, *pri_x_dir, *pri_y_dir;
++	struct regmap_field *line_delta, *line_major, *line_last, *line_length;
++	struct regmap_field *x0, *y0, *x1, *y1, *x2, *y2;
++
++	struct regmap_field *tagl, *tagh;
++
++	/* stretch blit */
++	struct regmap_field *stbb_en;
++	struct regmap_field *stbb_ini_dx, *stbb_ini_dy;
++	struct regmap_field *stbb_dx, *stbb_dy;
++	struct regmap_field *bitblt_src_width, *bitblt_src_height;
++
++	/* p256 */
++	struct regmap_field *p256_b, *p256_g, *p256_r, *p256_a, *p256_index, *p256_rw;
++
++	struct regmap_field *b_st, *g_st, *r_st, *a_st;
++
++	spinlock_t lock;
++	struct list_head queue;
++	int inflight;
++	wait_queue_head_t dma_wait;
++
++	struct miscdevice ge_dev;
++
++	struct kmem_cache *jobs;
++
++#if defined(CONFIG_PM_DEVFREQ)
++	/* devfreq */
++	struct devfreq_dev_profile profile;
++	struct devfreq *devfreq;
++#endif
++};
++
++#define mstar_ge_buf_sz(b) (b->cfg.pitch * b->cfg.height)
++
++static bool mstar_ge_volatile_reg(struct device *dev, unsigned int reg)
++{
++	//printk("%s:%x\n", __func__, reg);
++
++	switch(reg) {
++	case REG_IRQ:
++	//case REG_CMD:
++		return true;
++	default:
++		return false;
++	}
++}
++
++static const struct regmap_config mstar_ge_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++	/*
++	 * Using the cache works around the fact that
++	 * some registers cannot be written and readback.
++	 * This allows fields to work properly.
++	 */
++	.volatile_reg = mstar_ge_volatile_reg,
++	.max_register = 0x200,
++	.cache_type = REGCACHE_RBTREE,
++};
++
++struct mstar_ge_dma_buf {
++	struct dma_buf *dma_buf;
++	struct dma_buf_attachment *dma_attachment;
++};
++
++/* Everything needed to do a single operation */
++struct mstar_ge_job {
++	unsigned long tag;
++
++	struct mstar_ge_opdata opdata;
++
++	/* src and dst buffer handling */
++	struct mstar_ge_buf_cfg src_cfg, dst_cfg;
++	dma_addr_t src_addr, dst_addr;
++
++	/* DMA_BUF stuff */
++	struct mstar_ge_dma_buf src_dma_buf, dst_dma_buf;
++
++	struct list_head queue;
++
++	bool dma_done;
++};
++
++static inline void mstar_ge_job_init(void *job)
++{
++	struct mstar_ge_job *ge_job = job;
++
++	INIT_LIST_HEAD(&ge_job->queue);
++}
++
++static int mstar_ge_cmq_free(struct mstar_ge *ge)
++{
++	unsigned int tmp, cmqfree;
++
++	regmap_field_read(ge->cmq_free, &cmqfree);
++	regmap_field_read(ge->cmq2_free, &tmp);
++	cmqfree += tmp;
++
++	return cmqfree;
++}
++
++static void mstar_ge_asciiart(void *bm, int width, int height)
++{
++	int y, x;
++	unsigned int a, r, g, b;
++
++	for(y = 0; y < height; y++){
++		void *line = ((u16*) bm) + (width * y);
++		printk("%16ph\n", line);
++		//for (x = 0; x < width; x++) {
++		//	u16 *p = ((u16*) bm) + (width * y) + x;
++		//	pr_cont("%02x\n", (unsigned) *p);
++		//}
++
++	}
++}
++
++static void mstar_ge_tag(struct mstar_ge *ge)
++{
++	ge->tag++;
++	regmap_field_force_write(ge->tagl, ge->tag);
++	regmap_field_force_write(ge->tagh, ge->tag >> 16);
++	dev_dbg(ge->dev, "tag is: %d\n", (unsigned) ge->tag);
++}
++
++static void mstar_ge_set_src(struct mstar_ge *ge, dma_addr_t dmaaddr, unsigned int pitch)
++{
++	regmap_field_write(ge->srcl, dmaaddr);
++	regmap_field_write(ge->srch, dmaaddr >> 16);
++	regmap_field_write(ge->srcpitch, pitch);
++}
++
++static void mstar_ge_set_dst(struct mstar_ge *ge, dma_addr_t dmaaddr, unsigned int pitch)
++{
++	regmap_field_write(ge->dstl, dmaaddr);
++	regmap_field_write(ge->dsth, dmaaddr >> 16);
++	regmap_field_write(ge->dstpitch, pitch);
++}
++
++static void mstar_ge_set_clip(struct mstar_ge *ge, unsigned int left, unsigned int top,
++		unsigned int right, unsigned int bottom)
++{
++	regmap_field_write(ge->clip_left, left);
++	regmap_field_write(ge->clip_top, top);
++	regmap_field_write(ge->clip_right, right);
++	regmap_field_write(ge->clip_bottom, bottom);
++}
++
++static void mstar_ge_set_priv0(struct mstar_ge *ge, unsigned int x, unsigned int y)
++{
++	regmap_field_write(ge->x0, x);
++	regmap_field_write(ge->y0, y);
++}
++
++static void mstar_ge_set_priv1(struct mstar_ge *ge, unsigned int x, unsigned int y)
++{
++	regmap_field_write(ge->x1, x);
++	regmap_field_write(ge->y1, y);
++}
++
++static void mstar_ge_set_priv2(struct mstar_ge *ge, unsigned int x, unsigned int y)
++{
++	regmap_field_write(ge->x2, x);
++	regmap_field_write(ge->y2, y);
++}
++
++static void mstar_ge_set_start_color(struct mstar_ge *ge,
++				      struct mstar_ge_color *start_color)
++{
++	regmap_field_write(ge->b_st, start_color->b);
++	regmap_field_write(ge->g_st, start_color->g);
++	regmap_field_write(ge->r_st, start_color->r);
++	regmap_field_write(ge->a_st, start_color->a);
++}
++
++static int mstar_ge_do_line(struct mstar_ge *ge,
++			    unsigned int x0,
++			    unsigned int y0,
++			    unsigned int x1,
++			    unsigned int y1)
++{
++
++	unsigned int w = max(x0, x1) - min(x0, x1);
++	unsigned int h = max(y0, y1) - min(y0, y1);
++	bool ymajor = h > w;
++	unsigned int length = (ymajor ? h : w) + 1;
++	const unsigned int factor = 0x1000;
++	/*
++	 * delta is the minor-axis fractional step. A horizontal line has h == 0
++	 * (and a single point w == h == 0); guard the division so those don't
++	 * fault with a kernel divide error - the minor step is simply 0 then.
++	 */
++	int delta = h ? (w * factor) / h : 0;
++
++	//if (ymajor) {
++	//	if (y0 > y1)
++	//		delta = -delta;
++	//}
++	if (x0 > x1) {
++		regcache_cache_only(ge->regmap, true);
++		regmap_field_write(ge->pri_x_dir, 1);
++		regcache_cache_only(ge->regmap, false);
++	}
++
++	dev_dbg(ge->dev, "doing line draw from %d,%d to %d,%d (area %d x %d, length %d, delta %x, ymajor %d), free %d\n",
++			x0, y0, x1, y1,
++			w, h, length, delta, ymajor,
++			mstar_ge_cmq_free(ge));
++
++	regmap_field_write(ge->line_last, 1);
++	regmap_field_write(ge->line_length, length);
++	regmap_field_write(ge->line_major, ymajor ? 1 : 0);
++	regmap_field_write(ge->line_delta, delta);
++
++	mstar_ge_set_priv0(ge, x0, y0);
++	mstar_ge_set_priv1(ge, x1, y1);
++
++	/* Do it! */
++	regmap_field_force_write(ge->prim_type, PRIM_TYPE_LINE);
++	//regmap_field_write(ge->en, 0);
++
++	return 0;
++}
++
++static int mstar_ge_do_rectfill(struct mstar_ge *ge,
++			        unsigned int left,
++				unsigned int top,
++				unsigned int right,
++				unsigned int bottom)
++{
++	dev_dbg(ge->dev, "doing rect fill, %d %d -> %d %d, free %d\n",
++			left, top, right, bottom, mstar_ge_cmq_free(ge));
++
++	mstar_ge_set_priv0(ge, left, top);
++	mstar_ge_set_priv1(ge, right, bottom);
++
++	regmap_field_force_write(ge->prim_type, PRIM_TYPE_RECTFILL);
++
++	return 0;
++}
++
++static int mstar_ge_drm_color_to_gop(u32 fourcc)
++{
++	switch(fourcc) {
++	// need to ignore the alpha for this?
++	case DRM_FORMAT_XRGB8888:
++	case DRM_FORMAT_ARGB8888:
++		return COLOR_FORMAT_ARGB8888;
++	case DRM_FORMAT_RGB565:
++		return COLOR_FORMAT_RGB565;
++	};
++
++	return -ENOTSUPP;
++}
++
++static int mstar_ge_do_bitblt(struct mstar_ge *ge, unsigned int width,
++		unsigned int height, struct mstar_ge_bitblt *bitblt)
++{
++	/* For source flipping */
++	unsigned int src_x0 = bitblt->src_x0;
++	unsigned int dst_w = bitblt->dst_x1 - bitblt->dst_x0;
++	unsigned int src_y0 = bitblt->src_y0;
++	unsigned int dst_h = bitblt->dst_y1 - bitblt->dst_y0;
++	/* For dest flipping/rotation */
++	unsigned int dst_x0;
++	unsigned int dst_x1;
++	unsigned int dst_y0;
++	unsigned int dst_y1;
++	unsigned int rot;
++	bool dst_flip_h = bitblt->flags & MSTAR_GE_FLIP_DST_H;
++	bool dst_flip_v = bitblt->flags & MSTAR_GE_FLIP_DST_V;
++	bool src_flip_v = bitblt->flags & MSTAR_GE_FLIP_SRC_V;
++
++	dev_dbg(ge->dev, "doing bitblt %d, %d -> %d:%d,%d:%d free %d\n",
++			bitblt->src_x0, bitblt->src_y0,
++			bitblt->dst_x0, bitblt->dst_y0,
++			bitblt->dst_x1, bitblt->dst_y1,
++			mstar_ge_cmq_free(ge));
++
++	regmap_field_write(ge->dfb, 1);
++	regmap_field_write(ge->bld_alphachan, 1);
++
++	regmap_field_write(ge->stbb_en, 0);
++
++	regmap_field_write(ge->bitblt_src_width, width);
++	regmap_field_write(ge->bitblt_src_height, height);
++
++	/* set the region to copy to */
++
++	switch(bitblt->flags & MSTAR_GE_ROTATION_MASK) {
++		case MSTAR_GE_ROTATION_0:
++			dst_x0 = bitblt->dst_x0;
++			dst_y0 = bitblt->dst_y0;
++			dst_x1 = bitblt->dst_x1;
++			dst_y1 = bitblt->dst_y1;
++			rot = 0;
++			break;
++		case MSTAR_GE_ROTATION_90:
++			mstar_ge_set_priv0(ge, bitblt->dst_x1, bitblt->dst_y0);
++			mstar_ge_set_priv1(ge, (bitblt->dst_x1 * 2) - 1, bitblt->dst_y1);
++			rot = 1;
++			break;
++		case MSTAR_GE_ROTATION_180:
++			mstar_ge_set_priv0(ge, bitblt->dst_x1, bitblt->dst_y1);
++			mstar_ge_set_priv1(ge, (bitblt->dst_x1 * 2) - 1, (bitblt->dst_y1 * 2) - 1);
++			break;
++		case MSTAR_GE_ROTATION_270:
++			mstar_ge_set_priv0(ge, bitblt->dst_x1, bitblt->dst_y1);
++			mstar_ge_set_priv1(ge, bitblt->dst_x0, bitblt->dst_y0);
++			rot = 3;
++			break;
++		default:
++			return -EINVAL;
++	}
++
++	regmap_field_write(ge->rot, rot);
++
++	regcache_cache_only(ge->regmap, true);
++	if (bitblt->flags & MSTAR_GE_FLIP_DST_H) {
++		regmap_field_write(ge->pri_x_dir, 1);
++		swap(dst_x0, dst_x1);
++	}
++	if (bitblt->flags & MSTAR_GE_FLIP_DST_V) {
++		regmap_field_write(ge->pri_y_dir, 1);
++		swap(dst_y0, dst_y1);
++	}
++	if (bitblt->flags & MSTAR_GE_FLIP_SRC_V) {
++		regmap_field_write(ge->pri_s_y_dir, 1);
++		/* with vertical src flipping the start point is the bottom corner */
++		src_y0 += dst_h;
++	}
++	regcache_cache_only(ge->regmap, false);
++
++	/* set the destination area */
++	mstar_ge_set_priv0(ge, dst_x0, dst_y0);
++	mstar_ge_set_priv1(ge, dst_x1, dst_y1);
++
++	/* set the start corner of the source */
++	mstar_ge_set_priv2(ge, src_x0, src_y0);
++
++	regmap_field_force_write(ge->prim_type, PRIM_TYPE_BITBLT);
++
++	return 0;
++}
++
++static int mstar_ge_do_strblt(struct mstar_ge *ge, unsigned int width,
++		unsigned int height, struct mstar_ge_strblt *strblt)
++{
++	/* The corners belong to the rectangles, as for the other operations */
++	int srcw = strblt->src_x1 - strblt->src_x0 + 1;
++	int dstw = strblt->dst_x1 - strblt->dst_x0 + 1;
++	int srch = strblt->src_y1 - strblt->src_y0 + 1;
++	int dsth = strblt->dst_y1 - strblt->dst_y0 + 1;
++	int rot;
++
++	dev_dbg(ge->dev, "doing strblt %d:%d,%d:%d -> %d:%d,%d:%d free %d\n",
++			strblt->src_x0, strblt->src_y0,
++			strblt->src_x1, strblt->src_y1,
++			strblt->dst_x0, strblt->dst_y0,
++			strblt->dst_x1, strblt->dst_y1,
++			mstar_ge_cmq_free(ge));
++
++
++	int frac = 0x1000;
++
++	int inidx = ((srcw - dstw) * frac) / (dstw * 2);
++	int inidy = ((srch - dsth) * frac) / (dsth * 2);
++	int dx = (srcw * frac) / dstw;
++	int dy = (srch * frac) / dsth;
++
++	dev_dbg(ge->dev, "src %d x %d, dst %d x %d ini %d (%08x), %d (%08x), d %d (%08x) %d (%08x)",
++		srcw, srch, dstw, dsth, inidx, inidx, inidy, inidy, dx, dx, dy, dy);
++
++	regmap_field_write(ge->stbb_ini_dx, inidx);
++	regmap_field_write(ge->stbb_ini_dy, inidy);
++	regmap_field_write(ge->stbb_dx, dx);
++	regmap_field_write(ge->stbb_dy, dy);
++	regmap_field_write(ge->stbb_en, 1);
++
++	regmap_field_write(ge->bitblt_src_width, width);
++	regmap_field_write(ge->bitblt_src_height, height);
++
++
++	/* set the region to copy to */
++	switch(strblt->flags & MSTAR_GE_ROTATION_MASK) {
++		case MSTAR_GE_ROTATION_0:
++			mstar_ge_set_priv0(ge, strblt->dst_x0, strblt->dst_y0);
++			mstar_ge_set_priv1(ge, strblt->dst_x1, strblt->dst_y1);
++			rot = 0;
++			break;
++		default:
++			return -EINVAL;
++	}
++
++	regmap_field_write(ge->rot, rot);
++
++	/* set the top left corner of the source */
++	mstar_ge_set_priv2(ge, strblt->src_x0, strblt->src_y0);
++
++	regmap_field_force_write(ge->prim_type, PRIM_TYPE_BITBLT);
++
++	return 0;
++}
++
++#define P256_ENTRIES 0xff
++
++static void mstar_ge_write_p256(struct mstar_ge *ge)
++{
++	int i;
++
++	for(i = 0; i < P256_ENTRIES; i++){
++		regmap_field_write(ge->p256_index, i);
++		regmap_field_write(ge->p256_r, 0xff);
++		regmap_field_write(ge->p256_g, 0xaa);
++		regmap_field_write(ge->p256_b, 0x55);
++		regmap_field_write(ge->p256_a, 0xff);
++		regmap_field_force_write(ge->p256_rw, 1);
++	}
++}
++
++static void mstar_ge_read_p256(struct mstar_ge *ge)
++{
++	unsigned r, g, b, a;
++	int i;
++
++	regmap_field_write(ge->p256_rw, 0);
++
++	for(i = 0; i < P256_ENTRIES; i++){
++		regmap_field_force_write(ge->p256_index, i);
++		regmap_field_read(ge->p256_r, &r);
++		regmap_field_read(ge->p256_g, &g);
++		regmap_field_read(ge->p256_b, &b);
++		regmap_field_read(ge->p256_a, &a);
++		dev_warn(ge->dev, "p256 read %x, r: %x, g: %x, b: %x, a: %x\n",
++				i, r, g, b, a);
++	}
++}
++
++static int mstar_ge_run_job(struct mstar_ge *ge, struct mstar_ge_job *job)
++{
++	int dst_fmt = mstar_ge_drm_color_to_gop(job->dst_cfg.fourcc);
++	struct device *dev = ge->dev;
++	int src_fmt;
++	int ret;
++
++	ret = pm_runtime_get_sync(dev);
++	if (ret < 0) {
++		dev_err(dev, "runtime resume failed %d\n", ret);
++		pm_runtime_put_noidle(dev);
++		goto abort_pm_get;
++	}
++
++	/* src is optional for some ops*/
++	if (job->src_addr) {
++		src_fmt = mstar_ge_drm_color_to_gop(job->src_cfg.fourcc);
++		if (src_fmt < 0) {
++			ret = src_fmt;
++			goto abort;
++		}
++
++		dev_dbg(ge->dev, "Setting source %d x %d (%d)\n",
++				job->src_cfg.width, job->src_cfg.height, job->src_cfg.pitch);
++		mstar_ge_set_src(ge, job->src_addr, job->src_cfg.pitch);
++		regmap_field_write(ge->srcclrfmt, src_fmt);
++	} else {
++		switch (job->opdata.op) {
++		case MSTAR_GE_OP_BITBLT:
++		case MSTAR_GE_OP_STRBLT:
++			dev_err(ge->dev, "Blit operations require two buffers\n");
++			ret = -EINVAL;
++			goto abort;
++		default:
++			break;
++		}
++	}
++
++	/* dst is required */
++	if (dst_fmt < 0) {
++		ret = dst_fmt;
++		goto abort;
++	}
++
++	dev_dbg(ge->dev, "Setting destination %d x %d (%d)\n",
++			job->dst_cfg.width, job->dst_cfg.height, job->dst_cfg.pitch);
++	mstar_ge_set_dst(ge, job->dst_addr, job->dst_cfg.pitch);
++	regmap_field_write(ge->dstclrfmt, dst_fmt);
++
++	/* */
++	mstar_ge_tag(ge);
++	regmap_field_write(ge->en, 1);
++
++	/* Make sure we don't trigger by mistake */
++	//regmap_field_force_write(ge->prim_type, PRIM_TYPE_FREEZE);
++	/* Reset shared fields */
++
++	/* reset the pri x dir, but don't actually write the register.. */
++	regcache_cache_only(ge->regmap, true);
++	regmap_field_write(ge->pri_s_y_dir, 0);
++	regmap_field_write(ge->pri_x_dir, 0);
++	regmap_field_write(ge->pri_y_dir, 0);
++	regcache_cache_only(ge->regmap, false);
++
++	regmap_field_write(ge->rot, 0);
++
++	/* set the clip */
++	mstar_ge_set_clip(ge, 0, 0,
++			job->dst_cfg.width - 1,
++			job->dst_cfg.height - 1);
++
++	switch (job->opdata.op) {
++	case MSTAR_GE_OP_LINE:
++		mstar_ge_set_start_color(ge, &job->opdata.line.start_color);
++		mstar_ge_do_line(ge,
++				 job->opdata.line.x0,
++				 job->opdata.line.y0,
++				 job->opdata.line.x1,
++				 job->opdata.line.y1);
++		break;
++	case MSTAR_GE_OP_RECTFILL:
++		mstar_ge_set_start_color(ge, &job->opdata.rectfill.start_color);
++		mstar_ge_do_rectfill(ge,
++				     job->opdata.rectfill.x0,
++				     job->opdata.rectfill.y0,
++				     min(job->opdata.rectfill.x1, job->dst_cfg.width - 1),
++				     min(job->opdata.rectfill.y1, job->dst_cfg.height - 1));
++		break;
++	case MSTAR_GE_OP_BITBLT:
++		ret = mstar_ge_do_bitblt(ge,
++				   job->src_cfg.width,
++				   job->src_cfg.height,
++				   &job->opdata.bitblt);
++		if (ret)
++			goto abort;
++
++		break;
++	case MSTAR_GE_OP_STRBLT:
++		mstar_ge_do_strblt(ge,
++				   job->src_cfg.width,
++				   job->src_cfg.height,
++				   &job->opdata.strblt);
++		break;
++	default:
++		ret = -EINVAL;
++		goto abort;
++	}
++
++	return 0;
++
++abort:
++	dev_err(dev, "failed to run job: %d\n", ret);
++	pm_runtime_put(dev);
++abort_pm_get:
++	ge->inflight--;
++	return ret;
++}
++
++static void mstar_ge_wait_for_idle(const struct mstar_ge *ge)
++{
++	if (!wait_event_timeout(ge->dma_wait, ge->inflight == 0, HZ * 10)) {
++		dev_err(ge->dev, "timeout waiting for jobs to finish\n");
++	}
++}
++
++/*
++ * Jobs are done in order: with the last one all are. After a timeout nobody
++ * may find them in the queue any more, they are about to be freed.
++ */
++static int mstar_ge_wait_for_jobs(struct mstar_ge *ge, struct mstar_ge_job **jobs, int num)
++{
++	unsigned long flags;
++	int i, ret = 0;
++
++	if (wait_event_timeout(ge->dma_wait, READ_ONCE(jobs[num - 1]->dma_done), HZ))
++		return 0;
++
++	spin_lock_irqsave(&ge->lock, flags);
++	for (i = 0; i < num; i++) {
++		if (jobs[i]->dma_done)
++			continue;
++		if (list_first_entry(&ge->queue, struct mstar_ge_job, queue) == jobs[i])
++			pm_runtime_put(ge->dev);
++		list_del_init(&jobs[i]->queue);
++		ge->inflight--;
++		ret = -ETIMEDOUT;
++	}
++	/* whoever came after them */
++	if (ret && ge->inflight)
++		mstar_ge_run_job(ge, list_first_entry(&ge->queue, struct mstar_ge_job, queue));
++	spin_unlock_irqrestore(&ge->lock, flags);
++
++	if (ret)
++		dev_err(ge->dev, "timeout, %d jobs dropped\n", num);
++	return ret;
++}
++
++static int mstar_ge_queue_job(struct mstar_ge *ge, struct mstar_ge_job *job)
++{
++	unsigned long flags;
++	int ret = 0;
++
++	/* dst is mandatory */
++	if (!job->dst_addr)
++		return -EINVAL;
++
++	spin_lock_irqsave(&ge->lock, flags);
++	ge->inflight++;
++	list_add_tail(&job->queue, &ge->queue);
++
++	/* Start the first job */
++	if (ge->inflight == 1)
++		ret = mstar_ge_run_job(ge, job);
++
++	spin_unlock_irqrestore(&ge->lock, flags);
++
++
++
++	return ret;
++}
++
++static irqreturn_t mstar_ge_irq(int irq, void *data)
++{
++	struct mstar_ge *ge = data;
++	struct device *dev = ge->dev;
++	struct mstar_ge_job *job;
++	unsigned int status;
++	unsigned long flags;
++	int ret = IRQ_HANDLED;
++
++	regmap_field_read(ge->irq_status, &status);
++	regmap_field_write(ge->irq_force, 0);
++
++	/*
++	 * To clear the irq the clear bits need to be
++	 * set, but apparently the hardware doesn't clear
++	 * them so if we don't clear them no more interrupts
++	 * happen..
++	 */
++	regmap_field_force_write(ge->irq_clr, ~0);
++	regmap_field_force_write(ge->irq_clr, 0);
++
++	dev_dbg(dev, "interrupt, %x\n", status);
++
++	spin_lock_irqsave(&ge->lock, flags);
++
++	if (!ge->inflight) {
++		dev_err(dev, "Interrupt when no jobs queued!\n");
++		ret = IRQ_NONE;
++		goto out;
++	}
++
++	/* free the finished job */
++	job = list_first_entry(&ge->queue, struct mstar_ge_job, queue);
++	job->dma_done = true;
++	list_del(&job->queue);
++	ge->inflight--;
++
++	/* run next job */
++	if (ge->inflight) {
++		job = list_first_entry(&ge->queue, struct mstar_ge_job, queue);
++		mstar_ge_run_job(ge, job);
++	}
++
++	/* decrement the pm runtime counter */
++	pm_runtime_put(dev);
++
++	wake_up(&ge->dma_wait);
++out:
++	spin_unlock_irqrestore(&ge->lock, flags);
++
++	return ret;
++}
++
++static void mstar_ge_filltestbuf(const struct mstar_ge_buf *buf)
++{
++	u32 i, j, y;
++	int bytesperpixel = buf->cfg.pitch / buf->cfg.width;
++
++	for(i = 0; i < buf->cfg.height; i++) {
++		void *line = buf->buf + (buf->cfg.pitch * i);
++		for (j = 0; j < buf->cfg.width; j++) {
++			u8 *pixel = line + (bytesperpixel * j);
++			for (y = 0; y < bytesperpixel; y++)
++				/* Should give a pattern of ~row, col */
++				pixel[y] = y % 2 ? j : ~i;
++		}
++	}
++}
++
++static void mstar_ge_cleartestbuf(const struct mstar_ge_buf *buf)
++{
++	memset(buf->buf, 0, mstar_ge_buf_sz(buf));
++}
++
++static int mstar_ge_test_allocbuffers(struct mstar_ge *ge,
++		struct mstar_ge_buf *src,
++		struct mstar_ge_buf *dst,
++		void **src_alloc,
++		void **dst_alloc)
++{
++	src->cfg.width = 8;
++	src->cfg.height = 8;
++	src->cfg.pitch = src->cfg.width * 2;
++	src->cfg.fourcc = DRM_FORMAT_RGB565;
++
++	memcpy(dst, src, sizeof(*dst));
++
++	*src_alloc = kzalloc(mstar_ge_buf_sz(src) * 3, GFP_KERNEL);
++	if (!src->buf)
++		return -ENOMEM;
++
++	*dst_alloc = kzalloc(mstar_ge_buf_sz(dst) * 3, GFP_KERNEL);
++	if (!dst->buf) {
++		kfree(src->buf);
++		return -ENOMEM;
++	}
++
++	/*
++	 * Drawable area in the middle of the buffer so we
++	 * can detect dma memory corruption
++	 */
++	src->buf = *src_alloc + mstar_ge_buf_sz(src);
++	dst->buf = *dst_alloc + mstar_ge_buf_sz(dst);
++
++	return 0;
++}
++
++static dma_addr_t mstar_ge_map_kalloc(struct mstar_ge *ge,
++		const struct mstar_ge_buf *buf,
++		enum dma_data_direction dir)
++{
++	return dma_map_single(ge->dev, buf->buf, mstar_ge_buf_sz(buf), dir);
++}
++
++static void mstar_ge_unmap_kalloc(
++		const struct mstar_ge *ge,
++		dma_addr_t addr,
++		const struct mstar_ge_buf *buf,
++		enum dma_data_direction dir)
++{
++	dma_unmap_single(ge->dev, addr, mstar_ge_buf_sz(buf), dir);
++}
++
++static int mstar_ge_test_mapbuffers(struct mstar_ge *ge,
++		struct mstar_ge_job *j,
++		const struct mstar_ge_buf *src,
++		const struct mstar_ge_buf *dst)
++{
++	int ret;
++
++	j->src_addr = mstar_ge_map_kalloc(ge, src, DMA_TO_DEVICE);
++	ret = dma_mapping_error(ge->dev, j->src_addr);
++	if (ret)
++		return ret;
++
++	j->dst_addr = mstar_ge_map_kalloc(ge, dst, DMA_FROM_DEVICE);
++	ret = dma_mapping_error(ge->dev, j->dst_addr);
++	if (ret)
++		goto unmap_src;
++
++	return ret;
++
++unmap_src:
++	mstar_ge_unmap_kalloc(ge, j->src_addr, src, DMA_TO_DEVICE);
++	return ret;
++}
++
++static void mstar_ge_test_unmapbuffers(const struct mstar_ge *ge,
++		struct mstar_ge_job *j,
++		const struct mstar_ge_buf *src,
++		const struct mstar_ge_buf *dst)
++{
++	mstar_ge_unmap_kalloc(ge, j->src_addr, src, DMA_TO_DEVICE);
++	mstar_ge_unmap_kalloc(ge, j->dst_addr, dst, DMA_FROM_DEVICE);
++}
++
++static bool mstar_ge_optimize_op(const struct mstar_ge *ge,
++				 struct mstar_ge_opdata *op)
++{
++	/*
++	 * Using rotation is slower than flipping, so if the rotation
++	 * could be a flip do a flip instead.
++	 */
++	if (op->op == MSTAR_GE_OP_BITBLT &&
++	    (op->bitblt.flags & MSTAR_GE_ROTATION_MASK) == MSTAR_GE_ROTATION_180)
++	{
++		struct mstar_ge_bitblt *bitblt = &op->bitblt;
++		//u32 dst_x0, dst_y0;
++		//u32 dst_x1, dst_y1;
++
++		dev_dbg(ge->dev, "Optimizing 180 rotation to h + v flip\n");
++
++		/* Make sure the area is represented left,top -> right,bottom */
++		//dst_x0 = min(bitblt->dst_x0, bitblt->dst_x1);
++		//dst_y0 = min(bitblt->dst_y0, bitblt->dst_y1);
++		//dst_x1 = max(bitblt->dst_x0, bitblt->dst_x1);
++		//dst_y1 = max(bitblt->dst_y0, bitblt->dst_y1);
++
++		//bitblt->dst_x0 = dst_x0;
++		//bitblt->dst_y0 = dst_y0;
++		//bitblt->dst_x1 = dst_x1;
++		//bitblt->dst_y1 = dst_y1;
++
++		/* Clear the rotation and set the flip */
++		bitblt->flags = MSTAR_GE_ROTATION_0;
++		bitblt->flags |= MSTAR_GE_FLIP_DST_H;
++		bitblt->flags |= MSTAR_GE_FLIP_DST_V;
++
++		return true;
++	}
++
++	return false;
++}
++
++static int mstar_ge_validate_op_flags(u32 flags)
++{
++	if (!(flags & MSTAR_GE_ROTATION_MASK))
++		return -EINVAL;
++
++	return 0;
++}
++
++static bool mstar_ge_inside(const struct mstar_ge_buf_cfg *cfg, u32 x0, u32 y0,
++			    u32 x1, u32 y1)
++{
++	return x0 <= x1 && y0 <= y1 && x1 < cfg->width && y1 < cfg->height;
++}
++
++/*
++ * Everything that would make a job fail once it is queued, or let the engine
++ * leave the buffers: the coordinates come straight from userspace. src is NULL
++ * when there is only one buffer.
++ */
++static int mstar_ge_validate_area(const struct mstar_ge_opdata *op,
++				  const struct mstar_ge_buf_cfg *src,
++				  const struct mstar_ge_buf_cfg *dst)
++{
++	const struct mstar_ge_bitblt *b = &op->bitblt;
++	const struct mstar_ge_strblt *s = &op->strblt;
++
++	switch (op->op) {
++	case MSTAR_GE_OP_BITBLT:
++		/* the other angles are not worked out yet */
++		if (!src || (b->flags & MSTAR_GE_ROTATION_MASK) != MSTAR_GE_ROTATION_0 ||
++		    !mstar_ge_inside(dst, b->dst_x0, b->dst_y0, b->dst_x1, b->dst_y1) ||
++		    b->src_x0 >= src->width || b->src_y0 >= src->height ||
++		    b->dst_x1 - b->dst_x0 >= src->width - b->src_x0 ||
++		    b->dst_y1 - b->dst_y0 >= src->height - b->src_y0)
++			return -EINVAL;
++		break;
++	case MSTAR_GE_OP_STRBLT:
++		if (!src || s->flags != MSTAR_GE_ROTATION_0 ||
++		    !mstar_ge_inside(src, s->src_x0, s->src_y0, s->src_x1, s->src_y1) ||
++		    !mstar_ge_inside(dst, s->dst_x0, s->dst_y0, s->dst_x1, s->dst_y1) ||
++		    /* the step has 12 bits behind the point and one before it */
++		    s->src_x1 - s->src_x0 + 1 >= (s->dst_x1 - s->dst_x0 + 1) * 2 ||
++		    s->src_y1 - s->src_y0 + 1 >= (s->dst_y1 - s->dst_y0 + 1) * 2)
++			return -EINVAL;
++		break;
++	default:
++		break;
++	}
++
++	return 0;
++}
++
++static int mstar_ge_validate_op(const struct mstar_ge *ge,
++				const struct mstar_ge_opdata *op,
++				int number)
++{
++	/* Check the operation isn't garbage */
++	switch (op->op) {
++	case MSTAR_GE_OP_LINE:
++		dev_dbg(ge->dev, "op %d: LINE\n", number);
++		break;
++	case MSTAR_GE_OP_RECTFILL:
++		dev_dbg(ge->dev, "op %d: RECTFILL, %d:%d -> %d:%d\n",
++				number,
++				op->rectfill.x0, op->rectfill.y0,
++				op->rectfill.x1, op->rectfill.y1);
++		break;
++	case MSTAR_GE_OP_BITBLT:
++		dev_dbg(ge->dev, "op %d: BITBLT %d,%d -> %d:%d,%d:%d"
++				  "(flags 0x%x, src_v_flip %d, dst_h_flip %d, dst_v_flip %d, rot %d)\n",
++				  number,
++				  op->bitblt.src_x0, op->bitblt.src_y0,
++				  op->bitblt.dst_x0, op->bitblt.dst_y0,
++				  op->bitblt.dst_x1, op->bitblt.dst_y1,
++				  op->bitblt.flags,
++				  op->bitblt.flags & MSTAR_GE_FLIP_SRC_V ? 1 : 0,
++				  op->bitblt.flags & MSTAR_GE_FLIP_DST_H ? 1 : 0,
++				  op->bitblt.flags & MSTAR_GE_FLIP_DST_V ? 1 : 0,
++				  op->bitblt.flags & MSTAR_GE_ROTATION_MASK);
++
++		return mstar_ge_validate_op_flags(op->bitblt.flags);
++	case MSTAR_GE_OP_STRBLT:
++		dev_dbg(ge->dev, "op %d: STRBLT %d,%d,%d,%d -> %d:%d,%d,%d (rot %d)\n", number,
++				  op->strblt.src_x0, op->strblt.src_y0,
++				  op->strblt.src_x1, op->strblt.src_y1,
++				  op->strblt.dst_x0, op->strblt.dst_y0,
++				  op->strblt.dst_x1, op->strblt.dst_y1,
++				  op->strblt.flags & MSTAR_GE_ROTATION_MASK);
++
++		return mstar_ge_validate_op_flags(op->strblt.flags);
++	default:
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static int mstar_ge_test_pretest(struct mstar_ge *ge,
++		struct mstar_ge_job *j,
++		const struct mstar_ge_buf *src,
++		const struct mstar_ge_buf *dst)
++{
++	mstar_ge_validate_op(ge, &j->opdata, 0);
++
++	dev_info(ge->dev, "src before\n");
++	mstar_ge_asciiart(src->buf, src->cfg.width, src->cfg.height);
++	dev_info(ge->dev, "dst before\n");
++	mstar_ge_asciiart(dst->buf, dst->cfg.width, dst->cfg.height);
++
++	return mstar_ge_test_mapbuffers(ge, j, src, dst);
++}
++
++static void mstar_ge_test_posttest(
++		const struct mstar_ge *ge,
++		struct mstar_ge_job *j,
++		const struct mstar_ge_buf *src,
++		const struct mstar_ge_buf *dst,
++		void *src_alloc, void *dst_alloc)
++{
++	int i;
++
++	mstar_ge_wait_for_idle(ge);
++
++	mstar_ge_test_unmapbuffers(ge, j, src, dst);
++
++	for (i = 0; i < mstar_ge_buf_sz(dst); i++) {
++		u8 *b = ((u8*)dst_alloc) + i;
++		BUG_ON(*b);
++	}
++
++	for (i = 0; i < mstar_ge_buf_sz(dst); i++) {
++		u8 *b = ((u8*)dst_alloc) + i + (mstar_ge_buf_sz(dst) * 2);
++		BUG_ON(*b);
++	}
++
++	dev_info(ge->dev, "src after job\n");
++	mstar_ge_asciiart(src->buf, src->cfg.width, src->cfg.height);
++	dev_info(ge->dev, "dst after job\n");
++	mstar_ge_asciiart(dst->buf, dst->cfg.width, dst->cfg.height);
++}
++
++static struct mstar_ge_job* mstar_ge_alloc_job(struct mstar_ge *ge)
++{
++	struct mstar_ge_job *j;
++
++	j = kmem_cache_alloc(ge->jobs, GFP_KERNEL);
++	if (!j)
++		return NULL;
++
++	j->dma_done = false;
++
++	return j;
++}
++
++static void mstar_ge_reset_job(struct mstar_ge_job *j)
++{
++	j->dma_done = false;
++}
++
++static int mstar_ge_test(struct mstar_ge *ge)
++{
++	struct mstar_ge_job *j;
++	struct mstar_ge_buf src, dst;
++	void *src_alloc, *dst_alloc;
++	int ret;
++
++	j = mstar_ge_alloc_job(ge);
++	if (!j) {
++		dev_err(ge->dev, "Failed to allocate test job\n");
++		return -ENOMEM;
++	}
++
++	/* Setup the job with the common bits */
++	ret = mstar_ge_test_allocbuffers(ge, &src, &dst, &src_alloc, &dst_alloc);
++	if (ret) {
++		dev_err(ge->dev, "Failed to allocate test buffers\n");
++		goto free_job;
++	}
++
++	memcpy(&j->src_cfg, &src.cfg, sizeof(j->src_cfg));
++	memcpy(&j->dst_cfg, &dst.cfg, sizeof(j->dst_cfg));
++
++	/* Line top,left to bottom,right */
++	dev_info(ge->dev, "Test, line - top,left to bottom,right\n");
++	j->opdata.op = MSTAR_GE_OP_LINE;
++	j->opdata.line.x0 = 0;
++	j->opdata.line.y0 = 0;
++	j->opdata.line.x1 = dst.cfg.width - 1;
++	j->opdata.line.y1 = dst.cfg.height - 1;
++	j->opdata.line.start_color.r = 0xff;
++	j->opdata.line.start_color.g = 0xff;
++	j->opdata.line.start_color.b = 0xff;
++	j->opdata.line.start_color.a = 0xff;
++
++	//mstar_get_filltestbuf(j->opdata.dst, j->opdata.dst_height, j->opdata.dst_pitch);
++	ret = mstar_ge_test_pretest(ge, j, &src, &dst);
++	if (ret)
++		goto free_src;
++
++	mstar_ge_queue_job(ge, j);
++
++	mstar_ge_test_posttest(ge, j, &src, &dst, src_alloc, dst_alloc);
++
++	/* Line top,right to bottom,left */
++	dev_info(ge->dev, "Test, line - top,right to bottom,left\n");
++	j->opdata.line.x0 = dst.cfg.width - 1;
++	j->opdata.line.y0 = 0;
++	j->opdata.line.x1 = 0;
++	j->opdata.line.y1 = dst.cfg.height - 1;
++
++	//mstar_get_filltestbuf(j->opdata.dst, j->opdata.dst_height, j->opdata.dst_pitch);
++	mstar_ge_cleartestbuf(&dst);
++	ret = mstar_ge_test_pretest(ge, j, &src, &dst);
++	if (ret)
++		goto free_src;
++
++	mstar_ge_queue_job(ge, j);
++
++	mstar_ge_test_posttest(ge, j, &src, &dst, src_alloc, dst_alloc);
++
++	/* Line vertical */
++	dev_info(ge->dev, "Test, line - top to bottom\n");
++	j->opdata.line.x0 = (dst.cfg.width / 2) - 1;
++	j->opdata.line.y0 = 0;
++	j->opdata.line.x1 = (dst.cfg.width / 2) - 1;
++	j->opdata.line.y1 = dst.cfg.height - 1;
++
++	//mstar_get_filltestbuf(j->opdata.dst, j->opdata.dst_height, j->opdata.dst_pitch);
++	mstar_ge_cleartestbuf(&dst);
++	ret = mstar_ge_test_pretest(ge, j, &src, &dst);
++	if (ret)
++		goto free_src;
++
++	mstar_ge_queue_job(ge, j);
++
++	mstar_ge_test_posttest(ge, j, &src, &dst, src_alloc, dst_alloc);
++
++	/* Line horizontal */
++	dev_info(ge->dev, "Test, line - left to right\n");
++	j->opdata.line.x0 = 0;
++	j->opdata.line.y0 = (dst.cfg.height / 2) - 1;
++	j->opdata.line.x1 =
++
++
++
++
++			dst.cfg.width - 1;
++	j->opdata.line.y1 = (dst.cfg.height / 2) - 1;
++
++	//mstar_get_filltestbuf(j->opdata.dst, j->opdata.dst_height, j->opdata.dst_pitch);
++	mstar_ge_cleartestbuf(&dst);
++	ret = mstar_ge_test_pretest(ge, j, &src, &dst);
++	if (ret)
++		goto free_src;
++
++	mstar_ge_queue_job(ge, j);
++
++	mstar_ge_test_posttest(ge, j, &src, &dst, src_alloc, dst_alloc);
++
++	/* Rectfill */
++	dev_info(ge->dev, "Test, rect fill\n");
++	mstar_ge_reset_job(j);
++	j->opdata.op = MSTAR_GE_OP_RECTFILL;
++	j->opdata.rectfill.x0 = 1;
++	j->opdata.rectfill.y0 = 1;
++	j->opdata.rectfill.x1 = j->opdata.rectfill.x0 + 3;
++	j->opdata.rectfill.y1 = j->opdata.rectfill.y0 + 3;
++	j->opdata.rectfill.start_color.r = 0x55;
++	j->opdata.rectfill.start_color.g = 0x00;
++	j->opdata.rectfill.start_color.b = 0x00;
++	j->opdata.rectfill.start_color.a = 0xff;
++
++	mstar_ge_filltestbuf(&dst);
++	ret = mstar_ge_test_pretest(ge, j, &src, &dst);
++	if (ret)
++		goto free_src;
++
++	mstar_ge_queue_job(ge, j);
++
++	mstar_ge_test_posttest(ge, j, &src, &dst, src_alloc, dst_alloc);
++
++	/* bitblt, 0 rotation */
++	dev_info(ge->dev, "Test, bitblt, no rotation \n");
++	mstar_ge_reset_job(j);
++	j->opdata.op = MSTAR_GE_OP_BITBLT;
++	j->opdata.bitblt.src_x0 = 2;
++	j->opdata.bitblt.src_y0 = 2;
++	j->opdata.bitblt.dst_x0 = 1;
++	j->opdata.bitblt.dst_y0 = 1;
++	j->opdata.bitblt.dst_x1 = 3;
++	j->opdata.bitblt.dst_y1 = 3;
++	j->opdata.bitblt.flags = MSTAR_GE_ROTATION_0;
++
++	mstar_ge_filltestbuf(&src);
++	mstar_ge_cleartestbuf(&dst);
++	ret = mstar_ge_test_pretest(ge, j, &src, &dst);
++	if (ret)
++		goto free_src;
++
++	mstar_ge_queue_job(ge, j);
++
++	mstar_ge_test_posttest(ge, j, &src, &dst, src_alloc, dst_alloc);
++
++	goto test_strblt;
++
++	/* bitblt, 90 rotation */
++	dev_info(ge->dev, "Test, bitblt, rotation 90\n");
++	mstar_ge_reset_job(j);
++	j->opdata.bitblt.flags = MSTAR_GE_ROTATION_90;
++
++	mstar_ge_filltestbuf(&src);
++	mstar_ge_cleartestbuf(&dst);
++	ret = mstar_ge_test_pretest(ge, j, &src, &dst);
++	if (ret)
++		goto free_src;
++
++	mstar_ge_queue_job(ge, j);
++
++	mstar_ge_test_posttest(ge, j, &src, &dst, src_alloc, dst_alloc);
++
++	/* bitblt, 180 rotation */
++	dev_info(ge->dev, "Test, bitblt, rotation 180\n");
++	mstar_ge_reset_job(j);
++	j->opdata.bitblt.flags = MSTAR_GE_ROTATION_180;
++
++	mstar_ge_filltestbuf(&src);
++	mstar_ge_cleartestbuf(&dst);
++	ret = mstar_ge_test_pretest(ge, j, &src, &dst);
++	if (ret)
++		goto free_src;
++
++	mstar_ge_queue_job(ge, j);
++
++	mstar_ge_test_posttest(ge,j, &src, &dst, src_alloc, dst_alloc);
++
++	/* bitblt, 270 rotation */
++	dev_info(ge->dev, "Test, bitblt, rotation 270\n");
++	mstar_ge_reset_job(j);
++	j->opdata.bitblt.flags = MSTAR_GE_ROTATION_270;
++
++	mstar_ge_filltestbuf(&src);
++	mstar_ge_cleartestbuf(&dst);
++	ret = mstar_ge_test_pretest(ge, j, &src, &dst);
++	if (ret)
++		goto free_src;
++
++	mstar_ge_queue_job(ge, j);
++
++	mstar_ge_test_posttest(ge,j, &src, &dst, src_alloc, dst_alloc);
++
++	/* strblt */
++test_strblt:
++	dev_info(ge->dev, "Test, strblt, rotation 0\n");
++	mstar_ge_reset_job(j);
++	j->opdata.op = MSTAR_GE_OP_STRBLT;
++	j->opdata.strblt.src_x0 = 0;
++	j->opdata.strblt.src_y0 = 0;
++	j->opdata.strblt.src_x1 = dst.cfg.width - 1;
++	j->opdata.strblt.src_y1 = dst.cfg.height - 1;
++	j->opdata.strblt.dst_x0 = 0;
++	j->opdata.strblt.dst_y0 = 0;
++	j->opdata.strblt.dst_x1 = (dst.cfg.width / 2) - 1;
++	j->opdata.strblt.dst_y1 = (dst.cfg.height / 2) - 1;
++	//
++	j->opdata.strblt.flags = MSTAR_GE_ROTATION_0;
++
++	mstar_ge_filltestbuf(&src);
++	mstar_ge_cleartestbuf(&dst);
++	ret = mstar_ge_test_pretest(ge, j, &src, &dst);
++	if (ret)
++		goto free_src;
++
++	mstar_ge_queue_job(ge, j);
++
++	mstar_ge_test_posttest(ge,j, &src, &dst, src_alloc, dst_alloc);
++
++	/* clean up */
++free_src:
++	kfree(src_alloc);
++	kfree(dst_alloc);
++free_job:
++	kmem_cache_free(ge->jobs, j);
++
++	return ret;
++}
++
++static int mstar_ge_validate_buffer(struct mstar_ge *ge, struct mstar_ge_buf *buf, int number)
++{
++	const struct drm_format_info *info;
++
++	dev_dbg(ge->dev, "buffer: %d, fd %d %dpx x %dpx, pitch %d, format %p4cc\n",
++			 number, buf->fd, buf->cfg.width, buf->cfg.height, buf->cfg.pitch,
++			 &buf->cfg.fourcc);
++
++	if (buf->fd < 0)
++		return -EINVAL;
++
++	if (mstar_ge_drm_color_to_gop(buf->cfg.fourcc) < 0) {
++		dev_warn(ge->dev, "Unhandled buffer type: %p4cc\n", &buf->cfg.fourcc);
++		return -EINVAL;
++	}
++
++	/*
++	 * Geometry comes straight from userspace and is programmed into the GE
++	 * as the DMA pitch / dimensions, so reject anything degenerate or where
++	 * a pixel row would not fit inside the stride (which would let the
++	 * engine walk off the end of each row). The whole surface is bounded
++	 * against the imported dma-buf size in mstar_ge_ioctl_queue().
++	 */
++	info = drm_format_info(buf->cfg.fourcc);
++	if (!info || !buf->cfg.width || !buf->cfg.height ||
++	    buf->cfg.pitch < (u64)buf->cfg.width * info->cpp[0]) {
++		dev_warn(ge->dev, "bad buffer geometry %ux%u pitch %u\n",
++			 buf->cfg.width, buf->cfg.height, buf->cfg.pitch);
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static long mstar_ge_ioctl_queue(struct mstar_ge *ge, unsigned long arg)
++{
++	struct mstar_ge_job_request req;
++	struct mstar_ge_opdata *ops;
++	struct mstar_ge_buf bufs[2];
++	struct mstar_ge_job *jobs[MSTAR_GE_MAX_JOBS];
++	enum dma_data_direction dma_dirs[2];
++	struct dma_buf *dma_bufs[2];
++	struct dma_buf_attachment *dma_attachs[2];
++	struct sg_table *dma_mappings[2];
++	dma_addr_t dma_addrs[2];
++	unsigned long tag = 0xAA55;
++	size_t opssz, bufssz;
++	int mapped = 0, queued = 0;
++	int ret;
++	int i;
++
++	ret = copy_from_user(&req, (void*) arg, sizeof(req));
++	if (ret) {
++		dev_err(ge->dev, "Failed to get job request: %d, %lx\n", ret, arg);
++		return -EFAULT;
++	}
++
++	/* Need at least one op */
++	if (req.num_ops < 1) {
++		dev_err(ge->dev, "Invalid amount of ops in request: %d\n",
++				req.num_ops);
++		return -EINVAL;
++	}
++
++	/* There is a limit to how many jobs can be queued at once */
++	if (req.num_ops > MSTAR_GE_MAX_JOBS) {
++		dev_err(ge->dev, "Tried to queue too many jobs\n");
++		return -EINVAL;
++	}
++
++	/* For now we either need 1 or 2 buffers */
++	if (req.num_bufs <= 0 || req.num_bufs > 2) {
++		dev_err(ge->dev, "Invalid amount of buffers in request: %d\n",
++				req.num_bufs);
++		return -EINVAL;
++	}
++
++	opssz = sizeof(struct mstar_ge_opdata) * req.num_ops;
++	ops = kzalloc(opssz, GFP_KERNEL);
++	if (!ops)
++		return -ENOMEM;
++
++	ret = copy_from_user(ops, req.ops, opssz);
++	if (ret) {
++		dev_err(ge->dev, "Failed to copy ops from job request: %d\n", ret);
++		ret = -EFAULT;
++		goto free_ops;
++	}
++
++	bufssz = sizeof(struct mstar_ge_buf) * req.num_bufs;
++	ret = copy_from_user(bufs, req.bufs, bufssz);
++	if (ret) {
++		dev_err(ge->dev, "Failed to copy bufs from job request: %d\n", ret);
++		ret = -EFAULT;
++		goto free_ops;
++	}
++
++	/* Check all the buffers are sane */
++	for (i = 0; i < req.num_bufs; i++) {
++		struct mstar_ge_buf *buf = &bufs[i];
++		if (mstar_ge_validate_buffer(ge, buf, i)) {
++			ret = -EFAULT;
++			goto free_ops;
++		}
++	}
++
++	/* Figure out the DMA directions */
++	if (req.num_bufs == 1)
++		dma_dirs[0] = DMA_FROM_DEVICE;
++	else {
++		dma_dirs[0] = DMA_TO_DEVICE;
++		dma_dirs[1] = DMA_FROM_DEVICE;
++	}
++
++	/* Map the buffers */
++	for (i = 0; i < req.num_bufs; i++) {
++		struct mstar_ge_buf *buf = &bufs[i];
++
++		dma_bufs[i] = dma_buf_get(buf->fd);
++		if (IS_ERR(dma_bufs[i])) {
++			dev_err(ge->dev, "failed to get dma_buf for buffer\n");
++			ret = PTR_ERR(dma_bufs[i]);
++			goto unmap;
++		}
++
++		/*
++		 * The whole surface (pitch * height) must fit within the actual
++		 * imported buffer, otherwise the GE would DMA past its end and
++		 * corrupt unrelated memory. pitch/height were sanity-checked in
++		 * mstar_ge_validate_buffer(); this bounds them against the fd.
++		 */
++		if ((u64)buf->cfg.pitch * buf->cfg.height > dma_bufs[i]->size) {
++			dev_err(ge->dev,
++				"buffer %d geometry (%ux%u pitch %u) exceeds dma-buf size %zu\n",
++				i, buf->cfg.width, buf->cfg.height, buf->cfg.pitch,
++				dma_bufs[i]->size);
++			dma_buf_put(dma_bufs[i]);
++			ret = -EINVAL;
++			goto unmap;
++		}
++
++		dma_attachs[i] = dma_buf_attach(dma_bufs[i], ge->dev);
++		if (IS_ERR(dma_attachs[i])) {
++			dev_err(ge->dev, "failed to attach dma buf\n");
++			ret = PTR_ERR(dma_attachs[i]);
++			dma_buf_put(dma_bufs[i]);
++			goto unmap;
++		}
++
++		dma_mappings[i] = dma_buf_map_attachment_unlocked(dma_attachs[i], dma_dirs[i]);
++		if (IS_ERR(dma_mappings[i])) {
++			dev_err(ge->dev, "failed to map dma buf\n");
++			ret = PTR_ERR(dma_mappings[i]);
++			dma_buf_detach(dma_bufs[i], dma_attachs[i]);
++			dma_buf_put(dma_bufs[i]);
++			goto unmap;
++		}
++		mapped++;
++
++		/* the engine knows nothing of pages */
++		if (dma_mappings[i]->nents != 1) {
++			dev_err(ge->dev, "buffer %d is not in one piece\n", i);
++			ret = -EINVAL;
++			goto unmap;
++		}
++
++		dma_addrs[i] = sg_dma_address(dma_mappings[i]->sgl);
++		dev_dbg(ge->dev, "buffer is mapped to 0x%x\n", dma_addrs[i]);
++	}
++
++	/* All of them or none */
++	for (i = 0; i < req.num_ops; i++) {
++		struct mstar_ge_opdata *op = &ops[i];
++
++		if (mstar_ge_validate_op(ge, op, i) ||
++		    /* If possible optimize the op */
++		    (mstar_ge_optimize_op(ge, op) && mstar_ge_validate_op(ge, op, i)) ||
++		    mstar_ge_validate_area(op, req.num_bufs == 2 ? &bufs[0].cfg : NULL,
++					   &bufs[req.num_bufs - 1].cfg)) {
++			ret = -EINVAL;
++			goto unmap;
++		}
++	}
++
++	for (i = 0; i < req.num_ops; i++) {
++		struct mstar_ge_job *job;
++
++		job = mstar_ge_alloc_job(ge);
++		if (!job) {
++			dev_err(ge->dev, "Failed to allocate job descriptor\n");
++			ret = -ENOMEM;
++			break;
++		}
++
++		job->dma_done = false;
++		memcpy(&job->opdata, &ops[i], sizeof(job->opdata));
++		if (req.num_bufs == 1) {
++			job->src_addr = 0;
++			job->dst_addr = dma_addrs[0];
++			memcpy(&job->dst_cfg, &bufs[0].cfg, sizeof(job->dst_cfg));
++		} else {
++			job->src_addr = dma_addrs[0];
++			job->dst_addr = dma_addrs[1];
++			memcpy(&job->src_cfg, &bufs[0].cfg, sizeof(job->src_cfg));
++			memcpy(&job->dst_cfg, &bufs[1].cfg, sizeof(job->dst_cfg));
++		}
++
++		dev_dbg(ge->dev, "Queuing job for op %d\n", i);
++		jobs[queued++] = job;
++		mstar_ge_queue_job(ge, job);
++	}
++
++	/* wait for everything to finish */
++	if (queued) {
++		int waited = mstar_ge_wait_for_jobs(ge, jobs, queued);
++
++		if (!ret)
++			ret = waited;
++	}
++
++	for (i = 0; i < queued; i++)
++		kmem_cache_free(ge->jobs, jobs[i]);
++
++	if (!ret && copy_to_user(req.tag, &tag, sizeof(tag)))
++		ret = -EFAULT;
++
++	/* this needs to move once things are actually async */
++unmap:
++	for (i = 0; i < mapped; i++) {
++		dma_buf_unmap_attachment_unlocked(dma_attachs[i], dma_mappings[i], dma_dirs[i]);
++		dma_buf_detach(dma_bufs[i], dma_attachs[i]);
++		dma_buf_put(dma_bufs[i]);
++	}
++free_ops:
++	kfree(ops);
++	return ret;
++}
++
++static long mstar_ge_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
++{
++	struct mstar_ge *ge = container_of(f->private_data, struct mstar_ge, ge_dev);
++	int ret = 0;
++
++	switch(cmd){
++	case MSTAR_GE_IOCTL_INFO: {
++		struct mstar_ge_info info;
++		info.caps = 1;
++		ret = copy_to_user((void __user *)arg, &info, sizeof(info)) ? -EFAULT : 0;
++	}
++		break;
++	case MSTAR_GE_IOCTL_QUEUE:
++		return mstar_ge_ioctl_queue(ge, arg);
++	case MSTAR_GE_IOCTL_QUERY: {
++		unsigned long tag;
++
++		if (copy_from_user((void*) arg, &tag, sizeof(tag)))
++			return -EFAULT;
++
++	}
++		break;
++	default:
++		ret = -EINVAL;
++	}
++
++	return ret;
++}
++
++static const struct file_operations ge_fops = {
++	.unlocked_ioctl = mstar_ge_ioctl,
++};
++
++#if defined(CONFIG_PM_DEVFREQ)
++static int mstar_ge_target(struct device *dev,
++		unsigned long *freq, u32 flags)
++{
++	struct mstar_ge *ge = dev_get_drvdata(dev);
++
++	dev_info(ge->dev, "%s:%d\n", __func__, __LINE__);
++
++	return 0;
++}
++
++static int mstar_ge_get_cur_freq(struct device *dev, unsigned long *freq)
++{
++	struct mstar_ge *ge = dev_get_drvdata(dev);
++
++	*freq = clk_get_rate(ge->clk);
++
++	return 0;
++}
++#endif
++
++static int mstar_ge_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct regmap *regmap;
++	struct mstar_ge *ge;
++	void __iomem *base;
++	int irq, ret;
++
++	ge = devm_kzalloc(dev, sizeof(*ge), GFP_KERNEL);
++	if (!ge)
++		return -ENOMEM;
++
++	ge->jobs = kmem_cache_create("gejobs", sizeof(struct mstar_ge_job),
++			__alignof__(struct mstar_ge_job), 0, mstar_ge_job_init);
++	if (!ge->jobs)
++		return -ENOMEM;
++
++	spin_lock_init(&ge->lock);
++	INIT_LIST_HEAD(&ge->queue);
++	init_waitqueue_head(&ge->dma_wait);
++
++	ge->dev = dev;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	regmap = devm_regmap_init_mmio(dev, base, &mstar_ge_regmap_config);
++	if (IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	ge->regmap = regmap;
++
++	ge->en = devm_regmap_field_alloc(dev, regmap, en_field);
++	ge->abl = devm_regmap_field_alloc(dev, regmap, abl_field);
++	ge->dfb = devm_regmap_field_alloc(dev, regmap, dfb_field);
++	ge->clk_en = devm_regmap_field_alloc(dev, regmap, clk_en_field);
++	ge->busy = devm_regmap_field_alloc(dev, regmap, gebusy_field);
++	ge->cmq_free = devm_regmap_field_alloc(dev, regmap, cmq_free_field);
++	ge->cmq2_free = devm_regmap_field_alloc(dev, regmap, cmq2_free_field);
++	ge->irq_mask = devm_regmap_field_alloc(dev, regmap, irq_mask_field);
++	ge->irq_force = devm_regmap_field_alloc(dev, regmap, irq_force_field);
++	ge->irq_clr = devm_regmap_field_alloc(dev, regmap, irq_clr_field);
++	ge->irq_status = devm_regmap_field_alloc(dev, regmap, irq_status_field);
++
++	/* src buffer */
++	ge->srcl = devm_regmap_field_alloc(dev, regmap, srcl_field);
++	ge->srch = devm_regmap_field_alloc(dev, regmap, srch_field);
++	ge->srcpitch = devm_regmap_field_alloc(dev, regmap, srcpitch_field);
++	ge->srcclrfmt = devm_regmap_field_alloc(dev, regmap, src_colorfmt_field);
++
++	/* dst buffer */
++	ge->dstl = devm_regmap_field_alloc(dev, regmap, dstl_field);
++	ge->dsth = devm_regmap_field_alloc(dev, regmap, dsth_field);
++	ge->dstpitch = devm_regmap_field_alloc(dev, regmap, dstpitch_field);
++	ge->dstclrfmt = devm_regmap_field_alloc(dev, regmap, dst_colorfmt_field);
++
++	/* stretch blit */
++	ge->stbb_en = devm_regmap_field_alloc(dev, regmap, stbb_en_field);
++	ge->stbb_ini_dx = devm_regmap_field_alloc(dev, regmap, stbb_ini_dx_field);
++	ge->stbb_ini_dy = devm_regmap_field_alloc(dev, regmap, stbb_ini_dy_field);
++	ge->stbb_dx = devm_regmap_field_alloc(dev, regmap, stbb_dx_field);
++	ge->stbb_dy = devm_regmap_field_alloc(dev, regmap, stbb_dy_field);
++	ge->bitblt_src_width = devm_regmap_field_alloc(dev, regmap, bitblt_srcwidth_field);
++	ge->bitblt_src_height = devm_regmap_field_alloc(dev, regmap, bitblt_srcheight_field);
++
++	ge->bld_alphachan = devm_regmap_field_alloc(dev, regmap, bld_alphachan_field);
++
++	/* clipping window */
++	ge->clip_left = devm_regmap_field_alloc(dev, regmap, clip_left_field);
++	ge->clip_right = devm_regmap_field_alloc(dev, regmap, clip_right_field);
++	ge->clip_top = devm_regmap_field_alloc(dev, regmap, clip_top_field);
++	ge->clip_bottom = devm_regmap_field_alloc(dev, regmap, clip_bottom_field);
++
++	ge->rot = devm_regmap_field_alloc(dev, regmap, rot_field);
++	ge->prim_type = devm_regmap_field_alloc(dev, regmap, prim_type_field);
++	ge->pri_s_y_dir = devm_regmap_field_alloc(dev, regmap, pri_s_y_dir_field);
++	ge->pri_x_dir = devm_regmap_field_alloc(dev, regmap, pri_x_dir_field);
++	ge->pri_y_dir = devm_regmap_field_alloc(dev, regmap, pri_y_dir_field);
++
++	/* Line controls */
++	ge->line_delta = devm_regmap_field_alloc(dev, regmap, line_delta_field);
++	ge->line_major = devm_regmap_field_alloc(dev, regmap, line_major_field);
++	ge->line_last = devm_regmap_field_alloc(dev, regmap, line_last_field);
++	ge->line_length = devm_regmap_field_alloc(dev, regmap, line_length_field);
++
++	/* vertex */
++	ge->x0 = devm_regmap_field_alloc(dev, regmap, x0_field);
++	ge->y0 = devm_regmap_field_alloc(dev, regmap, y0_field);
++	ge->x1 = devm_regmap_field_alloc(dev, regmap, x1_field);
++	ge->y1 = devm_regmap_field_alloc(dev, regmap, y1_field);
++	ge->x2 = devm_regmap_field_alloc(dev, regmap, x2_field);
++	ge->y2 = devm_regmap_field_alloc(dev, regmap, y2_field);
++
++	/* start color */
++	ge->b_st = devm_regmap_field_alloc(dev, regmap, b_st_field);
++	ge->g_st = devm_regmap_field_alloc(dev, regmap, g_st_field);
++	ge->r_st = devm_regmap_field_alloc(dev, regmap, r_st_field);
++	ge->a_st = devm_regmap_field_alloc(dev, regmap, a_st_field);
++
++	ge->tagl = devm_regmap_field_alloc(dev, regmap, tagl_field);
++	ge->tagh = devm_regmap_field_alloc(dev, regmap, tagh_field);
++
++	/* p256 */
++	ge->p256_b = devm_regmap_field_alloc(dev, regmap, p256_b_field);
++	ge->p256_g = devm_regmap_field_alloc(dev, regmap, p256_g_field);
++	ge->p256_r = devm_regmap_field_alloc(dev, regmap, p256_r_field);
++	ge->p256_a = devm_regmap_field_alloc(dev, regmap, p256_a_field);
++	ge->p256_index = devm_regmap_field_alloc(dev, regmap, p256_index_field);
++	ge->p256_rw = devm_regmap_field_alloc(dev, regmap, p256_rw_field);
++
++	ge->clk = devm_clk_get(dev, "ge");
++	if (IS_ERR(ge->clk))
++		return PTR_ERR(ge->clk);
++
++	clk_prepare_enable(ge->clk);
++
++	irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
++	if (!irq)
++		return -ENODEV;
++
++	ret = devm_request_irq(dev, irq, mstar_ge_irq, IRQF_SHARED, dev_name(dev), ge);
++	if (ret)
++		return ret;
++
++	regmap_field_write(ge->irq_mask, 0);
++	regmap_field_write(ge->clk_en, 1);
++
++	dev_set_drvdata(dev, ge);
++
++	/* pm runtime must be enabled before self testing */
++	pm_runtime_irq_safe(dev);
++	pm_runtime_enable(dev);
++
++	if (IS_ENABLED(CONFIG_DRM_MSTAR_GE_SELFTEST)) {
++		int testret = mstar_ge_test(ge);
++
++		if (testret)
++			dev_err(dev, "Self test failed: %d\n", testret);
++	}
++
++	/* Finally register the misc device so userspace can use this */
++	ge->ge_dev.minor = MISC_DYNAMIC_MINOR;
++	ge->ge_dev.name	= DRIVER_NAME;
++	ge->ge_dev.fops	= &ge_fops;
++
++#if defined(CONFIG_PM_DEVFREQ)
++	ret = dev_pm_opp_of_add_table(dev);
++	if (ret < 0) {
++		dev_err(dev, "failed to get OPP table\n");
++		return ret;
++	}
++
++	ge->profile.target = mstar_ge_target;
++	ge->profile.get_cur_freq = mstar_ge_get_cur_freq;
++	ge->profile.initial_freq = clk_get_rate(ge->clk);
++
++	ge->devfreq = devm_devfreq_add_device(dev,
++					      &ge->profile,
++					      DEVFREQ_GOV_USERSPACE,
++					      NULL);
++	if (IS_ERR(ge->devfreq)) {
++		ret = PTR_ERR(ge->devfreq);
++		dev_err(dev, "failed to add devfreq device: %d\n", ret);
++		return ret;
++	}
++#endif
++
++	return misc_register(&ge->ge_dev);
++}
++
++static void mstar_ge_remove(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct mstar_ge *ge = dev_get_drvdata(dev);
++
++	pm_runtime_force_suspend(dev);
++
++	misc_deregister(&ge->ge_dev);
++
++	kmem_cache_destroy(ge->jobs);
++}
++
++static const struct of_device_id mstar_ge_ids[] = {
++	{
++		.compatible = "sstar,ssd20xd-ge",
++	},
++	{},
++};
++MODULE_DEVICE_TABLE(of, mstar_ge_ids);
++
++static int __maybe_unused mstar_ge_runtime_suspend(struct device *dev)
++{
++	//struct msc313e_i2c *i2c = dev_get_drvdata(dev);
++
++	return 0;
++}
++
++static int __maybe_unused mstar_ge_runtime_resume(struct device *dev)
++{
++	//struct msc313e_i2c *i2c = dev_get_drvdata(dev);
++	//long clk_rate;
++
++	return 0;
++};
++
++static const struct dev_pm_ops mstar_ge_pm = {
++	SET_RUNTIME_PM_OPS(mstar_ge_runtime_suspend, mstar_ge_runtime_resume, NULL)
++};
++
++static struct platform_driver mstar_ge_driver = {
++	.probe = mstar_ge_probe,
++	.remove = mstar_ge_remove,
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = mstar_ge_ids,
++		.pm = &mstar_ge_pm,
++	},
++};
++module_platform_driver(mstar_ge_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION(DRIVER_NAME);
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/gpu/drm/mstar/mstar_gop.c b/drivers/gpu/drm/mstar/mstar_gop.c
+new file mode 100644
+index 000000000..244217254
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_gop.c
+@@ -0,0 +1,585 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#include <drm/drm_atomic.h>
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_fourcc.h>
++#include <drm/drm_framebuffer.h>
++#include <drm/drm_fb_dma_helper.h>
++#include <drm/drm_gem_dma_helper.h>
++#include <drm/drm_gem_atomic_helper.h>
++#include <drm/drm_plane.h>
++#include <linux/of.h>
++#include <linux/component.h>
++#include <linux/clk.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/of_device.h>
++#include <linux/regmap.h>
++#include <linux/delay.h>
++#include <linux/interrupt.h>
++#include <linux/of_irq.h>
++
++#include "mstar_drm.h"
++#include "mstar_gop.h"
++
++#define DRIVER_NAME "mstar-gop"
++
++// Needs to be confirmed..
++#define WINDOW_START 0x200
++
++#define MSTAR_GOP_REG_CONFIG		0x00
++
++static struct reg_field gop_rst_field = REG_FIELD(MSTAR_GOP_REG_CONFIG, 0, 0);
++/* 1 for progressive, 0 for interlaced */
++static struct reg_field gop_scan_type_field = REG_FIELD(MSTAR_GOP_REG_CONFIG, 3, 3);
++/* 1 for yuv, 0 for rgb */
++static struct reg_field gop_colorspace_field = REG_FIELD(MSTAR_GOP_REG_CONFIG, 10, 10);
++static struct reg_field gop_hsmask_field = REG_FIELD(MSTAR_GOP_REG_CONFIG, 14, 14);
++static struct reg_field gop_alphainv_field = REG_FIELD(MSTAR_GOP_REG_CONFIG, 15, 15);
++// bits 12 and 13 are meant to control flipping but they don't seem to be writable on ssd202d
++
++
++/* Length of the global window in pixels/2 */
++static struct reg_field stretch_window_size_h_field = REG_FIELD(0xc0, 0, 11);
++#define STRETCH_WINDOW_SIZE_H_SHIFT 1
++// sets the global window size
++static struct reg_field stretch_window_size_v_field = REG_FIELD(0xc4, 0, 11);
++// screen gets torn
++static struct reg_field stretch_window_coordinate_h_field = REG_FIELD(0xc8, 0, 11);
++// screen shifts down
++static struct reg_field stretch_window_coordinate_v_field = REG_FIELD(0xd0, 0, 11);
++
++//
++
++// triggers updating the registers
++static struct reg_field gop_commit_all_field = REG_FIELD(0x1fc, 8, 8);
++
++
++// window registers
++//0x24 - line length
++//0x28 - ?? starts off as 0xff with original fw
++
++
++static struct reg_field gop_dst_field = REG_FIELD(MSTAR_GOP_REG_DST_RI, 0, 2);
++
++struct mstar_gop_data {
++	const uint32_t *formats;
++	const unsigned int num_formats;
++	const enum drm_plane_type type;
++	const unsigned int num_windows;
++	const unsigned int addr_shift;
++	const bool has_stretching;
++
++	/*
++	 * Register offsets for registers that are at different locations
++	 * depending on the gop version/instance.
++	 */
++	const unsigned int offset_hstart;
++	const unsigned int offset_hend;
++	const unsigned int offset_vstart;
++	const unsigned int offset_vend;
++	const unsigned int offset_pitch;
++
++	/*
++	 * callbacks to convert DRM color formats
++	 * to GOP formats
++	 */
++	int (*drm_color_to_gop)(u32 fourcc);
++	int (*gop_color_to_drm)(void);
++};
++
++struct mstar_gop;
++
++struct mstar_gop_window {
++	struct mstar_gop *gop;
++	struct drm_plane drm_plane;
++	struct regmap_field *en;
++	struct regmap_field *format;
++	struct regmap_field *addrl;
++	struct regmap_field *addrh;
++	struct regmap_field *hstart;
++	struct regmap_field *hend;
++	struct regmap_field *vstart;
++	struct regmap_field *vend;
++	struct regmap_field *pitch;
++};
++
++#define plane_to_gop_window(plane) container_of(plane, struct mstar_gop_window, drm_plane)
++
++struct mstar_gop {
++	struct device *dev;
++	struct drm_device *drm_device;
++	struct clk *fclk; /* vendor code says this is only needed when setting the palette */
++	const struct mstar_gop_data *data;
++
++	struct regmap_field *rst;
++	struct regmap_field *scan_type;
++	struct regmap_field *colorspace;
++	struct regmap_field *dst;
++
++	struct regmap_field *stretch_window_size_h;
++	struct regmap_field *stretch_window_size_v;
++	struct regmap_field *stretch_window_coordinate_h;
++	struct regmap_field *stretch_window_coordinate_v;
++
++	struct regmap_field *commit_all;
++
++	struct mstar_gop_window windows[];
++};
++
++static const struct regmap_config mstar_gop_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++};
++
++static irqreturn_t mstar_gop_irq(int irq, void *data)
++{
++	return IRQ_HANDLED;
++}
++
++static const char* dsts[] = {
++	"ip_main",
++	"ip_sub",
++	"op",
++	"mvop",
++	"sub_mvop",
++	"unknown",
++	"frc",
++	"unknown",
++};
++
++static void mstar_gop_dump(struct mstar_gop *gop)
++{
++	unsigned int val, rst, scan_type, colorspace, dst;
++	unsigned int stretchh, stretchv, coordinateh, coordinatev;
++	int i;
++
++	regmap_field_read(gop->rst, &rst);
++	regmap_field_read(gop->scan_type, &scan_type);
++	regmap_field_read(gop->colorspace, &colorspace);
++	regmap_field_read(gop->dst, &dst);
++
++	regmap_field_read(gop->stretch_window_size_h, &stretchh);
++	stretchh = stretchh << STRETCH_WINDOW_SIZE_H_SHIFT;
++	regmap_field_read(gop->stretch_window_size_v, &stretchv);
++	regmap_field_read(gop->stretch_window_coordinate_h, &coordinateh);
++	regmap_field_read(gop->stretch_window_coordinate_v, &coordinatev);
++
++	dev_dbg(gop->dev,
++		 "rst: %d\n"
++		 "scan_type: %s\n"
++		 "colorspace: %s\n"
++		 "dst: %s\n"
++		 "stretch window: %d x %d (%d:%d)\n",
++		 rst,
++		 scan_type ? "progressive" : "interlaced",
++		 colorspace ? "yuv" : "rgb",
++		 dsts[dst],
++		 stretchh, stretchv, coordinateh, coordinatev);
++
++	for (i = 0; i < gop->data->num_windows; i++){
++		struct mstar_gop_window *window = &gop->windows[i];
++		u32 en, format, addr, hstart, hend, vstart, vend, pitch;
++
++		regmap_field_read(window->en, &en);
++		regmap_field_read(window->format, &format);
++		regmap_field_read(window->addrh, &val);
++		addr = val << 16;
++		regmap_field_read(window->addrl, &val);
++		addr |= val;
++		addr = addr << gop->data->addr_shift;
++
++		regmap_field_read(window->hstart, &hstart);
++		regmap_field_read(window->hend, &hend);
++		regmap_field_read(window->vstart, &vstart);
++		regmap_field_read(window->vend, &vend);
++		regmap_field_read(window->pitch, &pitch);
++
++		dev_dbg(gop->dev,
++			"window 1:\n"
++			"en: %d\n"
++			"format: %d\n"
++			"addr: 0x%08x\n"
++			"hstart: %d, hend %d, vstart: %d, vend: %d\n"
++			"pitch: %d\n",
++			en,
++			format,
++			addr,
++			hstart * 4, hend * 4, vstart, vend,
++			pitch << gop->data->addr_shift
++		);
++
++	}
++
++}
++
++
++static void mstar_gop_reset(struct mstar_gop *gop)
++{
++	regmap_field_force_write(gop->rst, 1);
++	mdelay(10);
++	regmap_field_force_write(gop->rst, 0);
++	mdelay(10);
++
++	mstar_gop_dump(gop);
++}
++
++static int gop_ssd20xd_gop0_drm_color_to_gop(u32 fourcc)
++{
++	switch(fourcc){
++	case DRM_FORMAT_ARGB1555:
++		return 0x3;
++	case DRM_FORMAT_ARGB4444:
++		return 0x4;
++	};
++
++	return -ENOTSUPP;
++}
++
++static int gop_ssd20xd_gop0_gop_color_to_drm(void)
++{
++	return -ENOTSUPP;
++}
++
++static int gop_ssd20xd_gop1_drm_color_to_gop(u32 fourcc)
++{
++	switch(fourcc){
++	case DRM_FORMAT_XRGB1555:
++		return 0x0;
++	case DRM_FORMAT_RGB565:
++		return 0x1;
++	/* no such format: the plane is opaque anyway (constant alpha, set by the
++	 * vendor's boot loader; to be checked on a console) */
++	case DRM_FORMAT_XRGB8888:
++	case DRM_FORMAT_ARGB8888:
++		return 0x5;
++	case DRM_FORMAT_ARGB1555:
++		return 0x6;
++	case DRM_FORMAT_ABGR8888:
++		return 0x7;
++	};
++
++	return -ENOTSUPP;
++}
++
++static int gop_ssd20xd_gop1_gop_color_to_drm(void)
++{
++	return -ENOTSUPP;
++}
++
++static int gop_plane_atomic_check(struct drm_plane *plane,
++				  struct drm_atomic_commit *state)
++{
++	struct mstar_gop_window *window = plane_to_gop_window(plane);
++	struct mstar_gop *gop = window->gop;
++	struct drm_plane_state *new_state = drm_atomic_get_new_plane_state(state, plane);
++	struct drm_framebuffer *fb = new_state->fb;
++	int ret;
++
++	fb = new_state->fb;
++	if (!fb || !new_state->crtc)
++		return 0;
++
++	ret = gop->data->drm_color_to_gop(fb->format->format);
++	if(ret < 0)
++		return ret;
++
++	/* It shows pixels as they are: say so, or a picture to be scaled comes out cut */
++	return drm_atomic_helper_check_plane_state(new_state,
++			drm_atomic_get_new_crtc_state(state, new_state->crtc),
++			DRM_PLANE_NO_SCALING, DRM_PLANE_NO_SCALING, true, true);
++}
++
++static void gop_plane_atomic_update(struct drm_plane *plane,
++				    struct drm_atomic_commit *state)
++{
++	struct mstar_gop_window *window = plane_to_gop_window(plane);
++	struct mstar_gop *gop = window->gop;
++	struct drm_plane_state *new_state = drm_atomic_get_new_plane_state(state, plane);
++	struct drm_framebuffer *fb = new_state->fb;
++	struct drm_gem_dma_object *gem;
++	u32 addr;
++
++	fb = new_state->fb;
++	if (!fb)
++		return;
++
++	gem = drm_fb_dma_get_gem_obj(fb, 0);
++	if (!gem)
++		return;
++
++	// global window first
++	/* Not sure why but the output colour space needs to be YUV */
++	regmap_field_force_write(gop->colorspace, 1);
++
++	regmap_field_write(gop->stretch_window_size_h,
++			   new_state->crtc_w >> STRETCH_WINDOW_SIZE_H_SHIFT);
++	regmap_field_write(gop->stretch_window_size_v, new_state->crtc_h);
++	regmap_field_write(gop->stretch_window_coordinate_h, new_state->crtc_x);
++	regmap_field_write(gop->stretch_window_coordinate_v, new_state->crtc_y);
++
++	// gop window
++
++	regmap_field_write(window->en, new_state->crtc ? 1 : 0);
++	regmap_field_write(window->format, gop->data->drm_color_to_gop(fb->format->format));
++
++	regmap_field_write(window->hstart, new_state->crtc_x);
++	regmap_field_write(window->vstart, new_state->crtc_y);
++
++	// This seems to be the same as pitch?
++	regmap_field_write(window->hend, fb->pitches[0] >> gop->data->addr_shift);
++	regmap_field_write(window->vend, new_state->crtc_y + new_state->crtc_h);
++
++	regmap_field_write(window->pitch, fb->pitches[0] >> gop->data->addr_shift);
++
++	/* with the part of the picture asked for */
++	addr = drm_fb_dma_get_gem_addr(fb, new_state, 0) >> window->gop->data->addr_shift;
++
++	regmap_field_write(window->addrh, addr >> 16);
++	regmap_field_write(window->addrl, addr);
++
++	regmap_field_force_write(window->gop->commit_all, 1);
++
++	mstar_gop_dump(window->gop);
++}
++
++/* Without this a plane taken off the screen stays there */
++static void gop_plane_atomic_disable(struct drm_plane *plane,
++				     struct drm_atomic_commit *state)
++{
++	struct mstar_gop_window *window = plane_to_gop_window(plane);
++
++	regmap_field_write(window->en, 0);
++	regmap_field_force_write(window->gop->commit_all, 1);
++}
++
++static const struct drm_plane_helper_funcs gop_plane_helper_funcs = {
++	.prepare_fb = drm_gem_plane_helper_prepare_fb,
++	.atomic_check = gop_plane_atomic_check,
++	.atomic_update = gop_plane_atomic_update,
++	.atomic_disable = gop_plane_atomic_disable,
++};
++
++static const struct drm_plane_funcs gop_plane_funcs = {
++	.update_plane		= drm_atomic_helper_update_plane,
++	.disable_plane		= drm_atomic_helper_disable_plane,
++	.destroy		= drm_plane_cleanup,
++	.atomic_create_state = drm_atomic_helper_plane_create_state,
++	.atomic_duplicate_state = drm_atomic_helper_plane_duplicate_state,
++	.atomic_destroy_state	= drm_atomic_helper_plane_destroy_state,
++};
++
++static const uint64_t mop_format_modifiers[] = {
++	DRM_FORMAT_MOD_LINEAR,
++	DRM_FORMAT_MOD_INVALID
++};
++
++static int mstar_gop_bind(struct device *dev, struct device *master,
++			 void *data)
++{
++	struct mstar_gop *gop = dev_get_drvdata(dev);
++	struct drm_device *drm_device = data;
++	int i, ret;
++
++	gop->drm_device = drm_device;
++
++	for (i = 0; i < gop->data->num_windows; i++){
++		struct mstar_gop_window *window = &gop->windows[i];
++		ret = drm_universal_plane_init(drm_device,
++					     &window->drm_plane,
++					     0,
++					     &gop_plane_funcs,
++					     gop->data->formats,
++					     gop->data->num_formats,
++					     mop_format_modifiers,
++					     gop->data->type,
++					     NULL);
++		if(ret)
++			return ret;
++
++		drm_plane_helper_add(&window->drm_plane, &gop_plane_helper_funcs);
++	}
++
++	return 0;
++}
++
++static void mstar_gop_unbind(struct device *dev, struct device *master, void *data)
++{
++}
++
++static const struct component_ops mstar_gop_ops = {
++	.bind	= mstar_gop_bind,
++	.unbind	= mstar_gop_unbind,
++};
++
++static int mstar_gop_probe(struct platform_device *pdev)
++{
++	const struct mstar_gop_data *match_data;
++	struct device *dev = &pdev->dev;
++	struct regmap *regmap;
++	struct mstar_gop *gop;
++	__iomem void *regs;
++	int i,irq, ret;
++
++	match_data = of_device_get_match_data(dev);
++	if (!match_data)
++		return -EINVAL;
++
++	gop = devm_kzalloc(dev, struct_size(gop, windows, match_data->num_windows), GFP_KERNEL);
++	if (!gop)
++		return -ENOMEM;
++
++	gop->data = match_data;
++	gop->dev = dev;
++
++	regs = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(regs))
++		return PTR_ERR(regs);
++
++	regmap = devm_regmap_init_mmio(dev, regs, &mstar_gop_regmap_config);
++	if(IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	gop->rst = regmap_field_alloc(regmap, gop_rst_field);
++	gop->scan_type = regmap_field_alloc(regmap, gop_scan_type_field);
++	gop->colorspace = regmap_field_alloc(regmap, gop_colorspace_field);
++	gop->dst = regmap_field_alloc(regmap, gop_dst_field);
++
++	gop->stretch_window_size_h = regmap_field_alloc(regmap, stretch_window_size_h_field);
++	gop->stretch_window_size_v = regmap_field_alloc(regmap, stretch_window_size_v_field);
++	gop->stretch_window_coordinate_h = regmap_field_alloc(regmap, stretch_window_coordinate_h_field);
++	gop->stretch_window_coordinate_v = regmap_field_alloc(regmap, stretch_window_coordinate_v_field);
++
++	gop->commit_all = regmap_field_alloc(regmap, gop_commit_all_field);
++
++	for (i = 0; i < match_data->num_windows; i++){
++		struct mstar_gop_window *window = &gop->windows[i];
++		unsigned int winoffset = WINDOW_START + 0x40 * i;
++		struct reg_field en_field = REG_FIELD(winoffset + 0, 0, 0);
++		struct reg_field format_field = REG_FIELD(winoffset + 0, 4, 7);
++		struct reg_field addrl_field = REG_FIELD(winoffset + 0x4, 0, 15);
++		struct reg_field addrh_field = REG_FIELD(winoffset + 0x8, 0, 11);
++		struct reg_field hstart_field = REG_FIELD(winoffset + match_data->offset_hstart, 0, 15);
++		struct reg_field hend_field = REG_FIELD(winoffset + match_data->offset_hend, 0, 15);
++		struct reg_field vstart_field = REG_FIELD(winoffset + match_data->offset_vstart, 0, 15);
++		struct reg_field vend_field = REG_FIELD(winoffset + match_data->offset_vend, 0, 15);
++		struct reg_field pitch_field = REG_FIELD(winoffset + match_data->offset_pitch, 0, 10);
++
++		window->gop = gop;
++
++		window->en = devm_regmap_field_alloc(dev, regmap, en_field);
++		window->format = devm_regmap_field_alloc(dev, regmap, format_field);
++		window->addrl = devm_regmap_field_alloc(dev, regmap, addrl_field);
++		window->addrh = devm_regmap_field_alloc(dev, regmap, addrh_field);
++
++		window->hstart = devm_regmap_field_alloc(dev, regmap, hstart_field);
++		window->hend = devm_regmap_field_alloc(dev, regmap, hend_field);
++		window->vstart = devm_regmap_field_alloc(dev, regmap, vstart_field);
++		window->vend = devm_regmap_field_alloc(dev, regmap, vend_field);
++		window->pitch = devm_regmap_field_alloc(dev, regmap, pitch_field);
++	}
++
++	irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
++	if (!irq){
++		dev_info(gop->dev, "no interrupt provided");
++		goto no_irq;
++	}
++	else {
++		ret = devm_request_irq(&pdev->dev, irq, mstar_gop_irq, IRQF_SHARED,
++			dev_name(&pdev->dev), gop);
++		if (ret)
++			return ret;
++	}
++
++no_irq:
++	gop->fclk = of_clk_get(pdev->dev.of_node, 0);
++	if (IS_ERR(gop->fclk)) {
++		//return PTR_ERR(gop->fclk);
++	}
++
++	dev_set_drvdata(dev, gop);
++
++	mstar_gop_reset(gop);
++
++	return component_add(&pdev->dev, &mstar_gop_ops);
++}
++
++static void mstar_gop_remove(struct platform_device *pdev)
++{
++	component_del(&pdev->dev, &mstar_gop_ops);
++}
++
++static const uint32_t ssd20xd_gop0_formats[] = {
++	DRM_FORMAT_ARGB4444,
++	DRM_FORMAT_ARGB1555,
++};
++
++static const uint32_t ssd20xd_gop1_formats[] = {
++	DRM_FORMAT_YUV422,
++	DRM_FORMAT_RGB565,
++	DRM_FORMAT_XRGB8888,
++	DRM_FORMAT_ARGB8888,
++	DRM_FORMAT_ARGB4444,
++	DRM_FORMAT_ARGB1555,
++};
++
++static const struct mstar_gop_data ssd20xd_gop0_data = {
++	.formats = ssd20xd_gop0_formats,
++	.num_formats = ARRAY_SIZE(ssd20xd_gop0_formats),
++	.type = DRM_PLANE_TYPE_CURSOR,
++	.num_windows = 1,
++	.addr_shift = 4,
++	.has_stretching = false,
++	.offset_hstart = 0xc,
++	.offset_hend = 0x10,
++	.offset_vstart = 0x14,
++	.offset_vend = 0x18,
++	.offset_pitch = 0x1c,
++	.drm_color_to_gop = gop_ssd20xd_gop0_drm_color_to_gop,
++	.gop_color_to_drm = gop_ssd20xd_gop0_gop_color_to_drm,
++};
++
++static const struct mstar_gop_data ssd20xd_gop1_data = {
++	.formats = ssd20xd_gop1_formats,
++	.num_formats = ARRAY_SIZE(ssd20xd_gop1_formats),
++	.type = DRM_PLANE_TYPE_PRIMARY,
++	.num_windows = 1,
++	.addr_shift = 4,
++	.has_stretching = true,
++	.offset_hstart = 0x10, // confirmed
++	.offset_hend = 0x14, // confirmed
++	.offset_vstart = 0x18, // confirmed
++	.offset_vend = 0x20, // confirmed
++	.offset_pitch = 0x24,
++	.drm_color_to_gop = gop_ssd20xd_gop1_drm_color_to_gop,
++	.gop_color_to_drm = gop_ssd20xd_gop1_gop_color_to_drm,
++};
++
++static const struct of_device_id mstar_gop_dt_ids[] = {
++	{
++		.compatible = "sstar,ssd20xd-gop0",
++		.data = &ssd20xd_gop0_data,
++	},
++	{
++		.compatible = "sstar,ssd20xd-gop1",
++		.data = &ssd20xd_gop1_data,
++	},
++	{},
++};
++MODULE_DEVICE_TABLE(of, mstar_gop_dt_ids);
++
++static struct platform_driver mstar_gop_driver = {
++	.probe = mstar_gop_probe,
++	.remove = mstar_gop_remove,
++	.driver = {
++		   .name = DRIVER_NAME,
++		   .of_match_table = mstar_gop_dt_ids,
++	},
++};
++
++module_platform_driver(mstar_gop_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION(DRIVER_NAME);
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/gpu/drm/mstar/mstar_gop.h b/drivers/gpu/drm/mstar/mstar_gop.h
+new file mode 100644
+index 000000000..01f935c78
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_gop.h
+@@ -0,0 +1,47 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Some versions of the GOP require bank switching, some have the register banks
++ * linearly mapped.
++ *
++ * all
++ *
++ * 0x1fc - bank select
++ *
++ * bank 0
++ *
++ * 0x00 - config
++ *
++ *       7      |          6          |                 5             |      4
++ *  5541 enable | test pattern enable | yuv transparent colour enable | field invert
++ *       3      |          2          |                 1             |      0
++ * display mode |     hsync invert    |            vsync invert       |    reset
++ *
++ * 0x04 - destination/regdma interval
++ *
++ *          15 - 12       |        11 - 8       |    2 - 0
++ *  regdma interval start | regdma interval end | destination
++ *
++ * bank 1
++ *
++ * 0x00 - format
++ * 0x04 - frame buffer address
++ *
++ *
++ *
++ */
++
++/* bank 0 */
++
++#define MSTAR_GOP_BANK_0		0x0
++#define MSTAR_GOP_REG_DST_RI		(MSTAR_GOP_BANK_0 + 0x04)
++#define MSTAR_GOP_REG_BLINK		(MSTAR_GOP_BANK_0 + 0x08)
++#define MSTAR_GOP_REG_PSRAM_WD		(MSTAR_GOP_BANK_0 + 0x0c) // 32 bit
++#define MSTAR_GOP_REG_PSRAM_CONFIG	(MSTAR_GOP_BANK_0 + 0x14)
++#define MSTAR_GOP_REG_REGDMA_START_END	(MSTAR_GOP_BANK_0 + 0x18) // 32 bit
++#define MSTAR_GOP_REG_INT_MASK		(MSTAR_GOP_BANK_0 + 0x20)
++#define MSTAR_GOP_REG_STATUS		(MSTAR_GOP_BANK_0 + 0x24)
++
++/* bank 1 */
++
++#define MSTAR_GOP_BANK_1		0x200
++#define MSTAR_GOP_REG_FORMAT		(MSTAR_GOP_BANK_1 + 0x00)
+diff --git a/drivers/gpu/drm/mstar/mstar_mop.c b/drivers/gpu/drm/mstar/mstar_mop.c
+new file mode 100644
+index 000000000..db839c55b
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_mop.c
+@@ -0,0 +1,330 @@
++#include <drm/drm_atomic.h>
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_fourcc.h>
++#include <drm/drm_plane.h>
++#include <linux/of.h>
++#include <linux/component.h>
++#include <linux/module.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++
++#define DRIVER_NAME "mstar-mop"
++
++#define ADDR_SHIFT	4
++
++static const uint32_t mop_formats[] = {
++	DRM_FORMAT_NV12,
++};
++
++static const uint64_t mop_format_modifiers[] = {
++	DRM_FORMAT_MOD_LINEAR,
++	DRM_FORMAT_MOD_INVALID
++};
++
++struct mstar_mop;
++
++struct mstar_mop_window {
++	struct mstar_mop *mop;
++	struct regmap_field *en;
++	struct regmap_field *yaddrl, *yaddrh;
++	struct regmap_field *caddrl, *caddrh;
++	struct regmap_field *hst;
++	struct regmap_field *hend;
++	struct regmap_field *vst;
++	struct regmap_field *vend;
++	struct regmap_field *pitch;
++	struct regmap_field *src_width;
++	struct regmap_field *src_height;
++	struct regmap_field *scale_h;
++	struct regmap_field *scale_v;
++	struct drm_plane drm_plane;
++};
++
++#define plane_to_mop_window(plane) container_of(plane, struct mstar_mop_window, drm_plane)
++
++struct mstar_mop_data {
++	unsigned int num_windows;
++	unsigned int windows_start;
++	unsigned int window_len;
++};
++
++struct mstar_mop {
++	struct device *dev;
++	const struct mstar_mop_data *data;
++	struct regmap_field *swrst;
++	struct regmap_field *gw_hsize;
++	struct regmap_field *gw_vsize;
++	struct regmap_field *commit_all;
++	struct mstar_mop_window windows[];
++};
++
++static const struct reg_field swrst_field = REG_FIELD(0x0, 0, 0);
++static const struct reg_field gw_hsize_field = REG_FIELD(0x1c, 0, 12);
++static const struct reg_field gw_vsize_field = REG_FIELD(0x20, 0, 12);
++static const struct reg_field commit_all_field = REG_FIELD(0x1fc, 8, 8);
++
++static const struct regmap_config mstar_mop_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++};
++
++static void mstar_mop_dump_window(struct device *dev, struct mstar_mop_window *win)
++{
++	unsigned int en;
++	unsigned int yaddrl, yaddrh;
++	unsigned int caddrl, caddrh;
++	unsigned int hst, hend;
++	unsigned int vst, vend;
++	unsigned int pitch;
++	unsigned int srcw, srch;
++	unsigned int scaleh, scalev;
++	u32 yaddr, caddr;
++
++	regmap_field_read(win->en, &en);
++
++	regmap_field_read(win->yaddrl, &yaddrl);
++	regmap_field_read(win->yaddrh, &yaddrh);
++	yaddr = (yaddrh << 16 | yaddrl) << ADDR_SHIFT;
++
++	regmap_field_read(win->caddrl, &caddrl);
++	regmap_field_read(win->caddrh, &caddrh);
++	caddr = (caddrh << 16 | caddrl) << ADDR_SHIFT;
++
++	regmap_field_read(win->hst, &hst);
++	regmap_field_read(win->hend, &hend);
++	regmap_field_read(win->vst, &vst);
++	regmap_field_read(win->vend, &vend);
++	regmap_field_read(win->pitch, &pitch);
++	regmap_field_read(win->src_width, &srcw);
++	regmap_field_read(win->src_height, &srch);
++	regmap_field_read(win->scale_h, &scaleh);
++	regmap_field_read(win->scale_v, &scalev);
++
++	dev_dbg(dev, "Window dump\n"
++		      "enabled: %d\n"
++		      "yaddr: 0x%08x\n"
++		      "caddr: 0x%08x\n"
++		      "horizontal start: %d, end %d\n"
++		      "vertical start: %d, end %d\n"
++		      "pitch: %d\n"
++		      "source width: %d, height: %d\n"
++		      "scale horizontal: %d, vertical: %d\n",
++		      en,
++		      yaddr,
++		      caddr,
++		      hst, hend,
++		      vst, vend,
++		      pitch,
++		      srcw, srch,
++		      scaleh, scalev);
++}
++
++static int mop_plane_atomic_check(struct drm_plane *plane,
++				    struct drm_atomic_commit *state)
++{
++	return 0;
++}
++
++static void mstar_mop_plane_atomic_update(struct drm_plane *plane,
++				    struct drm_atomic_commit *state)
++{
++	struct drm_plane_state *new_state = drm_atomic_get_new_plane_state(state, plane);
++	struct mstar_mop_window *window = plane_to_mop_window(plane);
++	struct mstar_mop *mop = window->mop;
++
++	regmap_field_write(window->en, new_state->crtc ? 1 : 0);
++
++	regmap_field_force_write(mop->commit_all, 1);
++	regmap_field_force_write(mop->commit_all, 0);
++
++	mstar_mop_dump_window(mop->dev, window);
++}
++
++static const struct drm_plane_helper_funcs mop_plane_helper_funcs = {
++	.atomic_check = mop_plane_atomic_check,
++	.atomic_update = mstar_mop_plane_atomic_update,
++};
++
++static const struct drm_plane_funcs mop_plane_funcs = {
++	.update_plane		= drm_atomic_helper_update_plane,
++	.disable_plane		= drm_atomic_helper_disable_plane,
++	.destroy		= drm_plane_cleanup,
++	.atomic_create_state = drm_atomic_helper_plane_create_state,
++	.atomic_duplicate_state = drm_atomic_helper_plane_duplicate_state,
++	.atomic_destroy_state	= drm_atomic_helper_plane_destroy_state,
++};
++
++static int mstar_mop_bind(struct device *dev, struct device *master,
++			 void *data)
++{
++	struct mstar_mop *mop = dev_get_drvdata(dev);
++	struct drm_device *drm_device = data;
++	int i, ret;
++
++	for(i = 0; i < mop->data->num_windows; i++) {
++		struct mstar_mop_window *window = &mop->windows[i];
++
++		ret = drm_universal_plane_init(drm_device,
++					     &window->drm_plane,
++					     0,
++					     &mop_plane_funcs,
++					     mop_formats,
++					     ARRAY_SIZE(mop_formats),
++					     mop_format_modifiers,
++					     DRM_PLANE_TYPE_OVERLAY,
++					     "window %d", i);
++		if(ret)
++			return ret;
++
++		drm_plane_helper_add(&window->drm_plane, &mop_plane_helper_funcs);
++	}
++
++	return 0;
++}
++
++static void mstar_mop_unbind(struct device *dev, struct device *master,
++			    void *data)
++{
++	struct mstar_mop *mop = dev_get_drvdata(dev);
++	int i;
++
++	for(i = 0; i < mop->data->num_windows; i++)
++		drm_plane_cleanup(&mop->windows[i].drm_plane);
++}
++
++static const struct component_ops mstar_mop_component_ops = {
++	.bind	= mstar_mop_bind,
++	.unbind	= mstar_mop_unbind,
++};
++
++static int mstar_mop_probe(struct platform_device *pdev)
++{
++	const struct mstar_mop_data *match_data;
++	struct device *dev = &pdev->dev;
++	unsigned int hsize, vsize;
++	struct mstar_mop *mop;
++	struct regmap *regmap;
++	void __iomem *base;
++	int i, ret;
++
++	match_data = of_device_get_match_data(dev);
++	if (!match_data)
++		return -EINVAL;
++
++	mop = devm_kzalloc(dev, struct_size(mop, windows, match_data->num_windows), GFP_KERNEL);
++	if (!mop)
++		return -ENOMEM;
++
++	mop->dev = dev;
++	mop->data = match_data;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	regmap = devm_regmap_init_mmio(dev, base, &mstar_mop_regmap_config);
++	if (IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	mop->swrst = devm_regmap_field_alloc(dev, regmap, swrst_field);
++	mop->gw_hsize = devm_regmap_field_alloc(dev, regmap, gw_hsize_field);
++	mop->gw_vsize = devm_regmap_field_alloc(dev, regmap, gw_vsize_field);
++	mop->commit_all = devm_regmap_field_alloc(dev, regmap, commit_all_field);
++
++	regmap_field_read(mop->gw_hsize, &hsize);
++	regmap_field_read(mop->gw_vsize, &vsize);
++	dev_info(dev, "MStar MOP\n"
++		      "global window size; height: %d, width: %d\n",
++		      hsize, vsize
++		);
++
++	for (i = 0; i < match_data->num_windows; i++){
++		unsigned int offset = match_data->windows_start + (match_data->window_len * i);
++		unsigned int en;
++
++		struct reg_field en_field = REG_FIELD(offset + 0, 0, 0);
++		struct reg_field yaddrl_field = REG_FIELD(offset + 0x8, 0, 15);
++		struct reg_field yaddrh_field = REG_FIELD(offset + 0xc, 0, 11);
++		struct reg_field caddrl_field = REG_FIELD(offset + 0x10, 0, 15);
++		struct reg_field caddrh_field = REG_FIELD(offset + 0x14, 0, 11);
++		struct reg_field hst_field = REG_FIELD(offset + 0x18, 0, 12);
++		struct reg_field hend_field = REG_FIELD(offset + 0x1c, 0, 12);
++		struct reg_field vst_field = REG_FIELD(offset + 0x20, 0, 12);
++		struct reg_field vend_field = REG_FIELD(offset + 0x24, 0, 12);
++		struct reg_field pitch_field = REG_FIELD(offset + 0x28, 0, 12);
++		struct reg_field srcw_field = REG_FIELD(offset + 0x2c, 0, 12);
++		struct reg_field srch_field = REG_FIELD(offset + 0x30, 0, 12);
++		struct reg_field scaleh_field = REG_FIELD(offset + 0x34, 0, 12);
++		struct reg_field scalev_field = REG_FIELD(offset + 0x38, 0, 12);
++		struct mstar_mop_window *window = &mop->windows[i];
++
++		window->mop = mop;
++
++		window->en = devm_regmap_field_alloc(dev, regmap, en_field);
++		window->yaddrl = devm_regmap_field_alloc(dev, regmap, yaddrl_field);
++		window->yaddrh = devm_regmap_field_alloc(dev, regmap, yaddrh_field);
++		window->caddrl = devm_regmap_field_alloc(dev, regmap, caddrl_field);
++		window->caddrh = devm_regmap_field_alloc(dev, regmap, caddrh_field);
++		window->hst = devm_regmap_field_alloc(dev, regmap, hst_field);
++		window->hend = devm_regmap_field_alloc(dev, regmap, hend_field);
++		window->vst = devm_regmap_field_alloc(dev, regmap, vst_field);
++		window->vend = devm_regmap_field_alloc(dev, regmap, vend_field);
++		window->pitch = devm_regmap_field_alloc(dev, regmap, pitch_field);
++		window->src_height = devm_regmap_field_alloc(dev, regmap, srcw_field);
++		window->src_width = devm_regmap_field_alloc(dev, regmap, srch_field);
++		window->scale_h = devm_regmap_field_alloc(dev, regmap, scaleh_field);
++		window->scale_v = devm_regmap_field_alloc(dev, regmap, scalev_field);
++		mstar_mop_dump_window(dev, window);
++	}
++
++	dev_set_drvdata(dev, mop);
++
++	return component_add(&pdev->dev, &mstar_mop_component_ops);
++}
++
++static void mstar_mop_remove(struct platform_device *pdev)
++{
++	component_del(&pdev->dev, &mstar_mop_component_ops);
++}
++
++static const struct mstar_mop_data ssd20xd_mopg_data = {
++	.num_windows = 16,
++	.windows_start = 0x200,
++	.window_len = 0x40,
++};
++
++static const struct mstar_mop_data ssd20xd_mops_data = {
++	.num_windows = 1,
++	.windows_start = 0x20,
++	.window_len = 0x40,
++};
++
++static const struct of_device_id mstar_mop_ids[] = {
++	{
++		.compatible = "sstar,ssd20xd-mopg",
++		.data = &ssd20xd_mopg_data,
++	},
++	{
++		.compatible = "sstar,ssd20xd-mops",
++		.data = &ssd20xd_mops_data,
++	},
++	{},
++};
++MODULE_DEVICE_TABLE(of, mstar_mop_ids);
++
++static struct platform_driver mstar_mop_driver = {
++	.probe = mstar_mop_probe,
++	.remove = mstar_mop_remove,
++	.driver = {
++		   .name = DRIVER_NAME,
++		   .of_match_table = mstar_mop_ids,
++	},
++};
++
++module_platform_driver(mstar_mop_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION(DRIVER_NAME);
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/gpu/drm/mstar/mstar_moprot.c b/drivers/gpu/drm/mstar/mstar_moprot.c
+new file mode 100644
+index 000000000..754ac25f4
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_moprot.c
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_crtc.h>
++#include <linux/component.h>
++#include <linux/module.h>
++#include <linux/of_device.h>
++#include <linux/of_graph.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++
++#define DRIVER_NAME "mstar-moprot"
++
++struct mstar_moprot {
++	int dummy;
++};
++
++static const struct regmap_config mstar_moprot_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++};
++
++static int mstar_moprot_bind(struct device *dev, struct device *master,
++			 void *data)
++{
++	return 0;
++}
++
++static void mstar_moprot_unbind(struct device *dev, struct device *master,
++			    void *data)
++{
++}
++
++
++static const struct component_ops mstar_moprot_component_ops = {
++	.bind	= mstar_moprot_bind,
++	.unbind	= mstar_moprot_unbind,
++};
++
++static int mstar_moprot_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct mstar_moprot *moprot;
++	struct regmap *regmap;
++	void __iomem *base;
++
++	moprot = devm_kzalloc(dev, sizeof(*moprot), GFP_KERNEL);
++	if (!moprot)
++		return -ENOMEM;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	regmap = devm_regmap_init_mmio(dev, base, &mstar_moprot_regmap_config);
++	if (IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	dev_set_drvdata(dev, moprot);
++
++	return component_add(&pdev->dev, &mstar_moprot_component_ops);
++}
++
++static void mstar_moprot_remove(struct platform_device *pdev)
++{
++	component_del(&pdev->dev, &mstar_moprot_component_ops);
++}
++
++static const struct of_device_id mstar_moprot_ids[] = {
++	{
++		.compatible = "sstar,ssd20xd-moprot",
++	},
++	{},
++};
++MODULE_DEVICE_TABLE(of, mstar_moprot_ids);
++
++static struct platform_driver mstar_moprot_driver = {
++	.probe = mstar_moprot_probe,
++	.remove = mstar_moprot_remove,
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = mstar_moprot_ids,
++	},
++};
++module_platform_driver(mstar_moprot_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION(DRIVER_NAME);
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/gpu/drm/mstar/mstar_op2.c b/drivers/gpu/drm/mstar/mstar_op2.c
+new file mode 100644
+index 000000000..932af1d5c
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_op2.c
+@@ -0,0 +1,431 @@
++#include <drm/drm_atomic.h>
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_crtc.h>
++#include <drm/drm_vblank.h>
++#include <linux/of.h>
++#include <linux/component.h>
++#include <linux/module.h>
++#include <linux/of_device.h>
++#include <linux/of_graph.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++
++#include "mstar_drm.h"
++#include "mstar_ttl.h"
++#include "mstar_top.h"
++
++#define DRIVER_NAME "mstar-op2"
++
++#define REG_40			0x40
++#define REG_HTT			0x44
++#define REG_VTT			0x48
++#define REG_HSYNC_START		0x4c
++#define REG_HSYNC_END		0x50
++#define REG_VSYNC_START		0x54
++#define REG_VSYNC_END		0x58
++#define REG_HFDE_START		0x5c
++#define REG_HFDE_END		0x60
++#define REG_VFDE_START		0x64
++#define REG_VFDE_END		0x68
++//#define REG_FRAME_COLOR		0x6c
++#define REG_HDE_START		0x70
++#define REG_HDE_END		0x74
++#define REG_VDE_START		0x78
++#define REG_VDE_END		0x7c
++
++#define REG_COLOR_MATRIX_CTRL	0xf0
++#define REG_COLOR_MATRIX_0	0xf4
++#define REG_COLOR_MATRIX_1	0xf8
++#define REG_COLOR_MATRIX_2	0xfc
++#define REG_COLOR_MATRIX_3	0x100
++#define REG_COLOR_MATRIX_4	0x104
++#define REG_COLOR_MATRIX_5	0x108
++#define REG_COLOR_MATRIX_6	0x10c
++#define REG_COLOR_MATRIX_7	0x110
++#define REG_COLOR_MATRIX_8	0x114
++
++#define REG_DITHER		0x1c8
++#define REG_OUTPUT_CTRL		0x1f8
++
++static struct reg_field tgenexthsen_field = REG_FIELD(REG_40, 2, 2);
++
++static struct reg_field htt_field = REG_FIELD(REG_HTT, 0, 12);
++static struct reg_field vtt_field = REG_FIELD(REG_VTT, 0, 12);
++
++static struct reg_field hsync_start_field = REG_FIELD(REG_HSYNC_START, 0, 12);
++static struct reg_field hsync_end_field = REG_FIELD(REG_HSYNC_END, 0, 12);
++static struct reg_field vsync_start_field = REG_FIELD(REG_VSYNC_START, 0, 12);
++static struct reg_field vsync_end_field = REG_FIELD(REG_VSYNC_END, 0, 12);
++/* display moves around when messing with these */
++static struct reg_field hfde_start_field = REG_FIELD(REG_HFDE_START, 0, 12);
++static struct reg_field hfde_end_field = REG_FIELD(REG_HFDE_END, 0, 12);
++static struct reg_field vfde_start_field = REG_FIELD(REG_VFDE_START, 0, 12);
++static struct reg_field vfde_end_field = REG_FIELD(REG_VFDE_END, 0, 12);
++/* these cause garbage on the screen sometimes */
++static struct reg_field hde_start_field = REG_FIELD(REG_HDE_START, 0, 12);
++static struct reg_field hde_end_field = REG_FIELD(REG_HDE_END, 0, 12);
++static struct reg_field vde_start_field = REG_FIELD(REG_VDE_START, 0, 12);
++static struct reg_field vde_end_field = REG_FIELD(REG_VDE_END, 0, 12);
++
++static struct reg_field output_swap_b = REG_FIELD(REG_OUTPUT_CTRL, 0, 1);
++static struct reg_field output_swap_g = REG_FIELD(REG_OUTPUT_CTRL, 2, 3);
++static struct reg_field output_swap_r = REG_FIELD(REG_OUTPUT_CTRL, 4, 5);
++static struct reg_field output_mode_field = REG_FIELD(REG_OUTPUT_CTRL, 6, 7);
++#define OP2_OUTPUTMODE_888	0
++#define OP2_OUTPUTMODE_666	1
++#define OP2_OUTPUTMODE_565	2
++static struct reg_field output_swap_ml_field = REG_FIELD(REG_OUTPUT_CTRL, 8, 8);
++
++struct mstar_op2 {
++	struct device *dev;
++	struct drm_crtc drm_crtc;
++	struct regmap_field *htt, *vtt;
++	struct regmap_field *hsync_start, *hsync_end;
++	struct regmap_field *vsync_start, *vsync_end;
++	struct regmap_field *hfde_start, *hfde_end;
++	struct regmap_field *vfde_start, *vfde_end;
++	struct regmap_field *hde_start, *hde_end;
++	struct regmap_field *vde_start, *vde_end;
++	struct regmap_field *output_mode;
++	struct regmap_field *swap_b, *swap_g, *swap_r;
++	struct regmap_field *swap_ml;
++};
++
++#define crtc_to_op2(crtc) container_of(crtc, struct mstar_op2, drm_crtc)
++
++static const struct regmap_config mstar_op2_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++};
++
++static void mstar_op2_dump_config(struct mstar_op2 *op2)
++{
++	unsigned htt, vtt;
++	unsigned hsync_start, hsync_end;
++	unsigned vsync_start, vsync_end;
++	unsigned hfde_start, hfde_end;
++	unsigned vfde_start, vfde_end;
++	unsigned hde_start, hde_end;
++	unsigned vde_start, vde_end;
++	unsigned swap_b, swap_g, swap_r;
++	unsigned output_mode;
++
++	regmap_field_read(op2->htt, &htt);
++	regmap_field_read(op2->vtt, &vtt);
++	regmap_field_read(op2->hsync_start, &hsync_start);
++	regmap_field_read(op2->hsync_end, &hsync_end);
++	regmap_field_read(op2->vsync_start, &vsync_start);
++	regmap_field_read(op2->vsync_end, &vsync_end);
++	regmap_field_read(op2->hfde_start, &hfde_start);
++	regmap_field_read(op2->hfde_end, &hfde_end);
++	regmap_field_read(op2->vfde_start, &vfde_start);
++	regmap_field_read(op2->vfde_end, &vfde_end);
++	regmap_field_read(op2->hde_start, &hde_start);
++	regmap_field_read(op2->hde_end, &hde_end);
++	regmap_field_read(op2->vde_start, &vde_start);
++	regmap_field_read(op2->vde_end, &vde_end);
++
++	regmap_field_read(op2->swap_b, &swap_b);
++	regmap_field_read(op2->swap_g, &swap_g);
++	regmap_field_read(op2->swap_r, &swap_r);
++	regmap_field_read(op2->output_mode, &output_mode);
++
++	dev_info(op2->dev, "htt: %d, vtt: %d\n", htt, vtt);
++	dev_info(op2->dev, "hsync start: %d, hsync end: %d\n", hsync_start, hsync_end);
++	dev_info(op2->dev, "vsync start: %d, vsync end: %d\n", vsync_start, vsync_end);
++	dev_info(op2->dev, "hfde start: %d, hfde end: %d\n", hfde_start, hfde_end);
++	dev_info(op2->dev, "vfde start: %d, vfde end: %d\n", vfde_start, vfde_end);
++	dev_info(op2->dev, "hde start: %d, hde end: %d\n", hde_start, hde_end);
++	dev_info(op2->dev, "vde start: %d, vde end: %d\n", vde_start, vde_end);
++	dev_info(op2->dev, "b swap: %d, g swap: %d, r swap: %d, mode: %d\n",
++			swap_b, swap_g, swap_r, output_mode);
++}
++
++static int mstar_op2_enable_vblank(struct drm_crtc *crtc)
++{
++	struct mstar_drv *drv = crtc->dev->dev_private;
++
++	if (drv->top)
++		mstar_top_enable_vblank(drv->top);
++
++	return 0;
++}
++
++static void mstar_op2_disable_vblank(struct drm_crtc *crtc)
++{
++	struct mstar_drv *drv = crtc->dev->dev_private;
++
++	if (drv->top)
++		mstar_top_disable_vblank(drv->top);
++}
++
++static const struct drm_crtc_funcs mstar_op2_crtc_funcs = {
++	.atomic_create_state = drm_atomic_helper_crtc_create_state,
++	.destroy		= drm_crtc_cleanup,
++	.set_config		= drm_atomic_helper_set_config,
++	.page_flip		= drm_atomic_helper_page_flip,
++	.atomic_duplicate_state	= drm_atomic_helper_crtc_duplicate_state,
++	.atomic_destroy_state	= drm_atomic_helper_crtc_destroy_state,
++	.enable_vblank		= mstar_op2_enable_vblank,
++	.disable_vblank		= mstar_op2_disable_vblank,
++};
++
++/* MIPI/DSI output nudges the active H window earlier by this many dot clocks. */
++#define OP2_MIPI_HDE_OFFSET	58
++
++static void mstar_op2_mode_set_nofb(struct drm_crtc *crtc)
++{
++	struct mstar_op2 *op2 = crtc_to_op2(crtc);
++	struct drm_display_mode *mode = &crtc->state->adjusted_mode;
++	/*
++	 * Program the timing generator the way the vendor u-boot does - its
++	 * config is what locks the panel. The hardware layout is NOT the DRM
++	 * mode's coordinates:
++	 *   - the sync pulse sits at the START of the line/frame (0 .. sync-1),
++	 *     followed by the back porch, then the active window;
++	 *   - the active DE window therefore starts at (hsync + back porch),
++	 *     not at 0;
++	 *   - VTT is the raw vertical total (no -1, unlike HTT).
++	 * Writing the DRM hsync_start / DE=0 verbatim (as before) mis-places the
++	 * active window and the panel rolls. Derive the porches from the mode and
++	 * lay the registers out like u-boot's mstar_op2_enable().
++	 */
++	u16 hact = mode->hdisplay;
++	u16 vact = mode->vdisplay;
++	u16 hsw = mode->hsync_end - mode->hsync_start;
++	u16 hbp = mode->htotal - mode->hsync_end;
++	u16 vsw = mode->vsync_end - mode->vsync_start;
++	u16 vbp = mode->vtotal - mode->vsync_end;
++	u16 hstart = hsw + hbp;			/* active H DE start */
++	u16 vstart = vsw + vbp;			/* active V DE start */
++	u16 hde_st = hstart > OP2_MIPI_HDE_OFFSET ?
++		     hstart - OP2_MIPI_HDE_OFFSET : hstart;
++
++	dev_info(op2->dev, "set mode: %dx%d htt %d vtt %d hstart %d vstart %d\n",
++		 hact, vact, mode->htotal, mode->vtotal, hstart, vstart);
++
++	/* totals: HTT is total-1, VTT is the raw total */
++	regmap_field_write(op2->htt, mode->htotal - 1);
++	regmap_field_write(op2->vtt, mode->vtotal);
++
++	/* sync pulses, at the start of the line/frame */
++	regmap_field_write(op2->hsync_start, 0);
++	regmap_field_write(op2->hsync_end, hsw - 1);
++	regmap_field_write(op2->vsync_start, 0);
++	regmap_field_write(op2->vsync_end, vsw - 1);
++
++	/* active DE windows (MIPI: vertical DE offset by 1) */
++	regmap_field_write(op2->hfde_start, hde_st);
++	regmap_field_write(op2->hfde_end, hde_st + hact - 1);
++	regmap_field_write(op2->vfde_start, vstart + 1);
++	regmap_field_write(op2->vfde_end, vstart + vact);
++	regmap_field_write(op2->hde_start, hde_st);
++	regmap_field_write(op2->hde_end, hde_st + hact - 1);
++	regmap_field_write(op2->vde_start, vstart + 1);
++	regmap_field_write(op2->vde_end, vstart + vact);
++
++	mstar_op2_dump_config(op2);
++}
++
++static void mstar_op2_atomic_enable(struct drm_crtc *crtc, struct drm_atomic_commit *state)
++{
++	drm_crtc_vblank_on(crtc);
++}
++
++static void mstar_op2_atomic_disable(struct drm_crtc *crtc, struct drm_atomic_commit *state)
++{
++	drm_crtc_vblank_off(crtc);
++}
++
++static void mstar_op2_atomic_flush(struct drm_crtc *crtc, struct drm_atomic_commit *state)
++{
++	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
++	struct drm_pending_vblank_event *event = crtc_state->event;
++
++	if (event) {
++		crtc_state->event = NULL;
++
++		spin_lock_irq(&crtc->dev->event_lock);
++		if (drm_crtc_vblank_get(crtc) == 0)
++			drm_crtc_arm_vblank_event(crtc, event);
++		else
++			drm_crtc_send_vblank_event(crtc, event);
++		spin_unlock_irq(&crtc->dev->event_lock);
++	}
++}
++
++static const struct drm_crtc_helper_funcs mstar_op2_helper_funcs = {
++	.mode_set_nofb	= mstar_op2_mode_set_nofb,
++	.atomic_flush	= mstar_op2_atomic_flush,
++	.atomic_enable	= mstar_op2_atomic_enable,
++	.atomic_disable	= mstar_op2_atomic_disable,
++};
++
++static int mstar_op2_bind(struct device *dev, struct device *master,
++			 void *data)
++{
++	struct mstar_op2 *op2 = dev_get_drvdata(dev);
++	struct drm_device *drm = data;
++	struct drm_plane *plane = NULL, *primary = NULL, *cursor = NULL;
++	int ret;
++	u8 output;
++
++	drm_for_each_plane(plane, drm) {
++		if (plane->type == DRM_PLANE_TYPE_PRIMARY)
++			primary = plane;
++		else if (plane->type == DRM_PLANE_TYPE_CURSOR)
++			cursor = plane;
++	}
++
++	if (primary == NULL)
++		return -ENODEV;
++
++	ret = drm_crtc_init_with_planes(drm,
++					&op2->drm_crtc,
++					primary,
++					cursor,
++					&mstar_op2_crtc_funcs,
++					"op2");
++	if(ret)
++		return ret;
++
++	drm_crtc_helper_add(&op2->drm_crtc, &mstar_op2_helper_funcs);
++
++	/* Try to work out what is connected, default to TTL */
++	ret = of_property_read_u8(dev->of_node,"mstar,op2-output", &output);
++	if (!ret && output != 0)
++		goto dsi_hdmi;
++
++	/* set the port so the encoder can find us */
++	op2->drm_crtc.port = of_graph_get_port_by_id(dev->of_node, 0);
++
++	/* create a fake encoder for ttl output */
++	ret = mstar_ttl_init(drm, dev->of_node);
++
++	return ret;
++
++dsi_hdmi:
++	/* */
++	printk("%s:%d - %d\n", __func__, __LINE__, ret);
++	op2->drm_crtc.port = of_graph_get_port_by_id(dev->of_node, output);
++
++	return 0;
++}
++
++static void mstar_op2_unbind(struct device *dev, struct device *master,
++			    void *data)
++{
++	struct mstar_op2 *op2 = dev_get_drvdata(dev);
++
++	drm_crtc_cleanup(&op2->drm_crtc);
++}
++
++static const struct component_ops mstar_op2_component_ops = {
++	.bind	= mstar_op2_bind,
++	.unbind	= mstar_op2_unbind,
++};
++
++static int mstar_op2_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct mstar_op2 *op2;
++	struct regmap *regmap;
++	void __iomem *base;
++	u8 chanswap[16];
++	int ret;
++
++	op2 = devm_kzalloc(dev, sizeof(*op2), GFP_KERNEL);
++	if (!op2)
++		return -ENOMEM;
++
++	op2->dev = dev;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	regmap = devm_regmap_init_mmio(dev, base, &mstar_op2_regmap_config);
++	if (IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	/* horizontal settings */
++	op2->htt = devm_regmap_field_alloc(dev, regmap, htt_field);
++	op2->hsync_start = devm_regmap_field_alloc(dev, regmap, hsync_start_field);
++	op2->hsync_end = devm_regmap_field_alloc(dev, regmap, hsync_end_field);
++	op2->hfde_start = devm_regmap_field_alloc(dev, regmap, hfde_start_field);
++	op2->hfde_end = devm_regmap_field_alloc(dev, regmap, hfde_end_field);
++	op2->hde_start = devm_regmap_field_alloc(dev, regmap, hde_start_field);
++	op2->hde_end = devm_regmap_field_alloc(dev, regmap, hde_end_field);
++
++	/* vertical settings */
++	op2->vtt = devm_regmap_field_alloc(dev, regmap, vtt_field);
++	op2->vsync_start = devm_regmap_field_alloc(dev, regmap, vsync_start_field);
++	op2->vsync_end = devm_regmap_field_alloc(dev, regmap, vsync_end_field);
++	op2->vfde_start = devm_regmap_field_alloc(dev, regmap, vfde_start_field);
++	op2->vfde_end = devm_regmap_field_alloc(dev, regmap, vfde_end_field);
++	op2->vde_start = devm_regmap_field_alloc(dev, regmap, vde_start_field);
++	op2->vde_end = devm_regmap_field_alloc(dev, regmap, vde_end_field);
++
++	/* output control */
++	op2->swap_b = devm_regmap_field_alloc(dev, regmap, output_swap_b);
++	op2->swap_g = devm_regmap_field_alloc(dev, regmap, output_swap_g);
++	op2->swap_r = devm_regmap_field_alloc(dev, regmap, output_swap_r);
++	op2->output_mode = devm_regmap_field_alloc(dev, regmap, output_mode_field);
++	op2->swap_ml = devm_regmap_field_alloc(dev, regmap, output_swap_ml_field);
++
++	ret = of_property_read_variable_u8_array(dev->of_node, "mstar,op2-channelswap",
++			chanswap, 1, ARRAY_SIZE(chanswap));
++	if (ret > 0) {
++		regmap_field_write(op2->swap_b, chanswap[0]);
++		regmap_field_write(op2->swap_g, chanswap[1]);
++		regmap_field_write(op2->swap_r, chanswap[2]);
++	}
++	/* no idea what this does, needed for dongshanpione screen */
++	//regmap_field_write(op2->swap_ml, 0);
++
++	/* Setup the color matrix, for now using values that the vendor code wrote */
++	regmap_write(regmap, REG_COLOR_MATRIX_0, 0x077f);
++	regmap_write(regmap, REG_COLOR_MATRIX_1, 0x04a9);
++	regmap_write(regmap, REG_COLOR_MATRIX_2, 0x0000);
++	regmap_write(regmap, REG_COLOR_MATRIX_3, 0x129c);
++	regmap_write(regmap, REG_COLOR_MATRIX_4, 0x04a9);
++	regmap_write(regmap, REG_COLOR_MATRIX_5, 0x1178);
++	regmap_write(regmap, REG_COLOR_MATRIX_6, 0x1070);
++	regmap_write(regmap, REG_COLOR_MATRIX_7, 0x04a6);
++	regmap_write(regmap, REG_COLOR_MATRIX_8, 0x08bb);
++	regmap_write(regmap, REG_COLOR_MATRIX_CTRL, 0xb);
++
++	dev_set_drvdata(dev, op2);
++
++	mstar_op2_dump_config(op2);
++
++	return component_add(&pdev->dev, &mstar_op2_component_ops);
++}
++
++static void mstar_op2_remove(struct platform_device *pdev)
++{
++	component_del(&pdev->dev, &mstar_op2_component_ops);
++}
++
++static const struct of_device_id mstar_op2_ids[] = {
++	{
++		.compatible = "sstar,ssd20xd-op2",
++	},
++	{},
++};
++MODULE_DEVICE_TABLE(of, mstar_op2_ids);
++
++static struct platform_driver mstar_op2_driver = {
++	.probe = mstar_op2_probe,
++	.remove = mstar_op2_remove,
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = mstar_op2_ids,
++	},
++};
++module_platform_driver(mstar_op2_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION(DRIVER_NAME);
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/gpu/drm/mstar/mstar_top.c b/drivers/gpu/drm/mstar/mstar_top.c
+new file mode 100644
+index 000000000..1aa22db06
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_top.c
+@@ -0,0 +1,214 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#include <drm/drm_crtc.h>
++#include <drm/drm_vblank.h>
++#include <linux/component.h>
++#include <linux/clk.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/of_device.h>
++#include <linux/regmap.h>
++#include <linux/delay.h>
++#include <linux/interrupt.h>
++#include <linux/of_irq.h>
++
++#include "mstar_drm.h"
++#include "mstar_top.h"
++
++#define DRIVER_NAME "mstar-top"
++
++#define REG_CTRL	0x0
++#define REG_FIFORST	0xc0
++#define REG_MACESRC	0x1c
++#define REG_DSI		0xc8
++
++static const struct reg_field reset_field = REG_FIELD(REG_CTRL, 8, 8);
++static const struct reg_field irq_vsync_pos_flag_field = REG_FIELD(0x8, 3, 3);
++static const struct reg_field irq_vsync_pos_mask_field = REG_FIELD(0xc, 3, 3);
++/* doesn't seem to do anything */
++static const struct reg_field fifo_rst_field = REG_FIELD(REG_FIFORST, 8, 8);
++
++static const struct reg_field macesrc_field = REG_FIELD(REG_MACESRC, 0, 0);
++
++//static const struct reg_field disp2dsi_field = REG_FIELD(REG_DSI, 0, 0);
++
++static const struct regmap_config mstar_top_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++};
++
++static irqreturn_t mstar_top_irq(int irq, void *data)
++{
++	struct mstar_top *top = data;
++	struct drm_crtc *crtc;
++	unsigned long flags;
++
++	regmap_field_force_write(top->vsync_pos_flag, 1);
++
++	//printk("v irq 4\n");
++	if (top->drm_device) {
++		drm_for_each_crtc(crtc, top->drm_device) {
++			drm_crtc_handle_vblank(crtc);
++			//spin_lock_irqsave(&crtc->dev->event_lock, flags);
++			//if (crtc->state && crtc->state->event) {
++			//	printk("send event! %px\n",crtc->state->event);
++			//	drm_crtc_send_vblank_event(crtc, crtc->state->event);
++			//	drm_crtc_vblank_put(crtc);
++			//	crtc->state->event = NULL;
++			//}
++			//spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
++		}
++	}
++
++	return IRQ_HANDLED;
++}
++
++static int mstar_top_bind(struct device *dev, struct device *master,
++			 void *data)
++{
++	struct mstar_top *top = dev_get_drvdata(dev);
++	struct drm_device *drm_device = data;
++	struct mstar_drv *drv = drm_device->dev_private;
++
++	top->drm_device = drm_device;
++	drv->top = top;
++
++	return 0;
++}
++
++static void mstar_top_unbind(struct device *dev, struct device *master,
++			    void *data)
++{
++	struct drm_device *drm_device = data;
++	struct mstar_drv *drv = drm_device->dev_private;
++
++	drv->top = NULL;
++}
++
++static const struct component_ops mstar_top_ops = {
++	.bind	= mstar_top_bind,
++	.unbind	= mstar_top_unbind,
++};
++
++void mstar_top_enable_vblank(struct mstar_top *top)
++{
++	regmap_field_write(top->vsync_pos_mask, 0);
++}
++
++void mstar_top_disable_vblank(struct mstar_top *top)
++{
++	regmap_field_write(top->vsync_pos_mask, 1);
++}
++
++static int mstar_top_probe(struct platform_device *pdev)
++{
++	const struct mstar_top_data *match_data;
++	struct device *dev = &pdev->dev;
++	struct regmap *regmap;
++	struct mstar_top *top;
++	void __iomem *base;
++	int irq, ret;
++
++	top = devm_kzalloc(dev, sizeof(*top), GFP_KERNEL);
++	if(!top){
++		return -ENOMEM;
++	}
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	regmap = devm_regmap_init_mmio(dev, base, &mstar_top_regmap_config);
++	if(IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	/*
++	 * Allocate the regmap fields before the IRQ handler can run: the vsync
++	 * handler writes vsync_pos_flag, so it must exist first. (The shared
++	 * handler could otherwise fire - from a co-registered device, or a
++	 * latched vsync - the instant devm_request_irq() returns, dereferencing
++	 * a NULL field and oopsing in hard-IRQ context.)
++	 */
++	top->reset = devm_regmap_field_alloc(dev, regmap, reset_field);
++	if (IS_ERR(top->reset))
++		return PTR_ERR(top->reset);
++	top->vsync_pos_flag = devm_regmap_field_alloc(dev, regmap, irq_vsync_pos_flag_field);
++	if (IS_ERR(top->vsync_pos_flag))
++		return PTR_ERR(top->vsync_pos_flag);
++	top->vsync_pos_mask = devm_regmap_field_alloc(dev, regmap, irq_vsync_pos_mask_field);
++	if (IS_ERR(top->vsync_pos_mask))
++		return PTR_ERR(top->vsync_pos_mask);
++
++	regmap_field_force_write(top->reset, 1);
++	mdelay(10);
++	regmap_field_force_write(top->reset, 0);
++
++	/*
++	 * Mask the vsync interrupt and clear any latched flag before registering
++	 * the handler, so it stays quiet until the CRTC enables vblank (and so a
++	 * pending vsync can't fire the handler before probe is done).
++	 */
++	regmap_field_write(top->vsync_pos_mask, 1);
++	regmap_field_force_write(top->vsync_pos_flag, 1);
++
++	irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
++	if (!irq)
++		return -ENODEV;
++
++	ret = devm_request_irq(&pdev->dev, irq, mstar_top_irq, IRQF_SHARED,
++		dev_name(&pdev->dev), top);
++	if (ret)
++		return ret;
++
++	//
++	struct clk *clk;
++	clk = devm_clk_get(dev, "sc_pixel");
++	if (IS_ERR(clk)) {
++		printk("failed to get clock\n");
++		return PTR_ERR(clk);
++	}
++
++	clk_prepare_enable(clk);
++
++	clk = devm_clk_get(dev, "disp_432");
++	clk_prepare_enable(clk);
++
++	clk = devm_clk_get(dev, "disp_216");
++	clk_prepare_enable(clk);
++
++	clk = devm_clk_get(dev, "hdmi");
++	clk_prepare_enable(clk);
++	//
++
++	dev_set_drvdata(dev, top);
++
++	return component_add(&pdev->dev, &mstar_top_ops);
++}
++
++static void mstar_top_remove(struct platform_device *pdev)
++{
++	component_del(&pdev->dev, &mstar_top_ops);
++}
++
++static const struct of_device_id mstar_top_dt_ids[] = {
++	{
++		.compatible = "sstar,ssd20xd-display-top",
++	},
++	{},
++};
++MODULE_DEVICE_TABLE(of, mstar_top_dt_ids);
++
++static struct platform_driver mstar_top_driver = {
++	.probe = mstar_top_probe,
++	.remove = mstar_top_remove,
++	.driver = {
++		   .name = DRIVER_NAME,
++		   .of_match_table = mstar_top_dt_ids,
++	},
++};
++module_platform_driver(mstar_top_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION(DRIVER_NAME);
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/gpu/drm/mstar/mstar_top.h b/drivers/gpu/drm/mstar/mstar_top.h
+new file mode 100644
+index 000000000..dedf0eb67
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_top.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#ifndef _MSTAR_TOP_H_
++#define _MSTAR_TOP_H_
++
++struct mstar_top {
++	struct drm_device *drm_device;
++	struct regmap_field *reset;
++	struct regmap_field *vsync_pos_flag;
++	struct regmap_field *vsync_pos_mask;
++	struct regmap_field *mace_src;
++};
++
++void mstar_top_enable_vblank(struct mstar_top *top);
++void mstar_top_disable_vblank(struct mstar_top *top);
++
++#endif /* _MSTAR_TOP_H_ */
+diff --git a/drivers/gpu/drm/mstar/mstar_ttl.c b/drivers/gpu/drm/mstar/mstar_ttl.c
+new file mode 100644
+index 000000000..00a18332b
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_ttl.c
+@@ -0,0 +1,66 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#include <drm/drm_simple_kms_helper.h>
++#include <drm/drm_of.h>
++#include <linux/of.h>
++
++struct mstar_ttl {
++	struct drm_encoder encoder;
++};
++
++int mstar_ttl_init(struct drm_device *drm, struct device_node *of_node)
++{
++	struct drm_bridge *bridge;
++	struct drm_panel *panel;
++	struct device_node *ep;
++	struct mstar_ttl *ttl;
++	int ret;
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	ep = of_graph_get_endpoint_by_regs(of_node, 0, 0);
++	if (!ep)
++		return -ENODEV;
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	ret = drm_of_find_panel_or_bridge(of_node, 0, 0, &panel, &bridge);
++	if (ret) {
++		of_node_put(ep);
++		return ret;
++	}
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	ttl = drmm_simple_encoder_alloc(drm, struct mstar_ttl, encoder, DRM_MODE_ENCODER_NONE);
++
++	if(IS_ERR(ttl))
++		return PTR_ERR(ttl);
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	ttl->encoder.possible_crtcs = 1;
++
++	if (!panel)
++		goto cleanup;
++
++	bridge = drm_panel_bridge_add_typed(panel,
++			DRM_MODE_CONNECTOR_Unknown);
++	if (IS_ERR(bridge))
++		return PTR_ERR(bridge);
++
++	ret = drm_bridge_attach(&ttl->encoder, bridge, NULL, 0);
++	if (!ret)
++		return 0;
++
++cleanup_panel:
++	if (panel)
++		drm_panel_bridge_remove(bridge);
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++cleanup:
++	drm_encoder_cleanup(&ttl->encoder);
++
++	return ret;
++}
+diff --git a/drivers/gpu/drm/mstar/mstar_ttl.h b/drivers/gpu/drm/mstar/mstar_ttl.h
+new file mode 100644
+index 000000000..98946f6dd
+--- /dev/null
++++ b/drivers/gpu/drm/mstar/mstar_ttl.h
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#ifndef MSTAR_TTL_H_
++#define MSTAR_TTL_H_
++
++int mstar_ttl_init(struct drm_device *drm, struct device_node *of_node);
++
++#endif /* MSTAR_MSTAR_TTL_H_ */
+diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
+index 7a520b4d6..026be582e 100644
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -1235,6 +1235,14 @@ config DRM_PANEL_SITRONIX_ST7701
+ 	  ST7701 controller for 480X864 LCD panels with MIPI/RGB/SPI
+ 	  system interfaces.
+ 
++config DRM_PANEL_MIYOO_MINI_FLIP
++	tristate "Miyoo Mini Flip panel"
++	depends on OF
++	depends on DRM_MIPI_DSI
++	depends on BACKLIGHT_CLASS_DEVICE
++	help
++	  Say Y here for the 752x560 MIPI-DSI panel of the Miyoo Mini Flip.
++
+ config DRM_PANEL_SITRONIX_ST7703
+ 	tristate "Sitronix ST7703 based MIPI touchscreen panels"
+ 	depends on OF
+diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
+index da5175909..1a9eaa5a6 100644
+--- a/drivers/gpu/drm/panel/Makefile
++++ b/drivers/gpu/drm/panel/Makefile
+@@ -120,6 +120,7 @@ obj-$(CONFIG_DRM_PANEL_SHARP_LS037V7DW01) += panel-sharp-ls037v7dw01.o
+ obj-$(CONFIG_DRM_PANEL_SHARP_LS043T1LE01) += panel-sharp-ls043t1le01.o
+ obj-$(CONFIG_DRM_PANEL_SHARP_LS060T1SX01) += panel-sharp-ls060t1sx01.o
+ obj-$(CONFIG_DRM_PANEL_SITRONIX_ST7701) += panel-sitronix-st7701.o
++obj-$(CONFIG_DRM_PANEL_MIYOO_MINI_FLIP) += panel-miyoo-mini-flip.o
+ obj-$(CONFIG_DRM_PANEL_SITRONIX_ST7703) += panel-sitronix-st7703.o
+ obj-$(CONFIG_DRM_PANEL_SITRONIX_ST7789V) += panel-sitronix-st7789v.o
+ obj-$(CONFIG_DRM_PANEL_SUMMIT) += panel-summit.o
+diff --git a/drivers/gpu/drm/panel/panel-miyoo-mini-flip.c b/drivers/gpu/drm/panel/panel-miyoo-mini-flip.c
+new file mode 100644
+index 000000000..5fa90ed2c
+--- /dev/null
++++ b/drivers/gpu/drm/panel/panel-miyoo-mini-flip.c
+@@ -0,0 +1,270 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * 752x560 MIPI-DSI panel of the Miyoo Mini Flip
++ *
++ * The boot loader switches it on. The first prepare leaves it as it is, with
++ * the picture on; later ones (after a blank or a suspend) reset the panel and
++ * send the commands the boot loader sends.
++ */
++
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/property.h>
++
++#include <drm/drm_connector.h>
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_modes.h>
++#include <drm/drm_panel.h>
++#include <drm/drm_probe_helper.h>
++
++/*
++ * After a blank or a suspend the panel has kept its power and, asleep, should
++ * have kept its registers too: waking it takes 0.12 s instead of the 0.65 s of
++ * a reset with all the commands. Off until seen on a console.
++ */
++static bool quick_wake;
++module_param(quick_wake, bool, 0644);
++MODULE_PARM_DESC(quick_wake, "wake the panel without a reset");
++
++struct mini_flip_panel {
++	struct drm_panel panel;
++	struct mipi_dsi_device *dsi;
++	struct gpio_desc *reset;
++	bool boot_on;
++	bool asleep;	/* put to sleep by us, all commands sent before */
++};
++
++/*
++ * H sync 4, back porch 100; V front porch 10, sync 4, back porch 6; total
++ * 950x580 at 60 Hz: the numbers the boot loader uses.
++ */
++static const struct drm_display_mode mini_flip_mode = {
++	.clock = 33060,
++	.hdisplay = 752,
++	.hsync_start = 752 + 94,
++	.hsync_end = 752 + 94 + 4,
++	.htotal = 950,
++	.vdisplay = 560,
++	.vsync_start = 560 + 10,
++	.vsync_end = 560 + 10 + 4,
++	.vtotal = 580,
++	.width_mm = 57,
++	.height_mm = 42,
++	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
++};
++
++static inline struct mini_flip_panel *to_mini_flip(struct drm_panel *panel)
++{
++	return container_of(panel, struct mini_flip_panel, panel);
++}
++
++static void mini_flip_init_sequence(struct mipi_dsi_multi_context *ctx)
++{
++	mipi_dsi_msleep(ctx, 40);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xc1, 0x31, 0x0a, 0x02, 0x02, 0x71,
++				     0x05, 0x03, 0x03, 0x5f, 0x10, 0x02);
++	mipi_dsi_msleep(ctx, 40);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xc1, 0x31, 0x0a, 0x02, 0x02, 0x71,
++				     0x05, 0x03, 0x03, 0x5f, 0x10, 0x02,
++				     0x11, 0x30, 0xff, 0xff, 0x7f, 0x09,
++				     0x0a, 0x00, 0x4f, 0x52, 0x00);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xc2, 0x03, 0x33, 0xe2, 0x82, 0x06,
++				     0x3e, 0x05, 0x10, 0x10, 0x88, 0x5a,
++				     0x5a, 0x5a, 0x5a);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xc3, 0x45, 0xea, 0x05, 0x0a, 0x00,
++				     0xd4, 0x3f, 0x22, 0x42, 0x52, 0x0a,
++				     0x12, 0x03, 0x00, 0x00, 0x15, 0x95,
++				     0x10, 0xc8, 0xf0, 0x0c, 0x0c, 0x40,
++				     0x00, 0x22, 0x22, 0x0c, 0x00, 0xac,
++				     0xca);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xc4, 0x0d, 0x00);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xcf, 0x47, 0x05, 0x0d, 0xa3, 0x77,
++				     0x26, 0x14, 0x94, 0x51, 0x33, 0x00,
++				     0x40, 0xfe, 0x41, 0xe0, 0x43, 0x43);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xc9, 0x88, 0x00, 0x00, 0x00, 0x00,
++				     0x00, 0x51, 0x51, 0x00, 0x10, 0x00,
++				     0x00, 0x00, 0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xd0, 0x13, 0x6a, 0xe8, 0x13, 0x20,
++				     0xa0, 0x02, 0x3b, 0x02, 0x07, 0x36,
++				     0x05, 0x11, 0x0a, 0x64, 0xf3, 0x43,
++				     0x61, 0x14, 0x03, 0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xd3, 0x00, 0x30, 0x3a, 0x3f, 0x41,
++				     0x44, 0x47, 0x45, 0x60, 0x5c, 0x5e,
++				     0x61, 0x63, 0x69, 0x73, 0x7f, 0x8a,
++				     0x97, 0xa6, 0xa1, 0xa8, 0xb5, 0xb7,
++				     0xb8, 0xc1, 0xbc, 0xb3, 0xba, 0xc3);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xd4, 0x00, 0x30, 0x3a, 0x3f, 0x41,
++				     0x44, 0x47, 0x45, 0x60, 0x5c, 0x5e,
++				     0x61, 0x63, 0x69, 0x73, 0x7f, 0x8a,
++				     0x97, 0xa6, 0xa1, 0xa8, 0xb5, 0xb7,
++				     0xb8, 0xc1, 0xbc, 0xb3, 0xba, 0xc3);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xd5, 0x60, 0x80, 0x82, 0x00, 0x44,
++				     0x64, 0x07, 0x07, 0x00, 0x07, 0x07,
++				     0x00, 0x06, 0x00, 0xf0, 0x14, 0x03,
++				     0x03, 0x03, 0x03, 0x08, 0x03, 0x03,
++				     0x00, 0x3e, 0x22, 0x06, 0x00, 0x00,
++				     0x00);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xd6, 0x10, 0x32, 0x54, 0x76, 0x98,
++				     0xba, 0xdc, 0xfe, 0x01, 0x83, 0x00,
++				     0x00, 0x07, 0x07, 0x00, 0x07, 0x07,
++				     0x00, 0x03, 0x03, 0x03, 0x03, 0x03,
++				     0x30, 0x1f, 0xff, 0x88, 0x88, 0x03);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xd7, 0x08, 0x04, 0x1f, 0x1f, 0x1f,
++				     0x1e, 0x00, 0x04, 0x0a, 0x1f, 0x1f,
++				     0x0c, 0x0e, 0x1f, 0x1f, 0x08, 0x1f,
++				     0x1f, 0x1d, 0x1e, 0x1f, 0x1f);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xd8, 0x09, 0x05, 0x1f, 0x1f, 0x1f,
++				     0x1e, 0x01, 0x05, 0x0b, 0x1f, 0x1f,
++				     0x0d, 0x0f, 0x1f, 0x1f, 0x09, 0x1f,
++				     0x1f, 0x1d, 0x1e, 0x1f, 0x1f);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xd9, 0x08, 0x04, 0x1f, 0x1f, 0x1f,
++				     0x1e, 0x00, 0x04, 0x0a, 0x1f, 0x1f,
++				     0x0c, 0x0e, 0x1f, 0x1f, 0x08, 0x1f,
++				     0x1f, 0x1d, 0x1e, 0x1f, 0x1f);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xdd, 0x09, 0x05, 0x1f, 0x1f, 0x1f,
++				     0x1e, 0x01, 0x05, 0x0b, 0x1f, 0x1f,
++				     0x0d, 0x0f, 0x1f, 0x1f, 0x09, 0x1f,
++				     0x1f, 0x1d, 0x1e, 0x1f, 0x1f);
++	mipi_dsi_dcs_write_seq_multi(ctx, 0xdf, 0x55, 0x55, 0x20, 0x00, 0x00,
++				     0xaa, 0x33, 0x33, 0x43, 0x44, 0x44,
++				     0x44, 0x44, 0x74, 0x77, 0x77, 0x5f,
++				     0x00);
++	mipi_dsi_dcs_exit_sleep_mode_multi(ctx);
++	mipi_dsi_msleep(ctx, 150);
++	mipi_dsi_dcs_set_display_on_multi(ctx);
++	mipi_dsi_msleep(ctx, 20);
++}
++
++static int mini_flip_prepare(struct drm_panel *panel)
++{
++	struct mini_flip_panel *flip = to_mini_flip(panel);
++	struct mipi_dsi_multi_context ctx = { .dsi = flip->dsi };
++
++	if (flip->boot_on) {
++		flip->boot_on = false;
++		return 0;
++	}
++
++	if (quick_wake && flip->asleep) {
++		flip->asleep = false;
++		mipi_dsi_dcs_exit_sleep_mode_multi(&ctx);
++		mipi_dsi_msleep(&ctx, 120);
++		mipi_dsi_dcs_set_display_on_multi(&ctx);
++		if (!ctx.accum_err)
++			return 0;
++		/* It did not answer: the long way */
++		ctx.accum_err = 0;
++	}
++	flip->asleep = false;
++
++	gpiod_set_value_cansleep(flip->reset, 0);
++	msleep(50);
++	gpiod_set_value_cansleep(flip->reset, 1);
++	msleep(150);
++	gpiod_set_value_cansleep(flip->reset, 0);
++	msleep(200);
++
++	mini_flip_init_sequence(&ctx);
++
++	return ctx.accum_err;
++}
++
++static int mini_flip_unprepare(struct drm_panel *panel)
++{
++	struct mini_flip_panel *flip = to_mini_flip(panel);
++	struct mipi_dsi_multi_context ctx = { .dsi = flip->dsi };
++
++	mipi_dsi_dcs_set_display_off_multi(&ctx);
++	mipi_dsi_msleep(&ctx, 20);
++	mipi_dsi_dcs_enter_sleep_mode_multi(&ctx);
++	mipi_dsi_msleep(&ctx, 120);
++	flip->asleep = !ctx.accum_err;
++
++	return ctx.accum_err;
++}
++
++static int mini_flip_get_modes(struct drm_panel *panel,
++			       struct drm_connector *connector)
++{
++	return drm_connector_helper_get_modes_fixed(connector, &mini_flip_mode);
++}
++
++static const struct drm_panel_funcs mini_flip_funcs = {
++	.prepare = mini_flip_prepare,
++	.unprepare = mini_flip_unprepare,
++	.get_modes = mini_flip_get_modes,
++};
++
++static int mini_flip_probe(struct mipi_dsi_device *dsi)
++{
++	struct device *dev = &dsi->dev;
++	struct mini_flip_panel *flip;
++	int ret;
++
++	flip = devm_drm_panel_alloc(dev, struct mini_flip_panel, panel,
++				    &mini_flip_funcs, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(flip))
++		return PTR_ERR(flip);
++
++	/* As it is: taking it to the reset level would switch the picture off */
++	flip->reset = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
++	if (IS_ERR(flip->reset))
++		return dev_err_probe(dev, PTR_ERR(flip->reset),
++				     "no reset gpio\n");
++	ret = gpiod_direction_output(flip->reset, 0);
++	if (ret)
++		return ret;
++
++	flip->dsi = dsi;
++	flip->boot_on = device_property_read_bool(dev, "miyoo,boot-on");
++	mipi_dsi_set_drvdata(dsi, flip);
++
++	dsi->lanes = 2;
++	dsi->format = MIPI_DSI_FMT_RGB888;
++	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE |
++			  MIPI_DSI_MODE_LPM;
++
++	/* The commands need the link in command mode first */
++	flip->panel.prepare_prev_first = true;
++
++	ret = drm_panel_of_backlight(&flip->panel);
++	if (ret)
++		return dev_err_probe(dev, ret, "no backlight\n");
++
++	drm_panel_add(&flip->panel);
++
++	ret = mipi_dsi_attach(dsi);
++	if (ret)
++		drm_panel_remove(&flip->panel);
++
++	return ret;
++}
++
++static void mini_flip_remove(struct mipi_dsi_device *dsi)
++{
++	struct mini_flip_panel *flip = mipi_dsi_get_drvdata(dsi);
++
++	mipi_dsi_detach(dsi);
++	drm_panel_remove(&flip->panel);
++}
++
++static const struct of_device_id mini_flip_of_match[] = {
++	{ .compatible = "miyoo,mini-flip-panel" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mini_flip_of_match);
++
++static struct mipi_dsi_driver mini_flip_driver = {
++	.probe = mini_flip_probe,
++	.remove = mini_flip_remove,
++	.driver = {
++		.name = "panel-miyoo-mini-flip",
++		.of_match_table = mini_flip_of_match,
++	},
++};
++module_mipi_dsi_driver(mini_flip_driver);
++
++MODULE_DESCRIPTION("Miyoo Mini Flip 752x560 DSI panel");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/gpu/drm/panel/panel-simple.c b/drivers/gpu/drm/panel/panel-simple.c
+index bf2e1dd88..5ff5f9938 100644
+--- a/drivers/gpu/drm/panel/panel-simple.c
++++ b/drivers/gpu/drm/panel/panel-simple.c
+@@ -6568,7 +6568,48 @@ static const struct panel_desc_dsi tsd_tst070wsbe_196c = {
+ 	.lanes = 4,
+ };
+ 
++static const struct drm_display_mode miyoo_mini_plus_panel_mode = {
++	/*
++	 * Sitronix ST7703 based 3.5" 640x480 panel. The vendor u-boot resets
++	 * and initialises it and leaves the DSI link running, like on the
++	 * Miyoo Mini, so this has to be exactly u-boot's timing:
++	 * H(hfp 98, hsw 20, hbp 22) V(vfp 17, vsw 5, vbp 13) at 60 Hz, so
++	 * htotal=780, vtotal=515 and 780 * 515 * 60 = 24.102 MHz.
++	 */
++	.clock = 24102,
++	.hdisplay = 640,
++	.hsync_start = 640 + 98,
++	.hsync_end = 640 + 98 + 20,
++	.htotal = 640 + 98 + 20 + 22,	/* 780 */
++	.vdisplay = 480,
++	.vsync_start = 480 + 17,
++	.vsync_end = 480 + 17 + 5,
++	.vtotal = 480 + 17 + 5 + 13,	/* 515 */
++	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
++};
++
++static const struct panel_desc_dsi miyoo_mini_plus_panel = {
++	.desc = {
++		.modes = &miyoo_mini_plus_panel_mode,
++		.num_modes = 1,
++		.bpc = 8,
++		.size = {
++			.width = 71,
++			.height = 53,
++		},
++		.connector_type = DRM_MODE_CONNECTOR_DSI,
++	},
++	/* 2 lanes, non-burst with sync pulses, as the vendor kernel reports */
++	.flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE,
++	.format = MIPI_DSI_FMT_RGB888,
++	.lanes = 2,
++};
++
+ static const struct of_device_id dsi_of_match[] = {
++	{
++		.compatible = "miyoo,mini-plus-panel",
++		.data = &miyoo_mini_plus_panel
++	},
+ 	{
+ 		.compatible = "auo,b080uan01",
+ 		.data = &auo_b080uan01

@@ -18,6 +18,7 @@
 #include <elf.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <link.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,7 +45,7 @@ static inline bool core_unsupported(const char *core)
 }
 
 /* File offset of virtual address addr (a PT_LOAD segment), 0 = none. */
-static inline off_t core_elf_offset(const Elf64_Phdr *ph, int count, Elf64_Addr addr)
+static inline off_t core_elf_offset(const ElfW(Phdr) *ph, int count, ElfW(Addr) addr)
 {
 	for (int i = 0; i < count; i++)
 		if (ph[i].p_type == PT_LOAD && addr >= ph[i].p_vaddr &&
@@ -69,14 +70,14 @@ static inline bool core_ports_only_library(const char *name)
 
 /* Every DT_NEEDED library of the core at path is in /lib or /usr/lib (the
  * dynamic loader's paths on nuubOS), and none is a ports-only one. A file
- * that is not a 64-bit ELF cannot be loaded either. */
+ * of the other word size cannot be loaded either. */
 static inline bool core_libraries_present(const char *path)
 {
-	Elf64_Ehdr eh;
-	Elf64_Phdr *ph = NULL;
-	Elf64_Dyn *dyn = NULL;
+	ElfW(Ehdr) eh;
+	ElfW(Phdr) *ph = NULL;
+	ElfW(Dyn) *dyn = NULL;
 	size_t ndyn = 0;
-	Elf64_Addr strtab = 0;
+	ElfW(Addr) strtab = 0;
 	off_t stroff = 0;
 	bool ok = false;
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -84,8 +85,8 @@ static inline bool core_libraries_present(const char *path)
 	if (fd < 0)
 		return false;
 	if (pread(fd, &eh, sizeof(eh), 0) != (ssize_t)sizeof(eh) ||
-	    memcmp(eh.e_ident, ELFMAG, SELFMAG) || eh.e_ident[EI_CLASS] != ELFCLASS64 ||
-	    eh.e_phentsize != sizeof(Elf64_Phdr) || !eh.e_phnum || eh.e_phnum > 64)
+	    memcmp(eh.e_ident, ELFMAG, SELFMAG) || eh.e_ident[EI_CLASS] != (sizeof(void *) == 8 ? ELFCLASS64 : ELFCLASS32) ||
+	    eh.e_phentsize != sizeof(ElfW(Phdr)) || !eh.e_phnum || eh.e_phnum > 64)
 		goto out;
 	ph = calloc(eh.e_phnum, sizeof(*ph));
 	if (!ph || pread(fd, ph, eh.e_phnum * sizeof(*ph), (off_t)eh.e_phoff) !=
@@ -94,7 +95,7 @@ static inline bool core_libraries_present(const char *path)
 	for (int i = 0; i < eh.e_phnum && !dyn; i++) {
 		if (ph[i].p_type != PT_DYNAMIC || ph[i].p_filesz > 64 * 1024)
 			continue;
-		ndyn = ph[i].p_filesz / sizeof(Elf64_Dyn);
+		ndyn = ph[i].p_filesz / sizeof(ElfW(Dyn));
 		dyn = malloc(ph[i].p_filesz + 1);
 		if (!dyn || pread(fd, dyn, ph[i].p_filesz, (off_t)ph[i].p_offset) !=
 			    (ssize_t)ph[i].p_filesz)

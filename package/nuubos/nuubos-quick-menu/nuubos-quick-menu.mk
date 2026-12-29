@@ -12,8 +12,10 @@ define NUUBOS_QUICK_MENU_INSTALL_SESSION
 endef
 NUUBOS_QUICK_MENU_POST_INSTALL_TARGET_HOOKS += NUUBOS_QUICK_MENU_INSTALL_SESSION
 
-# csrc/ (the small compositor); mesa3d for its headers only.
-NUUBOS_QUICK_MENU_DEPENDENCIES += host-python3 libdrm libxkbcommon mesa3d wayland
+# csrc/ (the small compositor); mesa3d for its headers only, on a console
+# with a 3D GPU.
+NUUBOS_QUICK_MENU_DEPENDENCIES += host-python3 libdrm libxkbcommon wayland \
+	$(if $(BR2_PACKAGE_MESA3D),mesa3d)
 define NUUBOS_QUICK_MENU_INSTALL_NOTICES
 	$(call NUUBOS_CARGO_NOTICES,nuubos-quick-menu,$(@D))
 endef

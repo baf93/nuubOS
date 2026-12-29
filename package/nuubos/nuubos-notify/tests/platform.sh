@@ -29,7 +29,7 @@ ck "another SoC: no battery, the TV on the second connector of card1" "none|card
 
 for d in "$ROOT"/board/nuubos/platform/*/; do
     c="$d/rootfs-overlay/usr/lib/nuubos/platform.conf"
-    ( . "$c" && for v in AUTO_CPU_MAX AUTO_GPU_MAX BATTERY_SAVER_CPU_MAX BATTERY_SAVER_GPU_MAX SCREEN_OFF_CPU_MAX GAME_CPU_STEPS THERMAL_K_PO THERMAL_K_PU POWER_KEY_IRQ; do
+    ( . "$c" && for v in AUTO_CPU_MAX AUTO_GPU_MAX BATTERY_SAVER_CPU_MAX BATTERY_SAVER_GPU_MAX SCREEN_OFF_CPU_MAX GAME_CPU_STEPS POWER_KEY_IRQ; do
         eval "[ -n \"\$$v\" ]" || { echo "no $v"; exit 1; }; done ) && echo "[PASS] $(basename "$d"): platform.conf" || { echo "[FAIL] $(basename "$d"): platform.conf"; FAIL=1; }
 done
 # In code, not in comments; tests and the diagnostics' register dumps apart.

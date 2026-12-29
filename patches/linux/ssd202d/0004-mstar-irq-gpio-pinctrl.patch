@@ -1,0 +1,4282 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] mstar: interrupts, GPIO, pins
+
+SigmaStar SSD202D (Miyoo Mini Flip, Mini Plus). Partly from linux-chenxing's work (Daniel Palmer and others, GPL-2.0), brought to 7.4; docs/dev/miniflip.md.
+
+diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
+index 55e428002..2601153cb 100644
+--- a/drivers/gpio/Kconfig
++++ b/drivers/gpio/Kconfig
+@@ -981,6 +981,23 @@ config GPIO_IDT3243X
+ 	  To compile this driver as a module, choose M here: the module will
+ 	  be called gpio-idt3243x.
+ 
++config GPIO_MSC313_PM
++	bool "MStar MSC313 PM GPIO support"
++	default y if ARCH_MSTARV7
++	depends on ARCH_MSTARV7
++	select GPIOLIB_IRQCHIP
++	help
++	  Say Y here to support PM GPIO on MStar MSC313 and later SoCs.
++
++config GPIO_SSD210
++	bool "SigmaStar SSD210 GPIO support"
++	default y if ARCH_MSTARV7
++	depends on (ARCH_MSTARV7 && MACH_PIONEER3) || COMPILE_TEST
++	select GPIOLIB_IRQCHIP
++	help
++	  Say Y here to support GPIO on the SigmaStar SSD210 and related
++	  SoCs.
++
+ endmenu
+ 
+ menu "Port-mapped I/O GPIO drivers"
+@@ -1521,6 +1538,16 @@ config GPIO_ELKHARTLAKE
+ 	  To compile this driver as a module, choose M here: the module will
+ 	  be called gpio-elkhartlake.
+ 
++config GPIO_IP6XXX
++	tristate "Injoinic IP6XXX PMIC GPIO"
++	depends on MFD_IP6XXX
++	select GPIO_GENERIC
++	help
++	  Say yes here to support the GPIO functionality of Injoinic's IP6XXX
++	  PMICs.
++
++	  If unsure, say N.
++
+ config GPIO_JANZ_TTL
+ 	tristate "Janz VMOD-TTL Digital IO Module"
+ 	depends on MFD_JANZ_CMODIO
+diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
+index 88f748846..a943b0044 100644
+--- a/drivers/gpio/Makefile
++++ b/drivers/gpio/Makefile
+@@ -88,6 +88,7 @@ obj-$(CONFIG_GPIO_ICH)			+= gpio-ich.o
+ obj-$(CONFIG_GPIO_IDIO_16)		+= gpio-idio-16.o
+ obj-$(CONFIG_GPIO_IDT3243X)		+= gpio-idt3243x.o
+ obj-$(CONFIG_GPIO_IMX_SCU)		+= gpio-imx-scu.o
++obj-$(CONFIG_GPIO_IP6XXX)		+= gpio-ip6xxx.o
+ obj-$(CONFIG_GPIO_IT87)			+= gpio-it87.o
+ obj-$(CONFIG_GPIO_IXP4XX)		+= gpio-ixp4xx.o
+ obj-$(CONFIG_GPIO_JANZ_TTL)		+= gpio-janz-ttl.o
+@@ -131,6 +132,7 @@ obj-$(CONFIG_GPIO_MPC5200)		+= gpio-mpc5200.o
+ obj-$(CONFIG_GPIO_MPC8XXX)		+= gpio-mpc8xxx.o
+ obj-$(CONFIG_GPIO_MPSSE)		+= gpio-mpsse.o
+ obj-$(CONFIG_GPIO_MSC313)		+= gpio-msc313.o
++obj-$(CONFIG_GPIO_MSC313_PM)		+= gpio-msc313-pm.o
+ obj-$(CONFIG_GPIO_MT7621)		+= gpio-mt7621.o
+ obj-$(CONFIG_GPIO_MVEBU)		+= gpio-mvebu.o
+ obj-$(CONFIG_GPIO_MXC)			+= gpio-mxc.o
+diff --git a/drivers/gpio/gpio-msc313-pm.c b/drivers/gpio/gpio-msc313-pm.c
+new file mode 100644
+index 000000000..0c5591aa4
+--- /dev/null
++++ b/drivers/gpio/gpio-msc313-pm.c
+@@ -0,0 +1,395 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2019 Daniel Palmer
++ */
++//TODO test interrupts still work!
++// SD interrupt is broken.
++
++#include <linux/platform_device.h>
++#include <linux/bitops.h>
++#include <linux/err.h>
++#include <linux/gpio/driver.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_device.h>
++#include <linux/of_irq.h>
++#include <linux/slab.h>
++#include <linux/irqchip.h>
++#include <dt-bindings/gpio/msc313-gpio-pm.h>
++
++#define DRIVER_NAME	"gpio-msc313-pm"
++
++#define BIT_OEN		BIT(0)
++#define BIT_OUT		BIT(1)
++#define BIT_IN		BIT(2)
++#define BIT_IRQ_MASK	BIT(4)
++#define BIT_IRQ_CLEAR	BIT(6)
++#define BIT_IRQ_TYPE	BIT(7)
++
++#define OFF_GPIO0	0x00
++#define OFF_GPIO1	0x04
++#define OFF_GPIO2	0x08
++#define OFF_GPIO3	0x0c
++#define OFF_GPIO4	0x10
++#define OFF_GPIO5	0x14
++#define OFF_GPIO6	0x18
++#define OFF_GPIO7	0x1c
++#define OFF_GPIO8	0x20
++#define OFF_IRIN	0x50
++#define OFF_SPI_CZ	0x60
++#define OFF_SPI_CK	0x64
++#define OFF_SPI_DI	0x68
++#define OFF_SPI_DO	0x6c
++#define OFF_SPI_HLD	0x114
++#define OFF_SD_CZ	0x11c
++#define OFF_LED0	0x128
++#define OFF_LED1	0x12c
++
++#define NAME_GPIO0	"pm_gpio0"
++#define NAME_GPIO2	"pm_gpio2"
++#define NAME_GPIO4	"pm_gpio4"
++#define NAME_GPIO5	"pm_gpio5"
++#define NAME_GPIO6	"pm_gpio6"
++#define NAME_GPIO8	"pm_gpio8"
++#define NAME_IRIN	"pm_irin"
++#define NAME_SPI_CZ	"pm_spi_cz"
++#define NAME_SPI_CK	"pm_spi_ck"
++#define NAME_SPI_DI	"pm_spi_di"
++#define NAME_SPI_DO	"pm_spi_do"
++#define NAME_SPI_HLD	"pm_spi_hld"
++#define NAME_SD_SDZ	"pm_sd_sdz"
++#define NAME_LED0	"pm_led0"
++#define NAME_LED1	"pm_led1"
++
++struct msc313_pm_gpio_data {
++	const char * const *names;
++	const unsigned int *offsets;
++	const unsigned int num;
++};
++
++#define CHIP_DATA(chipname) \
++	static const struct msc313_pm_gpio_data info_##chipname = \
++	{\
++		.names = chipname##_names,\
++		.offsets = chipname##_offsets,\
++		.num = ARRAY_SIZE(chipname##_offsets)\
++	}
++
++#ifdef CONFIG_MACH_INFINITY
++static const char * const msc313_names[] = {
++	NAME_GPIO4,
++	NAME_IRIN,
++	NAME_SD_SDZ
++};
++
++static const unsigned int msc313_offsets[] = {
++	OFF_GPIO4,
++	OFF_IRIN,
++	OFF_SD_CZ
++};
++
++CHIP_DATA(msc313);
++
++static const char * const ssd20xd_names[] = {
++	NAME_IRIN,
++	NAME_SD_SDZ,
++	NAME_LED0,
++	NAME_LED1,
++};
++
++static const unsigned int ssd20xd_offsets[] = {
++	OFF_IRIN,
++	OFF_SD_CZ,
++	OFF_LED0,
++	OFF_LED1,
++};
++
++CHIP_DATA(ssd20xd);
++#endif /* infinity */
++
++#ifdef CONFIG_MACH_MERCURY
++static const char * const ssc8336_names[] = {
++	NAME_GPIO0,
++	NAME_GPIO2,
++	NAME_GPIO4,
++	NAME_GPIO5,
++	NAME_GPIO6,
++	NAME_GPIO8,
++	NAME_SPI_DO,
++	NAME_SD_SDZ
++};
++
++static const unsigned int ssc8336_offsets[] = {
++	OFF_GPIO0,
++	OFF_GPIO2,
++	OFF_GPIO4,
++	OFF_GPIO5,
++	OFF_GPIO6,
++	OFF_GPIO8,
++	OFF_SPI_DO,
++	OFF_SD_CZ
++};
++
++CHIP_DATA(ssc8336);
++#endif /* mercury */
++
++struct msc313_pm_gpio {
++	struct device *dev;
++	spinlock_t lock;
++	void __iomem *base;
++	const struct msc313_pm_gpio_data *info;
++};
++
++static void msc313_pm_gpio_irq_eoi(struct irq_data *data)
++{
++	void __iomem *addr = data->chip_data;
++	u16 reg = readw_relaxed(addr);
++
++	reg |= BIT_IRQ_CLEAR;
++	writew_relaxed(reg, addr);
++	irq_chip_eoi_parent(data);
++};
++
++static void msc313_pm_gpio_irq_mask(struct irq_data *data)
++{
++	void __iomem *addr = data->chip_data;
++	u16 reg = readw_relaxed(addr);
++
++	reg |= BIT_IRQ_MASK;
++	writew_relaxed(reg, addr);
++	irq_chip_mask_parent(data);
++};
++
++static void msc313_pm_gpio_irq_unmask(struct irq_data *data)
++{
++	void __iomem *addr = data->chip_data;
++	u16 reg = readw_relaxed(addr);
++
++	reg &= ~BIT_IRQ_MASK;
++	writew_relaxed(reg, addr);
++	irq_chip_unmask_parent(data);
++}
++
++static int msc313_pm_gpio_irq_set_type(struct irq_data *data, unsigned int flow_type)
++{
++	void __iomem *addr = data->chip_data;
++	u16 reg = readw_relaxed(addr);
++
++	if (flow_type)
++		reg &= BIT_IRQ_TYPE;
++	else
++		reg |= BIT_IRQ_TYPE;
++
++	writew_relaxed(reg, addr);
++	return 0;
++}
++
++static struct irq_chip msc313_pm_gpio_irqchip = {
++	.name = "PM-GPIO",
++	.irq_eoi = msc313_pm_gpio_irq_eoi,
++	.irq_mask = msc313_pm_gpio_irq_mask,
++	.irq_unmask = msc313_pm_gpio_irq_unmask,
++	.irq_set_type = msc313_pm_gpio_irq_set_type,
++};
++
++static int msc313e_pm_gpio_set(struct gpio_chip *chip, unsigned offset, int value)
++{
++	struct msc313_pm_gpio *priv = gpiochip_get_data(chip);
++	void __iomem *addr = priv->base + priv->info->offsets[offset];
++	unsigned long flags;
++	u16 reg;
++
++	spin_lock_irqsave(&priv->lock, flags);
++	reg = readw_relaxed(addr);
++	if (value)
++		reg |= BIT_OUT;
++	else
++		reg &= ~BIT_OUT;
++	writew_relaxed(reg, addr);
++	spin_unlock_irqrestore(&priv->lock, flags);
++
++	return 0;
++}
++
++static int msc313e_pm_gpio_get(struct gpio_chip *chip, unsigned int offset)
++{
++	struct msc313_pm_gpio *priv = gpiochip_get_data(chip);
++	unsigned long flags;
++	u16 reg;
++
++	spin_lock_irqsave(&priv->lock, flags);
++	reg = readw_relaxed(priv->base + priv->info->offsets[offset]);
++	spin_unlock_irqrestore(&priv->lock, flags);
++
++	return reg & BIT_IN ? 1 : 0;
++}
++
++static int msc313e_pm_gpio_direction_input(struct gpio_chip *chip, unsigned int offset)
++{
++	struct msc313_pm_gpio *priv = gpiochip_get_data(chip);
++	void __iomem *addr = priv->base + priv->info->offsets[offset];
++	unsigned long flags;
++	u16 reg;
++
++	spin_lock_irqsave(&priv->lock, flags);
++	reg = readw_relaxed(addr);
++	reg |= BIT_OEN;
++	writew_relaxed(reg, addr);
++	spin_unlock_irqrestore(&priv->lock, flags);
++
++	return 0;
++}
++
++static int msc313e_pm_gpio_direction_output(struct gpio_chip *chip, unsigned int offset,
++					int value)
++{
++	struct msc313_pm_gpio *priv = gpiochip_get_data(chip);
++	void __iomem *addr = priv->base + priv->info->offsets[offset];
++	unsigned long flags;
++	u16 reg;
++
++	spin_lock_irqsave(&priv->lock, flags);
++	reg = readw_relaxed(addr);
++	reg &= ~BIT_OEN;
++	writew_relaxed(reg, addr);
++	spin_unlock_irqrestore(&priv->lock, flags);
++
++	return 0;
++}
++
++static int msc313e_pm_gpio_child_to_parent_hwirq(struct gpio_chip *chip,
++					     unsigned int child,
++					     unsigned int child_type,
++					     unsigned int *parent,
++					     unsigned int *parent_type)
++{
++	struct msc313_pm_gpio *priv = gpiochip_get_data(chip);
++
++	/* first two interrupts on the parent aren't gpio,
++	 * after that everything is the controller line number + 2.
++	 */
++	*parent_type = child_type;
++	*parent = (priv->info->offsets[child] >> 2) + 2;
++
++	return 0;
++}
++
++/*
++ * The parent interrupt controller only takes one cell that is the number
++ */
++static int msc313_pm_gpio_populate_parent_fwspec(struct gpio_chip *gc,
++						   union gpio_irq_fwspec *gfwspec,
++						   unsigned int parent_hwirq,
++						   unsigned int parent_type)
++{
++	struct irq_fwspec *fwspec = &gfwspec->fwspec;
++
++	fwspec->fwnode = gc->irq.parent_domain->fwnode;
++	fwspec->param_count = 1;
++	fwspec->param[0] = parent_hwirq;
++
++	return 0;
++}
++
++static int msc313_pm_gpio_probe(struct platform_device *pdev)
++{
++	const struct msc313_pm_gpio_data *match_data;
++	struct gpio_irq_chip *gpioirqchip;
++	struct irq_domain *parent_domain;
++	struct device_node *parent_node;
++	struct msc313_pm_gpio *priv;
++	struct gpio_chip *gpiochip;
++
++	match_data = of_device_get_match_data(&pdev->dev);
++	if (!match_data)
++		return -EINVAL;
++
++	parent_node = of_irq_find_parent(pdev->dev.of_node);
++	if (!parent_node)
++		return -ENODEV;
++
++	parent_domain = irq_find_host(parent_node);
++	if (!parent_domain)
++		return -ENODEV;
++
++	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	spin_lock_init(&priv->lock);
++	priv->dev = &pdev->dev;
++	priv->info = match_data;
++
++	platform_set_drvdata(pdev, priv);
++
++	priv->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(priv->base))
++		return PTR_ERR(priv->base);
++
++	gpiochip = devm_kzalloc(&pdev->dev, sizeof(*gpiochip), GFP_KERNEL);
++	if (!gpiochip)
++		return -ENOMEM;
++
++	gpiochip->label = DRIVER_NAME;
++	gpiochip->parent = &pdev->dev;
++	gpiochip->request = gpiochip_generic_request;
++	gpiochip->free = gpiochip_generic_free;
++	gpiochip->direction_input = msc313e_pm_gpio_direction_input;
++	gpiochip->get = msc313e_pm_gpio_get;
++	gpiochip->direction_output = msc313e_pm_gpio_direction_output;
++	gpiochip->set = msc313e_pm_gpio_set;
++	gpiochip->base = -1;
++	gpiochip->ngpio = priv->info->num;
++	gpiochip->names = priv->info->names;
++
++	gpioirqchip = &gpiochip->irq;
++	gpioirqchip->chip = &msc313_pm_gpio_irqchip;
++	gpioirqchip->fwnode = of_fwnode_handle(pdev->dev.of_node);
++	gpioirqchip->parent_domain = parent_domain;
++	gpioirqchip->child_to_parent_hwirq = msc313e_pm_gpio_child_to_parent_hwirq;
++	gpioirqchip->populate_parent_alloc_arg = msc313_pm_gpio_populate_parent_fwspec;
++	gpioirqchip->handler = handle_bad_irq;
++	gpioirqchip->default_type = IRQ_TYPE_NONE;
++
++	return devm_gpiochip_add_data(&pdev->dev, gpiochip, priv);
++}
++
++static const struct of_device_id msc313_pm_gpio_of_match[] = {
++#ifdef CONFIG_MACH_INFINITY
++	{
++		/* MSC313, MSC313e */
++		.compatible	= "mstar,msc313-gpio-pm",
++		.data		= &info_msc313,
++	},
++	{
++		/* SSD201, SSD202 */
++		.compatible	= "sstar,ssd20xd-gpio-pm",
++		.data		= &info_ssd20xd,
++	},
++#endif
++#ifdef CONFIG_MACH_PIONEER
++	{
++		/* SSD212 */
++		.compatible	= "sstar,ssd212-gpio-pm",
++		.data		= &info_msc313,
++	},
++#endif
++#ifdef CONFIG_MACH_MERCURY
++	{
++		/* SSC8336, SSC8336N */
++		.compatible	= "mstar,ssc8336-gpio-pm",
++		.data		= &info_ssc8336,
++	},
++#endif
++	{ }
++};
++
++static struct platform_driver msc313_pm_gpio_driver = {
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = msc313_pm_gpio_of_match,
++	},
++	.probe = msc313_pm_gpio_probe,
++};
++builtin_platform_driver(msc313_pm_gpio_driver);
+diff --git a/drivers/gpio/gpio-msc313.c b/drivers/gpio/gpio-msc313.c
+index 45227413d..b899a0ae6 100644
+--- a/drivers/gpio/gpio-msc313.c
++++ b/drivers/gpio/gpio-msc313.c
+@@ -11,12 +11,21 @@
+ #include <linux/platform_device.h>
+ #include <linux/property.h>
+ #include <linux/types.h>
++#include <linux/irq.h>
++#include <linux/irqdomain.h>
++#include <linux/pm.h>
++#include <linux/spinlock.h>
+ 
+ #include <dt-bindings/gpio/msc313-gpio.h>
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
+ 
+ #define DRIVER_NAME "gpio-msc313"
+ 
++static int msc313_gpio_populate_parent_fwspec(struct gpio_chip *, union gpio_irq_fwspec *,
++					      unsigned int, unsigned int);
++static int msc313e_gpio_child_to_parent_hwirq(struct gpio_chip *, unsigned int, unsigned int,
++					      unsigned int *, unsigned int *);
++
+ #define MSC313_GPIO_IN  BIT(0)
+ #define MSC313_GPIO_OUT BIT(4)
+ #define MSC313_GPIO_OEN BIT(5)
+@@ -194,13 +203,18 @@ struct msc313_gpio_data {
+ 	const char * const *names;
+ 	const unsigned int *offsets;
+ 	const unsigned int num;
++	int (*populate_parent_fwspec)(struct gpio_chip *, union gpio_irq_fwspec *, unsigned int, unsigned int);
++	int (*child_to_parent_hwirq)(struct gpio_chip*, unsigned int, unsigned int,
++			unsigned int*, unsigned int*);
+ };
+ 
+-#define MSC313_GPIO_CHIPDATA(_chip) \
++#define MSC313_GPIO_CHIPDATA(_chip, _populate_parent_fwspec, _child_to_parent_hwirq) \
+ static const struct msc313_gpio_data _chip##_data = { \
+ 	.names = _chip##_names, \
+ 	.offsets = _chip##_offsets, \
+ 	.num = ARRAY_SIZE(_chip##_offsets), \
++	.populate_parent_fwspec = _populate_parent_fwspec, \
++	.child_to_parent_hwirq = _child_to_parent_hwirq, \
+ }
+ 
+ #ifdef CONFIG_MACH_INFINITY
+@@ -220,7 +234,7 @@ static const unsigned int msc313_offsets[] = {
+ 	SPI0_OFFSETS,
+ };
+ 
+-MSC313_GPIO_CHIPDATA(msc313);
++MSC313_GPIO_CHIPDATA(msc313, msc313_gpio_populate_parent_fwspec, msc313e_gpio_child_to_parent_hwirq);
+ 
+ /*
+  * Unlike the msc313(e) the ssd20xd have a bunch of pins
+@@ -235,6 +249,8 @@ MSC313_GPIO_CHIPDATA(msc313);
+ #define SSD20XD_PINNAME_GPIO5		"gpio5"
+ #define SSD20XD_PINNAME_GPIO6		"gpio6"
+ #define SSD20XD_PINNAME_GPIO7		"gpio7"
++#define SSD20XD_PINNAME_GPIO8		"gpio8"
++#define SSD20XD_PINNAME_GPIO9		"gpio9"
+ #define SSD20XD_PINNAME_GPIO10		"gpio10"
+ #define SSD20XD_PINNAME_GPIO11		"gpio11"
+ #define SSD20XD_PINNAME_GPIO12		"gpio12"
+@@ -252,6 +268,8 @@ MSC313_GPIO_CHIPDATA(msc313);
+ 			   SSD20XD_PINNAME_GPIO5,  \
+ 			   SSD20XD_PINNAME_GPIO6,  \
+ 			   SSD20XD_PINNAME_GPIO7,  \
++			   SSD20XD_PINNAME_GPIO8,  \
++			   SSD20XD_PINNAME_GPIO9,  \
+ 			   SSD20XD_PINNAME_GPIO10, \
+ 			   SSD20XD_PINNAME_GPIO11, \
+ 			   SSD20XD_PINNAME_GPIO12, \
+@@ -269,6 +287,8 @@ MSC313_GPIO_CHIPDATA(msc313);
+ #define SSD20XD_GPIO_OFF_GPIO5 0x14
+ #define SSD20XD_GPIO_OFF_GPIO6 0x18
+ #define SSD20XD_GPIO_OFF_GPIO7 0x1c
++#define SSD20XD_GPIO_OFF_GPIO8 0x20
++#define SSD20XD_GPIO_OFF_GPIO9 0x24
+ #define SSD20XD_GPIO_OFF_GPIO10 0x28
+ #define SSD20XD_GPIO_OFF_GPIO11 0x2c
+ #define SSD20XD_GPIO_OFF_GPIO12 0x30
+@@ -286,6 +306,8 @@ MSC313_GPIO_CHIPDATA(msc313);
+ 			     SSD20XD_GPIO_OFF_GPIO5,  \
+ 			     SSD20XD_GPIO_OFF_GPIO6,  \
+ 			     SSD20XD_GPIO_OFF_GPIO7,  \
++			     SSD20XD_GPIO_OFF_GPIO8,  \
++			     SSD20XD_GPIO_OFF_GPIO9,  \
+ 			     SSD20XD_GPIO_OFF_GPIO10, \
+ 			     SSD20XD_GPIO_OFF_GPIO11, \
+ 			     SSD20XD_GPIO_OFF_GPIO12, \
+@@ -477,20 +499,71 @@ static const unsigned int ssd20xd_offsets[] = {
+ 	SSD20XD_GPIO_OFFSETS,
+ };
+ 
+-MSC313_GPIO_CHIPDATA(ssd20xd);
++static int ssd20xd_gpio_child_to_parent_hwirq(struct gpio_chip *, unsigned int,
++					     unsigned int, unsigned int*, unsigned int*);
++MSC313_GPIO_CHIPDATA(ssd20xd, gpiochip_populate_parent_fwspec_twocell, ssd20xd_gpio_child_to_parent_hwirq);
++#endif
++
++#ifdef CONFIG_MACH_MERCURY
++
++#define SR1_GPIO_NAMES			\
++	SSC8336_PINNAME_SR1_GPIO0,	\
++	SSC8336_PINNAME_SR1_GPIO1,	\
++	SSC8336_PINNAME_SR1_GPIO2,	\
++	SSC8336_PINNAME_SR1_GPIO3,	\
++	SSC8336_PINNAME_SR1_GPIO4
++
++#define OFF_SR1_GPIO0	0xb0
++#define OFF_SR1_GPIO1	0xb4
++#define OFF_SR1_GPIO2	0xb8
++#define OFF_SR1_GPIO3	0xbc
++#define OFF_SR1_GPIO4	0xc0
++
++#define SR1_GPIO_OFFSETS	\
++	OFF_SR1_GPIO0,		\
++	OFF_SR1_GPIO1,		\
++	OFF_SR1_GPIO2,		\
++	OFF_SR1_GPIO3,		\
++	OFF_SR1_GPIO4
++
++static const char *ssc8336_names[] = {
++	"unknown0",
++	FUART_NAMES,
++	SR1_GPIO_NAMES,
++	"lcd_de",
++	SPI0_NAMES,
++	SD_NAMES,
++};
++
++static unsigned ssc8336_offsets[] = {
++	0x130, // 70mai lcd rst
++	FUART_OFFSETS,
++	SR1_GPIO_OFFSETS,
++	0x16c, // LCD_DE - mirrorcam stndby?
++	SPI0_OFFSETS,
++	SD_OFFSETS,
++};
++
++MSC313_GPIO_CHIPDATA(ssc8336, msc313_gpio_populate_parent_fwspec, msc313e_gpio_child_to_parent_hwirq);
+ #endif
+ 
+ struct msc313_gpio {
++	spinlock_t lock;
+ 	void __iomem *base;
+ 	const struct msc313_gpio_data *gpio_data;
+ 	u8 *saved;
++	/* lines that want both edges, the parent only does one at a time */
++	unsigned long *both_edges;
+ };
+ 
+ static int msc313_gpio_set(struct gpio_chip *chip, unsigned int offset, int value)
+ {
+ 	struct msc313_gpio *gpio = gpiochip_get_data(chip);
+-	u8 gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
++	u8 gpioreg;
+ 
++	guard(spinlock_irqsave)(&gpio->lock);
++
++	gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
+ 	if (value)
+ 		gpioreg |= MSC313_GPIO_OUT;
+ 	else
+@@ -511,8 +584,11 @@ static int msc313_gpio_get(struct gpio_chip *chip, unsigned int offset)
+ static int msc313_gpio_direction_input(struct gpio_chip *chip, unsigned int offset)
+ {
+ 	struct msc313_gpio *gpio = gpiochip_get_data(chip);
+-	u8 gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
++	u8 gpioreg;
++
++	guard(spinlock_irqsave)(&gpio->lock);
+ 
++	gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
+ 	gpioreg |= MSC313_GPIO_OEN;
+ 	writeb_relaxed(gpioreg, gpio->base + gpio->gpio_data->offsets[offset]);
+ 
+@@ -522,8 +598,11 @@ static int msc313_gpio_direction_input(struct gpio_chip *chip, unsigned int offs
+ static int msc313_gpio_direction_output(struct gpio_chip *chip, unsigned int offset, int value)
+ {
+ 	struct msc313_gpio *gpio = gpiochip_get_data(chip);
+-	u8 gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
++	u8 gpioreg;
+ 
++	guard(spinlock_irqsave)(&gpio->lock);
++
++	gpioreg = readb_relaxed(gpio->base + gpio->gpio_data->offsets[offset]);
+ 	gpioreg &= ~MSC313_GPIO_OEN;
+ 	if (value)
+ 		gpioreg |= MSC313_GPIO_OUT;
+@@ -551,17 +630,59 @@ static void msc313_gpio_irq_unmask(struct irq_data *d)
+ }
+ 
+ /*
+- * The interrupt handling happens in the parent interrupt controller,
+- * we don't do anything here.
++ * Arm the parent for the edge that leaves the current level. The level can
++ * change in the meantime, so look again.
+  */
++static int msc313_gpio_irq_arm_both(struct irq_data *d)
++{
++	struct gpio_chip *gc = irq_data_get_irq_chip_data(d);
++	int tries = 4, level, ret;
++
++	do {
++		level = !!msc313_gpio_get(gc, d->hwirq);
++		ret = irq_chip_set_type_parent(d, level ? IRQ_TYPE_EDGE_FALLING :
++							  IRQ_TYPE_EDGE_RISING);
++		if (ret)
++			return ret;
++	} while (level != !!msc313_gpio_get(gc, d->hwirq) && --tries);
++
++	return 0;
++}
++
++static int msc313_gpio_irq_set_type(struct irq_data *d, unsigned int type)
++{
++	struct gpio_chip *gc = irq_data_get_irq_chip_data(d);
++	struct msc313_gpio *gpio = gpiochip_get_data(gc);
++
++	if (type == IRQ_TYPE_EDGE_BOTH) {
++		set_bit(d->hwirq, gpio->both_edges);
++		return msc313_gpio_irq_arm_both(d);
++	}
++
++	clear_bit(d->hwirq, gpio->both_edges);
++	return irq_chip_set_type_parent(d, type);
++}
++
++static void msc313_gpio_irq_ack(struct irq_data *d)
++{
++	struct gpio_chip *gc = irq_data_get_irq_chip_data(d);
++	struct msc313_gpio *gpio = gpiochip_get_data(gc);
++
++	irq_chip_ack_parent(d);
++	if (test_bit(d->hwirq, gpio->both_edges))
++		msc313_gpio_irq_arm_both(d);
++}
++
++/* The rest of the interrupt handling happens in the parent */
+ static const struct irq_chip msc313_gpio_irqchip = {
+ 	.name = "GPIO",
+ 	.irq_eoi = irq_chip_eoi_parent,
++	.irq_ack = msc313_gpio_irq_ack,
+ 	.irq_mask = msc313_gpio_irq_mask,
+ 	.irq_unmask = msc313_gpio_irq_unmask,
+-	.irq_set_type = irq_chip_set_type_parent,
++	.irq_set_type = msc313_gpio_irq_set_type,
+ 	.irq_set_affinity = irq_chip_set_affinity_parent,
+-	.flags = IRQCHIP_IMMUTABLE,
++	.flags = IRQCHIP_IMMUTABLE | IRQCHIP_SKIP_SET_WAKE | IRQCHIP_MASK_ON_SUSPEND,
+ 	GPIOCHIP_IRQ_RESOURCE_HELPERS,
+ };
+ 
+@@ -609,6 +730,39 @@ static int msc313e_gpio_child_to_parent_hwirq(struct gpio_chip *chip,
+ 	return -EINVAL;
+ }
+ 
++#ifdef CONFIG_MACH_INFINITY
++static int ssd20xd_gpio_child_to_parent_hwirq(struct gpio_chip *chip,
++					     unsigned int child,
++					     unsigned int child_type,
++					     unsigned int *parent,
++					     unsigned int *parent_type)
++{
++	struct msc313_gpio *priv = gpiochip_get_data(chip);
++	unsigned int offset = priv->gpio_data->offsets[child];
++
++	*parent_type = child_type;
++
++	/*
++	 * On the ssd20xd chips a lot more pins are interrupt enabled but it
++	 * still isn't a linear mapping and not all pins are wired up.
++	 */
++	if (offset >= SSD20XD_TTL_OFFSET_TTL0 && offset <= SSD20XD_TTL_OFFSET_TTL27){
++		*parent = ((offset - SSD20XD_TTL_OFFSET_TTL0) >> 2) + 4;
++		return 0;
++	}
++	else if (offset >= SSD20XD_GPIO_OFF_GPIO0 && offset <= SSD20XD_GPIO_OFF_GPIO14){
++		*parent = ((offset - SSD20XD_GPIO_OFF_GPIO0) >> 2) + 45;
++		return 0;
++	}
++	else if (offset >= OFF_FUART_RX && offset <= OFF_FUART_RTS){
++		*parent = ((offset - OFF_FUART_RX) >> 2) + 60;
++		return 0;
++	}
++
++	return -EINVAL;
++}
++#endif
++
+ static int msc313_gpio_probe(struct platform_device *pdev)
+ {
+ 	const struct msc313_gpio_data *match_data;
+@@ -635,12 +789,18 @@ static int msc313_gpio_probe(struct platform_device *pdev)
+ 	if (!gpio)
+ 		return -ENOMEM;
+ 
++	spin_lock_init(&gpio->lock);
++
+ 	gpio->gpio_data = match_data;
+ 
+ 	gpio->saved = devm_kcalloc(dev, gpio->gpio_data->num, sizeof(*gpio->saved), GFP_KERNEL);
+ 	if (!gpio->saved)
+ 		return -ENOMEM;
+ 
++	gpio->both_edges = devm_bitmap_zalloc(dev, match_data->num, GFP_KERNEL);
++	if (!gpio->both_edges)
++		return -ENOMEM;
++
+ 	gpio->base = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(gpio->base))
+ 		return PTR_ERR(gpio->base);
+@@ -667,9 +827,13 @@ static int msc313_gpio_probe(struct platform_device *pdev)
+ 	gpio_irq_chip_set_chip(gpioirqchip, &msc313_gpio_irqchip);
+ 	gpioirqchip->fwnode = dev_fwnode(dev);
+ 	gpioirqchip->parent_domain = parent_domain;
+-	gpioirqchip->child_to_parent_hwirq = msc313e_gpio_child_to_parent_hwirq;
+-	gpioirqchip->populate_parent_alloc_arg = msc313_gpio_populate_parent_fwspec;
+-	gpioirqchip->handler = handle_bad_irq;
++	gpioirqchip->child_to_parent_hwirq = match_data->child_to_parent_hwirq;
++	gpioirqchip->populate_parent_alloc_arg = match_data->populate_parent_fwspec;
++	/*
++	 * The parent sets its own when it allocates the line. Not handle_bad_irq:
++	 * that acks the line at once, before it has a parent.
++	 */
++	gpioirqchip->handler = handle_edge_irq;
+ 	gpioirqchip->default_type = IRQ_TYPE_NONE;
+ 
+ 	return devm_gpiochip_add_data(dev, gpiochip, gpio);
+@@ -685,6 +849,12 @@ static const struct of_device_id msc313_gpio_of_match[] = {
+ 		.compatible = "sstar,ssd20xd-gpio",
+ 		.data = &ssd20xd_data,
+ 	},
++#endif
++#ifdef CONFIG_MACH_MERCURY
++	{
++		.compatible = "mstar,ssc8336-gpio",
++		.data = &ssc8336_data,
++	},
+ #endif
+ 	{ }
+ };
+diff --git a/drivers/irqchip/Kconfig b/drivers/irqchip/Kconfig
+index ca915fca0..9eb4a8e2d 100644
+--- a/drivers/irqchip/Kconfig
++++ b/drivers/irqchip/Kconfig
+@@ -793,6 +793,17 @@ config MST_IRQ
+ 	help
+ 	  Support MStar Interrupt Controller.
+ 
++config SSD20XD_GPI
++	bool "SigmaStar SSD20xD GPIO Interrupt Controller"
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	default ARCH_MSTARV7
++	select IRQ_DOMAIN
++	select IRQ_DOMAIN_HIERARCHY
++	select REGMAP
++	help
++	  Support for the SigmaStar GPIO interrupt controller
++	  found in SSD201, SSD202D and others.
++
+ config WPCM450_AIC
+ 	bool "Nuvoton WPCM450 Advanced Interrupt Controller"
+ 	depends on ARCH_WPCM450
+@@ -852,4 +863,12 @@ config IRQCHIP_XILINX_SMMU_CSR
+ 	  ZynqMP-class platforms where a vendor CSR block mediates SMMU
+ 	  interrupts.
+ 
++config MSC313_PM_INTC
++	bool "MStar MSC313 PM Interrupt Controller"
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	select IRQ_DOMAIN
++	select IRQ_DOMAIN_HIERARCHY
++	help
++	  Support for the MStar/SigmaStar PM domain Interrupt Controller.
++
+ endmenu
+diff --git a/drivers/irqchip/Makefile b/drivers/irqchip/Makefile
+index 16a5fd126..507993049 100644
+--- a/drivers/irqchip/Makefile
++++ b/drivers/irqchip/Makefile
+@@ -136,3 +136,5 @@ obj-$(CONFIG_MCHP_EIC)			+= irq-mchp-eic.o
+ obj-$(CONFIG_SOPHGO_SG2042_MSI)		+= irq-sg2042-msi.o
+ obj-$(CONFIG_SUNPLUS_SP7021_INTC)	+= irq-sp7021-intc.o
+ obj-$(CONFIG_IRQCHIP_XILINX_SMMU_CSR)	+= irq-xilinx-smmu-csr.o
++obj-$(CONFIG_SSD20XD_GPI)		+= irq-ssd20xd-gpi.o
++obj-$(CONFIG_MSC313_PM_INTC)		+= irq-msc313-pm-intc.o irq-msc313-pm-wakeup.o
+diff --git a/drivers/irqchip/irq-msc313-pm-intc.c b/drivers/irqchip/irq-msc313-pm-intc.c
+new file mode 100644
+index 000000000..29a9e652f
+--- /dev/null
++++ b/drivers/irqchip/irq-msc313-pm-intc.c
+@@ -0,0 +1,136 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2020 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include <linux/platform_device.h>
++#include <linux/irq.h>
++#include <linux/irqchip.h>
++#include <linux/irqdomain.h>
++#include <linux/irqchip/chained_irq.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_irq.h>
++#include <linux/mfd/syscon.h>
++#include <linux/regmap.h>
++#include <linux/interrupt.h>
++
++#include <soc/mstar/pmsleep.h>
++
++#define NUM_IRQ		32
++#define REG_STATUS	0x0
++
++struct msc313_sleep_intc {
++	struct irq_domain *domain;
++	struct regmap *pmsleep;
++};
++
++static void msc313_sleep_intc_mask_irq(struct irq_data *data)
++{
++}
++
++static void msc313_sleep_intc_unmask_irq(struct irq_data *data)
++{
++}
++
++static void msc313_sleep_intc_irq_eoi(struct irq_data *data)
++{
++}
++
++static int msc313_sleep_intc_set_type_irq(struct irq_data *data, unsigned int flow_type)
++{
++	return 0;
++}
++
++static struct irq_chip msc313_pm_intc_chip = {
++	.name		= "PM-INTC",
++	.irq_mask	= msc313_sleep_intc_mask_irq,
++	.irq_unmask	= msc313_sleep_intc_unmask_irq,
++	.irq_eoi	= msc313_sleep_intc_irq_eoi,
++	.irq_set_type	= msc313_sleep_intc_set_type_irq,
++};
++
++static int msc313_sleep_intc_domain_map(struct irq_domain *domain,
++		unsigned int irq, irq_hw_number_t hw)
++{
++	struct msc313_sleep_intc *intc = domain->host_data;
++
++	irq_set_chip_and_handler(irq, &msc313_pm_intc_chip, handle_level_irq);
++	irq_set_chip_data(irq, intc);
++	irq_set_probe(irq);
++
++	return 0;
++}
++
++static const struct irq_domain_ops msc313_pm_intc_domain_ops = {
++	.xlate = irq_domain_xlate_twocell,
++	.map = msc313_sleep_intc_domain_map,
++};
++
++static irqreturn_t msc313_sleep_intc_chainedhandler(int irq, void *data)
++{
++	struct irq_domain *domain = data;
++	struct msc313_sleep_intc *intc = domain->host_data;
++	u32 status;
++	unsigned int hwirq, tmp;
++
++	regmap_read(intc->pmsleep, MSTAR_PMSLEEP_INTSTATUS + 4, &tmp);
++	status = tmp << 16;
++	regmap_read(intc->pmsleep, MSTAR_PMSLEEP_INTSTATUS, &tmp);
++	status |= tmp;
++
++	while (status) {
++		hwirq = __ffs(status);
++		generic_handle_domain_irq(intc->domain, hwirq);
++		status &= ~BIT(hwirq);
++	}
++
++	return IRQ_HANDLED;
++}
++
++static int msc313_pm_intc_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct msc313_sleep_intc *intc;
++	int ret, gicint;
++
++	intc = devm_kzalloc(dev, sizeof(*intc), GFP_KERNEL);
++	if (!intc)
++		return -ENOMEM;
++
++	intc->pmsleep = syscon_node_to_regmap(dev->parent->of_node);
++	if (IS_ERR(intc->pmsleep))
++		return PTR_ERR(intc->pmsleep);
++
++	gicint = of_irq_get(dev->of_node, 0);
++	if (gicint <= 0)
++		return gicint;
++
++	intc->domain = irq_domain_create_linear(of_fwnode_handle(dev->of_node), NUM_IRQ,
++			&msc313_pm_intc_domain_ops, intc);
++	if (!intc->domain)
++		return -ENOMEM;
++
++	ret = request_irq(gicint, msc313_sleep_intc_chainedhandler, IRQF_SHARED,
++					  "pmsleep", intc->domain);
++	if (ret) {
++		irq_domain_remove(intc->domain);
++		return ret;
++	}
++
++	return 0;
++}
++
++static const struct of_device_id msc313_pm_intc_of_match[] = {
++	{ .compatible = "mstar,msc313-pm-intc" },
++	{}
++};
++
++static struct platform_driver msc313_pm_intc_driver = {
++	.driver = {
++		.name = "MSC313 PM INTC",
++		.of_match_table	= msc313_pm_intc_of_match,
++	},
++	.probe = msc313_pm_intc_probe,
++};
++module_platform_driver(msc313_pm_intc_driver);
+diff --git a/drivers/irqchip/irq-msc313-pm-wakeup.c b/drivers/irqchip/irq-msc313-pm-wakeup.c
+new file mode 100644
+index 000000000..597d1bcf7
+--- /dev/null
++++ b/drivers/irqchip/irq-msc313-pm-wakeup.c
+@@ -0,0 +1,144 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2020 Daniel Palmer
++ */
++
++#include <linux/irq.h>
++#include <linux/irqchip.h>
++#include <linux/irqdomain.h>
++#include <linux/irqchip/chained_irq.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_irq.h>
++#include <linux/mfd/syscon.h>
++#include <linux/regmap.h>
++#include <linux/interrupt.h>
++
++#include <soc/mstar/pmsleep.h>
++
++#define NUM_IRQ		8
++
++static struct reg_field mask_field = REG_FIELD(MSTAR_PMSLEEP_WAKEUPSOURCE, 0, 7);
++static struct reg_field type_field = REG_FIELD(MSTAR_PMSLEEP_REG24, 0, 7);
++static struct reg_field status_field = REG_FIELD(MSTAR_PMSLEEP_WAKEINT_STATUS, 0, 7);
++
++struct msc313_sleep_intc {
++	struct regmap_field *mask;
++	struct regmap_field *type;
++	struct regmap_field *status;
++};
++
++static void msc313_pm_wakeup_intc_mask_irq(struct irq_data *data)
++{
++	struct msc313_sleep_intc *intc = irq_data_get_irq_chip_data(data);
++
++	regmap_field_update_bits(intc->mask, 1 << data->hwirq, ~0);
++}
++
++static void msc313_pm_wakeup_intc_unmask_irq(struct irq_data *data)
++{
++	struct msc313_sleep_intc *intc = irq_data_get_irq_chip_data(data);
++
++	regmap_field_update_bits(intc->mask, 1 << data->hwirq, 0);
++}
++
++static void msc313_pm_wakeup_intc_irq_eoi(struct irq_data *data)
++{
++}
++
++static int msc313_pm_wakeup_intc_set_type_irq(struct irq_data *data,
++		unsigned int flow_type)
++{
++	return 0;
++}
++
++static struct irq_chip msc313_pm_wakeup_intc_chip = {
++	.name		= "PM-WAKEUP",
++	.irq_mask	= msc313_pm_wakeup_intc_mask_irq,
++	.irq_unmask	= msc313_pm_wakeup_intc_unmask_irq,
++	.irq_eoi	= msc313_pm_wakeup_intc_irq_eoi,
++	.irq_set_type	= msc313_pm_wakeup_intc_set_type_irq,
++	.flags		= IRQCHIP_SKIP_SET_WAKE | IRQCHIP_MASK_ON_SUSPEND,
++};
++
++static irqreturn_t msc313_pm_wakeup_intc_chainedhandler(int irq, void *data)
++{
++	struct irq_domain *domain = data;
++	struct msc313_sleep_intc *intc = domain->host_data;
++	unsigned int hwirq, status;
++
++	regmap_field_read(intc->status, &status);
++	printk("wakeupint %x\n", status);
++
++	while (status) {
++		hwirq = __ffs(status);
++		generic_handle_domain_irq(domain, hwirq);
++		status &= ~BIT(hwirq);
++	}
++
++	return IRQ_HANDLED;
++}
++
++static int msc313_pm_wakeup_intc_domain_map(struct irq_domain *domain,
++		unsigned int irq, irq_hw_number_t hw)
++{
++	struct msc313_sleep_intc *intc = domain->host_data;
++
++	irq_set_chip_and_handler(irq, &msc313_pm_wakeup_intc_chip, handle_level_irq);
++	irq_set_chip_data(irq, intc);
++	irq_set_probe(irq);
++
++	return 0;
++}
++
++static const struct irq_domain_ops msc313_pm_wakeup_intc_domain_ops = {
++	.xlate = irq_domain_xlate_twocell,
++	.map = msc313_pm_wakeup_intc_domain_map,
++};
++
++static int __init msc313_pm_wakeup_intc_of_init(struct device_node *node,
++				   struct device_node *parent)
++{
++	int ret = 0, irq;
++	struct regmap *pmsleep;
++	struct msc313_sleep_intc *intc;
++	struct irq_domain *domain;
++
++	irq = of_irq_get(node, 0);
++	if (irq <= 0)
++		return irq;
++
++	pmsleep = syscon_regmap_lookup_by_phandle(node, "mstar,pmsleep");
++	if (IS_ERR(pmsleep))
++		return PTR_ERR(pmsleep);
++
++	intc = kzalloc(sizeof(*intc), GFP_KERNEL);
++	if (!intc)
++		return -ENOMEM;
++
++	intc->mask = regmap_field_alloc(pmsleep, mask_field);
++	intc->type = regmap_field_alloc(pmsleep, type_field);
++	intc->status = regmap_field_alloc(pmsleep, status_field);
++
++	/* The masks survive deep sleep so clear them. */
++	regmap_field_write(intc->mask, ~0);
++
++	domain = irq_domain_create_linear(of_fwnode_handle(node), NUM_IRQ,
++			&msc313_pm_wakeup_intc_domain_ops, intc);
++	if (!domain) {
++		ret = -ENOMEM;
++		goto out_free;
++	}
++
++	request_irq(irq, msc313_pm_wakeup_intc_chainedhandler, IRQF_SHARED,
++				"pmsleep", domain);
++
++	return 0;
++
++out_free:
++	kfree(intc);
++	return ret;
++}
++
++IRQCHIP_DECLARE(mstar_msc313_pm_wakeup_intc, "mstar,msc313-pm-wakeup-intc",
++		msc313_pm_wakeup_intc_of_init);
+diff --git a/drivers/irqchip/irq-ssd20xd-gpi.c b/drivers/irqchip/irq-ssd20xd-gpi.c
+new file mode 100644
+index 000000000..effc5d50f
+--- /dev/null
++++ b/drivers/irqchip/irq-ssd20xd-gpi.c
+@@ -0,0 +1,212 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2021 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include <linux/platform_device.h>
++#include <linux/irq.h>
++#include <linux/irqchip.h>
++#include <linux/irqdomain.h>
++#include <linux/irqchip/chained_irq.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_irq.h>
++#include <linux/mfd/syscon.h>
++#include <linux/regmap.h>
++#include <linux/interrupt.h>
++
++#define NUM_IRQ		76
++#define IRQS_PER_REG	16
++#define STRIDE		4
++
++#define REG_MASK	0x0
++#define REG_ACK		0x28
++#define REG_TYPE	0x40
++#define REG_STATUS	0xc0
++
++struct ssd20xd_gpi {
++	struct regmap *regmap;
++	struct irq_domain *domain;
++};
++
++#define REG_OFFSET(_hwirq) ((hwirq >> 4) * STRIDE)
++#define BIT_OFFSET(_hwirq) (1 << (hwirq & 0xf))
++
++static void ssd20xd_gpi_mask_irq(struct irq_data *data)
++{
++	irq_hw_number_t hwirq = irqd_to_hwirq(data);
++	struct ssd20xd_gpi *gpi = irq_data_get_irq_chip_data(data);
++	int offset_reg = REG_OFFSET(hwirq);
++	int offset_bit = BIT_OFFSET(hwirq);
++
++	regmap_update_bits(gpi->regmap, REG_MASK + offset_reg, offset_bit, offset_bit);
++}
++
++static void ssd20xd_gpi_unmask_irq(struct irq_data *data)
++{
++	irq_hw_number_t hwirq = irqd_to_hwirq(data);
++	struct ssd20xd_gpi *gpi = irq_data_get_irq_chip_data(data);
++	int offset_reg = REG_OFFSET(hwirq);
++	int offset_bit = BIT_OFFSET(hwirq);
++
++	regmap_update_bits(gpi->regmap, REG_MASK + offset_reg, offset_bit, 0);
++
++	/* When unmasking a spurious interrupt is generated so ack it */
++	regmap_update_bits_base(gpi->regmap, REG_ACK + offset_reg,
++			offset_bit, offset_bit, NULL, false, true);
++}
++
++static void ssd20xd_gpi_irq_ack(struct irq_data *data)
++{
++	struct ssd20xd_gpi *gpi = irq_data_get_irq_chip_data(data);
++	irq_hw_number_t hwirq = irqd_to_hwirq(data);
++	int offset_reg = REG_OFFSET(hwirq);
++	int offset_bit = BIT_OFFSET(hwirq);
++
++	regmap_update_bits_base(gpi->regmap, REG_ACK + offset_reg,
++			offset_bit, offset_bit, NULL, false, true);
++}
++
++static int ssd20xd_gpi_set_type_irq(struct irq_data *data, unsigned int flow_type)
++{
++	irq_hw_number_t hwirq = irqd_to_hwirq(data);
++	struct ssd20xd_gpi *gpi = irq_data_get_irq_chip_data(data);
++	int offset_reg = REG_OFFSET(hwirq);
++	int offset_bit = BIT_OFFSET(hwirq);
++
++	switch (flow_type) {
++	case IRQ_TYPE_EDGE_FALLING:
++		regmap_update_bits(gpi->regmap, REG_TYPE + offset_reg, offset_bit, offset_bit);
++		break;
++	case IRQ_TYPE_EDGE_RISING:
++		regmap_update_bits(gpi->regmap, REG_TYPE + offset_reg, offset_bit, 0);
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static struct irq_chip ssd20xd_gpi_chip = {
++	.name		= "GPI",
++	.irq_mask	= ssd20xd_gpi_mask_irq,
++	.irq_unmask	= ssd20xd_gpi_unmask_irq,
++	.irq_ack	= ssd20xd_gpi_irq_ack,
++	.irq_set_type	= ssd20xd_gpi_set_type_irq,
++};
++
++static int ssd20xd_gpi_domain_alloc(struct irq_domain *domain, unsigned int virq,
++				    unsigned int nr_irqs, void *arg)
++{
++	struct ssd20xd_gpi *intc = domain->host_data;
++	struct irq_fwspec *fwspec = arg;
++	int i;
++
++	for (i = 0; i < nr_irqs; i++)
++		irq_domain_set_info(domain, virq + i, fwspec->param[0] + i,
++				&ssd20xd_gpi_chip, intc, handle_edge_irq, NULL, NULL);
++
++	return 0;
++}
++
++static void ssd20xd_gpi_domain_free(struct irq_domain *domain, unsigned int virq,
++				    unsigned int nr_irqs)
++{
++	int i;
++
++	for (i = 0; i < nr_irqs; i++) {
++		struct irq_data *d = irq_domain_get_irq_data(domain, virq + i);
++
++		irq_set_handler(virq + i, NULL);
++		irq_domain_reset_irq_data(d);
++	}
++}
++
++static const struct irq_domain_ops ssd20xd_gpi_domain_ops = {
++	.alloc = ssd20xd_gpi_domain_alloc,
++	.free = ssd20xd_gpi_domain_free,
++};
++
++static const struct regmap_config ssd20xd_gpi_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++	.use_raw_spinlock = true,
++};
++
++static void ssd20xd_gpi_chainedhandler(struct irq_desc *desc)
++{
++	struct ssd20xd_gpi *intc = irq_desc_get_handler_data(desc);
++	struct irq_chip *chip = irq_desc_get_chip(desc);
++	unsigned int irqbit, hwirq, status;
++	int i;
++
++	chained_irq_enter(chip, desc);
++
++	for (i = 0; i < NUM_IRQ / IRQS_PER_REG; i++) {
++		int offset_reg = STRIDE * i;
++		int offset_irq = IRQS_PER_REG * i;
++
++		regmap_read(intc->regmap, REG_STATUS + offset_reg, &status);
++
++		while (status) {
++			irqbit = __ffs(status);
++			hwirq = offset_irq + irqbit;
++			generic_handle_domain_irq(intc->domain, hwirq);
++			status &= ~BIT(irqbit);
++		}
++	}
++
++	chained_irq_exit(chip, desc);
++}
++
++static int ssd20xd_gpi_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct ssd20xd_gpi *intc;
++	void __iomem *base;
++	int irq;
++
++	intc = devm_kzalloc(dev, sizeof(*intc), GFP_KERNEL);
++	if (!intc)
++		return -ENOMEM;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (!base)
++		return -ENODEV;
++
++	intc->regmap = devm_regmap_init_mmio(dev, base, &ssd20xd_gpi_regmap_config);
++	if (IS_ERR(intc->regmap))
++		return PTR_ERR(intc->regmap);
++
++	intc->domain = irq_domain_create_linear(of_fwnode_handle(dev->of_node), NUM_IRQ, &ssd20xd_gpi_domain_ops, intc);
++	if (!intc->domain)
++		return -ENOMEM;
++
++	irq = of_irq_get(dev->of_node, 0);
++	if (irq <= 0) {
++		irq_domain_remove(intc->domain);
++		return irq;
++	}
++
++	irq_set_chained_handler_and_data(irq, ssd20xd_gpi_chainedhandler,
++			intc);
++
++	return 0;
++}
++
++static const struct of_device_id ssd20xd_of_match[] = {
++	{ .compatible = "sstar,ssd20xd-gpi" },
++	{}
++};
++
++static struct platform_driver ssd20xd_gpi_driver = {
++	.driver = {
++		.name = "SSD20XD GPI",
++		.of_match_table	= ssd20xd_of_match,
++	},
++	.probe = ssd20xd_gpi_probe,
++};
++
++module_platform_driver(ssd20xd_gpi_driver);
+diff --git a/drivers/pinctrl/Kconfig b/drivers/pinctrl/Kconfig
+index dc7138302..3b7296648 100644
+--- a/drivers/pinctrl/Kconfig
++++ b/drivers/pinctrl/Kconfig
+@@ -748,5 +748,6 @@ source "drivers/pinctrl/ultrarisc/Kconfig"
+ source "drivers/pinctrl/uniphier/Kconfig"
+ source "drivers/pinctrl/visconti/Kconfig"
+ source "drivers/pinctrl/vt8500/Kconfig"
++source "drivers/pinctrl/mstar/Kconfig"
+ 
+ endif
+diff --git a/drivers/pinctrl/Makefile b/drivers/pinctrl/Makefile
+index ce0825f4f..b290bebec 100644
+--- a/drivers/pinctrl/Makefile
++++ b/drivers/pinctrl/Makefile
+@@ -103,3 +103,4 @@ obj-$(CONFIG_PINCTRL_ULTRARISC)	+= ultrarisc/
+ obj-$(CONFIG_PINCTRL_UNIPHIER)	+= uniphier/
+ obj-$(CONFIG_PINCTRL_VISCONTI)	+= visconti/
+ obj-$(CONFIG_PINCTRL_WMT)	+= vt8500/
++obj-y				+= mstar/
+diff --git a/drivers/pinctrl/mstar/Kconfig b/drivers/pinctrl/mstar/Kconfig
+new file mode 100644
+index 000000000..64c6d3817
+--- /dev/null
++++ b/drivers/pinctrl/mstar/Kconfig
+@@ -0,0 +1,30 @@
++config PINCTRL_MSTAR
++	bool
++	select GENERIC_PINMUX_FUNCTIONS
++	select GENERIC_PINCTRL_GROUPS
++	select GENERIC_PINCONF
++
++config PINCTRL_MSC313_PM
++	bool "Pinctrl driver for the Mstar MSC313 PM pinctrl"
++	depends on OF && (ARCH_MSTARV7 || COMPILE_TEST)
++	select REGMAP_MMIO
++	select PINCTRL_MSTAR
++	default ARCH_MSTARV7
++	help
++	  This adds support for the PM area pin controller on
++	  the MStar MSC313 and later MStar and SigmaStar ARMv7
++	  SoCs.
++
++config PINCTRL_MSC313
++	bool "Pinctrl driver for the Mstar MSC313"
++	depends on OF && (ARCH_MSTARV7 || COMPILE_TEST)
++	select REGMAP_MMIO
++	select PINCTRL_MSTAR
++	default ARCH_MSTARV7
++
++config PINCTRL_SSD210
++	bool "Pinctrl driver for the SigmaStar SSD210"
++	depends on OF && (ARCH_MSTARV7 || COMPILE_TEST)
++	select REGMAP_MMIO
++	select PINCTRL_MSTAR
++	default ARCH_MSTARV7
+diff --git a/drivers/pinctrl/mstar/Makefile b/drivers/pinctrl/mstar/Makefile
+new file mode 100644
+index 000000000..68d3b575e
+--- /dev/null
++++ b/drivers/pinctrl/mstar/Makefile
+@@ -0,0 +1,4 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_PINCTRL_MSTAR) += pinctrl-mstar.o
++obj-$(CONFIG_PINCTRL_MSC313_PM) += pinctrl-msc313-pm.o
++obj-$(CONFIG_PINCTRL_MSC313) += pinctrl-msc313.o
+diff --git a/drivers/pinctrl/mstar/pinctrl-msc313-msc313.h b/drivers/pinctrl/mstar/pinctrl-msc313-msc313.h
+new file mode 100644
+index 000000000..2c08e137b
+--- /dev/null
++++ b/drivers/pinctrl/mstar/pinctrl-msc313-msc313.h
+@@ -0,0 +1,186 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Chip data for MSC313 and MSC313e
++ */
++
++#ifndef DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_MSC313_H_
++#define DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_MSC313_H_
++
++#ifdef CONFIG_MACH_INFINITY
++/* msc313/msc313e */
++/* pinctrl pins */
++static struct pinctrl_pin_desc msc313_pins[] = {
++	MSC313_COMMON_PIN(ETH_RN),
++	MSC313_COMMON_PIN(ETH_RP),
++	MSC313_COMMON_PIN(ETH_TN),
++	MSC313_COMMON_PIN(ETH_TP),
++	MSC313_COMMON_PIN(FUART_RX),
++	MSC313_COMMON_PIN(FUART_TX),
++	MSC313_COMMON_PIN(FUART_CTS),
++	MSC313_COMMON_PIN(FUART_RTS),
++	MSC313_COMMON_PIN(I2C1_SCL),
++	MSC313_COMMON_PIN(I2C1_SDA),
++	PINCTRL_PIN(PIN_MSC313_SR_IO2,	"sr_io2"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO3,	"sr_io3"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO4,	"sr_io4"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO5,	"sr_io5"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO6,	"sr_io6"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO7,	"sr_io7"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO8,	"sr_io8"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO9,	"sr_io9"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO10,	"sr_io10"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO11,	"sr_io11"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO12,	"sr_io12"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO13,	"sr_io13"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO14,	"sr_io14"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO15,	"sr_io15"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO16,	"sr_io16"),
++	PINCTRL_PIN(PIN_MSC313_SR_IO17,	"sr_io17"),
++	MSC313_COMMON_PIN(SPI0_CZ),
++	MSC313_COMMON_PIN(SPI0_CK),
++	MSC313_COMMON_PIN(SPI0_DI),
++	MSC313_COMMON_PIN(SPI0_DO),
++	MSC313_COMMON_PIN(SD_CLK),
++	MSC313_COMMON_PIN(SD_CMD),
++	MSC313_COMMON_PIN(SD_D0),
++	MSC313_COMMON_PIN(SD_D1),
++	MSC313_COMMON_PIN(SD_D2),
++	MSC313_COMMON_PIN(SD_D3),
++	MSC313_COMMON_PIN(USB_DM),
++	MSC313_COMMON_PIN(USB_DP),
++};
++
++/* mux pin groupings */
++/* eth */
++static const int msc313_eth_mode1_pins[] = {
++	PIN_MSC313_ETH_RN,
++	PIN_MSC313_ETH_RP,
++	PIN_MSC313_ETH_TN,
++	PIN_MSC313_ETH_TP,
++};
++/* fuart */
++static const int msc313_fuart_mode1_pins[] = {
++	PIN_MSC313_FUART_RX,
++	PIN_MSC313_FUART_TX,
++	PIN_MSC313_FUART_CTS,
++	PIN_MSC313_FUART_RTS,
++};
++static const int msc313_fuart_mode1_nocts_pins[] = {
++	PIN_MSC313_FUART_RX,
++	PIN_MSC313_FUART_TX,
++	PIN_MSC313_FUART_RTS,
++};
++/* uart1 */
++static const int msc313_uart1_mode2_pins[] = {
++	PIN_MSC313_FUART_CTS,
++	PIN_MSC313_FUART_RTS,
++};
++/* i2c1 */
++static const int msc313_i2c1_mode1_pins[] = {
++	PIN_MSC313_I2C1_SCL,
++	PIN_MSC313_I2C1_SDA,
++};
++/* spi0 */
++static const int msc313_spi0_mode1_pins[] = {
++	PIN_MSC313_SPI0_CZ,
++	PIN_MSC313_SPI0_CK,
++	PIN_MSC313_SPI0_DI,
++	PIN_MSC313_SPI0_DO,
++};
++static const int msc313_spi0_mode3_pins[] = {
++	PIN_MSC313_FUART_RX,
++	PIN_MSC313_FUART_TX,
++	PIN_MSC313_FUART_CTS,
++	PIN_MSC313_FUART_RTS,
++};
++/* pwm0 */
++static const int msc313_pwm0_mode3_pins[] = {
++	PIN_MSC313_FUART_RX,
++};
++
++/* pwm1 */
++static const int msc313_pwm1_mode3_pins[] = {
++	PIN_MSC313_FUART_TX,
++};
++
++/* pwm2 */
++static const int msc313_pwm2_mode2_pins[] = {
++	PIN_MSC313_FUART_CTS,
++};
++/* pwm3 */
++static const int msc313_pwm3_mode2_pins[] = {
++	PIN_MSC313_FUART_RTS,
++};
++/* pwm4 */
++static const int msc313_pwm4_mode2_pins[] = {
++	PIN_MSC313_SPI0_CZ,
++};
++/* pwm5 */
++static const int msc313_pwm5_mode2_pins[] = {
++	PIN_MSC313_SPI0_CK,
++};
++/* pwm 6 */
++static const int msc313_pwm6_mode2_pins[] = {
++	PIN_MSC313_SPI0_DI,
++};
++/* pwm 7*/
++static const int msc313_pwm7_mode2_pins[] = {
++	PIN_MSC313_SPI0_DO,
++};
++/* spi1 */
++static const int msc313_spi1_mode3_pins[] = {
++	PIN_MSC313_SD_D0,
++	PIN_MSC313_SD_D1,
++	PIN_MSC313_SD_D2,
++	PIN_MSC313_SD_D3,
++};
++/* sdio */
++static const int msc313_sdio_mode1_pins[] = {
++	PIN_MSC313_SD_CLK,
++	PIN_MSC313_SD_CMD,
++	PIN_MSC313_SD_D0,
++	PIN_MSC313_SD_D1,
++	PIN_MSC313_SD_D2,
++	PIN_MSC313_SD_D3,
++};
++/* usb */
++static const int msc313_usb_pins[] = {
++	PIN_MSC313_USB_DM,
++	PIN_MSC313_USB_DP,
++};
++
++static const struct msc313_pinctrl_group msc313_pinctrl_groups[] = {
++	MSC313_PINCTRL_GROUP(USB, usb),
++	MSC313_PINCTRL_GROUP(ETH_MODE1, eth_mode1),
++	MSC313_PINCTRL_GROUP(FUART_MODE1, fuart_mode1),
++	MSC313_PINCTRL_GROUP(FUART_MODE1_NOCTS, fuart_mode1_nocts),
++	MSC313_PINCTRL_GROUP(UART1_MODE2, uart1_mode2),
++	MSC313_PINCTRL_GROUP(I2C1_MODE1, i2c1_mode1),
++	MSC313_PINCTRL_GROUP(PWM0_MODE3, pwm0_mode3),
++	MSC313_PINCTRL_GROUP(PWM1_MODE3, pwm1_mode3),
++	MSC313_PINCTRL_GROUP(PWM2_MODE2, pwm2_mode2),
++	MSC313_PINCTRL_GROUP(PWM3_MODE2, pwm3_mode2),
++	MSC313_PINCTRL_GROUP(PWM4_MODE2, pwm4_mode2),
++	MSC313_PINCTRL_GROUP(PWM5_MODE2, pwm5_mode2),
++	MSC313_PINCTRL_GROUP(PWM6_MODE2, pwm6_mode2),
++	MSC313_PINCTRL_GROUP(PWM7_MODE2, pwm7_mode2),
++	MSC313_PINCTRL_GROUP(SPI0_MODE1, spi0_mode1),
++	MSC313_PINCTRL_GROUP(SPI0_MODE3, spi0_mode3),
++	MSC313_PINCTRL_GROUP(SPI1_MODE3, spi1_mode3),
++	MSC313_PINCTRL_GROUP(SDIO_MODE1, sdio_mode1),
++};
++
++static const struct msc313_pinctrl_function msc313_pinctrl_functions[] = {
++	COMMON_FUNCTIONS
++};
++
++static const struct msc313_pinctrl_pinconf msc313_configurable_pins[] = {
++	SD_PINS(MSC313),
++	SPI0_PINS(MSC313),
++	I2C1_PINS(MSC313),
++	SR_PINS(MSC313),
++};
++MSTAR_PINCTRL_INFO(msc313);
++#endif
++
++#endif /* DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_MSC313_H_ */
+diff --git a/drivers/pinctrl/mstar/pinctrl-msc313-pm.c b/drivers/pinctrl/mstar/pinctrl-msc313-pm.c
+new file mode 100644
+index 000000000..7897755c0
+--- /dev/null
++++ b/drivers/pinctrl/mstar/pinctrl-msc313-pm.c
+@@ -0,0 +1,510 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2020 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include <linux/of.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++#include <linux/module.h>
++#include <linux/pinctrl/pinconf-generic.h>
++#include <linux/pinctrl/pinctrl.h>
++#include <linux/pinctrl/pinmux.h>
++#include <linux/of_device.h>
++#include <linux/regmap.h>
++#include <linux/mfd/syscon.h>
++#include <soc/mstar/pmsleep.h>
++#include <dt-bindings/pinctrl/mstar.h>
++
++#include "../core.h"
++#include "../devicetree.h"
++#include "../pinconf.h"
++#include "../pinmux.h"
++
++#include "pinctrl-mstar.h"
++
++#define DRIVER_NAME "pinctrl-msc313-pm"
++
++#define GROUPNAME_PM_UART	"pm_uart"
++#define GROUPNAME_PM_SPI	"pm_spi"
++#define GROUPNAME_PM_LED_MODE1	"pm_led_mode1"
++#define GROUPNAME_PM_IRIN	"pm_irin"
++#define GROUPNAME_PM_SD_CDZ	"pm_sd_cdz"
++
++#define FUNCTIONNAME_PM_UART	GROUPNAME_PM_UART
++#define FUNCTIONNAME_PM_SPI	GROUPNAME_PM_SPI
++#define FUNCTIONNAME_PM_LED	"pm_led"
++#define FUNCTIONNAME_PM_IRIN	GROUPNAME_PM_IRIN
++
++static const char * const pm_uart_groups[] = {
++	GROUPNAME_PM_UART,
++};
++
++static const char * const pm_spi_groups[] = {
++	GROUPNAME_PM_SPI,
++};
++
++static const char * const pm_irin_groups[] = {
++	GROUPNAME_PM_IRIN,
++};
++
++/* Functions that all chips have */
++#define COMMON_FUNCTIONS \
++	COMMON_FIXED_FUNCTION(PM_UART, pm_uart), \
++	COMMON_FIXED_FUNCTION(PM_SPI, pm_spi), \
++	COMMON_FIXED_FUNCTION(PM_IRIN, pm_irin)
++
++#ifdef CONFIG_MACH_INFINITY
++#define MSC313_COMMON_PIN(_pinname) COMMON_PIN(MSC313, _pinname)
++/* msc313/msc313e */
++/* pinctrl pins */
++static struct pinctrl_pin_desc msc313_pins[] = {
++	MSC313_COMMON_PIN(PM_UART_RX),
++	MSC313_COMMON_PIN(PM_UART_TX),
++	MSC313_COMMON_PIN(PM_SPI_CZ),
++	MSC313_COMMON_PIN(PM_SPI_DI),
++	MSC313_COMMON_PIN(PM_SPI_WPZ),
++	MSC313_COMMON_PIN(PM_SPI_DO),
++	MSC313_COMMON_PIN(PM_SPI_CK),
++	MSC313_COMMON_PIN(PM_IRIN),
++	MSC313_COMMON_PIN(PM_SD_CDZ),
++	MSC313_COMMON_PIN(PM_GPIO4),
++};
++
++/* mux pin groupings */
++static const int msc313_pm_uart_pins[] = {
++	PIN_MSC313_PM_UART_RX,
++	PIN_MSC313_PM_UART_TX,
++};
++
++static const int msc313_pm_spi_pins[] = {
++	PIN_MSC313_PM_SPI_CZ,
++	PIN_MSC313_PM_SPI_DI,
++	PIN_MSC313_PM_SPI_WPZ,
++	PIN_MSC313_PM_SPI_DO,
++	PIN_MSC313_PM_SPI_CK,
++};
++
++static const int msc313_pm_irin_pins[] = {
++	PIN_MSC313_PM_IRIN,
++};
++
++static const struct msc313_pinctrl_group msc313_pinctrl_groups[] = {
++	MSC313_PINCTRL_GROUP(PM_UART, pm_uart),
++	MSC313_PINCTRL_GROUP(PM_SPI, pm_spi),
++	MSC313_PINCTRL_GROUP(PM_IRIN, pm_irin),
++};
++
++static const struct msc313_pinctrl_function msc313_pinctrl_functions[] = {
++	COMMON_FUNCTIONS,
++};
++
++static const struct msc313_pinctrl_pinconf msc313_configurable_pins[] = {
++};
++
++MSTAR_PINCTRL_INFO(msc313);
++/* ssd20xd */
++/* pinctrl pins */
++static const struct pinctrl_pin_desc ssd20xd_pins[] = {
++	SSD20XD_COMMON_PIN(PM_UART_RX),
++	SSD20XD_COMMON_PIN(PM_UART_TX),
++	SSD20XD_COMMON_PIN(PM_SPI_CZ),
++	SSD20XD_COMMON_PIN(PM_SPI_CK),
++	SSD20XD_COMMON_PIN(PM_SPI_DI),
++	SSD20XD_COMMON_PIN(PM_SPI_DO),
++	SSD20XD_COMMON_PIN(PM_SPI_HLD),
++	SSD20XD_COMMON_PIN(PM_SPI_WPZ),
++	SSD20XD_COMMON_PIN(PM_LED0),
++	SSD20XD_COMMON_PIN(PM_LED1),
++	SSD20XD_COMMON_PIN(PM_IRIN),
++	SSD20XD_COMMON_PIN(PM_SD_CDZ),
++};
++
++/* mux pin groupings */
++static const int ssd20xd_pm_uart_pins[] = {
++	PIN_SSD20XD_PM_UART_RX,
++	PIN_SSD20XD_PM_UART_TX,
++};
++
++static const int ssd20xd_pm_spi_pins[] = {
++	PIN_SSD20XD_PM_SPI_CZ,
++	PIN_SSD20XD_PM_SPI_DI,
++	PIN_SSD20XD_PM_SPI_WPZ,
++	PIN_SSD20XD_PM_SPI_DO,
++	PIN_SSD20XD_PM_SPI_CK,
++	PIN_SSD20XD_PM_SPI_HLD,
++};
++
++static const int ssd20xd_pm_led_mode1_pins[] = {
++	PIN_SSD20XD_PM_LED0,
++	PIN_SSD20XD_PM_LED1,
++};
++
++static const int ssd20xd_pm_irin_pins[] = {
++	PIN_SSD20XD_PM_IRIN,
++};
++
++static const int ssd20xd_pm_sd_cdz_pins[] = {
++	PIN_SSD20XD_PM_SD_CDZ
++};
++
++static const struct msc313_pinctrl_group ssd20xd_pinctrl_groups[] = {
++	SSD20XD_PINCTRL_GROUP(PM_UART, pm_uart),
++	SSD20XD_PINCTRL_GROUP(PM_SPI, pm_spi),
++	SSD20XD_PINCTRL_GROUP(PM_LED_MODE1, pm_led_mode1),
++	SSD20XD_PINCTRL_GROUP(PM_IRIN, pm_irin),
++	SSD20XD_PINCTRL_GROUP(PM_SD_CDZ, pm_sd_cdz),
++};
++
++/* chip specific functions */
++#define REG_SSD20XD_PM_LED MSTAR_PMSLEEP_PMLED
++#define SHIFT_SSD20XD_PM_LED 4
++#define WIDTH_SSD20XD_PM_LED 2
++#define MASK_SSD20XD_PM_LED MAKEMASK(SSD20XD_PM_LED)
++
++static const char * const ssd20xd_pm_led_groups[] = {
++	GROUPNAME_PM_LED_MODE1,
++};
++
++static const u16 ssd20xd_pm_led_values[] = {
++	SSD20XD_MODE(PM_LED, 1),
++};
++
++static const struct msc313_pinctrl_function ssd20xd_pinctrl_functions[] = {
++	COMMON_FUNCTIONS,
++	SSD20XD_FUNCTION(PM_LED, pm_led),
++};
++
++static const struct msc313_pinctrl_pinconf ssd20xd_configurable_pins[] = {
++};
++
++MSTAR_PINCTRL_INFO(ssd20xd);
++
++static const struct pinctrl_pin_desc ssd203d_pins[] = {
++	SSD203D_COMMON_PIN(PM_UART_RX),
++	SSD203D_COMMON_PIN(PM_UART_TX),
++	SSD203D_COMMON_PIN(PM_SPI_CZ),
++	SSD203D_COMMON_PIN(PM_SPI_CK),
++	SSD203D_COMMON_PIN(PM_SPI_DI),
++	SSD203D_COMMON_PIN(PM_SPI_DO),
++	SSD203D_COMMON_PIN(PM_SPI_HLD),
++	SSD203D_COMMON_PIN(PM_SPI_WPZ),
++	SSD203D_COMMON_PIN(PM_IRIN),
++};
++
++static const int ssd203d_pm_uart_pins[] = {
++	PIN_SSD203D_PM_UART_RX,
++	PIN_SSD203D_PM_UART_TX,
++};
++
++static const int ssd203d_pm_spi_pins[] = {
++	PIN_SSD203D_PM_SPI_CZ,
++	PIN_SSD203D_PM_SPI_DI,
++	PIN_SSD203D_PM_SPI_WPZ,
++	PIN_SSD203D_PM_SPI_DO,
++	PIN_SSD203D_PM_SPI_CK,
++	PIN_SSD203D_PM_SPI_HLD,
++};
++
++static const int ssd203d_pm_irin_pins[] = {
++	PIN_SSD203D_PM_IRIN,
++};
++
++static const struct msc313_pinctrl_group ssd203d_pinctrl_groups[] = {
++	SSD203D_PINCTRL_GROUP(PM_UART, pm_uart),
++	SSD203D_PINCTRL_GROUP(PM_SPI, pm_spi),
++	SSD203D_PINCTRL_GROUP(PM_IRIN, pm_irin),
++};
++
++static const struct msc313_pinctrl_function ssd203d_pinctrl_functions[] = {
++	COMMON_FUNCTIONS
++};
++
++static const struct msc313_pinctrl_pinconf ssd203d_configurable_pins[] = {
++};
++
++MSTAR_PINCTRL_INFO(ssd203d);
++#endif /* infinity */
++
++#ifdef CONFIG_MACH_MERCURY
++/* ssc8336 */
++#define SSC8336N_COMMON_PIN(_pinname) COMMON_PIN(SSC8336N, _pinname)
++
++/* pinctrl pins */
++static const struct pinctrl_pin_desc ssc8336n_pins[] = {
++	SSC8336N_COMMON_PIN(PM_UART_TX),
++	SSC8336N_COMMON_PIN(PM_UART_RX),
++	SSC8336N_COMMON_PIN(PM_SPI_CZ),
++	SSC8336N_COMMON_PIN(PM_SPI_DI),
++	SSC8336N_COMMON_PIN(PM_SPI_WPZ),
++	SSC8336N_COMMON_PIN(PM_SPI_DO),
++	SSC8336N_COMMON_PIN(PM_SPI_CK),
++	SSC8336N_COMMON_PIN(PM_SPI_HOLD),
++	SSC8336N_COMMON_PIN(PM_IRIN),
++	SSC8336N_COMMON_PIN(PM_GPIO8),
++	SSC8336N_COMMON_PIN(PM_GPIO6),
++	SSC8336N_COMMON_PIN(PM_GPIO5),
++	SSC8336N_COMMON_PIN(PM_GPIO4),
++	SSC8336N_COMMON_PIN(PM_GPIO2),
++	SSC8336N_COMMON_PIN(PM_GPIO0),
++	SSC8336N_COMMON_PIN(PM_SD_CDZ),
++};
++
++/* mux pin groupings */
++static const int ssc8336n_pm_uart_pins[] = {
++	PIN_SSC8336N_PM_UART_TX,
++	PIN_SSC8336N_PM_UART_RX,
++};
++
++static const int ssc8336n_pm_spi_pins[]  = {
++	PIN_SSC8336N_PM_SPI_CZ,
++	PIN_SSC8336N_PM_SPI_CZ,
++	PIN_SSC8336N_PM_SPI_DI,
++	PIN_SSC8336N_PM_SPI_WPZ,
++	PIN_SSC8336N_PM_SPI_DO,
++	PIN_SSC8336N_PM_SPI_CK,
++	PIN_SSC8336N_PM_SPI_HOLD,
++};
++
++static const int ssc8336n_pm_irin_pins[] = {
++	PIN_SSC8336N_PM_IRIN,
++};
++
++#define SSC8336N_PINCTRL_GROUP(_NAME, _name) \
++	MSTAR_PINCTRL_GROUP(GROUPNAME_##_NAME, ssc8336n_##_name##_pins)
++
++/* pinctrl groups */
++static const struct msc313_pinctrl_group ssc8336n_pinctrl_groups[] = {
++	SSC8336N_PINCTRL_GROUP(PM_UART, pm_uart),
++	SSC8336N_PINCTRL_GROUP(PM_SPI, pm_spi),
++	SSC8336N_PINCTRL_GROUP(PM_IRIN, pm_irin),
++};
++
++#define SSC8336N_FUNCTION(_NAME, _name) \
++	MSTAR_PINCTRL_FUNCTION(FUNCTIONNAME_##_NAME, REG_SSC8336N_##_NAME, \
++	MASK_SSC8336N_##_NAME, ssc8336n_##_name##_groups, ssc8336n_##_name##_values)
++
++static const struct msc313_pinctrl_function ssc8336n_pinctrl_functions[] = {
++	COMMON_FUNCTIONS,
++};
++
++static const struct msc313_pinctrl_pinconf ssc8336n_configurable_pins[] = {
++};
++
++MSTAR_PINCTRL_INFO(ssc8336n);
++#endif /* mercury5 */
++
++#ifdef CONFIG_MACH_PIONEER3
++/* ssd210 */
++#define SSD210_COMMON_PIN(_pinname) COMMON_PIN(SSD210, _pinname)
++
++/* pinctrl pins */
++static const struct pinctrl_pin_desc ssd210_pins[] = {
++	SSD210_COMMON_PIN(PM_UART_TX),
++	SSD210_COMMON_PIN(PM_UART_RX),
++	SSD210_COMMON_PIN(PM_SPI_CZ),
++	SSD210_COMMON_PIN(PM_SPI_DI),
++	SSD210_COMMON_PIN(PM_SPI_WPZ),
++	SSD210_COMMON_PIN(PM_SPI_DO),
++	SSD210_COMMON_PIN(PM_SPI_CK),
++	SSD210_COMMON_PIN(PM_SPI_HOLD),
++};
++
++/* mux pin groupings */
++static const int ssd210_pm_uart_pins[] = {
++	PIN_SSD210_PM_UART_TX,
++	PIN_SSD210_PM_UART_RX,
++};
++
++static const int ssd210_pm_spi_pins[]  = {
++	PIN_SSD210_PM_SPI_CZ,
++	PIN_SSD210_PM_SPI_CZ,
++	PIN_SSD210_PM_SPI_DI,
++	PIN_SSD210_PM_SPI_WPZ,
++	PIN_SSD210_PM_SPI_DO,
++	PIN_SSD210_PM_SPI_CK,
++	PIN_SSD210_PM_SPI_HOLD,
++};
++
++#define SSD210_PINCTRL_GROUP(_NAME, _name) \
++	MSTAR_PINCTRL_GROUP(GROUPNAME_##_NAME, ssd210_##_name##_pins)
++
++/* pinctrl groups */
++static const struct msc313_pinctrl_group ssd210_pinctrl_groups[] = {
++	SSD210_PINCTRL_GROUP(PM_UART, pm_uart),
++	SSD210_PINCTRL_GROUP(PM_SPI, pm_spi),
++};
++
++#define SSD210_FUNCTION(_NAME, _name) \
++	MSTAR_PINCTRL_FUNCTION(FUNCTIONNAME_##_NAME, REG_SSC8336N_##_NAME, \
++	MASK_SSC8336N_##_NAME, ssc8336n_##_name##_groups, ssc8336n_##_name##_values)
++
++static const struct msc313_pinctrl_function ssd210_pinctrl_functions[] = {
++	COMMON_FIXED_FUNCTION(PM_UART, pm_uart), \
++	COMMON_FIXED_FUNCTION(PM_SPI, pm_spi), \
++};
++
++static const struct msc313_pinctrl_pinconf ssd210_configurable_pins[] = {
++};
++
++MSTAR_PINCTRL_INFO(ssd210);
++
++/* ssd212 */
++#define SSD212_COMMON_PIN(_pinname) COMMON_PIN(SSD212, _pinname)
++
++/* pinctrl pins */
++static const struct pinctrl_pin_desc ssd212_pins[] = {
++	SSD212_COMMON_PIN(PM_UART_TX),
++	SSD212_COMMON_PIN(PM_UART_RX),
++	SSD212_COMMON_PIN(PM_SPI_CZ),
++	SSD212_COMMON_PIN(PM_SPI_DI),
++	SSD212_COMMON_PIN(PM_SPI_WPZ),
++	SSD212_COMMON_PIN(PM_SPI_DO),
++	SSD212_COMMON_PIN(PM_SPI_CK),
++	SSD212_COMMON_PIN(PM_SPI_HOLD),
++	SSD212_COMMON_PIN(PM_SD_CDZ),
++};
++
++/* mux pin groupings */
++static const int ssd212_pm_uart_pins[] = {
++	PIN_SSD212_PM_UART_TX,
++	PIN_SSD212_PM_UART_RX,
++};
++
++static const int ssd212_pm_spi_pins[]  = {
++	PIN_SSD212_PM_SPI_CZ,
++	PIN_SSD212_PM_SPI_CZ,
++	PIN_SSD212_PM_SPI_DI,
++	PIN_SSD212_PM_SPI_WPZ,
++	PIN_SSD212_PM_SPI_DO,
++	PIN_SSD212_PM_SPI_CK,
++	PIN_SSD212_PM_SPI_HOLD,
++};
++
++#define SSD212_PINCTRL_GROUP(_NAME, _name) \
++	MSTAR_PINCTRL_GROUP(GROUPNAME_##_NAME, ssd212_##_name##_pins)
++
++/* pinctrl groups */
++static const struct msc313_pinctrl_group ssd212_pinctrl_groups[] = {
++	SSD212_PINCTRL_GROUP(PM_UART, pm_uart),
++	SSD212_PINCTRL_GROUP(PM_SPI, pm_spi),
++};
++
++#define SSD212_FUNCTION(_NAME, _name) \
++	MSTAR_PINCTRL_FUNCTION(FUNCTIONNAME_##_NAME, REG_SSC8336N_##_NAME, \
++	MASK_SSC8336N_##_NAME, ssc8336n_##_name##_groups, ssc8336n_##_name##_values)
++
++static const struct msc313_pinctrl_function ssd212_pinctrl_functions[] = {
++	COMMON_FIXED_FUNCTION(PM_UART, pm_uart), \
++	COMMON_FIXED_FUNCTION(PM_SPI, pm_spi), \
++};
++
++static const struct msc313_pinctrl_pinconf ssd212_configurable_pins[] = {
++};
++
++MSTAR_PINCTRL_INFO(ssd212);
++#endif /* pioneer3 */
++
++static int msc313_pinctrl_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct msc313_pinctrl *pinctrl;
++	const struct msc313_pinctrl_info *match_data;
++	int ret;
++
++	match_data = of_device_get_match_data(&pdev->dev);
++	if (!match_data)
++		return -EINVAL;
++
++	pinctrl = devm_kzalloc(&pdev->dev, sizeof(*pinctrl), GFP_KERNEL);
++	if (!pinctrl)
++		return -ENOMEM;
++
++	platform_set_drvdata(pdev, pinctrl);
++
++	pinctrl->dev = &pdev->dev;
++	pinctrl->info = match_data;
++
++	pinctrl->regmap = syscon_node_to_regmap(dev->parent->of_node);
++	if (IS_ERR(pinctrl->regmap))
++		return PTR_ERR(pinctrl->regmap);
++
++	pinctrl->desc.name = DRIVER_NAME;
++	pinctrl->desc.pctlops = &msc313_pinctrl_ops;
++	pinctrl->desc.pmxops = &mstar_pinmux_ops;
++	pinctrl->desc.owner = THIS_MODULE;
++	pinctrl->desc.pins = pinctrl->info->pins;
++	pinctrl->desc.npins = pinctrl->info->npins;
++
++	ret = devm_pinctrl_register_and_init(pinctrl->dev, &pinctrl->desc,
++					     pinctrl, &pinctrl->pctl);
++	if (ret) {
++		dev_err(pinctrl->dev, "failed to register pinctrl\n");
++		return ret;
++	}
++
++	ret = mstar_pinctrl_parse_functions(pinctrl);
++	ret = mstar_pinctrl_parse_groups(pinctrl);
++
++	ret = pinctrl_enable(pinctrl->pctl);
++	if (ret)
++		dev_err(pinctrl->dev, "failed to enable pinctrl\n");
++
++	return 0;
++}
++
++static const struct of_device_id msc313_pinctrl_pm_of_match[] = {
++#ifdef CONFIG_MACH_INFINITY
++	{
++		.compatible	= "mstar,msc313-pm-pinctrl",
++		.data		= &msc313_info,
++	},
++	{
++		.compatible	= "mstar,msc313e-pm-pinctrl",
++		.data		= &msc313_info,
++	},
++	{
++		.compatible	= "sstar,ssd20xd-pm-pinctrl",
++		.data		= &ssd20xd_info,
++	},
++	{
++		.compatible	= "sstar,ssd203d-pm-pinctrl",
++		.data		= &ssd203d_info,
++	},
++#endif
++#ifdef CONFIG_MACH_PIONEER3
++	{
++		.compatible     = "sstar,ssd210-pm-pinctrl",
++		.data           = &ssd210_info,
++	},
++	{
++		.compatible	= "sstar,ssd212-pm-pinctrl",
++		.data		= &ssd212_info,
++	},
++#endif
++#ifdef CONFIG_MACH_MERCURY
++	{
++		.compatible	= "mstar,ssc8336n-pm-pinctrl",
++		.data		= &ssc8336n_info,
++	},
++	{
++		.compatible	= "mstar,ssc8336-pm-pinctrl",
++		.data		= &ssc8336n_info,
++	},
++#endif
++	{ }
++};
++MODULE_DEVICE_TABLE(of, msc313_pinctrl_pm_of_match);
++
++static struct platform_driver msc313_pinctrl_pm_driver = {
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = msc313_pinctrl_pm_of_match,
++	},
++	.probe = msc313_pinctrl_probe,
++};
++module_platform_driver(msc313_pinctrl_pm_driver);
++
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
++MODULE_DESCRIPTION("PM Pin controller driver for MStar SoCs");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/pinctrl/mstar/pinctrl-msc313-ssc8336.h b/drivers/pinctrl/mstar/pinctrl-msc313-ssc8336.h
+new file mode 100644
+index 000000000..01c9df40b
+--- /dev/null
++++ b/drivers/pinctrl/mstar/pinctrl-msc313-ssc8336.h
+@@ -0,0 +1,260 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Chip data for ssc8336
++ */
++
++#ifndef DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_SSC8336_H_
++#define DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_SSC8336_H_
++
++#ifdef CONFIG_MACH_MERCURY
++static const char * const sr0_mipi_groups[]  = { GROUPNAME_SR0_MIPI_MODE1, GROUPNAME_SR0_MIPI_MODE2};
++static const u16	  sr0_mipi_values[]  = { BIT(8), BIT(9) };
++static const char * const sr1_bt656_groups[] = { GROUPNAME_SR1_BT656 };
++static const u16	  sr1_bt656_values[] = { BIT(12) };
++static const char * const sr1_mipi_groups[]  = { GROUPNAME_SR1_MIPI_MODE4 };
++static const u16	  sr1_mipi_values[]  = { BIT(15) };
++
++static const char * const tx_mipi_groups[] = { GROUPNAME_TX_MIPI_MODE1, GROUPNAME_TX_MIPI_MODE2 };
++static const u16	  tx_mipi_values[] = { BIT(0), BIT(1) };
++#endif
++
++#ifdef CONFIG_MACH_MERCURY
++/* ssc8336 */
++#define SSC8336N_COMMON_PIN(_pinname) COMMON_PIN(SSC8336N, _pinname)
++
++/* pinctrl pins */
++static const struct pinctrl_pin_desc ssc8336n_pins[] = {
++	SSC8336N_COMMON_PIN(USB_DM1),
++	SSC8336N_COMMON_PIN(USB_DP1),
++	SSC8336N_COMMON_PIN(USB_DM),
++	SSC8336N_COMMON_PIN(USB_DP),
++	SSC8336N_COMMON_PIN(USB_CID),
++	SSC8336N_COMMON_PIN(FUART_RX),
++	SSC8336N_COMMON_PIN(FUART_TX),
++	SSC8336N_COMMON_PIN(FUART_CTS),
++	SSC8336N_COMMON_PIN(FUART_RTS),
++	SSC8336N_COMMON_PIN(SPI0_DO),
++	SSC8336N_COMMON_PIN(SPI0_DI),
++	SSC8336N_COMMON_PIN(SPI0_CK),
++	SSC8336N_COMMON_PIN(SPI0_CZ),
++	SSC8336N_COMMON_PIN(SPI0_CZ1),
++	SSC8336N_COMMON_PIN(I2C0_SCL),
++	SSC8336N_COMMON_PIN(I2C0_SDA),
++	SSC8336N_COMMON_PIN(SD_D1),
++	SSC8336N_COMMON_PIN(SD_D0),
++	SSC8336N_COMMON_PIN(SD_CLK),
++	SSC8336N_COMMON_PIN(SD_CMD),
++	SSC8336N_COMMON_PIN(SD_D3),
++	SSC8336N_COMMON_PIN(SD_D2),
++	SSC8336N_COMMON_PIN(SR0_D2),
++	SSC8336N_COMMON_PIN(SR0_D3),
++	SSC8336N_COMMON_PIN(SR0_D4),
++	SSC8336N_COMMON_PIN(SR0_D5),
++	SSC8336N_COMMON_PIN(SR0_D6),
++	SSC8336N_COMMON_PIN(SR0_D7),
++	SSC8336N_COMMON_PIN(SR0_D8),
++	SSC8336N_COMMON_PIN(SR0_D9),
++	SSC8336N_COMMON_PIN(SR0_D10),
++	SSC8336N_COMMON_PIN(SR0_D11),
++	SSC8336N_COMMON_PIN(SR0_GPIO0),
++	SSC8336N_COMMON_PIN(SR0_GPIO1),
++	SSC8336N_COMMON_PIN(SR0_GPIO2),
++	SSC8336N_COMMON_PIN(SR0_GPIO3),
++	SSC8336N_COMMON_PIN(SR0_GPIO4),
++	SSC8336N_COMMON_PIN(SR0_GPIO5),
++	SSC8336N_COMMON_PIN(SR0_GPIO6),
++	SSC8336N_COMMON_PIN(SR1_GPIO0),
++	SSC8336N_COMMON_PIN(SR1_GPIO1),
++	SSC8336N_COMMON_PIN(SR1_GPIO2),
++	SSC8336N_COMMON_PIN(SR1_GPIO3),
++	SSC8336N_COMMON_PIN(SR1_GPIO4),
++	SSC8336N_COMMON_PIN(SR1_D0P),
++	SSC8336N_COMMON_PIN(SR1_D0N),
++	SSC8336N_COMMON_PIN(SR1_CKP),
++	SSC8336N_COMMON_PIN(SR1_CKN),
++	SSC8336N_COMMON_PIN(SR1_D1P),
++	SSC8336N_COMMON_PIN(SR1_D1N),
++	SSC8336N_COMMON_PIN(LCD_HSYNC),
++	SSC8336N_COMMON_PIN(LCD_VSYNC),
++	SSC8336N_COMMON_PIN(LCD_PCLK),
++	SSC8336N_COMMON_PIN(LCD_DE),
++	SSC8336N_COMMON_PIN(LCD_0),
++	SSC8336N_COMMON_PIN(LCD_1),
++	SSC8336N_COMMON_PIN(LCD_2),
++	SSC8336N_COMMON_PIN(LCD_3),
++	SSC8336N_COMMON_PIN(LCD_4),
++	SSC8336N_COMMON_PIN(LCD_5),
++	SSC8336N_COMMON_PIN(LCD_6),
++	SSC8336N_COMMON_PIN(LCD_7),
++	SSC8336N_COMMON_PIN(LCD_8),
++	SSC8336N_COMMON_PIN(LCD_9),
++	SSC8336N_COMMON_PIN(LCD_10),
++	SSC8336N_COMMON_PIN(LCD_11),
++	SSC8336N_COMMON_PIN(LCD_12),
++	SSC8336N_COMMON_PIN(LCD_13),
++	SSC8336N_COMMON_PIN(LCD_14),
++	SSC8336N_COMMON_PIN(LCD_15),
++};
++
++/* mux pin groupings */
++/* i2c0 */
++static const int ssc8336n_i2c0_mode1_pins[] = {
++	PIN_SSC8336N_I2C0_SCL,
++	PIN_SSC8336N_I2C0_SDA,
++};
++/* i2c1 */
++static const int ssc8336n_i2c1_mode1_pins[] = {
++	PIN_SSC8336N_SR0_GPIO0,
++	PIN_SSC8336N_SR0_GPIO1,
++};
++static const int ssc8336n_usb_pins[] = {
++	PIN_SSC8336N_USB_DM,
++	PIN_SSC8336N_USB_DP,
++};
++static const int ssc8336n_usb1_pins[] = {
++	PIN_SSC8336N_USB_DM1,
++	PIN_SSC8336N_USB_DP1,
++};
++
++/* sdio */
++static const int ssc8336n_sdio_mode1_pins[] = {
++	PIN_SSC8336N_SD_CLK,
++	PIN_SSC8336N_SD_CMD,
++	PIN_SSC8336N_SD_D0,
++	PIN_SSC8336N_SD_D1,
++	PIN_SSC8336N_SD_D2,
++	PIN_SSC8336N_SD_D3,
++};
++static const int ssc8336n_fuart_mode1_pins[] = {
++	PIN_SSC8336N_FUART_RX,
++	PIN_SSC8336N_FUART_TX,
++	PIN_SSC8336N_FUART_CTS,
++	PIN_SSC8336N_FUART_RTS,
++};
++static const int ssc8336n_lcd_d0_to_d9_pins[]  = {
++	PIN_SSC8336N_LCD_0,
++	PIN_SSC8336N_LCD_1,
++	PIN_SSC8336N_LCD_2,
++	PIN_SSC8336N_LCD_3,
++	PIN_SSC8336N_LCD_4,
++	PIN_SSC8336N_LCD_5,
++	PIN_SSC8336N_LCD_6,
++	PIN_SSC8336N_LCD_7,
++	PIN_SSC8336N_LCD_8,
++	PIN_SSC8336N_LCD_9,
++};
++
++static const int ssc8336n_sr0_d2_to_d11_pins[] = {
++	PIN_SSC8336N_SR0_D2,
++	PIN_SSC8336N_SR0_D3,
++	PIN_SSC8336N_SR0_D4,
++	PIN_SSC8336N_SR0_D5,
++	PIN_SSC8336N_SR0_D6,
++	PIN_SSC8336N_SR0_D7,
++	PIN_SSC8336N_SR0_D8,
++	PIN_SSC8336N_SR0_D9,
++	PIN_SSC8336N_SR0_D10,
++	PIN_SSC8336N_SR0_D11,
++};
++
++#define SR0_MIPI_COMMON	PIN_SSC8336N_SR0_GPIO2, \
++			PIN_SSC8336N_SR0_GPIO3, \
++			PIN_SSC8336N_SR0_GPIO4, \
++			PIN_SSC8336N_SR0_D2, \
++			PIN_SSC8336N_SR0_D3, \
++			PIN_SSC8336N_SR0_D4, \
++			PIN_SSC8336N_SR0_D5, \
++			PIN_SSC8336N_SR0_D6, \
++			PIN_SSC8336N_SR0_D7
++
++static const int ssc8336n_sr0_mipi_mode1_pins[] = {
++	SR0_MIPI_COMMON,
++};
++
++static const int ssc8336n_sr0_mipi_mode2_pins[] = {
++	SR0_MIPI_COMMON,
++	PIN_SSC8336N_SR0_D8,
++	PIN_SSC8336N_SR0_D9,
++	PIN_SSC8336N_SR0_D10,
++	PIN_SSC8336N_SR0_D11,
++};
++
++static const int ssc8336n_sr1_bt656_pins[] = {
++	PIN_SSC8336N_SR1_GPIO0,
++	PIN_SSC8336N_SR1_GPIO1,
++	PIN_SSC8336N_SR1_GPIO2,
++	PIN_SSC8336N_SR1_GPIO3,
++	PIN_SSC8336N_SR1_GPIO4,
++};
++/* incomplete */
++static const int ssc8336n_sr1_mipi_mode4_pins[] = {
++	PIN_SSC8336N_SR1_D0P,
++	PIN_SSC8336N_SR1_D0N,
++	PIN_SSC8336N_SR1_CKP,
++	PIN_SSC8336N_SR1_CKN,
++	PIN_SSC8336N_SR1_D1P,
++	PIN_SSC8336N_SR1_D1N,
++};
++
++#define TX_MIPI_COMMON_PINS	PIN_SSC8336N_LCD_0, \
++				PIN_SSC8336N_LCD_1, \
++				PIN_SSC8336N_LCD_2, \
++				PIN_SSC8336N_LCD_3, \
++				PIN_SSC8336N_LCD_4, \
++				PIN_SSC8336N_LCD_5
++
++static const int ssc8336n_tx_mipi_mode1_pins[] = {
++	TX_MIPI_COMMON_PINS
++};
++
++static const int ssc8336n_tx_mipi_mode2_pins[] = {
++	TX_MIPI_COMMON_PINS,
++	PIN_SSC8336N_LCD_6,
++	PIN_SSC8336N_LCD_7,
++	PIN_SSC8336N_LCD_8,
++	PIN_SSC8336N_LCD_9,
++};
++
++#define SSC8336N_PINCTRL_GROUP(_NAME, _name) MSTAR_PINCTRL_GROUP(GROUPNAME_##_NAME, ssc8336n_##_name##_pins)
++
++/* pinctrl groups */
++#define GROUPNAME_LCD_DO_TO_D9	"lcd_d0_to_d9"
++#define GROUPNAME_SR0_D2_TO_D11	"sr0_d2_to_d11"
++
++static const struct msc313_pinctrl_group ssc8336n_pinctrl_groups[] = {
++	SSC8336N_PINCTRL_GROUP(I2C0_MODE1, i2c0_mode1),
++	SSC8336N_PINCTRL_GROUP(I2C1_MODE1, i2c1_mode1),
++	SSC8336N_PINCTRL_GROUP(USB, usb),
++	SSC8336N_PINCTRL_GROUP(USB1, usb1),
++	SSC8336N_PINCTRL_GROUP(SDIO_MODE1, sdio_mode1),
++	SSC8336N_PINCTRL_GROUP(FUART_MODE1, fuart_mode1),
++	SSC8336N_PINCTRL_GROUP(LCD_DO_TO_D9, lcd_d0_to_d9),
++	SSC8336N_PINCTRL_GROUP(SR0_D2_TO_D11, sr0_d2_to_d11),
++	SSC8336N_PINCTRL_GROUP(SR0_MIPI_MODE1, sr0_mipi_mode1),
++	SSC8336N_PINCTRL_GROUP(SR0_MIPI_MODE2, sr0_mipi_mode2),
++	SSC8336N_PINCTRL_GROUP(SR1_BT656, sr1_bt656),
++	SSC8336N_PINCTRL_GROUP(SR1_MIPI_MODE4, sr1_mipi_mode4),
++	SSC8336N_PINCTRL_GROUP(TX_MIPI_MODE1, tx_mipi_mode1),
++	SSC8336N_PINCTRL_GROUP(TX_MIPI_MODE2, tx_mipi_mode2),
++};
++
++#define SSC8336N_FUNCTION(_NAME, _name) \
++	MSTAR_PINCTRL_FUNCTION(FUNCTIONNAME_##_NAME, REG_SSC8336N_##_NAME, \
++	MASK_SSC8336N_##_NAME, ssc8336n_##_name##_groups, ssc8336n_##_name##_values)
++
++static const struct msc313_pinctrl_function ssc8336n_pinctrl_functions[] = {
++	COMMON_FUNCTIONS,
++	COMMON_FUNCTION(SR0_MIPI, sr0_mipi),
++	COMMON_FUNCTION(SR1_BT656, sr1_bt656),
++	COMMON_FUNCTION(SR1_MIPI, sr1_mipi),
++	COMMON_FUNCTION(TX_MIPI, tx_mipi),
++	COMMON_FIXED_FUNCTION(USB1, usb1)
++};
++
++static const struct msc313_pinctrl_pinconf ssc8336n_configurable_pins[] = {
++};
++
++MSTAR_PINCTRL_INFO(ssc8336n);
++#endif /* mercury5 */
++
++#endif /* DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_SSC8336_H_ */
+diff --git a/drivers/pinctrl/mstar/pinctrl-msc313-ssd203d.h b/drivers/pinctrl/mstar/pinctrl-msc313-ssd203d.h
+new file mode 100644
+index 000000000..589b696e5
+--- /dev/null
++++ b/drivers/pinctrl/mstar/pinctrl-msc313-ssd203d.h
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Chipdata for ssd203d
++ */
++
++#ifndef DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_SSD203D_H_
++#define DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_SSD203D_H_
++
++#ifdef CONFIG_MACH_INFINITY
++/* ssd203d */
++static const struct pinctrl_pin_desc ssd203d_pins[] = {
++	SSD203D_COMMON_PIN(GPIO85),
++	SSD203D_COMMON_PIN(GPIO86),
++	SSD203D_COMMON_PIN(HDMITX_SCL),
++	SSD203D_COMMON_PIN(HDMITX_SDA),
++	SSD203D_COMMON_PIN(HDMITXHPD),
++	SSD203D_COMMON_PIN(HDMI2TXCN),
++	SSD203D_COMMON_PIN(HDMI2TXCP),
++	SSD203D_COMMON_PIN(HDMI2TX0N),
++	SSD203D_COMMON_PIN(HDMI2TX0P),
++	SSD203D_COMMON_PIN(HDMI2TX1N),
++	SSD203D_COMMON_PIN(HDMI2TX1P),
++	SSD203D_COMMON_PIN(HDMI2TX2N),
++	SSD203D_COMMON_PIN(HDMI2TX2P),
++};
++
++/* i2c0 */
++static const int ssd203d_i2c0_mode1_pins[] = {
++	PIN_SSD203D_HDMITX_SCL,
++	PIN_SSD203D_HDMITX_SCL,
++};
++
++static const char * const ssd203d_i2c0_groups[] = {
++	GROUPNAME_I2C0_MODE1,
++};
++
++static const u16 ssd203d_i2c0_values[] = {
++	SSD20XD_MODE(I2C0, 1),
++};
++
++#define SSD203D_PINCTRL_GROUP(_NAME, _name) \
++	MSTAR_PINCTRL_GROUP(GROUPNAME_##_NAME, ssd203d_##_name##_pins)
++
++static const struct msc313_pinctrl_group ssd203d_pinctrl_groups[] = {
++	SSD203D_PINCTRL_GROUP(I2C0_MODE1, i2c0_mode1),
++};
++
++#define SSD203D_FUNCTION(_NAME, _name) \
++	MSTAR_PINCTRL_FUNCTION(FUNCTIONNAME_##_NAME, REG_SSD20XD_##_NAME, \
++	MASK_SSD20XD_##_NAME, ssd203d_##_name##_groups, ssd203d_##_name##_values)
++
++static const struct msc313_pinctrl_function ssd203d_pinctrl_functions[] = {
++	SSD203D_FUNCTION(I2C0, i2c0),
++};
++
++static const struct msc313_pinctrl_pinconf ssd203d_configurable_pins[] = {
++};
++
++MSTAR_PINCTRL_INFO(ssd203d);
++#endif /* infinity */
++
++#endif /* DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_SSD203D_H_ */
+diff --git a/drivers/pinctrl/mstar/pinctrl-msc313-ssd20xd.h b/drivers/pinctrl/mstar/pinctrl-msc313-ssd20xd.h
+new file mode 100644
+index 000000000..297059172
+--- /dev/null
++++ b/drivers/pinctrl/mstar/pinctrl-msc313-ssd20xd.h
+@@ -0,0 +1,661 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Chip data for SSD201 and SSD202D
++ */
++
++#ifndef DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_SSD20XD_H_
++#define DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_SSD20XD_H_
++
++#ifdef CONFIG_MACH_INFINITY
++/* ssd20xd */
++#define SSD20XD_COMMON_PIN(_pinname) COMMON_PIN(SSD20XD, _pinname)
++
++/* pinctrl pins */
++static const struct pinctrl_pin_desc ssd20xd_pins[] = {
++	SSD20XD_COMMON_PIN(GPIO12),
++	SSD20XD_COMMON_PIN(GPIO13),
++	SSD20XD_COMMON_PIN(GPIO14),
++	SSD20XD_COMMON_PIN(GPIO85),
++	SSD20XD_COMMON_PIN(GPIO86),
++	SSD20XD_COMMON_PIN(GPIO90),
++	SSD20XD_COMMON_PIN(GPIO47),
++	SSD20XD_COMMON_PIN(GPIO48),
++	SSD20XD_COMMON_PIN(UART1_RX),
++	SSD20XD_COMMON_PIN(UART1_TX),
++	SSD20XD_COMMON_PIN(FUART_RX),
++	SSD20XD_COMMON_PIN(FUART_TX),
++	SSD20XD_COMMON_PIN(FUART_CTS),
++	SSD20XD_COMMON_PIN(FUART_RTS),
++	SSD20XD_COMMON_PIN(TTL0),
++	SSD20XD_COMMON_PIN(TTL1),
++	SSD20XD_COMMON_PIN(TTL2),
++	SSD20XD_COMMON_PIN(TTL3),
++	SSD20XD_COMMON_PIN(TTL4),
++	SSD20XD_COMMON_PIN(TTL5),
++	SSD20XD_COMMON_PIN(USB_DP),
++	SSD20XD_COMMON_PIN(USB_DM),
++	SSD20XD_COMMON_PIN(TTL6),
++	SSD20XD_COMMON_PIN(TTL7),
++	SSD20XD_COMMON_PIN(TTL8),
++	SSD20XD_COMMON_PIN(TTL9),
++	SSD20XD_COMMON_PIN(TTL10),
++	SSD20XD_COMMON_PIN(TTL11),
++	SSD20XD_COMMON_PIN(TTL12),
++	SSD20XD_COMMON_PIN(TTL13),
++	SSD20XD_COMMON_PIN(TTL14),
++	SSD20XD_COMMON_PIN(TTL15),
++	SSD20XD_COMMON_PIN(TTL16),
++	SSD20XD_COMMON_PIN(TTL17),
++	SSD20XD_COMMON_PIN(TTL18),
++	SSD20XD_COMMON_PIN(TTL19),
++	SSD20XD_COMMON_PIN(TTL20),
++	SSD20XD_COMMON_PIN(TTL21),
++	SSD20XD_COMMON_PIN(TTL22),
++	SSD20XD_COMMON_PIN(TTL23),
++	SSD20XD_COMMON_PIN(TTL24),
++	SSD20XD_COMMON_PIN(TTL25),
++	SSD20XD_COMMON_PIN(TTL26),
++	SSD20XD_COMMON_PIN(TTL27),
++	SSD20XD_COMMON_PIN(SD_CLK),
++	SSD20XD_COMMON_PIN(SD_CMD),
++	SSD20XD_COMMON_PIN(SD_D0),
++	SSD20XD_COMMON_PIN(SD_D1),
++	SSD20XD_COMMON_PIN(SD_D2),
++	SSD20XD_COMMON_PIN(SD_D3),
++	SSD20XD_COMMON_PIN(GPIO0),
++	SSD20XD_COMMON_PIN(GPIO1),
++	SSD20XD_COMMON_PIN(GPIO2),
++	SSD20XD_COMMON_PIN(GPIO3),
++	SSD20XD_COMMON_PIN(ETH_RN),
++	SSD20XD_COMMON_PIN(ETH_RP),
++	SSD20XD_COMMON_PIN(ETH_TN),
++	SSD20XD_COMMON_PIN(ETH_TP),
++	SSD20XD_COMMON_PIN(USB1_DP),
++	SSD20XD_COMMON_PIN(USB1_DM),
++	SSD20XD_COMMON_PIN(GPIO4),
++	SSD20XD_COMMON_PIN(GPIO5),
++	SSD20XD_COMMON_PIN(GPIO6),
++	SSD20XD_COMMON_PIN(GPIO7),
++	SSD20XD_COMMON_PIN(UART2_RX),
++	SSD20XD_COMMON_PIN(UART2_TX),
++	SSD20XD_COMMON_PIN(GPIO10),
++	SSD20XD_COMMON_PIN(GPIO11),
++};
++
++/* mux pin groupings */
++static const int ssd20xd_fuart_mode1_pins[] = {
++	PIN_SSD20XD_FUART_RX,
++	PIN_SSD20XD_FUART_TX,
++	PIN_SSD20XD_FUART_CTS,
++	PIN_SSD20XD_FUART_RTS
++};
++static const int ssd20xd_fuart_mode2_pins[] = {
++	PIN_SSD20XD_FUART_RX,
++	PIN_SSD20XD_FUART_TX,
++};
++static const int ssd20xd_fuart_mode3_pins[] = {
++	PIN_SSD20XD_TTL0,
++	PIN_SSD20XD_TTL1,
++};
++static const int ssd20xd_fuart_mode4_pins[] = {
++	PIN_SSD20XD_TTL20,
++	PIN_SSD20XD_TTL21,
++};
++static const int ssd20xd_fuart_mode5_pins[] = {
++	PIN_SSD20XD_GPIO0,
++	PIN_SSD20XD_GPIO1,
++	PIN_SSD20XD_GPIO2,
++	PIN_SSD20XD_GPIO3,
++};
++static const int ssd20xd_fuart_mode6_pins[] = {
++	PIN_SSD20XD_GPIO4,
++	PIN_SSD20XD_GPIO5,
++	PIN_SSD20XD_TTL16,
++};
++static const int ssd20xd_fuart_mode7_pins[] = {
++	PIN_SSD20XD_SD_D1,
++	PIN_SSD20XD_SD_D0,
++};
++static const int ssd20xd_uart1_mode1_pins[] = {
++	PIN_SSD20XD_UART1_RX,
++	PIN_SSD20XD_UART1_TX,
++};
++static const int ssd20xd_uart1_mode2_pins[] = {
++	PIN_SSD20XD_TTL15,
++	PIN_SSD20XD_TTL15,
++};
++static const int ssd20xd_uart1_mode3_pins[] = {
++	PIN_SSD20XD_GPIO13,
++	PIN_SSD20XD_GPIO14,
++};
++static const int ssd20xd_uart1_mode4_pins[] = {
++	PIN_SSD20XD_GPIO10,
++	PIN_SSD20XD_GPIO11,
++};
++static const int ssd20xd_usb_pins[] = {
++	PIN_SSD20XD_USB_DP,
++	PIN_SSD20XD_USB_DM,
++};
++static const int ssd20xd_usb1_pins[] = {
++	PIN_SSD20XD_USB1_DP,
++	PIN_SSD20XD_USB1_DM,
++};
++/* sdio */
++static const int ssd20xd_sdio_mode1_pins[] = {
++	PIN_SSD20XD_SD_D1,
++	PIN_SSD20XD_SD_D0,
++	PIN_SSD20XD_SD_CLK,
++	PIN_SSD20XD_SD_CMD,
++	PIN_SSD20XD_SD_D3,
++	PIN_SSD20XD_SD_D2,
++};
++/* eth */
++static const int ssd20xd_eth_mode1_pins[] = {
++	PIN_SSD20XD_ETH_RN,
++	PIN_SSD20XD_ETH_RP,
++	PIN_SSD20XD_ETH_TN,
++	PIN_SSD20XD_ETH_TP,
++};
++/* eth1 */
++static const int ssd20xd_eth1_mode1_pins[] = {
++	PIN_SSD20XD_TTL16,
++	PIN_SSD20XD_TTL17,
++	PIN_SSD20XD_TTL18,
++	PIN_SSD20XD_TTL19,
++	PIN_SSD20XD_TTL20,
++	PIN_SSD20XD_TTL21,
++	PIN_SSD20XD_TTL22,
++	PIN_SSD20XD_TTL23,
++	PIN_SSD20XD_TTL24,
++};
++static const int ssd20xd_eth1_mode2_pins[] = {
++	PIN_SSD20XD_TTL16,
++	PIN_SSD20XD_TTL17,
++	PIN_SSD20XD_TTL18,
++	PIN_SSD20XD_TTL19,
++	PIN_SSD20XD_TTL20,
++	PIN_SSD20XD_TTL21,
++	PIN_SSD20XD_TTL22,
++	PIN_SSD20XD_TTL23,
++	PIN_SSD20XD_TTL24,
++};
++static const int ssd20xd_eth1_mode3_pins[] = {
++	PIN_SSD20XD_TTL16,
++	PIN_SSD20XD_TTL17,
++	PIN_SSD20XD_TTL18,
++	PIN_SSD20XD_TTL19,
++	PIN_SSD20XD_TTL20,
++	PIN_SSD20XD_TTL21,
++	PIN_SSD20XD_TTL22,
++	PIN_SSD20XD_TTL23,
++	PIN_SSD20XD_TTL24,
++};
++static const int ssd20xd_eth1_mode4_pins[] = {
++	PIN_SSD20XD_GPIO0,
++	PIN_SSD20XD_GPIO1,
++	PIN_SSD20XD_TTL17,
++	PIN_SSD20XD_TTL18,
++	PIN_SSD20XD_TTL19,
++	PIN_SSD20XD_TTL20,
++	PIN_SSD20XD_TTL21,
++	PIN_SSD20XD_TTL22,
++	PIN_SSD20XD_TTL23,
++};
++static const int ssd20xd_eth1_mode5_pins[] = {
++	PIN_SSD20XD_GPIO0,
++	PIN_SSD20XD_GPIO1,
++	PIN_SSD20XD_TTL21,
++	PIN_SSD20XD_TTL22,
++	PIN_SSD20XD_TTL23,
++	PIN_SSD20XD_TTL24,
++	PIN_SSD20XD_TTL25,
++	PIN_SSD20XD_TTL26,
++	PIN_SSD20XD_TTL27,
++};
++/* ttl */
++static const int ssd20xd_ttl_mode1_pins[] = {
++	PIN_SSD20XD_TTL0,
++	PIN_SSD20XD_TTL1,
++	PIN_SSD20XD_TTL2,
++	PIN_SSD20XD_TTL3,
++	PIN_SSD20XD_TTL4,
++	PIN_SSD20XD_TTL5,
++	PIN_SSD20XD_TTL6,
++	PIN_SSD20XD_TTL7,
++	PIN_SSD20XD_TTL8,
++	PIN_SSD20XD_TTL9,
++	PIN_SSD20XD_TTL10,
++	PIN_SSD20XD_TTL11,
++	PIN_SSD20XD_TTL12,
++	PIN_SSD20XD_TTL13,
++	PIN_SSD20XD_TTL14,
++	PIN_SSD20XD_TTL15,
++	PIN_SSD20XD_TTL16,
++	PIN_SSD20XD_TTL17,
++	PIN_SSD20XD_TTL18,
++	PIN_SSD20XD_TTL19,
++	PIN_SSD20XD_TTL20,
++	PIN_SSD20XD_TTL21,
++	PIN_SSD20XD_TTL22,
++	PIN_SSD20XD_TTL23,
++	PIN_SSD20XD_TTL24,
++	PIN_SSD20XD_TTL25,
++	PIN_SSD20XD_TTL26,
++	PIN_SSD20XD_TTL27,
++};
++/* tx mipi */
++static const int ssd20xd_tx_mipi_mode1_pins[] = {
++	PIN_SSD20XD_TTL6,
++	PIN_SSD20XD_TTL7,
++	PIN_SSD20XD_TTL8,
++	PIN_SSD20XD_TTL9,
++	PIN_SSD20XD_TTL10,
++	PIN_SSD20XD_TTL11,
++	PIN_SSD20XD_TTL12,
++	PIN_SSD20XD_TTL13,
++	PIN_SSD20XD_TTL14,
++	PIN_SSD20XD_TTL15,
++};
++static const int ssd20xd_tx_mipi_mode2_pins[] = {
++	PIN_SSD20XD_TTL6,
++	PIN_SSD20XD_TTL7,
++	PIN_SSD20XD_TTL8,
++	PIN_SSD20XD_TTL9,
++	PIN_SSD20XD_TTL10,
++	PIN_SSD20XD_TTL11,
++};
++/* i2c0 */
++static const int ssd20xd_i2c0_mode2_pins[] = {
++	PIN_SSD20XD_TTL1,
++	PIN_SSD20XD_TTL2,
++};
++static const int ssd20xd_i2c0_mode3_pins[] = {
++	PIN_SSD20XD_TTL14,
++	PIN_SSD20XD_TTL15,
++};
++static const int ssd20xd_i2c0_mode4_pins[] = {
++	PIN_SSD20XD_GPIO6,
++	PIN_SSD20XD_GPIO7,
++};
++/* i2c1 */
++static const int ssd20xd_i2c1_mode1_pins[] = {
++	PIN_SSD20XD_GPIO2,
++	PIN_SSD20XD_GPIO3,
++};
++static const int ssd20xd_i2c1_mode3_pins[] = {
++	PIN_SSD20XD_FUART_CTS,
++	PIN_SSD20XD_FUART_RTS,
++};
++static const int ssd20xd_i2c1_mode4_pins[] = {
++	PIN_SSD20XD_TTL22,
++	PIN_SSD20XD_TTL23,
++};
++static const int ssd20xd_i2c1_mode5_pins[] = {
++	PIN_SSD20XD_SD_CLK,
++	PIN_SSD20XD_SD_CMD,
++};
++/* spi0 */
++static const int ssd20xd_spi0_mode1_pins[] = {
++	PIN_SSD20XD_SD_CLK,
++	PIN_SSD20XD_SD_CMD,
++	PIN_SSD20XD_SD_D0,
++	PIN_SSD20XD_SD_D1,
++};
++static const int ssd20xd_spi0_mode2_pins[] = {
++	PIN_SSD20XD_TTL16,
++	PIN_SSD20XD_TTL17,
++	PIN_SSD20XD_TTL18,
++	PIN_SSD20XD_TTL19,
++};
++static const int ssd20xd_spi0_mode3_pins[] = {
++	PIN_SSD20XD_GPIO4,
++	PIN_SSD20XD_GPIO5,
++	PIN_SSD20XD_GPIO6,
++	PIN_SSD20XD_GPIO7,
++};
++static const int ssd20xd_spi0_mode4_pins[] = {
++	PIN_SSD20XD_FUART_RX,
++	PIN_SSD20XD_FUART_TX,
++	PIN_SSD20XD_FUART_CTS,
++	PIN_SSD20XD_FUART_RTS,
++};
++static const int ssd20xd_spi0_mode5_pins[] = {
++	PIN_SSD20XD_UART2_RX,
++	PIN_SSD20XD_UART2_TX,
++	PIN_SSD20XD_GPIO10,
++	PIN_SSD20XD_GPIO11,
++};
++static const int ssd20xd_spi0_mode6_pins[] = {
++	PIN_SSD20XD_GPIO0,
++	PIN_SSD20XD_GPIO1,
++	PIN_SSD20XD_GPIO2,
++	PIN_SSD20XD_GPIO3,
++};
++/* pwm0 */
++static const int ssd20xd_pwm0_mode1_pins[] = {
++	PIN_SSD20XD_GPIO0,
++};
++static const int ssd20xd_pwm0_mode2_pins[] = {
++	PIN_SSD20XD_TTL23,
++};
++static const int ssd20xd_pwm0_mode3_pins[] = {
++	PIN_SSD20XD_GPIO4,
++};
++static const int ssd20xd_pwm0_mode4_pins[] = {
++	PIN_SSD20XD_GPIO14,
++};
++static const int ssd20xd_pwm0_mode5_pins[] = {
++	PIN_SSD20XD_TTL0,
++};
++/* pwm1 */
++static const int ssd20xd_pwm1_mode1_pins[] = {
++	PIN_SSD20XD_GPIO1,
++};
++static const int ssd20xd_pwm1_mode2_pins[] = {
++	PIN_SSD20XD_TTL12,
++};
++static const int ssd20xd_pwm1_mode3_pins[] = {
++	PIN_SSD20XD_TTL22,
++};
++static const int ssd20xd_pwm1_mode4_pins[] = {
++	PIN_SSD20XD_GPIO5,
++};
++/* pwm2 */
++static const int ssd20xd_pwm2_mode1_pins[] = {
++	PIN_SSD20XD_GPIO2,
++};
++static const int ssd20xd_pwm2_mode2_pins[] = {
++	PIN_SSD20XD_GPIO11,
++};
++static const int ssd20xd_pwm2_mode4_pins[] = {
++	PIN_SSD20XD_TTL21,
++};
++static const int ssd20xd_pwm2_mode5_pins[] = {
++	PIN_SSD20XD_FUART_TX,
++};
++static const int ssd20xd_pwm2_mode6_pins[] = {
++	PIN_SSD20XD_SD_D1,
++};
++/* pwm3 */
++static const int ssd20xd_pwm3_mode1_pins[] = {
++	PIN_SSD20XD_GPIO3,
++};
++static const int ssd20xd_pwm3_mode2_pins[] = {
++	PIN_SSD20XD_GPIO7,
++};
++static const int ssd20xd_pwm3_mode3_pins[] = {
++	PIN_SSD20XD_GPIO13,
++};
++static const int ssd20xd_pwm3_mode4_pins[] = {
++	PIN_SSD20XD_TTL20,
++};
++static const int ssd20xd_pwm3_mode5_pins[] = {
++	PIN_SSD20XD_FUART_RX,
++};
++#define SSD20XD_PINCTRL_GROUP(_NAME, _name) \
++	MSTAR_PINCTRL_GROUP(GROUPNAME_##_NAME, ssd20xd_##_name##_pins)
++
++static const struct msc313_pinctrl_group ssd20xd_pinctrl_groups[] = {
++	SSD20XD_PINCTRL_GROUP(FUART_MODE1, fuart_mode1),
++	SSD20XD_PINCTRL_GROUP(FUART_MODE2, fuart_mode2),
++	SSD20XD_PINCTRL_GROUP(FUART_MODE3, fuart_mode3),
++	SSD20XD_PINCTRL_GROUP(FUART_MODE4, fuart_mode4),
++	SSD20XD_PINCTRL_GROUP(FUART_MODE5, fuart_mode5),
++	SSD20XD_PINCTRL_GROUP(FUART_MODE6, fuart_mode6),
++	SSD20XD_PINCTRL_GROUP(FUART_MODE7, fuart_mode7),
++	SSD20XD_PINCTRL_GROUP(UART1_MODE1, uart1_mode1),
++	SSD20XD_PINCTRL_GROUP(UART1_MODE2, uart1_mode2),
++	SSD20XD_PINCTRL_GROUP(UART1_MODE3, uart1_mode3),
++	SSD20XD_PINCTRL_GROUP(UART1_MODE4, uart1_mode4),
++	SSD20XD_PINCTRL_GROUP(USB, usb),
++	SSD20XD_PINCTRL_GROUP(USB1, usb1),
++	SSD20XD_PINCTRL_GROUP(SDIO_MODE1, sdio_mode1),
++	SSD20XD_PINCTRL_GROUP(ETH_MODE1, eth_mode1),
++	SSD20XD_PINCTRL_GROUP(ETH1_MODE1, eth1_mode1),
++	SSD20XD_PINCTRL_GROUP(ETH1_MODE2, eth1_mode2),
++	SSD20XD_PINCTRL_GROUP(ETH1_MODE3, eth1_mode3),
++	SSD20XD_PINCTRL_GROUP(ETH1_MODE4, eth1_mode4),
++	SSD20XD_PINCTRL_GROUP(ETH1_MODE5, eth1_mode5),
++	SSD20XD_PINCTRL_GROUP(TTL_MODE1, ttl_mode1),
++	SSD20XD_PINCTRL_GROUP(TX_MIPI_MODE1, tx_mipi_mode1),
++	SSD20XD_PINCTRL_GROUP(TX_MIPI_MODE2, tx_mipi_mode2),
++	SSD20XD_PINCTRL_GROUP(I2C0_MODE2, i2c0_mode2),
++	SSD20XD_PINCTRL_GROUP(I2C0_MODE3, i2c0_mode3),
++	SSD20XD_PINCTRL_GROUP(I2C0_MODE4, i2c0_mode4),
++	SSD20XD_PINCTRL_GROUP(I2C1_MODE1, i2c1_mode1),
++	SSD20XD_PINCTRL_GROUP(I2C1_MODE3, i2c1_mode3),
++	SSD20XD_PINCTRL_GROUP(I2C1_MODE4, i2c1_mode4),
++	SSD20XD_PINCTRL_GROUP(I2C1_MODE5, i2c1_mode5),
++	SSD20XD_PINCTRL_GROUP(SPI0_MODE1, spi0_mode1),
++	SSD20XD_PINCTRL_GROUP(SPI0_MODE2, spi0_mode2),
++	SSD20XD_PINCTRL_GROUP(SPI0_MODE3, spi0_mode3),
++	SSD20XD_PINCTRL_GROUP(SPI0_MODE4, spi0_mode4),
++	SSD20XD_PINCTRL_GROUP(SPI0_MODE5, spi0_mode5),
++	SSD20XD_PINCTRL_GROUP(SPI0_MODE6, spi0_mode6),
++	SSD20XD_PINCTRL_GROUP(PWM0_MODE1, pwm0_mode1),
++	SSD20XD_PINCTRL_GROUP(PWM0_MODE2, pwm0_mode2),
++	SSD20XD_PINCTRL_GROUP(PWM0_MODE3, pwm0_mode3),
++	SSD20XD_PINCTRL_GROUP(PWM0_MODE4, pwm0_mode4),
++	SSD20XD_PINCTRL_GROUP(PWM0_MODE5, pwm0_mode5),
++	SSD20XD_PINCTRL_GROUP(PWM1_MODE1, pwm1_mode1),
++	SSD20XD_PINCTRL_GROUP(PWM1_MODE2, pwm1_mode2),
++	SSD20XD_PINCTRL_GROUP(PWM1_MODE3, pwm1_mode3),
++	SSD20XD_PINCTRL_GROUP(PWM1_MODE4, pwm1_mode4),
++	SSD20XD_PINCTRL_GROUP(PWM2_MODE1, pwm2_mode1),
++	SSD20XD_PINCTRL_GROUP(PWM2_MODE2, pwm2_mode2),
++	SSD20XD_PINCTRL_GROUP(PWM2_MODE4, pwm2_mode4),
++	SSD20XD_PINCTRL_GROUP(PWM2_MODE5, pwm2_mode5),
++	SSD20XD_PINCTRL_GROUP(PWM2_MODE6, pwm2_mode6),
++	SSD20XD_PINCTRL_GROUP(PWM3_MODE1, pwm3_mode1),
++	SSD20XD_PINCTRL_GROUP(PWM3_MODE2, pwm3_mode2),
++	SSD20XD_PINCTRL_GROUP(PWM3_MODE3, pwm3_mode3),
++	SSD20XD_PINCTRL_GROUP(PWM3_MODE4, pwm3_mode4),
++	SSD20XD_PINCTRL_GROUP(PWM3_MODE5, pwm3_mode5),
++};
++
++/* chip specific functions */
++/* eth1 */
++static const char * const ssd20xd_eth1_groups[] = {
++	GROUPNAME_ETH1_MODE1,
++	GROUPNAME_ETH1_MODE2,
++	GROUPNAME_ETH1_MODE3,
++	GROUPNAME_ETH1_MODE4,
++	GROUPNAME_ETH1_MODE5,
++};
++static const u16 ssd20xd_eth1_values[] = {
++	SSD20XD_MODE(ETH1, 1),
++	SSD20XD_MODE(ETH1, 2),
++	SSD20XD_MODE(ETH1, 3),
++	SSD20XD_MODE(ETH1, 4),
++	SSD20XD_MODE(ETH1, 5),
++};
++/* fuart */
++static const char * const ssd20xd_fuart_groups[] = {
++	GROUPNAME_FUART_MODE1,
++	GROUPNAME_FUART_MODE2,
++	GROUPNAME_FUART_MODE3,
++	GROUPNAME_FUART_MODE4,
++	GROUPNAME_FUART_MODE5,
++	GROUPNAME_FUART_MODE6,
++	GROUPNAME_FUART_MODE7,
++};
++static const u16 ssd20xd_fuart_values[] = {
++	SSD20XD_MODE(FUART, 1),
++	SSD20XD_MODE(FUART, 2),
++	SSD20XD_MODE(FUART, 3),
++	SSD20XD_MODE(FUART, 4),
++	SSD20XD_MODE(FUART, 5),
++	SSD20XD_MODE(FUART, 6),
++	SSD20XD_MODE(FUART, 7),
++};
++static const char * const ssd20xd_uart0_groups[] = {
++};
++static const u16 ssd20xd_uart0_values[] = {
++};
++static const char * const ssd20xd_uart1_groups[] = {
++	GROUPNAME_UART1_MODE1,
++	GROUPNAME_UART1_MODE2,
++	GROUPNAME_UART1_MODE3,
++	GROUPNAME_UART1_MODE4,
++};
++static const u16 ssd20xd_uart1_values[] = {
++	SSD20XD_MODE(UART1, 1),
++	SSD20XD_MODE(UART1, 2),
++	SSD20XD_MODE(UART1, 3),
++	SSD20XD_MODE(UART1, 4),
++};
++static const char * const ssd20xd_uart2_groups[] = {
++};
++static const u16 ssd20xd_uart2_values[] = {
++};
++static const char * const ssd20xd_ttl_groups[] = {
++	GROUPNAME_TTL_MODE1,
++};
++static const u16 ssd20xd_ttl_values[] = {
++	SSD20XD_MODE(TTL, 1),
++};
++static const char * const ssd20xd_tx_mipi_groups[] = {
++	GROUPNAME_TX_MIPI_MODE1,
++	GROUPNAME_TX_MIPI_MODE2,
++};
++static const u16 ssd20xd_tx_mipi_values[] = {
++	SSD20XD_MODE(TX_MIPI, 1),
++	SSD20XD_MODE(TX_MIPI, 2),
++};
++static const char * const ssd20xd_i2c0_groups[] = {
++	GROUPNAME_I2C0_MODE2,
++	GROUPNAME_I2C0_MODE3,
++	GROUPNAME_I2C0_MODE4,
++};
++static const u16 ssd20xd_i2c0_values[] = {
++	SSD20XD_MODE(I2C0, 2),
++	SSD20XD_MODE(I2C0, 3),
++	SSD20XD_MODE(I2C0, 4),
++};
++static const char * const ssd20xd_i2c1_groups[] = {
++	GROUPNAME_I2C1_MODE1,
++	GROUPNAME_I2C1_MODE3,
++	GROUPNAME_I2C1_MODE4,
++	GROUPNAME_I2C1_MODE5,
++};
++static const u16 ssd20xd_i2c1_values[] = {
++	SSD20XD_MODE(I2C1, 1),
++	SSD20XD_MODE(I2C1, 3),
++	SSD20XD_MODE(I2C1, 4),
++	SSD20XD_MODE(I2C1, 5),
++};
++static const char * const ssd20xd_spi0_groups[] = {
++	GROUPNAME_SPI0_MODE1,
++	GROUPNAME_SPI0_MODE2,
++	GROUPNAME_SPI0_MODE3,
++	GROUPNAME_SPI0_MODE4,
++	GROUPNAME_SPI0_MODE5,
++	GROUPNAME_SPI0_MODE6,
++};
++static const u16 ssd20xd_spi0_values[] = {
++	SSD20XD_MODE(SPI0, 1),
++	SSD20XD_MODE(SPI0, 2),
++	SSD20XD_MODE(SPI0, 3),
++	SSD20XD_MODE(SPI0, 4),
++	SSD20XD_MODE(SPI0, 5),
++	SSD20XD_MODE(SPI0, 6),
++};
++
++/* pwm0 */
++static const char * const ssd20xd_pwm0_groups[] = {
++	GROUPNAME_PWM0_MODE1,
++	GROUPNAME_PWM0_MODE2,
++	GROUPNAME_PWM0_MODE3,
++	GROUPNAME_PWM0_MODE4,
++	GROUPNAME_PWM0_MODE5,
++};
++
++static const u16 ssd20xd_pwm0_values[] = {
++	SSD20XD_MODE(PWM0, 1),
++	SSD20XD_MODE(PWM0, 2),
++	SSD20XD_MODE(PWM0, 3),
++	SSD20XD_MODE(PWM0, 4),
++	SSD20XD_MODE(PWM0, 5),
++};
++
++/* pwm1 */
++static const char * const ssd20xd_pwm1_groups[] = {
++	GROUPNAME_PWM1_MODE1,
++	GROUPNAME_PWM1_MODE2,
++	GROUPNAME_PWM1_MODE3,
++	GROUPNAME_PWM1_MODE4,
++};
++
++static const u16 ssd20xd_pwm1_values[] = {
++	SSD20XD_MODE(PWM1, 1),
++	SSD20XD_MODE(PWM1, 2),
++	SSD20XD_MODE(PWM1, 3),
++	SSD20XD_MODE(PWM1, 4),
++};
++
++/* pwm2 */
++static const char * const ssd20xd_pwm2_groups[] = {
++	GROUPNAME_PWM2_MODE1,
++	GROUPNAME_PWM2_MODE2,
++	GROUPNAME_PWM2_MODE4,
++	GROUPNAME_PWM2_MODE5,
++	GROUPNAME_PWM2_MODE6,
++};
++
++static const u16 ssd20xd_pwm2_values[] = {
++	SSD20XD_MODE(PWM2, 1),
++	SSD20XD_MODE(PWM2, 2),
++	SSD20XD_MODE(PWM2, 4),
++	SSD20XD_MODE(PWM2, 5),
++	SSD20XD_MODE(PWM2, 6),
++};
++
++/* pwm3 */
++static const char * const ssd20xd_pwm3_groups[] = {
++	GROUPNAME_PWM3_MODE1,
++	GROUPNAME_PWM3_MODE2,
++	GROUPNAME_PWM3_MODE3,
++	GROUPNAME_PWM3_MODE4,
++	GROUPNAME_PWM3_MODE5,
++};
++
++static const u16 ssd20xd_pwm3_values[] = {
++	SSD20XD_MODE(PWM3, 1),
++	SSD20XD_MODE(PWM3, 2),
++	SSD20XD_MODE(PWM3, 3),
++	SSD20XD_MODE(PWM3, 4),
++	SSD20XD_MODE(PWM3, 5),
++};
++
++#define SSD20XD_FUNCTION(_NAME, _name) \
++	MSTAR_PINCTRL_FUNCTION(FUNCTIONNAME_##_NAME, REG_SSD20XD_##_NAME, \
++	MASK_SSD20XD_##_NAME, ssd20xd_##_name##_groups, ssd20xd_##_name##_values)
++
++static const struct msc313_pinctrl_function ssd20xd_pinctrl_functions[] = {
++	SSD20XD_FUNCTION(FUART, fuart),
++	SSD20XD_FUNCTION(UART0, uart0),
++	SSD20XD_FUNCTION(UART1, uart1),
++	SSD20XD_FUNCTION(UART2, uart2),
++	COMMON_FIXED_FUNCTION(USB, usb),
++	SSD20XD_FUNCTION(I2C0, i2c0),
++	SSD20XD_FUNCTION(I2C1, i2c1),
++	COMMON_FUNCTION(SDIO, sdio),
++	COMMON_FUNCTION(ETH, eth),
++	SSD20XD_FUNCTION(ETH1, eth1),
++	SSD20XD_FUNCTION(TTL, ttl),
++	SSD20XD_FUNCTION(TX_MIPI, tx_mipi),
++	SSD20XD_FUNCTION(SPI0, spi0),
++	SSD20XD_FUNCTION(PWM0, pwm0),
++	SSD20XD_FUNCTION(PWM1, pwm1),
++	SSD20XD_FUNCTION(PWM2, pwm2),
++	SSD20XD_FUNCTION(PWM3, pwm3),
++};
++
++static const struct msc313_pinctrl_pinconf ssd20xd_configurable_pins[] = {
++	SD_PINS(SSD20XD),
++};
++
++MSTAR_PINCTRL_INFO(ssd20xd);
++#endif
++
++#endif /* DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_SSD20XD_H_ */
+diff --git a/drivers/pinctrl/mstar/pinctrl-msc313.c b/drivers/pinctrl/mstar/pinctrl-msc313.c
+new file mode 100644
+index 000000000..40e6e29c4
+--- /dev/null
++++ b/drivers/pinctrl/mstar/pinctrl-msc313.c
+@@ -0,0 +1,310 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2019 Daniel Palmer
++ */
++
++#include <linux/platform_device.h>
++#include <linux/err.h>
++#include <linux/gpio/driver.h>
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_device.h>
++#include <linux/pinctrl/pinconf.h>
++#include <linux/pinctrl/pinconf-generic.h>
++#include <linux/pinctrl/pinctrl.h>
++#include <linux/pinctrl/pinmux.h>
++#include <linux/regmap.h>
++
++#include <dt-bindings/pinctrl/mstar.h>
++
++#include "../core.h"
++#include "../devicetree.h"
++#include "../pinconf.h"
++#include "../pinmux.h"
++
++#include "pinctrl-mstar.h"
++#include "pinctrl-msc313.h"
++#include "pinctrl-msc313-msc313.h"
++#include "pinctrl-msc313-ssd20xd.h"
++#include "pinctrl-msc313-ssd203d.h"
++#include "pinctrl-msc313-ssc8336.h"
++
++#define DRIVER_NAME "pinctrl-msc313"
++
++static const struct regmap_config msc313_pinctrl_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++	.fast_io = true,
++};
++
++static int mstar_set_config(struct msc313_pinctrl *pinctrl, int pin, unsigned long config)
++{
++	enum pin_config_param param = pinconf_to_config_param(config);
++	u32 arg = pinconf_to_config_argument(config);
++	int i;
++	unsigned int mask;
++	const struct msc313_pinctrl_pinconf *confpin;
++
++	dev_dbg(pinctrl->dev, "setting %d:%u on pin %d\n", (int)config, (unsigned int)arg, pin);
++	for (i = 0; i < pinctrl->info->npinconfs; i++) {
++		if (pinctrl->info->pinconfs[i].pin == pin) {
++			confpin = &pinctrl->info->pinconfs[i];
++			switch (param) {
++			case PIN_CONFIG_BIAS_PULL_UP:
++				if (confpin->pull_en_reg != -1) {
++					dev_dbg(pinctrl->dev, "setting pull up %d on pin %d\n", (int) arg, pin);
++					mask = 1 << confpin->pull_en_bit;
++					regmap_update_bits(pinctrl->regmap, confpin->pull_en_reg, mask, arg ? mask : 0);
++				} else
++					dev_info(pinctrl->dev, "pullup reg/bit isn't known for pin %d\n", pin);
++			default:
++				break;
++			}
++			return 0;
++		}
++	}
++	return 0;
++}
++
++/*
++ * Check if a pin is one that is always pulled up or down
++ * then check if there is an optional pull up or down, then
++ * check if that is always up or down, and finally if there
++ * is a direction bit check that for the direction.
++ */
++static bool msc313_pinctrl_ispulled(struct msc313_pinctrl *pinctrl,
++		const struct msc313_pinctrl_pinconf *confpin, bool down)
++{
++	unsigned int val;
++
++	if (confpin->pull_en_reg == ALWAYS_PULLUP)
++		return !down;
++	else if (confpin->pull_en_reg == ALWAYS_PULLDOWN)
++		return down;
++	else if (confpin->pull_en_reg != NOREG) {
++		regmap_read(pinctrl->regmap, confpin->pull_en_reg, &val);
++		if (val & BIT(confpin->pull_en_bit)) {
++			if (confpin->pull_dir_reg == ALWAYS_PULLUP)
++				return !down;
++			else if (confpin->pull_dir_reg == ALWAYS_PULLDOWN)
++				return down;
++			else if (confpin->pull_en_reg != NOREG) {
++				regmap_read(pinctrl->regmap, confpin->pull_dir_reg, &val);
++				if (val & BIT(confpin->pull_dir_bit))
++					return !down;
++				else
++					return down;
++			} else
++				return false;
++		} else
++			return false;
++	} else
++		return false;
++}
++
++static int msc313_pinctrl_get_config(struct msc313_pinctrl *pinctrl, int pin, unsigned long *config)
++{
++	int i;
++	const struct msc313_pinctrl_pinconf *confpin;
++	unsigned int val;
++	enum pin_config_param param = pinconf_to_config_param(*config);
++	unsigned int crntidx;
++
++	/* we only support a limited range of conf options so filter the
++	 * ones we do here
++	 */
++
++	switch (param) {
++	case PIN_CONFIG_BIAS_PULL_UP:
++	case PIN_CONFIG_BIAS_PULL_DOWN:
++	case PIN_CONFIG_DRIVE_STRENGTH:
++		break;
++	default:
++		return -ENOTSUPP;
++	}
++
++	/* try to find the configuration register(s) for the pin */
++	for (i = 0; i < pinctrl->info->npinconfs; i++) {
++		if (pinctrl->info->pinconfs[i].pin == pin) {
++			confpin = &pinctrl->info->pinconfs[i];
++			switch (param) {
++			case PIN_CONFIG_BIAS_PULL_UP:
++				return msc313_pinctrl_ispulled(pinctrl, confpin, false) ? 0 : -EINVAL;
++			case PIN_CONFIG_BIAS_PULL_DOWN:
++				return msc313_pinctrl_ispulled(pinctrl, confpin, true) ? 0 : -EINVAL;
++			case PIN_CONFIG_DRIVE_STRENGTH:
++				if (confpin->drive_reg != -1) {
++					regmap_read(pinctrl->regmap, confpin->drive_reg, &val);
++					crntidx = (val >> confpin->drive_lsb) & BIT_MASK(confpin->drive_width);
++					*config = pinconf_to_config_packed(param, confpin->drivecurrents[crntidx]);
++					return 0;
++				}
++				return -ENOTSUPP;
++			default:
++				return -ENOTSUPP;
++			}
++		}
++	}
++
++	return -ENOTSUPP;
++}
++
++static int mstar_pin_config_get(struct pinctrl_dev *pctldev,
++			       unsigned int pin,
++			       unsigned long *config)
++{
++	struct msc313_pinctrl *pinctrl = pinctrl_dev_get_drvdata(pctldev);
++
++	return msc313_pinctrl_get_config(pinctrl, pin, config);
++}
++
++static int mstar_pin_config_set(struct pinctrl_dev *pctldev,
++			       unsigned int pin,
++			       unsigned long *configs,
++			       unsigned int num_configs)
++{
++	int i;
++	struct msc313_pinctrl *pinctrl = pinctrl_dev_get_drvdata(pctldev);
++
++	for (i = 0; i < num_configs; i++)
++		mstar_set_config(pinctrl, pin, configs[i]);
++	return 0;
++}
++
++static int mstar_pin_config_group_get(struct pinctrl_dev *pctldev,
++				     unsigned int selector,
++				     unsigned long *config)
++{
++	return -ENOTSUPP;
++}
++
++static int mstar_pin_config_group_set(struct pinctrl_dev *pctldev,
++				     unsigned int selector,
++				     unsigned long *configs,
++				     unsigned int num_configs)
++{
++	struct msc313_pinctrl *pinctrl = pinctrl_dev_get_drvdata(pctldev);
++	struct group_desc *group = pinctrl_generic_get_group(pctldev, selector);
++	int i, j, ret;
++
++	for (i = 0; i < group->grp.npins; i++) {
++		for (j = 0; j < num_configs; j++) {
++			ret = mstar_set_config(pinctrl, group->grp.pins[i], configs[j]);
++			if (ret)
++				return ret;
++		}
++	}
++	return 0;
++}
++
++static const struct pinconf_ops mstar_pinconf_ops = {
++	.is_generic = true,
++	.pin_config_get = mstar_pin_config_get,
++	.pin_config_set = mstar_pin_config_set,
++	.pin_config_group_get = mstar_pin_config_group_get,
++	.pin_config_group_set = mstar_pin_config_group_set,
++};
++
++static int msc313_pinctrl_probe(struct platform_device *pdev)
++{
++	int ret;
++	struct msc313_pinctrl *pinctrl;
++	const struct msc313_pinctrl_info *match_data;
++	void __iomem *base;
++
++	match_data = of_device_get_match_data(&pdev->dev);
++	if (!match_data)
++		return -EINVAL;
++
++	pinctrl = devm_kzalloc(&pdev->dev, sizeof(*pinctrl), GFP_KERNEL);
++	if (!pinctrl)
++		return -ENOMEM;
++
++	platform_set_drvdata(pdev, pinctrl);
++
++	pinctrl->dev = &pdev->dev;
++	pinctrl->info = match_data;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	pinctrl->regmap = devm_regmap_init_mmio(pinctrl->dev, base,
++			&msc313_pinctrl_regmap_config);
++	if (IS_ERR(pinctrl->regmap))
++		return PTR_ERR(pinctrl->regmap);
++
++	pinctrl->desc.name = DRIVER_NAME;
++	pinctrl->desc.pctlops = &msc313_pinctrl_ops;
++	pinctrl->desc.pmxops = &mstar_pinmux_ops;
++	pinctrl->desc.confops = &mstar_pinconf_ops;
++	pinctrl->desc.owner = THIS_MODULE;
++	pinctrl->desc.pins = pinctrl->info->pins;
++	pinctrl->desc.npins = pinctrl->info->npins;
++
++	ret = devm_pinctrl_register_and_init(pinctrl->dev, &pinctrl->desc,
++					     pinctrl, &pinctrl->pctl);
++
++	if (ret) {
++		dev_err(pinctrl->dev, "failed to register pinctrl\n");
++		return ret;
++	}
++
++	ret = mstar_pinctrl_parse_functions(pinctrl);
++	ret = mstar_pinctrl_parse_groups(pinctrl);
++
++	ret = pinctrl_enable(pinctrl->pctl);
++	if (ret)
++		dev_err(pinctrl->dev, "failed to enable pinctrl\n");
++
++	return 0;
++}
++
++static const struct of_device_id msc313_pinctrl_of_match[] = {
++#ifdef CONFIG_MACH_INFINITY
++	{
++		.compatible	= "mstar,msc313-pinctrl",
++		.data		= &msc313_info,
++	},
++	{
++		.compatible	= "mstar,msc313e-pinctrl",
++		.data		= &msc313_info,
++	},
++	{
++		.compatible	= "sstar,ssd20xd-pinctrl",
++		.data		= &ssd20xd_info,
++	},
++	{
++		.compatible	= "sstar,ssd203d-pinctrl",
++		.data		= &ssd203d_info,
++	},
++#endif
++#ifdef CONFIG_MACH_MERCURY
++	{
++		.compatible	= "mstar,ssc8336-pinctrl",
++		.data		= &ssc8336n_info,
++	},
++	{
++		.compatible	= "mstar,ssc8336n-pinctrl",
++		.data		= &ssc8336n_info,
++	},
++#endif
++	{ }
++};
++MODULE_DEVICE_TABLE(of, msc313_pinctrl_of_match);
++
++static struct platform_driver msc313_pinctrl_driver = {
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = msc313_pinctrl_of_match,
++	},
++	.probe = msc313_pinctrl_probe,
++};
++module_platform_driver(msc313_pinctrl_driver);
++
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
++MODULE_DESCRIPTION("Pin controller driver for MStar SoCs");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/pinctrl/mstar/pinctrl-msc313.h b/drivers/pinctrl/mstar/pinctrl-msc313.h
+new file mode 100644
+index 000000000..4d00edb5b
+--- /dev/null
++++ b/drivers/pinctrl/mstar/pinctrl-msc313.h
+@@ -0,0 +1,229 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Common bits for msc313 style pinctrls
++ */
++
++#ifndef DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_H_
++#define DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_H_
++
++#define COMMON_FUNCTIONS \
++	COMMON_FIXED_FUNCTION(USB, usb), \
++	COMMON_FUNCTION(FUART, fuart), \
++	COMMON_FUNCTION_NULLVALUES(UART0, uart0), \
++	COMMON_FUNCTION(UART1, uart1), \
++	COMMON_FUNCTION(PWM0, pwm0), \
++	COMMON_FUNCTION(PWM1, pwm1), \
++	COMMON_FUNCTION(PWM2, pwm2), \
++	COMMON_FUNCTION(PWM3, pwm3), \
++	COMMON_FUNCTION(PWM4, pwm4), \
++	COMMON_FUNCTION(PWM5, pwm5), \
++	COMMON_FUNCTION(PWM6, pwm6), \
++	COMMON_FUNCTION(PWM7, pwm7), \
++	COMMON_FUNCTION(SDIO, sdio), \
++	COMMON_FUNCTION(I2C0, i2c0), \
++	COMMON_FUNCTION(I2C1, i2c1), \
++	COMMON_FUNCTION(SPI0, spi0), \
++	COMMON_FUNCTION(SPI1, spi1), \
++	COMMON_FUNCTION_NULLVALUES(JTAG, jtag), \
++	COMMON_FUNCTION(ETH, eth)
++
++/*
++ * Common groups and register values that are used
++ * for all chips so far.
++ *
++ * This maps functions to the groups that can handle
++ * a function and the register bits that need to be
++ * set to enable that function.
++ */
++static const char * const i2c0_groups[] = {
++	GROUPNAME_I2C0_MODE1,
++};
++static const u16 i2c0_values[] = {
++	BIT(0),
++};
++
++static const char * const i2c1_groups[] = {
++	GROUPNAME_I2C1_MODE1,
++};
++static const u16 i2c1_values[] = {
++	BIT(4)
++};
++
++static const char * const fuart_groups[] = {
++	GROUPNAME_FUART_MODE1,
++	GROUPNAME_FUART_MODE1_NOCTS,
++};
++static const u16 fuart_values[] = {
++	BIT(0),
++	BIT(0),
++};
++
++static const char * const uart0_groups[] = {
++	GROUPNAME_FUART_RX_TX,
++};
++
++static const char * const uart1_groups[] = {
++	GROUPNAME_UART1_MODE2,
++	GROUPNAME_UART1_MODE2_RXONLY,
++};
++static const u16 uart1_values[] = {
++	BIT(9),
++	BIT(9),
++};
++
++static const char * const pwm0_groups[] = {
++	GROUPNAME_PWM0_MODE3,
++};
++static const u16 pwm0_values[] = {
++	BIT(1) | BIT(0),
++};
++
++static const char * const pwm1_groups[] = {
++	GROUPNAME_PWM1_MODE3,
++};
++static const u16 pwm1_values[] = {
++	BIT(3) | BIT(2),
++};
++
++static const char * const pwm2_groups[] = {
++	GROUPNAME_PWM2_MODE2,
++};
++static const u16 pwm2_values[] = {
++	BIT(5),
++};
++
++static const char * const pwm3_groups[] = {
++	GROUPNAME_PWM3_MODE2,
++};
++static const u16 pwm3_values[] = {
++	BIT(7),
++};
++
++static const char * const pwm4_groups[] = {
++	GROUPNAME_PWM4_MODE2,
++};
++static const u16 pwm4_values[] = {
++	BIT(9),
++};
++
++static const char * const pwm5_groups[] = {
++	GROUPNAME_PWM5_MODE2,
++};
++static const u16 pwm5_values[] = {
++	BIT(11),
++};
++
++static const char * const pwm6_groups[] = {
++	GROUPNAME_PWM6_MODE2,
++};
++static const u16 pwm6_values[] = {
++	BIT(13),
++};
++
++static const char * const pwm7_groups[] = {
++	GROUPNAME_PWM7_MODE2,
++};
++static const u16 pwm7_values[] = {
++	BIT(15),
++};
++
++static const char * const jtag_groups[] = {
++	GROUPNAME_JTAG_MODE1,
++};
++
++static const char * const spi0_groups[] = {
++	GROUPNAME_SPI0_MODE1,
++	GROUPNAME_SPI0_MODE1,
++};
++static const u16 spi0_values[] = {
++	BIT(0),
++	BIT(1) | BIT(0),
++};
++static const char * const spi1_groups[] = {
++	GROUPNAME_SPI1_MODE3,
++};
++static const u16 spi1_values[] = {
++	BIT(5) | BIT(4),
++};
++
++
++/* eth */
++static const char * const eth_groups[] = {
++	GROUPNAME_ETH_MODE1,
++};
++static const u16 eth_values[] = {
++	BIT(2),
++};
++
++/* usb */
++static const char * const usb_groups[] = {
++	GROUPNAME_USB,
++};
++static const char * const usb1_groups[] = {
++	GROUPNAME_USB1,
++};
++
++/* sdio */
++static const char * const sdio_groups[] = {
++	GROUPNAME_SDIO_MODE1,
++};
++static const u16 sdio_values[] = {
++	BIT(8),
++};
++
++static const unsigned int sd_drivestrengths[] = {4, 8};
++
++#define SD_PIN(_PIN, _PULLUPBIT, _DRIVEBIT) MSTAR_PINCTRL_PIN(_PIN, REG_SDIO_PULLDRIVE, \
++		_PULLUPBIT, ALWAYS_PULLUP, -1, REG_SDIO_PULLDRIVE, _DRIVEBIT, 1, sd_drivestrengths)
++
++/* clk has a fixed pull down */
++#define SD_PINS(_chipname) SD_PIN(PIN_##_chipname##_SD_CMD, 8, 0), \
++			   SD_PIN(PIN_##_chipname##_SD_D0, 9, 1), \
++			   SD_PIN(PIN_##_chipname##_SD_D1, 10, 2), \
++			   SD_PIN(PIN_##_chipname##_SD_D2, 11, 3), \
++			   SD_PIN(PIN_##_chipname##_SD_D3, 12, 4), \
++			   MSTAR_PINCTRL_PIN(PIN_##_chipname##_SD_CLK, -1, -1, \
++				ALWAYS_PULLDOWN, -1, REG_SDIO_PULLDRIVE, 5, 1, sd_drivestrengths)
++
++static const unsigned int spi0_drivestrengths[] = {4, 8, 12, 16};
++
++#define SPI0_PIN(_pin, _offset) MSTAR_PINCTRL_PIN(_pin, -1, -1, -1, -1,\
++		REG_SPI_DRIVE, _offset, 2, spi0_drivestrengths)
++
++#define SPI0_PINS(_chipname) SPI0_PIN(PIN_##_chipname##_SPI0_CZ, 0), \
++			     SPI0_PIN(PIN_##_chipname##_SPI0_CK, 2), \
++			     SPI0_PIN(PIN_##_chipname##_SPI0_DI, 4), \
++			     SPI0_PIN(PIN_##_chipname##_SPI0_DO, 6)
++
++static const unsigned int i2c_drivestrengths[] = {4, 8};
++
++#define I2C1_PIN(_pin, _offset) MSTAR_PINCTRL_PIN(_pin, REG_I2C1_PULL_EN, _offset, \
++		REG_I2C1_PULL_DIR, _offset, REG_I2C1_DRIVE, _offset, 1, i2c_drivestrengths)
++
++#define I2C1_PINS(_chipname) I2C1_PIN(PIN_##_chipname##_I2C1_SCL, 0), \
++			     I2C1_PIN(PIN_##_chipname##_I2C1_SDA, 1)
++
++static const unsigned int sr_drivestrengths[] = {4, 8};
++#define SR_PIN_0(_pin, _offset) MSTAR_PINCTRL_PIN(_pin, REG_SR_PULL_EN0, _offset, \
++		REG_SR_PULL_DIR0, _offset, REG_SR_DRIVE0, _offset, 1, sr_drivestrengths)
++#define SR_PIN_1(_pin, _offset) MSTAR_PINCTRL_PIN(_pin, REG_SR_PULL_EN1, _offset, \
++		REG_SR_PULL_DIR1, _offset, REG_SR_DRIVE1, _offset, 1, sr_drivestrengths)
++
++#define SR_PINS(_chipname) SR_PIN_0(PIN_##_chipname##_SR_IO2, 2), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO3, 3), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO4, 4), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO5, 5), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO6, 6), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO7, 7), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO8, 8), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO9, 9), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO10, 10), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO11, 11), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO12, 12), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO13, 13), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO14, 14), \
++			   SR_PIN_0(PIN_##_chipname##_SR_IO15, 15), \
++			   SR_PIN_1(PIN_##_chipname##_SR_IO16, 0), \
++			   SR_PIN_1(PIN_##_chipname##_SR_IO17, 1)
++
++#endif /* DRIVERS_PINCTRL_MSTAR_PINCTRL_MSC313_H_ */
+diff --git a/drivers/pinctrl/mstar/pinctrl-mstar.c b/drivers/pinctrl/mstar/pinctrl-mstar.c
+new file mode 100644
+index 000000000..796ca60d8
+--- /dev/null
++++ b/drivers/pinctrl/mstar/pinctrl-mstar.c
+@@ -0,0 +1,117 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2020 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#include <linux/dev_printk.h>
++#include <linux/pinctrl/pinconf-generic.h>
++#include <linux/pinctrl/pinctrl.h>
++#include <linux/pinctrl/pinmux.h>
++#include <linux/slab.h>
++#include <linux/regmap.h>
++
++#include "../core.h"
++#include "../devicetree.h"
++#include "../pinconf.h"
++#include "../pinmux.h"
++#include "pinctrl-mstar.h"
++
++static int mstar_pinctrl_dt_node_to_map(struct pinctrl_dev *pctldev, struct device_node *np,
++		struct pinctrl_map **map, unsigned int *num_maps)
++{
++	return pinconf_generic_dt_node_to_map(pctldev, np, map, num_maps,
++			PIN_MAP_TYPE_INVALID);
++}
++
++static void mstar_pinctrl_dt_free_map(struct pinctrl_dev *pctldev, struct pinctrl_map *map,
++		unsigned int num_maps)
++{
++	kfree(map);
++}
++
++const struct pinctrl_ops msc313_pinctrl_ops = {
++	.get_groups_count	= pinctrl_generic_get_group_count,
++	.get_group_name		= pinctrl_generic_get_group_name,
++	.get_group_pins		= pinctrl_generic_get_group_pins,
++	.dt_node_to_map		= mstar_pinctrl_dt_node_to_map,
++	.dt_free_map		= mstar_pinctrl_dt_free_map,
++};
++
++static int mstar_pinctrl_set_mux(struct pinctrl_dev *pctldev, unsigned int func,
++			   unsigned int group)
++{
++	struct msc313_pinctrl *pinctrl = pinctrl_dev_get_drvdata(pctldev);
++	const char *grpname = pinctrl_generic_get_group_name(pctldev, group);
++	struct function_desc *funcdesc = pinmux_generic_get_function(pctldev, func);
++	struct msc313_pinctrl_function *function = funcdesc->data;
++	int i, ret = 0;
++
++	if (function != NULL) {
++		if (function->reg >= 0 && function->values != NULL) {
++			for (i = 0; i < function->numgroups; i++) {
++				if (strcmp(function->groups[i], grpname) == 0) {
++					dev_dbg(pinctrl->dev, "updating mux reg %x\n", (unsigned int) function->reg);
++					ret = regmap_update_bits(pinctrl->regmap, function->reg,
++							function->mask, function->values[i]);
++					if (ret)
++						dev_dbg(pinctrl->dev, "failed to update register\n");
++					break;
++				}
++			}
++		} else {
++			dev_dbg(pinctrl->dev, "reg or values not found\n");
++		}
++	} else {
++		dev_info(pinctrl->dev, "missing function data\n");
++	}
++
++	return ret;
++}
++
++const struct pinmux_ops mstar_pinmux_ops = {
++	.get_functions_count = pinmux_generic_get_function_count,
++	.get_function_name   = pinmux_generic_get_function_name,
++	.get_function_groups = pinmux_generic_get_function_groups,
++	.set_mux             = mstar_pinctrl_set_mux,
++	.strict              = true,
++};
++
++int mstar_pinctrl_parse_groups(struct msc313_pinctrl *pinctrl)
++{
++	int i, ret;
++
++	for (i = 0; i < pinctrl->info->ngroups; i++) {
++		const struct msc313_pinctrl_group *grp = &pinctrl->info->groups[i];
++
++		ret = pinctrl_generic_add_group(pinctrl->pctl, grp->name,
++				(int *) grp->pins, grp->numpins, NULL);
++	}
++	return ret;
++}
++
++int mstar_pinctrl_parse_functions(struct msc313_pinctrl *pinctrl)
++{
++	int i, ret;
++
++	for (i = 0; i < pinctrl->info->nfunctions; i++) {
++		const struct msc313_pinctrl_function *func =  &pinctrl->info->functions[i];
++
++		/* clear any existing value for the function */
++		if (func->reg >= 0) {
++			if (strcmp(func->name, "jtag") == 0)
++				dev_info(pinctrl->dev, "bootloader seems to have left JTAG enabled\n");
++			else
++				regmap_update_bits(pinctrl->regmap, func->reg,
++						func->mask, 0);
++		}
++
++		ret = pinmux_generic_add_function(pinctrl->pctl, func->name,
++				(const char **) func->groups, func->numgroups, (void *) func);
++		if (ret < 0) {
++			dev_err(pinctrl->dev, "failed to add function: %d", ret);
++			goto out;
++		}
++	}
++out:
++	return ret;
++}
+diff --git a/drivers/pinctrl/mstar/pinctrl-mstar.h b/drivers/pinctrl/mstar/pinctrl-mstar.h
+new file mode 100644
+index 000000000..b4839e51d
+--- /dev/null
++++ b/drivers/pinctrl/mstar/pinctrl-mstar.h
+@@ -0,0 +1,457 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Copyright (C) 2019 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#define MAKEMASK(_what) \
++	GENMASK((SHIFT_##_what + WIDTH_##_what) - 1, SHIFT_##_what)
++
++/* Common offsets, masks, etc.. */
++
++/* Common Register offsets */
++#define REG_UARTS		0xc
++#define REG_PWMS		0x1c
++#define REG_SDIO_NAND		0x20
++#define REG_I2CS		0x24
++#define REG_SPIS		0x30
++#define REG_ETH_JTAG		0x3c
++#define REG_SENSOR_CONFIG	0x54
++#define REG_TX_MIPI_UART2	0x58
++
++#define REG_I2C1_PULL_EN	0x94
++#define REG_I2C1_PULL_DIR	0x98
++#define REG_I2C1_DRIVE		0x9c
++#define REG_SPI_DRIVE		0xa8
++#define REG_SDIO_PULLDRIVE	0xc8
++#define REG_SR_INPUTENABLE0	0xe0
++#define REG_SR_INPUTENABLE1	0xe4
++#define REG_SR_PULL_EN0		0xe8
++#define REG_SR_PULL_EN1		0xec
++#define REG_SR_PULL_DIR0	0xf0
++#define REG_SR_PULL_DIR1	0xf4
++#define REG_SR_DRIVE0		0xf8
++#define REG_SR_DRIVE1		0xfc
++
++/* Common group select registers and masks */
++#define REG_FUART	REG_UARTS
++#define MASK_FUART	(BIT(1) | BIT(0))
++#define REG_UART0	REG_UARTS
++#define MASK_UART0	(BIT(5) | BIT(4))
++#define REG_UART1	REG_UARTS
++#define MASK_UART1	(BIT(9) | BIT(8))
++
++#define REG_PWM0	REG_PWMS
++#define MASK_PWM0	(BIT(1) | BIT(0))
++#define REG_PWM1	REG_PWMS
++#define MASK_PWM1	(BIT(3) | BIT(2))
++#define REG_PWM2	REG_PWMS
++#define MASK_PWM2	(BIT(5) | BIT(4))
++#define REG_PWM3	REG_PWMS
++#define MASK_PWM3	(BIT(7) | BIT(6))
++#define REG_PWM4	REG_PWMS
++#define MASK_PWM4	(BIT(9) | BIT(8))
++#define REG_PWM5	REG_PWMS
++#define MASK_PWM5	(BIT(11) | BIT(10))
++#define REG_PWM6	REG_PWMS
++#define MASK_PWM6	(BIT(13) | BIT(11))
++#define REG_PWM7	REG_PWMS
++#define MASK_PWM7	(BIT(15) | BIT(14))
++
++#define REG_SDIO	REG_SDIO_NAND
++#define MASK_SDIO	BIT(8)
++
++#define REG_I2C0	REG_I2CS
++#define MASK_I2C0	(BIT(1) | BIT(0))
++#define REG_I2C1	REG_I2CS
++#define MASK_I2C1	(BIT(5) | BIT(4))
++
++#define REG_SPI0	REG_SPIS
++#define MASK_SPI0	(BIT(1) | BIT(0))
++#define REG_SPI1	REG_SPIS
++#define MASK_SPI1	(BIT(5) | BIT(4))
++
++#define REG_JTAG	REG_ETH_JTAG
++#define MASK_JTAG	(BIT(1) | BIT(0))
++
++#define REG_ETH		REG_ETH_JTAG
++#define MASK_ETH	BIT(2)
++
++#define REG_SR0_MIPI	REG_SENSOR_CONFIG
++#define MASK_SR0_MIPI	(BIT(9) | BIT(8))
++
++#define REG_SR1_BT656	REG_SENSOR_CONFIG
++#define MASK_SR1_BT656	BIT(12)
++
++#define REG_SR1_MIPI	REG_SENSOR_CONFIG
++#define MASK_SR1_MIPI	(BIT(15) | BIT(14) | BIT(13))
++
++#define REG_TX_MIPI	REG_TX_MIPI_UART2
++#define MASK_TX_MIPI	(BIT(1) | BIT(0))
++
++/* ssd201/202d specifics */
++/*
++ * for ssd20xd the uart registers are at the same place but
++ * there are more muxing options
++ */
++#define REG_SSD20XD_FUART	REG_FUART
++#define SHIFT_SSD20XD_FUART	0
++#define WIDTH_SSD20XD_FUART	3
++#define MASK_SSD20XD_FUART	(BIT(2) | BIT(1) | BIT(0))
++#define REG_SSD20XD_UART0	REG_UART0
++#define SHIFT_SSD20XD_UART0	4
++#define WIDTH_SSD20XD_UART0	3
++#define MASK_SSD20XD_UART0	(BIT(6) | BIT(5) | BIT(4))
++#define REG_SSD20XD_UART1	REG_UART1
++#define SHIFT_SSD20XD_UART1	8
++#define WIDTH_SSD20XD_UART1	3
++#define MASK_SSD20XD_UART1	(BIT(10) | BIT(9) | BIT(8))
++#define REG_SSD20XD_UART2	REG_UARTS
++#define SHIFT_SSD20XD_UART2	12
++#define WIDTH_SSD20XD_UART2	3
++#define MASK_SSD20XD_UART2	(BIT(14) | BIT(13) | BIT(12))
++/*
++ * for ssd20xd the i2c registers are at the same place but
++ * there are more muxing options
++ */
++#define REG_SSD20XD_I2C0	REG_I2C0
++#define SHIFT_SSD20XD_I2C0	0
++#define WIDTH_SSD20XD_I2C0	3
++#define MASK_SSD20XD_I2C0	MAKEMASK(SSD20XD_I2C0)
++
++#define REG_SSD20XD_I2C1	REG_I2C1
++#define SHIFT_SSD20XD_I2C1	4
++#define WIDTH_SSD20XD_I2C1	3
++#define MASK_SSD20XD_I2C1	MAKEMASK(SSD20XD_I2C1)
++
++/*
++ * For ssd20xd SPI has more muxing options too.
++ */
++#define REG_SSD20XD_SPI0	REG_SPI0
++#define SHIFT_SSD20XD_SPI0	0
++#define WIDTH_SSD20XD_SPI0	3
++#define MASK_SSD20XD_SPI0	MAKEMASK(SSD20XD_SPI0)
++
++/*
++ * PWM has more muxing options too.
++ */
++#define REG_SSD20XD_PWM0	REG_PWMS
++#define SHIFT_SSD20XD_PWM0	0
++#define WIDTH_SSD20XD_PWM0	3
++#define MASK_SSD20XD_PWM0	MAKEMASK(SSD20XD_PWM0)
++#define REG_SSD20XD_PWM1	REG_PWMS
++#define SHIFT_SSD20XD_PWM1	3
++#define WIDTH_SSD20XD_PWM1	3
++#define MASK_SSD20XD_PWM1	MAKEMASK(SSD20XD_PWM1)
++#define REG_SSD20XD_PWM2	REG_PWMS
++#define SHIFT_SSD20XD_PWM2	6
++#define WIDTH_SSD20XD_PWM2	3
++#define MASK_SSD20XD_PWM2	MAKEMASK(SSD20XD_PWM2)
++#define REG_SSD20XD_PWM3	REG_PWMS
++#define SHIFT_SSD20XD_PWM3	9
++#define WIDTH_SSD20XD_PWM3	3
++#define MASK_SSD20XD_PWM3	MAKEMASK(SSD20XD_PWM3)
++
++/*
++ * TTL and TX_MIPI seems to be totally specific to the
++ * SSD20xD.
++ */
++#define REG_SSD20XD_TTL		0x34
++#define SHIFT_SSD20XD_TTL	8
++#define WIDTH_SSD20XD_TTL	4
++#define MASK_SSD20XD_TTL	MAKEMASK(SSD20XD_TTL)
++
++#define REG_SSD20XD_TX_MIPI	REG_SSD20XD_TTL
++#define SHIFT_SSD20XD_TX_MIPI	12
++#define WIDTH_SSD20XD_TX_MIPI	2
++#define MASK_SSD20XD_TX_MIPI	MAKEMASK(SSD20XD_TX_MIPI)
++
++#define REG_SSD20XD_ETH		0x38
++#define MASK_SSD20XD_ETH0	BIT(0)
++
++#define REG_SSD20XD_ETH1	0x38
++#define SHIFT_SSD20XD_ETH1	8
++#define WIDTH_SSD20XD_ETH1	4
++#define MASK_SSD20XD_ETH1	MAKEMASK(SSD20XD_ETH1)
++
++/* common pin group names */
++#define GROUPNAME_SDIO_MODE1		"sdio_mode1"
++#define GROUPNAME_SDIO_MODE2		"sdio_mode2"
++#define GROUPNAME_USB			"usb"
++#define GROUPNAME_USB1			"usb1"
++#define GROUPNAME_I2C0_MODE1		"i2c0_mode1"
++#define GROUPNAME_I2C0_MODE2		"i2c0_mode2"
++#define GROUPNAME_I2C0_MODE3		"i2c0_mode3"
++#define GROUPNAME_I2C0_MODE4		"i2c0_mode4"
++#define GROUPNAME_I2C0_MODE5		"i2c0_mode5"
++#define GROUPNAME_I2C0_MODE8		"i2c0_mode8"
++#define GROUPNAME_I2C0_MODE9		"i2c0_mode9"
++#define GROUPNAME_I2C1_MODE1		"i2c1_mode1"
++#define GROUPNAME_I2C1_MODE2		"i2c1_mode2"
++#define GROUPNAME_I2C1_MODE3		"i2c1_mode3"
++#define GROUPNAME_I2C1_MODE4		"i2c1_mode4"
++#define GROUPNAME_I2C1_MODE5		"i2c1_mode5"
++#define GROUPNAME_I2C1_MODE7		"i2c1_mode7"
++#define GROUPNAME_FUART_RX_TX		"fuart_rx_tx"
++#define GROUPNAME_FUART_MODE1		"fuart_mode1"
++#define GROUPNAME_FUART_MODE1_NOCTS	"fuart_mode1_notcts"
++#define GROUPNAME_FUART_MODE2		"fuart_mode2"
++#define GROUPNAME_FUART_MODE3		"fuart_mode3"
++#define GROUPNAME_FUART_MODE4		"fuart_mode4"
++#define GROUPNAME_FUART_MODE5		"fuart_mode5"
++#define GROUPNAME_FUART_MODE6		"fuart_mode6"
++#define GROUPNAME_FUART_MODE7		"fuart_mode7"
++#define GROUPNAME_UART0			"uart0"
++#define GROUPNAME_UART1_MODE1		"uart1_mode1"
++#define GROUPNAME_UART1_MODE2		"uart1_mode2"
++#define GROUPNAME_UART1_MODE2_RXONLY	"uart1_mode2_rxonly"
++#define GROUPNAME_UART1_MODE3		"uart1_mode3"
++#define GROUPNAME_UART1_MODE4		"uart1_mode4"
++#define GROUPNAME_UART1_MODE5		"uart1_mode5"
++#define GROUPNAME_UART2_MODE3		"uart2_mode3"
++#define GROUPNAME_ETH_MODE1		"eth_mode1"
++#define GROUPNAME_ETH_MODE7		"eth_mode7"
++#define GROUPNAME_ETH_MODE8		"eth_mode8"
++#define GROUPNAME_ETH1_MODE1		"eth1_mode1"
++#define GROUPNAME_ETH1_MODE2		"eth1_mode2"
++#define GROUPNAME_ETH1_MODE3		"eth1_mode3"
++#define GROUPNAME_ETH1_MODE4		"eth1_mode4"
++#define GROUPNAME_ETH1_MODE5		"eth1_mode5"
++#define GROUPNAME_PWM0_MODE1		"pwm0_mode1"
++#define GROUPNAME_PWM0_MODE2		"pwm0_mode2"
++#define GROUPNAME_PWM0_MODE3		"pwm0_mode3"
++#define GROUPNAME_PWM0_MODE4		"pwm0_mode4"
++#define GROUPNAME_PWM0_MODE5		"pwm0_mode5"
++#define GROUPNAME_PWM0_MODE6		"pwm0_mode6"
++#define GROUPNAME_PWM1_MODE1		"pwm1_mode1"
++#define GROUPNAME_PWM1_MODE2		"pwm1_mode2"
++#define GROUPNAME_PWM1_MODE3		"pwm1_mode3"
++#define GROUPNAME_PWM1_MODE4		"pwm1_mode4"
++#define GROUPNAME_PWM1_MODE5		"pwm1_mode5"
++#define GROUPNAME_PWM1_MODE6		"pwm1_mode6"
++#define GROUPNAME_PWM2_MODE1		"pwm2_mode1"
++#define GROUPNAME_PWM2_MODE2		"pwm2_mode2"
++#define GROUPNAME_PWM2_MODE3		"pwm2_mode3"
++#define GROUPNAME_PWM2_MODE4		"pwm2_mode4"
++#define GROUPNAME_PWM2_MODE5		"pwm2_mode5"
++#define GROUPNAME_PWM2_MODE6		"pwm2_mode6"
++#define GROUPNAME_PWM3_MODE1		"pwm3_mode1"
++#define GROUPNAME_PWM3_MODE2		"pwm3_mode2"
++#define GROUPNAME_PWM3_MODE3		"pwm3_mode3"
++#define GROUPNAME_PWM3_MODE4		"pwm3_mode4"
++#define GROUPNAME_PWM3_MODE5		"pwm3_mode5"
++#define GROUPNAME_PWM3_MODE6		"pwm3_mode6"
++#define GROUPNAME_PWM4_MODE2		"pwm4_mode2"
++#define GROUPNAME_PWM5_MODE2		"pwm5_mode2"
++#define GROUPNAME_PWM6_MODE2		"pwm6_mode2"
++#define GROUPNAME_PWM7_MODE2		"pwm7_mode2"
++#define GROUPNAME_SPI0_MODE1		"spi0_mode1"
++#define GROUPNAME_SPI0_MODE2		"spi0_mode2"
++#define GROUPNAME_SPI0_MODE3		"spi0_mode3"
++#define GROUPNAME_SPI0_MODE4		"spi0_mode4"
++#define GROUPNAME_SPI0_MODE5		"spi0_mode5"
++#define GROUPNAME_SPI0_MODE6		"spi0_mode6"
++#define GROUPNAME_SPI1_MODE3		"spi1_mode3"
++#define GROUPNAME_JTAG_MODE1		"jtag_mode1"
++#define GROUPNAME_JTAG_MODE2		"jtag_mode2"
++#define GROUPNAME_TX_MIPI_MODE1		"tx_mipi_mode1"
++#define GROUPNAME_TX_MIPI_MODE2		"tx_mipi_mode2"
++
++#ifdef CONFIG_MACH_MERCURY
++#define GROUPNAME_SR0_MIPI_MODE1	"sr0_mipi_mode1"
++#define GROUPNAME_SR0_MIPI_MODE2	"sr0_mipi_mode2"
++#define GROUPNAME_SR1_BT656		"sr1_bt656"
++#define GROUPNAME_SR1_MIPI_MODE4	"sr1_mipi_mode4"
++#endif
++
++#define GROUPNAME_TTL_MODE1		"ttl_mode1"
++
++/* common group function names */
++#define FUNCTIONNAME_USB	GROUPNAME_USB
++#define FUNCTIONNAME_USB1	GROUPNAME_USB1
++#define FUNCTIONNAME_FUART	"fuart"
++#define FUNCTIONNAME_UART0	GROUPNAME_UART0
++#define FUNCTIONNAME_UART1	"uart1"
++#define FUNCTIONNAME_UART2	"uart2"
++#define FUNCTIONNAME_ETH	"eth"
++#define FUNCTIONNAME_ETH1	"eth1"
++#define FUNCTIONNAME_JTAG	"jtag"
++#define FUNCTIONNAME_PWM0	"pwm0"
++#define FUNCTIONNAME_PWM1	"pwm1"
++#define FUNCTIONNAME_PWM2	"pwm2"
++#define FUNCTIONNAME_PWM3	"pwm3"
++#define FUNCTIONNAME_PWM4	"pwm4"
++#define FUNCTIONNAME_PWM5	"pwm5"
++#define FUNCTIONNAME_PWM6	"pwm6"
++#define FUNCTIONNAME_PWM7	"pwm7"
++#define FUNCTIONNAME_SDIO	"sdio"
++#define FUNCTIONNAME_I2C0	"i2c0"
++#define FUNCTIONNAME_I2C1	"i2c1"
++#define FUNCTIONNAME_SPI0	"spi0"
++#define FUNCTIONNAME_SPI1	"spi1"
++
++#define FUNCTIONNAME_SR0_MIPI	"sr0_mipi"
++#define FUNCTIONNAME_SR1_BT656	GROUPNAME_SR1_BT656
++#define FUNCTIONNAME_SR1_MIPI	"sr1_mipi"
++
++#define FUNCTIONNAME_TX_MIPI	"tx_mipi"
++#define FUNCTIONNAME_TTL	"ttl"
++
++/* shared structures */
++struct msc313_pinctrl {
++	struct device *dev;
++	struct pinctrl_desc desc;
++	struct pinctrl_dev *pctl;
++	struct regmap *regmap;
++	const struct msc313_pinctrl_info *info;
++};
++
++struct msc313_pinctrl_function {
++	const char *name;
++	int reg;
++	u16 mask;
++	const char * const *groups;
++	const u16 *values;
++	int numgroups;
++};
++
++struct msc313_pinctrl_group {
++	const char *name;
++	const int *pins;
++	const int numpins;
++};
++
++/*
++ * Not all pins have "pinconf" so we only
++ * carry this extra info for those that do.
++ *
++ * For some pins all of these bits in the same
++ * register, for others they are split across
++ * registers. Not all pins have all of the
++ * registers.
++ */
++struct msc313_pinctrl_pinconf {
++	const int pin;
++	const int pull_en_reg;
++	const int pull_en_bit;
++	const int pull_dir_reg;
++	const int pull_dir_bit;
++	const int input_reg;
++	const int input_bit;
++	const int drive_reg;
++	const int drive_lsb;
++	const int drive_width;
++	const unsigned int *drivecurrents;
++	const int ndrivecurrents;
++};
++
++/*
++ * Per-chip info that describes all of the pins,
++ * the pin groups, the mappable functions and
++ * pins that support pinconf.
++ */
++struct msc313_pinctrl_info {
++	const struct pinctrl_pin_desc *pins;
++	const int npins;
++	const struct msc313_pinctrl_group *groups;
++	const int ngroups;
++	const struct msc313_pinctrl_function *functions;
++	const int nfunctions;
++	const struct msc313_pinctrl_pinconf *pinconfs;
++	const int npinconfs;
++};
++
++/* There isn't a register for the function for this pin */
++#define NOREG		-1
++/*
++ * If used for pull_en_reg this means there is an always
++ * on pull up, if used for pull_dir_reg there is an optional
++ * pull up.
++ */
++#define ALWAYS_PULLUP	-2
++/* See above but for pull down. */
++#define ALWAYS_PULLDOWN	-3
++
++#define MSTAR_PINCTRL_PIN(_pin, _pull_en_reg, _pull_en_bit, \
++		_pull_dir_reg, _pull_dir_bit, \
++		_drive_reg, _drive_lsb, _drive_width, _drivecurrents) \
++	{ \
++		.pin = _pin, \
++		.pull_en_reg = _pull_en_reg, \
++		.pull_en_bit = _pull_en_bit, \
++		.pull_dir_reg = _pull_dir_reg, \
++		.pull_dir_bit = _pull_dir_bit, \
++		.drive_reg = _drive_reg, \
++		.drive_lsb = _drive_lsb, \
++		.drive_width = _drive_width, \
++		.drivecurrents = _drivecurrents, \
++		.ndrivecurrents = ARRAY_SIZE(_drivecurrents) \
++	}
++
++/* shared struct helpers */
++#define MSTAR_PINCTRL_FUNCTION(n, r, m, g, v) \
++	{ \
++		.name = n,\
++		.reg = r,\
++		.mask = m,\
++		.groups = g,\
++		.values = v,\
++		.numgroups = ARRAY_SIZE(g)\
++	}
++
++#define MSTAR_PINCTRL_GROUP(n, p) \
++	{\
++		.name = n,\
++		.pins = p,\
++		.numpins = ARRAY_SIZE(p)\
++	}
++
++#define MSTAR_PINCTRL_INFO(_chip) static const struct msc313_pinctrl_info _chip##_info = { \
++	.pins = _chip##_pins, \
++	.npins = ARRAY_SIZE(_chip##_pins), \
++	.groups = _chip##_pinctrl_groups, \
++	.ngroups = ARRAY_SIZE(_chip##_pinctrl_groups), \
++	.functions = _chip##_pinctrl_functions, \
++	.nfunctions = ARRAY_SIZE(_chip##_pinctrl_functions), \
++	.pinconfs = _chip##_configurable_pins, \
++	.npinconfs = ARRAY_SIZE(_chip##_configurable_pins),\
++}
++
++/* shared functions */
++int mstar_pinctrl_parse_groups(struct msc313_pinctrl *pinctrl);
++int mstar_pinctrl_parse_functions(struct msc313_pinctrl *pinctrl);
++
++extern const struct pinctrl_ops msc313_pinctrl_ops;
++extern const struct pinmux_ops mstar_pinmux_ops;
++
++/* Helpers for pins that have the same on the different chips */
++#define COMMON_PIN(_model, _pinname) \
++	PINCTRL_PIN(PIN_##_model##_##_pinname, PINNAME_##_pinname)
++
++#define COMMON_FIXED_FUNCTION(_NAME, _name) \
++	MSTAR_PINCTRL_FUNCTION(FUNCTIONNAME_##_NAME, -1, 0, _name##_groups, NULL)
++#define COMMON_FUNCTION(_NAME, _name) \
++	MSTAR_PINCTRL_FUNCTION(FUNCTIONNAME_##_NAME, REG_##_NAME, MASK_##_NAME, _name##_groups, _name##_values)
++#define COMMON_FUNCTION_NULLVALUES(_NAME, _name) \
++	MSTAR_PINCTRL_FUNCTION(FUNCTIONNAME_##_NAME, REG_##_NAME, MASK_##_NAME, _name##_groups, NULL)
++
++/* Helpers for msc313/msc313e pins and groups */
++#define MSC313_COMMON_PIN(_pinname) COMMON_PIN(MSC313, _pinname)
++#define MSC313_PINCTRL_GROUP(_NAME, _name) \
++	MSTAR_PINCTRL_GROUP(GROUPNAME_##_NAME, msc313_##_name##_pins)
++
++/* for ssd20xd pins */
++#define SSD20XD_COMMON_PIN(_pinname) COMMON_PIN(SSD20XD, _pinname)
++
++#define SSD203D_COMMON_PIN(_pinname) COMMON_PIN(SSD203D, _pinname)
++
++#define SSD20XD_PINCTRL_GROUP(_NAME, _name) \
++	MSTAR_PINCTRL_GROUP(GROUPNAME_##_NAME, ssd20xd_##_name##_pins)
++
++#define SSD203D_PINCTRL_GROUP(_NAME, _name) \
++	MSTAR_PINCTRL_GROUP(GROUPNAME_##_NAME, ssd203d_##_name##_pins)
++
++#define SSD20XD_MODE(_func, _modenum) (_modenum << SHIFT_SSD20XD_##_func)
++
++#define SSD20XD_FUNCTION(_NAME, _name) \
++	MSTAR_PINCTRL_FUNCTION(FUNCTIONNAME_##_NAME, REG_SSD20XD_##_NAME, \
++	MASK_SSD20XD_##_NAME, ssd20xd_##_name##_groups, ssd20xd_##_name##_values)

@@ -1,0 +1,1646 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] mstar: bindings and shared headers
+
+SigmaStar SSD202D (Miyoo Mini Flip, Mini Plus). Partly from linux-chenxing's work (Daniel Palmer and others, GPL-2.0), brought to 7.4; docs/dev/miniflip.md.
+
+diff --git a/include/dt-bindings/clock/mstar-msc313-clkgen.h b/include/dt-bindings/clock/mstar-msc313-clkgen.h
+new file mode 100644
+index 000000000..983e28609
+--- /dev/null
++++ b/include/dt-bindings/clock/mstar-msc313-clkgen.h
+@@ -0,0 +1,67 @@
++/* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
++/*
++ * Output definitions for the MStar/SigmaStar SC GP
++ *
++ * Copyright (C) 2021 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#ifndef _DT_BINDINGS_CLOCK_MSTAR_MSC313_CLKGEN_H
++#define _DT_BINDINGS_CLOCK_MSTAR_MSC313_CLKGEN_H
++
++#define MSC313_CLKGEN_MUXES		0
++
++#define MSC313_CLKGEN_DEGLITCHES	1
++
++#define MSC313_CLKGEN_MCU		0
++#define MSC313_CLKGEN_RIUBRDG		1
++#define MSC313_CLKGEN_MIU		2
++#define MSC313_CLKGEN_DDR_SYN		3
++#define MSC313_CLKGEN_UART0		4
++#define MSC313_CLKGEN_UART1		5
++#define MSC313_CLKGEN_SPI		6
++#define MSC313_CLKGEN_MSPI0		7
++#define MSC313_CLKGEN_MSPI1		8
++#define MSC313_CLKGEN_FUART0_SYNTH_IN	9
++#define MSC313_CLKGEN_FUART		10
++#define MSC313_CLKGEN_MIIC0		11
++#define MSC313_CLKGEN_MIIC1		12
++#define MSC313_CLKGEN_EMAC_AHB		13
++#define MSC313_CLKGEN_SDIO		14
++#define MSC313_CLKGEN_BDMA		15
++#define MSC313_CLKGEN_AESDMA		16
++#define MSC313_CLKGEN_ISP		17
++#define MSC313_CLKGEN_JPE		18
++#define MSC313_CLKGEN_GE		19
++#define MSC313_CLKGEN_MOP		20
++#define SSD20XD_CLKGEN_SATA		21
++#define SSD20XD_CLKGEN_DEC_PCLK		22
++#define SSD20XD_CLKGEN_DEC_ACLK		23
++#define SSD20XD_CLKGEN_DEC_BCLK		24
++#define SSD20XD_CLKGEN_DEC_CCLK		25
++#define SSD20XD_CLKGEN_SC_PIXEL		26
++#define SSD20XD_CLKGEN_DISP_432		27
++#define SSD20XD_CLKGEN_DISP_216		28
++#define SSD20XD_CLKGEN_MIPI_TX_DSI	29
++#define SSD20XD_CLKGEN_MSPI_MOVEDMA	30
++#define MSC313_CLKGEN_PSPI0		31
++#define MSC313_CLKGEN_PSPI1		32
++#define MSC313_CLKGEN_BDMA2		33
++#define MSC313_CLKGEN_BDMA3		34
++
++#define MSC313_CLKGEN_GATES		2
++#define MSC313_CLKGEN_GATE_0		0
++#define MSC313_CLKGEN_GATE_6		6
++#define MSC313_CLKGEN_GATE_9		9
++#define MSC313_CLKGEN_GATE_8		8
++#define MSC313_CLKGEN_GATE_10		10
++
++#define MSC313_CLKGEN_DIVIDERS		3
++#define GATE9_DIVIDEBY_2 0
++#define GATE9_DIVIDEBY_4 1
++#define GATE9_DIVIDEBY_8 2
++
++#define GATE8_DIVIDEBY_2 0
++
++//#define GATE10_DIVIDEBY_2 0
++
++#endif
+diff --git a/include/dt-bindings/clock/mstar-msc313-pm-muxes.h b/include/dt-bindings/clock/mstar-msc313-pm-muxes.h
+new file mode 100644
+index 000000000..6899df32d
+--- /dev/null
++++ b/include/dt-bindings/clock/mstar-msc313-pm-muxes.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
++/*
++ * Output definitions for the MStar/SigmaStar SC GP
++ *
++ * Copyright (C) 2021 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#ifndef _DT_BINDINGS_CLOCK_MSTAR_MSC313_PM_MUXES_H
++#define _DT_BINDINGS_CLOCK_MSTAR_MSC313_PM_MUXES_H
++
++#define MSC313_PM_MUXES_MCU_PM_MUX	0
++#define MSC313_PM_MUXES_MCU_PM		1
++#define MSC313_PM_MUXES_SPI_PM_MUX	2
++#define MSC313_PM_MUXES_SPI_PM		3
++#define MSC313_PM_MUXES_IR_MUX		4
++#define MSC313_PM_MUXES_IR		5
++#define MSC313_PM_MUXES_RTC_MUX		6
++#define MSC313_PM_MUXES_RTC		7
++#define MSC313_PM_MUXES_SAR_MUX		8
++#define MSC313_PM_MUXES_SAR		9
++#define MSC313_PM_MUXES_PM_SLEEP_MUX	10
++#define MSC313_PM_MUXES_PM_SLEEP	11
++
++#endif
+diff --git a/include/dt-bindings/clock/mstar-msc313-sc-gp.h b/include/dt-bindings/clock/mstar-msc313-sc-gp.h
+new file mode 100644
+index 000000000..f284ffea3
+--- /dev/null
++++ b/include/dt-bindings/clock/mstar-msc313-sc-gp.h
+@@ -0,0 +1,59 @@
++/* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
++/*
++ * Output definitions for the MStar/SigmaStar SC GP
++ *
++ * Copyright (C) 2021 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#ifndef _DT_BINDINGS_CLOCK_MSTAR_MSC313_SC_GP_H
++#define _DT_BINDINGS_CLOCK_MSTAR_MSC313_SC_GP_H
++
++#define MSC313_SC_GP_EMAC_RX_MUX	0
++#define MSC313_SC_GP_EMAC_RX		1
++#define MSC313_SC_GP_EMAC_RX_REF_MUX	2
++#define MSC313_SC_GP_EMAC_RX_REF	3
++#define MSC313_SC_GP_EMAC_TX_MUX	4
++#define MSC313_SC_GP_EMAC_TX		5
++#define MSC313_SC_GP_EMAC_TX_REF_MUX	6
++#define MSC313_SC_GP_EMAC_TX_REF	7
++
++#define SSD20XD_SC_GP_EMAC_RX_MUX	0
++#define SSD20XD_SC_GP_EMAC_RX		1
++#define SSD20XD_SC_GP_EMAC_RX_REF_MUX	2
++#define SSD20XD_SC_GP_EMAC_RX_REF	3
++#define SSD20XD_SC_GP_EMAC_TX_MUX	4
++#define SSD20XD_SC_GP_EMAC_TX		5
++#define SSD20XD_SC_GP_EMAC_TX_REF_MUX	6
++#define SSD20XD_SC_GP_EMAC_TX_REF	7
++
++#define SSD20XD_SC_GP_EMAC1_RX_MUX	8
++#define SSD20XD_SC_GP_EMAC1_RX		9
++#define SSD20XD_SC_GP_EMAC1_RX_REF_MUX	10
++#define SSD20XD_SC_GP_EMAC1_RX_REF	11
++#define SSD20XD_SC_GP_EMAC1_TX_MUX	12
++#define SSD20XD_SC_GP_EMAC1_TX		13
++#define SSD20XD_SC_GP_EMAC1_TX_REF_MUX	14
++#define SSD20XD_SC_GP_EMAC1_TX_REF	15
++
++#define SSD20XD_SC_GP_SDIO_GATE_MUX	16
++#define SSD20XD_SC_GP_SDIO_GATE		17
++
++#define SSD20XD_SC_GP_HDMI_GATE_MUX	18
++#define SSD20XD_SC_GP_HDMI_GATE		19
++
++#define SSD20XD_SC_GP_MIPI_TX_DSI_APB_MUX	20
++#define SSD20XD_SC_GP_MIPI_TX_DSI_APB		21
++
++/* ssd210 */
++#define SSD210_SC_GP_EMAC_RX_MUX	0
++#define SSD210_SC_GP_EMAC_RX		1
++#define SSD210_SC_GP_EMAC_RX_REF_MUX	2
++#define SSD210_SC_GP_EMAC_RX_REF	3
++#define SSD210_SC_GP_EMAC_TX_MUX	4
++#define SSD210_SC_GP_EMAC_TX		5
++#define SSD210_SC_GP_EMAC_TX_REF_MUX	6
++#define SSD210_SC_GP_EMAC_TX_REF	7
++#define SSD210_SC_GP_SDIO_GATE_MUX	8
++#define SSD210_SC_GP_SDIO_GATE		9
++
++#endif
+diff --git a/include/dt-bindings/clock/mstar-msc313-upll.h b/include/dt-bindings/clock/mstar-msc313-upll.h
+new file mode 100644
+index 000000000..3a82e8276
+--- /dev/null
++++ b/include/dt-bindings/clock/mstar-msc313-upll.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
++/*
++ * Output definitions for the MStar/SigmaStar MPLL
++ *
++ * Copyright (C) 2022 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#ifndef _DT_BINDINGS_CLOCK_MSTAR_MSC313_UPLL_H
++#define _DT_BINDINGS_CLOCK_MSTAR_MSC313_UPLL_H
++
++#define MSTAR_MSC313_UPLL_384	0
++#define MSTAR_MSC313_UPLL_320	1
++
++#endif
+diff --git a/include/dt-bindings/dma/msc313-bdma.h b/include/dt-bindings/dma/msc313-bdma.h
+new file mode 100644
+index 000000000..41f3051b0
+--- /dev/null
++++ b/include/dt-bindings/dma/msc313-bdma.h
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (c) 2020 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#ifndef __DT_BINDINGS_DMA_MSC313_BDMA_DMA_H__
++#define __DT_BINDINGS_DMA_MSC313_BDMA_DMA_H__
++
++#define MSC313_BDMA_SLAVE_QSPI	0x5
++#define MSC313_BDMA_SLAVE_PM51	0x6
++
++// For the main bdma
++#define MSC313_BDMA_P3_SLAVE_MSPI0 0x7
++#define MSC313_BDMA_P3_SLAVE_MSPI1 0x10
++// For the pspi bdmas?
++#define MSC313_BDMA_P3_SLAVE_PSPI 0x9
++
++#endif /* __DT_BINDINGS_DMA_MSC313_BDMA_DMA_H__ */
+diff --git a/include/dt-bindings/gpio/msc313-gpio-pm.h b/include/dt-bindings/gpio/msc313-gpio-pm.h
+new file mode 100644
+index 000000000..1f8649aa9
+--- /dev/null
++++ b/include/dt-bindings/gpio/msc313-gpio-pm.h
+@@ -0,0 +1,29 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * GPIO definitions for MStar MSC313 PM GPIO
++ *
++ * Copyright (C) 2020 Daniel Palmer<daniel@thingy.jp>
++ */
++
++#ifndef _DT_BINDINGS_MSC313_PM_GPIO_H
++#define _DT_BINDINGS_MSC313_PM_GPIO_H
++
++#define MSC313_PM_GPIO4		0
++#define MSC313_PM_IRIN		1
++#define MSC313_PM_SD_CDZ	2
++
++#define SSD20XD_PM_IRIN		0
++#define SSD20XD_PM_SD_CDZ	1
++#define SSD20XD_PM_LED0		2
++#define SSD20XD_PM_LED1		3
++
++#define SSC8336_PM_GPIO0	0
++#define SSC8336_PM_GPIO2	1
++#define SSC8336_PM_GPIO4	2
++#define SSC8336_PM_GPIO5	3
++#define SSC8336_PM_GPIO6	4
++#define SSC8336_PM_GPIO8	5
++#define SSC8336_PM_SPI_DO	6
++#define SSC8336_PM_SD_SDZ	7
++
++#endif
+diff --git a/include/dt-bindings/gpio/msc313-gpio.h b/include/dt-bindings/gpio/msc313-gpio.h
+index 5458c6580..d1a466cac 100644
+--- a/include/dt-bindings/gpio/msc313-gpio.h
++++ b/include/dt-bindings/gpio/msc313-gpio.h
+@@ -32,23 +32,28 @@
+ #define MSC313_GPIO_SR_IO16	(MSC313_GPIO_SR + 14)
+ #define MSC313_GPIO_SR_IO17	(MSC313_GPIO_SR + 15)
+ 
+-#define MSC313_GPIO_SD		(MSC313_GPIO_SR_IO17 + 1)
+-#define MSC313_GPIO_SD_CLK	(MSC313_GPIO_SD + 0)
+-#define MSC313_GPIO_SD_CMD	(MSC313_GPIO_SD + 1)
+-#define MSC313_GPIO_SD_D0	(MSC313_GPIO_SD + 2)
+-#define MSC313_GPIO_SD_D1	(MSC313_GPIO_SD + 3)
+-#define MSC313_GPIO_SD_D2	(MSC313_GPIO_SD + 4)
+-#define MSC313_GPIO_SD_D3	(MSC313_GPIO_SD + 5)
++/* pin names for SR1 gpio, only for mercury5 so far */
++#define SSC8336_PINNAME_SR1_GPIO0	"sr1_gpio0"
++#define SSC8336_PINNAME_SR1_GPIO1	"sr1_gpio1"
++#define SSC8336_PINNAME_SR1_GPIO2	"sr1_gpio2"
++#define SSC8336_PINNAME_SR1_GPIO3	"sr1_gpio3"
++#define SSC8336_PINNAME_SR1_GPIO4	"sr1_gpio4"
+ 
+-#define MSC313_GPIO_I2C1	(MSC313_GPIO_SD_D3 + 1)
+-#define MSC313_GPIO_I2C1_SCL	(MSC313_GPIO_I2C1 + 0)
+-#define MSC313_GPIO_I2C1_SDA	(MSC313_GPIO_I2C1 + 1)
++#define SSC8336_GPIO_UNKNOWN_0	0
+ 
+-#define MSC313_GPIO_SPI0	(MSC313_GPIO_I2C1_SDA + 1)
+-#define MSC313_GPIO_SPI0_CZ	(MSC313_GPIO_SPI0 + 0)
+-#define MSC313_GPIO_SPI0_CK	(MSC313_GPIO_SPI0 + 1)
+-#define MSC313_GPIO_SPI0_DI	(MSC313_GPIO_SPI0 + 2)
+-#define MSC313_GPIO_SPI0_DO	(MSC313_GPIO_SPI0 + 3)
++/* SSC8336 FUART */
++#define SSC8336_GPIO_FUART	1
++#define SSC8336_GPIO_FUART_RX	SSC8336_GPIO_FUART
++#define SSC8333_FUART_TX	(SSC8336_GPIO_FUART + 1)
++#define SSC8336_GPIO_FUART_CTS	(SSC8336_GPIO_FUART + 2)
++#define SSC8333_FUART_RTS	(SSC8336_GPIO_FUART + 3)
++
++/* SSC8336 SPI0 */
++#define SSC8336_GPIO_SPI0	11
++#define SSC8336_GPIO_SPI0_CZ	SSC8336_GPIO_SPI0
++#define SSC8336_GPIO_SPI0_CK	(SSC8336_GPIO_SPI0 + 1)
++#define SSC8336_GPIO_SPI0_DI	(SSC8336_GPIO_SPI0 + 2)
++#define SSC8336_GPIO_SPI0_DO	(SSC8336_GPIO_SPI0 + 3)
+ 
+ /* SSD20x */
+ #define SSD20XD_GPIO_FUART	0
+@@ -112,13 +117,15 @@
+ #define SSD20XD_GPIO_GPIO5	(SSD20XD_GPIO_GPIO + 5)
+ #define SSD20XD_GPIO_GPIO6	(SSD20XD_GPIO_GPIO + 6)
+ #define SSD20XD_GPIO_GPIO7	(SSD20XD_GPIO_GPIO + 7)
+-#define SSD20XD_GPIO_GPIO10	(SSD20XD_GPIO_GPIO + 8)
+-#define SSD20XD_GPIO_GPIO11	(SSD20XD_GPIO_GPIO + 9)
+-#define SSD20XD_GPIO_GPIO12	(SSD20XD_GPIO_GPIO + 10)
+-#define SSD20XD_GPIO_GPIO13	(SSD20XD_GPIO_GPIO + 11)
+-#define SSD20XD_GPIO_GPIO14	(SSD20XD_GPIO_GPIO + 12)
+-#define SSD20XD_GPIO_GPIO85	(SSD20XD_GPIO_GPIO + 13)
+-#define SSD20XD_GPIO_GPIO86	(SSD20XD_GPIO_GPIO + 14)
+-#define SSD20XD_GPIO_GPIO90	(SSD20XD_GPIO_GPIO + 15)
++#define SSD20XD_GPIO_GPIO8	(SSD20XD_GPIO_GPIO + 8)
++#define SSD20XD_GPIO_GPIO9	(SSD20XD_GPIO_GPIO + 9)
++#define SSD20XD_GPIO_GPIO10	(SSD20XD_GPIO_GPIO + 10)
++#define SSD20XD_GPIO_GPIO11	(SSD20XD_GPIO_GPIO + 11)
++#define SSD20XD_GPIO_GPIO12	(SSD20XD_GPIO_GPIO + 12)
++#define SSD20XD_GPIO_GPIO13	(SSD20XD_GPIO_GPIO + 13)
++#define SSD20XD_GPIO_GPIO14	(SSD20XD_GPIO_GPIO + 14)
++#define SSD20XD_GPIO_GPIO85	(SSD20XD_GPIO_GPIO + 15)
++#define SSD20XD_GPIO_GPIO86	(SSD20XD_GPIO_GPIO + 16)
++#define SSD20XD_GPIO_GPIO90	(SSD20XD_GPIO_GPIO + 17)
+ 
+ #endif /* _DT_BINDINGS_MSC313_GPIO_H */
+diff --git a/include/dt-bindings/gpio/mstar.h b/include/dt-bindings/gpio/mstar.h
+new file mode 100644
+index 000000000..fa5ae5e40
+--- /dev/null
++++ b/include/dt-bindings/gpio/mstar.h
+@@ -0,0 +1,12 @@
++#ifndef _DT_BINDINGS_GPIO_MSTAR_H
++#define _DT_BINDINGS_GPIO_MSTAR_H
++
++#define SSC8336_UNKNOWN_0	0
++#define SSC8333_UNKNOWN_1	1
++#define SSC8336_FUART_RX	2
++#define SSC8333_FUART_TX	3
++
++#define PM_GPIO4_IRQ	6
++#define PM_GPIO5_IRQ	7
++
++#endif
+diff --git a/include/dt-bindings/gpio/ssd210-gpio.h b/include/dt-bindings/gpio/ssd210-gpio.h
+new file mode 100644
+index 000000000..d319d1265
+--- /dev/null
++++ b/include/dt-bindings/gpio/ssd210-gpio.h
+@@ -0,0 +1,51 @@
++/* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
++/*
++ * GPIO definitions for the SigmaStar SSD210 and later SoCs
++ *
++ * Copyright (C) 2021 Daniel Palmer <daniel@thingy.jp>
++ */
++
++#ifndef _DT_BINDINGS_SSD210_GPIO_H
++#define _DT_BINDINGS_SSD210_GPIO_H
++
++#define SSD210_GPIO_SR_IO0	0
++#define SSD210_GPIO_SR_IO1	1
++#define SSD210_GPIO_SR_IO2	2
++#define SSD210_GPIO_SR_IO3	3
++#define SSD210_GPIO_SR_IO4	4
++#define SSD210_GPIO_SR_IO5	5
++#define SSD210_GPIO_SR_IO6	6
++#define SSD210_GPIO_SR_IO7	7
++#define SSD210_GPIO_SR_IO8	8
++#define SSD210_GPIO_SR_IO9	9
++#define SSD210_GPIO_SR_IO10	10
++#define SSD210_GPIO_SR_IO11	11
++#define SSD210_GPIO_SR_IO12	12
++#define SSD210_GPIO_SR_IO13	13
++#define SSD210_GPIO_SR_IO14	14
++#define SSD210_GPIO_SR_IO15	15
++#define SSD210_GPIO_SR_IO16	16
++#define SSD210_GPIO_TTL0	17
++#define SSD210_GPIO_TTL1	18
++#define SSD210_GPIO_TTL2	19
++#define SSD210_GPIO_TTL3	20
++#define SSD210_GPIO_TTL4	21
++#define SSD210_GPIO_TTL5	22
++#define SSD210_GPIO_TTL6	23
++#define SSD210_GPIO_TTL7	24
++#define SSD210_GPIO_TTL8	25
++#define SSD210_GPIO_TTL9	26
++#define SSD210_GPIO_TTL10	27
++#define SSD210_GPIO_TTL11	28
++#define SSD210_GPIO_TTL12	29
++#define SSD210_GPIO_TTL13	30
++#define SSD210_GPIO_TTL14	31
++#define SSD210_GPIO_TTL15	32
++#define SSD210_GPIO_TTL16	33
++#define SSD210_GPIO_TTL17	34
++#define SSD210_GPIO_TTL18	35
++#define SSD210_GPIO_TTL19	36
++#define SSD210_GPIO_TTL20	37
++#define SSD210_GPIO_TTL21	38
++
++#endif /* _DT_BINDINGS_SSD210_GPIO_H */
+diff --git a/include/dt-bindings/pinctrl/mstar.h b/include/dt-bindings/pinctrl/mstar.h
+new file mode 100644
+index 000000000..1d1af75a3
+--- /dev/null
++++ b/include/dt-bindings/pinctrl/mstar.h
+@@ -0,0 +1,493 @@
++#ifndef INCLUDE_DT_BINDINGS_PINCTRL_MSTAR_H_
++#define INCLUDE_DT_BINDINGS_PINCTRL_MSTAR_H_
++
++/* standard pin names that are used across mstar/sigmastars parts */
++#define PINNAME_PM_UART_RX	"pm_uart_rx"
++#define PINNAME_PM_UART_TX	"pm_uart_tx"
++#define PINNAME_PM_SD_CDZ	"pm_sd_cdz"
++#define PINNAME_PM_IRIN		"pm_irin"
++#define PINNAME_PM_GPIO0	"pm_gpio0"
++#define PINNAME_PM_GPIO2	"pm_gpio2"
++#define PINNAME_PM_GPIO4	"pm_gpio4"
++#define PINNAME_PM_GPIO5	"pm_gpio5"
++#define PINNAME_PM_GPIO6	"pm_gpio6"
++#define PINNAME_PM_GPIO8	"pm_gpio8"
++#define PINNAME_PM_SPI_CZ	"pm_spi_cz"
++#define PINNAME_PM_SPI_DI	"pm_spi_di"
++#define PINNAME_PM_SPI_WPZ	"pm_spi_wpz"
++#define PINNAME_PM_SPI_DO	"pm_spi_do"
++#define PINNAME_PM_SPI_CK	"pm_spi_ck"
++#define PINNAME_PM_SPI_HOLD	"pm_spi_hold"
++#define PINNAME_PM_SPI_HLD	PINNAME_PM_SPI_HOLD
++#define PINNAME_PM_LED0		"pm_led0"
++#define PINNAME_PM_LED1		"pm_led1"
++#define PINNAME_FUART_TX	"fuart_tx"
++#define PINNAME_FUART_RX	"fuart_rx"
++#define	PINNAME_FUART_CTS	"fuart_cts"
++#define PINNAME_FUART_RTS	"fuart_rts"
++#define PINNAME_SPI0_CZ		"spi0_cz"
++#define PINNAME_SPI0_CZ1	"spi0_cz1"
++#define PINNAME_SPI0_CK		"spi0_ck"
++#define PINNAME_SPI0_DI		"spi0_di"
++#define PINNAME_SPI0_DO		"spi0_do"
++#define PINNAME_SD_CLK		"sd_clk"
++#define PINNAME_SD_CMD		"sd_cmd"
++#define PINNAME_SD_D0		"sd_d0"
++#define PINNAME_SD_D1		"sd_d1"
++#define PINNAME_SD_D2		"sd_d2"
++#define PINNAME_SD_D3		"sd_d3"
++#define PINNAME_USB_DM		"usb_dm"
++#define PINNAME_USB_DP		"usb_dp"
++#define PINNAME_USB_DM1		"usb_dm1"
++#define PINNAME_USB_DP1		"usb_dp1"
++#define PINNAME_USB1_DM		"usb1_dm"
++#define PINNAME_USB1_DP		"usb1_dp"
++#define PINNAME_USB_CID		"usb_cid"
++#define PINNAME_I2C0_SCL	"i2c0_scl"
++#define PINNAME_I2C0_SDA	"i2c0_sda"
++#define PINNAME_I2C1_SCL	"i2c1_scl"
++#define PINNAME_I2C1_SDA	"i2c1_sda"
++#define PINNAME_ETH_RN		"eth_rn"
++#define PINNAME_ETH_RP		"eth_rp"
++#define PINNAME_ETH_TN		"eth_tn"
++#define PINNAME_ETH_TP		"eth_tp"
++#define PINNAME_LCD_DE		"lcd_de"
++#define PINNAME_LCD_PCLK	"lcd_pclk"
++#define PINNAME_LCD_VSYNC	"lcd_vsync"
++#define PINNAME_LCD_HSYNC	"lcd_hsync"
++#define PINNAME_LCD_0		"lcd_0"
++#define PINNAME_LCD_1		"lcd_1"
++#define PINNAME_LCD_2		"lcd_2"
++#define PINNAME_LCD_3		"lcd_3"
++#define PINNAME_LCD_4		"lcd_4"
++#define PINNAME_LCD_5		"lcd_5"
++#define PINNAME_LCD_6		"lcd_6"
++#define PINNAME_LCD_7		"lcd_7"
++#define PINNAME_LCD_8		"lcd_8"
++#define PINNAME_LCD_9		"lcd_9"
++#define PINNAME_LCD_10		"lcd_10"
++#define PINNAME_LCD_11		"lcd_11"
++#define PINNAME_LCD_12		"lcd_12"
++#define PINNAME_LCD_13		"lcd_13"
++#define PINNAME_LCD_14		"lcd_14"
++#define PINNAME_LCD_15		"lcd_15"
++#define PINNAME_UART1_TX	"uart1_tx"
++#define PINNAME_UART1_RX	"uart1_rx"
++#define PINNAME_UART2_TX	"uart2_tx"
++#define PINNAME_UART2_RX	"uart2_rx"
++#define PINNAME_GPIO0		"gpio0"
++#define PINNAME_GPIO1		"gpio1"
++#define PINNAME_GPIO2		"gpio2"
++#define PINNAME_GPIO3		"gpio3"
++#define PINNAME_GPIO4		"gpio4"
++#define PINNAME_GPIO5		"gpio5"
++#define PINNAME_GPIO6		"gpio6"
++#define PINNAME_GPIO7		"gpio7"
++#define PINNAME_GPIO10		"gpio10"
++#define PINNAME_GPIO11		"gpio11"
++#define PINNAME_GPIO12		"gpio12"
++#define PINNAME_GPIO13		"gpio13"
++#define PINNAME_GPIO14		"gpio14"
++#define PINNAME_GPIO47		"gpio47"
++#define PINNAME_GPIO48		"gpio48"
++#define PINNAME_GPIO85		"gpio85"
++#define PINNAME_GPIO86		"gpio86"
++#define PINNAME_GPIO90		"gpio90"
++#define PINNAME_TTL0		"ttl0"
++#define PINNAME_TTL1		"ttl1"
++#define PINNAME_TTL2		"ttl2"
++#define PINNAME_TTL3		"ttl3"
++#define PINNAME_TTL4		"ttl4"
++#define PINNAME_TTL5		"ttl5"
++#define PINNAME_TTL6		"ttl6"
++#define PINNAME_TTL7		"ttl7"
++#define PINNAME_TTL8		"ttl8"
++#define PINNAME_TTL9		"ttl9"
++#define PINNAME_TTL10		"ttl10"
++#define PINNAME_TTL11		"ttl11"
++#define PINNAME_TTL12		"ttl12"
++#define PINNAME_TTL13		"ttl13"
++#define PINNAME_TTL14		"ttl14"
++#define PINNAME_TTL15		"ttl15"
++#define PINNAME_TTL16		"ttl16"
++#define PINNAME_TTL17		"ttl17"
++#define PINNAME_TTL18		"ttl18"
++#define PINNAME_TTL19		"ttl19"
++#define PINNAME_TTL20		"ttl20"
++#define PINNAME_TTL21		"ttl21"
++#define PINNAME_TTL22		"ttl22"
++#define PINNAME_TTL23		"ttl23"
++#define PINNAME_TTL24		"ttl24"
++#define PINNAME_TTL25		"ttl25"
++#define PINNAME_TTL26		"ttl26"
++#define PINNAME_TTL27		"ttl27"
++#define PINNAME_HDMITX_SCL	"hdmitx_scl"
++#define PINNAME_HDMITX_SDA	"hdmitx_sda"
++#define PINNAME_HDMITXHPD	"hdmitxhpd"
++#define PINNAME_HDMI2TXCN	"hdmi2txcn"
++#define PINNAME_HDMI2TXCP	"hdmi2txcp"
++#define PINNAME_HDMI2TX0N	"hdmi2tx0n"
++#define PINNAME_HDMI2TX0P	"hdmi2tx0p"
++#define PINNAME_HDMI2TX1N	"hdmi2tx1n"
++#define PINNAME_HDMI2TX1P	"hdmi2tx1p"
++#define PINNAME_HDMI2TX2N	"hdmi2tx2n"
++#define PINNAME_HDMI2TX2P	"hdmi2tx2p"
++/*
++ * for later parts with more sensor interfaces
++ * the pin naming seems to have changed
++ */
++#define PINNAME_SR0_D2		"sr0_d2"
++#define PINNAME_SR0_D3		"sr0_d3"
++#define PINNAME_SR0_D4		"sr0_d4"
++#define PINNAME_SR0_D5		"sr0_d5"
++#define PINNAME_SR0_D6		"sr0_d6"
++#define PINNAME_SR0_D7		"sr0_d7"
++#define PINNAME_SR0_D8		"sr0_d8"
++#define PINNAME_SR0_D9		"sr0_d9"
++#define PINNAME_SR0_D10		"sr0_d10"
++#define PINNAME_SR0_D11		"sr0_d11"
++#define PINNAME_SR0_GPIO0	"sr0_gpio0"
++#define PINNAME_SR0_GPIO1	"sr0_gpio1"
++#define PINNAME_SR0_GPIO2	"sr0_gpio2"
++#define PINNAME_SR0_GPIO3	"sr0_gpio3"
++#define PINNAME_SR0_GPIO4	"sr0_gpio4"
++#define PINNAME_SR0_GPIO5	"sr0_gpio5"
++#define PINNAME_SR0_GPIO6	"sr0_gpio6"
++#define PINNAME_SR1_GPIO0	"sr1_gpio0"
++#define PINNAME_SR1_GPIO1	"sr1_gpio1"
++#define PINNAME_SR1_GPIO2	"sr1_gpio2"
++#define PINNAME_SR1_GPIO3	"sr1_gpio3"
++#define PINNAME_SR1_GPIO4	"sr1_gpio4"
++#define PINNAME_SR1_D0P		"sr1_d0p"
++#define PINNAME_SR1_D0N		"sr1_d0n"
++#define PINNAME_SR1_CKP		"sr1_ckp"
++#define PINNAME_SR1_CKN		"sr1_ckn"
++#define PINNAME_SR1_D1P		"sr1_d1p"
++#define PINNAME_SR1_D1N		"sr1_d1n"
++
++/* pioneer3 parts have some new naming.. */
++#define PINNAME_SR_GPIO0	"sr_gpio0"
++#define PINNAME_SR_GPIO1	"sr_gpio1"
++#define PINNAME_SR_GPIO2	"sr_gpio2"
++#define PINNAME_SR_GPIO3	"sr_gpio3"
++#define PINNAME_SR_GPIO4	"sr_gpio4"
++#define PINNAME_SR_GPIO5	"sr_gpio5"
++#define PINNAME_SR_GPIO6	"sr_gpio6"
++#define PINNAME_SR_GPIO7	"sr_gpio7"
++#define PINNAME_SR_GPIO8	"sr_gpio8"
++#define PINNAME_SR_GPIO9	"sr_gpio9"
++#define PINNAME_SR_GPIO10	"sr_gpio10"
++#define PINNAME_SR_GPIO11	"sr_gpio11"
++
++/* MSC313/MSC313E */
++/* Chip pin numbers */
++#define PIN_MSC313_PM_SD_CDZ	15
++#define PIN_MSC313_PM_IRIN	16
++#define PIN_MSC313_PM_UART_RX	18
++#define PIN_MSC313_PM_UART_TX	19
++#define PIN_MSC313_PM_GPIO4	21
++#define PIN_MSC313_PM_SPI_CZ	22
++#define PIN_MSC313_PM_SPI_DI	23
++#define PIN_MSC313_PM_SPI_WPZ	24
++#define PIN_MSC313_PM_SPI_DO	25
++#define PIN_MSC313_PM_SPI_CK	26
++#define PIN_MSC313_ETH_RN	31
++#define PIN_MSC313_ETH_RP	32
++#define PIN_MSC313_ETH_TN	33
++#define PIN_MSC313_ETH_TP	34
++#define PIN_MSC313_FUART_RX	36
++#define PIN_MSC313_FUART_TX	37
++#define PIN_MSC313_FUART_CTS	38
++#define PIN_MSC313_FUART_RTS	39
++#define PIN_MSC313_I2C1_SCL	41
++#define PIN_MSC313_I2C1_SDA	42
++#define PIN_MSC313_SR_IO2	44
++#define PIN_MSC313_SR_IO3	45
++#define PIN_MSC313_SR_IO4	46
++#define PIN_MSC313_SR_IO5	47
++#define PIN_MSC313_SR_IO6	48
++#define PIN_MSC313_SR_IO7	49
++#define PIN_MSC313_SR_IO8	50
++#define PIN_MSC313_SR_IO9	51
++#define PIN_MSC313_SR_IO10	52
++#define PIN_MSC313_SR_IO11	53
++#define PIN_MSC313_SR_IO12	54
++#define PIN_MSC313_SR_IO13	55
++#define PIN_MSC313_SR_IO14	56
++#define PIN_MSC313_SR_IO15	57
++#define PIN_MSC313_SR_IO16	58
++#define PIN_MSC313_SR_IO17	59
++#define PIN_MSC313_SPI0_CZ	63
++#define PIN_MSC313_SPI0_CK	64
++#define PIN_MSC313_SPI0_DI	65
++#define PIN_MSC313_SPI0_DO	66
++#define PIN_MSC313_SD_CLK	68
++#define PIN_MSC313_SD_CMD	69
++#define PIN_MSC313_SD_D0	70
++#define PIN_MSC313_SD_D1	71
++#define PIN_MSC313_SD_D2	72
++#define PIN_MSC313_SD_D3	73
++#define PIN_MSC313_USB_DM	75
++#define PIN_MSC313_USB_DP	76
++
++/* SSC8336 */
++/* Chip pin numbers */
++#define PIN_SSC8336N_USB_DM1     7
++#define PIN_SSC8336N_USB_DP1     8
++#define PIN_SSC8336N_USB_DM      9
++#define PIN_SSC8336N_USB_DP      10
++#define PIN_SSC8336N_USB_CID     12
++#define PIN_SSC8336N_PM_SPI_CZ   27
++#define PIN_SSC8336N_PM_SPI_DI   28
++#define PIN_SSC8336N_PM_SPI_WPZ  29
++#define PIN_SSC8336N_PM_SPI_DO   30
++#define PIN_SSC8336N_PM_SPI_CK   31
++#define PIN_SSC8336N_PM_SPI_HOLD 32
++#define PIN_SSC8336N_PM_GPIO8    34
++#define PIN_SSC8336N_PM_GPIO6	 35
++#define PIN_SSC8336N_PM_GPIO5	 36
++#define PIN_SSC8336N_PM_GPIO4	 37
++#define PIN_SSC8336N_PM_GPIO2	 38
++#define PIN_SSC8336N_PM_GPIO0	 39
++#define PIN_SSC8336N_PM_UART_TX	 40
++#define PIN_SSC8336N_PM_UART_RX	 41
++#define PIN_SSC8336N_PM_IRIN	 42
++#define PIN_SSC8336N_PM_SD_CDZ	 43
++#define PIN_SSC8336N_FUART_RX	 52
++#define PIN_SSC8336N_FUART_TX	 53
++#define PIN_SSC8336N_FUART_CTS	 54
++#define PIN_SSC8336N_FUART_RTS	 55
++#define PIN_SSC8336N_SPI0_DO	 56
++#define PIN_SSC8336N_SPI0_DI	 57
++#define PIN_SSC8336N_SPI0_CK	 58
++#define PIN_SSC8336N_SPI0_CZ	 59
++#define PIN_SSC8336N_SPI0_CZ1	 60
++#define PIN_SSC8336N_I2C0_SCL	 61
++#define PIN_SSC8336N_I2C0_SDA	 62
++#define PIN_SSC8336N_SD_D1	 67
++#define PIN_SSC8336N_SD_D0	 68
++#define PIN_SSC8336N_SD_CLK	 69
++#define PIN_SSC8336N_SD_CMD	 70
++#define PIN_SSC8336N_SD_D3	 71
++#define PIN_SSC8336N_SD_D2	 72
++#define PIN_SSC8336N_SR0_D2	 73
++#define PIN_SSC8336N_SR0_D3	 74
++#define PIN_SSC8336N_SR0_D4	 75
++#define PIN_SSC8336N_SR0_D5	 76
++#define PIN_SSC8336N_SR0_D6	 77
++#define PIN_SSC8336N_SR0_D7	 78
++#define PIN_SSC8336N_SR0_D8	 79
++#define PIN_SSC8336N_SR0_D9	 80
++#define PIN_SSC8336N_SR0_D10	 81
++#define PIN_SSC8336N_SR0_D11	 82
++#define PIN_SSC8336N_SR0_GPIO0	 84
++#define PIN_SSC8336N_SR0_GPIO1	 85
++#define PIN_SSC8336N_SR0_GPIO2	 86
++#define PIN_SSC8336N_SR0_GPIO3	 87
++#define PIN_SSC8336N_SR0_GPIO4	 88
++#define PIN_SSC8336N_SR0_GPIO5	 89
++#define PIN_SSC8336N_SR0_GPIO6	 90
++#define PIN_SSC8336N_SR1_GPIO0   92
++#define PIN_SSC8336N_SR1_GPIO1   93
++#define PIN_SSC8336N_SR1_GPIO2   94
++#define PIN_SSC8336N_SR1_GPIO3   95
++#define PIN_SSC8336N_SR1_GPIO4   96
++#define PIN_SSC8336N_SR1_D0P     97
++#define PIN_SSC8336N_SR1_D0N     98
++#define PIN_SSC8336N_SR1_CKP     99
++#define PIN_SSC8336N_SR1_CKN     100
++#define PIN_SSC8336N_SR1_D1P     101
++#define PIN_SSC8336N_SR1_D1N     102
++#define PIN_SSC8336N_LCD_HSYNC   104
++#define PIN_SSC8336N_LCD_VSYNC   105
++#define PIN_SSC8336N_LCD_PCLK    106
++#define PIN_SSC8336N_LCD_DE      107
++#define PIN_SSC8336N_LCD_0       108
++#define PIN_SSC8336N_LCD_1       109
++#define PIN_SSC8336N_LCD_2       110
++#define PIN_SSC8336N_LCD_3       111
++#define PIN_SSC8336N_LCD_4       112
++#define PIN_SSC8336N_LCD_5       113
++#define PIN_SSC8336N_LCD_6       114
++#define PIN_SSC8336N_LCD_7       115
++#define PIN_SSC8336N_LCD_8       116
++#define PIN_SSC8336N_LCD_9       117
++#define PIN_SSC8336N_LCD_10      119
++#define PIN_SSC8336N_LCD_11      120
++#define PIN_SSC8336N_LCD_12      121
++#define PIN_SSC8336N_LCD_13      122
++#define PIN_SSC8336N_LCD_14      123
++#define PIN_SSC8336N_LCD_15      124
++
++/* SSD20[1|2D] */
++/* Chip pin numbers */
++#define PIN_SSD20XD_GPIO12		1
++#define PIN_SSD20XD_GPIO13		2
++#define PIN_SSD20XD_GPIO14		3
++#define PIN_SSD20XD_GPIO85		5
++#define PIN_SSD20XD_GPIO86		6
++#define PIN_SSD20XD_DMIC_R		7
++#define PIN_SSD20XD_DMIC_L		8
++#define PIN_SSD20XD_DMIC_CLK		9
++#define PIN_SSD20XD_GPIO90		10
++#define PIN_SSD20XD_PM_SPI_CZ		26
++#define PIN_SSD20XD_PM_SPI_CK		27
++#define PIN_SSD20XD_PM_SPI_DI		28
++#define PIN_SSD20XD_PM_SPI_DO		29
++#define PIN_SSD20XD_PM_SPI_HLD		30
++#define PIN_SSD20XD_PM_SPI_WPZ		31
++#define PIN_SSD20XD_PM_IRIN		32
++#define PIN_SSD20XD_PM_UART_RX		34
++#define PIN_SSD20XD_PM_UART_TX		35
++#define PIN_SSD20XD_GPIO47		36
++#define PIN_SSD20XD_GPIO48		37
++#define PIN_SSD20XD_UART1_RX		38
++#define PIN_SSD20XD_UART1_TX		39
++#define PIN_SSD20XD_FUART_RX		52
++#define PIN_SSD20XD_FUART_TX		53
++#define PIN_SSD20XD_FUART_CTS		54
++#define PIN_SSD20XD_FUART_RTS		55
++#define PIN_SSD20XD_TTL0		56
++#define PIN_SSD20XD_TTL1		57
++#define PIN_SSD20XD_TTL2		58
++#define PIN_SSD20XD_TTL3		59
++#define PIN_SSD20XD_TTL4		60
++#define PIN_SSD20XD_TTL5		61
++#define PIN_SSD20XD_USB_DP		62
++#define PIN_SSD20XD_USB_DM		63
++#define PIN_SSD20XD_TTL6		65
++#define PIN_SSD20XD_TTL7		66
++#define PIN_SSD20XD_TTL8		67
++#define PIN_SSD20XD_TTL9		68
++#define PIN_SSD20XD_TTL10		69
++#define PIN_SSD20XD_TTL11		70
++#define PIN_SSD20XD_TTL12		71
++#define PIN_SSD20XD_TTL13		72
++#define PIN_SSD20XD_TTL14		73
++#define PIN_SSD20XD_TTL15		74
++#define PIN_SSD20XD_TTL16		79
++#define PIN_SSD20XD_TTL17		80
++#define PIN_SSD20XD_TTL18		81
++#define PIN_SSD20XD_TTL19		82
++#define PIN_SSD20XD_TTL20		83
++#define PIN_SSD20XD_TTL21		84
++#define PIN_SSD20XD_TTL22		85
++#define PIN_SSD20XD_TTL23		86
++#define PIN_SSD20XD_TTL24		87
++#define PIN_SSD20XD_TTL25		88
++#define PIN_SSD20XD_TTL26		89
++#define PIN_SSD20XD_TTL27		90
++#define PIN_SSD20XD_PM_SD_CDZ		91
++#define PIN_SSD20XD_SD_D1		92
++#define PIN_SSD20XD_SD_D0		93
++#define PIN_SSD20XD_SD_CLK		94
++#define PIN_SSD20XD_SD_CMD		95
++#define PIN_SSD20XD_SD_D3		96
++#define PIN_SSD20XD_SD_D2		97
++#define PIN_SSD20XD_VDDP_1		98
++#define PIN_SSD20XD_GPIO0		99
++#define PIN_SSD20XD_GPIO1		100
++#define PIN_SSD20XD_GPIO2		101
++#define PIN_SSD20XD_GPIO3		102
++#define PIN_SSD20XD_PM_LED0		103
++#define PIN_SSD20XD_PM_LED1		104
++#define PIN_SSD20XD_ETH_RN		107
++#define PIN_SSD20XD_ETH_RP		108
++#define PIN_SSD20XD_ETH_TN		109
++#define PIN_SSD20XD_ETH_TP		110
++#define PIN_SSD20XD_USB1_DP		111
++#define PIN_SSD20XD_USB1_DM		112
++#define PIN_SSD20XD_AUD_LINEOUT_R0	115
++#define PIN_SSD20XD_AUD_LINEOUT_L0	116
++#define PIN_SSD20XD_AUD_MICCM0		117
++#define PIN_SSD20XD_AUD_MICIN0		118
++#define PIN_SSD20XD_GPIO4		121
++#define PIN_SSD20XD_GPIO5		122
++#define PIN_SSD20XD_GPIO6		123
++#define PIN_SSD20XD_GPIO7		124
++#define PIN_SSD20XD_UART2_RX		125
++#define PIN_SSD20XD_UART2_TX		126
++#define PIN_SSD20XD_GPIO10		127
++#define PIN_SSD20XD_GPIO11		128
++
++/* SSD203D */
++/* Chip pin numbers */
++#define PIN_SSD203D_GPIO85		4
++#define PIN_SSD203D_GPIO86		5
++#define PIN_SSD203D_HDMITX_SCL		6
++#define PIN_SSD203D_HDMITX_SDA		7
++#define PIN_SSD203D_HDMITXHPD		8
++#define PIN_SSD203D_PM_SPI_CZ		29
++#define PIN_SSD203D_PM_SPI_CK		30
++#define PIN_SSD203D_PM_SPI_DI		31
++#define PIN_SSD203D_PM_SPI_DO		32
++#define PIN_SSD203D_PM_SPI_HLD		33
++#define PIN_SSD203D_PM_SPI_WPZ		34
++#define PIN_SSD203D_PM_IRIN		35
++#define PIN_SSD203D_PM_UART_RX		37
++#define PIN_SSD203D_PM_UART_TX		38
++#define PIN_SSD203D_HDMI2TXCN		111
++#define PIN_SSD203D_HDMI2TXCP		112
++#define PIN_SSD203D_HDMI2TX0N		113
++#define PIN_SSD203D_HDMI2TX0P		114
++#define PIN_SSD203D_HDMI2TX1N		116
++#define PIN_SSD203D_HDMI2TX1P		117
++#define PIN_SSD203D_HDMI2TX2N		118
++#define PIN_SSD203D_HDMI2TX2P		119
++
++/* SSD210 */
++/* Chip pin numbers */
++#define PIN_SSD210_PM_SPI_CZ		2
++#define PIN_SSD210_PM_SPI_CK		3
++#define PIN_SSD210_PM_SPI_DI		4
++#define PIN_SSD210_PM_SPI_DO		5
++#define PIN_SSD210_PM_SPI_HOLD		6
++#define PIN_SSD210_PM_SPI_WPZ		7
++#define PIN_SSD210_SR_GPIO0		9
++#define PIN_SSD210_SR_GPIO1		10
++#define PIN_SSD210_SR_GPIO2		11
++#define PIN_SSD210_SR_GPIO3		12
++#define PIN_SSD210_SR_GPIO4		13
++#define PIN_SSD210_SR_GPIO5		14
++#define PIN_SSD210_SR_GPIO6		15
++#define PIN_SSD210_SR_GPIO7		16
++#define PIN_SSD210_SR_GPIO8		17
++#define PIN_SSD210_SR_GPIO9		18
++#define PIN_SSD210_SR_GPIO10		19
++#define PIN_SSD210_SR_GPIO11		20
++#define PIN_SSD210_TTL0			29
++#define PIN_SSD210_TTL1			30
++#define PIN_SSD210_TTL2			31
++#define PIN_SSD210_TTL3			32
++#define PIN_SSD210_TTL4			33
++#define PIN_SSD210_TTL5			34
++#define PIN_SSD210_TTL6			35
++#define PIN_SSD210_TTL7			36
++#define PIN_SSD210_TTL8			37
++#define PIN_SSD210_TTL11		39
++#define PIN_SSD210_TTL12		41
++#define PIN_SSD210_TTL13		42
++#define PIN_SSD210_TTL14		43
++#define PIN_SSD210_TTL15		44
++#define PIN_SSD210_TTL16		45
++#define PIN_SSD210_TTL17		46
++#define PIN_SSD210_TTL18		47
++#define PIN_SSD210_TTL19		48
++#define PIN_SSD210_TTL20		49
++#define PIN_SSD210_TTL21		50
++#define PIN_SSD210_PM_UART_TX		58
++#define PIN_SSD210_PM_UART_RX		59
++
++/* SSD212 */
++/* Chip pin numbers */
++#define PIN_SSD212_PM_SPI_CZ		17
++#define PIN_SSD212_PM_SPI_CK		18
++#define PIN_SSD212_PM_SPI_DI		19
++#define PIN_SSD212_PM_SPI_DO		20
++#define PIN_SSD212_PM_SPI_HOLD		21
++#define PIN_SSD212_PM_SPI_WPZ		22
++#define PIN_SSD212_PM_SD_CDZ		90
++#define PIN_SSD212_PM_UART_TX		122
++#define PIN_SSD212_PM_UART_RX		123
++
++#endif
+diff --git a/include/linux/regmap.h b/include/linux/regmap.h
+index c8aebd148..09c053512 100644
+--- a/include/linux/regmap.h
++++ b/include/linux/regmap.h
+@@ -184,6 +184,32 @@ struct reg_sequence {
+ 	__ret ?: ((cond) ? 0 : -ETIMEDOUT); \
+ })
+ 
++/**
++ * regmap_field_read_poll_timeout_atomic - Poll until a condition is met or timeout
++ *
++ * @field: Regmap field to read from
++ * @val: Unsigned integer variable to read the value into
++ * @cond: Break condition (usually involving @val)
++ * @delay_us: Maximum time to sleep between reads in us (0
++ *            tight-loops).  Should be less than ~20ms since usleep_range
++ *            is used (see Documentation/timers/timers-howto.rst).
++ * @timeout_us: Timeout in us, 0 means never timeout
++ *
++ * Returns 0 on success and -ETIMEDOUT upon a timeout or the regmap_field_read
++ * error return value in case of a error read. In the two former cases,
++ * the last read value at @addr is stored in @val. Must not be called
++ * from atomic context if sleep_us or timeout_us are used.
++ *
++ * This is modelled after the readx_poll_timeout macros in linux/iopoll.h.
++ */
++#define regmap_field_read_poll_timeout_atomic(field, val, cond, delay_us, timeout_us) \
++({ \
++	int __ret, __tmp; \
++	__tmp = read_poll_timeout_atomic(regmap_field_read, __ret, __ret || (cond), \
++			delay_us, timeout_us, false, (field), &(val)); \
++	__ret ?: __tmp; \
++})
++
+ /**
+  * regmap_field_read_poll_timeout - Poll until a condition is met or timeout
+  *
+diff --git a/include/linux/usb/mstar_usbc.h b/include/linux/usb/mstar_usbc.h
+new file mode 100644
+index 000000000..b38a097e9
+--- /dev/null
++++ b/include/linux/usb/mstar_usbc.h
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: GPL-2.0+
++/* USBC
++ *
++ * otg - musb controller
++ * uhc - ehci host controller
++ *
++ * 0x00 - reset control
++ * reset value	msc313	0x228
++ * 		ssc8336	0x200
++ *                    	                     |    9    |     8
++ *                                           |vbusvalid| vbus_sel
++ *    6    |    5    |      3      |    2    |    1    |    0
++ * otg xiu | uhc xiu | reg suspend | otg_rst | uhc_rst | usb_rst
++ *
++ * 0x04 - port control
++ *       4       |          3         |      1       |       0
++ * idpullup_ctrl | interrupt polarity | portctrl_otg | portctrl_uhc
++ *
++ * 0x08 - interrupt enable
++ *    3     |  2   |  1   |  0
++ *   id     | bval | aval | vbus
++ *
++ * 0x0c - interrupt status
++ * - order same as above
++ *
++ * 0x10 - utmi signal
++ * 15 - 13 |    12    |    11   |    10    |    9    |    8
++ *         | rxactive | rxvalid | rxvalidh | rxerror | txready
++ *  7 - 6  |          |         |          |         |    0
++ *  dm/dp  |          |         | bvalid   | avalid  | vbusvalid
++ *
++ * 0x14 - power enable
++ * 0x18 - power status
++ *
++ * MIU select?
++ * 0x28 - miu sel 0 - set to 0x00 by the vendor code
++ * 0x2c - miu sel 1 - set to 0xff by the vendor code
++ * 0x2d - miu sel 2 - set to 0xff by the vendor code
++ * 0x30 - miu sel 3 - set to 0xff by the vendor code
++ * 0x31
++ *        0
++ *  miu partition   - set to 1 by the vendor code
++ *  
++ * 0x101 - vendor sdk says setting bits 0,1,2,3 and 7 here "improve the efficiency of usb access miu when system is busy"
++ */
++
++#define MSTAR_USBC_REG_RSTCTRL	0x00
++
++static const struct reg_field usbc_vbus_sel_field = REG_FIELD(MSTAR_USBC_REG_RSTCTRL, 8, 8);
++static const struct reg_field usbc_reg_vbusvalid_field = REG_FIELD(MSTAR_USBC_REG_RSTCTRL, 9, 9);
++
++#define MSTAR_USBC_REG_PRTCTRL	0x04
++#define MSTAR_USBC_REG_INTEN	0x08
++#define MSTAR_USBC_REG_INTSTS	0x0c
++
++#define MSTAR_USBC_REG_MIUCFG0	0x28 // miu sel 0
++#define MSTAR_USBC_REG_MIUCFG1	0x2c // miu sel 1 + 2
++#define MSTAR_USBC_REG_MIUCFG2	0x30 // miu sel 3 + miu partition
++
++// 0x10 on i2m
++#define MSTAR_USBC_CONFIG		0x40
++#define MSTAR_USBC_CONFIG_RSTSPDDIS	BIT(0)
++
++#define MSTAR_RSTCTRL_USB_RST		(1 << 0)
++#define MSTAR_RSTCTRL_UHC_RST		(1 << 1)
++#define MSTAR_RSTCTRL_OTG_RST		(1 << 2)
++#define MSTAR_RSTCTRL_REG_SUSPEND	(1 << 3)
++#define MSTAR_RSTCTRL_UHC_XIU		(1 << 5)
++#define MSTAR_RSTCTRL_OTG_XIU		(1 << 6)
++
++#define MSTAR_RSTCTRL_VBUSVALID		9
++
++#define MSTAR_PRTCTRL_UHC			(1 << 0)
++#define MSTAR_PRTCTRL_OTG			(1 << 1)
++
++#define MSTAR_USBC_INT_VBUS	0
++#define MSTAR_USBC_INT_AVAL	1
++#define MSTAR_USBC_INT_BVAL	2
++#define MSTAR_USBC_INT_ID	3
++#define MSTAR_USBC_INT_MASK	(BIT(MSTAR_USBC_INT_VBUS)|BIT(MSTAR_USBC_INT_AVAL)|BIT(MSTAR_USBC_INT_BVAL)|BIT(MSTAR_USBC_INT_ID))
+diff --git a/include/linux/usb/mstar_utmi.h b/include/linux/usb/mstar_utmi.h
+new file mode 100644
+index 000000000..61c6c5955
+--- /dev/null
++++ b/include/linux/usb/mstar_utmi.h
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: GPL-2.0+
++
++/*
++ * utmi registers
++ *
++ * 0x0 - pwrctrl
++ * reset value	msc313  - 0x7f03
++ * 		ssc8336 - 0xff05
++ *
++ *     15      |    14     |      13     |      12     |       11      |      10        |         9          |         8
++ *     pdn     | iref_pdn  | vbusdet_pdn | fl_xcvr_pdn | hs_preamp_pdn |  hs_ted_pdn    |     upll_pdn       |     hs_dm_pdn
++ *       7     |     6     |      5      |      4      |        3      |       2        |         1          |         0
++ *  r_dm_pden  | r_dp_pden |  r_pumode   |   dm_puen   |     dp_puen   | ref power down | term override mode | pdn override mode
++ *
++ *
++ * 0x4 - config
++ * reset value  msc313  - 0x2084
++ * 		ssc8336 - 0x9080
++ *
++ * magic value	ssc8336 - 0x2084 - from dashcam app
++ *
++ *                3                     |               2                |     1    |    0
++ * override value to control NRZI mode  |             clk12_sel          | fsls_sel | sel_ovr
++ *                                      |		0 - 12mhz        |          |
++ *                                      | 1 - "from digital synthesizer" |          |
++ *
++ * 0x10 - clkctrl
++ * |       15      |     14     | 13 |       12      |      11      |        10        |        9         |    8
++ * |               |            |    | clk214_syn_en | force_pll_on | clk_ctl_override |   xtal12_en      | all_pass
++ * |      7        |     6      | 5  |       4       |       3      |        2         |        1         |     0
++ * | pd_bg_current | clktest_en |    |               |       ?      |        ?         |  utmi_clk120_en  | utmi_clk_en
++ *
++ *
++ * 0x14 - clkinv
++ *
++ *      13    |
++ * dp/dn swap |
++ *
++ *
++ * 0x40 - PLL_TEST[15:0]
++ * 0x44 - PLL_TEST[31:16]
++ * 0x48 - PLL_TEST[39:32]
++ *
++ * From SSC8336
++ * 0x2088 0x8051
++ *
++ * 0x58 - utmi eye setting 2c
++ * 0x59 - utmi eye setting 2d
++ * 0x5c - utmi eye setting 2e
++ * 0x5d - utmi eye setting 2f
++ *
++ * 0x60 -
++ *
++ * 0x78 - calibration
++ *          15 - 4          | 3 |     2      |    1    |    0
++ *  calibration detail data |   | power good | ca_end  | ca_start
++ *
++ * 0x1c
++ *
++ */
++
++#define REG_PWRCTRL			0x0
++#define MSTAR_UTMI_REG_CONFIG		0x4
++#define REG_CLKCTRL			0x10
++#define MSTAR_UTMI_REG_CLKINV		0x14
++#define MSTAR_UTMI_REG_CLKINV_DPDNSWP	BIT(13)
++#define PWRCTRL_REG_PDN			15
++#define PWRCTRL_UPLL_PDN		9
++#define PWRCTRL_VREF_PDN		2
++#define MSTAR_UTMI_REG_PLL_TEST0	0x40
++#define MSTAR_UTMI_REG_PLL_TEST1	0x44
++#define MSTAR_UTMI_REG_PLL_TEST2	0x48
++#define REG_EYESETTING1			0x58
++#define REG_EYESETTING2			0x5c
++#define MSTAR_UTMI_REG_CAL		0x78
++#define MSTAR_UTMI_REG_CAL_START	BIT(0)
++#define MSTAR_UTMI_REG_CAL_END		BIT(1)
++#define MSTAR_UTMI_REG_CAL_DATA_SHIFT	4
++
++static struct reg_field mstar_utmi_pwrctrl_pwrdwn_field = REG_FIELD(REG_PWRCTRL, PWRCTRL_REG_PDN, PWRCTRL_REG_PDN);
+diff --git a/include/soc/mstar/miu.h b/include/soc/mstar/miu.h
+new file mode 100644
+index 000000000..6d7d0ba9d
+--- /dev/null
++++ b/include/soc/mstar/miu.h
+@@ -0,0 +1,246 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++
++#ifndef _SOC_MSTAR_MIU_H_
++#define _SOC_MSTAR_MIU_H_
++
++#define REG_ANA_DDFSET_L		0x60
++#define REG_ANA_DDFSET_H		0x64
++
++#define REG_CONFIG1			0x4
++#define REG_CONFIG1_TYPE		(BIT(1) | BIT(0))
++#define REG_CONFIG1_TYPE_SDR		0
++#define REG_CONFIG1_TYPE_DDR		BIT(0)
++#define REG_CONFIG1_TYPE_DDR2		BIT(1)
++#define REG_CONFIG1_TYPE_DDR3		(BIT(1) | BIT(0))
++#define REG_CONFIG1_BUSWIDTH		(BIT(3) | BIT(2))
++#define REG_CONFIG1_BUSWIDTH_SHIFT	2
++#define REG_CONFIG1_BANKS		(BIT(5) | BIT(4))
++#define REG_CONFIG1_BANKS_SHIFT		4
++#define REG_CONFIG1_COLS		(BIT(7) | BIT(6))
++#define REG_CONFIG1_COLS_SHIFT		6
++
++#define REG_CONFIG2			0x8
++#define REG_CONFIG2_RD_TIMING		GENMASK(4,0)
++
++
++#define REG_CONFIG3			0xc
++
++#define MIU_DIG_TIMING2			0x18
++#define MIU_DIG_TIMING3			0x1c
++
++#define REG_CONFIG4			0x10
++#define REG_CONFIG4_TRCD		GENMASK(3,0)
++#define REG_CONFIG4_TRP			GENMASK(7,4)
++#define REG_CONFIG4_TRP_SHIFT		4
++#define REG_CONFIG4_TRAS		GENMASK(13,8)
++#define REG_CONFIG4_TRAS_SHIFT		8
++#define REG_CONFIG4_TRCD_MSB		BIT(14)
++#define REG_CONFIG4_TRP_MSB		BIT(15)
++
++#define REG_CONFIG5			0x14
++#define REG_CONFIG5_TRRD		GENMASK(3,0)
++#define REG_CONFIG5_TRTP		GENMASK(7,4)
++#define REG_CONFIG5_TRTP_SHIFT		4
++#define REG_CONFIG5_TRC			GENMASK(13, 8)
++#define REG_CONFIG5_TRC_SHIFT		8
++
++#define MIU_ANA		0x1f202000
++#define MIU_EXTRA	0x1f202200
++#define MIU_DIG		0x1f202400
++
++#define MIU_ANA				0x1f202000
++#define MIU_ANA_00			0x00
++#define MIU_ANA_04			0x04
++#define MIU_ANA_08			0x08
++#define MIU_ANA_10			0x10
++#define MIU_ANA_RD_PHASE_TIMING		0x14
++#define MIU_ANA_1c			0x1c
++#define MIU_ANA_20			0x20
++#define MIU_ANA_30			0x30
++#define MIU_ANA_34			0x34
++#define MIU_ANA_38			0x38
++#define MIU_ANA_3C			0x3C
++#define MIU_ANA_DDRAT_15_0		0x44
++#define MIU_ANA_DDRAT_23_16		0x48
++#define MIU_ANA_DDRAT_31_24		0x4c
++#define MIU_ANA_50			0x50
++#define MIU_ANA_58			0x58
++#define MIU_ANA_5c			0x5c
++#define MIU_ANA_60			0x60
++#define MIU_ANA_64			0x64
++#define MIU_ANA_68			0x68
++#define MIU_ANA_6C			0x6c
++#define MIU_ANA_70			0x70
++#define MIU_ANA_74			0x74
++#define MIU_ANA_78			0x78
++#define MIU_ANA_7C			0x7c
++#define MIU_ANA_90			0x90
++#define MIU_ANA_94			0x94
++#define MIU_ANA_98			0x98
++#define MIU_ANA_9C			0x9c
++#define MIU_ANA_A0			0xa0
++#define MIU_ANA_A4			0xa4
++#define MIU_ANA_A8			0xa8
++#define MIU_ANA_B0			0xb0
++#define MIU_ANA_B4			0xb4
++#define MIU_ANA_B8			0xb8
++#define MIU_ANA_BC			0xbc
++#define MIU_ANA_C0			0xc0
++#define MIU_ANA_C4			0xc4
++#define MIU_ANA_C8			0xc8
++#define MIU_ANA_D8			0xd8
++#define MIU_ANA_DC			0xdc
++#define MIU_ANA_E0			0xe0
++#define MIU_ANA_E8			0xe8
++#define MIU_ANA_EC			0xec
++#define MIU_ANA_F0			0xf0
++#define MIU_ANA_F8			0xf8
++#define MIU_ANA_114			0x114
++#define MIU_ANA_120			0x120
++#define MIU_ANA_128			0x128
++#define MIU_ANA_130			0x130
++#define MIU_ANA_134			0x134
++#define MIU_ANA_140			0x140
++#define MIU_ANA_144			0x144
++#define MIU_ANA_148			0x148
++#define MIU_ANA_14C			0x14C
++#define MIU_ANA_150			0x150
++#define MIU_ANA_154			0x154
++#define MIU_ANA_158			0x158
++#define MIU_ANA_15C			0x15c
++#define MIU_ANA_16C			0x16c
++#define MIU_ANA_170			0x170
++#define MIU_ANA_174			0x174
++#define MIU_ANA_178			0x178
++#define MIU_ANA_17C			0x17c
++#define MIU_ANA_1A0			0x1a0
++#define MIU_ANA_1A4			0x1a4
++#define MIU_ANA_1A8			0x1a8
++#define MIU_ANA_1AC			0x1ac
++#define MIU_ANA_1B0			0x1b0
++#define MIU_ANA_1B8			0x1b8
++#define MIU_ANA_1C0			0x1c0
++#define MIU_ANA_1C4			0x1c4
++#define MIU_ANA_1C8			0x1c8
++#define MIU_ANA_1CC			0x1cc
++#define MIU_ANA_1D0			0x1d0
++#define MIU_ANA_1D4			0x1d4
++#define MIU_ANA_1D8			0x1d8
++#define MIU_ANA_1DC			0x1dc
++#define MIU_ANA_1E0			0x1e0
++#define MIU_ANA_1E4			0x1e4
++#define MIU_ANA_1F0			0x1f0
++
++
++#define MIU_EXTRA			0x1f202200
++#define MIU_EXTRA_GROUP4_CTRL		0x00
++#define MIU_EXTRA_GROUP4_REQ_MASK	0x0c
++#define MIU_EXTRA_GROUP4_REQ_DEADLINE	0x24
++#define MIU_EXTRA_GROUP5_CTRL		0x40
++#define MIU_EXTRA_GROUP5_REQ_MASK	0x4c
++#define MIU_EXTRA_GROUP5_REQ_DEADLINE	0x6c
++#define MIU_EXTRA_C0			0xc0
++#define MIU_EXTRA_C4			0xc4
++#define MIU_EXTRA_C8			0xc8
++#define MIU_EXTRA_CC			0xcc
++#define MIU_EXTRA_D0			0xd0
++#define MIU_EXTRA_1D0			0x1d0
++#define MIU_EXTRA_1D4			0x1d4
++#define MIU_EXTRA_1D8			0x1d8
++// not sure
++#define MIU_EXTRA_GROUP6_CTRL		0x1c0
++#define MIU_EXTRA_GROUP6_REQ_MASK	0x1cc
++
++#define MIU_DIG				0x1f202400
++#define MIU_DIG_CNTRL0			0x00
++#define MIU_DIG_CNTRL0_INIT_MIU		BIT(0)
++#define MIU_DIG_CNTRL0_CKE		BIT(1)
++#define MIU_DIG_CNTRL0_CS		BIT(2)
++#define MIU_DIG_CNTRL0_RSTZ		BIT(3)
++#define MIU_DIG_CNTRL0_ODT		BIT(4)
++#define MIU_DIG_CNTRL0_REFRESH_OFF	BIT(5)
++#define MIU_DIG_CNTRL0_CMD_ISSUE	BIT(8)
++#define MIU_DIG_CNTRL0_CMD_WE		BIT(9)
++#define MIU_DIG_CNTRL0_CMD_CAS		BIT(10)
++#define MIU_DIG_CNTRL0_CMD_RAS		BIT(11)
++#define MIU_DIG_CNTRL0_SELF_REFRESH	BIT(13)
++#define MIU_DIG_CNTRL0_CMD_DONE		BIT(14)
++#define MIU_DIG_CNTRL0_INITDONE		BIT(15)
++#define MIU_DIG_CONFIG0			0x04
++#define MIU_DIG_CONFIG1			0x08
++#define MIU_DIG_CONFIG2			0x0c
++
++#define MIU_DIG_MR0			0x20
++#define MIU_DIG_MR1			0x24
++#define MIU_DIG_MR2			0x28
++#define MIU_DIG_MR3			0x2c
++#define MIU_DIG_MRX			0x30
++#define MIU_DIG_SW_RST			0x3c
++#define MIU_DIG_SW_RST_MIU		BIT(0)
++#define MIU_DIG_SW_RST_SW_INIT_DONE	BIT(3)
++#define MIU_DIG_SW_RST_G0		BIT(4)
++#define MIU_DIG_SW_RST_G1		BIT(5)
++#define MIU_DIG_SW_RST_G2		BIT(6)
++#define MIU_DIG_SW_RST_G3		BIT(7)
++#define MIU_DIG_ADDR_BAL_SEL		0x58
++#define MIU_DIG_GROUP0_CTRL		0x80
++#define MIU_DIG_GROUP0_CONFIG0		0x84
++#define MIU_DIG_GROUP0_TIMEOUT		0x88
++#define MIU_DIG_GROUP0_REQ_MASK		0x8c
++#define MIU_DIG_GROUP0_HPMASK		0x90
++#define MIU_DIG_GROUP0_REQ_PRIORITY0	0x94
++#define MIU_DIG_GROUP0_REQ_PRIORITY1	0x98
++#define MIU_DIG_GROUP0_REQ_PRIORITY2	0x9c
++#define MIU_DIG_GROUP0_REQ_PRIORITY3	0xa0
++#define MIU_DIG_GROUP0_REQ_DEADLINE	0xa4
++#define MIU_DIG_GROUP0_REQ_LIMITMASK	0xb8
++#define MIU_DIG_GROUP1_CTRL		0xc0
++#define MIU_DIG_GROUP1_CONFIG0		0xc4
++#define MIU_DIG_GROUP1_TIMEOUT		0xc8
++#define MIU_DIG_GROUP1_REQ_MASK		0xcc
++#define MIU_DIG_GROUP1_HPMASK		0xd0
++#define MIU_DIG_GROUP1_REQ_PRIORITY0	0xd4
++#define MIU_DIG_GROUP1_REQ_PRIORITY1	0xd8
++#define MIU_DIG_GROUP1_REQ_PRIORITY2	0xdc
++#define MIU_DIG_GROUP1_REQ_PRIORITY3	0xe0
++#define MIU_DIG_GROUP1_REQ_DEADLINE	0xe4
++#define MIU_DIG_GROUP2_CTRL		0x100
++#define MIU_DIG_GROUP2_CONFIG0		0x104
++#define MIU_DIG_GROUP2_TIMEOUT		0x108
++#define MIU_DIG_GROUP2_REQ_MASK		0x10c
++#define MIU_DIG_GROUP2_HPMASK		0x110
++#define MIU_DIG_GROUP2_REQ_PRIORITY0	0x114
++#define MIU_DIG_GROUP2_REQ_PRIORITY1	0x118
++#define MIU_DIG_GROUP2_REQ_PRIORITY2	0x11c
++#define MIU_DIG_GROUP2_REQ_PRIORITY3	0x120
++#define MIU_DIG_GROUP2_REQ_DEADLINE	0x124
++#define MIU_DIG_GROUP3_CTRL		0x140
++#define MIU_DIG_GROUP3_CONFIG0		0x144
++#define MIU_DIG_GROUP3_TIMEOUT		0x148
++#define MIU_DIG_GROUP3_REQ_MASK		0x14c
++#define MIU_DIG_GROUP3_HPMASK		0x150
++#define MIU_DIG_GROUP3_REQ_PRIORITY0	0x154
++#define MIU_DIG_GROUP3_REQ_PRIORITY1	0x158
++#define MIU_DIG_GROUP3_REQ_PRIORITY2	0x15c
++#define MIU_DIG_GROUP3_REQ_PRIORITY3	0x160
++#define MIU_DIG_GROUP3_REQ_DEADLINE	0x164
++#define MIU_DIG_PROTECT2_START		0x1a4
++#define MIU_DIG_PROTECTION_STATUS	0x1bc
++#define MIU_DIG_MIUSEL0			0x1e0
++#define MIU_DIG_PTN_DATA		0x1f8
++#define MIU_DIG_R_READ_CRC		0x1fc
++
++
++#define MIU_M5_DIG_PLLSTATUS		0x98
++#define MIU_M5_GROUPS			0x1f202c00
++#define MIU_M5_GROUPS_GROUP0_CTRL	0x0
++#define MIU_M5_GROUPS_GROUP1_CTRL	0x80
++#define MIU_M5_GROUPS_GROUP2_CTRL	0x100
++#define MIU_M5_GROUPS_GROUP3_CTRL	0x180
++#define MIU_M5_GROUPS_GROUP4_CTRL	0x200
++#define MIU_M5_GROUPS_GROUP5_CTRL	0x280
++#define MIU_M5_GROUPS_GROUP6_CTRL	0x300
++
++#define MIU_DIG_GROUP_REG_MASK_OFF	0x0c
++
++#endif
+diff --git a/include/soc/mstar/pmsleep.h b/include/soc/mstar/pmsleep.h
+new file mode 100644
+index 000000000..17ebb26e7
+--- /dev/null
++++ b/include/soc/mstar/pmsleep.h
+@@ -0,0 +1,27 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++
++#ifndef INCLUDE_SOC_MSTAR_PMSLEEP_H_
++#define INCLUDE_SOC_MSTAR_PMSLEEP_H_
++
++#define MSTAR_PMSLEEP_INTSTATUS				0x10
++#define MSTAR_PMSLEEP_WAKEUPSOURCE			0x20
++#define MSTAR_PMSLEEP_WAKEUPSOURCE_RTC			BIT(4)
++#define MSTAR_PMSLEEP_REG24				0x24
++#define MSTAR_PMSLEEP_REG24_POWEROFF			BIT(15)
++#define MSTAR_PMSLEEP_WAKEINT_STATUS			0x38
++#define MSTAR_PMSLEEP_PMLOCK				0x48
++#define MSTAR_PMSLEEP_PMLOCK_UNLOCK			0xbabe
++#define MSTAR_PMSLEEP_REG70				0x70
++#define MSTAR_PMSLEEP_REG70_ISOEN2GPIO4			BIT(3)
++#define MSTAR_PMSLEEP_REG70_LINKWKINT2GPIO4		BIT(2)
++#define MSTARV7_PMSLEEP_RSTCNTRL			0xa4
++#define MSTARV7_PMSLEEP_RSTCNTRL_CPUX_SW_RSTZ_8051	12
++#define MSTAR_PMSLEEP_PMLED				0xa0
++#define MSTARV7_PMSLEEP_SPI_UART_GPIO			0xd4
++#define MSTAR_PMSLEEP_REGC8				0xc8
++#define MSTAR_PMSLEEP_REGC8_MAGIC			0x9f8e
++#define MSTAR_PMSLEEP_REGCC				0xcc
++#define MSTAR_PMSLEEP_REGCC_MAGIC			0x9f8e
++#define MSTARV7_PM_RESUMEADDR				0xec
++
++#endif
+diff --git a/include/soc/mstar/riuxiu.h b/include/soc/mstar/riuxiu.h
+new file mode 100644
+index 000000000..846052ec4
+--- /dev/null
++++ b/include/soc/mstar/riuxiu.h
+@@ -0,0 +1,102 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++
++#ifndef _SOC_MSTAR_RIUXIU_H_
++#define _SOC_MSTAR_RIUXIU_H_
++
++#include <linux/io.h>
++
++/*
++ * RIU accessors.
++ *
++ * These are for accessing split 32bit registers in MStar and
++ * third party IPs.
++ *
++ * To access a split 32bit register in an MStar IP use
++ * the _abs() version with the full address for the lower
++ * half of the register.
++ *
++ * To access a split 32bit register for a third party IP where
++ * the offset from the start of the registers needs to be
++ * doubled to get the right address use the non-abs version.
++ */
++static inline u32 riu_readl_abs(void __iomem *base)
++{
++	return readw(base + 4) << 16 | readw(base);
++}
++
++static inline u32 riu_readl(void __iomem *base, unsigned int offset)
++{
++	return riu_readl_abs(base + (offset * 2));
++}
++
++static inline u32 riu_readl_relaxed_abs(void __iomem *base)
++{
++	return readw_relaxed(base + 4) << 16 | readw_relaxed(base);
++}
++
++static inline u32 riu_readl_relaxed(void __iomem *base, unsigned int offset)
++{
++	return riu_readl_relaxed_abs(base + (offset * 2));
++}
++
++static inline void riu_writel_relaxed_abs(void __iomem *base, u32 value)
++{
++	/*
++	 * Do not change this order. For EMAC at least the write order
++	 * must be the lower half and then the upper half otherwise it
++	 * doesn't work because writing the transmit buffer register no
++	 * longer triggers sending a frame.
++	 */
++	writew_relaxed(value, base);
++	writew_relaxed(value >> 16, base + 4);
++}
++
++static inline void riu_writel_relaxed(void __iomem *base, unsigned int offset, u32 value)
++{
++	riu_writel_relaxed_abs(base + (offset * 2), value);
++}
++
++static inline void riu_writel_abs(void __iomem *base, u32 value)
++{
++	/*
++	 * Do not change this order. For EMAC at least the write order
++	 * must be the lower half and then the upper half otherwise it
++	 * doesn't work because writing the transmit buffer register no
++	 * longer triggers sending a frame.
++	 */
++	writew(value, base);
++	writew(value >> 16, base + 4);
++}
++
++static inline void riu_writel(void __iomem *base, unsigned int offset, u32 value)
++{
++	riu_writel_abs(base + (offset * 2), value);
++}
++
++/*
++ * XIU accessors, use these whenever possible for third party IPs.
++ * For MStar IPs just use plain readl(), writel() etc.
++ */
++
++static inline u32 xiu_readl(void __iomem *base, unsigned int offset)
++{
++	return readl(base + (offset * 2));
++}
++
++static inline u32 xiu_readl_relaxed(void __iomem *base, unsigned int offset)
++{
++	return readl_relaxed(base + (offset * 2));
++}
++
++static inline void xiu_writel(void __iomem *base, unsigned int offset, u32 value)
++{
++
++	writel_relaxed(value, base + (offset * 2));
++}
++
++static inline void xiu_writel_relaxed(void __iomem *base, unsigned int offset, u32 value)
++{
++	writel_relaxed(value, base + (offset * 2));
++}
++
++#endif
+diff --git a/include/uapi/drm/mstar_ge.h b/include/uapi/drm/mstar_ge.h
+new file mode 100644
+index 000000000..5edd91718
+--- /dev/null
++++ b/include/uapi/drm/mstar_ge.h
+@@ -0,0 +1,140 @@
++/*
++ * mstar_ge.h
++ */
++
++#ifndef INCLUDE_UAPI_DRM_MSTAR_GE_H_
++#define INCLUDE_UAPI_DRM_MSTAR_GE_H_
++
++#include <linux/types.h>
++
++/*
++ * Get driver info from the kernel side, takes a pointer
++ * to a struct mstar_ge_info.
++ */
++#define MSTAR_GE_IOCTL_INFO	0
++/*
++ * Queue a job into the GE queue, takes a pointer to a
++ * struct mstar_ge_job_request.
++ */
++#define MSTAR_GE_IOCTL_QUEUE	1
++/*
++ * Query the status of a job, takes a job tag
++ */
++#define MSTAR_GE_IOCTL_QUERY	2
++
++
++#define MSTAR_GE_ROTATION_0	(1 << 0)
++#define MSTAR_GE_ROTATION_90	(1 << 1)
++#define MSTAR_GE_ROTATION_180	(1 << 2)
++#define MSTAR_GE_ROTATION_270	(1 << 3)
++#define MSTAR_GE_ROTATION_MASK	0xf
++
++#define MSTAR_GE_FLIP_SRC_V	(1 << 4)
++#define MSTAR_GE_FLIP_DST_H	(1 << 5)
++#define MSTAR_GE_FLIP_DST_V	(1 << 6)
++
++struct mstar_ge_info {
++	__u32 caps;
++};
++
++/* The desired operation */
++enum mstar_ge_op {
++	MSTAR_GE_OP_INVALID,
++	MSTAR_GE_OP_LINE,
++	MSTAR_GE_OP_RECTFILL,
++	MSTAR_GE_OP_BITBLT,
++	MSTAR_GE_OP_STRBLT,
++};
++
++struct mstar_ge_color {
++	unsigned int r, g, b, a;
++};
++
++/* Extra parameters for a LINE */
++struct mstar_ge_line_params {
++	unsigned int x0, y0, x1, y1;
++	struct mstar_ge_color start_color;
++};
++
++/* Extra parameters for a RECTFILL */
++struct mstar_ge_rectfill_params {
++	unsigned int x0, y0, x1, y1;
++	struct mstar_ge_color start_color;
++};
++
++/* Extra parameters for a BITBLT */
++struct mstar_ge_bitblt {
++	/* top left corner of the src */
++	__u32 src_x0, src_y0;
++	/* top left corner of the dst */
++	__u32 dst_x0, dst_y0;
++	/* bottom right corner of the src */
++	__u32 dst_x1, dst_y1;
++
++	__u32 flags;
++};
++
++/* Extra parameters for a STRBLT */
++struct mstar_ge_strblt {
++	/* top left corner of the src */
++	__u32 src_x0, src_y0;
++	/* bottom right corner of the src */
++	__u32 src_x1, src_y1;
++	/* top left corner of the dst */
++	__u32 dst_x0, dst_y0;
++	/* bottom right corner of the src */
++	__u32 dst_x1, dst_y1;
++
++	__u32 flags;
++};
++
++struct mstar_ge_buf_cfg {
++	__u32 width;
++	__u32 height;
++	__u32 pitch;
++	__u32 fourcc;
++};
++
++struct mstar_ge_buf {
++	union {
++		/* PRIME fd of the buffer - valid for userspace callers */
++		int fd;
++		/* pointer to the buffer if allocated inside the kernel - not valid for userspace callers */
++		void *buf;
++	};
++	struct mstar_ge_buf_cfg cfg;
++};
++
++struct mstar_ge_opdata {
++	enum mstar_ge_op op;
++	union {
++		struct mstar_ge_line_params line;
++		struct mstar_ge_rectfill_params rectfill;
++		struct mstar_ge_bitblt bitblt;
++		struct mstar_ge_strblt strblt;
++	};
++};
++
++#define MSTAR_GE_MAX_JOBS	32
++
++struct mstar_ge_job_request {
++	/*
++	 * Address to write the job tag into.
++	 * Tag is used to track the progress of your
++	 * job.
++	 */
++	unsigned long *tag;
++
++	/* pointers to the operation(s) you want performed */
++	const struct mstar_ge_opdata *ops;
++	int num_ops;
++
++	/*
++	 * pointers to the buffer(s) you want the operations
++	 * to happen on.
++	 * You need at least for drawing, and 2 for blitting.
++	 */
++	const struct mstar_ge_buf *bufs;
++	int num_bufs;
++};
++#endif /* INCLUDE_UAPI_DRM_MSTAR_GE_H_ */

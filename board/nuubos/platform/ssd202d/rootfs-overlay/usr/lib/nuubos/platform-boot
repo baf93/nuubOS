@@ -1,0 +1,84 @@
+#!/bin/sh
+# What starts nuubOS on this platform lives on the card's first partition: the
+# stock system runs start.sh there, which jumps to our kernel (docs/dev/miniflip.md).
+# Platforms with their own U-Boot have no such file.
+#
+#   confirm      Home is up: this start did not fail; start files newer than
+#                the card's are written
+#   up           as confirm, in safe mode: no files are written
+#   slot DIR S   the system in DIR has been written as slot S: its kernel
+#   load         Restart, before the file systems go: the kernel for the next start
+#   go           and starts it, without the stock system; back only if it cannot
+#
+# NUUBOS_ROOT, NUUBOS_TEST_BOOTPART: for the host test.
+R="${NUUBOS_ROOT:-}"
+RUN="$R/run/nuubos"
+CARD="$R/usr/share/nuubos/card"
+KEXEC="${NUUBOS_KEXEC:-/usr/sbin/nuubos-kexec}"
+B=""
+. "${NUUBOS_PARTITIONS:-/usr/lib/nuubos/partitions.sh}"
+
+open_card()
+{
+	C="${NUUBOS_TEST_BOOTPART:-}"
+	[ -z "$C" ] || return 0
+	C="$RUN/boot-part"
+	mkdir -p "$C" && mount -t vfat -o rw,noatime "$(nuubos_partition "$NUUBOS_PART_BOOT")" "$C"
+}
+
+close_card()
+{
+	sync
+	[ -n "${NUUBOS_TEST_BOOTPART:-}" ] || umount "$C"
+}
+
+# FROM TO, only when it differs: whole or not at all.
+put()
+{
+	cmp -s "$1" "$2" && return 0
+	mkdir -p "${2%/*}" && cp "$1" "$2.tmp" && sync && mv -f "$2.tmp" "$2"
+}
+
+case "${1:-}" in
+	confirm)
+		open_card || exit 1
+		rm -f "$C/nuubos/tries"
+		RC=0
+		for F in "$CARD"/nuubos/* "$CARD"/boot/*; do
+			[ ! -f "$F" ] || put "$F" "$C/${F#"$CARD/"}" || RC=1
+		done
+		close_card
+		exit "$RC"
+		;;
+	up)
+		open_card || exit 1
+		rm -f "$C/nuubos/tries"
+		close_card
+		exit 0
+		;;
+	slot)
+		open_card || exit 1
+		RC=0
+		for F in "$2"/boot/zImage "$2"/boot/*.dtb; do
+			put "$F" "$C/nuubos/$3/${F##*/}" || RC=1
+		done
+		close_card
+		exit "$RC"
+		;;
+	load)
+		CONSOLE="$(tr '\0' '\n' < "$R/proc/device-tree/compatible" | sed -n '1s/.*,//p')"
+		open_card || exit 1
+		. "$C/nuubos/slot.sh"
+		slot_choose
+		slot_kernel "$FIRST" "$RUN/zImage" && "$KEXEC" "$RUN/zImage" "$(slot_cmdline "$FIRST")"
+		RC=$?
+		rm -f "$RUN/zImage"
+		close_card
+		# The next kernel starts at the clock it finds: safe at every voltage it may set.
+		echo 1000000 > "$R/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq"
+		exit "$RC"
+		;;
+	go) exec "$KEXEC" go ;;
+esac
+echo "Usage: $0 {confirm|up|slot DIR a|b|load|go}" >&2
+exit 2

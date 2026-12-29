@@ -837,6 +837,29 @@ static void refresh_signal_strength(struct wifi_state *state)
     }
 }
 
+/* A console whose radio loses its supply while Wi-Fi is off (Mini Flip) has
+ * this program, "on" or "off": there wlan0 is missing, the Wi-Fi is not. */
+#ifndef RADIO_POWER
+#define RADIO_POWER "/usr/lib/nuubos/wifi-power"
+#endif
+static bool radio_has_power_switch(void)
+{
+    return access(RADIO_POWER, X_OK) == 0;
+}
+
+static void radio_power(bool on)
+{
+    char *const argv[] = {RADIO_POWER, on ? "on" : "off", NULL};
+
+    if (!radio_has_power_switch())
+        return;
+    if (run_quiet(argv) != 0)
+        fprintf(stderr, "nuubos-wifid: the radio's supply does not switch\n");
+    /* On the bus, driver and firmware loaded: a second or so. */
+    for (int i = 0; on && i < 80 && if_nametoindex(WIFI_IFACE) == 0; i++)
+        usleep(50000);
+}
+
 static void refresh_state(struct wifi_state *state)
 {
     char output[4096];
@@ -847,7 +870,10 @@ static void refresh_state(struct wifi_state *state)
 
     memset(state, 0, sizeof(*state));
     if (access("/sys/class/net/" WIFI_IFACE, F_OK) != 0) {
-        copy_string(state->state, sizeof(state->state), "unavailable");
+        if (radio_has_power_switch())
+            state->enabled = read_enabled_preference();
+        copy_string(state->state, sizeof(state->state), !radio_has_power_switch() ? "unavailable" :
+                    state->enabled ? "disconnected" : "off");
         return;
     }
 
@@ -1874,13 +1900,17 @@ static bool set_enabled(bool enabled, char *error, size_t error_size)
         (void)run_quiet(flush);
         (void)run_quiet(del_default);
         (void)write_resolv_conf("");
+        if (if_nametoindex(WIFI_IFACE) == 0 && radio_has_power_switch())
+            return true;
         if (run_quiet(link_down) != 0) {
             copy_string(error, error_size, "Unable to disable Wi-Fi interface");
             return false;
         }
+        radio_power(false);
         return true;
     }
 
+    radio_power(true);
     if (run_quiet(link_up) != 0) {
         copy_string(error, error_size, "Unable to enable Wi-Fi interface");
         return false;
@@ -1906,6 +1936,7 @@ static void start_radio(void)
 
     if (!read_enabled_preference()) {
         (void)run_quiet(link_down);
+        radio_power(false);
         return;
     }
     (void)run_quiet(link_up);

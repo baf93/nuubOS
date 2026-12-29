@@ -27,15 +27,16 @@ own() # WHAT EXPECTED: which kinds of USB radio keep their drivers out
 {
     if [ "$DONGLES" = "$2" ]; then echo "[PASS] $1"; else echo "[FAIL] $1: '$DONGLES', expected '$2'"; FAIL=1; fi
 }
-is "everything" "$D" /dev/null "wifi=1 bluetooth=1 hdmi=1 sticks=2 lid=1 vibration=1"
+is "everything" "$D" /dev/null "wifi=1 bluetooth=1 hdmi=1 sticks=2 lid=1 vibration=1 hypersleep=0 faststart=0"
 own "radios of its own: no USB ones" "no-bluetooth-dongles.conf no-wifi-dongles.conf "
 printf 'disabled\0' > "$D/soc/status"
-is "switched off with what is below" "$D" /dev/null "wifi=0 bluetooth=0 hdmi=0 sticks=2 lid=1 vibration=1"
-printf 'X=1\nHAS_WIFI=1\nHAS_LID=0\n' > "$T/conf"
-is "platform.conf wins" "$D" "$T/conf" "wifi=1 bluetooth=0 hdmi=0 sticks=2 lid=0 vibration=1"
+is "switched off with what is below" "$D" /dev/null "wifi=0 bluetooth=0 hdmi=0 sticks=2 lid=1 vibration=1 hypersleep=0 faststart=0"
+printf 'X=1\nHAS_WIFI=1\nHAS_LID=0\nHAS_HYPERSLEEP=1\n' > "$T/conf"
+is "platform.conf wins" "$D" "$T/conf" "wifi=1 bluetooth=0 hdmi=0 sticks=2 lid=0 vibration=1 hypersleep=1 faststart=0"
 own "no radio in the tree, a USB one in platform.conf: the drivers may load" ""
 rm -f "$T/out"; "$T/c" "$T/none" /dev/null "$T/out" "$T/mp"
 if [ -e "$T/out" ]; then echo "[FAIL] no tree, yet a file"; FAIL=1; else echo "[PASS] no tree, no file"; fi
+C="$ROOT/board/nuubos/platform/h700/rootfs-overlay/usr/lib/nuubos/platform.conf"
 for b in "$ROOT"/output/h700/images/sun50i-h700-anbernic-*.dtb; do
     [ -e "$b" ] || { echo "[SKIP] no built device trees"; break; }
     n="${b##*anbernic-}"; n="${n%.dtb}"; n="${n%-v2-panel}"; n="${n%-rev6-panel}"
@@ -71,7 +72,7 @@ while True:
         open('/'.join(path) + '/' + d[o:d.index(b'\0', o)].decode(), 'wb').write(d[at:at + n]); at = (at + n + 3) & ~3
     elif t == 9: break
 P
-    is "${b##*anbernic-}" "$T/fs" /dev/null "wifi=$w bluetooth=$w hdmi=1 sticks=$s lid=$l vibration=1"
+    is "${b##*anbernic-}" "$T/fs" "$C" "wifi=$w bluetooth=$w hdmi=1 sticks=$s lid=$l vibration=1 hypersleep=1 faststart=1"
 done
 # The Wi-Fi drivers kept out are the ones the kernel is built with.
 D="$ROOT/board/nuubos/platform/h700/linux-dongles.fragment"

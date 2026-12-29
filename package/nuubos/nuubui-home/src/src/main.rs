@@ -750,7 +750,7 @@ fn apply_system_snapshot(ui: &HomeWindow, s: &SystemSnapshot) {
     ui.set_system_fast_startup(s.fast_startup);
     ui.set_system_power_key_sleep(s.power_key_sleep);
     ui.set_system_lid_wake(s.lid_wake);
-    ui.set_system_lid_present(s.lid_present);
+    ui.set_system_lid_switch(s.lid_present);
     ui.set_system_hdmi_5v(s.hdmi_5v);
     ui.set_system_hdmi_5v_supported(s.hdmi_5v_supported);
     apply_text_size(ui, s.text_size);
@@ -2001,6 +2001,8 @@ pub(crate) fn refresh_fitted(ui: &HomeWindow) {
     ui.set_wifi_fitted(fitted(&list, "wifi", Path::new("/sys/class/net/wlan0").exists()));
     ui.set_bluetooth_fitted(fitted(&list, "bluetooth", Path::new("/sys/class/bluetooth/hci0").exists()));
     ui.set_hdmi_fitted(fitted(&list, "hdmi", false));
+    ui.set_hypersleep_fitted(fitted(&list, "hypersleep", false));
+    ui.set_faststart_fitted(fitted(&list, "faststart", false));
 }
 
 #[cfg(test)]
@@ -2012,6 +2014,8 @@ fn what_is_not_there_is_not_shown() {
     let list = "wifi=1\nbluetooth=0\n";
     assert!(fitted(list, "wifi", false) && !fitted(list, "bluetooth", false));
     assert!(fitted(list, "bluetooth", true) && fitted("", "bluetooth", false) && fitted(list, "hdmi", false));
+    assert_eq!([2, 3, 4, 5].map(|p| power_row_id(p, true)), [2, 3, 4, 5]);
+    assert_eq!([2, 3, 4, 5].map(|p| power_row_id(p, false)), [2, 4, 5, 6]);
     assert_eq!([oob_next(2, 3, true), oob_next(4, 3, true)], [3, 3]);
     assert_eq!([oob_next(2, 3, false), oob_next(4, 3, false), oob_next(1, 2, false)], [4, 2, 2]);
 }
@@ -5072,21 +5076,25 @@ fn safe_confirm(ui: &HomeWindow, row: i32, settings_active: &Arc<AtomicBool>) {
 
 /* System: STORAGE & SOFTWARE (0 Storage, 1 Backup, 2 Software Update,
  * 3 System Information) | TROUBLESHOOTING (4 Diagnostics, 5 Recovery) |
- * EXPERIMENTAL (6 Fast Startup, 7 Open Lid to Wake on clamshells; user
+ * EXPERIMENTAL (6 Fast Startup, then Open Lid to Wake on clamshells; user
  * decision 2026-11-19; then Power HDMI Adapters where the kernel has
  * hdmi-5v, row `system-hdmi-row`, user decision 2026-12-17). The row
  * count is `system-rows`. */
 const SYSTEM_FAST_STARTUP_ROW: i32 = 6;
-const SYSTEM_LID_WAKE_ROW: i32 = 7;
 /* Settings → Power (settings-view 69, category 5): ENERGY SAVING (0
  * Battery Saver, 1 Automatic Battery Saver, 2 Sleep After, 3 Hypersleep) |
  * POWER BUTTON (4 Power Button, 5 Hold Power to Turn On) | BATTERY (6 Charge, 7 Health, read-only; 8
  * Charge Limit when the battery driver has one) | CONNECTED DEVICES (after
  * them, read-only, at least one row: "none"). */
 const POWER_VIEW: i32 = 69;
+/* The numbers with every row there; power_row_id gives the one of a place. */
 const POWER_HYPERSLEEP_ROW: i32 = 3;
 const POWER_KEY_SLEEP_ROW: i32 = 4;
 const POWER_ON_HOLD_ROW: i32 = 5;
+
+fn power_row_id(place: i32, hypersleep: bool) -> i32 {
+    if place >= POWER_HYPERSLEEP_ROW && !hypersleep { place + 1 } else { place }
+}
 
 fn power_devices_start(ui: &HomeWindow) -> i32 {
     ui.get_power_devices_start()
@@ -5776,7 +5784,7 @@ fn handle_settings_action_inner(
                      * (platform.md). Experimental (user decision
                      * 2026-10-25): off at once, on only at a second press
                      * after the warning. */
-                    SYSTEM_FAST_STARTUP_ROW => {
+                    SYSTEM_FAST_STARTUP_ROW if ui.get_faststart_fitted() => {
                         if ui.get_system_fast_startup() {
                             system_set(ui, "SET FAST_STARTUP 0".into());
                         } else if ui.get_fast_startup_armed() {
@@ -5791,7 +5799,7 @@ fn handle_settings_action_inner(
                         let next = if ui.get_system_hdmi_5v() { 0 } else { 1 };
                         system_set(ui, format!("SET HDMI_5V {next}"));
                     }
-                    SYSTEM_LID_WAKE_ROW if ui.get_system_lid_present() => {
+                    row if row == ui.get_system_lid_row() && ui.get_system_lid_present() => {
                         let next = if ui.get_system_lid_wake() { 0 } else { 1 };
                         system_set(ui, format!("SET LID_WAKE {next}"));
                     }
@@ -5806,7 +5814,7 @@ fn handle_settings_action_inner(
                 ui.set_power_index(move_model_selection(ui.get_power_index(), count, if action == "menu_up" { -1 } else { 1 }));
                 update_power_scroll(ui);
             }
-            "menu_confirm" => match ui.get_power_index() {
+            "menu_confirm" => match power_row_id(ui.get_power_index(), ui.get_hypersleep_fitted()) {
                 /* Battery Saver on/off (the Quick Menu's switch). */
                 0 => {
                     let next = if ui.get_system_profile() == "battery-saver" { "auto" } else { "battery-saver" };
@@ -5830,7 +5838,7 @@ fn handle_settings_action_inner(
                         ui.get_system_power_key_sleep().to_string().as_str());
                 }
                 POWER_ON_HOLD_ROW => open_power_on_hold_dropdown(ui),
-                n if n == ui.get_power_battery_start() + 2 && ui.get_system_charge_limit_supported() => open_charge_limit_dropdown(ui),
+                n if n == power_row_id(ui.get_power_battery_start() + 2, ui.get_hypersleep_fitted()) && ui.get_system_charge_limit_supported() => open_charge_limit_dropdown(ui),
                 /* Battery and device rows are read-only. */
                 _ => {}
             },
@@ -7069,11 +7077,10 @@ fn main() -> Result<(), slint::PlatformError> {
             if !warm::on() { mark_ready(); }
             /* nuubUI is up: an installed update is kept (EPIC-048). Never
              * from safe mode, which exists because nuubUI kept failing. */
-            if std::env::var("NUUBOS_SAFE_MODE").as_deref() != Ok("1") {
-                thread::spawn(|| {
-                    let _ = std::process::Command::new("/usr/sbin/nuubos-update-apply").arg("confirm").output();
-                });
-            }
+            let safe = std::env::var("NUUBOS_SAFE_MODE").as_deref() == Ok("1");
+            thread::spawn(move || {
+                let _ = std::process::Command::new("/usr/sbin/nuubos-update-apply").arg(if safe { "up" } else { "confirm" }).output();
+            });
         }
     });
 

@@ -26,7 +26,7 @@ ISHA="$(sha256sum < "$T/system.img" | cut -d' ' -f1)"; ISIZE="$(wc -c < "$T/syst
 openssl genpkey -algorithm ed25519 -out "$T/key.pem" 2>/dev/null
 manifest() # CHANNEL SERIAL FILE
 {
-    printf 'format=2\nchannel=%s\nversion=0.6\nserial=%s\nbuild=test\npayload=v0.6-200/nuubos-system-0.6.img.gz\nsize=%s\nsha256=%s\nimage_size=%s\nimage_sha256=%s\nnotes=- First item\\n- Second \\\\ item\n' \
+    printf 'format=2\n'"${PLATFORM_LINE:-}"'channel=%s\nversion=0.6\nserial=%s\nbuild=test\npayload=v0.6-200/nuubos-system-0.6.img.gz\nsize=%s\nsha256=%s\nimage_size=%s\nimage_sha256=%s\nnotes=- First item\\n- Second \\\\ item\n' \
         "$1" "$2" "$SIZE" "$SHA" "$ISIZE" "$ISHA" > "$3"
     openssl pkeyutl -sign -inkey "$T/key.pem" -rawin -in "$3" -out "$3.sig"
 }
@@ -148,7 +148,7 @@ mkdir -p "$T/ps/a-pad" "$T/ps/axp20x-battery"; echo Battery > "$T/ps/axp20x-batt
 # A controller's battery, first in the folder, empty: never the console's.
 echo Battery > "$T/ps/a-pad/type"; echo Device > "$T/ps/a-pad/scope"; echo 1 > "$T/ps/a-pad/present"; echo 3 > "$T/ps/a-pad/capacity"
 echo 1 > "$T/ps/axp20x-battery/present"; echo 80 > "$T/ps/axp20x-battery/capacity"
-A() { NUUBOS_STATUS_STATE="$T/statusd.state" NUUBOS_ROOT="$R" NUUBOS_UPDATECTL="$C" NUUBOS_SD2_BACKUP="$T/sd2backup" NUUBOS_BATTERY_DIR="$T/ps" NUUBOS_NOTIFYCTL="$T/notifyctl" NUUBOS_PARTITIONS="$PARTS" NUUBOS_CMDLINE="$T/cmdline" \
+A() { NUUBOS_STATUS_STATE="$T/statusd.state" NUUBOS_ROOT="$R" NUUBOS_UPDATECTL="$C" NUUBOS_SD2_BACKUP="$T/sd2backup" NUUBOS_BATTERY_DIR="$T/ps" NUUBOS_NOTIFYCTL="$T/notifyctl" NUUBOS_PARTITIONS="$PARTS" NUUBOS_CMDLINE="$T/cmdline" NUUBOS_PLATFORM_BOOT="$T/platform-boot" \
       NUUBOS_TEST_SLOTS="$T/slots" NUUBOS_TEST_BOOTPART="$T/boot" sh "$SRC/nuubos-update-apply" "$@"; }
 ck "write rejects a corrupt payload" 'cp "$U/payload" "$T/p"; echo x >> "$U/payload"; $C write "$T/slots/b.img" | grep -q "ERR checksum"; R1=$?; cp "$T/p" "$U/payload"; [ $R1 = 0 ]'
 echo 30 > "$T/ps/axp20x-battery/capacity"
@@ -236,6 +236,27 @@ if [ "$(id -u)" != 0 ]; then
     ck "not tried announced once" 'grep -qx "post update.result update.failed" "$T/notified.log" && A confirm >/dev/null && [ "$(wc -l < "$T/notified.log")" = 1 ]'
 fi
 rm -f "$R/state/unreadable"
+# A platform that keeps the slots' kernels itself (platform-boot).
+printf '#!/bin/sh\necho "$@" >> "%s/platform.log"\n[ ! -f "%s/platform.fail" ]\n' "$T" "$T" > "$T/platform-boot"; chmod +x "$T/platform-boot"
+$C download >/dev/null; NUUBOS_TEST_SLOT_DIR="$T/new" NUUBOS_SCRAPER="$T/scraper" A install >/dev/null
+ck "platform: the new slot's kernel" 'grep -qx "slot $T/new a" "$T/platform.log" && A status | grep -q "pending=1"'
+touch "$T/platform.fail"; OUT="$(NUUBOS_TEST_SLOT_DIR="$T/new" NUUBOS_SCRAPER="$T/scraper" A install)"
+ck "platform: kernel not written, not tried" 'echo "$OUT" | grep -qx "@error storage" && ! A status | grep -q "pending=1"'
+rm "$T/platform.fail"; : > "$T/platform.log"
+ck "platform: hears of the start, safe mode too" '[ "$(A confirm)" = OK ] && A up && [ "$(tr "\n" , < "$T/platform.log")" = "confirm,up," ]'
+rm "$T/platform-boot"; ck "no platform-boot: nothing" 'A up'
+# Another chip: its own channels, never an update of another one.
+cc_updatectl "$T/updatectl-other" -DUPDATE_PUBKEY_HEX="\"$PUB\"" -DROUTE_FILE="\"$T/route\"" -DUPDATE_PLATFORM='"other"' || exit 1
+O="$T/updatectl-other"; rm -f "$U/manifest" "$U/manifest.sig"
+ck "another platform: the H700's channels are not its own" '[ "$($O check)" = "OK none" ]'
+mkdir -p "$W/channel-nightly-other"; manifest nightly 200 "$W/channel-nightly-other/nuubos-update.manifest"
+ck "another platform: a manifest without the name is not taken" '[ "$($O check)" = "OK none" ]'
+PLATFORM_LINE='platform=other\n' manifest nightly 200 "$W/channel-nightly-other/nuubos-update.manifest"
+ck "another platform: its own update" '$O check | grep -q "OK available 0.6"'
+ck "the H700 does not take it, even from the disk" '$C status | grep -q "available=0"'
+PLATFORM_LINE='platform=h700\n' manifest nightly 200 "$W/channel-nightly/nuubos-update.manifest"
+ck "the H700 takes one that names it" '$C check | grep -q "OK available"'
+rm -rf "$W/channel-nightly-other"; manifest nightly 200 "$W/channel-nightly/nuubos-update.manifest"
 # Daily automatic check: notifies a new release once, at most once a day.
 : > "$T/notified.log"
 mkdir -p "$R/run"; rm -f "$R/state/update/notified" "$R/state/update/last-check" "$U/manifest"

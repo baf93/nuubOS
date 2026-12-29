@@ -1,0 +1,7 @@
+config BR2_PACKAGE_NUUBOS_CARD_BUSYBOX
+	bool "nuubOS small busybox for the card's start files"
+	depends on BR2_arm
+	depends on !BR2_TOOLCHAIN_USES_UCLIBC
+	help
+	  The few commands of nuubos/start.sh, in one static program: it runs
+	  in the maker's system, whose own commands and C library differ.

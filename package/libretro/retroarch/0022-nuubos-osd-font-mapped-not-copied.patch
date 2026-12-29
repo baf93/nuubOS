@@ -1,0 +1,60 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] nuubos: the OSD font is mapped, not copied into memory
+
+The font file was read whole: 20 MB for the Asian languages (Noto Sans CJK),
+for the whole game, on a console with 111 MB.
+---
+--- a/gfx/drivers_font_renderer/freetype.c	2026-12-29 18:15:07.060860069 +0100
++++ b/gfx/drivers_font_renderer/freetype.c	2026-12-29 18:15:07.080127252 +0100
+@@ -292,8 +292,6 @@
+    if (!*font_path || strstr(font_path, "fallback"))
+    {
+       FcValue locale_boxed;
+-      uint8_t* font_data     = NULL;
+-      int64_t font_data_size = 0;
+       FcPattern *found       = NULL;
+       FcConfig* config       = FcInitLoadConfigAndFonts();
+       FcResult result        = FcResultNoMatch;
+@@ -330,14 +328,9 @@
+       if (FcPatternGetInteger(found, FC_INDEX, 0,
+                &face_index) != FcResultMatch)
+          goto error;
+-      if (!filestream_read_file((const char*)_font_path,
+-               (void**)&font_data,
+-               &font_data_size))
+-         goto error;
+-
+-      /* Initialize font renderer */
+-      err = FT_New_Memory_Face(handle->lib, (const FT_Byte*)font_data,
+-            (FT_Long)font_data_size, (FT_Long)face_index, &handle->face);
++      /* FreeType maps the file: only the pages in use are in memory. */
++      err = FT_New_Face(handle->lib, (const char*)_font_path,
++            (FT_Long)face_index, &handle->face);
+ 
+       /* free up fontconfig internal structures */
+       FcPatternDestroy(pattern);
+@@ -347,22 +340,15 @@
+ 
+       if (err)
+          goto error;
+-      handle->file_data = font_data;
+    }
+    else
+ #endif
+    {
+-      uint8_t* font_data     = NULL;
+-      int64_t font_data_size = 0;
+       if (!path_is_valid(font_path))
+          goto error;
+-      if (!filestream_read_file(font_path,
+-               (void**)&font_data, &font_data_size))
+-         goto error;
+-      if ((err = FT_New_Memory_Face(handle->lib, (const FT_Byte*)font_data,
+-            (FT_Long)font_data_size, (FT_Long)0, &handle->face)))
++      /* FreeType maps the file: only the pages in use are in memory. */
++      if ((err = FT_New_Face(handle->lib, font_path, 0, &handle->face)))
+          goto error;
+-      handle->file_data = font_data;
+    }
+ 
+    if ((err = FT_Select_Charmap(handle->face, FT_ENCODING_UNICODE)))

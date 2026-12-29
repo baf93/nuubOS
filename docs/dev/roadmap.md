@@ -9,6 +9,7 @@ EPIC-014 (standalone emulators) removed 2026-10-07: RetroArch/libretro is the on
 
 ## Version 1.2 (after 1.1 "Beacon")
 - Better media apps (user 2026-12-19): music, video, photos and the EPUB reader of 1.1 (open-items.md 4.14) improved as apps of their own; scope to decide when 1.2 starts. 2026-12-22: the EPUB reader became KOReader (third-party, downloaded); for music and video the user keeps our Media (mpv) and improves it in 1.2 (Kodi judged too heavy for 1 GB and with no official arm64 build to download).
+- Media files on the TV (user 2026-12-29): photos, music and videos of the console opened on a TV (Google Cast, DLNA): the TV reads the file, the console encodes nothing. For every console, together with the better media apps above; details in miniflip.md "Casting".
 
 - Kids mode and kiosk mode (user 2026-12-22): a kids mode (limited, safe interface for children) and a kiosk mode for events and museums (locked interface, chosen games, unattended operation), with remote management through authenticated APIs (configure, start/stop, monitor many consoles). The concept gets expanded when 1.2 starts. Links to the preservation/exhibition idea (memory: EFGAMP outreach, guest/kids/exhibition mode after 1.1).
 - Miyoo Mini Flip support (user 2026-12-22, a unit is on its way): nuubOS on a second handheld family, with only the systems that run well on its hardware (list to measure on the device). Product kept separate from platform in the H700-aware packages first.

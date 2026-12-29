@@ -28,6 +28,8 @@ static bool read_enabled_preference(void) { return wanted; }
 static bool ensure_wpa_running(void) { add("wpa"); return true; }
 static void apply_sae_pwe(void) {}
 static void refresh_statusd(void) { add("status"); }
+static bool cut;
+static void radio_power(bool on) { if (cut) add(on ? "supply-on" : "supply-off"); }
 EOC
     sed -n '/^static void start_radio(void)$/,/^}$/p; /^static void radio_changed(void)$/,/^}$/p' "$SRC"
     cat <<'EOC'
@@ -49,6 +51,9 @@ int main(void)
     is("pulled out", 0, "dhcp-off terminate status ");
     wanted = false;
     is("plugged in with Wi-Fi off", 7, "down status ");
+    is("pulled out with Wi-Fi off", 0, "dhcp-off terminate status ");
+    cut = true;
+    is("start with Wi-Fi off, radio with a supply of its own", 8, "down supply-off status ");
     return fail;
 }
 EOC

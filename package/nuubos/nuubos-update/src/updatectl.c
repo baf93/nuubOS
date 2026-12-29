@@ -124,6 +124,12 @@
 #ifndef UPDATE_DEFAULT_CHANNEL
 #define UPDATE_DEFAULT_CHANNEL "stable"
 #endif
+/* The console's chip: an update for another one is never offered. The H700's
+ * channels and manifests are older than this and do not name it. */
+#ifndef UPDATE_PLATFORM
+#define UPDATE_PLATFORM "h700"
+#endif
+#define CHANNEL_SUFFIX (strcmp(UPDATE_PLATFORM, "h700") ? "-" UPDATE_PLATFORM : "")
 #define MANIFEST_FORMAT 2
 /* notes= : the release notes, one line ("\n" = new line, "\\" = \). */
 #define NOTES_MAX 4096
@@ -565,6 +571,15 @@ static bool channel_visible(const char *channel)
 	return rank >= 0 && rank <= channel_rank(wanted);
 }
 
+static bool for_this_platform(const char *manifest)
+{
+	char platform[32];
+
+	if (!file_value(manifest, "platform", platform, sizeof(platform)) || !platform[0])
+		return !strcmp(UPDATE_PLATFORM, "h700");
+	return !strcmp(platform, UPDATE_PLATFORM);
+}
+
 /* A verified manifest of a format this build understands, for the channel
  * in use or a more stable one, newer than the running build. */
 static bool manifest_offers_update(void)
@@ -574,7 +589,7 @@ static bool manifest_offers_update(void)
 	file_value(UPDATE_DIR "/manifest", "format", format, sizeof(format));
 	file_value(UPDATE_DIR "/manifest", "channel", channel, sizeof(channel));
 	file_value(UPDATE_DIR "/manifest", "serial", serial, sizeof(serial));
-	return atoi(format) == MANIFEST_FORMAT && channel_visible(channel) &&
+	return atoi(format) == MANIFEST_FORMAT && for_this_platform(UPDATE_DIR "/manifest") && channel_visible(channel) &&
 	       atoll(serial) > current_serial();
 }
 
@@ -656,13 +671,13 @@ static const char *fetch_from(const char *base, const char *channel, long long *
 	char url[1024], format[16], name[32], text[32];
 	long status;
 
-	snprintf(url, sizeof(url), "%s/channel-%s/nuubos-update.manifest", base, channel);
+	snprintf(url, sizeof(url), "%s/channel-%s%s/nuubos-update.manifest", base, channel, CHANNEL_SUFFIX);
 	status = fetch(url, UPDATE_DIR "/manifest.cand", false, 30);
 	if (status == 404)
 		return "";
 	if (status != 200)
 		return http_failure(status);
-	snprintf(url, sizeof(url), "%s/channel-%s/nuubos-update.manifest.sig", base, channel);
+	snprintf(url, sizeof(url), "%s/channel-%s%s/nuubos-update.manifest.sig", base, channel, CHANNEL_SUFFIX);
 	status = fetch(url, UPDATE_DIR "/manifest.cand.sig", false, 30);
 	if (status != 200)
 		return status == 404 ? "" : http_failure(status);
@@ -671,8 +686,8 @@ static const char *fetch_from(const char *base, const char *channel, long long *
 	file_value(UPDATE_DIR "/manifest.cand", "format", format, sizeof(format));
 	file_value(UPDATE_DIR "/manifest.cand", "channel", name, sizeof(name));
 	file_value(UPDATE_DIR "/manifest.cand", "serial", text, sizeof(text));
-	/* Signed but for another channel or format: nothing usable there. */
-	if (atoi(format) != MANIFEST_FORMAT || strcmp(name, channel))
+	/* Signed but for another channel, format or chip: nothing usable there. */
+	if (atoi(format) != MANIFEST_FORMAT || strcmp(name, channel) || !for_this_platform(UPDATE_DIR "/manifest.cand"))
 		return "";
 	*serial = atoll(text);
 	return NULL;

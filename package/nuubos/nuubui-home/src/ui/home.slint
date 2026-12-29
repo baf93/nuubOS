@@ -5440,8 +5440,12 @@ export component HomeWindow inherits Window {
     out property <int> system-support-start: 4;
     out property <int> system-experimental-start: 6;
     out property <int> system-rows: root.system-tv-row + (root.hdmi-fitted ? 1 : 0);
+    /* Start and sleep with our own boot firmware (nuubos-capabilities). */
+    in-out property <bool> faststart-fitted: true;
+    in-out property <bool> hypersleep-fitted: true;
+    out property <int> system-lid-row: 6 + (root.faststart-fitted ? 1 : 0);
     /* Power HDMI Adapters: after Open Lid to Wake when that row is shown. */
-    out property <int> system-hdmi-row: 7 + (root.system-lid-present ? 1 : 0);
+    out property <int> system-hdmi-row: root.system-lid-row + (root.system-lid-present ? 1 : 0);
     /* TV Signal (480i/576i for CRT TVs): the last EXPERIMENTAL row, on a
      * console with HDMI (nuubos-capabilities). */
     in-out property <bool> hdmi-fitted: true;
@@ -5453,7 +5457,9 @@ export component HomeWindow inherits Window {
     in-out property <int> power-scroll-offset: 0;
     in-out property <[PowerDevice]> power-devices: [];
     /* Clamshells: Open Lid to Wake (System › EXPERIMENTAL). */
-    in-out property <bool> system-lid-present: false;
+    in-out property <bool> system-lid-switch: false;
+    /* Without HyperSleep the lid always wakes: nothing to choose. */
+    out property <bool> system-lid-present: root.system-lid-switch && root.hypersleep-fitted;
     in-out property <bool> system-lid-wake: true;
     /* HDMI 5 V on battery for adapters (System › EXPERIMENTAL). */
     in-out property <bool> system-hdmi-5v-supported: false;
@@ -5462,8 +5468,10 @@ export component HomeWindow inherits Window {
     in-out property <string> tv-signal-mode: "auto";
     in-out property <string> tv-signal-value: "";
     in-out property <string> tv-signal-detail: "";
-    out property <int> power-button-start: 4;
-    out property <int> power-battery-start: 6;
+    out property <int> power-button-start: 3 + (root.hypersleep-fitted ? 1 : 0);
+    out property <int> power-battery-start: root.power-button-start + 2;
+    /* The place of the page's row K; Hypersleep (3) may not be there. */
+    pure function power-pos(k: int) -> int { k > 3 && !root.hypersleep-fitted ? k - 1 : k }
     out property <int> power-devices-start: root.power-battery-start + (root.system-charge-limit-supported ? 3 : 2);
     in-out property <string> system-version: root.i18n-strings[205];
     in-out property <string> system-profile: "auto";
@@ -7940,7 +7948,7 @@ export component HomeWindow inherits Window {
                     },
                 ] : []: SettingsSelectableRow {
                     x: root.settings-content-x;
-                    y: root.sec-row-y(k, root.power-scroll-offset, root.power-button-start, root.power-battery-start, root.power-devices-start);
+                    y: root.sec-row-y(root.power-pos(k), root.power-scroll-offset, root.power-button-start, root.power-battery-start, root.power-devices-start);
                     width: root.settings-content-width;
                     height: root.settings-row-height;
                     title: row.title;
@@ -7951,9 +7959,9 @@ export component HomeWindow inherits Window {
                     slider-fraction: row.fraction;
                     toggle: row.tog;
                     toggle-on: row.on;
-                    selected: root.settings-view == 69 && root.power-index == k;
-                    visible: root.page-power
-                        && root.sec-row-visible(k, root.power-scroll-offset, root.power-button-start, root.power-battery-start, root.power-devices-start);
+                    selected: root.settings-view == 69 && root.power-index == root.power-pos(k);
+                    visible: root.page-power && (k != 3 || root.hypersleep-fitted)
+                        && root.sec-row-visible(root.power-pos(k), root.power-scroll-offset, root.power-button-start, root.power-battery-start, root.power-devices-start);
                 }
                 if root.page-power: SettingsSelectableRow {
                     x: root.settings-content-x;
@@ -8003,7 +8011,7 @@ export component HomeWindow inherits Window {
                     width: root.settings-content-width;
                     label: section.label;
                     scope-label: root.i18n-strings[313];
-                    visible: root.page-system
+                    visible: root.page-system && section.start < root.system-rows
                         && root.system-scroll-offset < section.start
                         && root.sec-row-visible(section.start, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                 }
@@ -8039,23 +8047,23 @@ export component HomeWindow inherits Window {
                     toggle: true;
                     toggle-on: root.system-fast-startup;
                     armed: root.fast-startup-armed;
-                    selected: root.settings-view == 19 && root.system-index == 6;
-                    visible: root.page-system
+                    selected: root.settings-view == 19 && root.faststart-fitted && root.system-index == 6;
+                    visible: root.page-system && root.faststart-fitted
                         && root.sec-row-visible(6, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                 }
                 /* Open Lid to Wake (clamshells only). */
                 if root.page-system: SettingsSelectableRow {
                     x: root.settings-content-x;
-                    y: root.sec-row-y(7, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
+                    y: root.sec-row-y(root.system-lid-row, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                     width: root.settings-content-width;
                     height: root.settings-row-height;
                     title: root.i18n-strings[1494];
                     detail: root.system-lid-wake ? root.i18n-strings[1495] : root.i18n-strings[1496];
                     toggle: true;
                     toggle-on: root.system-lid-wake;
-                    selected: root.settings-view == 19 && root.system-index == 7;
+                    selected: root.settings-view == 19 && root.system-index == root.system-lid-row;
                     visible: root.page-system && root.system-lid-present
-                        && root.sec-row-visible(7, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
+                        && root.sec-row-visible(root.system-lid-row, root.system-scroll-offset, root.system-support-start, root.system-experimental-start, 0);
                 }
                 /* Power HDMI Adapters: 5 V on the HDMI port on battery, for
                  * adapters that take their power from it (CRT converters). */

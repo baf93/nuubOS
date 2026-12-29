@@ -14,6 +14,10 @@ RETROARCH_ASSETS_LICENSE_FILES = COPYING
 # fallback + OSD fonts. CJK/Thai/Ethiopic fonts, wallpapers, sounds and the
 # other menu themes are not installed (about 15 MB instead of ~600 MB).
 RETROARCH_ASSETS_DIRS = ozone xmb/monochrome/png
+# Without a GPU the menu is rgui (nuubos-emud): its Asian and Cyrillic letters.
+ifeq ($(BR2_PACKAGE_MESA3D),)
+RETROARCH_ASSETS_DIRS += rgui/font
+endif
 RETROARCH_ASSETS_FILES = pkg/fallback-font.ttf pkg/osd-font.ttf
 
 define RETROARCH_ASSETS_INSTALL_TARGET_CMDS

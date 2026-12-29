@@ -63,6 +63,8 @@ define NUUBOS_EMULATION_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/nuubos/emulators/pocketnative/emulator.conf
 	$(INSTALL) -D -m 0755 $(@D)/emulators/pocketnative/launch.sh \
 		$(TARGET_DIR)/usr/share/nuubos/emulators/pocketnative/launch.sh
+	# its engine is 64-bit
+	$(if $(BR2_aarch64),,rm -rf $(TARGET_DIR)/usr/share/nuubos/emulators/pocketnative)
 	$(INSTALL) -D -m 0755 $(@D)/50-emulation \
 		$(TARGET_DIR)/usr/lib/nuubos/lifecycle-hooks/pre-power.d/50-emulation
 	$(INSTALL) -D -m 0755 $(@D)/nuubos-biosctl $(TARGET_DIR)/usr/bin/nuubos-biosctl
@@ -72,6 +74,9 @@ define NUUBOS_EMULATION_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/nuubos/emulation/cores.conf
 	$(INSTALL) -D -m 0644 $(@D)/retroarch.cfg \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/retroarch.cfg
+	# the buildbot's 32-bit cores stopped in 2020: not offered there
+	$(if $(BR2_aarch64),,$(SED) 's/^menu_show_core_updater = .*/menu_show_core_updater = "false"/' \
+		$(TARGET_DIR)/usr/share/nuubos/emulation/retroarch.cfg)
 	$(INSTALL) -D -m 0644 $(@D)/retroarch-core-options.cfg \
 		$(TARGET_DIR)/usr/share/nuubos/emulation/retroarch-core-options.cfg
 	$(INSTALL) -D -m 0644 $(@D)/core-option-updates.conf \

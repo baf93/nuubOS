@@ -1,0 +1,3 @@
+#!/bin/sh
+# Nothing to set: the wake interrupts are in the device tree.
+exit 0

@@ -1,0 +1,1310 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] mstar: bus, SoC, memory controller
+
+SigmaStar SSD202D (Miyoo Mini Flip, Mini Plus). Partly from linux-chenxing's work (Daniel Palmer and others, GPL-2.0), brought to 7.4; docs/dev/miniflip.md.
+
+diff --git a/drivers/bus/Kconfig b/drivers/bus/Kconfig
+index e4b1db809..b479b320b 100644
+--- a/drivers/bus/Kconfig
++++ b/drivers/bus/Kconfig
+@@ -247,6 +247,10 @@ config DA8XX_MSTPRI
+ 	  configuration. Allows to adjust the priorities of all master
+ 	  peripherals.
+ 
++config MSTAR_RIU
++	tristate
++	depends on OF
++
+ source "drivers/bus/fsl-mc/Kconfig"
+ source "drivers/bus/mhi/Kconfig"
+ 
+diff --git a/drivers/bus/Makefile b/drivers/bus/Makefile
+index a01f97fef..5c572ca51 100644
+--- a/drivers/bus/Makefile
++++ b/drivers/bus/Makefile
+@@ -42,3 +42,5 @@ obj-$(CONFIG_DA8XX_MSTPRI)	+= da8xx-mstpri.o
+ 
+ # MHI
+ obj-y				+= mhi/
++
++obj-$(CONFIG_ARCH_MSTARV7)	+= msc313-mcm.o mstar-riu.o
+diff --git a/drivers/bus/msc313-mcm.c b/drivers/bus/msc313-mcm.c
+new file mode 100644
+index 000000000..00a0c647a
+--- /dev/null
++++ b/drivers/bus/msc313-mcm.c
+@@ -0,0 +1,65 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2019 Daniel Palmer
++ */
++
++#include <linux/platform_device.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/module.h>
++
++/*
++ * MStar MSC313 MCM
++ *
++ * This seems to be a bus arbiter
++ *
++ *      7 - 4      |
++ * slow down ratio |
++ */
++
++struct msc313_mcm {
++	void __iomem *base;
++};
++
++static const struct of_device_id msc313_mcm_of_match[] = {
++	{
++		.compatible = "mstar,msc313-mcm",
++	},
++	{}
++};
++MODULE_DEVICE_TABLE(of, msc313_mcm_of_match);
++
++static int msc313_mcm_probe(struct platform_device *pdev)
++{
++	struct msc313_mcm* mcm;
++	struct resource *mem;
++
++	mcm = devm_kzalloc(&pdev->dev, sizeof(*mcm), GFP_KERNEL);
++	if(!mcm)
++		return -ENOMEM;
++
++	mem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	mcm->base = devm_ioremap_resource(&pdev->dev, mem);
++	if (IS_ERR(mcm->base))
++		return PTR_ERR(mcm->base);
++
++	return 0;
++}
++
++static void msc313_mcm_remove(struct platform_device *pdev)
++{
++}
++
++static struct platform_driver msc313_mcm_driver = {
++	.driver = {
++		.name = "msc313-mcm",
++		.of_match_table = msc313_mcm_of_match,
++	},
++	.probe = msc313_mcm_probe,
++	.remove = msc313_mcm_remove,
++};
++module_platform_driver(msc313_mcm_driver);
++
++MODULE_LICENSE("GPL v2");
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
++MODULE_DESCRIPTION("MStar MSC313 mcm driver");
+diff --git a/drivers/bus/mstar-riu.c b/drivers/bus/mstar-riu.c
+new file mode 100644
+index 000000000..8897b18ca
+--- /dev/null
++++ b/drivers/bus/mstar-riu.c
+@@ -0,0 +1,63 @@
++/*
++ */
++
++#include <linux/module.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/clk.h>
++
++struct mstar_riu {
++	struct clk *clk;
++};
++
++static int mstar_riu_probe(struct platform_device *pdev)
++{
++	struct mstar_riu* riu;
++	struct device_node *np = pdev->dev.of_node;
++	int ret = 0;
++
++	if (np)
++		of_platform_populate(np, NULL, NULL, &pdev->dev);
++
++	riu = devm_kzalloc(&pdev->dev, sizeof(*riu), GFP_KERNEL);
++	if(!riu){
++		ret = -ENOMEM;
++		goto out;
++	}
++
++	riu->clk = devm_clk_get(&pdev->dev, NULL);
++	if (IS_ERR(riu->clk)) {
++		ret = PTR_ERR(riu->clk);
++		goto out;
++	}
++
++	ret = clk_prepare_enable(riu->clk);
++
++out:
++	return ret;
++}
++
++static void mstar_riu_remove(struct platform_device *pdev)
++{
++}
++
++static const struct of_device_id mstar_riu_of_match[] = {
++	{ .compatible = "mstar,riubrdg", },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, mstar_riu_of_match);
++
++static struct platform_driver mstar_riu_driver = {
++	.probe = mstar_riu_probe,
++	.remove = mstar_riu_remove,
++	.driver = {
++		.name = "mstar-riu",
++		.of_match_table = mstar_riu_of_match,
++	},
++};
++
++module_platform_driver(mstar_riu_driver);
++
++MODULE_DESCRIPTION("MStar RIU");
++MODULE_AUTHOR("Daniel Palmer <daniel@thingy.jp>");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/char/hw_random/Kconfig b/drivers/char/hw_random/Kconfig
+index d3108991c..00c450eaf 100644
+--- a/drivers/char/hw_random/Kconfig
++++ b/drivers/char/hw_random/Kconfig
+@@ -648,6 +648,13 @@ config HW_RANDOM_QCOM
+ 	  To compile this driver as a module, choose M here. The
+ 	  module will be called qcom-rng. If unsure, say N.
+ 
++config HW_RANDOM_MSC313
++	tristate "MStar MSC313 RNG"
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	help
++	  This driver provides support for the RNG found on
++	  the MStar MSC313 and later MStar and SigmaStar SoCs.
++
+ endif # HW_RANDOM
+ 
+ config UML_RANDOM
+diff --git a/drivers/char/hw_random/Makefile b/drivers/char/hw_random/Makefile
+index 8fce2aa6c..2a6556337 100644
+--- a/drivers/char/hw_random/Makefile
++++ b/drivers/char/hw_random/Makefile
+@@ -55,3 +55,4 @@ obj-$(CONFIG_HW_RANDOM_ROCKCHIP) += rockchip-rng.o
+ obj-$(CONFIG_HW_RANDOM_JH7110) += jh7110-trng.o
+ obj-$(CONFIG_HW_RANDOM_XILINX) += xilinx-trng.o
+ obj-$(CONFIG_HW_RANDOM_QCOM) += qcom-rng.o
++obj-$(CONFIG_HW_RANDOM_MSC313) += msc313-rng.o
+diff --git a/drivers/char/hw_random/msc313-rng.c b/drivers/char/hw_random/msc313-rng.c
+new file mode 100644
+index 000000000..56b163ea3
+--- /dev/null
++++ b/drivers/char/hw_random/msc313-rng.c
+@@ -0,0 +1,127 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (c) 2020, Daniel Palmer
++ */
++
++#include <linux/platform_device.h>
++#include <linux/hw_random.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/of_address.h>
++#include <linux/of_platform.h>
++#include <linux/slab.h>
++#include <linux/regmap.h>
++#include <linux/clk.h>
++
++#define REG_CTRL	0x0
++#define REG_VALUE	0x8
++#define REG_STATUS	0xc
++
++static const struct reg_field ctrl_enable = REG_FIELD(REG_CTRL, 7, 7);
++static const struct reg_field status_ready = REG_FIELD(REG_STATUS, 0, 0);
++
++struct msc313_rng {
++	struct hwrng hwrng;
++	struct regmap *regmap;
++	struct clk *clk;
++	struct regmap_field *enable;
++	struct regmap_field *ready;
++};
++
++static int msc313_rng_read(struct hwrng *hwrng, void *data, size_t max, bool wait)
++{
++	struct msc313_rng *rng = container_of(hwrng, struct msc313_rng, hwrng);
++	unsigned int value;
++	int i, ret = 0;
++
++	while (ret < max) {
++		if (regmap_field_read_poll_timeout(rng->ready, value, value == 1, 0, 1000000)) {
++			pr_warn("timeout waiting for rdy\n");
++			goto out;
++		}
++		regmap_read(rng->regmap, REG_VALUE, &value);
++		for (i = 0; i < 2 && ret < max; i++) {
++			*((u8*)(data) + ret) = value >> (8 * i);
++			ret += 1;
++		}
++	}
++
++out:
++	return ret;
++}
++
++static const struct regmap_config msc313_rng_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++};
++
++static int msc313_rng_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct msc313_rng *rng;
++	struct resource *res;
++	void __iomem *base;
++	int ret;
++
++	rng = devm_kzalloc(dev, sizeof(*rng), GFP_KERNEL);
++	if (!rng) {
++		ret = -ENOMEM;
++		goto out;
++	}
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++
++	base = devm_ioremap_resource(dev, res);
++	if (IS_ERR(base)) {
++		ret = PTR_ERR(base);
++		goto out;
++	}
++
++	rng->regmap = devm_regmap_init_mmio(dev, base,
++				&msc313_rng_regmap_config);
++	if (IS_ERR(rng->regmap)) {
++		ret = PTR_ERR(rng->regmap);
++		goto out;
++	}
++
++	rng->clk = devm_clk_get_enabled(&pdev->dev, NULL);
++	if (IS_ERR(rng->clk)) {
++		return PTR_ERR(rng->clk);
++	}
++
++	rng->enable = devm_regmap_field_alloc(dev, rng->regmap, ctrl_enable);
++	rng->ready = devm_regmap_field_alloc(dev, rng->regmap, status_ready);
++
++	regmap_field_write(rng->enable, 1);
++
++	rng->hwrng.name = dev_driver_string(dev),
++	rng->hwrng.read = msc313_rng_read,
++	rng->hwrng.quality = 0;
++
++	ret = devm_hwrng_register(dev, &rng->hwrng);
++out:
++	return ret;
++}
++
++static const struct of_device_id msc313_rng_match[] = {
++	{
++		.compatible = "mstar,msc313-rng",
++	},
++	{},
++};
++MODULE_DEVICE_TABLE(of, msc313_rng_match);
++
++static struct platform_driver msc313_rng_driver = {
++	.driver = {
++		.name = "msc313-rng",
++		.of_match_table = msc313_rng_match,
++	},
++	.probe = msc313_rng_probe,
++};
++
++module_platform_driver(msc313_rng_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_AUTHOR("Daniel Palmer <daniel@thingy.jp>");
++MODULE_DESCRIPTION("MStar MSC313 RNG driver");
+diff --git a/drivers/memory/Makefile b/drivers/memory/Makefile
+index 3ee883c87..c7bc95e76 100644
+--- a/drivers/memory/Makefile
++++ b/drivers/memory/Makefile
+@@ -16,6 +16,7 @@ obj-$(CONFIG_TI_EMIF)		+= emif.o
+ obj-$(CONFIG_OMAP_GPMC)		+= omap-gpmc.o
+ obj-$(CONFIG_FSL_CORENET_CF)	+= fsl-corenet-cf.o
+ obj-$(CONFIG_FSL_IFC)		+= fsl_ifc.o
++obj-$(CONFIG_ARCH_MSTARV7)	+= mstar-msc313_miu.o
+ obj-$(CONFIG_MVEBU_DEVBUS)	+= mvebu-devbus.o
+ obj-$(CONFIG_JZ4780_NEMC)	+= jz4780-nemc.o
+ obj-$(CONFIG_MTK_SMI)		+= mtk-smi.o
+diff --git a/drivers/memory/mstar-msc313_miu.c b/drivers/memory/mstar-msc313_miu.c
+new file mode 100644
+index 000000000..a4b850c4c
+--- /dev/null
++++ b/drivers/memory/mstar-msc313_miu.c
+@@ -0,0 +1,429 @@
++// SPDX-License-Identifier: GPL-2.0
++
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_irq.h>
++#include <linux/regulator/consumer.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/clkdev.h>
++#include <soc/mstar/miu.h>
++
++#define DRIVER_NAME "msc313-miu"
++
++/*
++ * MSC313 MIU (memory interface unit?) - multiport ddr controller
++ *
++ * The product brief for the msc313e that is available
++ * doesn't detail any of the registers for this but it
++ * seems to match the MIU in another MStar chip called
++ * the MSB2521 that does have a leaked datasheet available.
++ * That said I can't be 100% sure that all the bits in the
++ * registers match what is actually in the msc313 so I'll
++ * document anything that matches and not just paste the
++ * whole lot here. TL;DR; there be gaps.
++ *
++ * 0x1f202000?
++ * In the MSB2521 datasheet this is called MIU_ATOP, miu analog?
++ *
++ * 0x004 -
++ *    15 - 8    |    7 - 0
++ * dqs waveform | clock waveform
++ * 0xaa - x8?   | 0xaa - x8?
++ * 0xcc - x4?   | 0xcc - x4?
++ *
++ * 0x1f202400
++ * In the MSB2521 datasheet this is called MIU_DIG, miu digital?
++ * 0x000 - config0
++ *         13         |      5           |
++ * enter self refresh | auto refresh off |
++ *
++ * 0x004 - config1
++ *   15   |   14   | 13    |   12   |   7 - 6  | 5 - 4   |   3 - 2     |   1 - 0
++ * cko_en | adr_en | dq_en | cke_en | columns  | banks   | bus width   | dram type
++ *        |        |       |        | 0x0 - 8  | 0x0 - 2 | 0x0 - 16bit | 0x0 - SDR
++ *                                  | 0x1 - 9  | 0x1 - 4 | 0x1 - 32bit | 0x1 - DDR
++ *                                  | 0x2 - 10 | 0x2 - 8 | 0x2 - 64bit | 0x2 - DDR2
++ *        		            |          |         |             | 0x3 - DDR3
++ *
++ * 0x008 - config2
++ * |   4 - 0
++ * | rd timing
++ * | 0xD
++ *
++ * 0x00c - config3
++ *
++ * 0x010 - config4
++ *
++ *    15   |    14    | 13 - 8 |    7 - 4  |   3 - 0
++ * trp[4]  |  trcd[4] |  trs   |  trp[3:0] | trcd[3:0]
++ *    0    |     0    |  0x1e  |  0x9      | 0x9
++ *
++ * 0x014 - config5
++ * 13 - 8 | 7 - 4 | 3 - 0
++ *   trc  | trtp  | trrd
++ *
++ * 0x018 - config6
++ * 15 - 12 | 11 - 8 | 7 - 4 | 3 - 0
++ *  trtw   |  twtr  |  twr  |  twl
++ *
++ * 0x01c - config7
++ *
++ *    15  | 14   | 12 | 11 - 8 | 7 - 0
++ * twr[4] | tccd |  txp   | trfc
++ *
++ * The vendor suspend code writes 0xFFFF to all of these
++ * but the first where it writes 0xFFFE instead
++ * Presumably this is to stop requests happening while it
++ * is putting the memory into low power mode.
++ *
++ * 0x08c - group 0 request mask
++ * 0x0cc - group 1 request mask
++ * 0x10c - group 2 request mask
++ * 0x14c - group 3 request mask
++ *
++ * 0x180 - protection 0 start
++ * 0x184 - protection 0 end
++ * 0x188 - protection 1 start
++ * 0x18c - protection 1 end
++ * 0x190 - protection 2 start
++ * 0x194 - protection 2 end
++ * 0x198 - protection 3 start
++ * 0x19c - protection 3 end
++ * 0x1a0 - protection msb 0 - 3
++ * 0x1a4 - protection en / ddr size
++ * top bits ddr size?
++ * bottom bits protect 0 - 3 en
++ * 0x1b4 - protection fault address low
++ * 0x1b8 - protection fault address high
++ * 0x1bc - protection fault status
++ * 14 - 8    | 7 - 5  | 4         | 1        | 0
++ * client id | hit no | hit flag? | int mask | clr
++ *
++ * 0x1f202200
++ * This isn't in the MSB2521 datasheet but it looks like a bunch
++ * more group registers.
++ *
++ * The vendor pm code writes 0xFFFF these before messing with
++ * the DDR right after the 4 group registers above. Hence my guess
++ * is that these are a bunch of strapped on groups.
++ *
++ * 0x00c - group 4 request mask?
++ * 0x04c - group 5 request mask?
++ */
++
++struct msc313_miu {
++	struct device *dev;
++	struct regmap *analog;
++	struct regmap *digital;
++	struct clk *miuclk;
++	struct regulator *ddrreg;
++
++	/* ddr pll bits */
++	char const *ddrpllparents[1];
++	struct clk_hw clk_hw;
++};
++
++#define to_miu(_hw) container_of(_hw, struct msc313_miu, clk_hw)
++
++static const struct of_device_id msc313_miu_dt_ids[] = {
++	{ .compatible = "mstar,msc313-miu" },
++	{ .compatible = "mstar,ssc8336-miu" },
++	{ .compatible = "mstar,ssd201-miu" },
++	{},
++};
++MODULE_DEVICE_TABLE(of, msc313_miu_dt_ids);
++
++static const struct regmap_config msc313_miu_analog_regmap_config = {
++	.name = "msc313-miu-analog",
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++};
++
++static const struct regmap_config msc313_miu_digital_regmap_config = {
++	.name = "msc313-miu-digital",
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++};
++
++static const char *types[] = {"SDR", "DDR", "DDR2", "DDR3"};
++
++static int msc313_miu_read_trcd(struct msc313_miu *miu)
++{
++	unsigned int config4;
++	int ret;
++
++	ret = regmap_read(miu->digital, REG_CONFIG4, &config4);
++	if (!ret) {
++		ret = (config4 & REG_CONFIG4_TRCD) +
++				(config4 & REG_CONFIG4_TRCD_MSB ? 1 << 4 : 0);
++	}
++	return ret;
++}
++
++static void msc313_miu_write_trcd(struct msc313_miu *miu, unsigned val)
++{
++	regmap_update_bits(miu->digital, REG_CONFIG4, REG_CONFIG4_TRCD, val);
++}
++
++static int msc313_miu_read_trp(struct msc313_miu *miu)
++{
++	unsigned int config4;
++	int ret;
++
++	ret = regmap_read(miu->digital, REG_CONFIG4, &config4);
++	if (!ret) {
++		ret = ((config4 & REG_CONFIG4_TRP) >> REG_CONFIG4_TRP_SHIFT) +
++				(config4 & REG_CONFIG4_TRP_MSB ? 1 << 4 : 0);
++	}
++	return ret;
++}
++
++static void msc313_miu_write_trp(struct msc313_miu *miu, unsigned val)
++{
++	regmap_update_bits(miu->digital, REG_CONFIG4, REG_CONFIG4_TRP,
++			val << REG_CONFIG4_TRP_SHIFT);
++}
++
++static int msc313_miu_read_tras(struct msc313_miu *miu)
++{
++	unsigned int config4;
++	int ret;
++
++	ret = regmap_read(miu->digital, REG_CONFIG4, &config4);
++	if (!ret) {
++		ret = (config4 & REG_CONFIG4_TRAS) >> REG_CONFIG4_TRAS_SHIFT;
++	}
++	return ret;
++}
++
++static int msc313_miu_read_trrd(struct msc313_miu *miu)
++{
++	unsigned int config4;
++	int ret;
++
++	ret = regmap_read(miu->digital, REG_CONFIG5, &config4);
++	if (!ret) {
++		ret = (config4 & REG_CONFIG5_TRRD);
++	}
++	return ret;
++}
++
++static int msc313_miu_read_trtp(struct msc313_miu *miu)
++{
++	unsigned int config4;
++	int ret;
++
++	ret = regmap_read(miu->digital, REG_CONFIG5, &config4);
++	if (!ret) {
++		ret = (config4 & REG_CONFIG5_TRTP) >> REG_CONFIG5_TRTP_SHIFT;
++	}
++	return ret;
++}
++
++static int msc313_miu_read_trc(struct msc313_miu *miu)
++{
++	unsigned int config4;
++	int ret;
++
++	ret = regmap_read(miu->digital, REG_CONFIG5, &config4);
++	if (!ret)
++		ret = (config4 & REG_CONFIG5_TRC) >> REG_CONFIG5_TRC_SHIFT;
++
++	return ret;
++}
++
++static unsigned long mstar_miu_ddrpll_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
++{
++	// no idea if this calculation is correct
++	struct msc313_miu *miu = to_miu(hw);
++	unsigned int tmp;
++	u64 freq;
++	u64 base = (((u64)parent_rate * 4 * 4) << 19);
++	u32 ddfset;
++
++	regmap_read(miu->analog, REG_ANA_DDFSET_H, &tmp);
++	ddfset = (tmp & 0xff) << 16;
++	regmap_read(miu->analog, REG_ANA_DDFSET_L, &tmp);
++	ddfset |= tmp;
++
++	freq = div_u64(base, ddfset);
++
++	return freq;
++}
++
++static const struct clk_ops mstar_miu_ddrpll_ops = {
++	.recalc_rate = mstar_miu_ddrpll_recalc_rate,
++};
++
++static int msc313_miu_ddrpll_probe(struct platform_device *pdev,
++		struct msc313_miu *miu)
++{
++	struct device *dev = &pdev->dev;
++	struct clk_init_data *clk_init;
++	struct clk *clk;
++
++	clk_init = devm_kzalloc(dev, sizeof(*clk_init), GFP_KERNEL);
++	if (!clk_init)
++		return -ENOMEM;
++
++	miu->clk_hw.init = clk_init;
++	of_property_read_string_index(dev->of_node,
++			"clock-output-names", 0, &clk_init->name);
++	clk_init->ops = &mstar_miu_ddrpll_ops;
++	clk_init->flags = CLK_IS_CRITICAL;
++	clk_init->num_parents = 1;
++	// ffs, the ddr syn mux must come second.. there's no way to get a parent by name
++	// or specify the field for the parents? whaaaa...
++	miu->ddrpllparents[0] = of_clk_get_parent_name(dev->of_node, 1);
++	clk_init->parent_names = miu->ddrpllparents;
++
++	clk = clk_register(dev, &miu->clk_hw);
++	if (IS_ERR(clk))
++		return -ENOMEM;
++
++	return of_clk_add_provider(dev->of_node, of_clk_src_simple_get, clk);
++}
++
++static irqreturn_t msc313_miu_irq(int irq, void *data)
++{
++	struct msc313_miu *miu = data;
++	unsigned int status;
++
++	regmap_read(miu->digital, MIU_DIG_PROTECTION_STATUS, &status);
++	regmap_write(miu->digital, MIU_DIG_PROTECTION_STATUS, ~0);
++
++	return IRQ_HANDLED;
++}
++
++static int msc313_miu_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct msc313_miu *miu;
++	__iomem void *base;
++	unsigned int config1;
++
++	int banks, cols, buswidth;
++	int trcd, trp, tras, trrd, trtp, trc;
++	int irq;
++
++	u32 dtval;
++
++	miu = devm_kzalloc(&pdev->dev, sizeof(*miu), GFP_KERNEL);
++	if (!miu)
++		return -ENOMEM;
++
++	miu->dev = dev;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	miu->analog = devm_regmap_init_mmio(dev, base,
++				&msc313_miu_analog_regmap_config);
++	if (IS_ERR(miu->analog))
++		return PTR_ERR(miu->analog);
++
++	base = devm_platform_ioremap_resource(pdev, 1);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	miu->digital = devm_regmap_init_mmio(dev, base,
++			&msc313_miu_digital_regmap_config);
++	if (IS_ERR(miu->digital))
++		return PTR_ERR(miu->digital);
++
++	miu->miuclk = devm_clk_get(dev, "miu");
++	if (IS_ERR(miu->miuclk))
++		return PTR_ERR(miu->miuclk);
++
++	miu->ddrreg = devm_regulator_get_optional(dev, "ddr");
++	if (IS_ERR(miu->ddrreg)) {
++		int err = PTR_ERR(miu->ddrreg);
++		/*
++		 * If the DDR regulator is connected to something that needs
++		 * miu (like i2c) then we get a dependency loop here.
++		 * If the regulator isn't ready yet assume the driver isn't
++		 * ready but the regulator is putting out the juice.
++		 */
++		if (err == -EPROBE_DEFER)
++			dev_info(dev, "DDR regulator is not ready yet..\n");
++		else {
++			dev_info(dev, "Failed to get regulator: %d\n", err);
++			return err;
++		}
++	} else
++		regulator_enable(miu->ddrreg);
++
++	irq = of_irq_get(pdev->dev.of_node, 0);
++	if (!irq)
++		return -EINVAL;
++
++	/* clear any pending interrupt we might have been left */
++	regmap_write(miu->digital, MIU_DIG_PROTECTION_STATUS, ~0);
++
++	//devm_request_irq(&pdev->dev, irq, msc313_miu_irq, IRQF_SHARED,
++	//		dev_name(&pdev->dev), miu);
++
++	clk_prepare_enable(miu->miuclk);
++
++	regmap_read(miu->digital, REG_CONFIG1, &config1);
++
++	banks = 2  << ((config1 & REG_CONFIG1_BANKS) >> REG_CONFIG1_BANKS_SHIFT);
++	cols = 8 + ((config1 & REG_CONFIG1_COLS) >> REG_CONFIG1_COLS_SHIFT);
++	buswidth = (((config1 & REG_CONFIG1_BUSWIDTH) >> REG_CONFIG1_BUSWIDTH_SHIFT) + 1) * 16;
++
++
++	dev_info(dev, "Memory type is %s, %d banks and %d columns, %d bit bus", types[config1 & REG_CONFIG1_TYPE],
++			banks, cols, buswidth);
++
++	trcd = msc313_miu_read_trcd(miu);
++	trp = msc313_miu_read_trp(miu);
++	tras = msc313_miu_read_tras(miu);
++	trrd = msc313_miu_read_trrd(miu);
++	trtp = msc313_miu_read_trtp(miu);
++	trc = msc313_miu_read_trc(miu);
++
++	dev_info(dev, "trcd: %d, trp: %d, tras: %d, trrd: %d, trtp: %d, trc: %d",
++			trcd, trp, tras, trrd, trtp, trc);
++
++	//if(!of_property_read_u32(pdev->dev.of_node, "mstar,rd-timing", &dtval)) {
++	//	dev_info(&pdev->dev, "Setting read back data delay to %d", (int) dtval);
++		//regmap_update_bits(miu->digital, REG_CONFIG2, REG_CONFIG2_RD_TIMING, rd_timing);
++	//}
++
++	//if(!of_property_read_u32(pdev->dev.of_node, "mstar,trcd", &dtval)) {
++	//	dev_info(&pdev->dev, "setting trcd to %d", (int) dtval);
++	//	msc313_miu_write_trcd(miu, dtval);
++	//}
++
++	//if(!of_property_read_u32(pdev->dev.of_node, "mstar,trp", &dtval)) {
++	//	dev_info(&pdev->dev, "setting trp to %d", (int) dtval);
++	//	msc313_miu_write_trp(miu, dtval);
++	//}
++
++	return msc313_miu_ddrpll_probe(pdev, miu);
++}
++
++static void msc313_miu_remove(struct platform_device *pdev)
++{
++}
++
++static struct platform_driver msc313_miu_driver = {
++	.probe = msc313_miu_probe,
++	.remove = msc313_miu_remove,
++	.driver = {
++		   .name = DRIVER_NAME,
++		   .of_match_table = msc313_miu_dt_ids,
++	},
++};
++
++module_platform_driver(msc313_miu_driver);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("Mstar MSC313 MIU driver");
++MODULE_AUTHOR("Daniel Palmer <daniel@0x0f.com>");
+diff --git a/drivers/mfd/axp20x.c b/drivers/mfd/axp20x.c
+index 50df66de2..9521f1af9 100644
+--- a/drivers/mfd/axp20x.c
++++ b/drivers/mfd/axp20x.c
+@@ -1018,6 +1018,19 @@ static const struct mfd_cell axp221_cells[] = {
+ 	},
+ };
+ 
++/* Boards where the interrupt line is not known: what works without it */
++static const struct mfd_cell axp223_no_irq_cells[] = {
++	{
++		.name		= "axp20x-regulator",
++	}, {
++		.name		= "axp22x-adc",
++		.of_compatible	= "x-powers,axp221-adc",
++	}, {
++		.name		= "axp20x-battery-power-supply",
++		.of_compatible	= "x-powers,axp221-battery-power-supply",
++	},
++};
++
+ static const struct mfd_cell axp223_cells[] = {
+ 	{
+ 		.name		= "axp20x-gpio",
+@@ -1297,6 +1310,8 @@ int axp20x_match_device(struct axp20x_dev *axp20x)
+ 	case AXP223_ID:
+ 		axp20x->nr_cells = ARRAY_SIZE(axp223_cells);
+ 		axp20x->cells = axp223_cells;
++		cells_no_irq = axp223_no_irq_cells;
++		nr_cells_no_irq = ARRAY_SIZE(axp223_no_irq_cells);
+ 		axp20x->regmap_cfg = &axp22x_regmap_config;
+ 		axp20x->regmap_irq_chip = &axp22x_regmap_irq_chip;
+ 		break;
+diff --git a/drivers/mfd/syscon.c b/drivers/mfd/syscon.c
+index 21a7fcdd2..b634fe91e 100644
+--- a/drivers/mfd/syscon.c
++++ b/drivers/mfd/syscon.c
+@@ -42,7 +42,7 @@ static struct syscon *of_syscon_register(struct device_node *np, bool check_res)
+ 	struct clk *clk;
+ 	struct regmap *regmap;
+ 	void __iomem *base;
+-	u32 reg_io_width;
++	u32 reg_io_width, val_bits;
+ 	int ret;
+ 	struct regmap_config syscon_config = syscon_regmap_config;
+ 	struct resource res;
+@@ -79,6 +79,11 @@ static struct syscon *of_syscon_register(struct device_node *np, bool check_res)
+ 	if (ret)
+ 		reg_io_width = 4;
+ 
++	/* Sometimes we have only a certain number of bits */
++	ret = of_property_read_u32(np, "val-bits", &val_bits);
++	if (ret)
++		val_bits = reg_io_width * 8;
++
+ 	ret = of_hwspin_lock_get_id(np, 0);
+ 	if (ret > 0 || (IS_ENABLED(CONFIG_HWSPINLOCK) && ret == 0)) {
+ 		syscon_config.use_hwlock = true;
+@@ -109,7 +114,8 @@ static struct syscon *of_syscon_register(struct device_node *np, bool check_res)
+ 		goto err_regmap;
+ 	}
+ 	syscon_config.reg_stride = reg_io_width;
+-	syscon_config.val_bits = reg_io_width * 8;
++	syscon_config.val_bits = val_bits;
++	syscon_config.use_raw_spinlock = of_property_read_bool(np, "use-raw-spinlock");
+ 	syscon_config.max_register = res_size - reg_io_width;
+ 	if (!syscon_config.max_register)
+ 		syscon_config.max_register_is_0 = true;
+diff --git a/drivers/nvmem/Kconfig b/drivers/nvmem/Kconfig
+index d2f5bb236..d190cca3d 100644
+--- a/drivers/nvmem/Kconfig
++++ b/drivers/nvmem/Kconfig
+@@ -339,6 +339,20 @@ config NVMEM_MT6323_EFUSE
+ 	  This driver can also be built as a module. If so, the module
+ 	  will be called efuse-mt6323.
+ 
++config NVMEM_MSC313_DID
++	tristate "MSC313 DID"
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	depends on HAS_IOMEM
++	help
++	  Access chip id and boot media
++
++config NVMEM_MSC313_EFUSE
++	tristate "MSC313 EFUSE"
++	depends on ARCH_MSTARV7 || COMPILE_TEST
++	depends on HAS_IOMEM
++	help
++	  Access mstar efuse
++
+ config NVMEM_MXS_OCOTP
+ 	tristate "Freescale MXS On-Chip OTP Memory Support"
+ 	depends on ARCH_MXS || COMPILE_TEST
+diff --git a/drivers/nvmem/Makefile b/drivers/nvmem/Makefile
+index 5e70bad9f..505d35a08 100644
+--- a/drivers/nvmem/Makefile
++++ b/drivers/nvmem/Makefile
+@@ -59,6 +59,10 @@ obj-$(CONFIG_NVMEM_MTK_EFUSE)		+= nvmem_mtk-efuse.o
+ nvmem_mtk-efuse-y			:= mtk-efuse.o
+ obj-$(CONFIG_NVMEM_MXS_OCOTP)		+= nvmem-mxs-ocotp.o
+ nvmem-mxs-ocotp-y			:= mxs-ocotp.o
++obj-$(CONFIG_NVMEM_MSC313_DID)		+= nvmem-msc313-did.o
++nvmem-msc313-did-y			:= msc313-did.o
++obj-$(CONFIG_NVMEM_MSC313_EFUSE)	+= nvmem-msc313-efuse.o
++nvmem-msc313-efuse-y		:= msc313-efuse.o
+ obj-$(CONFIG_NVMEM_NINTENDO_OTP)	+= nvmem-nintendo-otp.o
+ nvmem-nintendo-otp-y			:= nintendo-otp.o
+ obj-$(CONFIG_NVMEM_QCOM_QFPROM)		+= nvmem_qfprom.o
+diff --git a/drivers/nvmem/msc313-did.c b/drivers/nvmem/msc313-did.c
+new file mode 100644
+index 000000000..754943d9e
+--- /dev/null
++++ b/drivers/nvmem/msc313-did.c
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ *
++ */
++
++#include <linux/device.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/mod_devicetable.h>
++#include <linux/nvmem-provider.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++
++struct msc313_did_priv {
++	void __iomem *regs;
++};
++
++static int msc313_did_reg_read(void *context, unsigned int reg, void *val, size_t bytes)
++{
++	struct msc313_did_priv *priv = context;
++
++	return 0;
++}
++
++static const struct of_device_id msc313_did_of_table[] = {
++	{ .compatible = "mstar,msc313-did", },
++	{/* sentinel */},
++};
++MODULE_DEVICE_TABLE(of, msc313_did_of_table);
++
++static int msc313_did_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct resource *res;
++	struct nvmem_device *nvmem;
++	struct msc313_did_priv *priv;
++
++	struct nvmem_config config = {
++		.name = "msc313-did",
++		.size = 0x80,
++		.stride = 2,
++		.word_size = 2,
++		.reg_read = msc313_did_reg_read,
++		.read_only = true,
++		.root_only = true,
++	};
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	priv->regs = devm_ioremap_resource(dev, res);
++	if (IS_ERR(priv->regs))
++		return PTR_ERR(priv->regs);
++
++	config.dev = dev;
++	config.priv = priv;
++
++	nvmem = devm_nvmem_register(dev, &config);
++
++	return PTR_ERR_OR_ZERO(nvmem);
++}
++
++static struct platform_driver msc313_did_driver = {
++	.probe = msc313_did_probe,
++	.driver = {
++		.name = "msc313-did",
++		.of_match_table = msc313_did_of_table,
++	},
++};
++module_platform_driver(msc313_did_driver);
++MODULE_AUTHOR("Daniel Palmer <daniel@thingy.jp>");
++MODULE_DESCRIPTION("MStar/SigmaStar DID driver");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/nvmem/msc313-efuse.c b/drivers/nvmem/msc313-efuse.c
+new file mode 100644
+index 000000000..1fc6d28c2
+--- /dev/null
++++ b/drivers/nvmem/msc313-efuse.c
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ *
++ */
++
++#include <linux/device.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/mod_devicetable.h>
++#include <linux/nvmem-provider.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++
++struct msc313_efuse_priv {
++	void __iomem *regs;
++};
++
++static int msc313_efuse_reg_read(void *context, unsigned int reg, void *val, size_t bytes)
++{
++	struct msc313_efuse_priv *priv = context;
++
++	return 0;
++}
++
++static const struct of_device_id msc313_efuse_of_table[] = {
++	{ .compatible = "mstar,msc313-efuse", },
++	{/* sentinel */},
++};
++MODULE_DEVICE_TABLE(of, msc313_efuse_of_table);
++
++static int msc313_efuse_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct resource *res;
++	struct nvmem_device *nvmem;
++	struct msc313_efuse_priv *priv;
++
++	struct nvmem_config config = {
++		.name = "msc313-efuse",
++		.size = 0x80,
++		.stride = 2,
++		.word_size = 2,
++		.reg_read = msc313_efuse_reg_read,
++		.read_only = true,
++		.root_only = true,
++	};
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	priv->regs = devm_ioremap_resource(dev, res);
++	if (IS_ERR(priv->regs))
++		return PTR_ERR(priv->regs);
++
++	config.dev = dev;
++	config.priv = priv;
++
++	nvmem = devm_nvmem_register(dev, &config);
++
++	return PTR_ERR_OR_ZERO(nvmem);
++}
++
++static struct platform_driver msc313_efuse_driver = {
++	.probe = msc313_efuse_probe,
++	.driver = {
++		.name = "msc313-efuse",
++		.of_match_table = msc313_efuse_of_table,
++	},
++};
++module_platform_driver(msc313_efuse_driver);
++MODULE_AUTHOR("Daniel Palmer <daniel@thingy.jp>");
++MODULE_DESCRIPTION("MStar/SigmaStar EFUSE driver");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/soc/Kconfig b/drivers/soc/Kconfig
+index 483cbdcae..d188a1cf3 100644
+--- a/drivers/soc/Kconfig
++++ b/drivers/soc/Kconfig
+@@ -17,6 +17,7 @@ source "drivers/soc/litex/Kconfig"
+ source "drivers/soc/loongson/Kconfig"
+ source "drivers/soc/mediatek/Kconfig"
+ source "drivers/soc/microchip/Kconfig"
++source "drivers/soc/mstar/Kconfig"
+ source "drivers/soc/nuvoton/Kconfig"
+ source "drivers/soc/pxa/Kconfig"
+ source "drivers/soc/qcom/Kconfig"
+diff --git a/drivers/soc/Makefile b/drivers/soc/Makefile
+index 5a3efd683..ef12f5f6a 100644
+--- a/drivers/soc/Makefile
++++ b/drivers/soc/Makefile
+@@ -22,6 +22,7 @@ obj-$(CONFIG_LITEX_SOC_CONTROLLER) += litex/
+ obj-y				+= loongson/
+ obj-y				+= mediatek/
+ obj-y				+= microchip/
++obj-y				+= mstar/
+ obj-y				+= nuvoton/
+ obj-y				+= pxa/
+ obj-y				+= amlogic/
+diff --git a/drivers/soc/mstar/Kconfig b/drivers/soc/mstar/Kconfig
+new file mode 100644
+index 000000000..97dd51aa0
+--- /dev/null
++++ b/drivers/soc/mstar/Kconfig
+@@ -0,0 +1,5 @@
++# SPDX-License-Identifier: GPL-2.0-only
++
++config MSTAR_MSC313_CMDQ
++	tristate "MStar MSC313 CMDQ support"
++	depends on ARCH_MSTARV7 || COMPILE_TEST
+diff --git a/drivers/soc/mstar/Makefile b/drivers/soc/mstar/Makefile
+new file mode 100644
+index 000000000..ca27cd3be
+--- /dev/null
++++ b/drivers/soc/mstar/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_MSTAR_MSC313_CMDQ) += mstar-msc313-cmdq.o
+diff --git a/drivers/soc/mstar/mstar-msc313-cmdq.c b/drivers/soc/mstar/mstar-msc313-cmdq.c
+new file mode 100644
+index 000000000..09c836166
+--- /dev/null
++++ b/drivers/soc/mstar/mstar-msc313-cmdq.c
+@@ -0,0 +1,214 @@
++// SPDX-License-Identifier: GPL-2.0
++//
++
++#include <linux/platform_device.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of_platform.h>
++#include <linux/regmap.h>
++#include <linux/of_irq.h>
++
++/*
++ *
++ * MSC313 CMDQ DMA controller
++ *
++ * The MSC313 has 1 of these. The MSC313e seems to have 3.
++ * The vendor SDK seems to mostly use it for moving stuff to and from
++ * the camera ip blocks. Apparently this thing can do registers writes,
++ * polling for a bit to be set or cleared among other operations.
++ *
++ * descriptors are apparently 8 bytes like this;
++ * | 0 - 1 | 2 - 3 | 4 - 6                              | 7:0-3             | 7:4-7 |
++ * | mask  | data  | addr                               | cmd               | dbg   |
++ * |       |       | this is an address in io/riu space | 0x0 - nop         |       |
++ * |       |       | which seems to be 4-byte addressed | 0x1 - write       |       |
++ * |       |       |                                    | 0x3 - poll eq     |       |
++ * |       |       |                                    | 0xb - poll not eq |       |
++ *
++ * 0x004 -
++ * 0
++ * en
++ *
++ * 0x008 - dma mode
++ * 0x00 - increment mode
++ * 0x01 - direct mode
++ * 0x04 - ring mode
++ *
++ * 0x00c - trigger?
++ *   1
++ * start?
++ *
++ * 0x010 - start pointer
++ * 0x018 - end pointer
++ * 0x020 - offset pointer
++ * 0x040 - miu sel
++ * 0x044 - ??
++ * 0x080 - ??
++ * 0x088 - wait trig
++ * 0x090 -
++ * 0x0a0 - timeout
++ * 0x0a4 - ""
++ * 0x0c4 - reset
++ *  0
++ * ~rst
++ *
++ * 0x100 - something to do with errors
++ * 0x10c - ""
++ * 0x110 - something to do with irq
++ * 0x11c - irq mask
++ * 0x120 - irq clear
++ * 0x128 - timer
++ * 0x12c - ratio
++ *
++ * descriptors are 64 bits in length
++ *
++ * maybe 63 - 60?
++ * 63 - 56 | 55 - 32 | 31 - 16 | 15 - 0
++ *   cmd   |  addr   |  data   |  mask
++ *         |
++ *
++ * 0x10
++ * 0x20
++ * 0x30
++ * 0xb0
++ */
++
++#define DRIVER_NAME "msc313-cmdq"
++#define CHANNELS 1
++
++#define REG_ENABLE		0x4
++static struct			reg_field enable_en_field = REG_FIELD(REG_ENABLE, 0, 0);
++
++#define REG_TRIG0		0x8
++static struct reg_field		dma_trig_en_field = REG_FIELD(REG_TRIG0, 0, 0);
++static struct reg_field		buff_mode_field = REG_FIELD(REG_TRIG0, 1, 2);
++
++#define REG_TRIG1		0xc
++static struct reg_field		dma_trig_field = REG_FIELD(REG_TRIG1, 0, 0);
++static struct reg_field		mov_cmd_ptr_field = REG_FIELD(REG_TRIG1, 1, 1);
++static struct reg_field		rst_cmd_st_ptr_trig_field = REG_FIELD(REG_TRIG1, 3, 3);
++
++#define REG_CMD_ST_PTR0		0x10
++#define REG_CMD_ST_PTR1		0x14
++#define REG_CMD_END_PTR0	0x18
++#define REG_CMD_END_PTR1	0x1c
++
++
++#define REG_SKIPFORCE		0x90
++static struct reg_field		skip_wr_field = REG_FIELD(REG_SKIPFORCE, 0, 0);
++static struct reg_field		skip_wait_field = REG_FIELD(REG_SKIPFORCE, 1, 1);
++static struct reg_field		skip_polleq_field = REG_FIELD(REG_SKIPFORCE, 2, 2);
++static struct reg_field		skip_pollneq_field = REG_FIELD(REG_SKIPFORCE, 3, 3);
++static struct reg_field		skip_wr_mask_field = REG_FIELD(REG_SKIPFORCE, 4, 4);
++static struct reg_field		skip_wait_mask_field = REG_FIELD(REG_SKIPFORCE, 5, 5);
++
++#define REG_RESET		0x0c4
++static struct reg_field		rst_nrst_field = REG_FIELD(REG_RESET, 0, 0);
++
++#define REQ_CRASH0		0x108
++#define REQ_CRASH1		0x10c
++
++#define REG_RAW_IRQ_FINAL_IRQ	0x110
++static struct reg_field		cmdq_done_field = REG_FIELD(REG_RAW_IRQ_FINAL_IRQ, 3, 3);
++static struct reg_field		soft_inter_field = REG_FIELD(REG_RAW_IRQ_FINAL_IRQ, 4, 7);
++
++#define REG_IRQ_FORCE		0x118
++#define REG_IRQ_MASK		0x11c
++#define REG_IRQ_CLEAR		0x120
++
++static const struct regmap_config msc313_cmdq_regmap_config = {
++	.name = DRIVER_NAME,
++	.reg_bits = 16,
++	.val_bits = 16,
++	.reg_stride = 4,
++};
++
++struct msc313_cmdq {
++	struct clk *clk;
++	struct regmap *regmap;
++	struct regmap_field *nrst;
++};
++
++static const struct of_device_id msc313_cmdq_of_match[] = {
++	{ .compatible = "mstar,msc313-cmdq", },
++	{},
++};
++MODULE_DEVICE_TABLE(of, msc313_cmdq_of_match);
++
++static irqreturn_t msc313_cmdq_irq(int irq, void *data)
++{
++	struct msc313_cmdq *cmdq = data;
++
++	printk("%s:%d\n", __func__, __LINE__);
++
++	regmap_write(cmdq->regmap, REG_IRQ_FORCE, 0);
++	regmap_write(cmdq->regmap, REG_IRQ_CLEAR, ~0);
++
++	return IRQ_HANDLED;
++}
++
++static int msc313_cmdq_probe(struct platform_device *pdev)
++{
++	struct msc313_cmdq *cmdq;
++	struct device *dev = &pdev->dev;
++	struct msc313_cmdq_chan *chan;
++	void __iomem *base;
++	int i, ret;
++	int irq;
++
++	printk("cmdq probe\n");
++
++	cmdq = devm_kzalloc(&pdev->dev, sizeof(*cmdq), GFP_KERNEL);
++	if (!cmdq)
++		return -ENOMEM;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	cmdq->regmap = devm_regmap_init_mmio(dev, base,
++			&msc313_cmdq_regmap_config);
++	if (IS_ERR(cmdq->regmap))
++		return PTR_ERR(cmdq->regmap);
++
++	cmdq->clk = devm_clk_get(dev, NULL);
++	if (IS_ERR(cmdq->clk)) {
++		return PTR_ERR(cmdq->clk);
++	}
++
++	irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
++	if (!irq)
++		return -EINVAL;
++	ret = devm_request_irq(dev, irq, msc313_cmdq_irq,
++			IRQF_SHARED, dev_name(dev), cmdq);
++
++	cmdq->nrst = devm_regmap_field_alloc(dev, cmdq->regmap, rst_nrst_field);
++
++	ret = clk_prepare_enable(cmdq->clk);
++	if (ret)
++		goto out;
++
++out:
++	return ret;
++}
++
++static void msc313_cmdq_remove(struct platform_device *pdev)
++{
++}
++
++static struct platform_driver msc313_cmdq_driver = {
++	.probe = msc313_cmdq_probe,
++	.remove = msc313_cmdq_remove,
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = msc313_cmdq_of_match,
++	},
++};
++module_platform_driver(msc313_cmdq_driver);
++
++MODULE_ALIAS("platform:" DRIVER_NAME);
++MODULE_DESCRIPTION("MStar MSC313 CMDQ driver");
++MODULE_AUTHOR("Daniel Palmer <daniel@thingy.jp>");
++MODULE_LICENSE("GPL v2");

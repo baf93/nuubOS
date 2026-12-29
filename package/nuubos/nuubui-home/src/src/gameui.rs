@@ -2014,7 +2014,8 @@ fn open_core_choice(ui: &HomeWindow) {
     options.extend(d.cores.iter().map(|c| (c.clone(), core_label(ui, &d, c))));
     /* Game and System Settings alike (Discord 2026-12-05: from System
      * Settings it closed without doing anything). */
-    if STATE.with(|st| { let st = st.borrow(); !st.cores_loading && st.core_job.is_empty() }) {
+    /* Not on a 32-bit console: the buildbot's cores for it stopped in 2020. */
+    if cfg!(target_pointer_width = "64") && STATE.with(|st| { let st = st.borrow(); !st.cores_loading && st.core_job.is_empty() }) {
         options.push(("__more".to_owned(), tr(ui, 1253, "Get More Emulators")));
     }
     open_settings_choice(ui, "game-core", &tr(ui, 525, "Emulator"), options, &d.core_override);

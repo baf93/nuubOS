@@ -22,7 +22,7 @@ OUT="${1:-}"
 [ -n "${NUUBOS_SF_USER:-}" ] || { echo "[FAIL] NUUBOS_SF_USER is not set" >&2; exit 2; }
 command -v rsync >/dev/null || { echo "[FAIL] rsync not installed" >&2; exit 1; }
 . "$OUT/release.env"
-M="$OUT/channel-$CHANNEL/nuubos-update.manifest"
+M="$OUT/channel-$CHANNEL$SUFFIX/nuubos-update.manifest"
 [ -f "$OUT/$TAG/$PAYLOAD" ] && [ -f "$M" ] && [ -f "$M.sig" ] || { echo "[FAIL] $OUT is incomplete" >&2; exit 1; }
 DEST="$NUUBOS_SF_USER@frs.sourceforge.net:/home/frs/project/$PROJECT"
 
@@ -61,6 +61,6 @@ if [ "${NUUBOS_SF_HOLD_CHANNEL:-0}" = 1 ]; then
     exit 0
 fi
 echo "Pointing channel $CHANNEL to $TAG..."
-rsync -rtv -e ssh "$M" "$M.sig" "$DEST/channel-$CHANNEL/" || exit 1
+rsync -rtv -e ssh "$M" "$M.sig" "$DEST/channel-$CHANNEL$SUFFIX/" || exit 1
 echo "[PASS] $TAG on SourceForge, channel $CHANNEL points to it"
-echo "Check: curl -sL https://downloads.sourceforge.net/project/$PROJECT/channel-$CHANNEL/nuubos-update.manifest | grep version"
+echo "Check: curl -sL https://downloads.sourceforge.net/project/$PROJECT/channel-$CHANNEL$SUFFIX/nuubos-update.manifest | grep version"

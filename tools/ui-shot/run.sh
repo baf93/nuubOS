@@ -13,6 +13,7 @@
 # SCENES=qm: the Quick Menu's and the notifications' scenes only.
 # FAST=1: quick rebuilds while working on the UI (not for references).
 # THEME_TOUR=1 adds each theme's other screens (tour_<id>_<screen>).
+# SIZES="752x560 ...": these screens instead of the usual five.
 # TEXT_SCALE renders every scene at that Text Size (a review aid; UI-H
 # references are the default size).
 
@@ -35,7 +36,7 @@ for L in "${LANGS[@]}"; do
         -e LANG_FILE="/i18n/$L.lang" \
         -e ONLY="${ONLY:-}" \
         -e THEME_PREVIEWS="${THEME_PREVIEWS:-}" \
-        -e THEME_TOUR -e FAST -e SCENES \
+        -e THEME_TOUR -e FAST -e SCENES -e SIZES \
         -e TEXT_SCALE="${TEXT_SCALE:-}" \
         -e CARGO_HOME=/workspace/dl/br-cargo-home \
         -e CARGO_TARGET_DIR=/target \

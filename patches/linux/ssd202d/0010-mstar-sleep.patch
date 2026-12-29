@@ -1,0 +1,1228 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] mstar: suspend to RAM, second core
+
+SigmaStar SSD202D (Miyoo Mini Flip, Mini Plus). Partly from linux-chenxing's work (Daniel Palmer and others, GPL-2.0), brought to 7.4; docs/dev/miniflip.md.
+
+diff --git a/arch/arm/mach-mstar/Kconfig b/arch/arm/mach-mstar/Kconfig
+index fa9709f30..44465d937 100644
+--- a/arch/arm/mach-mstar/Kconfig
++++ b/arch/arm/mach-mstar/Kconfig
+@@ -5,8 +5,12 @@ menuconfig ARCH_MSTARV7
+ 	select ARM_GIC
+ 	select ARM_HEAVY_MB
+ 	select HAVE_ARM_ARCH_TIMER
++	select MSC313E_TIMER
+ 	select MST_IRQ
+ 	select MSTAR_MSC313_MPLL
++	select MSC313_PM_INTC
++	select PINCTRL_MSTAR
++	select MSTAR_RIU
+ 	help
+ 	  Support for newer MStar/Sigmastar SoC families that are
+ 	  based on Armv7 cores like the Cortex A7 and share the same
+@@ -20,4 +24,17 @@ config MACH_INFINITY
+ 	help
+ 	  Support for MStar/Sigmastar infinity IP camera SoCs.
+ 
++config MACH_PIONEER3
++	bool "Sigmastar pioneer3 SoC support"
++	default ARCH_MSTARV7
++	help
++	  Support for Sigmastar pioneer3 SoCs.
++
++config MACH_MERCURY
++	bool "MStar/Sigmastar mercury SoC support"
++	default ARCH_MSTARV7
++	help
++	  Support for MStar/Sigmastar mercury dash camera SoCs.
++	  Note that older Mercury2 SoCs are ARM9 based and not supported.
++
+ endif
+diff --git a/arch/arm/mach-mstar/Makefile b/arch/arm/mach-mstar/Makefile
+index 93b0391ed..496bbdaa5 100644
+--- a/arch/arm/mach-mstar/Makefile
++++ b/arch/arm/mach-mstar/Makefile
+@@ -1 +1,9 @@
+ obj-$(CONFIG_ARCH_MSTARV7) += mstarv7.o
++
++ifeq ($(CONFIG_SUSPEND),y)
++obj-$(CONFIG_MACH_INFINITY) += pm.o
++obj-$(CONFIG_MACH_INFINITY) += suspend-msc313.o
++obj-$(CONFIG_MACH_INFINITY) += pm-ssd20xd.o
++obj-$(CONFIG_MACH_INFINITY) += suspend-ssd20xd.o
++obj-$(CONFIG_MACH_INFINITY) += blocks-ssd20xd.o
++endif
+diff --git a/arch/arm/mach-mstar/blocks-ssd20xd.c b/arch/arm/mach-mstar/blocks-ssd20xd.c
+new file mode 100644
+index 000000000..0ea4cbe64
+--- /dev/null
++++ b/arch/arm/mach-mstar/blocks-ssd20xd.c
+@@ -0,0 +1,215 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Analog blocks of the SSD20xD, off when not needed
++ *
++ * The registers and values are those of mstar_analog_ip_powerdown() in the
++ * vendor's kernel, which leaves nearly all of them out by default. Nothing
++ * here is on by default either until measured on a console:
++ *
++ *   blocks_ssd20xd.off=<mask>    off at boot (or when written), for good
++ *   blocks_ssd20xd.sleep=<mask>  off only while in suspend to RAM
++ */
++#include <linux/delay.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include "pm-ssd20xd.h"
++
++struct analog_reg {
++	u32 addr;
++	u16 clear, set;
++};
++
++/* RIU bank and 16 bit register number, as the vendor writes them */
++#define R(bank, reg, _clear, _set) \
++	{ .addr = 0x1f000000 + (bank) * 0x200 + (reg) * 4, .clear = _clear, .set = _set }
++
++static const struct analog_reg emac[] = {
++	R(0x33, 0x79, 0, 0x0f80), R(0x32, 0x1f, 0, 0x4000), R(0x32, 0x5d, 0, 0x4000),
++	R(0x32, 0x66, 0, 0x0010), R(0x32, 0x5b, 0, 0x1000), R(0x32, 0x7e, 0, 0x0802),
++	R(0x32, 0x69, 0, 0xc000), R(0x33, 0x44, 0, 0x0010), R(0x33, 0x50, 0, 0x3000),
++	R(0x33, 0x1d, 0, 0x0003), R(0x33, 0x78, 0, 0x3c00), {}
++};
++
++static const struct analog_reg hdmi[] = {
++	R(0x1126, 0x16, 0xffff, 0), R(0x1126, 0x1b, 0x0001, 0), R(0x1126, 0x30, 0, 0x0fff),
++	R(0x1126, 0x31, 0, 0x0fff), R(0x1126, 0x32, 0, 0x0fff), R(0x1126, 0x33, 0, 0x0001),
++	R(0x1126, 0x34, 0, 0x0001), R(0x1126, 0x35, 0, 0x001f), {}
++};
++
++static const struct analog_reg vga[] = {
++	R(0x1127, 0x15, 0xffff, 0), R(0x1127, 0x16, 0xffff, 0), R(0x1127, 0x14, 0xffff, 0),
++	R(0x1127, 0x1f, 0xffff, 1), R(0x1127, 0x10, 0xffff, 0), R(0x1126, 0x36, 0, 0x0001), {}
++};
++
++static const struct analog_reg sata[] = {
++	R(0x1525, 0x00, 0xffff, 0), R(0x1527, 0x20, 0, 0x0001), R(0x1527, 0x30, 0, 0x0001),
++	R(0x1527, 0x31, 0, 0x0400), R(0x1526, 0x08, 0, 0xffff), R(0x1526, 0x00, 0xffff, 0x101b), {}
++};
++
++/* the vendor's USB20_P1 and P2 */
++static const struct analog_reg usb0[] = {
++	R(0x1421, 0x00, 0, 0xffc4), R(0x1421, 0x04, 0xffff, 0x0080), R(0x1421, 0x05, 0x0040, 0), {}
++};
++
++static const struct analog_reg usb2[] = {
++	R(0x1425, 0x00, 0, 0xffc4), R(0x1425, 0x04, 0xffff, 0x0080), R(0x1425, 0x05, 0x0040, 0), {}
++};
++
++/* in use, so only in sleep, once their drivers have stopped */
++static const struct analog_reg dsi[] = { R(0x1528, 0x00, 0, 0x0040), {} };
++static const struct analog_reg lpll[] = { R(0x1033, 0x40, 0, 0x8000), {} };
++static const struct analog_reg audio[] = {
++	R(0x1034, 0x00, 0xffff, 0), R(0x1034, 0x01, 0xffff, 0), R(0x1034, 0x03, 0xffff, 0x1fff), {}
++};
++
++/*
++ * Clocks no driver stops: the gates of emac_ahb, ge, disp_432 + disp_216, mop,
++ * dec_pclk + dec_aclk, aesdma, sc_pixel, jpe, sata, mipi_tx_dsi and
++ * dec_bclk + dec_cclk (a set bit is a stopped clock). Never those of the CPU,
++ * the DRAM, the buses, the UARTs or the flash.
++ */
++static const struct analog_reg clocks[] = {
++	R(0x1038, 0x42, 0, BIT(0)), R(0x1038, 0x51, 0, BIT(0)),
++	R(0x1038, 0x53, 0, BIT(0) | BIT(8)), R(0x1038, 0x54, 0, BIT(0)),
++	R(0x1038, 0x55, 0, BIT(0) | BIT(8)), R(0x1038, 0x61, 0, BIT(0)),
++	R(0x1038, 0x63, 0, BIT(0)), R(0x1038, 0x6a, 0, BIT(0)),
++	R(0x1038, 0x6e, 0, BIT(0)), R(0x1038, 0x6f, 0, BIT(0)),
++	R(0x1038, 0x7e, 0, BIT(0) | BIT(8)), {}
++};
++#define MAX_REGS ARRAY_SIZE(clocks)	/* the longest list of "sleepers" */
++
++static const struct {
++	const char *name;
++	const struct analog_reg *regs;
++	const char *node;	/* off at boot only when this one is disabled */
++} blocks[] = {
++	{ "ethernet",	emac,	"emac" },	/* 0x01 */
++	{ "hdmi",	hdmi },			/* 0x02 */
++	{ "vga",	vga },			/* 0x04 */
++	{ "sata",	sata,	"ahci" },	/* 0x08 */
++	{ "usb0",	usb0 },			/* 0x10 */
++	{ "usb2",	usb2 },			/* 0x20 */
++}, sleepers[] = {
++	{ "dsi",	dsi },			/* 0x01 */
++	{ "lpll",	lpll },			/* 0x02 */
++	{ "audio",	audio },		/* 0x04 */
++	{ "clocks",	clocks },		/* 0x08 */
++};
++
++static unsigned int off, sleep;
++static bool ready;
++module_param(sleep, uint, 0644);
++
++static void __iomem *mapped[ARRAY_SIZE(sleepers)];
++static u16 saved[ARRAY_SIZE(sleepers)][MAX_REGS];
++static unsigned int asleep;
++
++/* All the registers of one block of "sleepers" are in one bank */
++static void __iomem *reg_of(int i, const struct analog_reg *r)
++{
++	return mapped[i] + (r->addr - ALIGN_DOWN(sleepers[i].regs[0].addr, 0x200));
++}
++
++void ssd20xd_blocks_sleep(void)
++{
++	const struct analog_reg *r;
++	int i, n;
++
++	asleep = sleep;
++	for (i = 0; i < ARRAY_SIZE(sleepers); i++) {
++		if (!(asleep & BIT(i)) || !mapped[i])
++			continue;
++		for (r = sleepers[i].regs, n = 0; r->addr; r++, n++) {
++			saved[i][n] = readw(reg_of(i, r));
++			writew((saved[i][n] & ~r->clear) | r->set, reg_of(i, r));
++		}
++	}
++}
++
++void ssd20xd_blocks_wake(void)
++{
++	const struct analog_reg *r;
++	int i, n;
++
++	for (i = ARRAY_SIZE(sleepers) - 1; i >= 0; i--) {
++		if (!(asleep & BIT(i)) || !mapped[i])
++			continue;
++		for (r = sleepers[i].regs, n = 0; r->addr; r++, n++)
++			writew(saved[i][n], reg_of(i, r));
++	}
++	if (asleep)
++		mdelay(1);
++	asleep = 0;
++}
++
++static bool node_in_use(const char *type)
++{
++	struct device_node *node;
++
++	for_each_node_by_name(node, type)
++		if (of_device_is_available(node)) {
++			of_node_put(node);
++			return true;
++		}
++
++	return false;
++}
++
++static int blocks_off(void)
++{
++	const struct analog_reg *r;
++	void __iomem *reg;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(blocks); i++) {
++		if (!(off & BIT(i)))
++			continue;
++		if (blocks[i].node && node_in_use(blocks[i].node)) {
++			pr_warn("ssd20xd: %s is in use, left on\n", blocks[i].name);
++			continue;
++		}
++		for (r = blocks[i].regs; r->addr; r++) {
++			reg = ioremap(r->addr, 4);
++			if (!reg)
++				return -ENOMEM;
++			writew((readw(reg) & ~r->clear) | r->set, reg);
++			iounmap(reg);
++		}
++		pr_info("ssd20xd: %s off\n", blocks[i].name);
++	}
++
++	return 0;
++}
++
++/* Also while running, to measure; there is no way back but a restart */
++static int off_set(const char *val, const struct kernel_param *kp)
++{
++	int ret = param_set_uint(val, kp);
++
++	if (ret || !ready)
++		return ret;
++
++	return blocks_off();
++}
++
++static const struct kernel_param_ops off_ops = {
++	.set = off_set,
++	.get = param_get_uint,
++};
++module_param_cb(off, &off_ops, &off, 0644);
++
++static int __init ssd20xd_blocks_init(void)
++{
++	int i;
++
++	if (!of_machine_is_compatible("mstar,infinity2m"))
++		return 0;
++
++	for (i = 0; i < ARRAY_SIZE(sleepers); i++)
++		mapped[i] = ioremap(ALIGN_DOWN(sleepers[i].regs[0].addr, 0x200), 0x200);
++	ready = true;
++
++	return blocks_off();
++}
++late_initcall(ssd20xd_blocks_init);
+diff --git a/arch/arm/mach-mstar/mstarv7.c b/arch/arm/mach-mstar/mstarv7.c
+index 274c4f0df..850797c22 100644
+--- a/arch/arm/mach-mstar/mstarv7.c
++++ b/arch/arm/mach-mstar/mstarv7.c
+@@ -6,11 +6,13 @@
+  * Author: Daniel Palmer <daniel@thingy.jp>
+  */
+ 
++#include <linux/platform_device.h>
+ #include <linux/init.h>
+ #include <asm/mach/arch.h>
+ #include <asm/mach/map.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
++#include <linux/of_platform.h>
+ #include <linux/io.h>
+ 
+ /*
+@@ -26,6 +28,8 @@
+  * ethernet doesn't work reliably for example.
+  */
+ 
++#include "pm-ssd20xd.h"
++
+ #define MSTARV7_L3BRIDGE_FLUSH		0x14
+ #define MSTARV7_L3BRIDGE_STATUS		0x40
+ #define MSTARV7_L3BRIDGE_FLUSH_TRIGGER	BIT(0)
+@@ -42,9 +46,15 @@ static void __iomem *l3bridge;
+ 
+ static const char * const mstarv7_board_dt_compat[] __initconst = {
+ 	"mstar,infinity",
++	"mstar,infinity2",
+ 	"mstar,infinity2m",
+ 	"mstar,infinity3",
++	"mstar,infinity5",
++	"mstar,infinity6",
++	"mstar,infinity6b0",
++	"mstar,infinity6e",
+ 	"mstar,mercury5",
++	"sstar,pioneer3",
+ 	NULL,
+ };
+ 
+@@ -107,19 +117,35 @@ static int mstarv7_boot_secondary(unsigned int cpu, struct task_struct *idle)
+ 
+ static const struct smp_operations __initdata mstarv7_smp_ops = {
+ 	.smp_boot_secondary = mstarv7_boot_secondary,
++#if defined(CONFIG_HOTPLUG_CPU) && defined(CONFIG_SUSPEND) && defined(CONFIG_MACH_INFINITY)
++	.cpu_die = ssd20xd_cpu_die,
++	.cpu_kill = ssd20xd_cpu_kill,
++#endif
+ };
+ #endif
+ 
++#if defined(CONFIG_SUSPEND) & defined(CONFIG_MACH_INFINITY)
++int __init msc313_pm_init(void);
++#endif
++
+ static void __init mstarv7_init(void)
+ {
+ 	struct device_node *np;
+ 
++	of_platform_default_populate(NULL, NULL, NULL);
++
+ 	np = of_find_compatible_node(NULL, NULL, "mstar,l3bridge");
+ 	l3bridge = of_iomap(np, 0);
+ 	if (l3bridge)
+ 		soc_mb = mstarv7_mb;
+ 	else
+ 		pr_warn("Failed to install memory barrier, DMA will be broken!\n");
++
++#if defined(CONFIG_SUSPEND) & defined(CONFIG_MACH_INFINITY)
++	/* the infinity2m has its own, and must not be powered off this way */
++	if (!of_machine_is_compatible("mstar,infinity2m"))
++		msc313_pm_init();
++#endif
+ }
+ 
+ DT_MACHINE_START(MSTARV7_DT, "MStar/Sigmastar Armv7 (Device Tree)")
+diff --git a/arch/arm/mach-mstar/pm-ssd20xd.c b/arch/arm/mach-mstar/pm-ssd20xd.c
+new file mode 100644
+index 000000000..f59aa28e9
+--- /dev/null
++++ b/arch/arm/mach-mstar/pm-ssd20xd.c
+@@ -0,0 +1,146 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Suspend to RAM and second core off for the SSD20xD
++ */
++#include <linux/delay.h>
++#include <linux/genalloc.h>
++#include <linux/io.h>
++#include <linux/kexec.h>
++#include <linux/moduleparam.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/suspend.h>
++#include <asm/fncpy.h>
++#include <asm/system_misc.h>
++#include "pm-ssd20xd.h"
++
++#define MIU_BASE	0x1f202000
++#define MIUPLL_BASE	0x1f206200
++#define SMPCTRL_BASE	0x1f204000
++#define SRAM_SIZE	SZ_4K
++#define SRAM_PARK	0x800
++#define SRAM_ROM_WAIT	0xc00
++#define SRAM_ARGS	0xf80
++#define SRAM_FLAG	0xff0
++#define PARKED		0xbabe
++
++/* What the code in the SRAM reads and saves while there is no DRAM */
++struct ssd20xd_sleep {
++	u32 level;
++	void __iomem *miupll;
++	u32 saved[5];
++};
++
++/*
++ * How much of the DRAM interface goes off with the DRAM in self refresh:
++ * 0 nothing, 1 pads and analog part, 2 also its PLL. This chip cannot cut
++ * the power of its own cores: the vendor's way ends in a pin, PM_GPIO4, that
++ * the package does not have. Above 0 only once tried on the console: the
++ * vendor trains the DRAM again after this, we put the old values back.
++ */
++static unsigned int sleep_level;
++module_param(sleep_level, uint, 0644);
++
++extern void ssd20xd_sleep_sram(void __iomem *miu, void __iomem *args);
++extern const u32 ssd20xd_sleep_sram_sz;
++extern void ssd20xd_park_sram(void __iomem *smpctrl, void __iomem *parked);
++extern const u32 ssd20xd_park_sram_sz;
++extern void ssd20xd_rom_wait(void);
++extern const u32 ssd20xd_rom_wait_sz;
++
++static void (*sleep_fn)(void __iomem *miu, void __iomem *args);
++static void (*park_fn)(void __iomem *smpctrl, void __iomem *parked);
++static void __iomem *miu, *miupll, *smpctrl, *sram;
++static phys_addr_t sram_pa;
++
++#ifdef CONFIG_HOTPLUG_CPU
++/*
++ * Comes back when the core is wanted again: the caller then restarts it.
++ * Not before a kexec: the memory it would come back to is the next kernel's.
++ */
++void ssd20xd_cpu_die(unsigned int cpu)
++{
++	if (park_fn && kexec_in_progress)
++		soft_restart(sram_pa + SRAM_ROM_WAIT);
++	if (park_fn)
++		park_fn(smpctrl, sram + SRAM_FLAG);
++}
++
++int ssd20xd_cpu_kill(unsigned int cpu)
++{
++	int i;
++
++	if (!park_fn)
++		return 0;
++
++	for (i = 0; i < 100; i++) {
++		if (readl(sram + SRAM_FLAG) == PARKED)
++			return 1;
++		mdelay(1);
++	}
++	return 0;
++}
++#endif
++
++static int ssd20xd_suspend_enter(suspend_state_t state)
++{
++	if (num_present_cpus() > 1 && readl(sram + SRAM_FLAG) != PARKED)
++		return -EBUSY;
++
++	writel(sleep_level, sram + SRAM_ARGS + offsetof(struct ssd20xd_sleep, level));
++	writel((u32 __force)miupll, sram + SRAM_ARGS + offsetof(struct ssd20xd_sleep, miupll));
++	ssd20xd_blocks_sleep();
++	sleep_fn(miu, sram + SRAM_ARGS);
++	ssd20xd_blocks_wake();
++
++	return 0;
++}
++
++static const struct platform_suspend_ops ssd20xd_suspend_ops = {
++	.enter	= ssd20xd_suspend_enter,
++	.valid	= suspend_valid_only_mem,
++};
++
++static int __init ssd20xd_pm_init(void)
++{
++	struct platform_device *pdev;
++	struct device_node *node;
++	struct gen_pool *pool;
++	unsigned long va;
++
++	if (!of_machine_is_compatible("mstar,infinity2m"))
++		return 0;
++
++	node = of_find_compatible_node(NULL, NULL, "mmio-sram");
++	pdev = of_find_device_by_node(node);
++	of_node_put(node);
++	pool = pdev ? gen_pool_get(&pdev->dev, NULL) : NULL;
++	va = pool ? gen_pool_alloc(pool, SRAM_SIZE) : 0;
++	if (!va) {
++		pr_warn("ssd20xd: no SRAM, no suspend to RAM\n");
++		return -ENODEV;
++	}
++
++	sram_pa = gen_pool_virt_to_phys(pool, va);
++	sram = __arm_ioremap_exec(sram_pa, SRAM_SIZE, false);
++	miu = ioremap(MIU_BASE, SZ_4K);
++	smpctrl = ioremap(SMPCTRL_BASE, 0x200);
++	miupll = ioremap(MIUPLL_BASE, 0x200);
++	if (!sram || !miu || !miupll || !smpctrl)
++		return -ENOMEM;
++
++	if (WARN_ON(ssd20xd_sleep_sram_sz > SRAM_PARK ||
++		    ssd20xd_park_sram_sz > SRAM_ROM_WAIT - SRAM_PARK ||
++		    ssd20xd_rom_wait_sz > SRAM_ARGS - SRAM_ROM_WAIT))
++		return -EINVAL;
++
++	writel(0, sram + SRAM_FLAG);
++	sleep_fn = fncpy((void __force *)sram, &ssd20xd_sleep_sram, ssd20xd_sleep_sram_sz);
++	park_fn = fncpy((void __force *)sram + SRAM_PARK, &ssd20xd_park_sram, ssd20xd_park_sram_sz);
++	fncpy((void __force *)sram + SRAM_ROM_WAIT, &ssd20xd_rom_wait, ssd20xd_rom_wait_sz);
++	suspend_set_ops(&ssd20xd_suspend_ops);
++
++	return 0;
++}
++device_initcall(ssd20xd_pm_init);
+diff --git a/arch/arm/mach-mstar/pm-ssd20xd.h b/arch/arm/mach-mstar/pm-ssd20xd.h
+new file mode 100644
+index 000000000..a5f16f314
+--- /dev/null
++++ b/arch/arm/mach-mstar/pm-ssd20xd.h
+@@ -0,0 +1,5 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++void ssd20xd_cpu_die(unsigned int cpu);
++int ssd20xd_cpu_kill(unsigned int cpu);
++void ssd20xd_blocks_sleep(void);
++void ssd20xd_blocks_wake(void);
+diff --git a/arch/arm/mach-mstar/pm.c b/arch/arm/mach-mstar/pm.c
+new file mode 100755
+index 000000000..4ba1f96f2
+--- /dev/null
++++ b/arch/arm/mach-mstar/pm.c
+@@ -0,0 +1,165 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ */
++
++#include <asm/suspend.h>
++#include <asm/fncpy.h>
++#include <asm/cacheflush.h>
++
++#include <linux/platform_device.h>
++#include <linux/suspend.h>
++#include <linux/io.h>
++#include <linux/genalloc.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_platform.h>
++#include <linux/regmap.h>
++#include <linux/mfd/syscon.h>
++
++#include <soc/mstar/pmsleep.h>
++
++#define COMPAT_PMSLEEP	"mstar,msc313-pmsleep"
++#define COMPAT_MIU	"mstar,msc313-miu"
++
++#define MSTARV7_PM_SIZE			SZ_16K
++#define MSTARV7_PM_INFO_OFFSET		0
++#define MSTARV7_PM_INFO_SIZE		SZ_4K
++#define MSTARV7_PM_SUSPEND_OFFSET	(MSTARV7_PM_INFO_OFFSET + MSTARV7_PM_INFO_SIZE)
++#define MSTARV7_PM_SUSPEND_SIZE		SZ_4K
++
++struct mstar_pm_info {
++	u32 pmsleep;	// 0x0
++	u32 pmgpio;	// 0x4
++	u32 miu_ana;	// 0x8
++	u32 miu_dig;	// 0xc
++	u32 miu_dig1;	// 0x10
++	u32 pmuart;	// 0x14
++};
++
++static struct mstar_pm_info __iomem *pm_info;
++static void __iomem *pm_suspend_code;
++
++static struct regmap *pmsleep;
++
++extern void msc313_suspend_imi(struct mstar_pm_info *pm_info);
++extern void msc313_resume_imi(void);
++static void (*msc313_suspend_imi_fn)(struct mstar_pm_info *pm_info);
++
++static int msc313_suspend_ready(unsigned long ret)
++{
++	local_flush_tlb_all();
++	flush_cache_all();
++	msc313_suspend_imi_fn(pm_info);
++	return 0;
++}
++
++static int msc313_suspend_enter(suspend_state_t state)
++{
++	switch (state){
++	case PM_SUSPEND_MEM:
++		regmap_update_bits(pmsleep, MSTAR_PMSLEEP_REG24,
++			MSTAR_PMSLEEP_REG24_POWEROFF, MSTAR_PMSLEEP_REG24_POWEROFF);
++		cpu_suspend(0, msc313_suspend_ready);
++	break;
++	default:
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static void msc313_suspend_finish(void)
++{
++}
++
++/* sequence: begin, prepare, prepare_late, enter, wake, finish, end */
++static const struct platform_suspend_ops msc313_suspend_ops = {
++	.enter    = msc313_suspend_enter,
++	.valid    = suspend_valid_only_mem,
++	.finish   = msc313_suspend_finish,
++};
++
++static void mstar_poweroff(void)
++{
++	regmap_update_bits(pmsleep, MSTAR_PMSLEEP_REG24,
++			MSTAR_PMSLEEP_REG24_POWEROFF, ~0);
++	msc313_suspend_imi_fn(pm_info);
++}
++
++int __init msc313_pm_init(void)
++{
++	int ret = 0;
++	struct device_node *node;
++	struct platform_device *pdev;
++	struct gen_pool *imi_pool;
++	unsigned long imi_base;
++	void __iomem *virt;
++	phys_addr_t phys;
++	unsigned int resume_pbase;
++
++	pmsleep = syscon_regmap_lookup_by_compatible(COMPAT_PMSLEEP);
++	if(!pmsleep)
++		return -ENODEV;
++
++	node = of_find_compatible_node(NULL, NULL, "mmio-sram");
++	if (!node) {
++		pr_warn("%s: failed to find imi node\n", __func__);
++		return -ENODEV;
++	}
++
++	pdev = of_find_device_by_node(node);
++	if (!pdev) {
++		pr_warn("%s: failed to find imi device\n", __func__);
++		ret = -ENODEV;
++		goto put_node;
++	}
++
++	imi_pool = gen_pool_get(&pdev->dev, NULL);
++	if (!imi_pool) {
++		pr_warn("%s: imi pool unavailable!\n", __func__);
++		ret = -ENODEV;
++		goto put_node;
++	}
++
++	imi_base = gen_pool_alloc(imi_pool, MSTARV7_PM_SIZE);
++	if (!imi_base) {
++		pr_warn("%s: unable to alloc pm memory in imi!\n", __func__);
++		ret = -ENOMEM;
++		goto put_node;
++	}
++
++	phys = gen_pool_virt_to_phys(imi_pool, imi_base);
++	virt = __arm_ioremap_exec(phys, MSTARV7_PM_SIZE, false);
++	pm_info = (struct mstar_pm_info*) (virt + MSTARV7_PM_INFO_OFFSET);
++	pm_suspend_code = virt + MSTARV7_PM_SUSPEND_OFFSET;
++
++	node = of_find_compatible_node(NULL, NULL, COMPAT_PMSLEEP);
++	pm_info->pmsleep = (u32) of_iomap(node, 0);
++	pm_info->pmgpio	= (u32) ioremap(0x1f001e00, 0x200);
++
++	node = of_find_compatible_node(NULL, NULL, COMPAT_MIU);
++	pm_info->miu_ana  = (u32) of_iomap(node, 0);
++	pm_info->miu_dig  = (u32) of_iomap(node, 1);
++	pm_info->miu_dig1 = (u32) of_iomap(node, 2);
++	pm_info->pmuart	  = (u32) ioremap(0x1f221000, 0x200);
++
++	msc313_suspend_imi_fn = fncpy(pm_suspend_code,
++			(void*)&msc313_suspend_imi, MSTARV7_PM_SUSPEND_SIZE);
++
++	/* setup the resume addr for the bootrom */
++	resume_pbase = __pa_symbol(msc313_resume_imi);
++	regmap_write(pmsleep, MSTARV7_PM_RESUMEADDR, resume_pbase & 0xffff);
++	regmap_write(pmsleep, MSTARV7_PM_RESUMEADDR + 4, (resume_pbase >> 16) & 0xffff);
++
++	suspend_set_ops(&msc313_suspend_ops);
++
++	pm_power_off = mstar_poweroff;
++
++	printk("pm code is at %px, pm info is at %px, pmsleep is at %x, pmgpio is at %x\n",
++			pm_suspend_code, pm_info, pm_info->pmsleep, pm_info->pmgpio);
++
++put_node:
++	of_node_put(node);
++
++	return ret;
++}
+diff --git a/arch/arm/mach-mstar/suspend-msc313.S b/arch/arm/mach-mstar/suspend-msc313.S
+new file mode 100755
+index 000000000..57b737762
+--- /dev/null
++++ b/arch/arm/mach-mstar/suspend-msc313.S
+@@ -0,0 +1,291 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#include <linux/linkage.h>
++#include <asm/assembler.h>
++#include <asm/asm-offsets.h>
++#include <soc/mstar/miu.h>
++#include <soc/mstar/pmsleep.h>
++
++#define BIT(nr)			(1 << (nr))
++#define PMINFO_PMSLEEP		0x0
++#define PMINFO_PMGPIO		0x4
++#define PMINFO_BANK_MIU_ANA	0x8
++#define PMINFO_BANK_MIU_DIG	0xc
++#define PMINFO_BANK_MIU_DIG1	0x10
++#define PMINFO_BANK_UART	0x14
++
++.align 3
++
++//r0 should be a pointer to a struct mstar_pm_info
++//r1 will point at the pm_uart for debugging
++//r4 is used to track the base of the block we're poking
++//r5 is used for the value that is being loaded
++
++.macro delay howlong=0x10000
++	ldr   r5,=\howlong
++1:
++	subs  r5, #1
++	bne   1b
++.endm
++
++.macro setbank infooffset
++	ldr	r4, [r0, #\infooffset]
++.endm
++
++.macro setbyte offset value
++	ldr	r5, =\value
++	strb	r5, [r4, #\offset << 1]
++.endm
++
++.macro setword offset value
++	ldr	r5, =\value
++	str	r5, [r4, #\offset << 1]
++.endm
++
++.macro setword_defuq offset value
++	ldr	r5, =\value
++	str	r5, [r4, #\offset]
++.endm
++
++.macro setbits offset bits
++	ldr	r5, [r4, #\offset << 1]
++	orr	r5, r5, #\bits
++	str	r5, [r4, #\offset << 1]
++.endm
++
++.macro clearbits offset bits
++	movw r7, #\bits
++	ldr r5, [r4, #\offset << 1]
++	bic r5, r5, r7
++	str r5, [r4, #\offset << 1]
++.endm
++
++.macro sendr6
++	str	r6, [r1]
++	delay
++.endm
++
++.macro putch ch
++	ldr	r6, =\ch
++	sendr6
++.endm
++
++.macro newline
++	putch	'\n'
++	putch	'\r'
++.endm
++
++.macro pollbit offset bit
++2:
++	ldr	r5, [r4, #\offset << 1]
++	and	r5, r5, #\bit
++	cmp	r5, #\bit
++	bne	2b
++.endm
++
++.macro checkdigit what ascii
++	ldr	r6, =\ascii
++	cmp	r8, #\what
++	beq	4f
++.endm
++
++.macro printhexdigit
++	checkdigit 0 '0'
++	checkdigit 1 '1'
++	checkdigit 2 '2'
++	checkdigit 3 '3'
++	checkdigit 4 '4'
++	checkdigit 5 '5'
++	checkdigit 6 '6'
++	checkdigit 7 '7'
++	checkdigit 8 '8'
++	checkdigit 9 '9'
++	checkdigit 10 'a'
++	checkdigit 11 'b'
++	checkdigit 12 'c'
++	checkdigit 13 'd'
++	checkdigit 14 'e'
++	checkdigit 15 'f'
++	ldr        r6, ='?'
++4:
++	sendr6
++.endm
++
++.macro printr9
++	ldr	r7,=16
++5:
++	subs	r7, #4
++	lsr	r8, r9, r7
++	and	r8, r8, #0xf
++	printhexdigit
++	cmp	r7, #0
++	bne	5b
++	newline
++.endm
++
++.macro printword offset
++	ldr	r9, [r4, #\offset]
++	printr9
++.endm
++
++
++
++.macro enter_selfrefresh
++	// First block all access except one in group 0, cpu?
++	// miu-2
++	setbank		PMINFO_BANK_MIU_DIG
++	setword_defuq	MIU_DIG_GROUP0_REQ_MASK, 0xfffe
++	setword_defuq	MIU_DIG_GROUP1_REQ_MASK, 0xffff
++	setword_defuq	MIU_DIG_GROUP2_REQ_MASK, 0xffff
++	setword_defuq	MIU_DIG_GROUP3_REQ_MASK, 0xffff
++	// miu-1
++	setbank		PMINFO_BANK_MIU_DIG1
++	setword_defuq	0xc, 0xffff
++	setword_defuq	0x4c, 0xffff
++	// wait for everything to finish
++	delay
++
++	// miu-2
++	setbank		PMINFO_BANK_MIU_DIG
++	// single command mode register
++	setword_defuq	MIU_DIG_MRX, 0x0400
++	// turn off auto refresh and ODT
++	setbits		MIU_DIG_CNTRL0, MIU_DIG_CNTRL0_REFRESH_OFF
++	clearbits	MIU_DIG_CNTRL0, MIU_DIG_CNTRL0_ODT
++
++	// trigger all banks precharge to put the ddr2 back into idle
++	// clear command and auto init
++	clearbits 	MIU_DIG_CNTRL0, MIU_DIG_CNTRL0_CMD_RAS | \
++					MIU_DIG_CNTRL0_CMD_CAS | \
++					MIU_DIG_CNTRL0_CMD_WE | \
++					MIU_DIG_CNTRL0_CMD_ISSUE | \
++					MIU_DIG_CNTRL0_INIT_MIU
++	// cas high trigger command
++	setbits		MIU_DIG_CNTRL0, MIU_DIG_CNTRL0_CMD_CAS | \
++		      			MIU_DIG_CNTRL0_CMD_ISSUE
++	// wait for command to complete
++	pollbit		MIU_DIG_CNTRL0, MIU_DIG_CNTRL0_CMD_DONE
++	// clear command issue and casz
++	clearbits	MIU_DIG_CNTRL0, MIU_DIG_CNTRL0_CMD_CAS | \
++					MIU_DIG_CNTRL0_CMD_ISSUE
++	// we# high
++	setbits		MIU_DIG_CNTRL0, MIU_DIG_CNTRL0_CMD_WE | \
++					MIU_DIG_CNTRL0_CMD_ISSUE
++	// wait for command to complete
++	pollbit		MIU_DIG_CNTRL0, MIU_DIG_CNTRL0_CMD_DONE
++	// clear command issue and we
++	clearbits	MIU_DIG_CNTRL0, MIU_DIG_CNTRL0_CMD_WE | \
++					MIU_DIG_CNTRL0_CMD_ISSUE
++	// mask all requests
++	setword_defuq	MIU_DIG_GROUP0_REQ_MASK, 0xffff
++	// set self refresh
++	setbits		MIU_DIG_CNTRL0, MIU_DIG_CNTRL0_SELF_REFRESH
++
++	// Now that the DDR is doing it's own thing disable
++	// power everything down to save energy
++
++	// miu-2
++	//setbank		0x10
++	//setbits		0x04, 0xf000 // mclk delay etc
++	// miu-0
++	//setbank		PMINFO_BANK_MIU_ANA
++	//setbits		0x00, 0x0018 // set gpio mode, output highz
++	//setword		0x54, 0xc070 // unknown
++	//setword		0x08, 0x0000 // clear rx en
++
++	// not sure what this does. causes the cpu to lock up though
++	//wriu    0x3c24 0x30    //reg_pwoff_rst0_en, reg_pwoff_rst1_en
++	//ldr r4, =0x1f007800
++	//setbyte 0x24 0x30
++.endm
++
++.macro unlock
++	// Unlock the power down stuff
++	setbank		PMINFO_PMSLEEP
++	setbyte		0x38,	MSTAR_PMSLEEP_REG70_ISOEN2GPIO4 | \
++				MSTAR_PMSLEEP_REG70_LINKWKINT2GPIO4
++	setword		0x24, 0xbabe
++	//setbyte	0x6e, 0xa5 //commented out in new sdk
++.endm
++
++.macro loadtlb bank
++	setbank	\bank
++	ldr	r5, [r4]
++.endm
++
++//This must run in SRAM
++ENTRY(msc313_suspend_imi)
++	// save the registers
++	stmfd	sp!, {r0 - r12, lr}
++	// setup r1 to point to the pm_uart
++	ldr r1, [r0, PMINFO_BANK_UART]
++
++	// make sure all of the areas we'll access are in the TLB
++	loadtlb	PMINFO_PMSLEEP
++	loadtlb	PMINFO_PMGPIO
++	loadtlb PMINFO_BANK_MIU_ANA
++	loadtlb	PMINFO_BANK_MIU_DIG
++	loadtlb	PMINFO_BANK_MIU_DIG1
++	loadtlb	PMINFO_BANK_UART
++
++	enter_selfrefresh
++	unlock
++	// Finally set pm_gpio4 to turn the lights off
++	setbank		PMINFO_PMGPIO
++	setbyte		0x08, 0x10
++
++	mov	r5, #0x1000
++waittodie:
++	subs	r5, r5, #0x1
++	bne	waittodie
++
++	ldmfd	sp!, {r0 - r12, pc}
++
++ENDPROC(msc313_suspend_imi)
++.ltorg
++
++.align 3
++ENTRY(msc313_resume_imi)
++	// setup r1 to point to the pm_uart
++	ldr r1, pm_uart
++	putch 'r'
++	ldr r4, miu_dig
++	printword MIU_DIG_CNTRL0
++
++	ldr r9, test
++	printr9
++	ldr r9, test + 0x4
++	printr9
++	ldr r9, test + 0x8
++	printr9
++	ldr r9, test + 0xc
++	printr9
++	ldr r9, test + 0x10
++	printr9
++	ldr r9, test + 0x14
++	printr9
++	ldr r9, test + 0x18
++	printr9
++	ldr r9, test + 0x1c
++	printr9
++	ldr r9, test + 0x20
++	printr9
++	ldr r9, test + 0x24
++	printr9
++
++	b cpu_resume
++
++pm_uart: .long 0x1f221000
++miu_dig: .long 0x1f202400
++test:	 .long 0xffffffff
++	 .long 0xffffffff
++	 .long 0xffffffff
++	 .long 0xffffffff
++	 .long 0xffffffff
++	 .long 0xffffffff
++	 .long 0xffffffff
++	 .long 0xffffffff
++	 .long 0xffffffff
++	 .long 0xffffffff
++ENDPROC(msc313_resume_imi)
++.ltorg
+diff --git a/arch/arm/mach-mstar/suspend-ssd20xd.S b/arch/arm/mach-mstar/suspend-ssd20xd.S
+new file mode 100644
+index 000000000..891d8943d
+--- /dev/null
++++ b/arch/arm/mach-mstar/suspend-ssd20xd.S
+@@ -0,0 +1,237 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Suspend to RAM of the SSD20xD, the part that runs from the on-chip SRAM.
++ *
++ * The DRAM goes into self refresh and the core waits for an interrupt with
++ * everything it needs still powered, so any pad can wake it up. The MSC313
++ * code instead powers the core down, and only the always-on pads end that.
++ */
++#include <linux/bits.h>
++#include <linux/linkage.h>
++#include <asm/assembler.h>
++#include <soc/mstar/miu.h>
++
++#define DIG	0x400
++#define EXTRA	0x200
++#define DIG_REG(x)	(DIG + (x))
++#define EXTRA_REG(x)	(EXTRA + (x))
++
++	.arch	armv7-a
++	.arm
++
++	.macro	wait
++	mov	r1, #0x10000
++99:	subs	r1, r1, #1
++	bne	99b
++	.endm
++
++	.macro	ctrl, val
++	movw	r1, #\val
++	str	r1, [r0, #DIG_REG(MIU_DIG_CNTRL0)]
++	dsb
++	.endm
++
++/* struct ssd20xd_sleep, in the SRAM: what is still off the stack */
++#define SLEEP_LEVEL	0x00
++#define SLEEP_MIUPLL	0x04
++#define SLEEP_DIG	0x08
++#define SLEEP_ANA00	0x0c
++#define SLEEP_ANA10	0x10
++#define SLEEP_ANAA8	0x14
++#define SLEEP_PLL	0x18
++
++#define MIUPLL_CTRL	0x04
++#define MIUPLL_CTRL_PD	0x100
++
++/* void ssd20xd_sleep_sram(void __iomem *miu, struct ssd20xd_sleep *s), interrupts off */
++	.align	3
++ENTRY(ssd20xd_sleep_sram)
++	stmfd	sp!, {r4 - r11, lr}
++	/* these reads also put the registers in the TLB */
++	ldr	r4, [r0, #DIG_REG(MIU_DIG_CNTRL0)]
++	ldr	r5, [r0, #DIG_REG(MIU_DIG_GROUP0_REQ_MASK)]
++	ldr	r6, [r0, #DIG_REG(MIU_DIG_GROUP1_REQ_MASK)]
++	ldr	r7, [r0, #DIG_REG(MIU_DIG_GROUP2_REQ_MASK)]
++	ldr	r8, [r0, #DIG_REG(MIU_DIG_GROUP3_REQ_MASK)]
++	ldr	r9, [r0, #EXTRA_REG(MIU_EXTRA_GROUP4_REQ_MASK)]
++	ldr	r10, [r0, #EXTRA_REG(MIU_EXTRA_GROUP5_REQ_MASK)]
++	ldr	r11, [r0, #DIG_REG(MIU_DIG_MRX)]
++	mov	r12, r1
++	ldr	lr, [r12, #SLEEP_MIUPLL]
++	ldr	r1, [lr, #MIUPLL_CTRL]
++	str	r1, [r12, #SLEEP_PLL]
++	ldr	r1, [r0, #DIG_REG(MIU_DIG_CONFIG0)]
++	str	r1, [r12, #SLEEP_DIG]
++	ldr	r1, [r0, #MIU_ANA_00]
++	str	r1, [r12, #SLEEP_ANA00]
++	ldr	r1, [r0, #MIU_ANA_10]
++	str	r1, [r12, #SLEEP_ANA10]
++	ldr	r1, [r0, #MIU_ANA_A8]
++	str	r1, [r12, #SLEEP_ANAA8]
++	dsb
++	isb
++
++	/* only the core may still ask for memory */
++	movw	r2, #0xffff
++	movw	r3, #0xfffe
++	str	r3, [r0, #DIG_REG(MIU_DIG_GROUP0_REQ_MASK)]
++	str	r2, [r0, #DIG_REG(MIU_DIG_GROUP1_REQ_MASK)]
++	str	r2, [r0, #DIG_REG(MIU_DIG_GROUP2_REQ_MASK)]
++	str	r2, [r0, #DIG_REG(MIU_DIG_GROUP3_REQ_MASK)]
++	str	r2, [r0, #EXTRA_REG(MIU_EXTRA_GROUP4_REQ_MASK)]
++	str	r2, [r0, #EXTRA_REG(MIU_EXTRA_GROUP5_REQ_MASK)]
++	dsb
++	wait
++
++	/* the vendor's values: refresh by hand off, precharge all, refresh */
++	movw	r1, #0x0400
++	str	r1, [r0, #DIG_REG(MIU_DIG_MRX)]
++	ctrl	0x002f
++	ctrl	0x052e
++	ctrl	0x002e
++	ctrl	0x032e
++	ctrl	0x002e
++	wait
++	str	r2, [r0, #DIG_REG(MIU_DIG_GROUP0_REQ_MASK)]
++	ctrl	0x202e
++	wait
++
++	/* level 1: the pads and the analog part of the DRAM interface off, as the vendor */
++	ldr	r3, [r12, #SLEEP_LEVEL]
++	cmp	r3, #1
++	blo	1f
++	ldr	r1, [r12, #SLEEP_DIG]
++	orr	r1, r1, #0xf000
++	str	r1, [r0, #DIG_REG(MIU_DIG_CONFIG0)]
++	ldr	r1, [r12, #SLEEP_ANA00]
++	orr	r1, r1, #0x18
++	str	r1, [r0, #MIU_ANA_00]
++	movw	r1, #0xc070
++	str	r1, [r0, #MIU_ANA_A8]
++	mov	r1, #0
++	str	r1, [r0, #MIU_ANA_10]
++	dsb
++	wait
++
++	/* level 2: its PLL too */
++	cmp	r3, #2
++	blo	1f
++	ldr	r1, [r12, #SLEEP_PLL]
++	orr	r1, r1, #MIUPLL_CTRL_PD
++	str	r1, [lr, #MIUPLL_CTRL]
++
++	/* no DRAM from the self refresh on ... */
++1:	dsb
++	wfi
++
++	cmp	r3, #2
++	blo	2f
++	ldr	r1, [r12, #SLEEP_PLL]
++	str	r1, [lr, #MIUPLL_CTRL]
++	dsb
++	/* the IPL gives it 1 ms; this is 1.3 ms at 400 MHz */
++	.rept	8
++	wait
++	.endr
++2:	cmp	r3, #1
++	blo	3f
++	ldr	r1, [r12, #SLEEP_ANA10]
++	str	r1, [r0, #MIU_ANA_10]
++	ldr	r1, [r12, #SLEEP_ANAA8]
++	str	r1, [r0, #MIU_ANA_A8]
++	ldr	r1, [r12, #SLEEP_ANA00]
++	str	r1, [r0, #MIU_ANA_00]
++	ldr	r1, [r12, #SLEEP_DIG]
++	str	r1, [r0, #DIG_REG(MIU_DIG_CONFIG0)]
++	dsb
++	wait
++	/* ... to here */
++
++3:
++	ctrl	0x002e
++	wait
++	movw	r1, #(MIU_DIG_CNTRL0_CMD_ISSUE | MIU_DIG_CNTRL0_CMD_WE | \
++		      MIU_DIG_CNTRL0_CMD_CAS | MIU_DIG_CNTRL0_CMD_RAS | \
++		      MIU_DIG_CNTRL0_SELF_REFRESH)
++	bic	r1, r4, r1
++	str	r1, [r0, #DIG_REG(MIU_DIG_CNTRL0)]
++	str	r11, [r0, #DIG_REG(MIU_DIG_MRX)]
++	dsb
++	wait
++	str	r5, [r0, #DIG_REG(MIU_DIG_GROUP0_REQ_MASK)]
++	str	r6, [r0, #DIG_REG(MIU_DIG_GROUP1_REQ_MASK)]
++	str	r7, [r0, #DIG_REG(MIU_DIG_GROUP2_REQ_MASK)]
++	str	r8, [r0, #DIG_REG(MIU_DIG_GROUP3_REQ_MASK)]
++	str	r9, [r0, #EXTRA_REG(MIU_EXTRA_GROUP4_REQ_MASK)]
++	str	r10, [r0, #EXTRA_REG(MIU_EXTRA_GROUP5_REQ_MASK)]
++	dsb
++	isb
++	ldmfd	sp!, {r4 - r11, pc}
++	.ltorg
++ENDPROC(ssd20xd_sleep_sram)
++ENTRY(ssd20xd_sleep_sram_sz)
++	.word	. - ssd20xd_sleep_sram
++
++/*
++ * void ssd20xd_park_sram(void __iomem *smpctrl, u32 *parked)
++ * The second core while it is off: as in the boot ROM, sleep until the magic
++ * number is there. Must not touch the DRAM, which may be in self refresh.
++ */
++	.align	3
++ENTRY(ssd20xd_park_sram)
++	mov	r2, #0
++	strh	r2, [r0, #0x58]
++	movw	r3, #0xbabe
++	dsb
++	str	r3, [r1]
++	dsb
++1:	wfi
++	ldrh	r2, [r0, #0x58]
++	cmp	r2, r3
++	bne	1b
++	mov	r2, #0
++	str	r2, [r1]
++	dsb
++	isb
++	bx	lr
++ENDPROC(ssd20xd_park_sram)
++ENTRY(ssd20xd_park_sram_sz)
++	.word	. - ssd20xd_park_sram
++
++/*
++ * The second core before a kexec: here by its physical address, MMU and caches
++ * off and clean (soft_restart()). Leaves the coherency with the first core and
++ * waits like the boot ROM: nothing of the old kernel is needed any more.
++ */
++	.align	3
++ENTRY(ssd20xd_rom_wait)
++	adr	r0, ssd20xd_rom_wait
++	bfc	r0, #0, #12
++	movw	r1, #0x4000			@ smpctrl
++	movt	r1, #0x1f20
++	mrc	p15, 0, r2, c1, c0, 1
++	bic	r2, r2, #(1 << 6)		@ SMP
++	mcr	p15, 0, r2, c1, c0, 1
++	isb
++	mov	r2, #0
++	strh	r2, [r1, #0x58]
++	movw	r3, #0xbabe
++	dsb
++	movw	r2, #0xff0			@ SRAM_FLAG
++	str	r3, [r0, r2]
++	dsb
++1:	mov	r2, #64
++2:	subs	r2, r2, #1
++	bne	2b
++	ldrh	r2, [r1, #0x58]
++	cmp	r2, r3
++	bne	1b
++	ldrh	r0, [r1, #0x50]
++	ldrh	r2, [r1, #0x4c]
++	orr	r0, r0, r2, lsl #16
++	dsb
++	isb
++	bx	r0
++ENDPROC(ssd20xd_rom_wait)
++ENTRY(ssd20xd_rom_wait_sz)
++	.word	. - ssd20xd_rom_wait

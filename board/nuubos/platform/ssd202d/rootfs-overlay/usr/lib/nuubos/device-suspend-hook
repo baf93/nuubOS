@@ -1,0 +1,7 @@
+#!/bin/sh
+# Nothing to do: the kernel's drivers switch everything off and on again.
+case "${1:-}" in
+	prepare|resume) exit 0 ;;
+esac
+echo "Usage: $0 {prepare|resume}" >&2
+exit 1

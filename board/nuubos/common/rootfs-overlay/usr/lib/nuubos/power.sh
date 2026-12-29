@@ -20,10 +20,13 @@ find_cpu_thermal_zone()
 	for zone in /sys/class/thermal/thermal_zone*; do
 		[ -r "$zone/type" ] || continue
 
-		if [ "$(cat "$zone/type")" = "cpu-thermal" ]; then
-			echo "$zone"
-			return 0
-		fi
+		# H700 cpu-thermal, SSD202D cpu0-thermal.
+		case "$(cat "$zone/type")" in
+			cpu-thermal|cpu0-thermal)
+				echo "$zone"
+				return 0
+				;;
+		esac
 	done
 
 	return 1
@@ -31,6 +34,9 @@ find_cpu_thermal_zone()
 
 apply_thermal_policy()
 {
+	# No tuning in platform.conf: the kernel's own governor stays.
+	[ -n "$THERMAL_K_PO" ] || return 0
+
 	TZ="$(find_cpu_thermal_zone)" || {
 		power_log "cpu-thermal zone not found" >&2
 		return 1
@@ -67,7 +73,8 @@ apply_limits()
 		return 1
 	}
 
-	[ -w "$GPU_DEVFREQ/max_freq" ] || {
+	# AUTO_GPU_MAX=0: a console without a GPU.
+	[ "$AUTO_GPU_MAX" = 0 ] || [ -w "$GPU_DEVFREQ/max_freq" ] || {
 		power_log "GPU devfreq unavailable" >&2
 		return 1
 	}
@@ -108,7 +115,7 @@ apply_limits()
 
 	echo "$CPU_MAX" > "$CPU_POLICY/scaling_max_freq" || return 1
 	echo "$CPU_MIN" > "$CPU_POLICY/scaling_min_freq" || return 1
-	echo "$GPU_MAX" > "$GPU_DEVFREQ/max_freq" || return 1
+	[ "$AUTO_GPU_MAX" = 0 ] || echo "$GPU_MAX" > "$GPU_DEVFREQ/max_freq" || return 1
 
 	return 0
 }

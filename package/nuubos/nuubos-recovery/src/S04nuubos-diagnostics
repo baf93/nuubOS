@@ -72,7 +72,7 @@ start_facts()
     grep -E '^(VERSION_ID|BUILD_ID)=' /etc/os-release 2>/dev/null
     echo "model=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null)"
     # DRAM path of this start (rtc_gp6) and the time before Linux.
-    /usr/libexec/nuubos-boot-stages 2>&1
+    [ ! -x /usr/libexec/nuubos-boot-stages ] || /usr/libexec/nuubos-boot-stages 2>&1
     # AXP717 REG 20/21: power-on / power-off source of this start.
     for r in 0x00 0x20 0x21; do echo "axp717_$r=$(i2cget -f -y 0 0x34 $r 2>&1)"; done
 }
@@ -141,7 +141,7 @@ start)
     cat /proc/partitions > "$DIR/boot/03-partitions.txt" 2>&1
     dmesg > "$DIR/boot/04-dmesg-early.txt" 2>&1
     # The time before Linux (bootloader, DRAM init): read before any sleep.
-    /usr/libexec/nuubos-boot-stages > "$DIR/boot/00-before-linux.txt" 2>&1
+    [ ! -x /usr/libexec/nuubos-boot-stages ] || /usr/libexec/nuubos-boot-stages > "$DIR/boot/00-before-linux.txt" 2>&1
     # Power supplies and the AXP717 status registers (REG 00 battery
     # present, REG 20 power-on source): what the charge screen decides on.
     {

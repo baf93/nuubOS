@@ -31,9 +31,11 @@ show_status()
 	echo "game_cpu_max=$(cat "$GAME_CPU_MAX_FILE" 2>/dev/null || echo 0)"
 	echo "effective_cpu_max=$(cat "$CPU_POLICY/scaling_max_freq")"
 
-	echo "gpu_governor=$(cat "$GPU_DEVFREQ/governor")"
-	echo "profile_gpu_max=$PROFILE_GPU_MAX"
-	echo "effective_gpu_max=$(cat "$GPU_DEVFREQ/max_freq")"
+	if [ "$AUTO_GPU_MAX" != 0 ]; then
+		echo "gpu_governor=$(cat "$GPU_DEVFREQ/governor")"
+		echo "profile_gpu_max=$PROFILE_GPU_MAX"
+		echo "effective_gpu_max=$(cat "$GPU_DEVFREQ/max_freq")"
+	fi
 
 	CPU_CDEV=""
 	GPU_CDEV=""

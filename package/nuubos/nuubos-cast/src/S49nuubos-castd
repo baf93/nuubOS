@@ -6,6 +6,12 @@ DAEMON=/usr/sbin/nuubos-castd
 PIDFILE=/run/nuubos/castd.pid
 SOCKET=/run/nuubos/castd.sock
 
+# HAS_CAST=0 in platform.conf: too slow for it, and no casting rows without
+# the daemon.
+if [ "${1:-}" != stop ] && grep -qs '^HAS_CAST=0' /usr/lib/nuubos/platform.conf; then
+    exit 0
+fi
+
 castd_running()
 {
     [ -r "$PIDFILE" ] || return 1

@@ -1,0 +1,96 @@
+#!/bin/sh
+# init of the small test system: checks the base and prints one line for each result
+export PATH=/bin:/sbin
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs dev /dev 2>/dev/null; mount -t tmpfs tmp /tmp
+ok() { n=$1; shift; if "$@" >/tmp/o 2>&1; then echo "T PASS $n"; else echo "T FAIL $n: $(tail -1 /tmp/o)"; fi; }
+echo "T START $(uname -r) up $(cut -d' ' -f1 /proc/uptime)"
+# started from the card by the stock system: up, so no failed start; then once more by ourselves, without the stock system
+if grep -q test=boot /proc/cmdline; then
+	mount -t vfat /dev/mmcblk0p1 /mnt; echo "T INFO tries $(cat /mnt/nuubos/tries)"; rm -f /mnt/nuubos/tries; sync
+	if ! grep -q again /proc/cmdline; then
+		dd if=/dev/urandom bs=1k count=400 2>/dev/null | dd of=/dev/dsp bs=1k 2>/dev/null &
+		cat /screen-$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size).raw > /dev/fb0
+		echo 1000000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq
+		C=/mnt B= CONSOLE=miyoo-mini-flip; . /mnt/nuubos/slot.sh; slot_kernel a /tmp/zImage
+		nbkexec /tmp/zImage "$(cat /proc/cmdline | tr -d "\n") again" && echo "T PASS kexec-load" && umount /mnt && nbkexec go
+		echo "T FAIL kexec"; echo "T END"; sleep 1000
+	fi
+	umount /mnt; echo "T PASS kexec-start, cores $(grep -c ^processor /proc/cpuinfo)"
+fi
+if grep -q test=ge /proc/cmdline; then
+	mount -t vfat /dev/mmcblk0p1 /mnt; mkdir -p /mnt/ge; cd /mnt/ge; getest 3; n=$?; cd /; sync; umount /mnt; [ $n = 0 ] && echo "T PASS ge" || echo "T FAIL ge"; echo "T END"; sleep 1000
+fi
+grep -q test=measure /proc/cmdline && . /misure.sh
+grep -q test=giorno /proc/cmdline && . /giorno.sh
+# only the sleep test: kernel argument test=sleep, state to try in sleep=
+if grep -q test=sleep /proc/cmdline; then
+	st=$(sed 's/.* sleep=\([a-z]*\).*/\1/' /proc/cmdline); dmesg -n 7
+	mount -t debugfs d /sys/kernel/debug
+	for d in /sys/class/input/event*; do grep -q lid $d/device/name && l=/dev/input/${d##*/}; done
+	echo "T INFO lid $l wakeup $(cat $(dirname $(readlink -f /sys/class/input/${l##*/}/device))/../power/wakeup 2>&1) states: $(cat /sys/power/state) mem: $(cat /sys/power/mem_sleep)"
+	wk() { echo "T INFO woken by $(grep "^ *$(cat /sys/power/pm_wakeup_irq):" /proc/interrupts | tr -s ' ')"; }
+	cat $l > /tmp/lid & sleep 2
+	# an event after wakeup_count was read stops the sleep (a lid opened while falling asleep)
+	zz() { echo $wc > /sys/power/wakeup_count && echo $st > /sys/power/state; }
+	for n in 1 2; do
+		o=$(wc -c < /tmp/lid); [ $n = 1 ] && grep -E "sar|lid" /proc/interrupts; echo "T LID"; i=0; while [ $(wc -c < /tmp/lid) = $o ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; a=$(cut -d. -f1 /proc/uptime); c=$(wc -c < /tmp/lid); wc=$(cat /sys/power/wakeup_count)
+		zz 2>/tmp/zz; r=$?; grep -q busy /tmp/zz && { echo "T INFO sleep $n stopped by an event, as it should"; r=0; }
+		sleep 1; echo "T INFO sleep $n: result $r, $(($(cut -d. -f1 /proc/uptime) - a)) s, lid bytes $c -> $(wc -c < /tmp/lid)"
+		[ $r = 0 ] && [ $c -gt 0 ] && [ $(wc -c < /tmp/lid) -gt $c ] && echo "T PASS sleep-lid $n" || echo "T FAIL sleep-lid $n"
+		wk
+		sleep 2
+	done
+	c=$(wc -c < /tmp/lid); grep -E "sar|lid" /proc/interrupts; wc=$(cat /sys/power/wakeup_count); echo "T PWR"; zz; r=$?
+	wk; w=$(cat /sys/power/pm_wakeup_irq); sleep 1; [ $r = 0 ] && [ $(wc -c < /tmp/lid) = $c ] && grep -q "^ *$w:.*sar-wakeup-pad" /proc/interrupts && echo "T PASS sleep-power" || echo "T FAIL sleep-power"
+	for f in success fail failed_freeze failed_suspend failed_suspend_noirq last_failed_dev last_failed_step; do echo "T INFO $f $(cat /sys/power/suspend_stats/$f)"; done
+	cat /screen-$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size).raw > /dev/fb0; echo "T READY"; sleep 2
+	mkdir -p /tmp/f; mount -t vfat /dev/mmcblk0p1 /mnt && ls /mnt >/dev/null && echo "T PASS card-after-sleep"
+	[ -b /dev/sda ] && dd if=/dev/sda of=/dev/null bs=64k count=16 2>/dev/null && echo "T PASS usb-after-sleep" || echo "T FAIL usb-after-sleep"
+	dd if=/dev/urandom bs=1k count=200 2>/dev/null | timeout 8 dd of=/dev/dsp bs=1k 2>/tmp/dsp; grep -q "200+0 records out" /tmp/dsp && echo "T PASS sound-after-sleep" || echo "T FAIL sound-after-sleep $(tr "\n" " " < /tmp/dsp)"
+	echo "T INFO rails $(cd /sys/class/regulator; for r in regulator.*; do echo "$(cat $r/name)=$(cat $r/state 2>/dev/null)"; done | tr "\n" " ")"
+	echo "T END"; poweroff -f
+fi
+ok cpus sh -c '[ $(grep -c ^processor /proc/cpuinfo) = 2 ]'
+fat() { mount -t vfat /dev/mmcblk0p1 /mnt && dd if=/dev/urandom of=/tmp/r bs=64k count=16 && cp /tmp/r /mnt/r.bin && sync && umount /mnt && mount -t vfat /dev/mmcblk0p1 /mnt && cmp /tmp/r /mnt/r.bin && rm /mnt/r.bin; }
+ok sd-fat-write fat
+zr() { echo 48M > /sys/block/zram0/disksize && mkswap /dev/zram0 && swapon /dev/zram0 && grep zram0 /proc/swaps; }
+ok zram-swap zr
+ov() { mkdir -p /tmp/u /tmp/w /tmp/m && mount -t overlay o -o lowerdir=/bin,upperdir=/tmp/u,workdir=/tmp/w /tmp/m && touch /tmp/m/x && [ -e /tmp/u/x ]; }
+ok overlay ov
+fb() { [ "$(cat /sys/class/graphics/fb0/virtual_size)" ] && cat /screen-$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size).raw > /dev/fb0; }
+echo 0 > /sys/class/vtconsole/vtcon1/bind 2>/dev/null
+echo "T INFO fb $(cat /sys/class/graphics/fb0/virtual_size /sys/class/graphics/fb0/bits_per_pixel /sys/class/graphics/fb0/stride | tr '\n' ' ')"
+ok screen fb
+echo "T INFO input $(grep ^N: /proc/bus/input/devices | cut -d'"' -f2 | tr '\n' ',')"
+echo "T INFO sound $(tail -n +1 /proc/asound/cards | head -1)"
+echo "T INFO power $(ls /sys/class/power_supply | tr '\n' ' ')  sleep: $(cat /sys/power/state)  cpufreq: $(ls /sys/devices/system/cpu/cpufreq | tr '\n' ' ')"
+echo "T INFO $(grep -E 'MemTotal|MemAvail|CmaTotal' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
+mount -t debugfs d /sys/kernel/debug; echo "T INFO deferred $(tr "\n\t" "; " < /sys/kernel/debug/devices_deferred)"
+echo "T INFO platform $(ls /sys/bus/platform/devices | grep -i axp | tr "\n" " ") bound: $(ls /sys/bus/platform/drivers | grep -i axp | tr "\n" " ")"
+for i in /sys/class/power_supply/*/; do echo "T INFO battery $(cd $i; for f in status capacity voltage_now current_now present; do echo "$f=$(cat $f 2>&1)"; done | tr "\n" " ")"; done
+echo "T INFO backlight $(cat /sys/class/backlight/*/brightness /sys/class/backlight/*/max_brightness | tr "\n" " ") pwm: $(grep -A3 "pwm-0 " /sys/kernel/debug/pwm | tr "\n" " " | cut -c1-140)"
+freq() { p=/sys/devices/system/cpu/cpufreq/policy0; echo performance > $p/scaling_governor; m=$(tr " " "\n" < $p/scaling_available_frequencies | sort -n | tail -1); echo "T INFO freqs $(cat $p/scaling_available_frequencies)"; for f in $(cat $p/scaling_available_frequencies); do echo $f > $p/scaling_max_freq; sleep 0.3; echo "T INFO set $f vcc $(cat $(grep -l vcc_core /sys/class/regulator/*/name | sed s/name/microvolts/) 2>/dev/null) clk $(cat /sys/kernel/debug/clk/*cpupll*/clk_rate 2>/dev/null)"; done; echo $m > $p/scaling_max_freq; echo ondemand > $p/scaling_governor; }
+freq 2>&1 | head -12
+echo "T INFO temp $(cat /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/temp /sys/class/thermal/cooling_device*/max_state 2>&1 | tr "\n" " ") leds $(ls /sys/class/leds | tr "\n" " ")"
+amp() { grep -iE "enable" /sys/kernel/debug/gpio | grep -v "^gpiochip" | tr -s " " | tr "\n" ";"; }
+spk() { echo "$(amp | grep -o "ttl25[^;]*") $(cat /sys/kernel/debug/asoc/*/*/dapm/Speaker /sys/kernel/debug/asoc/*/dapm/Speaker 2>/dev/null | head -1)"; }
+swbits() { for d in /sys/class/input/input*; do grep -q Jack $d/name && echo $d; done; }
+echo "T INFO jack $(cat $(swbits)/capabilities/sw)"
+( cat /dev/urandom | timeout 14 dd of=/dev/dsp bs=1k 2>/tmp/dsp ) & sleep 3; A=$(spk); echo "T HP"; sleep 3; B=$(spk); sleep 2; C=$(spk); wait; sleep 6; D=$(spk)
+echo "T INFO amp playing [$A] headphones [$B] out again [$C] silent [$D]"
+hp() { echo "$A" | grep -q "out hi" && echo "$B" | grep -q "out lo" && echo "$C" | grep -q "out hi" && echo "$D" | grep -q "out lo"; }
+# only the Flip has an amplifier that Linux switches
+if [ -d /proc/device-tree/audio-amplifier ]; then ok amplifier hp; else echo "T INFO no amplifier to switch"; fi
+dmesg | grep -iE "bach|asoc|jack|opp|cpufreq|thermal" | head -12 | sed "s/^/T LOG /"
+bl() { echo 4 > /sys/class/graphics/fb0/blank && sleep 1 && echo 0 > /sys/class/graphics/fb0/blank && sleep 1; }
+dmesg -c >/dev/null 2>&1; ok blank-unblank bl; dmesg | grep -iE "dsi|panel|time|error" | sort | uniq -c | head -12 | sed "s/^/T LOG /"; fb
+us() { mkdir -p /tmp/us && mount -t vfat /dev/sda /tmp/us && grep nuubos-usb /tmp/us/u.txt && dd if=/dev/urandom of=/tmp/r2 bs=64k count=32 && cp /tmp/r2 /tmp/us/r2 && umount /tmp/us && echo 3 > /proc/sys/vm/drop_caches && mount -t vfat /dev/sda /tmp/us && cmp /tmp/r2 /tmp/us/r2 && umount /tmp/us; }
+ok usb-host us; echo "T INFO usb $(cat /sys/bus/usb/devices/*/speed | tr "\n" " ") $(cat /sys/bus/usb/devices/*/product | tr "\n" ",")"; dmesg | grep -iE "ehci|usb 1" | tail -12 | sed "s/^/T LOG /"
+# the switch of the Wi-Fi's supply (nuubos wifi-power), here with a disk on that port
+mkdir -p /run/nuubos
+wp() { wifi-power off && sleep 1 && [ ! -b /dev/sda ] && grep -h . /sys/class/regulator/*/state | sort | uniq -c > /tmp/r0 && wifi-power off && wifi-power on && sleep 6 && [ -b /dev/sda ] && wifi-power on && [ "$(cat /sys/class/regulator/*/state | grep -c enabled)" -gt "$(awk '/enabled/{print $1}' /tmp/r0)" ]; }
+ok wifi-power wp; echo "T INFO wifi-port $(cat /run/nuubos/wifi-port) off:$(cat /tmp/r0 | tr "\n" " ") on:$(cat /sys/class/regulator/*/state | sort | uniq -c | tr "\n" " ")"
+echo "T READY"
+for d in /sys/class/input/event*; do grep -q gpio-keys-gamepad $d/device/name && e=/dev/input/${d##*/}; done
+( timeout 15 dd if=$e bs=16 count=2 2>/dev/null | wc -c > /tmp/k ); [ "$(cat /tmp/k)" -ge 16 ] && echo "T PASS button" || echo "T FAIL button"
+sync; echo "T END"; poweroff -f

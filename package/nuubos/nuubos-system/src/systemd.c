@@ -107,6 +107,7 @@ struct config_state {
 
 struct runtime_state {
     struct config_state cfg;
+    bool no_hypersleep;         /* no such sleep here (nuubos-capabilities): every sleep is the quick one */
     bool lid_deep;              /* the lid has been closed past LID_DEEP_AFTER_S */
     enum profile_mode effective_profile;
     int battery_percent;
@@ -594,15 +595,38 @@ static int connect_unix(const char *path)
  * have been lid-woken at all. Kept as one formula so the two can't drift
  * out of sync.
  */
-static bool sleep_is_hyper(const struct runtime_state *st, bool by_lid)
+static bool hyper_on(const struct runtime_state *st)
 {
-    return st->cfg.hypersleep && !(by_lid && st->cfg.lid_wake && !st->lid_deep);
+    return st->cfg.hypersleep && !st->no_hypersleep;
 }
 
-static int run_suspend(const struct runtime_state *st, bool by_lid)
+static bool sleep_is_hyper(const struct runtime_state *st, bool by_lid)
+{
+    return hyper_on(st) && !(by_lid && st->cfg.lid_wake && !st->lid_deep);
+}
+
+static void refresh_lid(struct runtime_state *st);
+
+/*
+ * A lid opened while the console falls asleep: its interrupt comes before
+ * the kernel arms it as a wake source, and the console stayed asleep with
+ * the lid open. The count of wake events is read first, then the lid;
+ * nuubos-suspend gives the count back to the kernel, which refuses to sleep
+ * after any later event. 0 without sleeping is a normal wake for lid_sleep().
+ */
+static int run_suspend(struct runtime_state *st, bool by_lid)
 {
     bool hyper = sleep_is_hyper(st, by_lid);
-    char *argv[]={"/usr/sbin/nuubos-suspend", hyper ? "hypersleep" : "quick",NULL};
+    char count[32] = "";
+    char *argv[]={"/usr/sbin/nuubos-suspend", hyper ? "hypersleep" : "quick",NULL,NULL};
+
+    if (by_lid && !hyper) {
+        if (read_text_file("/sys/power/wakeup_count", count, sizeof(count)) == 0 && count[0])
+            argv[2] = count;
+        refresh_lid(st);
+        if (!st->lid_closed)
+            return 0;
+    }
     return run_argv(argv);
 }
 
@@ -877,7 +901,7 @@ static bool hdmi_active(void)
  * every power-key wake from a lid-close HyperSleep was mislabeled "lid"
  * just because the lid was open afterward, with no check of what
  * actually caused it). */
-/* The SoC RTC (sun6i-rtc: the PCF8563 has no interrupt wired) wakes the
+/* The SoC RTC (sun6i-rtc, msc313-rtc: the PCF8563 has no interrupt wired) wakes the
  * console after `seconds`; 0 clears the alarm. False without such an RTC. */
 static bool set_wake_alarm(long long seconds)
 {
@@ -894,7 +918,7 @@ static bool set_wake_alarm(long long seconds)
         if (strncmp(e->d_name, "rtc", 3) != 0)
             continue;
         snprintf(path, sizeof(path), RTC_CLASS_DIR "/%s/name", e->d_name);
-        if (read_text_file(path, name, sizeof(name)) != 0 || !strstr(name, "sun6i"))
+        if (read_text_file(path, name, sizeof(name)) != 0 || (!strstr(name, "sun6i") && !strstr(name, "msc313")))
             continue;
         snprintf(path, sizeof(path), RTC_CLASS_DIR "/%s/wakealarm", e->d_name);
         /* A set alarm must be cleared before another is written. */
@@ -1020,7 +1044,7 @@ static void lid_sleep(struct runtime_state *st)
         bool was_hyper = sleep_is_hyper(st, true);
         /* A quick lid sleep while HyperSleep is on: an alarm at the
          * deadline (CLOCK_BOOTTIME counts the sleep), then HyperSleep. */
-        bool alarm = !was_hyper && st->cfg.hypersleep &&
+        bool alarm = !was_hyper && hyper_on(st) &&
                      set_wake_alarm(((deep_at - boottime_ms()) / 1000) + 1);
 
         enter_sleep_mode(st, true);
@@ -1108,7 +1132,8 @@ static long long read_temp_millic(const char *type)
         long long v;
         snprintf(p,sizeof(p),"/sys/class/thermal/thermal_zone%d/type",i);
         if (read_text_file(p,t,sizeof(t))!=0) continue;
-        if (strcmp(t,type)) continue;
+        /* H700 cpu-thermal, SSD202D cpu0-thermal. */
+        if (strcmp(t,type) && !(!strcmp(type,"cpu-thermal") && !strcmp(t,"cpu0-thermal"))) continue;
         snprintf(p,sizeof(p),"/sys/class/thermal/thermal_zone%d/temp",i);
         if (read_int_file(p,&v)==0) return v;
     }
@@ -1944,6 +1969,12 @@ int main(void)
     for(int i=0;i<MAX_CLIENTS;i++)clients[i].fd=-1;
     mkdir("/run/nuubos",0755);
     load_config(&st.cfg);
+    {
+        char caps[512] = "";
+
+        (void)read_text_file("/run/nuubos/capabilities", caps, sizeof(caps));
+        st.no_hypersleep = strstr(caps, "hypersleep=0") != NULL;
+    }
     st.charge_threshold=-1;
     st.hdmi_5v_on=-1;
     st.hdmi_mute=false;
