@@ -25,8 +25,9 @@
 #
 # Placement (GitHub #26): other systems keep every BIOS file in the root of
 # their bios folder. A file expected in a subfolder (dc/dc_boot.bin,
-# fbneo/neogeo.zip...) that is missing there but present in the root with
-# the same name is copied into place (copied, not moved: a root file can
+# fbneo/neogeo.zip...) that is missing there but present in the root, or in
+# a folder in between (vice/ for vice/C64/), with the same name is copied
+# into place (copied, not moved: a root file can
 # serve another core too, e.g. neogeo.zip), when its MD5 matches the
 # reference or there is none.
 
@@ -169,13 +170,17 @@ while IFS="$US" read -r kind sys path req md5 desc; do
     [ "$kind" = F ] || continue
     case "$path" in
         */*)
-            root="$BIOS_DIR/${path##*/}"
-            if [ ! -f "$BIOS_DIR/$path" ] && [ -f "$root" ] &&
-               { [ -z "$md5" ] || case ",$md5," in *",$(md5sum < "$root" | cut -d' ' -f1),"*) true ;; *) false ;; esac; }; then
+            # The folders above its own, nearest first, then the root.
+            up="${path%/*}"
+            while [ ! -f "$BIOS_DIR/$path" ] && [ -n "$up" ]; do
+                case "$up" in */*) up="${up%/*}" ;; *) up="" ;; esac
+                from="$BIOS_DIR/${up:+$up/}${path##*/}"
+                [ -f "$from" ] || continue
+                [ -z "$md5" ] || case ",$md5," in *",$(md5sum < "$from" | cut -d' ' -f1),"*) ;; *) continue ;; esac
                 mkdir -p "$BIOS_DIR/${path%/*}" &&
-                    cp "$root" "$BIOS_DIR/$path.part" && sync &&
+                    cp "$from" "$BIOS_DIR/$path.part" && sync &&
                     mv "$BIOS_DIR/$path.part" "$BIOS_DIR/$path"
-            fi
+            done
             ;;
     esac
     [ -f "$BIOS_DIR/$path" ] || continue

@@ -1681,7 +1681,13 @@ sys.exit(0)
     os.makedirs(ud + '/users/' + user + '/states/pico8', exist_ok=True)
     open(ud + '/users/' + user + '/states/pico8/Native.p8.state', 'w').write('old')
     cmd('emud.sock', 'SET\tretroarch_menu\t1')
+    # Controls (Discord, 2026-12-29: "can't change controls on native pico 8").
+    p8_remap = lambda: [l for l in p8_input if l.startswith('REMAP')][-1:]
+    check('native controls set', cmd('emud.sock', 'SYSTEM_SET\tpico8\tremap_face_west\tmenu_confirm').startswith('OK')
+          and cmd('emud.sock', 'GAME_SET\t%s\tpico8\tremap_face_north\tmenu_back' % p8).startswith('OK'))
     check('native launch', cmd('emud.sock', 'LAUNCH\t%s\tnew' % p8).startswith('OK'))
+    check('native game gets its controls',
+          wait(lambda: p8_remap() == ['REMAP face_north:menu_back,face_west:menu_confirm']))
     runinfo = p8home + '/pico8-run.json'
     check('native process started', wait(lambda: os.path.exists(runinfo)))
     st = cmd('emud.sock', 'STATUS')
@@ -1774,6 +1780,7 @@ sys.exit(0)
     cover_old = ud + '/library/covers/pico8/SploreOld-501.p8.png'
     check('splore launch', cmd('emud.sock', 'SPLORE').startswith('OK')
           and wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS')))
+    check('splore gets the controls of the system', wait(lambda: p8_remap() == ['REMAP face_west:menu_confirm']))
     check('splore process started', wait(lambda: '-splore' in json.load(open(runinfo))['argv']))
     check('splore start syncs cached carts to library',
           wait(lambda: os.path.exists(ud + '/roms/pico8/SploreOld-501.p8.png')
