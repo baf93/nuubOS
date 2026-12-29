@@ -210,6 +210,14 @@ The console has no serial port, so the small system must speak on the screen: `t
 - Kernel driver of the plane (`mstar_gop.c`): it left a plane lit when taken off the screen, had no XRGB8888 (Home's format), said yes to scaling it does not do, ignored which part of the picture was asked for. To check on a console: that its per-pixel alpha is really ignored (the vendor sets a constant 255), or Home may come out transparent.
 - To measure as soon as it builds: RAM with PipeWire and Home (98 MB free after the start of the small system).
 
+## First Buildroot build (2026-12-29, running)
+- `NUUBOS_PLATFORM=miniflip ./scripts/compile.sh -k` in the usual Docker command, in this worktree's own `output/miniflip`. `-k`: goes on with what does not depend on a failed package.
+- Fixed in shared files, the H700 asks for the same as before: headers' series 7.2 instead of 7.1 (a from-scratch H700 build stopped there too); Mesa, SDL2 Wayland and BlueZ only with a GPU or Bluetooth; libvpx for armv7; `gameturn.c` without EGL headers.
+- Downloads that were 64 bit only: Tailscale (`arm`); emulators from the libretro buildbot (its armhf and armv7 builds stopped in November 2020: "Get More Emulators" and RetroArch's own downloader are not offered on 32 bit). `core-check.h` read 64-bit ELF files only.
+- Casting (user, 2026-12-29): not in the first nightly for the Flip, the menu entry is hidden there. Then two things: (1) Google Cast for light systems only, by encoding the game's own small picture (GBA 240x160) in VP8 and letting the TV enlarge it, after measuring it on the console; (2) photos, music and video files sent to the TV, for every console, with the 1.2 work on the system apps. Not planned: the picture in a browser. No Miracast: Cisco's 32-bit OpenH264 has the soft-float ABI, our glibc refuses to load it.
+- Open: `BR2_TIME_BITS_64` is off, so 32-bit programs' clock ends in 2038. Turning it on rebuilds every target package: at the next Buildroot version.
+- To check in the built files, a build does not fail for it: PCSX ReARMed and PicoDrive must use their ARM dynamic recompilers and NEON.
+
 ## The 2D engine (GE; written 2026-12-29, not tried on a console)
 - There is no 3D GPU, but the 2D engine copies and stretches (RGB565, X/ARGB8888) through `/dev/mstar-ge`, buffers as dma-buf. Use: a game's small picture, alone on the display, goes to the panel's size without the CPU (`engine2d.c`, called by `by_engine()` in `screenflat.c`). With the menu over it, or when the engine refuses, the CPU as before.
 - On only with `DISPLAY_2D_ENGINE=1` in `platform.conf`; 0 until day one has shown that it is faster and the picture is right. `getest` (step `disegno-2d` of the measuring script) times CPU and engine, compares every pixel and leaves both pictures on the card. Whether the engine filters or takes the nearest pixel is not known: "same" may be low and the picture still good.

@@ -3,7 +3,7 @@
  * nuubos-tailscale-get — downloads Tailscale's daemon for nuubos-tsd.
  *
  * Tailscale is not part of the nuubOS image: the user asks for it, and this
- * helper fetches the current stable arm64 build from Tailscale's own package
+ * helper fetches the current stable build (arm64, arm on 32 bit) from Tailscale's own package
  * server (the static binaries Tailscale publishes for any Linux), keeping
  * only tailscaled (nuubos-tsd talks to it through its local API; the
  * tailscale command line is not needed).
@@ -49,7 +49,11 @@
 #ifndef PKGS_PROTOCOLS
 #define PKGS_PROTOCOLS "https"
 #endif
+#ifdef __arm__
+#define ARCH "arm"
+#else
 #define ARCH "arm64"
+#endif
 #define MEMBER "tailscaled"
 /* tailscaled is ~40 MB; keep a margin. */
 #define MIN_FREE_BYTES (128ULL * 1024 * 1024)

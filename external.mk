@@ -34,9 +34,9 @@ PIPEWIRE_CONF_OPTS += -Dffmpeg=disabled -Dpw-cat-ffmpeg=disabled
 
 # libvpx (screen casting, VP8 encoder): Buildroot configures
 # --target=generic-gnu, i.e. plain C without NEON, several times slower on
-# the Cortex-A53. libvpx keeps the first --target it sees, but a preset
+# the consoles' Cortex-A53 and A7. libvpx keeps the first --target it sees, but a preset
 # "toolchain" variable wins over it.
-LIBVPX_CONF_ENV += toolchain=arm64-linux-gcc
+LIBVPX_CONF_ENV += toolchain=$(if $(BR2_aarch64),arm64,armv7)-linux-gcc
 LIBVPX_CONF_OPTS += --enable-realtime-only
 
 # libplacebo (mpv, EPIC-028): no Vulkan/GLSL compiler on H700; mpv presents

@@ -356,6 +356,10 @@ static bool core_installed(const char *core)
 	return file_exists(path);
 }
 
+/* The buildbot's 32-bit cores stopped in 2020 (checked 2026-12-29): a 32-bit
+ * console has the ones of the image, which are current. */
+static const bool buildbot_current = sizeof(void *) == 8;
+
 static int cmd_cores(const char *system)
 {
 	char dbs[1024];
@@ -364,7 +368,7 @@ static int cmd_cores(const char *system)
 	FILE *fp;
 
 	system_databases(system, dbs, sizeof(dbs));
-	if (!dbs[0]) {
+	if (!dbs[0] || !buildbot_current) {
 		printf("end=1\n");
 		return 0;
 	}
@@ -421,7 +425,7 @@ static int cmd_install(const char *core)
 	char dest[PATH_MAX];
 	const char *error;
 
-	if (!valid_core(core) || core_unsupported(core))
+	if (!valid_core(core) || core_unsupported(core) || !buildbot_current)
 		return fail("invalid");
 	if (core_installed(core)) {
 		printf(as_job ? "@result installed\n" : "OK installed\n");

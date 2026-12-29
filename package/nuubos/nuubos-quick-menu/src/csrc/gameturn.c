@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "gameturn.h"
+#if __has_include(<EGL/egl.h>)
 #include <dlfcn.h>
 #include <drm_fourcc.h>
 #include <errno.h>
@@ -167,3 +168,12 @@ void turn_forget(unsigned *tex)
 	if (state > 0 && *tex) glDeleteTextures_(1, tex);
 	*tex = 0;
 }
+#else	/* a console without a 3D GPU (Mini Flip): nothing here to turn with */
+bool turn_target(int w, int h, int *fd, uint32_t *stride, unsigned *tex)
+{
+	(void)w; (void)h; (void)fd; (void)stride; (void)tex;
+	return false;
+}
+bool turn_picture(const struct turn_job *j) { (void)j; return false; }
+void turn_forget(unsigned *tex) { (void)tex; }
+#endif

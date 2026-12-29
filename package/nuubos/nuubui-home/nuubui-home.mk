@@ -33,8 +33,10 @@ define NUUBUI_HOME_COPY_QUICK_MENU
 endef
 NUUBUI_HOME_POST_RSYNC_HOOKS += NUUBUI_HOME_COPY_QUICK_MENU
 
-# csrc/ (the small compositor); mesa3d for its headers only.
-NUUBUI_HOME_DEPENDENCIES += host-python3 libdrm libxkbcommon mesa3d wayland
+# csrc/ (the small compositor); mesa3d for its headers only, on a console
+# with a 3D GPU.
+NUUBUI_HOME_DEPENDENCIES += host-python3 libdrm libxkbcommon wayland \
+	$(if $(BR2_PACKAGE_MESA3D),mesa3d)
 define NUUBUI_HOME_INSTALL_NOTICES
 	$(call NUUBOS_CARGO_NOTICES,nuubui-home,$(@D))
 endef
