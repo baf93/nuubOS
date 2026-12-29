@@ -224,6 +224,8 @@ The console has no serial port, so the small system must speak on the screen: `t
 - **Sleep in the full system** (QEMU): "Sleep After" put it to sleep by itself with the RAM in self refresh, the power key woke it; closing the lid put it to sleep, opening it woke it (`lifecycle.last_wake=lid`). Home came back, music too.
 - HyperSleep must never be used here: after a long time with the lid closed it leaves the lid out of the wake sources. `systemd.c` reads `hypersleep=0` from the capabilities and then only uses the quick sleep (`tests/sleep-mode.sh`).
 - Without a GPU RetroArch's menu is rgui: its letters for Asian languages are installed only there (without them a warning over each game).
+- **CPU clock** (found with the full start, 2026-12-29): cpufreq did not start. The mainline PLL driver ignores the post divider (0x1f206464), which the vendor sets to 4 below 800 MHz: started from the stock system the CPU could have run at half the speed asked for. `sstar,ssd20xd-cpupll` does it as the vendor's `ms_complex_clk.c`; 400 to 1200 MHz checked in QEMU by the registers, on a console still to be measured.
+- `sched_clock` was the chip's 32-bit timer, whose time jumped back and forth: now the ARM counter (56 bit).
 - To put files on the test card: shut down cleanly and `e2fsck` first, or the journal undoes what `debugfs` wrote.
 - card-busybox: busybox's oldconfig keeps the first value of an option, not the last.
 - PCSX ReARMed and PicoDrive have their 32-bit ARM recompilers (checked in the built files).

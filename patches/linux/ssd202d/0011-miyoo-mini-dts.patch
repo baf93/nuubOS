@@ -2877,10 +2877,10 @@ index 000000000..c066dce1e
 +	compatible = "sstar,ssd203d-pm-pinctrl";
 +};
 diff --git a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd20xd.dtsi b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd20xd.dtsi
-index 6f067da61..c6038e8cc 100644
+index 6f067da61..d211ccb97 100644
 --- a/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd20xd.dtsi
 +++ b/arch/arm/boot/dts/sigmastar/mstar-infinity2m-ssd20xd.dtsi
-@@ -4,10 +4,25 @@
+@@ -4,10 +4,29 @@
   * Author: Daniel Palmer <daniel@thingy.jp>
   */
  
@@ -2890,6 +2890,10 @@ index 6f067da61..c6038e8cc 100644
 +
  #include "mstar-infinity2m.dtsi"
  
++&cpupll {
++	compatible = "sstar,ssd20xd-cpupll";
++};
++
  &gpio {
  	compatible = "sstar,ssd20xd-gpio";
 +	/delete-property/ gpio-ranges;
@@ -2906,7 +2910,7 @@ index 6f067da61..c6038e8cc 100644
  	status = "okay";
  };
  
-@@ -15,3 +30,59 @@ &smpctrl {
+@@ -15,3 +34,59 @@ &smpctrl {
  	compatible = "sstar,ssd201-smpctrl", "mstar,smpctrl";
  	status = "okay";
  };

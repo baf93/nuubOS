@@ -1114,10 +1114,32 @@ index 000000000..1788d4bba
 +};
 +builtin_platform_driver(msc313_clkgen_driver);
 diff --git a/drivers/clk/mstar/clk-msc313-cpupll.c b/drivers/clk/mstar/clk-msc313-cpupll.c
-index 56a5723ca..0fd166c06 100644
+index 56a5723ca..64dfba573 100644
 --- a/drivers/clk/mstar/clk-msc313-cpupll.c
 +++ b/drivers/clk/mstar/clk-msc313-cpupll.c
-@@ -150,7 +150,7 @@ static int msc313_cpupll_determine_rate(struct clk_hw *hw,
+@@ -6,8 +6,10 @@
+ #include <linux/clk-provider.h>
+ #include <linux/device.h>
+ #include <linux/kernel.h>
++#include <linux/math64.h>
+ #include <linux/of_address.h>
+ #include <linux/platform_device.h>
++#include <linux/property.h>
+ 
+ /*
+  * This IP is not documented outside of the messy vendor driver.
+@@ -43,6 +45,10 @@
+  * 1000000000 - 0x002978d4,
+  */
+ 
++/* SSD20XD: the output is divided by this + 1 (low 4 bits) */
++#define REG_POST_DIV		0x64
++#define SSD20XD_PARENT_RATE	432000000ull
++
+ #define REG_LPF_LOW_L		0x140
+ #define REG_LPF_LOW_H		0x144
+ #define REG_LPF_HIGH_BOTTOM	0x148
+@@ -150,7 +156,7 @@ static int msc313_cpupll_determine_rate(struct clk_hw *hw,
  	 * This is my poor attempt at making sure the resulting
  	 * rate doesn't overshoot the requested rate.
  	 */
@@ -1126,6 +1148,112 @@ index 56a5723ca..0fd166c06 100644
  		rounded = msc313_cpupll_frequencyforreg(reg, req->best_parent_rate);
  
  	req->rate = rounded;
+@@ -174,7 +180,89 @@ static const struct clk_ops msc313_cpupll_ops = {
+ 	.set_rate	= msc313_cpupll_set_rate,
+ };
+ 
++/*
++ * SSD20XD, as the vendor's ms_complex_clk.c does it:
++ *   rate = 432 MHz * 2^19 * 32 / LPF / post divider
++ * The divider goes up at low rates, so whoever ran before us (the vendor
++ * kernel, on a console started from its system) may have left any of them.
++ * The rate is in LPF high, which is 0 until it is first set.
++ */
++static unsigned long ssd20xd_cpupll_rate(u32 lpf, u32 post_div)
++{
++	return lpf ? div64_u64(SSD20XD_PARENT_RATE << 24, (u64)lpf * post_div) : 0;
++}
++
++static u32 ssd20xd_cpupll_post_div(unsigned long rate)
++{
++	return rate >= 800000000 ? 2 : rate >= 400000000 ? 4 : rate >= 200000000 ? 8 : 16;
++}
++
++static u32 ssd20xd_cpupll_lpf(unsigned long rate, u32 post_div)
++{
++	return DIV64_U64_ROUND_UP(SSD20XD_PARENT_RATE << 24, (u64)rate * post_div);
++}
++
++static unsigned long ssd20xd_cpupll_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
++{
++	struct msc313_cpupll *cpupll = to_cpupll(hw);
++	u32 lpf = msc313_cpupll_reg_read32(cpupll, REG_LPF_HIGH_BOTTOM);
++
++	if (!lpf)
++		lpf = msc313_cpupll_reg_read32(cpupll, REG_CURRENT) & 0xffffff;
++
++	return ssd20xd_cpupll_rate(lpf, (ioread16(cpupll->base + REG_POST_DIV) & 0xf) + 1);
++}
++
++static int ssd20xd_cpupll_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
++{
++	u32 post_div;
++
++	if (!req->rate)
++		return -EINVAL;
++	post_div = ssd20xd_cpupll_post_div(req->rate);
++	req->rate = ssd20xd_cpupll_rate(ssd20xd_cpupll_lpf(req->rate, post_div), post_div);
++
++	return 0;
++}
++
++static void ssd20xd_cpupll_write_post_div(struct msc313_cpupll *cpupll, u32 post_div)
++{
++	u16 v = ioread16(cpupll->base + REG_POST_DIV) & ~0xf;
++
++	iowrite16(v | (post_div - 1), cpupll->base + REG_POST_DIV);
++}
++
++static int ssd20xd_cpupll_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long parent_rate)
++{
++	struct msc313_cpupll *cpupll = to_cpupll(hw);
++	u32 now = (ioread16(cpupll->base + REG_POST_DIV) & 0xf) + 1;
++	/* A little over the rounded rate, or it would be rounded down again. */
++	u32 post_div = ssd20xd_cpupll_post_div(rate + 1000);
++
++	/* Never too fast on the way: divide first, stop dividing last. */
++	while (now < post_div) {
++		now <<= 1;
++		ssd20xd_cpupll_write_post_div(cpupll, now);
++	}
++
++	msc313_cpupll_setfreq(cpupll, ssd20xd_cpupll_lpf(rate, post_div));
++
++	while (now > post_div) {
++		now >>= 1;
++		ssd20xd_cpupll_write_post_div(cpupll, now);
++	}
++
++	return 0;
++}
++
++static const struct clk_ops ssd20xd_cpupll_ops = {
++	.recalc_rate	= ssd20xd_cpupll_recalc_rate,
++	.determine_rate	= ssd20xd_cpupll_determine_rate,
++	.set_rate	= ssd20xd_cpupll_set_rate,
++};
++
+ static const struct of_device_id msc313_cpupll_of_match[] = {
++	{ .compatible = "sstar,ssd20xd-cpupll", .data = &ssd20xd_cpupll_ops },
+ 	{ .compatible = "mstar,msc313-cpupll" },
+ 	{}
+ };
+@@ -196,11 +284,12 @@ static int msc313_cpupll_probe(struct platform_device *pdev)
+ 		return PTR_ERR(cpupll->base);
+ 
+ 	/* LPF might not contain the current frequency so fix that up */
+-	msc313_cpupll_reg_write32(cpupll, REG_LPF_LOW_L,
+-				  msc313_cpupll_reg_read32(cpupll, REG_CURRENT));
++	if (!device_get_match_data(dev))
++		msc313_cpupll_reg_write32(cpupll, REG_LPF_LOW_L,
++					  msc313_cpupll_reg_read32(cpupll, REG_CURRENT));
+ 
+ 	clk_init.name = dev_name(dev);
+-	clk_init.ops = &msc313_cpupll_ops;
++	clk_init.ops = device_get_match_data(dev) ?: &msc313_cpupll_ops;
+ 	clk_init.parent_data = &cpupll_parent;
+ 	clk_init.num_parents = 1;
+ 	cpupll->clk_hw.init = &clk_init;
 diff --git a/drivers/clk/mstar/clk-msc313-lpll.c b/drivers/clk/mstar/clk-msc313-lpll.c
 new file mode 100644
 index 000000000..598001bfd
@@ -2436,7 +2564,7 @@ index 000000000..b63ed7729
 +MODULE_AUTHOR("Daniel Palmer <daniel@thingy.jp>");
 +MODULE_DESCRIPTION("MStar MSC313e clkgen mux driver");
 diff --git a/drivers/clocksource/timer-msc313e.c b/drivers/clocksource/timer-msc313e.c
-index e4b9e3f16..2df671812 100644
+index e4b9e3f16..72b9b6f58 100644
 --- a/drivers/clocksource/timer-msc313e.c
 +++ b/drivers/clocksource/timer-msc313e.c
 @@ -207,6 +207,12 @@ static int __init msc313e_clksrc_init(struct device_node *np)
@@ -2452,3 +2580,14 @@ index e4b9e3f16..2df671812 100644
  	msc313e_clksrc = timer_of_base(&to);
  	reg = readw(msc313e_clksrc + MSC313E_REG_CTRL);
  	reg |= MSC313E_REG_CTRL_TIMER_EN;
+@@ -220,7 +226,9 @@ static int __init msc313e_clksrc_init(struct device_node *np)
+ 	register_current_timer_delay(&msc313e_delay.delay);
+ #endif
+ 
+-	sched_clock_register(msc313e_timer_sched_clock_read, 32, timer_of_rate(&to));
++	/* SSD20XD: the 56-bit ARM counter is there; this one jumped. */
++	if (!of_device_is_compatible(np, "sstar,ssd20xd-timer"))
++		sched_clock_register(msc313e_timer_sched_clock_read, 32, timer_of_rate(&to));
+ 	return clocksource_mmio_init(timer_of_base(&to), TIMER_NAME, timer_of_rate(&to), 300, 32,
+ 				     msc313e_timer_clksrc_read);
+ }
