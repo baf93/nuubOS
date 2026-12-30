@@ -7565,8 +7565,8 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		    state_mtime(session.state_base, start) < 0)
 			return "state";
 		(void)newest_state(session.state_base, session.settings.slots, &manual);
-	} else {
-		/* The next save goes after the last one, not over slot 1. */
+	} else if (!session.auto_state || session.settings.slot_rotation) {
+		/* The player's own saves go on from the last one, not from slot 1. */
 		(void)newest_state(session.state_base, session.settings.slots, &manual);
 	}
 	if (start == AUTO_SLOT)

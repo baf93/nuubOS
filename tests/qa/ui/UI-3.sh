@@ -12,6 +12,9 @@ home0="$(ui_pid)"
 ui_pad_start
 qa_restore 'pkill -f "uinput-nav [@]"; pkill -f "sleep 10000[0]"; rm -f /tmp/qa-nav; true'
 qa_restore 'nuubos-emuctl status | grep -q "^state=running" && nuubos-emuctl quit; true'
+# Home keeps its row: left on the last one by a test before, Down had nowhere
+# to go and looked lost (2026-12-30). From the top, once the pad's toast is gone.
+ui_press UUUUUUUU 200; sleep 3
 ui_shot h0; r="$(ui_shot_check h0)"; check "Home drawn: $r" test $? = 0
 prev=h0
 for i in 1 2 3; do ui_press D; ui_shot "h_row_$i"; r="$(ui_shot_check "h_row_$i" "$prev")"; check "row $i: $r" test $? = 0; prev="h_row_$i"; done
