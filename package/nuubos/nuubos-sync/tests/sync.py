@@ -40,6 +40,7 @@ home = args["--home"]; key = os.environ["STGUIAPIKEY"]; assert "--gui-apikey" no
 open(home + "/ran", "a").write("x")
 open(home + "/env", "w").write(os.environ.get("STMONITORED", ""))
 if os.path.exists(home + "/crash"): sys.exit(3)
+if os.path.exists(home + "/deaf"): import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN)
 MY, PEER, NEAR, OLD = %r, %r, %r, %r
 st = {"options": {}, "folders": {"nuubos-saves": {"id": "nuubos-saves"}}, "devices": {MY: {"deviceID": MY, "name": "nuubos"}},
       "pending": {PEER: {"name": "Laptop", "address": "192.168.1.20:22000", "time": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%SZ", time.gmtime())},
@@ -455,6 +456,12 @@ try:
     check('old name\'s folders removed (no overlapping paths)', 'nuubos-mario-saves' not in fstate()['folders']
           and 'nuubos-mario-history' not in fstate()['folders'])
     check('disable again', ctl('disable').startswith('OK') and wait(lambda: 'running=0' in last()))
+    # Just started, Syncthing does not listen to SIGTERM: Restart waited 10 s.
+    open(users + '/' + U1 + '/appdata/syncthing/deaf', 'w').write('1')
+    check('enabled, deaf', ctl('enable').startswith('OK') and wait(lambda: 'ready=1' in last()))
+    t0 = time.monotonic(); d.terminate(); d.wait(); took = time.monotonic() - t0
+    check('ends within 5 s of a deaf Syncthing (%.1f)' % took, took < 5
+          and subprocess.call(['pgrep', '-f', fake], stdout=subprocess.DEVNULL) != 0)
 finally:
     d.terminate(); d.wait(); subprocess.call(['pkill', '-f', fake]); ns.close(); ls.close()
 if fails:

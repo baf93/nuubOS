@@ -1621,7 +1621,9 @@ static void stop_events(void)
 	pthread_mutex_unlock(&ev_lock);
 }
 
-/* Syncthing closes its database on SIGTERM: wait for it, at most 10 s. */
+/* Syncthing closes its database on SIGTERM (0.2 s): waited for, 3 s at most.
+ * In its first seconds it does not listen, and Restart hung for 10 s
+ * (2026-12-30); its database survives a kill. */
 static void stop_child(void)
 {
 	struct sigaction sa, old;
@@ -1633,7 +1635,7 @@ static void stop_child(void)
 	sa.sa_handler = on_alarm; /* no SA_RESTART: interrupts waitpid */
 	sigaction(SIGALRM, &sa, &old);
 	kill(child, SIGTERM);
-	alarm(10);
+	alarm(3);
 	if (waitpid(child, NULL, 0) != child) {
 		kill(child, SIGKILL);
 		waitpid(child, NULL, 0);
