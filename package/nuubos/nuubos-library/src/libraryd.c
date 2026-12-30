@@ -975,6 +975,7 @@ static bool arcade_bios(int sys, const char *name)
 		"neogeo", "neocdz", "pgm", "skns", "decocass", "nmk004", "ym2608", "bubsys", "midssio",
 		"isgsm", "qsound", "qsound_hle", "namcoc69", "namcoc70", "namcoc74", "namcoc75",
 		"konamigx", "cchip", "atarisy1", "aes", "awbios", "naomi", "naomi2", "hod2bios", "f355dlx",
+		"f355bios", "airlbios", "naomidev", "naomigd", "segasp",
 	};
 	const char *dot = strrchr(name, '.');
 	bool arcade = false;

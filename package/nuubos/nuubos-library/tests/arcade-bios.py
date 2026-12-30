@@ -13,7 +13,7 @@ for d in (run + '/user', ud + '/roms/snes', share, ud + '/users/' + user + '/lib
     os.makedirs(d, exist_ok=True)
 open(share + '/systems.conf', 'w').write(open(src + '/systems.conf').read())
 open(run + '/user/active', 'w').write(user + '\n')
-for f in ('arcade/garou.zip', 'arcade/neogeo.zip', 'arcade/pgm.7z', 'arcade/pgm2.zip',
+for f in ('arcade/garou.zip', 'arcade/neogeo.zip', 'arcade/pgm.7z', 'arcade/pgm2.zip', 'arcade/f355bios.zip', 'arcade/segasp.zip',
           'neogeo/NEOGEO.ZIP', 'neogeo/mslug.zip', 'snes/pgm.zip'):
     os.makedirs(ud + '/roms/' + os.path.dirname(f), exist_ok=True)
     open(ud + '/roms/' + f, 'w').write('z')
