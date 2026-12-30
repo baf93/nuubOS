@@ -541,11 +541,6 @@ static void clear_suppress_start_marker(const char *reason)
 		    reason, errno);
 }
 
-static bool suppress_power_marker_present(void)
-{
-	return access(SUPPRESS_POWER_PATH, F_OK) == 0;
-}
-
 static void clear_suppress_power_marker(const char *reason)
 {
 	if (unlink(SUPPRESS_POWER_PATH) == 0 || errno == ENOENT) {
@@ -555,6 +550,34 @@ static void clear_suppress_power_marker(const char *reason)
 
 	log_message("wake-guard power clear-failed reason=%s errno=%d",
 		    reason, errno);
+}
+
+/*
+ * Does the guard at path take this event of its key? nuubos-suspend writes
+ * "awake <seconds since boot>" in the one it keeps. A press well after that is
+ * a new one: a polled power key (Mini Flip) never reports the press that woke
+ * the console, and the guard ate the next one.
+ */
+#define WAKE_GUARD_PRESS_S 1.0
+
+static bool wake_guard_takes(const char *path, int value)
+{
+	struct timespec now;
+	double awake, age = 0;
+	bool stale;
+	FILE *fp = fopen(path, "r");
+
+	if (!fp)
+		return false;
+	stale = value == 1 && fscanf(fp, "awake %lf", &awake) == 1 &&
+		clock_gettime(CLOCK_BOOTTIME, &now) == 0 &&
+		(age = now.tv_sec + now.tv_nsec / 1e9 - awake) > WAKE_GUARD_PRESS_S;
+	fclose(fp);
+	if (!stale)
+		return true;
+	(void)unlink(path);
+	log_message("wake-guard clear reason=new-press age=%.2f path=%s", age, path);
+	return false;
 }
 
 static bool start_is_pressed_on_fd(int fd)
@@ -4193,7 +4216,7 @@ static void process_events(struct input_dev *input,
 		 * guard and is not forwarded to Quick Menu/Home.
 		 */
 		if (events[i].code == BTN_START &&
-		    suppress_start_marker_present()) {
+		    wake_guard_takes(SUPPRESS_START_PATH, events[i].value)) {
 			log_message(
 				"wake-guard suppress-start value=%d device=%s",
 				events[i].value,
@@ -4214,7 +4237,7 @@ static void process_events(struct input_dev *input,
 		 * release would otherwise open the Power OSD on resume.
 		 */
 		if (events[i].code == KEY_POWER &&
-		    suppress_power_marker_present()) {
+		    wake_guard_takes(SUPPRESS_POWER_PATH, events[i].value)) {
 			log_message(
 				"wake-guard suppress-power value=%d device=%s",
 				events[i].value,

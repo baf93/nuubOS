@@ -102,7 +102,8 @@ cancel_wake_guards()
 # Keep the guard of one wake key only if its interrupt fired across the
 # sleep: nuubos-inputd then consumes that key's press/release (START would
 # reach the UI, power would open the Power OSD) and removes the marker on
-# the physical release. No reliable evidence: never leak suppression.
+# the physical release. No reliable evidence: never leak suppression. The time
+# in it lets inputd tell a new press from the one that woke the console.
 resolve_wake_guard()
 {
 	KEY="$1"
@@ -117,6 +118,7 @@ resolve_wake_guard()
 			;;
 		*)
 			if [ "$AFTER" -gt "$BEFORE" ] 2>/dev/null; then
+				read -r UP REST < /proc/uptime && printf 'awake %s\n' "$UP" > "$MARKER"
 				suspend_log "wake source $KEY; guard held until physical release"
 			else
 				rm -f "$MARKER"
