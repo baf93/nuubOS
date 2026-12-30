@@ -10,20 +10,26 @@ mkdir -p "$T/bin" "$T/sbin"
 # The real scripts, with the stand-ins below in place of the system.
 for s in usr/sbin/nuubos-lifecycle-finalize sbin/reboot sbin/poweroff; do
 	sed -e "s,/run/nuubos,$T/run,g" -e "s,/state/,$T/state/,g" -e "s,/usr/bin/,$T/bin/,g" \
-	    -e "s,/usr/sbin/,$T/sbin/,g" -e "s,/bin/busybox,$T/bin/busybox,g" "$O/$s" > "$T/sbin/${s##*/}"
+	    -e "s,/usr/sbin/,$T/sbin/,g" -e "s,/bin/busybox,$T/bin/busybox,g" -e "s,/proc/uptime,$T/uptime,g" "$O/$s" > "$T/sbin/${s##*/}"
 	chmod +x "$T/sbin/${s##*/}"
 done
 prog() { { echo '#!/bin/sh'; cat; } > "$T/bin/$1"; chmod +x "$T/bin/$1"; }
 prog busybox <<X
 echo "busybox \$*" >> "$T/log"
 X
-# Every sleep counts; the picture comes after PICTURE of them.
+# Every sleep counts and takes 0.02 s, looking for a process as much as COST
+# (1/100 s); the picture comes after PICTURE sleeps.
+prog tick <<X
+t=\$((\$(cat "$T/t") + \$1)); echo "\$t" > "$T/t"; echo "\${t%??}.\${t#\${t%??}} 1.00" > "$T/uptime"
+X
 prog sleep <<X
 n=\$((\$(cat "$T/n") + 1)); echo "\$n" > "$T/n"
+tick 2
 [ "\$n" = "\$(cat "$T/picture")" ] && : > "$T/run/leaving-shown"
 exit 0
 X
 prog pidof <<X
+tick "\$(cat "$T/cost")"
 r=1; for p; do [ -e "$T/alive/\$p" ] && { echo 50; r=0; }; done; exit \$r
 X
 # labwc-stuck: a labwc that does not end.
@@ -45,7 +51,7 @@ new()
 {
 	rm -rf "${T:?}/run" "$T/state" "$T/alive" "$T/stuck" "$T/direct" "$T/no-splash"
 	mkdir -p "$T/run" "$T/state/recovery" "$T/alive"
-	: > "$T/log"; echo 0 > "$T/n"; echo never > "$T/picture"
+	: > "$T/log"; echo 0 > "$T/n"; echo 1000 > "$T/t"; echo "10.00 1.00" > "$T/uptime"; echo 0 > "$T/cost"; echo never > "$T/picture"
 }
 go() { PATH="$T/bin:$PATH" timeout 10 sh "$T/sbin/$1"; }
 end() { tail -1 "$T/log"; }
@@ -63,6 +69,8 @@ for m in reboot poweroff; do
 	ck "$m, picture late" "$(end)" "busybox $m"; ck "$m: held, late" "$(held)" yes
 	new; : > "$T/direct"; : > "$T/alive/nuubui-home"; : > "$T/no-splash"; go $m
 	ck "$m, no picture and no splash" "$(end)" "busybox $m"; ck "$m: 3 s at most" "$(waits)" 150
+	new; : > "$T/direct"; : > "$T/alive/nuubui-home"; echo 50 > "$T/cost"; : > "$T/no-splash"; go $m
+	ck "$m, slow processor" "$(end)" "busybox $m"; ck "$m: 3 s on the clock" "$(waits)" 30
 	new; : > "$T/direct"; : > "$T/alive/nuubui-home"; mkfifo "$T/run/ui-control"; go $m
 	ck "$m, Home hangs" "$(end)" "busybox $m"; cat "$T/run/ui-control" >/dev/null
 	new; : > "$T/alive/nuubos-quick-menu"; echo 60 > "$T/picture"; go $m

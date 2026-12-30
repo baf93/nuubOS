@@ -39,11 +39,14 @@ if [ ! -e "$SHOWN" ] && pidof nuubui-home >/dev/null 2>&1 && [ -p /run/nuubos/ui
 fi
 # 0.5 s, and up to 3 s while who draws it is alive (nuubUI, the Quick Menu
 # over a game): a slow console draws it late (4 s once: 128 MB, a busy card).
-I=0
-while [ ! -e "$SHOWN" ] && [ "$I" -lt 150 ]; do
-    [ "$I" -lt 25 ] || pidof nuubui-home nuubos-quick-menu >/dev/null 2>&1 || break
+# Counted on the clock: looking for them takes long on a slow processor.
+since() { read -r NOW REST < /proc/uptime; NOW="${NOW%.*}${NOW#*.}"; echo $((NOW - ${1:-0})); }
+START="$(since)"
+while [ ! -e "$SHOWN" ]; do
+    WAITED="$(since "$START")"
+    [ "$WAITED" -lt 300 ] || break
+    [ "$WAITED" -lt 50 ] || pidof nuubui-home nuubos-quick-menu >/dev/null 2>&1 || break
     sleep 0.02
-    I=$((I + 1))
 done
 
 # Without labwc nuubUI holds the display itself: stopped with that picture on
