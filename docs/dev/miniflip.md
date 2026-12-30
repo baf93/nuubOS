@@ -298,6 +298,9 @@ Done in the 7.4 kernel (`arch/arm/mach-mstar/pm-ssd20xd.c`, `suspend-ssd20xd.S`)
 - Not fixable: green LED wired to power (Allium 168), stiff shoulder buttons, no 3.5 mm jack, no Bluetooth.
 - Bar set by RedOnion 4.6 (its own figures, Plus): menu in ~8 s, menu at rest ~1 % CPU.
 
+## Direct network (netplay without a router)
+- The Mini Flip's RTL8188FU can host it on paper: `rtl8xxxu` has `supports_ap` (up to 15 guests) and `MFP_CAPABLE` (needed for SAE). The filter modules (`iptable_filter`) are in this kernel too since 2026-12-30. Not tried: QEMU has no such radio. To do on a console: host, join, both with an H700; leaving gives the home network back.
+
 ## Heavy games in 128 MB (QEMU, 2026-12-30; memory only, no speed)
 - Tekken 3 (PCSX ReARMed): RetroArch 48 MB at most, 35 MB available. Street Fighter Alpha 3 (FBNeo, CPS2): starts, 82 MB in zram. Metal Slug (FBNeo): starts, 44 MB in zram, 29 MB available.
 - Garou (FBNeo): not on the screen after 13 minutes. Cause: `NeoCMCDecrypt()` writes every word of the 64 MB of sprites to a scattered address, so with ~48 MB resident nearly each write is a page fault (4.2 million, LRU model on the PC). FBNeo patch 0001: each pair of ROMs in one pass, written in 16 MB windows; 50-100 thousand faults, output compared byte for byte (CMC42 and CMC50 tables, 16-80 MB). Windows only with <= 256 MB of RAM. The PCB sets (kof2k3pcb, svcpcb) still go 4 MB at a time.
