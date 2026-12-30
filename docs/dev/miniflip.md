@@ -257,6 +257,7 @@ Decision (user, 2026-12-29): no Plus here, so it is developed in QEMU only and c
 - **Amplifier and headphones: no vendor software touches them on the Plus** (searched 2026-12-29: MainUI, keymon, audioserver, `main`, `mhal.ko`). The only GPIO written is 48, the motor; the audio driver's `amp-gpio` (15) is a leftover, replaced by "unknown pad" and never requested because the pad table has no amplifier entry. So the jack very probably switches the speaker by itself and the amplifier is always on: nothing to describe in the device tree; to be confirmed by a tester (speaker silent with headphones in, idle consumption).
 - Vibration as on the Flip: GPIO 48 low, dldo4 at 3.3 V (`axp_test` is the same file, byte for byte). Now in the Plus device tree.
 - QEMU: the official Plus system starts, runs our `runtime.sh`, the same `nbjump.ko` jumps to our 7.4 with the Plus device tree: checks pass (640x480 screen, USB, button), flash unchanged. The small system skips the amplifier check there.
+- nuubOS on the Plus in QEMU (`PLUS=1 run.sh`, 2026-12-30): first setup done, screens right at 640x480, Tekken 3 runs (33 MB available), power key sleep 8/8 in the Home and 8/8 in the game.
 - Unknown without a console: panel variants, consumption, heat, sound, suspend; whether the first-day script recognises its U-Boot (sha256 to be added).
 
 ## Sleep and wake up (2026-12-29; works in QEMU, not tried on a console)
@@ -299,5 +300,6 @@ Done in the 7.4 kernel (`arch/arm/mach-mstar/pm-ssd20xd.c`, `suspend-ssd20xd.S`)
 
 ## Heavy games in 128 MB (QEMU, 2026-12-30; memory only, no speed)
 - Tekken 3 (PCSX ReARMed): RetroArch 48 MB at most, 35 MB available. Street Fighter Alpha 3 (FBNeo, CPS2): starts, 82 MB in zram. Metal Slug (FBNeo): starts, 44 MB in zram, 29 MB available.
-- Garou (FBNeo): not on the screen after 200 s, 800 MB read back from zram: 64 MB of sprites decoded in RAM, more than 80 MB in all. Idea, not started: sprites decoded once into a file on the card and mapped, so the kernel drops pages instead of compressing them.
+- Garou (FBNeo): not on the screen after 13 minutes. Cause: `NeoCMCDecrypt()` writes every word of the 64 MB of sprites to a scattered address, so with ~48 MB resident nearly each write is a page fault (4.2 million, LRU model on the PC). FBNeo patch 0001: each pair of ROMs in one pass, written in 16 MB windows; 50-100 thousand faults, output compared byte for byte (CMC42 and CMC50 tables, 16-80 MB). Windows only with <= 256 MB of RAM. The PCB sets (kof2k3pcb, svcpcb) still go 4 MB at a time.
+- What the others do (2026-12-30): Onion always enables a 128 MB swap file on the card (`runtime.sh`, `create_swap`). RedOnion 4.6.2 tester 5 (2026-12-27) "prepares the graphics in small pieces": 49 s -> 12 s on average for four of the largest games on a Mini+, exit 3.3 -> 0.5 s (their figures). The bar for ours, on a console; our swap is zram, no card writes.
 - No game was killed for memory. Games come from an ext4 image written over slot b of a test card and bind-mounted (no root needed on the PC): `heavy.sh NAME ID TAG SECONDS`.
