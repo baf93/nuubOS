@@ -965,11 +965,37 @@ static bool has_suffix(const char *name, const char *ext, size_t ext_len)
 	       !strncasecmp(name + len - ext_len, ext, ext_len);
 }
 
+/* The archives of the boards' own ROMs, kept next to the games they serve:
+ * FBNeo looks for them there. They open nothing by themselves. */
+static bool arcade_bios(int sys, const char *name)
+{
+	static const char *const ids[] = { "arcade", "fbneo", "mame", "neogeo", "cps1", "cps2", "cps3",
+					   "atomiswave", "naomi" };
+	static const char *const boards[] = {
+		"neogeo", "neocdz", "pgm", "skns", "decocass", "nmk004", "ym2608", "bubsys", "midssio",
+		"isgsm", "qsound", "qsound_hle", "namcoc69", "namcoc70", "namcoc74", "namcoc75",
+		"konamigx", "cchip", "atarisy1", "aes", "awbios", "naomi", "naomi2", "hod2bios", "f355dlx",
+	};
+	const char *dot = strrchr(name, '.');
+	bool arcade = false;
+
+	if (!dot || (strcasecmp(dot, ".zip") && strcasecmp(dot, ".7z")))
+		return false;
+	for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]) && !arcade; i++)
+		arcade = !strcmp(BASE_ID(sys), ids[i]);
+	for (size_t i = 0; arcade && i < sizeof(boards) / sizeof(boards[0]); i++)
+		if (strlen(boards[i]) == (size_t)(dot - name) && !strncasecmp(name, boards[i], (size_t)(dot - name)))
+			return true;
+	return false;
+}
+
 /* Registry extensions may have several dots ("p8.png"). */
 static bool system_accepts(int sys, const char *name)
 {
 	const char *p = systems[sys].exts + 1;
 
+	if (arcade_bios(sys, name))
+		return false;
 	while (*p) {
 		const char *end = strchr(p, ',');
 		size_t len = end ? (size_t)(end - p) : strlen(p);
