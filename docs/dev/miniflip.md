@@ -295,3 +295,8 @@ Done in the 7.4 kernel (`arch/arm/mach-mstar/pm-ssd20xd.c`, `suspend-ssd20xd.S`)
 - DraStic: freeze on resume after power off (Onion 1406, open since 2024). Clock wrong after power off on some models. Settings lost on a flat battery (coorasse).
 - Not fixable: green LED wired to power (Allium 168), stiff shoulder buttons, no 3.5 mm jack, no Bluetooth.
 - Bar set by RedOnion 4.6 (its own figures, Plus): menu in ~8 s, menu at rest ~1 % CPU.
+
+## Heavy games in 128 MB (QEMU, 2026-12-30; memory only, no speed)
+- Tekken 3 (PCSX ReARMed): RetroArch 48 MB at most, 35 MB available. Street Fighter Alpha 3 (FBNeo, CPS2): starts, 82 MB in zram. Metal Slug (FBNeo): starts, 44 MB in zram, 29 MB available.
+- Garou (FBNeo): not on the screen after 200 s, 800 MB read back from zram: 64 MB of sprites decoded in RAM, more than 80 MB in all. Idea, not started: sprites decoded once into a file on the card and mapped, so the kernel drops pages instead of compressing them.
+- No game was killed for memory. Games come from an ext4 image written over slot b of a test card and bind-mounted (no root needed on the PC): `heavy.sh NAME ID TAG SECONDS`.
