@@ -1,0 +1,46 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] nuubos: the battery level is the one of the top bar
+
+RetroArch showed the fuel gauge, which jumps and differs from what nuubOS
+shows (Discord, 2026-12-30). A read of a small file in memory, when
+RetroArch asks for the level.
+---
+--- a/frontend/drivers/platform_unix.c	2026-12-30 17:53:46.600562353 +0100
++++ b/frontend/drivers/platform_unix.c	2026-12-30 17:53:59.296036905 +0100
+@@ -1203,6 +1203,24 @@
+    return -1;
+ }
+ 
++/* nuubOS: the level its top bar shows (nuubos-statusd, from the cell's
++ * voltage), not the fuel gauge's, which jumps; the gauge's without it. */
++#define NUUBOS_LEVEL_FILE "/run/nuubos/statusd.state"
++static int nuubos_battery_level(int gauge)
++{
++   char line[64];
++   int level = -1;
++   FILE *fp  = fopen(NUUBOS_LEVEL_FILE, "r");
++
++   if (!fp)
++      return gauge;
++   while (fgets(line, sizeof(line), fp))
++      if (sscanf(line, "BATTERY_PERCENT=%d", &level) == 1)
++         break;
++   fclose(fp);
++   return (level >= 0 && level <= 100) ? level : gauge;
++}
++
+ static enum frontend_powerstate frontend_unix_get_powerstate(
+       int *seconds, int *percent)
+ {
+@@ -1252,7 +1270,11 @@
+    *seconds = -1;
+ #else
+    if (frontend_unix_powerstate_check_acpi_sysfs(&ret, seconds, percent))
++   {
++      if (ret != FRONTEND_POWERSTATE_NO_SOURCE)
++         *percent = nuubos_battery_level(*percent);
+       return ret;
++   }
+ 
+    ret = FRONTEND_POWERSTATE_NONE;
+ 

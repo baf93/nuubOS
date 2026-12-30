@@ -1,0 +1,40 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] drm/panel: nv3052c: wait as long as the other panels do
+
+The panel of the RG35XX SP, Plus, H and 2024 got its light 120 ms after it
+left its sleep; panel-mipi, with every other H700 panel, waits 120 ms after
+the sleep and 120 ms more after the display is on. On one RG35XX SP the
+picture stood in washed-out vertical lines for a third of a second at every
+wake (Discord, 2026-12-30, 1.1.0-rc.1). And the wait before the light hung on
+panel->backlight, which sun4i_rgb now takes for itself (0139): it was gone.
+
+Signed-off-by: nuubOS
+---
+--- a/drivers/gpu/drm/panel/panel-newvision-nv3052c.c
++++ b/drivers/gpu/drm/panel/panel-newvision-nv3052c.c
+@@ -411,6 +411,9 @@
+ 		goto err_disable_regulator;
+ 	}
+ 
++	/* Its voltages settle before the display goes on */
++	msleep(120);
++
+ 	return 0;
+ 
+ err_disable_regulator:
+@@ -446,10 +449,11 @@
+ 		return err;
+ 	}
+ 
+-	if (panel->backlight) {
+-		/* Wait for the picture to be ready before enabling backlight */
+-		msleep(120);
+-	}
++	/*
++	 * Wait for the picture to be ready before the backlight, whoever
++	 * switches it on (sun4i_rgb does, after the first picture).
++	 */
++	msleep(120);
+ 
+ 	return 0;
+ }
