@@ -563,6 +563,9 @@ struct session {
 	/* Emulation Accuracy, 3D Resolution and Frameskip chosen in nuubOS's
 	 * settings, "" = Auto: NUUBOS_ACCURACY... for a standalone emulator. */
 	char accuracy[16], resolution[16], frameskip[16];
+	/* Automatic Save: the state at quit, sleep and power off, and the
+	 * start from it. Off: the game starts from the beginning. */
+	bool auto_state;
 	/* Per-game Square Pixels: NUUBOS_RA_PIXEL_CROP (patch 0014). */
 	bool pixel_crop;
 	/* RetroArch draws with Vulkan (PanVK): every core but the ones with a
@@ -705,6 +708,9 @@ struct game_overrides {
 	/* Video driver of a RetroArch core with a Vulkan renderer: "" (Auto,
 	 * session_vulkan()), "vulkan" or "gl" (user decision 2026-12-22). */
 	char video[8];
+	/* Automatic Save (Discord 2026-12-30): "" (on), "off" or, for a game
+	 * whose system is off, "on" (session.auto_state). */
+	char autosave[4];
 	/* Frame-rate aware CPU limit: the step the game needed, its next
 	 * launch starts there (no stutter at every launch while it climbs). */
 	char cpu_level[4];
@@ -3173,6 +3179,8 @@ static void load_overrides_at(const char *path, struct game_overrides *o)
 			copy_text(o->frameskip, sizeof(o->frameskip), eq);
 		else if (!strcmp(line, "video"))
 			copy_text(o->video, sizeof(o->video), eq);
+		else if (!strcmp(line, "autosave"))
+			copy_text(o->autosave, sizeof(o->autosave), eq);
 		else if (!strcmp(line, "cpu_step"))
 			copy_text(o->cpu_level, sizeof(o->cpu_level), eq);
 		else if (!strncmp(line, "remap_", 6) && remap_index(line + 6) >= 0)
@@ -3213,14 +3221,14 @@ static void load_system_overrides(const char *user, const char *system, struct g
 static bool system_keys_set(const struct game_overrides *o)
 {
 	return o->core[0] || o->aspect[0] || o->scaling[0] || o->filter[0] || o->accuracy[0] || o->n64_pak[0] ||
-	       o->resolution[0] || o->frameskip[0] || o->video[0] || remap_set(o);
+	       o->resolution[0] || o->frameskip[0] || o->video[0] || o->autosave[0] || remap_set(o);
 }
 
 static void clear_system_keys(struct game_overrides *o)
 {
 	o->core[0] = o->aspect[0] = o->scaling[0] = o->filter[0] = o->accuracy[0] = o->n64_pak[0] =
 		o->resolution[0] = '\0';
-	o->frameskip[0] = o->video[0] = '\0';
+	o->frameskip[0] = o->video[0] = o->autosave[0] = '\0';
 	memset(o->remap, 0, sizeof(o->remap));
 }
 
@@ -3245,6 +3253,8 @@ static void inherit_system(struct game_overrides *o, const struct game_overrides
 		copy_text(o->frameskip, sizeof(o->frameskip), sys->frameskip);
 	if (!o->video[0])
 		copy_text(o->video, sizeof(o->video), sys->video);
+	if (!o->autosave[0])
+		copy_text(o->autosave, sizeof(o->autosave), sys->autosave);
 	for (int i = 0; i < REMAP_COUNT; i++)
 		if (!o->remap[i][0])
 			copy_text(o->remap[i], sizeof(o->remap[i]), sys->remap[i]);
@@ -3260,7 +3270,7 @@ static int save_overrides_at(const char *dir, const char *path, const struct gam
 	if (!o->core[0] && !o->aspect[0] && !o->scaling[0] && !o->filter[0] && !o->accuracy[0] &&
 	    !o->cheat_file[0] && !o->cheats[0] && !o->nds_layout[0] && !o->stylus[0] && !o->nds_corner[0] &&
 	    !o->nds_autoswap[0] &&
-	    !o->n64_pak[0] && !o->resolution[0] && !o->frameskip[0] && !o->video[0] && !o->cpu_level[0] &&
+	    !o->n64_pak[0] && !o->resolution[0] && !o->frameskip[0] && !o->video[0] && !o->autosave[0] && !o->cpu_level[0] &&
 	    !remap_set(o))
 		return unlink(path) == 0 || errno == ENOENT ? 0 : -1;
 	if (mkdir_p(dir) != 0)
@@ -3299,6 +3309,8 @@ static int save_overrides_at(const char *dir, const char *path, const struct gam
 		fprintf(fp, "frameskip=%s\n", o->frameskip);
 	if (o->video[0])
 		fprintf(fp, "video=%s\n", o->video);
+	if (o->autosave[0])
+		fprintf(fp, "autosave=%s\n", o->autosave);
 	if (o->cpu_level[0])
 		fprintf(fp, "cpu_step=%s\n", o->cpu_level);
 	for (int i = 0; i < REMAP_COUNT; i++)
@@ -6324,7 +6336,7 @@ static int write_session_cfg(const char *ra_dir, const char *saves,
 			     bool auto_load, const char **shader)
 {
 	char tmp[] = SESSION_CFG ".tmp";
-	bool auto_save = !session.settings.slot_rotation && !session.hardcore;
+	bool auto_save = !session.settings.slot_rotation && !session.hardcore && session.auto_state;
 	const char *sysdir = j2me_core(session.core) ? SHARE_DIR "/freej2me" : BIOS_DIR;
 	FILE *fp;
 	int player;
@@ -7145,7 +7157,8 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	}
 	if (!mode || !mode[0])
 		mode = "resume";
-	if (strcmp(mode, "resume") && strcmp(mode, "new") && strncmp(mode, "slot:", 5))
+	if (strcmp(mode, "resume") && strcmp(mode, "continue") && strcmp(mode, "new") &&
+	    strncmp(mode, "slot:", 5))
 		return "mode";
 	for (const char *p = game; *p; p++)
 		if (!isxdigit((unsigned char)*p))
@@ -7199,6 +7212,13 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			return "no-core";
 		copy_text(overrides.core, sizeof(overrides.core), net_core);
 	}
+	/* Automatic Save off: a plain start is from the beginning, never from
+	 * an old state (the player's own are in Start Game). */
+	session.auto_state = strcmp(overrides.autosave, "off") != 0;
+	if (!strcmp(mode, "resume") && !session.auto_state)
+		mode = "new";
+	else if (!strcmp(mode, "continue"))
+		mode = "resume";
 	if (overrides.core[0] && strcmp(overrides.core, session.core)) {
 		char cores[512];
 
@@ -7545,6 +7565,9 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		    state_mtime(session.state_base, start) < 0)
 			return "state";
 		(void)newest_state(session.state_base, session.settings.slots, &manual);
+	} else {
+		/* The next save goes after the last one, not over slot 1. */
+		(void)newest_state(session.state_base, session.settings.slots, &manual);
 	}
 	if (start == AUTO_SLOT)
 		auto_load = true;
@@ -7876,6 +7899,13 @@ static void close_disc_tray(void)
 	ra_command("GET_DISK");
 }
 
+/* Host Game over a running game goes on from here whatever Automatic Save
+ * says: its quit is not the player's. */
+static bool saves_by_itself(void)
+{
+	return !session.hardcore && (session.auto_state || session.relaunch_host);
+}
+
 static void request_quit(void)
 {
 	if (session.state != SESSION_RUNNING)
@@ -7920,8 +7950,9 @@ static void request_quit(void)
 	/* With slot rotation RetroArch's automatic slot is off: the progress
 	 * goes into the next slot first (once; a failed save still quits).
 	 * A standalone emulator has no automatic slot of its own: without
-	 * rotation the automatic state is asked for here. */
-	if ((session.settings.slot_rotation || session.standalone) && !session.hardcore &&
+	 * rotation the automatic state is asked for here; RetroArch's is off
+	 * without Automatic Save too. */
+	if ((session.settings.slot_rotation || session.standalone || !session.auto_state) && saves_by_itself() &&
 	    !session.menu && !session.quit_saved) {
 		session.quit_requested = true;
 		notify_subscribers();
@@ -8095,7 +8126,7 @@ static void child_exited(int status)
 		else if (relaunch_native)
 			error = launch(game, "new", "");
 		else
-			error = launch(game, "resume", "host");
+			error = launch(game, "continue", "host");
 		if (!error)
 			return;
 		log_msg("emud: relaunch refused: %s", error);
@@ -8692,8 +8723,9 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       "resolution_supported=%d\nresolution=%s\nresolution_default=%s\n"
 			       "frameskip_supported=%d\nframeskip=%s\nframeskip_default=%s\n"
 			       "video_supported=%d\nvideo=%s\nvideo_default=%s\n"
+			       "autosave_supported=%d\nautosave=%s\n"
 			       "system_core=%s\nsystem_aspect=%s\nsystem_scaling=%s\nsystem_filter=%s\nsystem_accuracy=%s\n"
-			       "system_pak=%s\nsystem_resolution=%s\nsystem_frameskip=%s\nsystem_video=%s\n"
+			       "system_pak=%s\nsystem_resolution=%s\nsystem_frameskip=%s\nsystem_video=%s\nsystem_autosave=%s\n"
 			       "games=%d\n"
 			       "pad=%s\nremap=%s\nsystem_remap=%s\n%s",
 			       effective, def_core, o.core, cores, o.aspect, o.scaling, o.filter,
@@ -8706,8 +8738,10 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       video_supported(effective), o.video,
 			       video_default(ra_dir, effective, scope_system ? NULL : key,
 					     o.filter[0] ? o.filter : sys.filter),
+			       cores[0] && !native_core(effective) &&
+			       strncmp(effective, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX)), o.autosave,
 			       sys.core[0] && list_has(cores, sys.core) ? sys.core : "", sys.aspect, sys.scaling, sys.filter,
-			       sys.accuracy, sys.n64_pak, sys.resolution, sys.frameskip, sys.video,
+			       sys.accuracy, sys.n64_pak, sys.resolution, sys.frameskip, sys.video, sys.autosave,
 			       scope_system ? system_games(user, system, false) : 0,
 			       system_pad(system), remap, system_remap, names);
 		if (has_gpu() && !native_core(effective) && !standalone_core(effective, exe, sizeof(exe)) &&
@@ -8763,6 +8797,10 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 	else if (!strcmp(key, "video") &&
 		 (!value[0] || !strcmp(value, "vulkan") || !strcmp(value, "gl")))
 		copy_text(o.video, sizeof(o.video), value);
+	else if (!strcmp(key, "autosave") && (!value[0] || !strcmp(value, "on") || !strcmp(value, "off")))
+		/* On is the default: only a game under a system set to off keeps it. */
+		copy_text(o.autosave, sizeof(o.autosave),
+			  !strcmp(value, "on") && (scope_system || strcmp(sys.autosave, "off")) ? "" : value);
 	/* Controls: "remap" clears them all (Reset Controls); remap_<control>
 	 * takes another control, "none" or "" (inherited). */
 	else if (!strcmp(key, "remap") && !value[0])
@@ -9693,7 +9731,7 @@ static void handle_command(struct client *c, char *line)
 		 * hardcore), then the session ends like before a power off.
 		 * A core stuck reading the missing card is killed by the quit
 		 * timeout. */
-		if (!session.hardcore && !native_core(session.core) &&
+		if (saves_by_itself() && !native_core(session.core) &&
 		    session.pending == PENDING_NONE) {
 			if (!session.settings.slot_rotation)
 				(void)begin_save(AUTO_SLOT, true);
@@ -9742,7 +9780,7 @@ static void handle_command(struct client *c, char *line)
 		 * (the quit before restart/poweroff then does not save again);
 		 * a state operation already running completes first. Hardcore
 		 * sessions have no states: SRAM is written by the quit. */
-		if (session.state == SESSION_RUNNING && !session.hardcore &&
+		if (session.state == SESSION_RUNNING && saves_by_itself() &&
 		    !native_core(session.core) && !session.menu && session.pending == PENDING_NONE) {
 			if (!session.settings.slot_rotation)
 				(void)begin_save(AUTO_SLOT, true);

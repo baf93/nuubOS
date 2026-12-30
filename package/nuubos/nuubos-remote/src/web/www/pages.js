@@ -580,6 +580,8 @@ async function settingsPage(id, system, controls) {
   const skipInh = inh(s.system_frameskip, frameskips[s.system_frameskip], frameskips[s.frameskip_default] || frameskips.off);
   const videos = { vulkan: C(1583, 'Vulkan'), gl: C(1584, 'OpenGL') };
   const videoInh = inh(s.system_video, videos[s.system_video], videos[s.video_default] || videos.vulkan);
+  const onOff = { on: C(222, 'On'), off: C(54, 'Off') };
+  const autoInh = inh(s.system_autosave, onOff[s.system_autosave], onOff.on);
   const pakOptions = s.system_pak
     ? [{ value: '', label: C(1448, 'System ({0})', paks[s.system_pak]) }, { value: 'rumble', label: paks.rumble }, { value: 'memory', label: paks.memory }]
     : [{ value: '', label: paks.rumble }, { value: 'memory', label: paks.memory }];
@@ -647,6 +649,9 @@ async function settingsPage(id, system, controls) {
       s.video_supported === '1' ? row({ key: 'video', title: C(1581, 'Video Driver'), detail: C(1582, 'Choose OpenGL if the game looks wrong'),
         value: s.video ? videos[s.video] : videoInh, chevron: true,
         on: () => pick('video', C(1581, 'Video Driver'), [{ value: '', label: videoInh }, { value: 'vulkan', label: videos.vulkan }, { value: 'gl', label: videos.gl }], s.video || '') }) : null,
+      s.autosave_supported === '1' ? row({ key: 'autosave', title: C(765, 'Automatic Save'), detail: C(1641, 'Resume where you left off'),
+        value: s.autosave ? onOff[s.autosave] : autoInh, chevron: true,
+        on: () => pick('autosave', C(765, 'Automatic Save'), [{ value: '', label: autoInh }, s.system_autosave === 'off' ? { value: 'on', label: onOff.on } : { value: 'off', label: onOff.off }], s.autosave || '') }) : null,
       cores.length ? row({ key: 'controls', title: C(1456, 'Controls'), detail: C(1457, 'Choose what each button does in the game'),
         value: controlsValue, chevron: true, on: () => go(here + '/controls') }) : null,
       sys && +s.games > 0 ? row({ key: 'games', title: C(1450, 'Apply to All Games'), detail: C(1449, '{0} games use their own settings', s.games),

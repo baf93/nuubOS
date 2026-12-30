@@ -1158,16 +1158,17 @@ fn main() {
             ui.set_details_subtitle("Nintendo Entertainment System".into());
             ui.set_gen_split(3); ui.set_gen_split_label(s(ui, 1486).into());
             ui.set_gen_split2(5); ui.set_gen_split2_label(s(ui, 1487).into());
-            ui.set_gen_split3(6); ui.set_gen_split3_label(s(ui, 1488).into());
+            ui.set_gen_split3(7); ui.set_gen_split3_label(s(ui, 1488).into());
             ui.set_gen_rows(gen(&[(&s(ui, 526), "4:3", "", true, -1), (&s(ui, 531), &s(ui, 1479), "", true, -1),
                 (&s(ui, 527), &s(ui, 534), "", true, -1), (&s(ui, 454), &s(ui, 1381), "", true, -1),
                 (&s(ui, 1464), &s(ui, 528).replace("{0}", "Auto"), "", true, -1),
                 (&s(ui, 525), &s(ui, 528).replace("{0}", "snes9x"), "", true, -1),
+                (&s(ui, 765), &s(ui, 528).replace("{0}", &s(ui, 222)), &s(ui, 1641), true, -1),
                 (&s(ui, 1456), "", &s(ui, 1457), true, -1),
                 (&s(ui, 1452).replace("{0}", "Nintendo"), "", &s(ui, 1453), true, -1),
                 (&s(ui, 535), "", &s(ui, 536), false, -1)]));
         })),
-        ("game_settings_controls", Box::new(|ui| { ui.set_gen_index(6); ui.set_gen_scroll(4); })),
+        ("game_settings_controls", Box::new(|ui| { ui.set_gen_index(7); ui.set_gen_scroll(5); })),
         ("game_settings_end", Box::new(|ui| {
             ui.set_gen_split(0); ui.set_gen_split2(0); ui.set_gen_split3(0); ui.set_gen_index(0); ui.set_gen_scroll(0);
         })),

@@ -846,6 +846,43 @@ try:
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     check('reject missing state', cmd('emud.sock', 'LAUNCH\t%s\tslot:-2' % game).startswith('ERR'))
 
+    # Automatic Save off (Discord 2026-12-30), for a game and for a system:
+    # no state at quit, sleep or restart; a plain start is from the beginning.
+    idle = lambda: wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    kept = lambda: {f: os.path.getmtime(sdir + f) for f in os.listdir(sdir)}
+    check('autosave: on by default', 'autosave_supported=1\nautosave=\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
+    check('autosave: bad value', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tautosave\t0' % game).startswith('ERR'))
+    for head in ('GAME_SET\t%s\tsnes' % game, 'SYSTEM_SET\tsnes'):
+        who = head.split('_')[0].lower()
+        check('autosave %s: off' % who, cmd('emud.sock', head + '\tautosave\toff').startswith('OK')
+              and 'autosave=off\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
+        for rotation in ('1', '0'):
+            cmd('emud.sock', 'SET\tslot_rotation\t' + rotation)
+            before = kept()
+            check('autosave %s: launch, rotation %s' % (who, rotation), launch())
+            check('autosave %s: from the beginning' % who, '--entryslot' not in args()
+                  and 'savestate_auto_load = "false"' in session() and 'savestate_auto_save = "false"' in session())
+            check('autosave %s: the last own slot stays selected' % who, 'slot=1\n' in cmd('emud.sock', 'STATUS'))
+            check('autosave %s: sleep saves nothing' % who, cmd('emud.sock', 'PRE_POWER\tsleep').startswith('OK') and kept() == before)
+            cmd('emud.sock', 'QUIT'); idle()
+            check('autosave %s: quit saves nothing' % who, kept() == before)
+            launch()
+            check('autosave %s: restart saves nothing' % who, cmd('emud.sock', 'PRE_POWER\trestart').startswith('OK') and kept() == before)
+            idle()
+        check('autosave %s: an own state still starts' % who, launch('slot:1') and '--entryslot 1 ' in args())
+        cmd('emud.sock', 'QUIT'); idle()
+        if who == 'system':
+            check('autosave: a game stays on', cmd('emud.sock', 'GAME_SET\t%s\tsnes\tautosave\ton' % game).startswith('OK')
+                  and 'autosave=on\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game))
+            launch()
+            check('autosave: on for the game', 'savestate_auto_save = "true"' in session())
+            cmd('emud.sock', 'QUIT'); idle()
+            cmd('emud.sock', 'GAME_SET\t%s\tsnes\tautosave\t' % game)
+        cmd('emud.sock', head + '\tautosave\t')
+    cmd('emud.sock', 'SET\tslot_rotation\t1')
+    future += 200
+    os.utime(sdir + 'Mario.state1', (future, future))
+
     # Picture Position (GitHub #13) and per-game Square Pixels (#15).
     check('set position top', cmd('emud.sock', 'SET\tposition\ttop').startswith('OK'))
     launch('new')
@@ -1146,6 +1183,11 @@ try:
     check('netplay session keys', 'netplay_nickname = "Alice"' in sess and 'netplay_public_announce = "false"' in sess
           and 'netplay_ip_port = "55435"' in sess)
     check('netplay off', 'netplay=off\n' in cmd('emud.sock', 'STATUS'))
+    # The quit of Host Game is not the player's: it goes on from here with
+    # Automatic Save off too, and the next start is from the beginning.
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tautosave\toff' % game)
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    launch()
     os.remove(t + '/args')
     check('host game', cmd('emud.sock', 'NETPLAY_HOST') == 'OK\n')
     check('relaunched as host', wait(lambda: os.path.exists(t + '/args') and '--host' in args()))
@@ -1156,6 +1198,9 @@ try:
     check('stop hosting', cmd('emud.sock', 'NETPLAY_STOP') == 'OK\n')
     check('netplay off again', wait(lambda: 'netplay=off\n' in cmd('emud.sock', 'STATUS')))
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    check('the next start is from the beginning', launch() and '--entryslot' not in args())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tautosave\t' % game)
     check('reject bad join', cmd('emud.sock', 'LAUNCH\t%s\tnew\tconnect:1.2.3:55435:snes9x' % game) == 'ERR net\n')
     check('reject join core', cmd('emud.sock', 'LAUNCH\t%s\tnew\tconnect:192.168.1.9:55435:gpsp' % game) == 'ERR no-core\n')
     os.remove(t + '/args')

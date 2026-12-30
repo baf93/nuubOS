@@ -139,6 +139,10 @@ struct Details {
     video_supported: bool,
     video: String,
     video_default: String,
+    /* Automatic Save: "" = on, "off" (a game under a system set to off can
+     * be "on"). */
+    autosave_supported: bool,
+    autosave: String,
     /* System Settings (GitHub #12): the system's own values a game
      * inherits ("" = none), and for a system the games with their own. */
     system_core: String,
@@ -150,6 +154,7 @@ struct Details {
     system_resolution: String,
     system_frameskip: String,
     system_video: String,
+    system_autosave: String,
     games: i32,
     /* Controls (user request 2026-10-29): the system's pad buttons
      * (control, label: "" = the control's name, "#n" = string n) and the
@@ -430,6 +435,8 @@ fn parse_game_settings(reply: &str, d: &mut Details) {
             "video_supported" => d.video_supported = value == "1",
             "video" => d.video = value.into(),
             "video_default" => d.video_default = value.into(),
+            "autosave_supported" => d.autosave_supported = value == "1",
+            "autosave" => d.autosave = value.into(),
             "system_core" => d.system_core = value.into(),
             "system_aspect" => d.system_aspect = value.into(),
             "system_scaling" => d.system_scaling = value.into(),
@@ -439,6 +446,7 @@ fn parse_game_settings(reply: &str, d: &mut Details) {
             "system_resolution" => d.system_resolution = value.into(),
             "system_frameskip" => d.system_frameskip = value.into(),
             "system_video" => d.system_video = value.into(),
+            "system_autosave" => d.system_autosave = value.into(),
             "games" => d.games = value.parse().unwrap_or(0),
             "pad" => d.pad = pairs_list(value),
             "remap" => d.remap = pairs_list(value),
@@ -774,6 +782,13 @@ fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &
         r.detail = tr(ui, 1582, "Choose OpenGL if the game looks wrong").into();
         rows.push(("video".into(), r, true));
     }
+    if d.autosave_supported {
+        let value = if !d.autosave.is_empty() { autosave_label(ui, &d.autosave) }
+            else { inherited_label(ui, &d.system_autosave, autosave_label(ui, &d.system_autosave), autosave_label(ui, "on")) };
+        let mut r = nav(tr(ui, 765, "Automatic Save"), value);
+        r.detail = tr(ui, 1641, "Resume where you left off").into();
+        rows.push(("autosave".into(), r, true));
+    }
     /* Emulated games only (ports and applications have no game pad). */
     if !d.cores.is_empty() {
         let custom = tr(ui, 1463, "Custom");
@@ -803,8 +818,8 @@ fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &
 
 /* The page's order; the sections start at "aspect", SPEED_ROWS, "core" and
  * "pak" or "controls". */
-const GAME_SETTINGS_ORDER: [&str; 14] = ["aspect", "scaling", "filter", "resolution", "frameskip", "accuracy", "core",
-    "video", "pak", "controls", "sys-open", "sys-games", "sys-reset", "reset"];
+const GAME_SETTINGS_ORDER: [&str; 15] = ["aspect", "scaling", "filter", "resolution", "frameskip", "accuracy", "core",
+    "video", "autosave", "pak", "controls", "sys-open", "sys-games", "sys-reset", "reset"];
 const SPEED_ROWS: [&str; 3] = ["resolution", "frameskip", "accuracy"];
 
 /* PICTURE (J2ME also keeps its phone Resolution here), SPEED (only
@@ -2113,6 +2128,20 @@ fn open_frameskip_choice(ui: &HomeWindow) {
     open_settings_choice(ui, "game-frameskip", &tr(ui, 1464, "Frameskip"), options, &d.frameskip);
 }
 
+fn autosave_label(ui: &HomeWindow, v: &str) -> String {
+    if v == "off" { tr(ui, 54, "Off") } else { tr(ui, 222, "On") }
+}
+
+fn open_autosave_choice(ui: &HomeWindow) {
+    let d = scope_details(ui);
+    let options = vec![
+        (String::new(), inherited_label(ui, &d.system_autosave, autosave_label(ui, &d.system_autosave), autosave_label(ui, "on"))),
+        if d.system_autosave == "off" { ("on".to_owned(), autosave_label(ui, "on")) }
+        else { ("off".to_owned(), autosave_label(ui, "off")) },
+    ];
+    open_settings_choice(ui, "game-autosave", &tr(ui, 765, "Automatic Save"), options, &d.autosave);
+}
+
 fn video_label(ui: &HomeWindow, v: &str) -> String {
     if v == "gl" { tr(ui, 1584, "OpenGL") } else { tr(ui, 1583, "Vulkan") }
 }
@@ -2256,6 +2285,7 @@ fn settings_confirm(ui: &HomeWindow, key: &str) -> bool {
         "resolution" => open_resolution_choice(ui),
         "frameskip" => open_frameskip_choice(ui),
         "video" => open_video_choice(ui),
+        "autosave" => open_autosave_choice(ui),
         "controls" => show_controls(ui, true),
         k if k.starts_with("ctl:") => open_remap_choice(ui, &k[4..]),
         "ctl-reset" => {
@@ -2298,6 +2328,7 @@ pub fn apply_choice(ui: &HomeWindow, context: &str, value: String) {
         "game-resolution" => game_set(ui, "resolution", value),
         "game-frameskip" => game_set(ui, "frameskip", value),
         "game-video" => game_set(ui, "video", value),
+        "game-autosave" => game_set(ui, "autosave", value),
         c if c.starts_with("game-remap:") => game_set(ui, &format!("remap_{}", &c[11..]), value),
         "emu-slots" => {
             let current: i32 = STATE.with(|st| emu_get(&st.borrow(), "slots")).parse().unwrap_or(0);
