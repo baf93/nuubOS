@@ -59,7 +59,7 @@ static void set_user_disconnected(bool d) { (void)d; }
 #include "direct.h"
 static int fail;
 static void is(const char *what, bool ok) { printf("[%s] %s\n", ok ? "PASS" : "FAIL", what); fail |= !ok; }
-static bool gone(void) { return direct.role == DIRECT_NONE && access(DIRECT_FILE, F_OK) != 0 && strstr(did, "reconfigure ") && strstr(did, "reconnect ") && strstr(did, "modprobe -r "); }
+static bool gone(void) { return direct.role == DIRECT_NONE && access(DIRECT_FILE, F_OK) != 0 && strstr(did, "reconfigure ") && strstr(did, "reconnect ") && strstr(did, "open ") && strstr(did, "modprobe -r ") > strstr(did, "open "); }
 static struct wifi_state at(const char *state, const char *ssid)
 {
     struct wifi_state s;
@@ -122,6 +122,7 @@ EOC
 cat > "$T/firewall_stub.h" <<'EOC'
 #define NUUBOS_WIFI_FIREWALL_H
 static bool firewall_apply(const char *i, bool h) { (void)i; (void)h; add("filter"); return filter; }
+static bool firewall_open(void) { add("open"); return true; }
 EOC
 sed -i '/#include "firewall.h"/d' "$T/direct.h"
 cc -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-format-truncation -I"$T" -o "$T/t" "$T/t.c" || { echo "[FAIL] build"; exit 1; }

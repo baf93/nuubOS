@@ -46,9 +46,8 @@ static void is(const char *what, int got, int want)
 }
 int main(int argc, char **argv)
 {
-    (void)argv;
     if (argc > 1)
-        return !firewall_apply("wlan0", true);
+        return !(strcmp(argv[1], "open") == 0 ? firewall_open() : firewall_apply("wlan0", true));
     for (int host = 0; host < 2; host++) {
         firewall_build(&t, "wlan0", host);
         printf("%s:\n", host ? "host" : "guest");
@@ -70,6 +69,10 @@ int main(int argc, char **argv)
     }
     is("the table ends where the kernel looks for it", t.head.hook_entry[NF_INET_LOCAL_OUT] < t.head.size &&
        t.head.size < sizeof(t.rules) && t.head.size % 8 == 0, 1);
+    firewall_build_open(&t);
+    is("afterwards: SSH open again", in("wlan0", IPPROTO_TCP, 40000, 22, SYN), 1);
+    is("afterwards: sync open again", in("wlan0", IPPROTO_UDP, 40000, 21027, 0), 1);
+    is("afterwards: no more rules than the kernel's own, or the module stays", t.head.num_entries, 4);
     return fail;
 }
 EOC

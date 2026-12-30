@@ -141,8 +141,11 @@ static void direct_undo(void)
             (void)run_capture(reconnect, output, sizeof(output));
     }
     direct_write(DIRECT_IPV6, "0");
-    (void)run_quiet(unload); /* the table goes with it */
-    (void)run_quiet(unload_ports);
+    if (!firewall_open())
+        fprintf(stderr, "nuubos-wifid: packet filter not opened: %s\n", strerror(errno));
+    (void)run_quiet(unload_ports); /* first: it holds x_tables, that the other one takes along */
+    if (run_quiet(unload) != 0)
+        fprintf(stderr, "nuubos-wifid: iptable_filter still loaded\n");
     (void)unlink(DIRECT_FILE);
     (void)unlink(DIRECT_DHCP_CONF);
 }

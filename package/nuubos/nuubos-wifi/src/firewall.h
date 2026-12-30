@@ -116,10 +116,23 @@ static void firewall_build(struct firewall_table *t, const char *iface, bool hos
     (void)firewall_rule(t, 0, NULL, NULL, 0, 0, true);
 }
 
-/* The modules are loaded. False: the network must not open. */
-static bool firewall_apply(const char *iface, bool host)
+/* The table as the kernel makes it: everything passes. */
+static void firewall_build_open(struct firewall_table *t)
 {
-    static struct firewall_table table;
+    static const int hooks[] = { NF_INET_LOCAL_IN, NF_INET_FORWARD, NF_INET_LOCAL_OUT };
+
+    memset(t, 0, sizeof(*t));
+    strcpy(t->head.name, "filter");
+    for (size_t i = 0; i < sizeof(hooks) / sizeof(hooks[0]); i++) {
+        t->head.valid_hooks |= 1U << hooks[i];
+        t->head.hook_entry[hooks[i]] = t->head.underflow[hooks[i]] = t->head.size;
+        (void)firewall_rule(t, 0, NULL, NULL, 0, -NF_ACCEPT - 1, false);
+    }
+    (void)firewall_rule(t, 0, NULL, NULL, 0, 0, true);
+}
+
+static bool firewall_replace(struct firewall_table *table)
+{
     static struct xt_counters counters[1024];
     struct ipt_getinfo info = { .name = "filter" };
     socklen_t size = sizeof(info);
@@ -130,14 +143,33 @@ static bool firewall_apply(const char *iface, bool host)
         return false;
     if (getsockopt(fd, IPPROTO_IP, IPT_SO_GET_INFO, &info, &size) == 0 &&
         info.num_entries <= sizeof(counters) / sizeof(counters[0])) {
-        firewall_build(&table, iface, host);
-        table.head.num_counters = info.num_entries;
-        table.head.counters = counters;
-        ok = setsockopt(fd, IPPROTO_IP, IPT_SO_SET_REPLACE, &table,
-                        (socklen_t)(offsetof(struct firewall_table, rules) + table.head.size)) == 0;
+        table->head.num_counters = info.num_entries;
+        table->head.counters = counters;
+        ok = setsockopt(fd, IPPROTO_IP, IPT_SO_SET_REPLACE, table,
+                        (socklen_t)(offsetof(struct firewall_table, rules) + table->head.size)) == 0;
     }
     (void)close(fd);
     return ok;
+}
+
+/* The modules are loaded. False: the network must not open. */
+static bool firewall_apply(const char *iface, bool host)
+{
+    static struct firewall_table table;
+
+    firewall_build(&table, iface, host);
+    return firewall_replace(&table);
+}
+
+/* Before the modules go: a table with more rules than the kernel's own four
+ * keeps iptable_filter in use, it cannot be unloaded and the home network
+ * stays closed (NET-5, 2026-12-30). */
+static bool firewall_open(void)
+{
+    static struct firewall_table table;
+
+    firewall_build_open(&table);
+    return firewall_replace(&table);
 }
 
 #endif

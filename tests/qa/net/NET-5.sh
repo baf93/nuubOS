@@ -35,16 +35,20 @@ kill -9 "$(pidof nuubos-wifid)"; sleep 1; echo "killed server=$(ps | grep -c '[u
 /etc/init.d/S44nuubos-wifid start > /dev/null; home again; look again
 echo end
 EOS
-qa_restore 'rm -f /tmp/qa-direct.sh /tmp/qa-direct.log; [ ! -e /run/nuubos/wifi-direct ] || dbus-send --system --print-reply --dest=org.nuubOS.Wifi /org/nuubOS/Wifi org.nuubOS.Wifi1.DirectLeave >/dev/null'
+qa_restore 'rm -f /tmp/qa-direct.sh /tmp/qa-direct.log /tmp/qa-direct.guard*; [ ! -e /run/nuubos/wifi-direct ] || dbus-send --system --print-reply --dest=org.nuubOS.Wifi /org/nuubOS/Wifi org.nuubOS.Wifi1.DirectLeave >/dev/null'
+# Nobody has to walk to a console that stays closed (2026-12-30): not reached
+# in time, it restarts by itself.
+guard=/tmp/qa-direct.guard.$$
+remote "touch $guard; (sh -c 'sleep 170; [ ! -e $guard ] || reboot' &) >/dev/null 2>&1" < /dev/null
 remote '(sh /tmp/qa-direct.sh &) >/dev/null 2>&1' < /dev/null
 sleep 20
 log=""
 for _ in $(seq 1 20); do
-    log="$(timeout 6 "${NUUBOS_QA_SSH:-ssh}" -o ConnectTimeout=3 -o ControlPath=none "$QA_TARGET" 'cat /tmp/qa-direct.log' 2>/dev/null)"
+    log="$(timeout 6 "${NUUBOS_QA_SSH:-ssh}" -o ConnectTimeout=3 -o ControlPath=none "$QA_TARGET" 'grep -q "^end\$" /tmp/qa-direct.log && rm -f /tmp/qa-direct.guard*; cat /tmp/qa-direct.log' 2>/dev/null)"
     grep -q '^end$' <<<"$log" && break; sleep 3
 done
 echo "$log" > "$QA_RUN/logs/direct.log"
-grep -q '^end$' <<<"$log" || { qa_bad "the console did not come back (logs/direct.log)"; qa_done; }
+grep -q '^end$' <<<"$log" || { qa_bad "the console did not come back (logs/direct.log): it restarts by itself"; qa_done; }
 is() { check "$1" grep -qx "$2" <<<"$log"; }
 is "open: an access point" "open type=AP"
 is "open: WPA3" "open key=SAE"
