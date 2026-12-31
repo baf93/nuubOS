@@ -1,0 +1,40 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] dmaengine: sun6i: no zone flag for the descriptor pool
+
+dma_pool_alloc() uses the caller's flags for its own bookkeeping too, and
+the slab refuses GFP_DMA32 there: "Unexpected gfp: 0x4 (GFP_DMA32) ... Fix
+your code!" with a call trace, once, when a sound starts (QA BOOT-2,
+CubeXX, 2026-12-31; the kernel drops the flag and goes on). The coherent
+DMA mask of the device, 32 bits by default, already chooses the memory.
+
+Signed-off-by: nuubOS
+---
+--- a/drivers/dma/sun6i-dma.c
++++ b/drivers/dma/sun6i-dma.c
+@@ -729,7 +729,7 @@
+ 	if (!txd)
+ 		return NULL;
+ 
+-	v_lli = dma_pool_alloc(sdev->pool, GFP_DMA32 | GFP_NOWAIT, &p_lli);
++	v_lli = dma_pool_alloc(sdev->pool, GFP_NOWAIT, &p_lli);
+ 	if (!v_lli) {
+ 		dev_err(sdev->slave.dev, "Failed to alloc lli memory\n");
+ 		goto err_txd_free;
+@@ -788,7 +788,7 @@
+ 		return NULL;
+ 
+ 	for_each_sg(sgl, sg, sg_len, i) {
+-		v_lli = dma_pool_alloc(sdev->pool, GFP_DMA32 | GFP_NOWAIT, &p_lli);
++		v_lli = dma_pool_alloc(sdev->pool, GFP_NOWAIT, &p_lli);
+ 		if (!v_lli)
+ 			goto err_lli_free;
+ 
+@@ -868,7 +868,7 @@
+ 		return NULL;
+ 
+ 	for (i = 0; i < periods; i++) {
+-		v_lli = dma_pool_alloc(sdev->pool, GFP_DMA32 | GFP_NOWAIT, &p_lli);
++		v_lli = dma_pool_alloc(sdev->pool, GFP_NOWAIT, &p_lli);
+ 		if (!v_lli) {
+ 			dev_err(sdev->slave.dev, "Failed to alloc lli memory\n");
+ 			goto err_lli_free;

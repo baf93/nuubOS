@@ -90,7 +90,8 @@ try:
     open(meta + 'games.pack', 'a').write(rec('Super Mario World', text)); os.remove(meta + 'Super Mario World.txt')
     cmd('SCAN'); time.sleep(0.5)
     check('taken into the pack: nothing changes', find('Restored') is not None and len(games()) == 3)
-    check('delete', cmd('DELETE\t%s\tCONFIRM' % kart).startswith('OK'))
+    # Refused (busy) while a scan runs: a loaded computer is still on the last one.
+    check('delete', wait(lambda: cmd('DELETE\t%s\tCONFIRM' % kart).startswith('OK')))
     check('its sheet goes, the others stay', '-0 Mario Kart\n' in open(meta + 'games.pack').read() and 'meta_release=1991' in cmd('DETAILS\t' + zelda))
 finally:
     p.kill()

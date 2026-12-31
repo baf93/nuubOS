@@ -1,0 +1,43 @@
+From: nuubOS
+Subject: [PATCH] FunctionFS: a USB drop during a transfer does not hang
+
+When the cable or the bus drops while a file is sent, FUNCTIONFS_DISABLE made
+the main thread wait for io_thread without waking it. send_file_data() does
+not look at the result of its writes, so it wrote the next block to an
+endpoint that was gone and FunctionFS let it sleep there. When the computer
+came back the block was queued for a session that no longer existed: io_thread
+never ended, the main thread never read ep0 again, no new session opened.
+
+Cancel the transfer and signal the thread until it has ended, as the gadgetfs
+code of the same file does at a suspend.
+
+Signed-off-by: nuubOS
+---
+--- a/src/usb_gadget.c
++++ b/src/usb_gadget.c
+@@ -25,6 +25,8 @@
+ 
+ // GadgetFS support : Main inspiration from Grégory Soutadé (http://blog.soutade.fr/post/2016/07/create-your-own-usb-gadget-with-gadgetfs.html)
+ 
++#define _GNU_SOURCE // pthread_tryjoin_np
++
+ #include "buildconf.h"
+ 
+ #include <endian.h>
+@@ -808,7 +810,15 @@
+ 				ctx->stop = 1;
+ 				if( !ctx->thread_not_started )
+ 				{
+-					pthread_join(ctx->thread, NULL);
++					// The thread can sleep in a read or a write of an endpoint that
++					// is gone: wake it up until it has ended.
++					while( pthread_tryjoin_np(ctx->thread, NULL) == EBUSY )
++					{
++						mtp_context->cancel_req = 1;
++						pthread_kill(ctx->thread, SIGUSR1);
++						usleep(20000);
++					}
++					mtp_context->cancel_req = 0;
+ 					ctx->thread_not_started = 1;
+ 				}
+ 				// But don't close the endpoints !
