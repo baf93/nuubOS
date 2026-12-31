@@ -82,7 +82,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <limits.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -9271,6 +9273,35 @@ struct ad_packet {
 	char subsystem_name[256];
 };
 
+/* To everyone on the network. The console that joined a direct network has no
+ * router: without a default route the kernel refuses 255.255.255.255
+ * (ENETUNREACH), so the query goes to the broadcast address of each network. */
+static bool discovery_send(int fd, struct sockaddr_in *to, uint32_t query)
+{
+	struct ifaddrs *list = NULL;
+	bool sent = false;
+
+	to->sin_addr.s_addr = htonl(INADDR_BROADCAST);
+	if (sendto(fd, &query, sizeof(query), 0, (struct sockaddr *)to, sizeof(*to)) == (ssize_t)sizeof(query))
+		return true;
+	if (getifaddrs(&list) != 0)
+		return false;
+	for (struct ifaddrs *i = list; i; i = i->ifa_next) {
+		struct sockaddr_in address, mask;
+
+		if (!i->ifa_addr || !i->ifa_netmask || i->ifa_addr->sa_family != AF_INET ||
+		    !(i->ifa_flags & IFF_UP) || !(i->ifa_flags & IFF_BROADCAST))
+			continue;
+		memcpy(&address, i->ifa_addr, sizeof(address));
+		memcpy(&mask, i->ifa_netmask, sizeof(mask));
+		to->sin_addr.s_addr = address.sin_addr.s_addr | ~mask.sin_addr.s_addr;
+		if (sendto(fd, &query, sizeof(query), 0, (struct sockaddr *)to, sizeof(*to)) == (ssize_t)sizeof(query))
+			sent = true;
+	}
+	freeifaddrs(list);
+	return sent;
+}
+
 static void start_discovery(struct client *c)
 {
 	if (discovery.fd < 0) {
@@ -9282,10 +9313,8 @@ static void start_discovery(struct client *c)
 		memset(&to, 0, sizeof(to));
 		to.sin_family = AF_INET;
 		to.sin_port = htons(NETPLAY_PORT);
-		to.sin_addr.s_addr = htonl(INADDR_BROADCAST);
 		if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on)) != 0 ||
-		    sendto(fd, &query, sizeof(query), 0, (struct sockaddr *)&to, sizeof(to)) !=
-			    (ssize_t)sizeof(query)) {
+		    !discovery_send(fd, &to, query)) {
 			if (fd >= 0)
 				close(fd);
 			reply(c, "ERR network\n");
