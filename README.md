@@ -19,7 +19,7 @@ buttons, on the console's screen and on a TV.
 | Version | For | |
 |---|---|---|
 | **1.0 "Atlas"** | Everyone | The stable release |
-| **1.1 "Beacon" RC 1** | Testers | [What's new](https://nuubos.github.io/docs/Nightly-and-RC-Notes) |
+| **1.1 "Beacon" RC 2** | Testers | [What's new](https://nuubos.github.io/docs/Nightly-and-RC-Notes) |
 
 > nuubOS does **not** include games, BIOS files or any other copyrighted material, and is
 > against piracy. You add your own, legally obtained.
