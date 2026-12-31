@@ -4302,7 +4302,15 @@ fn start_wifi_aux_signal_listener(ui: &HomeWindow, signal_name: &'static str) {
                                     };
                                     wifi_notice(&ui, notice);
                                 } else {
-                                    wifi_notice(&ui, format!("{operation}: {text}"));
+                                    eprintln!("home: Wi-Fi {operation} failed={text}");
+                                    let notice = if operation == "scan" {
+                                        without_reason(&tr(&ui, 253, "Scan failed: {0}")).to_owned()
+                                    } else if text.ends_with("wrong password") {
+                                        tr_arg(&ui, 255, "Connect failed: {0}", &tr(&ui, 172, "Password"))
+                                    } else {
+                                        without_reason(&tr(&ui, 255, "Connect failed: {0}")).to_owned()
+                                    };
+                                    wifi_notice(&ui, notice);
                                 }
                             }
                         });
