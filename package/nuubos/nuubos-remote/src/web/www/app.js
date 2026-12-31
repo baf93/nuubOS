@@ -328,9 +328,21 @@ function stopEvents() {
   events = null;
 }
 
+/* "Connect failed: {0}" without the service's reason, which is English and
+ * technical: the same words as on the console (nuubui-home, OperationFailed). */
+const failedText = (i, fallback) => (CAT[i] || fallback).replace(/[\s:\uff1a]*\{0\}\s*$/, '');
 const FAILURES = {
-  wifi: (op, msg) => C(255, 'Connect failed: {0}', msg),
-  bluetooth: (op, msg) => C(246, 'Bluetooth operation failed: {0}', msg),
+  wifi: (op, msg) => {
+    if (op === 'scan') return failedText(253, 'Scan failed: {0}');
+    if (op === 'wps') {
+      if (msg === 'timeout') return C(708, 'WPS timed out. Press the router button and try again.');
+      if (msg === 'overlap') return C(709, 'Several routers are in WPS mode. Try again in a few minutes.');
+      return C(711, 'WPS connection failed');
+    }
+    if (/wrong password$/.test(msg)) return C(255, 'Connect failed: {0}', C(172, 'Password'));
+    return failedText(255, 'Connect failed: {0}');
+  },
+  bluetooth: () => failedText(246, 'Bluetooth operation failed: {0}'),
   controllers: () => C(507, 'The operation failed'),
 };
 

@@ -37,7 +37,8 @@ qa_host() { printf '%s\n' "${QA_TARGET#*@}"; }
 qa_log()  { printf '  # %s\n' "$*"; }
 qa_ok()   { printf '  ok   %s\n' "$*"; }
 qa_bad()  { printf '  FAIL %s\n' "$*"; QA_FAILED=1; }
-qa_skip() { printf '  SKIP %s\n' "$*"; exit "$QA_SKIP"; }
+# What has already failed stays a failure.
+qa_skip() { printf '  SKIP %s\n' "$*"; [ "${QA_FAILED:-0}" = 0 ] || exit 1; exit "$QA_SKIP"; }
 QA_FAILED=0
 qa_done() { exit "$QA_FAILED"; }
 

@@ -17,6 +17,17 @@ sleep 1
 pages=$(grep -oE "^page\('[a-z_-]+'" "$www/pages.js" | cut -d"'" -f2)
 want=$(printf '%s\n' $pages | grep -c .)
 [ "$want" -gt 0 ] || qa_bad "no page() found in pages.js"
+# What a failure told by a service says (app.js FAILURES): the console's words, never the service's English.
+t="$QA_RUN/web-h-failures.html"
+{ echo '<!DOCTYPE html><meta charset="utf-8"><pre id="o"></pre><script>'
+  echo 'let CAT = []; CAT[172] = "Password"; CAT[246] = "Operazione Bluetooth non riuscita: {0}"; CAT[253] = "扫描失败：{0}"; CAT[255] = "Échec de la connexion\u202f: {0}"; CAT[711] = "WPS no";'
+  echo 'const fmt = (s, a) => s.replace(/\{(\d)\}/g, (m, i) => a[i]), C = (i, f, ...a) => fmt(CAT[i] || f, a);'
+  sed -n '/^const failedText = /,/^};/p' "$www/app.js"
+  echo 'const F = FAILURES; document.getElementById("o").textContent = "@" + [F.wifi("connect", "Authentication failed: wrong password"), F.wifi("connect", "Authentication failed"), F.wifi("scan", "Unable to start"), F.wifi("wps", "x"), F.bluetooth("pair", "org.x")].join("|") + "@";</script>'
+} > "$t"
+said="$(timeout 60 "$ch" --no-sandbox --headless --user-data-dir="$QA_RUN/web-h-profile-failures" --dump-dom "file://$t" 2>/dev/null | sed -n 's/.*<pre id="o">\(@.*@\)<.*/\1/p')"
+want_said="$(printf '@Échec de la connexion\342\200\257: Password|Échec de la connexion|扫描失败|WPS no|Operazione Bluetooth non riuscita@')"
+[ "$said" = "$want_said" ] && qa_ok "failures in the console's language" || qa_bad "failures: $said"
 # The pages load side by side, four browsers at a time, each with a
 # profile of its own; the checks read their files in order.
 shoot() { # NAME ROUTE

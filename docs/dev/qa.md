@@ -148,7 +148,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | HOST-2 | N | `cargo test` of Home, Quick Menu and admind for the PC (image `tests/qa/host/rust`, build kept in `.cache/nuubos/rust-tests`: first run ~8 min, then under a minute); an empty library stands in for the ARM compositor (`NUUBOS_SCREEN_LIB`) |
 | HOST-3 | R | `tools/ui-shot` at 640x480, 720x720, 720x480, 1280x720, 1080p in en: pixel diff against approved goldens (a change needs approval) |
 | HOST-4 | S | ui-shot in every language: no text overflow/clipping (detector on the label boxes) |
-| WEB-H | N | web panel against an empty fake admind (`tests/qa/lib/fake_web.py`, headless Chromium: `QA_CHROME`, PATH or Playwright's headless shell): every page route loads with no uncaught JS error and the rail lists every `page()`; added 2026-12-04 after RC6 shipped a `pages.js` SyntaxError the API tests could not see |
+| WEB-H | N | web panel against an empty fake admind (`tests/qa/lib/fake_web.py`, headless Chromium: `QA_CHROME`, PATH or Playwright's headless shell): every page route loads with no uncaught JS error and the rail lists every `page()`; added 2026-12-04 after RC6 shipped a `pages.js` SyntaxError the API tests could not see; what a failed Wi-Fi/Bluetooth operation says has no English reason |
 
 ### Boot and base system (D)
 | ID | Level | Check |
