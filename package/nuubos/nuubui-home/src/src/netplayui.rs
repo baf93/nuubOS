@@ -494,6 +494,16 @@ fn join(ui: &HomeWindow, h: &Host) {
 }
 
 pub fn handle_action(ui: &HomeWindow, action: &str) {
+    /* The keyboard for the code owns the buttons (the list behind took them:
+     * user, 2026-12-31); Back closes it and the page stays. */
+    if ui.get_settings_view() == 6 {
+        play_ui_sound(action);
+        if !crate::keyboard_press(ui, action) && action == "menu_back" {
+            ui.set_keyboard_value("".into());
+            navigate_settings_view(ui, VIEW);
+        }
+        return;
+    }
     let count = row_count();
     let index = ui.get_gen_index();
     match action {
