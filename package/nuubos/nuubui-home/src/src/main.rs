@@ -387,6 +387,17 @@ fn tr_arg(ui: &HomeWindow, index: usize, fallback: &str, arg: &str) -> String {
     tr(ui, index, fallback).replace("{0}", arg)
 }
 
+/* "Connect failed: {0}" for the player: the services' reasons are English and
+ * technical ("org.nuubOS.Wifi.Error..."), so they go to the log only. */
+fn tr_failed(ui: &HomeWindow, index: usize, fallback: &str, error: &zbus::Error) -> String {
+    eprintln!("home: {}", fallback.replace("{0}", &error.to_string()));
+    without_reason(&tr(ui, index, fallback)).to_owned()
+}
+
+fn without_reason(text: &str) -> &str {
+    text.trim_end().trim_end_matches("{0}").trim_end_matches(|c: char| c.is_whitespace() || c == ':' || c == '\u{ff1a}')
+}
+
 fn parse_localization_snapshot(reply: &str) -> String {
     for line in reply.lines() {
         if let Some(value) = line.strip_prefix("language=") {
@@ -1413,7 +1424,7 @@ fn bluetooth_set_enabled(ui: &HomeWindow, enabled: bool) {
                         bluetooth_notice(&ui, "");
                         refresh_bluetooth_devices(&ui);
                     }
-                    Err(error) => bluetooth_notice(&ui, tr_arg(&ui, 244, "Bluetooth toggle failed: {0}", &error.to_string())),
+                    Err(error) => bluetooth_notice(&ui, tr_failed(&ui, 244, "Bluetooth toggle failed: {0}", &error)),
                 }
             }
         });
@@ -1435,7 +1446,7 @@ fn bluetooth_start_discovery_session(ui: &HomeWindow) {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_bluetooth_scanning(false);
-                    bluetooth_notice(&ui, tr_arg(&ui, 245, "Discovery failed: {0}", &error.to_string()));
+                    bluetooth_notice(&ui, tr_failed(&ui, 245, "Discovery failed: {0}", &error));
                 }
             });
         }
@@ -1485,7 +1496,7 @@ fn bluetooth_device_operation(ui: &HomeWindow, method: &'static str, address: St
                     /* Off, or paired to something else since. */
                     Err(error) if matches!(&error, zbus::Error::MethodError(name, _, _) if name.as_str().ends_with(".NotInPairingMode")) =>
                         bluetooth_notice(&ui, tr(&ui, 1618, "No answer. Put it in pairing mode and try again.")),
-                    Err(error) => bluetooth_notice(&ui, tr_arg(&ui, 246, "Bluetooth operation failed: {0}", &error.to_string())),
+                    Err(error) => bluetooth_notice(&ui, tr_failed(&ui, 246, "Bluetooth operation failed: {0}", &error)),
                 }
             }
         });
@@ -1510,7 +1521,7 @@ fn bluetooth_pair_with_pin(ui: &HomeWindow, address: String, pin: String) {
                         bluetooth_notice(&ui, "");
                         refresh_bluetooth_devices(&ui);
                     }
-                    Err(error) => bluetooth_notice(&ui, tr_arg(&ui, 248, "Bluetooth PIN pairing failed: {0}", &error.to_string())),
+                    Err(error) => bluetooth_notice(&ui, tr_failed(&ui, 248, "Bluetooth PIN pairing failed: {0}", &error)),
                 }
             }
         });
@@ -2004,6 +2015,15 @@ pub(crate) fn refresh_fitted(ui: &HomeWindow) {
     ui.set_hdmi_fitted(fitted(&list, "hdmi", false));
     ui.set_hypersleep_fitted(fitted(&list, "hypersleep", false));
     ui.set_faststart_fitted(fitted(&list, "faststart", false));
+}
+
+#[cfg(test)]
+#[test]
+fn a_failure_without_the_technical_reason() {
+    assert_eq!(without_reason("Connect failed: {0}"), "Connect failed");
+    assert_eq!(without_reason("Échec de la connexion\u{202f}: {0}"), "Échec de la connexion");
+    assert_eq!(without_reason("连接失败：{0}"), "连接失败");
+    assert_eq!(without_reason("Bez důvodu"), "Bez důvodu");
 }
 
 #[cfg(test)]
@@ -3382,7 +3402,7 @@ fn wifi_set_enabled(ui: &HomeWindow, enabled: bool) {
             if let Some(ui) = weak.upgrade() {
                 match result {
                     Ok(()) => wifi_notice(&ui, ""),
-                    Err(error) => wifi_notice(&ui, tr_arg(&ui, 252, "Wi-Fi toggle failed: {0}", &error.to_string())),
+                    Err(error) => wifi_notice(&ui, tr_failed(&ui, 252, "Wi-Fi toggle failed: {0}", &error)),
                 }
             }
         });
@@ -3402,7 +3422,7 @@ fn wifi_start_scan_session(ui: &HomeWindow) {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_wifi_scanning(false);
-                    wifi_notice(&ui, tr_arg(&ui, 253, "Scan failed: {0}", &error.to_string()));
+                    wifi_notice(&ui, tr_failed(&ui, 253, "Scan failed: {0}", &error));
                 }
             });
         }
@@ -3544,7 +3564,7 @@ fn wifi_connect(ui: &HomeWindow, ssid: String, password: String, hidden: bool) {
                         refresh_wifi_networks(&ui, false);
                         refresh_wifi_networks(&ui, true);
                     }
-                    Err(error) => wifi_notice(&ui, tr_arg(&ui, 255, "Connect failed: {0}", &error.to_string())),
+                    Err(error) => wifi_notice(&ui, tr_failed(&ui, 255, "Connect failed: {0}", &error)),
                 }
             }
         });
@@ -3563,7 +3583,7 @@ fn wifi_start_wps(ui: &HomeWindow, ssid: String) {
             if let Some(ui) = weak.upgrade() {
                 /* The active state and its instruction come with WpsStateChanged. */
                 if let Err(error) = result {
-                    wifi_notice(&ui, tr_arg(&ui, 710, "WPS failed: {0}", &error.to_string()));
+                    wifi_notice(&ui, tr_failed(&ui, 710, "WPS failed: {0}", &error));
                 }
             }
         });
@@ -3612,7 +3632,7 @@ fn wifi_disconnect(ui: &HomeWindow) {
                         refresh_wifi_networks(&ui, false);
                         refresh_wifi_networks(&ui, true);
                     }
-                    Err(error) => wifi_notice(&ui, tr_arg(&ui, 257, "Disconnect failed: {0}", &error.to_string())),
+                    Err(error) => wifi_notice(&ui, tr_failed(&ui, 257, "Disconnect failed: {0}", &error)),
                 }
             }
         });
@@ -3637,7 +3657,7 @@ fn wifi_forget(ui: &HomeWindow, ssid: String) {
                         refresh_wifi_networks(&ui, true);
                         refresh_wifi_networks(&ui, false);
                     }
-                    Err(error) => wifi_notice(&ui, tr_arg(&ui, 259, "Forget failed: {0}", &error.to_string())),
+                    Err(error) => wifi_notice(&ui, tr_failed(&ui, 259, "Forget failed: {0}", &error)),
                 }
             }
         });
@@ -3677,7 +3697,7 @@ fn fetch_wifi_ip_configuration(ui: &HomeWindow, ssid: String, runtime_only: bool
                         ui.set_wifi_ip_index(0);
                         wifi_notice(&ui, "");
                     }
-                    Err(error) => wifi_notice(&ui, tr_arg(&ui, 260, "IP configuration failed: {0}", &error.to_string())),
+                    Err(error) => wifi_notice(&ui, tr_failed(&ui, 260, "IP configuration failed: {0}", &error)),
                 }
             }
         });
@@ -3707,7 +3727,7 @@ fn save_wifi_ip_configuration(ui: &HomeWindow) {
             if let Some(ui) = weak.upgrade() {
                 match result {
                     Ok(()) => wifi_notice(&ui, ""),
-                    Err(error) => wifi_notice(&ui, tr_arg(&ui, 260, "IP configuration failed: {0}", &error.to_string())),
+                    Err(error) => wifi_notice(&ui, tr_failed(&ui, 260, "IP configuration failed: {0}", &error)),
                 }
             }
         });
