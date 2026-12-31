@@ -60,8 +60,10 @@ download, status builtin).
   OpenAL, bzip2, FreeType, SDL2 add-ons, SDL 1.2...): 80 211 968 bytes,
   sha256 `8567a734…e624`. Version 3 (RC1, 2026-12-29: same packages and lock,
   only the GL shim is new, gl-shim.md "Unbound block"): 80 224 256 bytes, sha256
-  `35d32cc3…2060`. NOT yet on SourceForge: `publish.sh` before the RC1 image
-  goes out (image builds elsewhere download it).
+  `35d32cc3…2060`. Version 4 (RC2, 2026-12-31: same lock, only the GL shim is new,
+  gl-shim.md, a shader's own name "texture"): 80 224 256 bytes, sha256
+  `cb77d8f7…f70b`; PORT-5 on the CubeXX, 32 bit too. NOT yet on SourceForge:
+  `publish.sh` before the RC2 image goes out (image builds elsewhere download it).
 - `publish.sh` (`NUUBOS_SF_USER=baf93`): sources to SF `sources/` (shared with
   the images, only new folders, never changed), then the runtime to
   `runtime/`. It stops when a file of the same name is already there with other

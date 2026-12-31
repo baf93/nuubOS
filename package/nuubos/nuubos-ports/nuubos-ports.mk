@@ -14,8 +14,8 @@ NUUBOS_PORTS_DEPENDENCIES = nuubos-notify bubblewrap python3 sdl2 sdl2_image sdl
 
 # The downloadable 32-bit runtime (docs/dev/ports-armhf.md): its file on
 # SourceForge (runtime/) and SHA-256, from tools/armhf-runtime/build.sh.
-NUUBOS_PORTS_ARMHF_FILE = nuubos-armhf-runtime-3.squashfs
-NUUBOS_PORTS_ARMHF_SHA256 = 35d32cc37a649cd6981a4699cda770bca4c77226e7b5c21756a84d2125642060
+NUUBOS_PORTS_ARMHF_FILE = nuubos-armhf-runtime-4.squashfs
+NUUBOS_PORTS_ARMHF_SHA256 = cb77d8f7c6e0b8e4cfcc6ce03cce7904be6a68690b16e2354e089abec866f70b
 NUUBOS_PORTS_ARMHF_SIZE = 80224256
 NUUBOS_PORTS_ARMHF_DEFS = -DARMHF_RUNTIME_FILE='"$(NUUBOS_PORTS_ARMHF_FILE)"' \
 	-DARMHF_RUNTIME_SHA256='"$(NUUBOS_PORTS_ARMHF_SHA256)"' \

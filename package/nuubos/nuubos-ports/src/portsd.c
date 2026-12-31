@@ -413,7 +413,7 @@ static char pm_error[16];     /* last install failure */
  * <ports>/.nuubos, mounted at RT_MOUNT for a session only (never kept
  * open: an SD2 card with the ports must stay ejectable). */
 #ifndef ARMHF_RUNTIME_FILE
-#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-3.squashfs"
+#define ARMHF_RUNTIME_FILE "nuubos-armhf-runtime-4.squashfs"
 #endif
 /* Its download size, shown before the download (bytes). */
 #ifndef ARMHF_RUNTIME_SIZE

@@ -29,7 +29,7 @@ f0="$(faults)"
 out="$(remote "nuubos-portsctl launch 'QA Port GL.sh'" </dev/null)"; check "launch ($out)" grep -q '^OK' <<<"$out"
 check "the port ends by itself" w state idle 50
 res="$(remote "cat '$root/qa-gl/result'" </dev/null)"; qa_log "$(tr '\n' ' ' <<<"$res")"
-modes="s64 t64 i64"; [ "$(kv armhf <<<"$st")" = installed ] && modes="$modes s32 i32" # t32: with the next 32-bit runtime
+modes="s64 t64 i64"; [ "$(kv armhf <<<"$st")" = installed ] && modes="$modes s32 t32 i32"
 for m in $modes; do
     l="$(grep "^$m=" <<<"$res")"; n="$(sed -n 's/.*fps=\([0-9]*\).*/\1/p' <<<"$l")"
     case $m in s*) what="shaders linked before the first draw";; t*) what="a shader's own name 'texture'";; *) what="glBegin with every state at its default";; esac

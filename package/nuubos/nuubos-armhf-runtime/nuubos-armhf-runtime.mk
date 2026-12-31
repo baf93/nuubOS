@@ -11,7 +11,7 @@
 # of tools/armhf-runtime/packages.lock, already in the shared SourceForge
 # sources/ folder: tools/ota/legal-sources.py lists them for the image.
 # The version must match NUUBOS_PORTS_ARMHF_FILE (nuubos-ports.mk).
-NUUBOS_ARMHF_RUNTIME_VERSION = 3
+NUUBOS_ARMHF_RUNTIME_VERSION = 4
 NUUBOS_ARMHF_RUNTIME_SITE = https://downloads.sourceforge.net/project/nuubos/runtime
 NUUBOS_ARMHF_RUNTIME_SOURCE = nuubos-armhf-runtime-$(NUUBOS_ARMHF_RUNTIME_VERSION).squashfs
 NUUBOS_ARMHF_RUNTIME_LICENSE = LGPL-2.1+, GPL-2.0+, GPL-3.0+, MIT, BSD-3-Clause, Apache-2.0 with LLVM exception (Ubuntu copyright files)
