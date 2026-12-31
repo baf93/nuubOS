@@ -29,6 +29,10 @@ roms = ['Mario.sfc', 'Zelda.sfc', 'Unknown.sfc', 'Quota.sfc', 'Super Metroid (Eu
         'Kirby (USA) [!] v1.1.sfc', 'Disney G-Force - 2009.sfc', 'Pups.sfc', 'Mario Paint (Japan).sfc']
 for i, n in enumerate(roms):
     open(ud + '/roms/snes/' + n, 'wb').write(bytes([65 + i]) * (1000 + i))
+# More games than one batch, for a download cut half way.
+os.makedirs(ud + '/roms/megadrive')
+for i in range(40):
+    open(ud + '/roms/megadrive/Batch %02d.gen' % i, 'wb').write(b'M' * (3000 + i))
 open(ud + '/roms/j2me/Nowhere.jar', 'wb').write(b'J' * 1500)
 # PSP ports in folders of their own (GitHub #29/#30): both called EBOOT.PBP.
 for n in ('Daytona USA', 'Jet Set Radio'):
@@ -59,6 +63,9 @@ if opt('-s'):
     for i, f in enumerate(files):
         print("#%d/%d (T1) ---- Game '%s' found! :) ----" % (i + 1, len(files), os.path.splitext(os.path.basename(f))[0]), flush=True)
         print('#%d/%d, (%d/0)' % (i + 1, len(files), i + 1), flush=True)
+        if 'Batch 30' in f:
+            import time
+            time.sleep(20)
         if f.endswith('Quota.sfc'):
             print('Your daily ScreenScraper request limit has been reached, exiting nicely...')
             sys.exit(0)
@@ -70,7 +77,7 @@ if opt('-f') == 'pegasus':
     q = open(log).read()
     for f in files:
         b = os.path.basename(f)
-        title = known.get(b)
+        title = known.get(b) or ('A ' + b[:-4] if b.startswith('Batch ') else None)
         if b == 'Unknown.sfc' and "'--query', 'Super+Mario+Land'" in q:
             title = 'Super Mario Land'
         if b == 'Kirby (USA) [!] v1.1.sfc' and "'--query', 'Kirby'" in q:
@@ -400,6 +407,21 @@ try:
     check('libretro: the chosen region first', 'Super%20Metroid%20%28Europe%29' in meta('Metroid')
           and 'cover_region=eu' in meta('Metroid'))
     sc('region', 'set', 'auto')
+    # The console goes off during a download of a whole system (Reddit,
+    # 2026-12-31: "it seems like it's searching but nothing is saved").
+    source = sc('provider', 'status').split('provider=')[1].split('\n')[0]
+    sc('provider', 'set', 'screenscraper')
+    cut = subprocess.Popen([t + '/scraper', 'bulk', 'system:megadrive'], stdout=subprocess.DEVNULL,
+                           env=dict(os.environ, NUUBOS_JOB_ID='1'), start_new_session=True)
+    for _ in range(150):
+        if meta('Batch 15', 'megadrive'): break
+        time.sleep(0.1)
+    running = cut.poll() is None
+    if running: os.killpg(cut.pid, 9)
+    cut.wait(); sc('provider', 'set', source)
+    check('bulk keeps what it found as it goes', running and 'title=' in meta('Batch 00', 'megadrive')
+          and 'title=' in meta('Batch 15', 'megadrive') and meta('Batch 30', 'megadrive') == '')
+    import shutil; shutil.rmtree(ud + '/roms/megadrive'); libcmd('SCAN')
     out = job('bulk', 'missing')
     check('bulk missing runs', '@result' in out)
     # One connection for the whole job, not one (with its TLS handshake) per cover.
@@ -412,7 +434,7 @@ try:
           and not os.path.exists(ud + '/library/covers/snes/Mario.png') and meta('Mario') == '')
     sc('provider', 'set', 'screenscraper')
     out = job('bulk', 'all')
-    check('bulk: one Skyscraper run per system, progress', '@progress' in out and "'--includefrom'" in calls())
+    check('bulk: games of a system in one Skyscraper run, progress', '@progress' in out and "'--includefrom'" in calls())
     pct = [int(l.split()[1]) for l in out.splitlines() if l.startswith('@progress ')]
     check('bulk progress never goes backwards', pct == sorted(pct))
     check('bulk progress names the game just done', any(l.startswith('@progress ') and l.endswith(' Mario') for l in out.splitlines()))

@@ -139,3 +139,9 @@ nuubOS has no GLX (Mesa is built without X11). `nuubos_glx.c`, included at the e
 ## Libraries loaded for themselves only (2026-12-25)
 - Python loads its modules with `RTLD_LOCAL`, and with them their libSDL2: `dlsym(RTLD_NEXT, "SDL_GL_GetProcAddress")` found nothing, and every GL function the shim does not wrap was "not loaded" (Pyxel ports; Megaball ended at `glUniform2f`). `next_sym()` then asks the library already in memory (`RTLD_NOLOAD`: libSDL2, libSDL3, libEGL).
 - Pyxel asks for desktop GL 2.1 first and takes GLES if refused; through the shim the picture stayed black. `bash-env.sh` sets `NUUBOS_SHIM_DESKTOP_GL=0` for launchers with `runtime="pyxel_...`. Tests PORT-1 (`sdl_local`, `pyxel_quirk`) and PORT-3.
+
+## LOVE games and a variable called "texture" (Balatro, 2026-12-31)
+Reddit, RG40XX H, rc.1: "Cannot compile vertex shader code ... no matching function for call to `texture(sampler2D, vec2)'". Reproduced on the CubeXX with a small LOVE 11.5 game. LOVE asks for desktop OpenGL first and got the shim's; before GLSL 1.30 `texture` is a free name, and the `effect(vec4 color, Image texture, ...)` of most LOVE shaders uses it; the shim makes ES 3.00 of them, where `texture()` is the function behind `texture2D`/`Texel` and the parameter hides it.
+- Shim: in sources older than 1.30 a `texture` that is not called becomes `shim_var_texture`; `glGetUniformLocation` and `glGetActiveUniform` keep the game's name. Not in a vertex shader with an attribute of that name.
+- portsd: `LOVE_GRAPHICS_USE_OPENGLES=1`, so LOVE takes the GPU's own OpenGL ES, as on the other systems its ports are made for. Both ways checked.
+- QA PORT-5, mode `t` (64 bit). The 32-bit shim is in the downloadable 32-bit runtime: it needs a new one (then `t32` in PORT-5).

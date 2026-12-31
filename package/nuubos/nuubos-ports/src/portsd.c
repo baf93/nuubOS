@@ -1614,6 +1614,9 @@ args_done:
 	/* Only inputd's game gamepads (see streamd: SDL's HIDAPI drivers
 	 * would open the real controller past inputd's grab). */
 	setenv("SDL_JOYSTICK_HIDAPI", "0", 1);
+	/* LOVE games (Balatro...): the GPU's own OpenGL ES, that their ports
+	 * are made for, not desktop OpenGL through the shim. */
+	setenv("LOVE_GRAPHICS_USE_OPENGLES", "1", 1);
 	setenv("LANG", "C.UTF-8", 1);
 	setenv("TERM", "linux", 1);
 	/* The 32-bit Mesa and an app's own one: the same few files as ours

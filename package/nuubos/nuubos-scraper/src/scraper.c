@@ -128,7 +128,13 @@
 #define ACCOUNT_FILE SCRAPER_STATE "/screenscraper.conf"
 #define TGDB_FILE SCRAPER_STATE "/thegamesdb.conf"
 #define LIBRETRO_INDEX_AGE (7 * 24 * 3600)
-#define MAX_BATCH 4096
+#define MAX_BATCH 256
+/* What a batch found is kept when the batch ends: small ones, grown while
+ * they take less than BATCH_SECONDS. It was a whole system: hours of work
+ * lost at a cancel or a power off, and nothing to see before (Reddit,
+ * 2026-12-31). */
+#define FIRST_BATCH 8 /* 5-8 s a game without an account */
+#define BATCH_SECONDS 60
 /* Games of one bulk run (scraped in batches of at most MAX_BATCH). */
 #define MAX_GAMES 32768
 
@@ -207,6 +213,14 @@ static void on_term(int sig)
 {
 	(void)sig;
 	cancelled = 1;
+}
+
+static long long monotonic_s(void)
+{
+	struct timespec ts;
+
+	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec;
 }
 
 static void job_progress(int percent, const char *step)
@@ -2277,6 +2291,7 @@ static void scrape_batch(int provider, const struct game_info *games, size_t cou
 	size_t n = 0;
 	const char *query = NULL;
 	bool mixed = false, own = false;
+	char clean_key[PATH_MAX];
 
 	region_refresh = false;
 	for (size_t i = 0; i < count; i++) {
@@ -2323,8 +2338,16 @@ static void scrape_batch(int provider, const struct game_info *games, size_t cou
 	if (provider == PROV_LIBRETRO || n == 0)
 		return;
 	s = game_system(items[0].g);
-	if (mode == MODE_RESET)
-		sky_purge(s, items[0].g->root);
+	if (mode == MODE_RESET) {
+		/* Once a system and folder, not at each of its batches. */
+		static char purged[PATH_MAX];
+
+		snprintf(clean_key, sizeof(clean_key), "%s %s", s->id, items[0].g->root);
+		if (strcmp(purged, clean_key)) {
+			copy_text(purged, sizeof(purged), clean_key);
+			sky_purge(s, items[0].g->root);
+		}
+	}
 	/* A search name, system or Cover Region applies to its own game, and
 	 * Skyscraper takes one ROM folder per run: such games, and a batch
 	 * spread over both cards, go alone. */
@@ -2513,7 +2536,9 @@ static int cmd_bulk(const char *scope)
 	static struct game_info games[MAX_BATCH];
 	int provider = active_provider();
 	enum mode mode = !strncmp(scope, "missing", 7) ? MODE_FILL : !strcmp(scope, "lang") ? MODE_FORCE : MODE_NEW;
-	size_t count = 0, scraped = 0, done = 0;
+	size_t count = 0, scraped = 0, done = 0, batch = FIRST_BATCH;
+	long long shown = monotonic_s();
+	bool fresh = false;
 	char *line, *save = NULL;
 
 	if (!strncmp(scope, "missing:", 8)) {
@@ -2584,11 +2609,12 @@ static int cmd_bulk(const char *scope)
 			count++;
 		}
 	}
-	/* One batch per system (one Skyscraper run each). */
+	/* Batches of one system each (a Skyscraper run or more). */
 	for (size_t start = 0; start < count && !cancelled && !stop_reason[0];) {
-		size_t end = start, n = 0;
+		size_t end = start, n = 0, before = scraped;
+		long long began = monotonic_s();
 
-		while (end < count && end - start < MAX_BATCH && !strcmp(systems_of[end], systems_of[start]))
+		while (end < count && end - start < batch && !strcmp(systems_of[end], systems_of[start]))
 			end++;
 		for (size_t i = start; i < end; i++)
 			if (game_details(ids[i], &games[n])) {
@@ -2599,7 +2625,19 @@ static int cmd_bulk(const char *scope)
 		job_progress((int)(done * 100 / count), NULL);
 		scrape_batch(provider, games, n, mode, done, count, &scraped, NULL);
 		done += end - start;
+		if (end - start == batch && monotonic_s() - began < BATCH_SECONDS / 2 && batch < MAX_BATCH)
+			batch *= 2;
+		else if (monotonic_s() - began > BATCH_SECONDS * 2 && batch > FIRST_BATCH)
+			batch /= 2;
 		start = end;
+		/* Covers and texts show up as they come. */
+		if (scraped != before)
+			fresh = true;
+		if (fresh && start < count && monotonic_s() - shown >= BATCH_SECONDS) {
+			library_rescan();
+			shown = monotonic_s();
+			fresh = false;
+		}
 	}
 	library_rescan();
 	if (cancelled || stop_reason[0]) {

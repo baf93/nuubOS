@@ -22,17 +22,17 @@ remote "cat > '$root/QA Port GL.sh' && chmod +x '$root/QA Port GL.sh' '$root/qa-
 GAMEDIR="/$directory/ports/qa-gl"
 cd /roms/ports/qa-gl
 export NUUBOS_SHIM_DESKTOP_GL=1 SDL_VIDEODRIVER=wayland
-{ for p in ./qa-gl ./qa-gl32; do [ -e /lib/ld-linux-armhf.so.3 ] || [ $p = ./qa-gl ] || continue; $p s; $p i; done; echo end=1; } > result 2>&1
+{ for p in ./qa-gl ./qa-gl32; do [ -e /lib/ld-linux-armhf.so.3 ] || [ $p = ./qa-gl ] || continue; $p s; $p t; $p i; done; echo end=1; } > result 2>&1
 PORT
 faults() { remote 'dmesg | grep -cE "panfrost.*(js fault|sched timeout)"' </dev/null; }
 f0="$(faults)"
 out="$(remote "nuubos-portsctl launch 'QA Port GL.sh'" </dev/null)"; check "launch ($out)" grep -q '^OK' <<<"$out"
-check "the port ends by itself" w state idle 40
+check "the port ends by itself" w state idle 50
 res="$(remote "cat '$root/qa-gl/result'" </dev/null)"; qa_log "$(tr '\n' ' ' <<<"$res")"
-modes="s64 i64"; [ "$(kv armhf <<<"$st")" = installed ] && modes="$modes s32 i32"
+modes="s64 t64 i64"; [ "$(kv armhf <<<"$st")" = installed ] && modes="$modes s32 i32" # t32: with the next 32-bit runtime
 for m in $modes; do
     l="$(grep "^$m=" <<<"$res")"; n="$(sed -n 's/.*fps=\([0-9]*\).*/\1/p' <<<"$l")"
-    case $m in s*) what="shaders linked before the first draw";; *) what="glBegin with every state at its default";; esac
+    case $m in s*) what="shaders linked before the first draw";; t*) what="a shader's own name 'texture'";; *) what="glBegin with every state at its default";; esac
     check "${m#?} bit, $what: drawn (${l:-no answer})" grep -q '=yellow ' <<<"$l"
     check "${m#?} bit, $what: full speed (${n:-0} fps)" test "${n:-0}" -ge 50
 done

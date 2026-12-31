@@ -609,6 +609,7 @@ typedef struct ShimCtx {
     X(void, glGetProgramiv, (GLuint, GLenum, GLint *)) \
     X(void, glGetProgramInfoLog, (GLuint, GLsizei, GLsizei *, GLchar *)) \
     X(GLint, glGetUniformLocation, (GLuint, const GLchar *)) \
+    X(void, glGetActiveUniform, (GLuint, GLuint, GLsizei, GLsizei *, GLint *, GLenum *, GLchar *)) \
     X(GLuint, glGetUniformBlockIndex, (GLuint, const GLchar *)) \
     X(void, glUniformBlockBinding, (GLuint, GLuint, GLuint)) \
     X(GLint, glGetAttribLocation, (GLuint, const GLchar *)) \
@@ -4056,7 +4057,29 @@ typedef struct RewriteCtx {
     int type;
     ShimCtx *c;
     int clip_ext;
+    int old_names;          /* before GLSL 1.30: "texture" is the shader's own name */
 } RewriteCtx;
+
+/* "texture" was free for variables before GLSL 1.30 (every LOVE game's
+   effect() calls its picture so). In ES 3.00 it is the function that
+   texture2D turns into, and a variable hides it: "no matching function for
+   call to texture(sampler2D, vec2)" (Balatro, 2026-12-31). */
+#define SHIM_TEXTURE_VAR "shim_var_texture"
+
+/* An attribute of that name keeps it: programs ask for it by name, and a
+   vertex shader that has one calls no texture function of the old kind. */
+static int shim_attribute_texture(const char *body)
+{
+    for (const char *p = body; (p = strstr(p, "attribute")) != NULL; ) {
+        const char *end = strchr(p, ';');
+        const char *t = strstr(p, "texture");
+        if (t && end && t < end && !shim_ident_char((unsigned char)t[-1]) &&
+            !shim_ident_char((unsigned char)t[7]))
+            return 1;
+        p += 9;
+    }
+    return 0;
+}
 
 static int s1d_lookup(FFUse *u, const char *name, size_t len)
 {
@@ -4079,6 +4102,11 @@ static void shim_rewrite_token(const char *tok, size_t len, const char *rest,
 
     if (!rc->ff)
         return; /* GLSL ES 1.00 (case 1): the original text is already valid */
+
+    if (rc->old_names && shim_tok_is(tok, len, "texture") && shim_skip_ws(rest)[0] != '(') {
+        shim_setrep(tc, SHIM_TEXTURE_VAR);
+        return;
+    }
 
     /* Module G's lexical-transition workhorses (without G.2). */
     if (shim_tok_is(tok, len, "attribute")) { shim_setrep(tc, "in"); return; }
@@ -4648,6 +4676,7 @@ static void shim_glShaderSource(GLuint shader, GLsizei count,
         int clip_ext = c->features.has_clip_cull_distance;
         RewriteCtx rc = {0};
         rc.ff = 1;
+        rc.old_names = h.version < 130 && !shim_attribute_texture(body);
         rc.u = &u;
         rc.type = type;
         rc.c = c;
@@ -4722,6 +4751,7 @@ static void shim_glShaderSource(GLuint shader, GLsizei count,
     if (active && !is_es_native && type != GL_COMPUTE_SHADER) {
         RewriteCtx rc = {0};
         rc.ff = 1;
+        rc.old_names = h.version < 130 && !shim_attribute_texture(body);
         rc.u = &u;
         rc.type = type;
         rc.c = c;
@@ -7055,7 +7085,30 @@ SHIM_EXPORT(GLint, glGetUniformLocation, (GLuint prog, const GLchar *name))
         for (ShimEmuUniform *it = ep->uniforms; it; it = it->next, slot++)
             if (it == u) return (GLint)(SHIM_VLOC_BASE + (GLuint)slot);
     }
-    return real_glGetUniformLocation ? real_glGetUniformLocation(prog, name) : -1;
+    if (!real_glGetUniformLocation) return -1;
+    GLint at = real_glGetUniformLocation(prog, name);
+    if (at < 0 && name && !strncmp(name, "texture", 7) && (!name[7] || name[7] == '[')) {
+        char own[64];
+        snprintf(own, sizeof(own), SHIM_TEXTURE_VAR "%s", name + 7);
+        at = real_glGetUniformLocation(prog, own);
+    }
+    return at;
+}
+
+/* The name the game gave it (SHIM_TEXTURE_VAR). */
+SHIM_EXPORT(void, glGetActiveUniform, (GLuint prog, GLuint idx, GLsizei max, GLsizei *len,
+                                       GLint *size, GLenum *type, GLchar *name))
+{
+    ensure_gl_symbols();
+    if (!real_glGetActiveUniform) return;
+    real_glGetActiveUniform(prog, idx, max, len, size, type, name);
+    const size_t own = strlen(SHIM_TEXTURE_VAR);
+    if (!name || max <= 0 || strncmp(name, SHIM_TEXTURE_VAR, own) ||
+        (name[own] && name[own] != '['))
+        return;
+    memmove(name + 7, name + own, strlen(name + own) + 1);
+    memcpy(name, "texture", 7);
+    if (len) *len = (GLsizei)strlen(name);
 }
 
 SHIM_EXPORT(GLuint, glGetUniformBlockIndex, (GLuint prog, const GLchar *name))
@@ -7674,6 +7727,8 @@ static void *shim_lookup_gl(const char *name)
     WRAP("glGetProgramInfoLog", glGetProgramInfoLog);
     WRAP("glGetUniformLocation", glGetUniformLocation);
     WRAP("glGetUniformLocationARB", glGetUniformLocation);
+    WRAP("glGetActiveUniform", glGetActiveUniform);
+    WRAP("glGetActiveUniformARB", glGetActiveUniform);
     WRAP("glUniformBlockBinding", glUniformBlockBinding);
     WRAP("glGetUniformBlockIndex", glGetUniformBlockIndex);
     WRAP("glPatchParameteri", glPatchParameteri);
