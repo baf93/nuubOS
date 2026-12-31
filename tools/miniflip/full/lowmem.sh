@@ -5,7 +5,7 @@ cd ~/nuubos-diag/miniflip/full; n=$1; part=$2; K=$3; f=(); T=a4a1ed730ab08953; X
 pic() { python3 -I sh.py $n .8 "@screendump $n-p-$1.ppm" >/dev/null; f+=(-label "$1" $n-p-$1.ppm); }
 g() { python3 -I sh.py $n ${2:-10} "$1" | tr -d '\r' | grep -aE '^(OK|ERR|state=|cma_|Cma|oom_kill |M |[0-9]+ exit=)' | grep -v root@; }
 mem() { echo "-- $1"; g 'nuubos-emuctl status | grep -E "^state="; for p in $(pidof retroarch nuubui-home); do echo "M $(cat /proc/$p/comm) $(grep -E "VmRSS|VmSwap" /proc/$p/status | tr -s "\n\t " " ")"; done; echo "M $(grep -E "MemAvail|SwapFree|CmaFree" /proc/meminfo | tr -s "\n " " ")"; grep -E "oom_kill |cma_alloc" /proc/vmstat; cat /run/nuubos/ui-crashes' 10; }
-quit() { g 'nuubos-emuctl quit' 15; for i in 1 2 3 4 5 6 7 8 9; do python3 -I sh.py $n 3 'nuubos-emuctl status' | grep -qa '^state=idle' && return; sleep 1; done; echo "still not idle"; }
+quit() { g 'nuubos-emuctl quit; for i in $(seq 40); do nuubos-emuctl status | grep -q ^state=idle && break; sleep 1; done; [ $i -lt 40 ] || echo "ERR still not idle"' 50; }
 run() { g "nuubos-systemctl activity; nuubos-emuctl launch $1 $2" 8; }
 key() { python3 -I sh.py $n .2 "@sendkey $K 200" >/dev/null; }
 case $part in
