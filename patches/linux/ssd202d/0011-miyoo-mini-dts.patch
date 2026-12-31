@@ -1570,7 +1570,7 @@ index 000000000..10ba4c3a2
 + * drmkms layer). Give it comfortable headroom.
 + */
 +&cma {
-+	size = <0x1000000>; /* 16 MiB */
++	size = <0x1800000>; /* 24 MiB */
 +};
 +
 +&pm_uart {
@@ -1934,7 +1934,7 @@ index 1bbbf4713..e496ef528 100644
 + * drmkms layer). Give it comfortable headroom.
 + */
 +&cma {
-+	size = <0x1000000>; /* 16 MiB */
++	size = <0x1800000>; /* 24 MiB */
  };
  
  &pm_uart {
