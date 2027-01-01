@@ -9771,6 +9771,24 @@ static const char *states_base(const char *game, char *base, size_t size, int *s
  * loaded). */
 static void field_safe(char *text);
 
+/* The emulator's own title, what its info file's display_name has in
+ * brackets ("Sony - PlayStation Portable (PPSSPP Standalone)"); the id
+ * without one. */
+static void emulator_title(const char *core, char *out, size_t size)
+{
+	char title[256], *open, *end;
+
+	core_info_value(core, "display_name", title, sizeof(title));
+	open = strrchr(title, '(');
+	end = open ? strchr(open, ')') : NULL;
+	if (end && end > open + 1) {
+		*end = '\0';
+		copy_text(out, size, open + 1);
+	} else {
+		copy_text(out, size, core);
+	}
+}
+
 /* One line of STATES; false when it does not fit. */
 static bool state_line(char *out, size_t size, size_t *len, const char *path, int slot,
 		       const char *core, const char *theirs, bool parked)
@@ -9795,11 +9813,11 @@ static bool state_line(char *out, size_t size, size_t *len, const char *path, in
 
 		core_info_value(theirs, "corename", name, sizeof(name));
 		core_info_value(core, "corename", ours, sizeof(ours));
-		/* The two of a pair share the name: the id tells them apart. */
+		/* The two of a pair share the name: their titles differ. */
 		if (same_emulator(theirs, core))
 			name[0] = '\0';
 		else if (!name[0] || !strcmp(name, ours))
-			copy_text(name, sizeof(name), theirs);
+			emulator_title(theirs, name, sizeof(name));
 		field_safe(name);
 		if (parked)
 			snprintf(key, sizeof(key), "%d:%s", slot, theirs);

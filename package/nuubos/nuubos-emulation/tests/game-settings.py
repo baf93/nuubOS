@@ -69,7 +69,7 @@ for c, db, name in (('snes9x', 'Nintendo - Super Nintendo Entertainment System',
                     ('ppsspp_nuubos', 'Sony - PlayStation Portable', 'PPSSPP-nuubOS'),
                     ('flycast_nuubos', 'Sega - Dreamcast', 'Flycast-nuubOS'),
                     ('freej2me_plus', 'Mobile - J2ME', 'FreeJ2ME-Plus')):
-    open('%s/%s_libretro.info' % (info, c), 'w').write('corename = "%s"\ndatabase = "%s"\n' % (name, db))
+    open('%s/%s_libretro.info' % (info, c), 'w').write('display_name = "%s (%s)"\ncorename = "%s"\ndatabase = "%s"\n' % (db, name, name, db))
 # Downloaded cores are real shared objects (emud reads their libraries,
 # core-check.h, GitHub #22): needsgl needs a library the system lacks,
 # listed is in unsupported-cores.conf.
@@ -119,8 +119,8 @@ for h in ('notify.h', 'platform.h'):
 sa_dir = t + '/standalone'
 os.makedirs(sa_dir)
 os.makedirs(emu_share + '/standalone')
-open(emu_share + '/standalone/ppsspp_standalone.info', 'w').write('corename = "PPSSPP-nuubOS"\nnuubos_video_driver = "vulkan"\nnuubos_video_setting = "ppsspp.ini GraphicsBackend"\nnuubos_frameskip = "auto"\n')
-open(emu_share + '/standalone/flycast_standalone.info', 'w').write('corename = "Flycast-nuubOS"\nnuubos_state_magic = "FLYSAVE1"\nnuubos_state_core = "flycast_nuubos"\nnuubos_frameskip = "off"\n')
+open(emu_share + '/standalone/ppsspp_standalone.info', 'w').write('display_name = "Sony - PlayStation Portable (PPSSPP Standalone)"\ncorename = "PPSSPP-nuubOS"\nnuubos_video_driver = "vulkan"\nnuubos_video_setting = "ppsspp.ini GraphicsBackend"\nnuubos_frameskip = "auto"\n')
+open(emu_share + '/standalone/flycast_standalone.info', 'w').write('display_name = "Sega - Dreamcast/NAOMI (Flycast Standalone)"\ncorename = "Flycast-nuubOS"\nnuubos_state_magic = "FLYSAVE1"\nnuubos_state_core = "flycast_nuubos"\nnuubos_frameskip = "off"\n')
 open(sa_dir + '/ppsspp_standalone', 'w').write(r'''#!/bin/sh
 env | grep -E '^(NUUBOS_|SDL_GAMECONTROLLERCONFIG=)' | sort > "%s/sa-env.part"
 T="%s"; echo "$*" > "$T/sa-args"; mv "$T/sa-env.part" "$T/sa-env" # whole or not there
@@ -1637,9 +1637,9 @@ try:
     open(psp_state, 'wb').write((5).to_bytes(4, 'little') + b'\0' * 60); open(psp_state + '1', 'wb').write(ra_state(None))
     def psp_states():
         return [l.split('\t')[4:] for l in cmd('emud.sock', 'STATES\t' + psp).splitlines() if l.startswith(('state=0\t', 'state=1\t'))]
-    check('psp: the core\'s state named for the standalone', psp_states() == [[], ['ppsspp_nuubos', '1']])
+    check('psp: the core\'s state named for the standalone', psp_states() == [[], ['PPSSPP-nuubOS', '1']])
     cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\tppsspp_nuubos' % psp)
-    check('psp: the standalone\'s state named for the core', psp_states() == [['ppsspp_standalone', '0'], []])
+    check('psp: the standalone\'s state named for the core', psp_states() == [['PPSSPP Standalone', '0'], []])
     cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\tppsspp_standalone' % psp)
     os.remove(psp_state + '1')
     for n in kept: open(psp_state + n, 'wb').write(kept[n])
@@ -1735,7 +1735,7 @@ try:
     os.utime(dcst + '/Taxi.state', (time.time() - 90,) * 2)
     def dc_states():
         return [l.split('\t')[4:] for l in cmd('emud.sock', 'STATES\t' + dc).splitlines() if l.startswith('state=')]
-    check('dreamcast: the core\'s state named for the standalone', dc_states() == [[], ['flycast_nuubos', '1']])
+    check('dreamcast: the core\'s state named for the standalone', dc_states() == [[], ['Flycast-nuubOS', '1']])
     def dc_launch(how=''):
         ok = cmd('emud.sock', 'LAUNCH\t%s%s' % (dc, how)).startswith('OK') and \
             wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS'))
@@ -1743,7 +1743,7 @@ try:
     check('dreamcast: resume stays with the standalone', dc_launch() == 'flycast_standalone')
     check('dreamcast: the core\'s state opens in the core', dc_launch('\tslot:1') == 'flycast_nuubos')
     cmd('emud.sock', 'GAME_SET\t%s\tdreamcast\tcore\tflycast_nuubos' % dc)
-    check('dreamcast: the standalone\'s state named for the core', ['flycast_standalone', '0'] in dc_states())
+    check('dreamcast: the standalone\'s state named for the core', ['Flycast Standalone', '0'] in dc_states())
     check('dreamcast: and opens in the standalone', dc_launch('\tslot:0') == 'flycast_standalone')
     cmd('emud.sock', 'GAME_RESET\t' + dc)
     check('dreamcast rows of the standalone', 'accuracy_default=fast\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tdreamcast' % dc)
