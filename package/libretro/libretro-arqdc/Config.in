@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQDC
+	bool "libretro-arqdc"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqDC: Dreamcast, NAOMI and Atomiswave

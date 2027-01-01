@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQPSX
+	bool "libretro-arqpsx"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqPSX: PlayStation

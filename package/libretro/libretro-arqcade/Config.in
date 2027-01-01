@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQCADE
+	bool "libretro-arqcade"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqCADE: 2D arcade boards (CPS1-3, Neo Geo and many more)

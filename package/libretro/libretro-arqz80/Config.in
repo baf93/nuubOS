@@ -1,0 +1,7 @@
+config BR2_PACKAGE_LIBRETRO_ARQZ80
+	bool "libretro-arqz80"
+	select BR2_PACKAGE_ZLIB
+	select BR2_PACKAGE_LIBRETRO_FUSE
+	select BR2_PACKAGE_LIBRETRO_CAP32
+	help
+	  arqZ80: ZX Spectrum, Amstrad CPC, SAM Coupe, Sharp X1 and PC-88

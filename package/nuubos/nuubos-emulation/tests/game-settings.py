@@ -7,7 +7,7 @@
 # the real libraryd and emud with a fake RetroArch that, like the real one,
 # saves its whole configuration on exit.
 # Run: python3 package/nuubos/nuubos-emulation/tests/game-settings.py
-import json, os, socket, subprocess, sys, tempfile, time, threading
+import json, os, re, socket, subprocess, sys, tempfile, time, threading
 
 here = os.path.dirname(os.path.abspath(__file__))
 pkg = os.path.join(here, '..', 'src')
@@ -624,6 +624,17 @@ try:
     gs = cmd('emud.sock', 'GAME_SETTINGS\t%s\tpsx' % psx)
     check('controls: system pad listed', 'pad=menu_confirm:#1459,menu_back:#1460,' in gs and 'remap=\n' in gs)
     check('controls: generic pad', 'pad=menu_back:A,menu_confirm:B,face_north:X,' in cmd('emud.sock', 'SYSTEM_SETTINGS\tcps2'))
+    # arqN64 maps the C buttons its own way (EMU-12): the page follows the emulator.
+    conf = open(emu_share + '/cores.conf').read()
+    open(emu_share + '/cores.conf', 'w').write(conf.replace('n64|parallel_n64', 'n64|parallel_n64,arq_n64'))
+    open(cores + '/arq_n64_libretro.so', 'w').write('')
+    pad = lambda: re.search('^pad=(.*)$', cmd('emud.sock', 'SYSTEM_SETTINGS\tn64'), re.M)[1]
+    was = pad()
+    cmd('emud.sock', 'SYSTEM_SET\tn64\tcore\tarq_n64')
+    check('controls: the pad of the emulator chosen', 'l1:C \u2190' in was and 'l1:L,r1:R' in pad())
+    cmd('emud.sock', 'SYSTEM_SET\tn64\tcore\t')
+    os.unlink(cores + '/arq_n64_libretro.so')
+    open(emu_share + '/cores.conf', 'w').write(conf)
     check('controls: none by default', remap_sent() == ['REMAP'])
     check('controls: bad values refused', cmd('emud.sock', 'SYSTEM_SET\tpsx\tremap_l1\tquick_menu').startswith('ERR')
           and cmd('emud.sock', 'SYSTEM_SET\tpsx\tremap_x\tl1').startswith('ERR'))

@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQMSX
+	bool "libretro-arqmsx"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqMSX: MSX, MSX2, MSX2+ and turbo R

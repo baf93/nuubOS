@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQSNES
+	bool "libretro-arqsnes"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqSNES: Super Nintendo, Satellaview and Sufami Turbo

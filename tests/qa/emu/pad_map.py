@@ -44,7 +44,7 @@ for name in sorted(os.listdir(logs)):
         if m and port == 1 and m[1] in RETRO:
             now[RETRO[m[1]]] = m[2]
     lines.append('\t'.join([system, core] + [f'{k}={now[k]}' for k in RETRO.values() if k in now]))
-    for control, label in layouts.get(system, {}).items():
+    for control, label in layouts.get(core, layouts.get(system, {})).items():
         for code, word in ARROWS.items():
             label = label.replace(code, word)
         if now and label and (system, core) not in SKIP and not plain(now.get(control, '')).startswith(plain(label)) \

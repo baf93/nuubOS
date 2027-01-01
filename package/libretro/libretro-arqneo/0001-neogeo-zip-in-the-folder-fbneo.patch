@@ -1,0 +1,29 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] neogeo.zip is found in the folder fbneo too
+
+nuubOS asks for it there (bios.conf), where FinalBurn Neo looks.
+
+Signed-off-by: nuubOS <nuubos@localhost>
+---
+diff --git a/src/bios.c b/src/bios.c
+index 5f755b6..36edc33 100644
+--- a/src/bios.c
++++ b/src/bios.c
+@@ -31,7 +31,16 @@ static bool openNamed(struct NeoZip* z, const char* name, const char* gamePath,
+ 	if (gamePath && neoZipFindBeside(gamePath, crc, path, sizeof(path)) && neoZipOpen(z, path)) {
+ 		return true;
+ 	}
+-	return systemFolder && *systemFolder && neoZipFindIn(systemFolder, crc, path, sizeof(path)) && neoZipOpen(z, path);
++	if (!systemFolder || !*systemFolder) {
++		return false;
++	}
++	if (neoZipFindIn(systemFolder, crc, path, sizeof(path)) && neoZipOpen(z, path)) {
++		return true;
++	}
++	// nuubOS, as FinalBurn Neo, keeps neogeo.zip in the folder fbneo.
++	char folder[4096];
++	snprintf(folder, sizeof(folder), "%s/fbneo", systemFolder);
++	return neoZipFindIn(folder, crc, path, sizeof(path)) && neoZipOpen(z, path);
+ }
+ 
+ // A file by its CRC (its name only as a fallback), malloc'd; NULL for none.

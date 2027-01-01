@@ -1,0 +1,282 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] the game's file is mapped, not copied
+
+The file was read into memory, copied into a buffer of its chip's size (the
+next power of two) and the rest filled: a 130 MB game took 390 MB while it
+started and 256 MB after. A plain file with no patch beside it is mapped
+now: only what the game reads is in memory, and the kernel can take it back.
+
+Signed-off-by: nuubOS
+---
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 7c31dec..fb63e7b 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -2535,7 +2535,13 @@ bool retro_load_game(const struct retro_game_info* game) {
+ 		log_cb(RETRO_LOG_INFO, "arqNDS: built in:%s%s%s\n", bios9 ? "" : " bios9.bin", bios7 ? "" : " bios7.bin", firmware ? "" : " firmware.bin");
+ 	}
+ 	snprintf(gamePath, sizeof(gamePath), "%s", game->path);
+-	uint8_t* rom = readGame(game->path, &nr);
++	// A plain file with no patch beside it stays on the card, mapped.
++	bool mapped = !arqHasExtension(game->path, "zip") && !arqHasExtension(game->path, "7z") && !patchesBeside(game->path);
++	uint8_t* rom = mapped ? cartMapFile(game->path, &nr) : NULL;
++	if (!rom) {
++		mapped = false;
++		rom = readGame(game->path, &nr);
++	}
+ 	if (!rom || nr < 0x200) {
+ 		free(bios9);
+ 		free(bios7);
+@@ -2548,7 +2554,7 @@ bool retro_load_game(const struct retro_game_info* game) {
+ 	// of the game leaves it as it was.
+ 	char patchName[256] = "";
+ 	void* patched = rom;
+-	int const patches = patchGame(game->path, &patched, &nr, patchName, sizeof(patchName));
++	int const patches = mapped ? 0 : patchGame(game->path, &patched, &nr, patchName, sizeof(patchName));
+ 	rom = patched;
+ 	if (patches) {
+ 		char text[320];
+@@ -2607,12 +2613,16 @@ bool retro_load_game(const struct retro_game_info* game) {
+ 		cameraAvailable = environ_cb(RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE, &camera) && camera.start;
+ 	}
+ 	bool const systemOk = nds && ndsLoadSystem(nds, bios9, n9, bios7, n7, firmware, nf);
+-	bool ok = systemOk && ndsLoadGame(nds, rom, nr);
+ 	bool const encrypted = !bios7 && ndsNeedsBios7(rom, nr);
++	bool ok = systemOk && (mapped ? ndsLoadGameMapped(nds, rom, nr) : ndsLoadGame(nds, rom, nr));
+ 	free(bios9);
+ 	free(bios7);
+ 	free(firmware);
+-	free(rom);
++	if (!mapped) {
++		free(rom);
++	} else if (!systemOk) {
++		cartUnmap(rom, nr);
++	}
+ 	if (!ok) {
+ 		ndsDestroy(nds);
+ 		nds = NULL;
+diff --git a/src/cart.c b/src/cart.c
+index 757e2a1..070eb51 100644
+--- a/src/cart.c
++++ b/src/cart.c
+@@ -6,9 +6,13 @@
+ 
+ #include "nds.h"
+ 
++#include <fcntl.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
+ 
+ // The game card, after GBATEK's "DS Cartridges, Encryption, Firmware" chapter. The emulator starts
+ // games the way the BIOS and firmware leave them (direct boot), so the card is already in its main
+@@ -318,28 +322,87 @@ bool cartDsiPartMissing(const uint8_t* rom, uint32_t size) {
+ 	return length > BLOCK && !memcmp(rom + at, rom + at + BLOCK, length - BLOCK);
+ }
+ 
++// The ROM is kept in a mapping of its chip's size (the next power of two): a game's file is mapped
++// there, so that only what the game reads is in memory, and can go again. What is past its end is
++// never touched: cartWord reads it as FFh.
++static uint32_t chipSize(uint32_t size) {
++	uint32_t mirror = 0x20000;
++	while (mirror < size) {
++		mirror <<= 1;
++	}
++	return mirror;
++}
++
++static uint8_t* mapChip(uint32_t size) {
++	void* const chip = mmap(NULL, chipSize(size), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
++	return chip == MAP_FAILED ? NULL : chip;
++}
++
++uint8_t* cartMapFile(const char* path, size_t* size) {
++	int const fd = open(path, O_RDONLY | O_CLOEXEC);
++	if (fd < 0) {
++		return NULL;
++	}
++	struct stat st;
++	uint8_t* chip = NULL;
++	if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= 0x200 && st.st_size <= 0x20000000) {
++		chip = mapChip((uint32_t) st.st_size);
++		// Private: what the emulator writes (the secure area, the DLDI driver) stays in memory.
++		if (chip && mmap(chip, (size_t) st.st_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, 0) == MAP_FAILED) {
++			munmap(chip, chipSize((uint32_t) st.st_size));
++			chip = NULL;
++		}
++		*size = (size_t) st.st_size;
++	}
++	close(fd);
++	return chip;
++}
++
++void cartUnmap(uint8_t* rom, size_t size) {
++	if (rom) {
++		munmap(rom, chipSize((uint32_t) size));
++	}
++}
++
++static uint32_t cartWord(const struct Cart* cart, uint32_t at) {
++	at &= cart->mirrorMask;
++	if ((uint64_t) at + 4 <= cart->size) {
++		return read32(cart->rom + at);
++	}
++	uint32_t word = 0;
++	for (uint32_t i = 0; i < 4; ++i) {
++		word |= (uint32_t) (at + i < cart->size ? cart->rom[at + i] : 0xFF) << (8 * i);
++	}
++	return word;
++}
++
+ bool cartLoad(struct NDS* nds, const uint8_t* rom, uint32_t size) {
+ 	if (!headerFits(rom, size)) {
+ 		return false;
+ 	}
+-	cartUnload(nds);
+-	struct Cart* cart = calloc(1, sizeof(*cart));
+-	if (!cart) {
++	uint8_t* const chip = mapChip(size);
++	if (!chip) {
+ 		return false;
+ 	}
+-	uint32_t mirror = 0x20000;
+-	while (mirror < size) {
+-		mirror <<= 1;
++	memcpy(chip, rom, size);
++	return cartLoadMapped(nds, chip, size);
++}
++
++bool cartLoadMapped(struct NDS* nds, uint8_t* rom, uint32_t size) {
++	if (!headerFits(rom, size)) {
++		cartUnmap(rom, size);
++		return false;
+ 	}
+-	cart->rom = malloc(mirror);
+-	if (!cart->rom) {
+-		free(cart);
++	cartUnload(nds);
++	struct Cart* cart = calloc(1, sizeof(*cart));
++	if (!cart) {
++		cartUnmap(rom, size);
+ 		return false;
+ 	}
+-	memcpy(cart->rom, rom, size);
++	uint32_t const mirror = chipSize(size);
++	cart->rom = rom;
+ 	cart->dldi = dldiPatch(cart->rom, size);
+-	// A trimmed image reads as the FFh padding the rest of a chip holds.
+-	memset(cart->rom + size, 0xFF, mirror - size);
++	// A trimmed image reads as the FFh padding the rest of a chip holds (cartWord).
+ 	cart->size = size;
+ 	cart->mirrorMask = mirror - 1;
+ 	memcpy(cart->gameCode, rom + 0xC, 4);
+@@ -398,7 +461,7 @@ bool cartLoad(struct NDS* nds, const uint8_t* rom, uint32_t size) {
+ 
+ void cartUnload(struct NDS* nds) {
+ 	if (nds->cart) {
+-		free(nds->cart->rom);
++		cartUnmap(nds->cart->rom, nds->cart->size);
+ 		free(nds->cart->save);
+ 		free(nds->cart->nand);
+ 		free(nds->cart->dsiSave[0]);
+@@ -416,7 +479,7 @@ void cartDirectBoot(struct NDS* nds) {
+ 	// The ARM9 code, with its secure area decrypted.
+ 	for (uint32_t i = 0; i < size9; i += 4) {
+ 		uint32_t at = rom9 + i;
+-		uint32_t value = read32(cart->rom + (at & cart->mirrorMask));
++		uint32_t value = cartWord(cart, at);
+ 		ndsWrite9(nds, ram9 + i, value, 4);
+ 	}
+ 	if (rom9 >= 0x4000 && rom9 < 0x8000) {
+@@ -437,7 +500,7 @@ void cartDirectBoot(struct NDS* nds) {
+ 	}
+ 	for (uint32_t i = 0; i < size7; i += 4) {
+ 		uint32_t at = rom7 + i;
+-		ndsWrite7(nds, ram7 + i, read32(cart->rom + (at & cart->mirrorMask)), 4);
++		ndsWrite7(nds, ram7 + i, cartWord(cart, at), 4);
+ 	}
+ 	// The header at 27FFE00h, and what the BIOS and firmware leave around it ("BIOS RAM Usage").
+ 	for (int i = 0; i < 0x170; i += 4) {
+@@ -482,7 +545,7 @@ static uint32_t romWord(const struct Cart* cart, uint32_t address) {
+ 	if (address < 0x8000) {
+ 		address = 0x8000 + (address & 0x1FF);
+ 	}
+-	return read32(cart->rom + (address & cart->mirrorMask & ~3u));
++	return cartWord(cart, address & ~3u);
+ }
+ 
+ // Bus cycles per byte at the transfer's clock rate, in ARM9 cycles.
+@@ -627,12 +690,12 @@ void cartEvent(struct NDS* nds) {
+ 	case CART_SECURE: {
+ 		// A block of the secure area, as it is, without the data mode's redirect below 8000h.
+ 		uint32_t at = cart->address | ((cart->moved) & 0xFFF);
+-		cart->word = read32(cart->rom + (at & cart->mirrorMask & ~3u));
++		cart->word = cartWord(cart, at & ~3u);
+ 		break;
+ 	}
+ 	case CART_HEADER:
+ 		// The header, repeated every 1000h bytes.
+-		cart->word = read32(cart->rom + (cart->moved & 0xFFC));
++		cart->word = cartWord(cart, cart->moved & 0xFFC);
+ 		break;
+ 	case CART_CHIP_ID:
+ 		cart->word = cart->chipId;
+diff --git a/src/cart.h b/src/cart.h
+index 035ad93..1f441df 100644
+--- a/src/cart.h
++++ b/src/cart.h
+@@ -6,6 +6,7 @@
+ #define ARQ_NDS_CART_H
+ 
+ #include <stdbool.h>
++#include <stddef.h>
+ #include <stdint.h>
+ 
+ struct NDS;
+@@ -100,6 +101,11 @@ struct Cart {
+ };
+ 
+ bool cartLoad(struct NDS*, const uint8_t* rom, uint32_t size);
++// A game's file without a copy of it in memory: cartMapFile maps it (NULL when it can't), and
++// cartLoadMapped takes the mapping, also when it fails. cartUnmap is for one not handed over.
++uint8_t* cartMapFile(const char* path, size_t* size);
++bool cartLoadMapped(struct NDS*, uint8_t* rom, uint32_t size);
++void cartUnmap(uint8_t* rom, size_t size);
+ void cartUnload(struct NDS*);
+ // Copies the boot code into memory and sets up what the BIOS and firmware leave behind.
+ void cartDirectBoot(struct NDS*);
+diff --git a/src/nds.c b/src/nds.c
+index fdc745a..b0376d2 100644
+--- a/src/nds.c
++++ b/src/nds.c
+@@ -147,6 +147,14 @@ bool ndsLoadGame(struct NDS* nds, const uint8_t* rom, size_t size) {
+ 	return size <= 0x80000000u && cartLoad(nds, rom, (uint32_t) size);
+ }
+ 
++bool ndsLoadGameMapped(struct NDS* nds, uint8_t* rom, size_t size) {
++	if (!memcmp(nds->bios7, ndsOpenBios7, SIZE_BIOS7) && ndsNeedsBios7(rom, size)) {
++		cartUnmap(rom, size);
++		return false;
++	}
++	return cartLoadMapped(nds, rom, (uint32_t) size);
++}
++
+ // A DS card's secure area (its first 2K at 4000h, where the ARM9 binary starts there) as dumped from
+ // the card, KEY1-encrypted: not yet "encryObj", nor E7FFDEFFh twice as a decrypted dump has it, nor
+ // homebrew's, which never was encrypted (cartPlainSecureArea).
+diff --git a/src/nds.h b/src/nds.h
+index b8cd9a1..85e79c0 100644
+--- a/src/nds.h
++++ b/src/nds.h
+@@ -498,6 +498,8 @@ extern const uint8_t ndsDldiDriver[];
+ // is refused (cartLoad), and so is one whose secure area is still encrypted with the built-in ARM7
+ // BIOS, which hasn't the console's key table to decrypt it (ndsNeedsBios7).
+ bool ndsLoadGame(struct NDS*, const uint8_t* rom, size_t size);
++// The same with a mapping of cartMapFile, which it takes, also when it fails.
++bool ndsLoadGameMapped(struct NDS*, uint8_t* rom, size_t size);
+ bool ndsNeedsBios7(const uint8_t* rom, size_t size);
+ // Starts the game as the firmware would have left it (direct boot).
+ void ndsReset(struct NDS*);

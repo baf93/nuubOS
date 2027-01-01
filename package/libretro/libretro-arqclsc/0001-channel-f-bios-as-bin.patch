@@ -1,0 +1,23 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] the Channel F's BIOS is found as .bin too
+
+nuubOS asks for sl31253.bin and sl31254.bin (bios.conf), FreeChaF's names.
+
+Signed-off-by: nuubOS <nuubos@localhost>
+---
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index cc46e9a..bdd62ec 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3950,6 +3950,11 @@ static uint8_t* biosIn(const char* mameZip, const char* loose, const char* inZip
+ 		uint8_t* data = NULL;
+ 		if (i == 0 || i == 2) {
+ 			snprintf(path, sizeof(path), "%s/%s", system, i == 0 ? loose : noIntro);
++			// nuubOS, as FreeChaF, has the Channel F's as sl31253.bin and sl31254.bin.
++			size_t const length = strlen(path);
++			if (i == 0 && !path_is_valid(path) && length > 4 && !strcmp(path + length - 4, ".rom")) {
++				memcpy(path + length - 4, ".bin", 4);
++			}
+ 			data = path_is_valid(path) ? readFile(path, &size) : NULL;
+ 		} else if (i == 1 && !inZip) {
+ 			continue;

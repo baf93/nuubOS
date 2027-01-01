@@ -68,7 +68,9 @@ while IFS='|' read -r sys list <&3; do
             case "$drv:$core" in
                 '"vulkan"':flycast*|'"vulkan"':ppsspp*) want='"4"' ;;
                 '"vulkan"':puae*) want='"3"' ;;
-                '"vulkan"':melonds*) want='"4"' ;; # uneven pictures from the video thread
+                '"vulkan"':melonds*|'"vulkan"':arq_nds) want='"4"' ;; # uneven pictures from the video thread
+                # An ARQ core on a system that starts at the full clock (emud full_clock_system).
+                '"vulkan"':arq_sat|'"vulkan"':arq_dc|'"vulkan"':arq_m68k) want='"3"' ;;
                 '"vulkan"':*) want='"2"'; [ "$step" = 2 ] && want='"3"'
                     # CRT look or a shader of the user's: 3 too (30 fps with 2, EMU-1).
                     remote 'tr "\0" "\n" < /proc/$(pidof retroarch | cut -d" " -f1)/environ' | grep -qxE 'NUUBOS_PICTURE_FILTER=(crt|custom)' && want='"3"' ;;

@@ -1,0 +1,6 @@
+config BR2_PACKAGE_LIBRETRO_ARQM68K
+	bool "libretro-arqm68k"
+	select BR2_PACKAGE_ZLIB
+	select BR2_PACKAGE_LIBRETRO_PUAE
+	help
+	  arqM68K: Amiga, Atari ST and Sharp X68000

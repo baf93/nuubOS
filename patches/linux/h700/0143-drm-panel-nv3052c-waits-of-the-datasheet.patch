@@ -1,0 +1,63 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] drm/panel: nv3052c: the waits the datasheet asks for
+
+The power was cut right after Sleep In: the panel had no time to empty
+itself (120 ms from Sleep Out, datasheet 6.4). Sleep Out came about 5 ms
+after the reset, not 120 (7.3.1 note 5). One RG35XX SP still shows lines for
+a moment at every wake with 0142 (Discord, 2026-12-31, 1.1.0-rc.2): on its
+videos the rows are not scanned at first, then the picture is right at once.
+
+Signed-off-by: nuubOS
+---
+--- a/drivers/gpu/drm/panel/panel-newvision-nv3052c.c
++++ b/drivers/gpu/drm/panel/panel-newvision-nv3052c.c
+@@ -9,6 +9,7 @@
+ #include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/gpio/consumer.h>
++#include <linux/jiffies.h>
+ #include <linux/media-bus-format.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+@@ -369,6 +370,8 @@
+ 	const struct nv3052c_reg *panel_regs = priv->panel_info->panel_regs;
+ 	unsigned int panel_regs_len = priv->panel_info->panel_regs_len;
+ 	struct mipi_dbi *dbi = &priv->dbi;
++	unsigned long awake_from;
++	long left;
+ 	unsigned int i;
+ 	int err;
+ 
+@@ -380,8 +383,9 @@
+ 
+ 	/* Reset the chip */
+ 	gpiod_set_value_cansleep(priv->reset_gpio, 1);
+-	usleep_range(10, 1000);
++	msleep(20);
+ 	gpiod_set_value_cansleep(priv->reset_gpio, 0);
++	awake_from = jiffies + msecs_to_jiffies(120) + 1;
+ 	usleep_range(5000, 20000);
+ 
+ 	/* Apply panel-specific initialization registers */
+@@ -405,6 +409,11 @@
+ 		}
+ 	}
+ 
++	/* Sleep Out is not allowed for 120 ms after the reset (datasheet 7.3.1) */
++	left = awake_from - jiffies;
++	if (left > 0)
++		msleep(jiffies_to_msecs(left));
++
+ 	err = mipi_dbi_command(dbi, MIPI_DCS_EXIT_SLEEP_MODE);
+ 	if (err) {
+ 		dev_err(priv->dev, "Unable to exit sleep mode: %d\n", err);
+@@ -431,6 +440,9 @@
+ 	if (err)
+ 		dev_err(priv->dev, "Unable to enter sleep mode: %d\n", err);
+ 
++	/* The panel empties itself before its power goes (datasheet 6.4) */
++	msleep(120);
++
+ 	gpiod_set_value_cansleep(priv->reset_gpio, 1);
+ 	regulator_disable(priv->supply);
+ 

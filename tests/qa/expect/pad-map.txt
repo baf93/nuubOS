@@ -1,18 +1,32 @@
 # What each core does with each button of the console's pad (RetroArch's debug log), checked by
 # EMU-12. Approved 2026-12-25. Update: copy the run's pad-map.txt after reading the difference.
+# ARQ emulators added and arqNES updated 2027-01-01.
+amiga	arq_m68k	menu_confirm=Fire 2	menu_back=Fire	face_north=Key: Space	face_west=Key: Return	l1=Key: F1	r1=Key: F2	l2=Right Mouse Button	r2=Left Mouse Button	l3=Key: Esc	r3=Key: F10	settings=Key: P	select=On-Screen Keyboard
 amiga	puae	menu_confirm=B / Fire / Red	menu_back=A / 2nd fire / Blue	face_north=X / Yellow	face_west=Y / Green	l1=L / Rewind	r1=R / Forward	l2=L2	r2=R2	l3=L3	r3=R3	settings=Start / Play	select=Select
+amstradcpc	arq_z80	menu_confirm=Joystick Fire	menu_back=Key: Space	face_north=Key: 0	face_west=Key: S	l1=Key: 1	r1=Key: 2	l2=Key: 3	r2=Key: 4	l3=Key: 5	r3=Key: P	settings=Key: Enter	select=On-Screen Keyboard
 amstradcpc	cap32	menu_confirm=B	menu_back=A	face_north=X	face_west=Y	l1=L	r1=R	l2=L2	r2=R2	l3=L3	r3=R3	settings=Start	select=Select
+arcade	arq_cade	menu_confirm=Button 1	menu_back=Button 2	r2=High Score Reset	l3=Auto Up / Manual Down	r3=Test Switch	settings=Start	select=Coin
 arcade	fbneo
 arcade	mame2003_plus	menu_confirm=Button 1	menu_back=Button 2	settings=Start	select=Coin
+atari2600	arq_atr	menu_confirm=Fire	menu_back=Second button (Genesis pad)	l1=Left difficulty A/B	r1=Right difficulty A/B	l2=Colour / B&W	settings=Reset	select=Select
 atari2600	stella2014	menu_confirm=Fire	face_west=Paddle Fire	l1=Left Difficulty A	r1=Right Difficulty A	l2=Left Difficulty B	r2=Right Difficulty B	l3=Color	r3=Black/White	settings=Reset	select=Select
+atari7800	arq_atr	menu_confirm=Left button	menu_back=Right button	face_north=Pause	l1=Left difficulty A/B	r1=Right difficulty A/B	settings=Reset	select=Select
 atari7800	prosystem	menu_confirm=1	menu_back=2	face_north=Console Reset	l1=Left Difficulty	r1=Right Difficulty	settings=Console Pause	select=Console Select
+atari800	arq_atr	menu_confirm=Fire	menu_back=Fire	face_north=Option	face_west=Space	r1=Return	l2=Reset	l3=On-Screen Keyboard	settings=Start	select=Select
 atari800	atari800	menu_confirm=Fire 1	menu_back=Fire 2	face_north=Return	face_west=Space/Fire 3	l1=Option (Console Key)	l2=Esc	r2=Help	l3=Virtual Keyboard	settings=Start (Console Key)	select=Select (Console Key)
+atarist	arq_m68k	menu_confirm=Fire	menu_back=Fire	face_north=Key: Space	face_west=Key: Return	l1=Key: F1	r1=Key: F2	l2=Right Mouse Button	r2=Left Mouse Button	l3=Key: Esc	r3=Key: F10	settings=Key: P	select=On-Screen Keyboard
 atarist	hatari	menu_confirm=Fire	menu_back=Fire 3	face_west=Fire 2 / Jump
+atarixe	arq_atr	menu_confirm=Fire	menu_back=Fire	face_north=Option	face_west=Space	r1=Return	l2=Reset	l3=On-Screen Keyboard	settings=Start	select=Select
 atarixe	atari800	menu_confirm=Fire 1	menu_back=Fire 2	face_north=Return	face_west=Space/Fire 3	l1=Option (Console Key)	l2=Esc	r2=Help	l3=Virtual Keyboard	settings=Start (Console Key)	select=Select (Console Key)
+c64	arq_cmdr	menu_confirm=Key: Space	menu_back=Fire	face_north=Key: Return	face_west=Joystick Up	l1=Key: F3	r1=Key: F5	l2=Key: F7	r2=Key: Run/Stop	l3=Key: Y	r3=Key: N	settings=Key: F1	select=On-Screen Keyboard
 c64	vice_x64	menu_confirm=B / Fire	menu_back=A	face_north=X	face_west=Y	l1=L	r1=R	l2=L2	r2=R2	l3=L3	r3=R3	settings=Start	select=Select
+dos	arq_dos	menu_confirm=Key Space	menu_back=Key Return	face_north=Key Ctrl	face_west=Key Alt	l1=Key 1	r1=Key 2	l2=Mouse Right	r2=Mouse Left	l3=Key F1	r3=Key F2	settings=Key Escape	select=On-Screen Keyboard
 dos	dosbox_pure	menu_confirm=Keyboard Left-Ctrl	menu_back=Keyboard Left-Alt	face_north=Keyboard Space	face_west=Keyboard Left-Shift	l1=Keyboard 1	r1=Keyboard 2	l2=Keyboard 3	r2=Keyboard 4	l3=Open Menu / Keyboard	r3=Keyboard F1	settings=Keyboard Enter	select=Keyboard Esc
+dreamcast	arq_dc	menu_confirm=A	menu_back=B	face_north=Y	face_west=X	l1=Z (Arcade Stick), Left Lever (Wheel)	r1=C (Arcade Stick), Right Lever (Wheel)	l2=L Trigger	r2=R Trigger	settings=Start	select=On-Screen Keyboard, D (Twin Stick)
 dreamcast	flycast_nuubos	menu_confirm=A	menu_back=B	face_north=Y	face_west=X	l2=L Trigger	r2=R Trigger	settings=Start
+fbneo	arq_cade	menu_confirm=Button 1	menu_back=Button 2	r2=High Score Reset	l3=Auto Up / Manual Down	r3=Test Switch	settings=Start	select=Coin
 fbneo	fbneo
+gamegear	arq_gen	menu_confirm=1	menu_back=2	l2=Pause (with a Mega Drive pad)	settings=Pause (Start on a Game Gear)	select=Reset
 gamegear	genesis_plus_gx	menu_confirm=B	menu_back=C	face_north=Y	face_west=A	l1=X	r1=Z	settings=Start	select=Mode
 gamegear	picodrive	menu_confirm=Button 1 Start	menu_back=Button 2	settings=Button Pause
 gb	arq_gba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Stretch (Game Boy Advance Model)	r1=Stretch (Game Boy Advance Model)	l2=Fast-Forward	r2=Fast-Forward	l3=Fast-Forward Toggle	settings=Start	select=Select
@@ -23,41 +37,64 @@ gba	mgba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=L	r1
 gbc	arq_gba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Stretch (Game Boy Advance Model)	r1=Stretch (Game Boy Advance Model)	l2=Fast-Forward	r2=Fast-Forward	l3=Fast-Forward Toggle	settings=Start	select=Select
 gbc	gambatte	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Prev. Internal Palette	r1=Next Internal Palette	r2=Fast Forward	settings=Start	select=Select
 gbc	mgba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=L	r1=R	l2=Turbo L	r2=Turbo R	l3=Darken Solar Sensor	r3=Brighten Solar Sensor	settings=Start	select=Select
+j2me	arq_j2me	menu_confirm=0	menu_back=Fire	face_north=#	face_west=*	l1=1	r1=3	l2=7	r2=9	l3=5	r3=On-Screen Keyboard	settings=Left Soft Key	select=Right Soft Key
 j2me	freej2me_plus	menu_confirm=Num 7	menu_back=Num 9	face_north=Num 0	face_west=OK/Fire	l1=Num 1	r1=Num 3	l2=Num *	r2=Num #	l3=Num 5/Pointer Press	r3=CLR	settings=Right Softkey	select=Left Softkey
 lutro	lutro	menu_confirm=B	menu_back=A	face_north=X	face_west=Y	l1=L1	r1=R1	l2=L2	r2=R2	l3=L3	r3=R3	settings=Start	select=Select
+lynx	arq_atr	menu_confirm=B	menu_back=A	l1=Option 1	r1=Option 2	settings=Pause
 lynx	handy	menu_confirm=B	menu_back=A	l1=Option 1	r1=Option 2	settings=Pause	select=Rotate screen
+mame	arq_cade	menu_confirm=Button 1	l3=Service Coin	r3=Test Switch	settings=Start	select=Coin
 mame	mame2003_plus	menu_confirm=Button 1	settings=Start	select=Coin
+mastersystem	arq_gen	menu_confirm=1	menu_back=2	l2=Pause (with a Mega Drive pad)	settings=Pause (Start on a Game Gear)	select=Reset
 mastersystem	genesis_plus_gx	menu_confirm=B	menu_back=C	face_north=Y	face_west=A	l1=X	r1=Z	settings=Start	select=Mode
 mastersystem	picodrive	menu_confirm=Button 1 Start	menu_back=Button 2	settings=Button Pause
+megadrive	arq_gen	menu_confirm=B	menu_back=C	face_north=Y	face_west=A	l1=X	r1=Z	settings=Start	select=Mode
 megadrive	genesis_plus_gx	menu_confirm=B	menu_back=C	face_north=Y	face_west=A	l1=X	r1=Z	settings=Start	select=Mode
 megadrive	picodrive	menu_confirm=B	menu_back=C	face_north=Y	face_west=A	l1=X	r1=Z	settings=Start	select=Mode
+megaduck	arq_gba	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Stretch (Game Boy Advance Model)	r1=Stretch (Game Boy Advance Model)	l2=Fast-Forward	r2=Fast-Forward	l3=Fast-Forward Toggle	r3=Contrast Reset	settings=Start	select=Select
 megaduck	sameduck	menu_confirm=B	menu_back=A	settings=Start	select=Select
+msx	arq_msx	menu_confirm=Trigger B	menu_back=Trigger A / Space	face_north=Key: Return	face_west=Key: M	l1=Key: 1	r1=Key: 2	l2=Key: 3	r2=Key: N	l3=Key: Esc	r3=Key: F5	settings=Key: F1	select=On-Screen Keyboard
 msx	bluemsx	menu_confirm=2 / Coleco but.2	menu_back=1 / Coleco but.1	face_north=4 / Coleco 1	face_west=3 / Coleco 2	l1=5 / Coleco 4	r1=6 / Coleco 3	l2=Coleco 6	r2=Coleco 5	l3=Coleco 8	r3=Coleco 7	settings=Coleco #	select=Coleco *
+n64	arq_n64	menu_confirm=A	menu_back=C-Down	face_north=C-Left	face_west=B	l1=L	r1=R	l2=Z	l3=Control Swap Hotkey / Cheat Button	r3=Control Swap Hotkey / Cheat Button	settings=Start	select=Control Swap Hotkey / Pak Import
 n64	mupen64plus_next_nuubos	menu_confirm=A Button	menu_back=C-Down	face_north=C-Up	face_west=B Button	l1=C-Left	r1=C-Right	l2=Z Trigger	r2=R Shoulder	settings=Start	select=L Shoulder
 n64	parallel_n64	menu_confirm=A Button	menu_back=C-Down	face_north=C-Up	face_west=B Button	l1=C-Left	r1=C-Right	l2=Z Trigger	r2=R Shoulder	settings=Start	select=L Shoulder
+nds	arq_nds	menu_confirm=B	menu_back=A	face_north=X	face_west=Y	l1=L	r1=R	l2=Swap Screens	r2=Touch at the Cursor	l3=Blow into the Microphone	r3=Touch at the Cursor	settings=Start	select=Select
 nds	melonds_nuubos	menu_confirm=B / ---	menu_back=A / ---	face_north=X / ---	face_west=Y / Close Lid	l1=L	r1=R	l2=Speedup/Slowdown Pointer+Enable Alternate Controls	r2=Touch Joystick	l3=Microphone	r3=Next Screen Layout	settings=Start	select=Select
-nes	arq_nes	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Zapper Trigger Off Screen	r1=Zapper Trigger	l2=Zapper Fine Aim	r2=Fast-Forward	l3=Disk System: Swap Disk; VS. System: Service; Cabinets: Coin or Game Select; Datach, Barcode Battler: Swipe Barcode	r3=Zapper: Center Crosshair	settings=Start	select=Select (VS. System: Coin)
+nes	arq_nes	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=Zapper Trigger Off Screen	r1=Zapper Trigger	l2=Zapper Fine Aim	r2=Fast-Forward	l3=Disk System: Swap Disk; VS. System: Service; Cabinets: Coin or Game Select; Datach, Barcode Battler: Swipe Barcode; Keyboards, Mahjong: On-Screen Keyboard	r3=Zapper: Center Crosshair; Disk System with a keyboard: On-Screen Keyboard	settings=Start	select=Select (VS. System: Coin)
 nes	fceumm	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=(FDS) Disk Side Change	r1=(FDS) Insert/Eject Disk	l2=Switch Palette (+ Left/Right)	r2=(VSSystem) Insert Coin	l3=A+B	r3=Turbo A+B	settings=Start	select=Select
 nes	nestopia	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l1=(FDS) Disk Side Change	r1=(FDS) Eject Disk	l2=(VSSystem) Coin 1	r2=(VSSystem) Coin 2	l3=(Famicom) Microphone	settings=Start	select=Select
+ngp	arq_pckt	menu_confirm=A	menu_back=B	settings=Option	select=Power
 ngp	mednafen_ngp	menu_confirm=A	menu_back=B	settings=Option
+pcecd	arq_pce	menu_confirm=II	menu_back=I	settings=Run	select=Select
 pcecd	mednafen_pce_fast	menu_confirm=II	menu_back=I	face_north=IV	face_west=III	l1=V	r1=VI	l2=Mode Switch	settings=Run	select=Select
+pcengine	arq_pce	menu_confirm=II	menu_back=I	settings=Run	select=Select
 pcengine	mednafen_pce_fast	menu_confirm=II	menu_back=I	face_north=IV	face_west=III	l1=V	r1=VI	l2=Mode Switch	settings=Run	select=Select
 pico8	fake08_nuubos	menu_confirm=Button O	menu_back=Button X	settings=Button Pause
 pico8	retro8	menu_confirm=X	menu_back=O
+pokemini	arq_pckt	menu_confirm=A	menu_back=B	l1=Shake	r1=C	select=Power
 pokemini	pokemini	menu_confirm=B	menu_back=A	face_north=Turbo A	l1=Shake	r1=C	select=Power
 psp	ppsspp_nuubos	menu_confirm=Cross	menu_back=Circle	face_north=Triangle	face_west=Square	l1=L	r1=R	settings=Start	select=Select
+psx	arq_psx	menu_confirm=Cross	menu_back=Circle	face_north=Triangle	face_west=Square	l1=L1	r1=R1	l2=L2	r2=R2	l3=L3	r3=R3	settings=Start	select=Select
 psx	pcsx_rearmed	menu_confirm=Cross	menu_back=Circle	face_north=Triangle	face_west=Square	l1=L1	r1=R1	l2=L2	r2=R2	l3=L3	r3=R3	settings=Start	select=Select
 samcoupe	simcp
+saturn	arq_sat	menu_confirm=A	menu_back=B	face_north=Y	face_west=X	l1=Z	r1=C	l2=L	r2=R	l3=L3 (With a Keyboard: On-Screen Keyboard; ST-V: Test)	r3=R3 (Mission Stick: Hold Throttle; ST-V: Service)	settings=Start	select=Select (3D Control Pad: Analog / Digital; ST-V: Coin)
 saturn	yabasanshiro_nuubos	menu_confirm=A	menu_back=B	face_north=Y	face_west=X	l1=C	r1=Z	l2=L	r2=R	settings=Start
 scummvm	scummvm	menu_confirm=B / Fire / Red	menu_back=A / 2nd fire / Blue	face_north=X / Yellow	face_west=Y / Green	l1=L / Rewind	r1=R / Forward	l2=L2	r2=R2	l3=L3	r3=R3	settings=Start / Play	select=Select
 sega32x	picodrive	menu_confirm=B	menu_back=C	face_north=Y	face_west=A	l1=X	r1=Z	settings=Start	select=Mode
+segacd	arq_gen	menu_confirm=B	menu_back=C	face_north=Y	face_west=A	l1=X	r1=Z	settings=Start	select=Mode
 segacd	genesis_plus_gx	menu_confirm=B	menu_back=C	face_north=Y	face_west=A	l1=X	r1=Z	settings=Start	select=Mode
 segacd	picodrive
+sg1000	arq_gen	menu_confirm=1	menu_back=2
 sg1000	genesis_plus_gx	menu_confirm=B	menu_back=C	face_north=Y	face_west=A	l1=X	r1=Z	settings=Start	select=Mode
+snes	arq_snes	menu_confirm=B	menu_back=A	face_north=X	face_west=Y	l1=L	r1=R	l2=Fast-Forward	r2=Fast-Forward	l3=Turbo L	r3=Turbo R	settings=Start	select=Select
 snes	snes9x	menu_confirm=B	menu_back=A	face_north=X	face_west=Y	l1=L	r1=R	settings=Start	select=Select
+supervision	arq_mos	menu_confirm=B	menu_back=A	face_north=Turbo A	face_west=Turbo B	l2=Two Gamates: Fast-Forward or Previous Screen Layout	r2=Fast-Forward; two Gamates: Next Screen Layout	settings=Start	select=Select
 supervision	potator	menu_confirm=B	menu_back=A	settings=Start	select=Select
 tic80	tic80	menu_confirm=A	menu_back=B	face_north=Y	face_west=X	l1=Slow Mouse	l2=Mouse Right Click	r2=Mouse Left Click
+vectrex	arq_clsc	menu_confirm=Button 2	menu_back=Button 1	face_north=Button 3	face_west=Button 4	l1=Button 1	r1=Button 2	l2=Button 3	r2=Button 4
 vectrex	vecx	menu_confirm=2	menu_back=1	face_north=3	face_west=4
+virtualboy	arq_vb	menu_confirm=B	menu_back=A	l1=L	r1=R	r2=Face Buttons as Right D-Pad (Hold)	settings=Start	select=Select
 virtualboy	mednafen_vb	menu_confirm=B	menu_back=A	face_north=Low-Battery Toggle	l1=L	r1=R	l2=Right D-Pad Up	r2=Right D-Pad Left	l3=Right D-Pad Down	r3=Right D-Pad Right	settings=Start	select=Select
+wonderswan	arq_pckt	menu_confirm=B	menu_back=A	l1=Y1	r1=Y3	l2=Y2	r2=Y4	settings=Start	select=Sound
 wonderswan	mednafen_wswan	menu_confirm=B	menu_back=A	l1=Y Cursor Left	r1=Y Cursor Right	l2=Y Cursor Down	r2=Y Cursor Up	settings=Start	select=Rotate screen + active D-Pad
+zxspectrum	arq_z80	menu_confirm=Joystick Fire	menu_back=Key: Space	face_north=Key: 0	face_west=Key: S	l1=Key: 1	r1=Key: 2	l2=Key: 3	r2=Key: 4	l3=Key: 5	r3=Key: P	settings=Key: Enter	select=On-Screen Keyboard
 zxspectrum	fuse	menu_confirm=Up	menu_back=Fire	face_north=Fire	face_west=Fire	l1=Enter	r1=Space	select=Keyboard overlay

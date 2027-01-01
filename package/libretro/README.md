@@ -74,6 +74,41 @@ the game does not start.
 | TIC-80 | TIC-80 | MIT | |
 | Lutro | Lutro | MIT | |
 
+Second choices from the ARQ family (1.1.0, maintainer decision 2027-01-01):
+always the last entry of a system in `cores.conf`, never the default (SRC-1
+checks it). GPL-2.0 unless noted, with parts under the licences listed in each
+package; each fetches the shared `Arqulators` code at the commit its version
+names. Only on 64-bit consoles (`if BR2_aarch64`).
+
+| Core | Systems |
+|---|---|
+| arqATR | Atari 2600, 5200, 7800, 800, XE, Lynx |
+| arqCADE | Arcade, FBNeo, MAME, CPS-1/2/3 |
+| arqCLSC | Intellivision, Odyssey², Channel F, Vectrex |
+| arqCMDR | C64 |
+| arqDC | Dreamcast, NAOMI, Atomiswave |
+| arqDOS | MS-DOS, PC-98 |
+| arqGBA (also above) | Mega Duck |
+| arqGEN | SG-1000, Master System, Game Gear, Mega Drive, Mega-CD, ColecoVision |
+| arqJ2ME (GPL-3.0) | J2ME |
+| arqM68K | Amiga, Atari ST, X68000 |
+| arqMOS | Supervision |
+| arqMSX | MSX |
+| arqN64 | Nintendo 64 |
+| arqNDS | Nintendo DS (patch: the game's file is mapped, not copied) |
+| arqNEO | Neo Geo, Neo Geo CD |
+| arqPALM | Palm OS |
+| arqPCE | PC Engine / CD |
+| arqPCKT | Neo Geo Pocket, WonderSwan, Pokémon Mini |
+| arqPSX | PlayStation |
+| arqSAT | Saturn |
+| arqSNES | SNES, Satellaview, Sufami Turbo |
+| arqVB | Virtual Boy |
+| arqZ80 | ZX Spectrum, Amstrad CPC, Sharp X1, PC-88 |
+
+Not packaged, because nuubOS has no such system: arq3DO, arqAVR (Arduboy,
+Uzebox), arqJAG (Jaguar), arqMDL (Sega Model 1-3), arqWASM, arqPLUG.
+
 Decision (2026-10-06, project owner): the non-commercial cores are included
 because nuubOS is distributed free of charge; they must be removed or replaced
 before any commercial distribution (nuubOS itself is GPL-3.0-or-later since

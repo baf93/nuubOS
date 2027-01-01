@@ -625,7 +625,8 @@ static const char *const remap_controls[REMAP_COUNT] = {
 /* The buttons of each system's pad, as RetroArch's pad controls the cores
  * map them to (their input descriptors, 2026-10-29): control:label, an
  * empty label = the control's own name (Start, Select), "#<n>" = string n.
- * The D-pad is every system's. Systems not listed use RetroArch's names. */
+ * The D-pad is every system's. Systems not listed use RetroArch's names.
+ * A core that maps its system's pad another way has a row of its own. */
 static const struct pad_layout {
 	const char *systems; /* space separated, with a space at both ends */
 	const char *buttons;
@@ -649,21 +650,31 @@ static const struct pad_layout {
 	{ " dreamcast ", "menu_confirm:A,menu_back:B,face_west:X,face_north:Y,l2:L,r2:R,settings:" },
 	{ " ngp ", "menu_confirm:A,menu_back:B,settings:Option" },
 	{ " pico8 ", "menu_confirm:O,menu_back:X,settings:" },
-	{ " pcengine pcecd ", "menu_back:I,menu_confirm:II,select:,settings:Run" },
+	{ " pcengine pcecd ", "menu_back:I,menu_confirm:II,select:,settings:Run" },	{ " arq_n64 ", "menu_confirm:A,face_west:B,menu_back:C \u2193,face_north:C \u2190,l1:L,r1:R,l2:Z,settings:" },
+	{ " arq_sat ", "menu_confirm:A,menu_back:B,r1:C,face_west:X,face_north:Y,l1:Z,l2:L,r2:R,settings:" },
 };
 
 static const char pad_generic[] =
 	"menu_back:A,menu_confirm:B,face_north:X,face_west:Y,l1:L,r1:R,l2:L2,r2:R2,l3:L3,r3:R3,select:,settings:";
 
-static const char *system_pad(const char *system)
+static const char *pad_buttons(const char *name)
 {
-	char word[40];
+	char word[72];
 
-	snprintf(word, sizeof(word), " %s ", system);
+	snprintf(word, sizeof(word), " %s ", name);
 	for (size_t i = 0; i < sizeof(pad_layouts) / sizeof(pad_layouts[0]); i++)
 		if (strstr(pad_layouts[i].systems, word))
 			return pad_layouts[i].buttons;
-	return pad_generic;
+	return NULL;
+}
+
+static const char *system_pad(const char *system, const char *core)
+{
+	const char *buttons = pad_buttons(core);
+
+	if (!buttons)
+		buttons = pad_buttons(system);
+	return buttons ? buttons : pad_generic;
 }
 
 static int remap_index(const char *control)
@@ -9333,7 +9344,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       sys.accuracy, sys.n64_pak, sys.resolution, sys.frameskip, sys.video, sys.autosave,
 			       own_screen, o.bezel, settings.bezels ? "on" : "off", sys.bezel,
 			       scope_system ? system_games(user, system, false) : 0,
-			       system_pad(system), remap, system_remap, names);
+			       system_pad(system, effective), remap, system_remap, names);
 		if (has_gpu() && !native_core(effective) && !standalone_core(effective, exe, sizeof(exe)) &&
 		    strncmp(effective, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX))) {
 			own.slang = vulkan_core(effective);

@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQATR
+	bool "libretro-arqatr"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqATR: Atari 2600, 5200, 7800, Lynx and the 8-bit computers

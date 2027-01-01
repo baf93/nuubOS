@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQPCKT
+	bool "libretro-arqpckt"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqPCKT: WonderSwan, Neo Geo Pocket, Pokemon Mini and Game.com

@@ -1,0 +1,22 @@
+From: nuubOS <nuubos@localhost>
+Subject: [PATCH] the 1541-II's DOS in VICE's folder will do too
+
+It is the one nuubOS asks for (bios.conf); the two drives are the same
+machine for the computer.
+
+Signed-off-by: nuubOS <nuubos@localhost>
+---
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 1fd0c75..ad2a729 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -635,7 +635,8 @@ static const struct {
+ 	{ "the C64GS's KERNAL (kernal-390852-01.bin)", C64_KERNAL_SIZE,
+ 		{ { "kernal-390852-01.bin", 0x505365D4 }, { "kernal.390852-01.bin", 0x505365D4 }, { "390852-01.u4", 0x505365D4 }, { NULL, 0 } } },
+ 	{ "the 1541's DOS (dos1541-325302-01+901229-05.bin)", DRIVE_ROM_SIZE,
+-		{ { "dos1541-325302-01+901229-05.bin", 0x57224CDE }, { "dos1541", 0x57224CDE }, { "1541", 0x57224CDE }, { NULL, 0 } } },
++		{ { "dos1541-325302-01+901229-05.bin", 0x57224CDE }, { "dos1541", 0x57224CDE }, { "1541", 0x57224CDE },
++			{ "vice/DRIVES/dos1541ii-251968-03.bin", 0x899FA3C5 }, { NULL, 0 } } },  // (nuubOS: the 1541-II's, VICE's)
+ };
+ 
+ static uint8_t* loadRom(int which) {

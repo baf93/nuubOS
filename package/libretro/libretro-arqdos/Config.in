@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQDOS
+	bool "libretro-arqdos"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqDOS: DOS PCs and PC-98

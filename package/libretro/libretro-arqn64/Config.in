@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQN64
+	bool "libretro-arqn64"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqN64: Nintendo 64

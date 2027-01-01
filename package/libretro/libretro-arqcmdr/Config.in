@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQCMDR
+	bool "libretro-arqcmdr"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqCMDR: Commodore 64

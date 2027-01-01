@@ -8,13 +8,13 @@
 # (nightly 5, Discord request): an extra choice in Game/System Settings,
 # never the default. Its shared parts are the arqulators git submodule,
 # fetched at the commit this version names.
-LIBRETRO_ARQGBA_VERSION = 06ce1ec11cfb9dccd05b7ca287f622b181f3310a
+LIBRETRO_ARQGBA_VERSION = 2760f0ed2abc09a153964d91e062e52ca5234ef1
 LIBRETRO_ARQGBA_SITE = $(call github,Arqulation,arqGBA,$(LIBRETRO_ARQGBA_VERSION))
 LIBRETRO_ARQGBA_LICENSE = GPL-2.0, MPL-2.0 (parts from mGBA), MIT (parts from SameBoy)
 LIBRETRO_ARQGBA_LICENSE_FILES = LICENSE LICENSES/MPL-2.0.txt LICENSES/SameBoy.txt
 LIBRETRO_ARQGBA_DEPENDENCIES = zlib libretro-core-info
 LIBRETRO_ARQGBA_SUPPORTS_IN_SOURCE_BUILD = NO
-LIBRETRO_ARQGBA_ARQULATORS = ff0bf482daabb1fe4439c324e0b5d67ee6b1a89b
+LIBRETRO_ARQGBA_ARQULATORS = 2b501fb8a0e66eb144593a47ffe0175b691b8693
 LIBRETRO_ARQGBA_EXTRA_DOWNLOADS = https://github.com/Arqulation/Arqulators/archive/$(LIBRETRO_ARQGBA_ARQULATORS).tar.gz
 
 define LIBRETRO_ARQGBA_EXTRACT_ARQULATORS

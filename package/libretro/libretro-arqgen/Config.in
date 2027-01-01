@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQGEN
+	bool "libretro-arqgen"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqGEN: SG-1000, Master System, Game Gear, Mega Drive, Mega CD, 32X and ColecoVision

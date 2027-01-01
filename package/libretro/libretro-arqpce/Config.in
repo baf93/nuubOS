@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQPCE
+	bool "libretro-arqpce"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqPCE: PC Engine, SuperGrafx and PC Engine CD

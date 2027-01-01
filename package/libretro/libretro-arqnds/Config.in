@@ -1,0 +1,5 @@
+config BR2_PACKAGE_LIBRETRO_ARQNDS
+	bool "libretro-arqnds"
+	select BR2_PACKAGE_ZLIB
+	help
+	  arqNDS: Nintendo DS
