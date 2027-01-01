@@ -30,6 +30,20 @@ check "the Quick Menu stayed open" test "$(menu)" = 1
 ui_press M
 check "Menu alone closes it" wmenu 0 6
 check "back on Home" test "$(ui_ctx)" = home
+# The chord can be off (TraceFractal, 2026-12-31), on Home from the moment it
+# is set, and back again.
+qa_restore 'nuubos-emuctl set hotkey_screenshot l2; true'
+remote 'nuubos-emuctl set hotkey_screenshot off' >/dev/null
+sleep 1
+n2="$(shots)"
+ui_press P
+sleep 2
+check "Menu + L2 takes nothing with the screenshot hotkey off" test "$(shots)" = "$n2"
+[ "$(menu)" = 1 ] && { ui_press M; wmenu 0 6; }
+remote 'nuubos-emuctl set hotkey_screenshot l2' >/dev/null
+sleep 1
+ui_press P
+check "Menu + L2 is back with the hotkey" wshots $((n2 + 1))
 # In a game the chord goes to emud (SCREENSHOTS OWN): RetroArch's own
 # picture of the game, not nuubos-screenshot's nuubOS-*.png.
 sys="${QA_EMU_SMOKE%% *}"

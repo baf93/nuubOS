@@ -41,7 +41,8 @@ try:
     check('STATUS: pads free, no grabs', st('gamepads') == '0' and st('menu_open') == '0' and st('web') == '0')
     other = Conn(d)
     check('REMAP refused to a connection that does not own the pads', other.say('REMAP a=b') != 'OK\n')
-    check('HOTKEYS refused to a non-owner', other.say('HOTKEYS menu') != 'OK\n')
+    check('HOTKEYS for Home, outside games', other.say('HOTKEYS screenshot=off') == 'OK\n'
+          and other.say('HOTKEYS screenshot=l2') == 'OK\n')
     check('SCREENSHOTS OWN refused to a non-owner', other.say('SCREENSHOTS OWN') != 'OK\n')
     game = Conn(d)
     check('GAMEPADS ON', game.say('GAMEPADS ON') == 'OK\n' and st('gamepads') == '1')

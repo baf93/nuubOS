@@ -211,6 +211,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | EMU-19 | N | Amiga, C64, Saturn, Mega-CD: a game of the console runs at a speed and its picture changes (QA profile); a system without BIOS or game is named in the log |
 | EMU-24 | N | PICO-8 Splore: the Controls of the PICO-8 System Settings reach the user's own PICO-8 (a stand-in on a tmpfs over `bios/pico-8`, the console's real button) (Discord, 2026-12-29) |
 | EMU-25 | N | Automatic Save off for a game and for a system: a plain start is from the beginning, quitting leaves the save states as they were |
+| EMU-26 | N | The user's own bezel and a muOS `.frag` shader seen on the screen (colours of a screen capture) with Vulkan and OpenGL; the bezel in the standalone PSP emulator |
 | (planned) | S | 1 h soak per heavy core (PSP, N64, NDS, DC): no crash, temperature and fps logged |
 
 ### UI on the device (U)

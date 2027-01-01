@@ -505,6 +505,7 @@ fn place_name(ui: &HomeWindow, place: &str) -> String {
         "videos" => tr(ui, 1096, "Videos"),
         "bios" => tr(ui, 576, "BIOS Files"),
         "shaders" => "Shaders".to_owned(),
+        "bezels" => tr(ui, 775, "Bezels"),
         _ => top.to_owned(),
     };
     if rest.is_empty() { name } else { format!("{name} › {}", rest.replace('/', " › ")) }
@@ -528,7 +529,7 @@ fn open_places(ui: &HomeWindow, offer: String, place: String) {
     let Some((_, base)) = places.iter().find(|(p, _)| p == top) else { return };
     let dir = std::path::Path::new(base).join(rest);
     /* A whole folder nuubOS syncs has its own row. */
-    let whole = !rest.is_empty() || matches!(top, "music" | "videos" | "bios" | "shaders");
+    let whole = !rest.is_empty() || matches!(top, "music" | "videos" | "bios" | "shaders" | "bezels");
     let weak = ui.as_weak();
     thread::spawn(move || {
         let mut names: Vec<String> = std::fs::read_dir(&dir)

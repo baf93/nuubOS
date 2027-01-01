@@ -60,7 +60,7 @@ fn settings_key(s: &str) -> Result<String, String> {
     if s.strip_prefix("remap_").is_some_and(|c| CONTROLS.contains(&c)) {
         return Ok(s.to_owned());
     }
-    one_of(s, &["core", "aspect", "scaling", "filter", "accuracy", "pak", "resolution", "frameskip", "video", "autosave", "remap"])
+    one_of(s, &["core", "aspect", "scaling", "filter", "bezel", "accuracy", "pak", "resolution", "frameskip", "video", "autosave", "remap"])
 }
 
 fn flag(s: &str) -> Result<&'static str, String> {
@@ -650,13 +650,13 @@ pub fn action(b: &Value) -> R {
         "emu.quit" => { sock_ok("emud", "QUIT")?; ok() }
         "game.set" => {
             sock_ok("emud", &format!("GAME_SET\t{}\t{}\t{}\t{}", game_id(&a("id"))?, token(&a("system"))?,
-                settings_key(&a("key"))?, plain(&a("value"), 64)?))?;
+                settings_key(&a("key"))?, plain(&a("value"), 128)?))?;
             ok()
         }
         "game.reset" => { sock_ok("emud", &format!("GAME_RESET\t{}", game_id(&a("id"))?))?; ok() }
         "system.set" => {
             sock_ok("emud", &format!("SYSTEM_SET\t{}\t{}\t{}", token(&a("system"))?,
-                settings_key(&a("key"))?, plain(&a("value"), 64)?))?;
+                settings_key(&a("key"))?, plain(&a("value"), 128)?))?;
             ok()
         }
         "system.reset" => { sock_ok("emud", &format!("SYSTEM_RESET\t{}", token(&a("system"))?))?; ok() }

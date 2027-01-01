@@ -572,9 +572,15 @@ async function settingsPage(id, system, controls) {
     : act('game.set', { id, system, key, value }, { topics: [topic] }));
   const pick = async (key, title, options, cur) => { const v = await choose(title, options, cur); if (v !== null) await set(key, v); };
   const coreInh = inh(s.system_core, s.system_core, s.core_default);
+  /* The user's own shaders and bezels, from their folders on the card. */
+  const ownFiles = (v) => [].concat(v || []).map((p) => ({ value: 'user:' + p, label: p.replaceAll('/', '  •  ') }));
+  const ownName = (v) => (v && v.startsWith('user:') ? v.slice(5).split('/').pop() : '');
+  const filterName = (v) => filters[v] || ownName(v);
+  const bezelName = (v) => ownName(v) || (v === 'on' ? C(222, 'On') : C(54, 'Off'));
+  const bezelInh = inh(s.system_bezel, bezelName(s.system_bezel), bezelName(s.bezel_default));
   const aspectInh = inh(s.system_aspect, aspects[s.system_aspect], C(529, 'As the game'));
   const scalingInh = inh(s.system_scaling, scalings[s.system_scaling], C(54, 'Off'));
-  const filterInh = inh(s.system_filter, filters[s.system_filter], filters[s.filter_default] || '');
+  const filterInh = inh(s.system_filter, filterName(s.system_filter), filters[s.filter_default] || C(1515, 'Custom'));
   const accInh = inh(s.system_accuracy, accuracies[s.system_accuracy], accuracies[s.accuracy_default] || accuracies.fast);
   const resInh = inh(s.system_resolution, resLabel(s.system_resolution), resLabel(s.resolution_default) || resolutions['1x']);
   const skipInh = inh(s.system_frameskip, frameskips[s.system_frameskip], frameskips[s.frameskip_default] || frameskips.off);
@@ -627,8 +633,10 @@ async function settingsPage(id, system, controls) {
         on: () => pick('aspect', C(526, 'Aspect Ratio'), [{ value: '', label: aspectInh }, ...Object.entries(aspects).map(([value, label]) => ({ value, label }))], s.aspect) }),
       row({ key: 'scaling', title: C(531, 'Scaling'), value: s.scaling ? scalings[s.scaling] || s.scaling : scalingInh, chevron: true,
         on: () => pick('scaling', C(531, 'Scaling'), [{ value: '', label: scalingInh }, ...Object.entries(scalings).map(([value, label]) => ({ value, label }))], s.scaling) }),
-      row({ key: 'filter', title: C(527, 'Video Filter'), value: s.filter ? filters[s.filter] : filterInh, chevron: true,
-        on: () => pick('filter', C(527, 'Video Filter'), [{ value: '', label: filterInh }, ...['sharp', 'smooth', 'pixel'].map((v) => ({ value: v, label: filters[v] }))], s.filter) }),
+      row({ key: 'filter', title: C(527, 'Video Filter'), value: s.filter ? filterName(s.filter) : filterInh, chevron: true,
+        on: () => pick('filter', C(527, 'Video Filter'), [{ value: '', label: filterInh }, ...['sharp', 'grid', 'smooth', 'pixel'].map((v) => ({ value: v, label: filters[v] })), ...ownFiles(s.user_filter)], s.filter) }),
+      s.bezel_supported === '1' ? row({ key: 'bezel', title: C(775, 'Bezels'), value: s.bezel ? bezelName(s.bezel) : bezelInh, chevron: true,
+        on: () => pick('bezel', C(775, 'Bezels'), [{ value: '', label: bezelInh }, ...['on', 'off'].map((v) => ({ value: v, label: bezelName(v) })), ...ownFiles(s.user_bezel)], s.bezel || '') }) : null,
       s.accuracy_supported === '1' ? row({ key: 'accuracy', title: C(1314, 'Emulation Accuracy'),
         detail: ['dreamcast', 'naomi', 'atomiswave'].includes(system) ? C(1383, 'Fast can draw smoke and glass wrong') : C(1317, 'Choose Accurate if the game misbehaves'),
         value: s.accuracy ? accuracies[s.accuracy] : accInh, chevron: true,
@@ -1903,9 +1911,9 @@ async function hotkeysPage() {
   const emu = await get('emu_settings', {}, true);
   return {
     title: C(772, 'Game Hotkeys'), back: 'controllers', topics: ['emu_settings'],
-    nodes: [h('div', { class: 'notice', text: C(773, 'Hold Hotkey and press a button') }), group(HOTKEYS.map(([k, i, f]) => row({ key: k, title: C(i, f), value: controlName(emu['hotkey_' + k]), chevron: true,
+    nodes: [h('div', { class: 'notice', text: C(773, 'Hold Hotkey and press a button') }), group(HOTKEYS.map(([k, i, f]) => row({ key: k, title: C(i, f), value: emu['hotkey_' + k] === 'off' ? C(54, 'Off') : controlName(emu['hotkey_' + k]), chevron: true,
       on: async () => {
-        const v = await choose(C(i, f), CONTROLS.map((c) => ({ value: c[0], label: C(c[1], c[2]) })), emu['hotkey_' + k]);
+        const v = await choose(C(i, f), [{ value: 'off', label: C(54, 'Off') }, ...CONTROLS.map((c) => ({ value: c[0], label: C(c[1], c[2]) }))], emu['hotkey_' + k]);
         if (v) await act('emu.set', { key: 'hotkey_' + k, value: v }, { topics: ['emu_settings'] });
       } })))],
   };

@@ -362,7 +362,7 @@ static bool read_line(const char *path, char *out, size_t size)
 static bool valid_place(const char *p)
 {
 	static const char *const inside[] = { "saves/", "states/", "screenshots/", "roms/", "sd2/" };
-	static const char *const whole[] = { "music", "videos", "bios", "shaders" };
+	static const char *const whole[] = { "music", "videos", "bios", "shaders", "bezels" };
 	size_t len = strlen(p);
 	bool ok = false;
 
@@ -1446,7 +1446,7 @@ static void print_offers(FILE *out, const cJSON *offers, const cJSON *devices)
 static void print_places(FILE *out, const char *user)
 {
 	static const char *const top[] = { "saves", "states", "screenshots", "roms", "sd2",
-					   "music", "videos", "bios", "shaders" };
+					   "music", "videos", "bios", "shaders", "bezels" };
 	char dir[PATH_MAX], place[40];
 	struct stat st;
 

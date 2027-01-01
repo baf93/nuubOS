@@ -1872,7 +1872,7 @@ static bool hotkey_used;
 static bool ui_mod_held, ui_mod_used, ui_mod_sent;
 
 struct game_hotkey {
-	enum pad_control control;
+	int control; /* enum pad_control, -1 = off */
 	const char *action;
 };
 
@@ -2812,9 +2812,12 @@ static bool game_hotkey_event(const struct input_dev *input,
 	if (ev->type != EV_KEY && ev->type != EV_ABS)
 		return true;
 	for (i = 0; i < GAME_HOTKEY_COUNT; i++) {
-		enum pad_control c = game_hotkeys[i].control;
-		const struct pad_source *src = &map->src[c];
+		int c = game_hotkeys[i].control;
+		const struct pad_source *src = c < 0 ? NULL : &map->src[c];
 		bool fire = false;
+
+		if (!src) /* off */
+			continue;
 
 		/* Browser and terminal: only Quit closes them like a game
 		 * (and the screenshot chord works everywhere). */
@@ -2854,7 +2857,7 @@ static void reset_game_hotkeys(void)
 }
 
 /* HOTKEYS <action>=<control> ...: the user's chords from the gamepad owner.
- * Controls are nuubos-controllersd ids; unknown words are ignored. */
+ * Controls are nuubos-controllersd ids, or off; unknown words are ignored. */
 static void set_game_hotkeys(const char *spec)
 {
 	char copy[512];
@@ -2871,9 +2874,11 @@ static void set_game_hotkeys(const char *spec)
 		for (size_t i = 0; i < GAME_HOTKEY_COUNT; i++) {
 			if (strcmp(game_hotkeys[i].action, item) != 0)
 				continue;
+			if (strcmp(eq, "off") == 0)
+				game_hotkeys[i].control = -1;
 			for (int c = 0; c < PAD_AXIS_FIRST; c++)
 				if (c != PAD_MODE && strcmp(pad_controls[c].name, eq) == 0)
-					game_hotkeys[i].control = (enum pad_control)c;
+					game_hotkeys[i].control = c;
 		}
 	}
 	log_message("game-hotkeys %s", spec);
@@ -3593,7 +3598,8 @@ static void handle_command(struct client *client, const char *line)
 		return;
 	}
 
-	if (strncmp(line, "HOTKEYS ", 8) == 0 && client->owns_gamepads) {
+	/* From the running session, and for Home (the screenshot chord). */
+	if (strncmp(line, "HOTKEYS ", 8) == 0) {
 		set_game_hotkeys(line + 8);
 		(void)write_all(client->fd, "OK\n");
 		return;
@@ -4105,7 +4111,7 @@ static bool ui_screenshot_event(const struct input_dev *input,
 	if (!ui_mod_held)
 		return false;
 	for (i = 0; i < GAME_HOTKEY_COUNT; i++)
-		if (!strcmp(game_hotkeys[i].action, "screenshot"))
+		if (!strcmp(game_hotkeys[i].action, "screenshot") && game_hotkeys[i].control >= 0)
 			shot = &map->src[game_hotkeys[i].control];
 	if (shot && shot->code >= 0 && shot->code == ev->code &&
 	    (ev->type == EV_KEY) == shot->is_key) {

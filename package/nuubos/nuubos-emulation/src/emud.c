@@ -222,6 +222,7 @@
 #define DOWNLOADED_CORES USERDATA "/retroarch/cores"
 #define BIOS_DIR USERDATA "/bios"
 #define USER_SHADERS USERDATA "/shaders" /* user_filter() */
+#define USER_BEZELS USERDATA "/bezels" /* user_bezel() */
 #define CHEATS_DIR USERDATA "/cheats"
 /* The libretro cheat collection (nuubos-libretroctl cheats update): an
  * archive with an index of its files; the files of a game played are
@@ -265,6 +266,7 @@
 #define PROFILE_FILE "profile.conf"
 
 #include "core-check.h"
+#include "frag-shader.h"
 
 #define MAX_CLIENTS 16
 #define MAX_LINE 1024
@@ -281,7 +283,7 @@
 #define START_FAILURE_MS 5000
 #define LIBRARY_TIMEOUT_MS 3000
 #define SCREENSHOT_TIMEOUT_MS 5000
-#define MAX_RESTORE_KEYS 48
+#define MAX_RESTORE_KEYS 64
 #define MAX_PREF_KEYS 16
 /* The RetroArch preferences a user changed in RetroArch's own menu
  * (learned at the end of a session; pref_key), next to retroarch.cfg. */
@@ -333,7 +335,7 @@ enum pending_kind {
  *   menu_on_sleep going to sleep during a game opens the Quick Menu, so
  *                 the game waits paused at the wake (off by default;
  *                 Discord TraceFractal 2026-12-14, nightly 4)
- *   hotkey_<action> chord control, held with the Quick Menu button
+ *   hotkey_<action> chord control, held with the Quick Menu button, or off
  */
 enum hotkey_index {
 	HK_SAVE,
@@ -686,6 +688,8 @@ struct game_overrides {
 	 * integer snapping). */
 	char scaling[16];
 	char filter[128]; /* valid_filter() */
+	/* "" (Settings > Bezels), "on", "off" or "user:<image>" (valid_bezel()). */
+	char bezel[128];
 	char accuracy[16];
 	char cheat_file[PATH_MAX];
 	char cheats[512];
@@ -3159,6 +3163,8 @@ static void load_overrides_at(const char *path, struct game_overrides *o)
 			copy_text(o->scaling, sizeof(o->scaling), eq);
 		else if (!strcmp(line, "filter"))
 			copy_text(o->filter, sizeof(o->filter), eq);
+		else if (!strcmp(line, "bezel"))
+			copy_text(o->bezel, sizeof(o->bezel), eq);
 		else if (!strcmp(line, "accuracy"))
 			copy_text(o->accuracy, sizeof(o->accuracy), eq);
 		else if (!strcmp(line, "cheat_file"))
@@ -3222,13 +3228,13 @@ static void load_system_overrides(const char *user, const char *system, struct g
  * game's own (layout, stylus, cheats, CPU step). */
 static bool system_keys_set(const struct game_overrides *o)
 {
-	return o->core[0] || o->aspect[0] || o->scaling[0] || o->filter[0] || o->accuracy[0] || o->n64_pak[0] ||
+	return o->core[0] || o->aspect[0] || o->scaling[0] || o->filter[0] || o->bezel[0] || o->accuracy[0] || o->n64_pak[0] ||
 	       o->resolution[0] || o->frameskip[0] || o->video[0] || o->autosave[0] || remap_set(o);
 }
 
 static void clear_system_keys(struct game_overrides *o)
 {
-	o->core[0] = o->aspect[0] = o->scaling[0] = o->filter[0] = o->accuracy[0] = o->n64_pak[0] =
+	o->core[0] = o->aspect[0] = o->scaling[0] = o->filter[0] = o->bezel[0] = o->accuracy[0] = o->n64_pak[0] =
 		o->resolution[0] = '\0';
 	o->frameskip[0] = o->video[0] = o->autosave[0] = '\0';
 	memset(o->remap, 0, sizeof(o->remap));
@@ -3245,6 +3251,8 @@ static void inherit_system(struct game_overrides *o, const struct game_overrides
 		copy_text(o->scaling, sizeof(o->scaling), sys->scaling);
 	if (!o->filter[0])
 		copy_text(o->filter, sizeof(o->filter), sys->filter);
+	if (!o->bezel[0])
+		copy_text(o->bezel, sizeof(o->bezel), sys->bezel);
 	if (!o->accuracy[0])
 		copy_text(o->accuracy, sizeof(o->accuracy), sys->accuracy);
 	if (!o->n64_pak[0])
@@ -3269,7 +3277,7 @@ static int save_overrides_at(const char *dir, const char *path, const struct gam
 	int rc = 0;
 
 	/* Nothing overridden: no file, everything is inherited. */
-	if (!o->core[0] && !o->aspect[0] && !o->scaling[0] && !o->filter[0] && !o->accuracy[0] &&
+	if (!o->core[0] && !o->aspect[0] && !o->scaling[0] && !o->filter[0] && !o->bezel[0] && !o->accuracy[0] &&
 	    !o->cheat_file[0] && !o->cheats[0] && !o->nds_layout[0] && !o->stylus[0] && !o->nds_corner[0] &&
 	    !o->nds_autoswap[0] &&
 	    !o->n64_pak[0] && !o->resolution[0] && !o->frameskip[0] && !o->video[0] && !o->autosave[0] && !o->cpu_level[0] &&
@@ -3289,6 +3297,8 @@ static int save_overrides_at(const char *dir, const char *path, const struct gam
 		fprintf(fp, "scaling=%s\n", o->scaling);
 	if (o->filter[0])
 		fprintf(fp, "filter=%s\n", o->filter);
+	if (o->bezel[0])
+		fprintf(fp, "bezel=%s\n", o->bezel);
 	if (o->accuracy[0])
 		fprintf(fp, "accuracy=%s\n", o->accuracy);
 	if (o->cheat_file[0])
@@ -3366,7 +3376,9 @@ static bool valid_scaling(const char *v)
 /*
  * The user's own shaders (Discord K1aus 2026-12): RetroArch presets copied
  * into USER_SHADERS, folders included, are Video Filters named "user:<path
- * without extension>"; .slangp is Vulkan's, .glslp GL's.
+ * without extension>"; .slangp is Vulkan's, .glslp GL's. A .frag is a shader
+ * made for muOS's players (user, 2027-01-01): either driver, converted at
+ * the launch (frag-shader.h).
  */
 #define USER_FILTER "user:"
 #define USER_FILTER_MAX 200
@@ -3381,14 +3393,72 @@ static bool user_filter_file(const char *v, bool vulkan, char *out, size_t size)
 	int n = snprintf(out, size, USER_SHADERS "/%s.%s", v + strlen(USER_FILTER),
 			 vulkan ? "slangp" : "glslp");
 
+	if (n > 0 && (size_t)n < size && file_exists(out))
+		return true;
+	n = snprintf(out, size, USER_SHADERS "/%s.frag", v + strlen(USER_FILTER));
 	return n > 0 && (size_t)n < size && file_exists(out);
+}
+
+/* The file RetroArch loads for PRESET (user_filter_file()): itself, or the
+ * .frag converted for the driver. */
+static bool user_filter_ready(char *preset, size_t size, bool vulkan)
+{
+	const char *dot = strrchr(preset, '.');
+	const char *out = vulkan ? SESSION_DIR "/user-shader.slang" : SESSION_DIR "/user-shader.glsl";
+	FILE *fp;
+
+	if (!dot || strcmp(dot, ".frag"))
+		return true;
+	if (mkdir_p(SESSION_DIR) != 0 || !frag_shader_convert(preset, out, vulkan))
+		return false;
+	/* RetroArch's Vulkan driver loads presets only. */
+	snprintf(preset, size, "%sp", out);
+	if (!(fp = fopen(preset, "w")))
+		return false;
+	fprintf(fp, "shaders = \"1\"\nshader0 = \"%s\"\nfilter_linear0 = \"false\"\n"
+		    "scale_type0 = \"viewport\"\nscale0 = \"1.0\"\n", strrchr(out, '/') + 1);
+	return fclose(fp) == 0;
 }
 
 struct user_filters {
 	char *names[USER_FILTER_MAX];
 	int count;
 	bool slang;
+	bool bezels;  /* images of USER_BEZELS instead of USER_SHADERS */
+	bool cfg;     /* bezels: RetroArch's .cfg too */
+	float aspect; /* bezels: the screen's */
 };
+
+/* Width / height of a PNG, 0 when it is none. */
+static float png_aspect(const char *path)
+{
+	unsigned char b[24];
+	FILE *fp = fopen(path, "rb");
+	size_t n = fp ? fread(b, 1, sizeof(b), fp) : 0;
+	unsigned long w, h;
+
+	if (fp)
+		fclose(fp);
+	if (n != sizeof(b) || memcmp(b, "\x89PNG\r\n\x1a\n", 8) || memcmp(b + 12, "IHDR", 4))
+		return 0.0f;
+	w = (unsigned long)b[16] << 24 | (unsigned long)b[17] << 16 | (unsigned long)b[18] << 8 | b[19];
+	h = (unsigned long)b[20] << 24 | (unsigned long)b[21] << 16 | (unsigned long)b[22] << 8 | b[23];
+	return w && h ? (float)w / (float)h : 0.0f;
+}
+
+/* "640x480": a folder of images for one resolution (muOS's packs). */
+static float resolution_folder(const char *name)
+{
+	unsigned w, h;
+	char end;
+
+	return sscanf(name, "%4ux%4u%c", &w, &h, &end) == 2 && w && h ? (float)w / (float)h : 0.0f;
+}
+
+static bool same_aspect(float a, float b)
+{
+	return a > 0.0f && b > 0.0f && a < b * 1.03f && b < a * 1.03f;
+}
 
 /* sub is "" or "<folder>/". */
 static void user_filters_add(struct user_filters *l, const char *sub, int depth)
@@ -3398,38 +3468,57 @@ static void user_filters_add(struct user_filters *l, const char *sub, int depth)
 	struct stat st;
 	DIR *dir;
 
-	snprintf(path, sizeof(path), USER_SHADERS "/%s", sub);
+	snprintf(path, sizeof(path), "%s/%s", l->bezels ? USER_BEZELS : USER_SHADERS, sub);
 	dir = opendir(path);
 	while (dir && (de = readdir(dir)) != NULL) {
 		size_t len = strlen(de->d_name);
 		const char *dot = strrchr(de->d_name, '.');
+		const char *name = rel;
 		int i = 0;
 
 		if (de->d_name[0] == '.' ||
 		    snprintf(rel, sizeof(rel), "%s%s", sub, de->d_name) >= (int)sizeof(rel) ||
-		    snprintf(path, sizeof(path), USER_SHADERS "/%s", rel) >= (int)sizeof(path) ||
+		    snprintf(path, sizeof(path), "%s/%s", l->bezels ? USER_BEZELS : USER_SHADERS, rel) >=
+			    (int)sizeof(path) ||
 		    stat(path, &st) != 0)
 			continue;
 		if (S_ISDIR(st.st_mode)) {
+			float own = l->bezels && !depth ? resolution_folder(de->d_name) : 0.0f;
+
 			len = strlen(rel);
+			/* Images for another shape of screen would be stretched. */
+			if (own > 0.0f && !same_aspect(own, l->aspect))
+				continue;
 			if (depth < 3 && len + 1 < sizeof(rel)) {
 				memcpy(rel + len, "/", 2);
 				user_filters_add(l, rel, depth + 1);
 			}
 			continue;
 		}
-		if (!dot || !(!strcasecmp(dot, ".glslp") || (l->slang && !strcasecmp(dot, ".slangp"))))
+		if (!dot || !(l->bezels ? !strcmp(dot, ".png") || (l->cfg && !strcmp(dot, ".cfg")) :
+			      !strcasecmp(dot, ".glslp") || !strcmp(dot, ".frag") ||
+			      (l->slang && !strcasecmp(dot, ".slangp"))))
 			continue;
 		rel[strlen(rel) - (len - (size_t)(dot - de->d_name))] = '\0';
-		if (strlen(rel) + strlen(USER_FILTER) >= sizeof(((struct game_overrides *)0)->filter))
+		/* A bezel is the same one in the folder of every resolution. */
+		if (l->bezels) {
+			char top[NAME_MAX + 1];
+
+			snprintf(top, sizeof(top), "%.*s", (int)strcspn(rel, "/"), rel);
+			if (strchr(rel, '/') && resolution_folder(top) > 0.0f)
+				name = strchr(rel, '/') + 1;
+			else if (!strcmp(dot, ".png") && !same_aspect(png_aspect(path), l->aspect))
+				continue;
+		}
+		if (strlen(name) + strlen(USER_FILTER) >= sizeof(((struct game_overrides *)0)->filter))
 			continue;
-		for (; i < l->count && strcasecmp(l->names[i], rel) < 0; i++)
+		for (; i < l->count && strcasecmp(l->names[i], name) < 0; i++)
 			;
 		/* The same preset for the other driver is one filter. */
-		if (l->count == USER_FILTER_MAX || (i < l->count && !strcmp(l->names[i], rel)))
+		if (l->count == USER_FILTER_MAX || (i < l->count && !strcmp(l->names[i], name)))
 			continue;
 		memmove(&l->names[i + 1], &l->names[i], (size_t)(l->count - i) * sizeof(l->names[0]));
-		l->names[i] = strdup(rel);
+		l->names[i] = strdup(name);
 		if (!l->names[i])
 			abort();
 		l->count++;
@@ -3438,11 +3527,22 @@ static void user_filters_add(struct user_filters *l, const char *sub, int depth)
 		closedir(dir);
 }
 
+/* A "user:" name that stays below its folder. */
+static bool valid_user_name(const char *v)
+{
+	return user_filter(v) && v[strlen(USER_FILTER)] && v[strlen(USER_FILTER)] != '/' && !strstr(v, "..") &&
+	       strlen(v) < sizeof(((struct game_overrides *)0)->filter);
+}
+
+static bool valid_bezel(const char *v)
+{
+	return !strcmp(v, "on") || !strcmp(v, "off") || valid_user_name(v);
+}
+
 static bool valid_filter(const char *v)
 {
 	if (user_filter(v))
-		return v[strlen(USER_FILTER)] && v[strlen(USER_FILTER)] != '/' && !strstr(v, "..") &&
-		       strlen(v) < sizeof(((struct game_overrides *)0)->filter);
+		return valid_user_name(v);
 	return !strcmp(v, "sharp") || !strcmp(v, "smooth") || !strcmp(v, "pixel") ||
 	       !strcmp(v, "grid");
 }
@@ -3743,7 +3843,7 @@ static bool settings_set(struct emu_settings *e, const char *key, const char *v)
 		for (int i = 0; i < HK_COUNT; i++) {
 			if (strcmp(key + 7, hotkey_actions[i]))
 				continue;
-			if (!word_in(hotkey_controls, v))
+			if (strcmp(v, "off") && !word_in(hotkey_controls, v))
 				return false;
 			copy_text(e->hotkey[i], sizeof(e->hotkey[i]), v);
 			return true;
@@ -3832,22 +3932,48 @@ static int save_settings(const char *user, const struct emu_settings *e)
 	return rc;
 }
 
-/* The chords inputd applies while this session holds the gamepads. */
-static void send_hotkeys(void)
+static size_t hotkeys_line(const struct emu_settings *e, char *line, size_t size)
 {
-	char line[512] = "HOTKEYS";
-	size_t len = strlen(line);
+	size_t len = (size_t)snprintf(line, size, "HOTKEYS");
 
-	if (session.input_fd < 0)
-		return;
 	for (int i = 0; i < HK_COUNT; i++) {
-		int n = snprintf(line + len, sizeof(line) - len, " %s=%s",
-				 hotkey_actions[i], session.settings.hotkey[i]);
+		int n = snprintf(line + len, size - len, " %s=%s", hotkey_actions[i], e->hotkey[i]);
 
-		if (n > 0 && (size_t)n < sizeof(line) - len)
+		if (n > 0 && (size_t)n < size - len)
 			len += (size_t)n;
 	}
 	line[len++] = '\n';
+	return len;
+}
+
+/* The active user's chords outside games: the screenshot chord is on Home
+ * too, also when it is another control or off. At the start, when the
+ * active user changes and when a chord does. */
+static void send_home_hotkeys(void)
+{
+	struct emu_settings e;
+	char user[64], line[512], answer[64];
+	size_t len;
+	int fd;
+
+	if (!read_active_user(user, sizeof(user)) || (fd = connect_socket(INPUT_SOCKET, 1000)) < 0)
+		return;
+	load_settings(user, &e);
+	len = hotkeys_line(&e, line, sizeof(line));
+	if (write_all(fd, line, len) != 0 || read_line_fd(fd, answer, sizeof(answer)) != 0)
+		log_msg("emud: hotkeys for Home to inputd failed");
+	close(fd);
+}
+
+/* The chords inputd applies while this session holds the gamepads. */
+static void send_hotkeys(void)
+{
+	char line[512];
+	size_t len;
+
+	if (session.input_fd < 0)
+		return;
+	len = hotkeys_line(&session.settings, line, sizeof(line));
 	if (write_all(session.input_fd, line, len) != 0)
 		log_msg("emud: hotkeys to inputd failed");
 	/* The game's Controls ("REMAP" alone = every control is itself). */
@@ -3998,23 +4124,24 @@ static int game_render_height(const char *system)
 	return value[0] ? atoi(value) : GAME_HDMI_LINES;
 }
 
-/* The active output is a square built-in panel (RG CubeXX 720x720): an
- * enabled non-HDMI connector whose first (preferred) mode is WxW. */
-static bool square_panel(void)
+/* The screen in use: the first (preferred) mode of the enabled connector,
+ * HDMI's while HDMI is the output. False when there is none. */
+static bool screen_size(unsigned *w, unsigned *h)
 {
+	bool hdmi = hdmi_active();
 	DIR *dir = opendir(DRM_CLASS);
 	struct dirent *e;
-	bool square = false;
+	bool found = false;
 
 	if (!dir)
 		return false;
-	while (!square && (e = readdir(dir)) != NULL) {
+	while (!found && (e = readdir(dir)) != NULL) {
 		char path[PATH_MAX];
 		char value[32] = "";
-		unsigned w = 0, h = 0;
 		FILE *fp;
 
-		if (strncmp(e->d_name, "card", 4) || !strchr(e->d_name, '-') || strstr(e->d_name, "HDMI"))
+		if (strncmp(e->d_name, "card", 4) || !strchr(e->d_name, '-') ||
+		    (strstr(e->d_name, "HDMI") != NULL) != hdmi)
 			continue;
 		snprintf(path, sizeof(path), DRM_CLASS "/%s/enabled", e->d_name);
 		if (!(fp = fopen(path, "r")))
@@ -4028,12 +4155,60 @@ static bool square_panel(void)
 		snprintf(path, sizeof(path), DRM_CLASS "/%s/modes", e->d_name);
 		if (!(fp = fopen(path, "r")))
 			continue;
-		if (fscanf(fp, "%ux%u", &w, &h) == 2 && w && w == h)
-			square = true;
+		found = fscanf(fp, "%ux%u", w, h) == 2 && *w && *h;
 		fclose(fp);
 	}
 	closedir(dir);
-	return square;
+	return found;
+}
+
+/* The active output is a square built-in panel (RG CubeXX 720x720). */
+static bool square_panel(void)
+{
+	unsigned w, h;
+
+	return !hdmi_active() && screen_size(&w, &h) && w == h;
+}
+
+/* The user's own bezels (user, 2027-01-01): images with a transparent
+ * middle, or a grid over the picture, in USER_BEZELS. A pack for several
+ * screens keeps them in folders named by resolution, as muOS's do. */
+
+/* The file of "user:<name>" for the screen in use; a .cfg is a RetroArch
+ * overlay, for RetroArch only. */
+static bool user_bezel_file(const char *v, bool cfg, char *out, size_t size)
+{
+	const char *name = v + strlen(USER_FILTER);
+	unsigned w, h;
+	float aspect;
+	DIR *dir;
+	struct dirent *e;
+	bool found = false;
+
+	if (!valid_user_name(v) || strchr(name, '"') || !screen_size(&w, &h))
+		return false;
+	aspect = (float)w / (float)h;
+	for (int i = 0; i <= cfg && !found; i++) {
+		const char *ext = i ? "cfg" : "png";
+		int n = snprintf(out, size, USER_BEZELS "/%ux%u/%s.%s", w, h, name, ext);
+
+		found = n > 0 && (size_t)n < size && file_exists(out);
+		dir = found ? NULL : opendir(USER_BEZELS);
+		while (dir && !found && (e = readdir(dir)) != NULL) {
+			if (!same_aspect(resolution_folder(e->d_name), aspect))
+				continue;
+			n = snprintf(out, size, USER_BEZELS "/%s/%s.%s", e->d_name, name, ext);
+			found = n > 0 && (size_t)n < size && file_exists(out);
+		}
+		if (dir)
+			closedir(dir);
+		if (found)
+			break;
+		n = snprintf(out, size, USER_BEZELS "/%s.%s", name, ext);
+		found = n > 0 && (size_t)n < size && file_exists(out) &&
+			(i || same_aspect(png_aspect(out), aspect));
+	}
+	return found;
 }
 
 /* A TV system's picture fills a square handheld screen's height as far as
@@ -5310,6 +5485,55 @@ static bool user_shader_preset(const char *ra_dir, const char *core, const char 
 				      session_vulkan(ra_dir, core, content, video, ""), out, size);
 }
 
+/* The user's image (or RetroArch overlay .cfg) for RetroArch. */
+static void write_user_overlay(FILE *fp, const char *path)
+{
+	static const char *const keys[][2] = {
+		{ "input_overlay_enable", "true" }, { "input_overlay_opacity", "1.000000" },
+		{ "input_overlay_hide_in_menu", "true" },
+		{ "input_overlay_hide_when_gamepad_connected", "false" },
+		{ "input_overlay_scale_landscape", "1.000000" },
+		{ "input_overlay_aspect_adjust_landscape", "0.000000" },
+		{ "input_overlay_x_separation_landscape", "0.000000" },
+		{ "input_overlay_y_separation_landscape", "0.000000" },
+		{ "input_overlay_x_offset_landscape", "0.000000" },
+		{ "input_overlay_y_offset_landscape", "0.000000" },
+		{ "input_overlay_auto_scale", "false" },
+	};
+	const char *cfg = path;
+
+	if (strcmp(strrchr(path, '.'), ".cfg")) {
+		FILE *out;
+
+		cfg = SESSION_DIR "/bezel.cfg";
+		if (!(out = fopen(cfg, "w")))
+			return;
+		fprintf(out, "overlays = 1\noverlay0_overlay = \"%s\"\n"
+			     "overlay0_full_screen = true\noverlay0_descs = 0\n", path);
+		if (fclose(out) != 0)
+			return;
+	}
+	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+		remember_key(keys[i][0]);
+		fprintf(fp, "%s = \"%s\"\n", keys[i][0], keys[i][1]);
+	}
+	remember_key("input_overlay");
+	fprintf(fp, "input_overlay = \"%s\"\n", cfg);
+}
+
+/* The user's image as the only bezel part (write_theme_bezel()). */
+static bool write_user_bezel(const char *path, const char *out)
+{
+	unsigned w, h;
+	FILE *fp;
+
+	if (!screen_size(&w, &h) || !(fp = fopen(out, "w")))
+		return false;
+	/* Black where the image lets through, as with RetroArch. */
+	fprintf(fp, "matte solid 0 0 0\nfull %.4f %s\n", (double)w / h, path);
+	return fclose(fp) == 0;
+}
+
 static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 				      const char *ra_dir)
 {
@@ -5331,6 +5555,8 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	char screen[16];
 	bool crt;
 	bool bezel = false;
+	bool overlay = false;
+	char own_bezel[PATH_MAX] = "";
 	bool custom = false;
 	bool integer = true;
 	int index = 22; /* the core's aspect */
@@ -5344,7 +5570,8 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 	/* A preset of the user's gone from the card, or for the other driver:
 	 * as if no filter was chosen. */
 	if (user_filter(o->filter) &&
-	    (!has_gpu() || !user_filter_file(o->filter, session.vulkan, user_preset, sizeof(user_preset)))) {
+	    (!has_gpu() || !user_filter_file(o->filter, session.vulkan, user_preset, sizeof(user_preset)) ||
+	     !user_filter_ready(user_preset, sizeof(user_preset), session.vulkan))) {
 		log_msg("emud: no shader for %s here", o->filter);
 		fallback = *o;
 		fallback.filter[0] = '\0';
@@ -5392,8 +5619,33 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 		integer = false; /* the default: fit the screen */
 	}
 
-	if (!o->aspect[0] && !o->scaling[0] && session.settings.bezels)
+	if (!strcmp(o->bezel, "on"))
 		bezel = true;
+	else if (strcmp(o->bezel, "off") && !o->aspect[0] && !o->scaling[0] && session.settings.bezels)
+		bezel = true;
+	/* The user's own image: RetroArch's overlay, over the picture too (a
+	 * grid) and with any shape and scaling. A standalone emulator and a
+	 * console without a GPU draw it as a theme's full image, around the
+	 * picture. */
+	if (user_filter(o->bezel)) {
+		overlay = has_gpu() && !session.standalone;
+		if (user_bezel_file(o->bezel, overlay, own_bezel, sizeof(own_bezel)))
+			bezel = !overlay;
+		else {
+			log_msg("emud: no bezel for %s here", o->bezel);
+			own_bezel[0] = '\0';
+		}
+	}
+	if (own_bezel[0] && strcmp(strrchr(own_bezel, '.'), ".cfg")) {
+		(void)mkdir_p(SESSION_DIR);
+		(void)unlink(SESSION_DIR "/bezel.png");
+		if (symlink(own_bezel, SESSION_DIR "/bezel.png") != 0)
+			own_bezel[0] = '\0';
+		else
+			copy_text(own_bezel, sizeof(own_bezel), SESSION_DIR "/bezel.png");
+	}
+	if (own_bezel[0] && overlay)
+		write_user_overlay(fp, own_bezel);
 
 	/* Shape, scaling and filter: nuubOS's choice when the Game or System
 	 * Settings name one, else the user's change in RetroArch, else
@@ -5437,7 +5689,8 @@ static const char *write_presentation(FILE *fp, const struct game_overrides *o,
 			 mood.accent[0], mood.accent[1], mood.accent[2]);
 		console_bezel(session.system, session.bezel_console, sizeof(session.bezel_console));
 		/* the theme's bezel parts over (or instead of) nuubOS's (0019) */
-		session.bezel_theme = write_theme_bezel(&theme, SESSION_BEZEL);
+		session.bezel_theme = own_bezel[0] ? write_user_bezel(own_bezel, SESSION_BEZEL) :
+						     write_theme_bezel(&theme, SESSION_BEZEL);
 	}
 	/* One CRT strength everywhere, HDMI below 720 lines too: the stronger
 	 * 0.55 used there since 2026-10-17 answered scanlines that were missing
@@ -5647,6 +5900,35 @@ static int newest_state(const char *base, int slots, int *manual)
 	}
 	return newest;
 }
+
+/* The newest save of the game's own (its memory card or battery: <name>.srm,
+ * .sav, .mcr, ...), -1 when there is none. Clock files change by themselves. */
+static long long battery_mtime(const char *dir, const char *name)
+{
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	size_t n = strlen(name);
+	long long best = -1;
+
+	while (d && (e = readdir(d)) != NULL) {
+		char path[PATH_MAX];
+		struct stat st;
+
+		if (strncmp(e->d_name, name, n) || e->d_name[n] != '.' ||
+		    strchr(e->d_name + n + 1, '.') || !strcasecmp(e->d_name + n, ".rtc") ||
+		    snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) >= (int)sizeof(path) ||
+		    stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+			continue;
+		if ((long long)st.st_mtime > best)
+			best = (long long)st.st_mtime;
+	}
+	if (d)
+		closedir(d);
+	return best;
+}
+/* A state is written up to this long after the save it belongs to, or before
+ * it (RetroArch writes both at the exit). */
+#define BATTERY_NEWER_S 120
 
 /* Where the next save goes: the selected slot, or with rotation the slot
  * after it once it holds a state (wrapping to 0 after the last). */
@@ -7561,6 +7843,15 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		(void)newest_state(session.state_base, session.settings.slots, &manual);
 	} else if (!strcmp(mode, "resume")) {
 		start = newest_state(session.state_base, session.settings.slots, &manual);
+		/* Played on without leaving a state (another emulator, whose
+		 * states are its own; hardcore): the old state would take the
+		 * player back, and its save with it (TraceFractal, 2026-12-31).
+		 * The states stay in Start Game. */
+		if (start != NO_STATE &&
+		    battery_mtime(saves, path) > state_mtime(session.state_base, start) + BATTERY_NEWER_S) {
+			log_msg("emud: the game's own save is newer than its last state, no state loaded");
+			start = NO_STATE;
+		}
 	} else if (!strncmp(mode, "slot:", 5)) {
 		start = atoi(mode + 5);
 		if (start < AUTO_SLOT || start >= session.settings.slots ||
@@ -8631,8 +8922,10 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 	}
 	available_cores(system, cores, sizeof(cores));
 	if (!strcmp(verb, "GAME_SETTINGS") || !strcmp(verb, "SYSTEM_SETTINGS")) {
-		static char out[4096 + USER_FILTER_MAX * 160];
+		static char out[4096 + 2 * USER_FILTER_MAX * 160];
 		struct user_filters own = { 0 };
+		bool own_screen;
+		unsigned w, h;
 		char remap[512], system_remap[512];
 		char accuracy_default[16];
 		char fs_default[16] = "", exe[PATH_MAX];
@@ -8717,6 +9010,9 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		remap_list(&o, remap, sizeof(remap));
 		remap_list(&sys, system_remap, sizeof(system_remap));
 		user_emulator_names(cores, names, sizeof(names));
+		/* nuubOS draws around this emulator's picture. */
+		own_screen = cores[0] && !native_core(effective) &&
+			     strncmp(effective, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX));
 		len = snprintf(out, sizeof(out),
 			       "core=%s\ncore_default=%s\ncore_override=%s\ncores=%s\n"
 			       "aspect=%s\nscaling=%s\nfilter=%s\nfilter_default=%s\n"
@@ -8728,6 +9024,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       "autosave_supported=%d\nautosave=%s\n"
 			       "system_core=%s\nsystem_aspect=%s\nsystem_scaling=%s\nsystem_filter=%s\nsystem_accuracy=%s\n"
 			       "system_pak=%s\nsystem_resolution=%s\nsystem_frameskip=%s\nsystem_video=%s\nsystem_autosave=%s\n"
+			       "bezel_supported=%d\nbezel=%s\nbezel_default=%s\nsystem_bezel=%s\n"
 			       "games=%d\n"
 			       "pad=%s\nremap=%s\nsystem_remap=%s\n%s",
 			       effective, def_core, o.core, cores, o.aspect, o.scaling, o.filter,
@@ -8744,6 +9041,7 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 			       strncmp(effective, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX)), o.autosave,
 			       sys.core[0] && list_has(cores, sys.core) ? sys.core : "", sys.aspect, sys.scaling, sys.filter,
 			       sys.accuracy, sys.n64_pak, sys.resolution, sys.frameskip, sys.video, sys.autosave,
+			       own_screen, o.bezel, settings.bezels ? "on" : "off", sys.bezel,
 			       scope_system ? system_games(user, system, false) : 0,
 			       system_pad(system), remap, system_remap, names);
 		if (has_gpu() && !native_core(effective) && !standalone_core(effective, exe, sizeof(exe)) &&
@@ -8754,6 +9052,18 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		for (int i = 0; i < own.count; i++) {
 			if (len > 0 && (size_t)len < sizeof(out))
 				len += snprintf(out + len, sizeof(out) - (size_t)len, "user_filter=%s\n", own.names[i]);
+			free(own.names[i]);
+		}
+		memset(&own, 0, sizeof(own));
+		if (own_screen && screen_size(&w, &h)) {
+			own.bezels = true;
+			own.cfg = has_gpu() && !standalone_core(effective, exe, sizeof(exe));
+			own.aspect = (float)w / (float)h;
+			user_filters_add(&own, "", 0);
+		}
+		for (int i = 0; i < own.count; i++) {
+			if (len > 0 && (size_t)len < sizeof(out))
+				len += snprintf(out + len, sizeof(out) - (size_t)len, "user_bezel=%s\n", own.names[i]);
 			free(own.names[i]);
 		}
 		if (len > 0 && (size_t)len < sizeof(out))
@@ -8779,6 +9089,8 @@ static void handle_game_settings(struct client *c, const char *verb, char *arg)
 		copy_text(o.scaling, sizeof(o.scaling), value);
 	else if (!strcmp(key, "filter") && (!value[0] || valid_filter(value)))
 		copy_text(o.filter, sizeof(o.filter), value);
+	else if (!strcmp(key, "bezel") && (!value[0] || valid_bezel(value)))
+		copy_text(o.bezel, sizeof(o.bezel), value);
 	else if (!strcmp(key, "accuracy") &&
 		 (!value[0] || !strcmp(value, "fast") || !strcmp(value, "accurate")))
 		copy_text(o.accuracy, sizeof(o.accuracy), value);
@@ -9049,6 +9361,8 @@ static void handle_settings(struct client *c, const char *key, const char *value
 		return;
 	}
 	reply(c, "OK\n");
+	if (session.state != SESSION_RUNNING && !strncmp(key, "hotkey_", 7))
+		send_home_hotkeys();
 	if (session.state != SESSION_RUNNING || strcmp(user, session.user))
 		return;
 	memcpy(session.settings.hotkey, e.hotkey, sizeof(e.hotkey));
@@ -9895,6 +10209,7 @@ int main(void)
 {
 	struct sigaction sa;
 	int server;
+	int user_watch;
 	FILE *pid_fp;
 
 	for (int i = 0; i < MAX_CLIENTS; i++)
@@ -9930,14 +10245,20 @@ int main(void)
 	log_msg("emud: started pid=%ld", (long)getpid());
 	sync_low_latency(); /* a mark left by a crashed emud */
 	(void)mkdir_p(USER_SHADERS);
+	(void)mkdir_p(USER_BEZELS);
 	if (mkdir_p(BIOS_DIR) == 0) {
 		ensure_pico8_folder();
 		start_system_seed();
 	}
+	(void)mkdir_p(RUN_ROOT "/user");
+	user_watch = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+	if (user_watch >= 0)
+		(void)inotify_add_watch(user_watch, RUN_ROOT "/user", IN_CLOSE_WRITE | IN_MOVED_TO);
+	send_home_hotkeys();
 
 	while (!stop_requested) {
-		struct pollfd pfd[7 + MAX_CLIENTS];
-		int who[7 + MAX_CLIENTS];
+		struct pollfd pfd[8 + MAX_CLIENTS];
+		int who[8 + MAX_CLIENTS];
 		nfds_t count = 0;
 		int rc;
 
@@ -9964,6 +10285,10 @@ int main(void)
 		if (discovery.fd >= 0) {
 			pfd[count] = (struct pollfd){ discovery.fd, POLLIN, 0 };
 			who[count++] = -7;
+		}
+		if (user_watch >= 0) {
+			pfd[count] = (struct pollfd){ user_watch, POLLIN, 0 };
+			who[count++] = -8;
 		}
 		for (int i = 0; i < MAX_CLIENTS; i++) {
 			if (clients[i].fd < 0)
@@ -10009,6 +10334,21 @@ int main(void)
 				if (discovery.fd >= 0)
 					process_discovery();
 				break;
+			case -8: {
+				char events[4096] __attribute__((aligned(8)));
+				ssize_t n = read(user_watch, events, sizeof(events));
+				bool active = false;
+
+				for (ssize_t at = 0; at + (ssize_t)sizeof(struct inotify_event) <= n;) {
+					const struct inotify_event *ev = (const struct inotify_event *)(events + at);
+
+					active |= ev->len && !strcmp(ev->name, "active");
+					at += (ssize_t)(sizeof(*ev) + ev->len);
+				}
+				if (active && session.state != SESSION_RUNNING)
+					send_home_hotkeys();
+				break;
+			}
 			default:
 				if (clients[who[i]].fd >= 0)
 					process_client(&clients[who[i]]);

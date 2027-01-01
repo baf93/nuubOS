@@ -191,12 +191,20 @@ subprocess.check_call(['gcc'] + common + ['-DUSERDATA="%s"' % ud, '-DSTATE_USERS
                        '-DSHARE_DIR="%s"' % emu_share, '-DBUNDLED_CORES="%s"' % cores,
                        '-DCORE_INFO_DIR="%s"' % info, '-DSTANDALONE_DIR="%s"' % sa_dir,
                        '-DRETROARCH_BIN="%s"' % fake, '-DHDMI_ENABLED="%s/hdmi-enabled"' % t,
+                       '-DDRM_CLASS="%s/drm"' % t,
                        '-DPLATFORM_CONF="%s"' % os.path.join(here, '../../../../board/nuubos/platform/h700/rootfs-overlay/usr/lib/nuubos/platform.conf'),
                        '-DSAVES_MIN_FREE=(access("%s/card-full",F_OK)==0?~0ULL:0ULL)' % t,
                        '-DTHEMES_BUILTIN="%s/builtin-themes"' % t, '-DRENDER_NODE="%s/render-node"' % t,
                        pkg + '/emud.c', '-o', t + '/emud', '-lz'])
 
 open(t + '/render-node', 'w').close()
+# A 640x480 panel and a 1080p TV, switched with hdmi-enabled.
+def screen(tv):
+    for name, on, mode in (('DSI-1', not tv, '640x480'), ('HDMI-A-1', tv, '1920x1080')):
+        os.makedirs(t + '/drm/card0-' + name, exist_ok=True)
+        open(t + '/drm/card0-%s/enabled' % name, 'w').write('enabled\n' if on else 'disabled\n')
+        open(t + '/drm/card0-%s/modes' % name, 'w').write(mode + '\n')
+screen(False)
 notes = []
 ns = socket.socket(socket.AF_UNIX); ns.bind(run + '/notifyd.sock'); ns.listen(16)
 def notifyd():
@@ -758,7 +766,7 @@ try:
         f = conn.makefile('rw')
         for line in f:
             sleep_lines.append(line.strip())
-            if line.startswith(('GAMEPADS ON', 'SCREENSHOTS OWN', 'MENU SHOW')):
+            if line.startswith(('GAMEPADS ON', 'SCREENSHOTS OWN', 'MENU SHOW', 'HOTKEYS')):
                 f.write('OK\n'); f.flush()
     def sleep_inputd():
         while True:
@@ -768,6 +776,16 @@ try:
                 return
             threading.Thread(target=sleep_conn, args=(conn,), daemon=True).start()
     threading.Thread(target=sleep_inputd, daemon=True).start()
+    # A hotkey can be off (TraceFractal, 2026-12-31), on Home too.
+    hk = lambda: [l for l in sleep_lines if l.startswith('HOTKEYS')]
+    check('hotkey off', cmd('emud.sock', 'SET\thotkey_screenshot\toff').startswith('OK')
+          and 'hotkey_screenshot=off\n' in cmd('emud.sock', 'SETTINGS'))
+    check('hotkey off sent for Home', wait(lambda: hk() and ' screenshot=off' in hk()[-1]))
+    check('hotkey: bad value refused', cmd('emud.sock', 'SET\thotkey_screenshot\tnone').startswith('ERR'))
+    del sleep_lines[:]
+    os.rename(run + '/user/active', run + '/user/away'); os.rename(run + '/user/away', run + '/user/active')
+    check('hotkeys sent when a user enters', wait(lambda: hk() and ' screenshot=off' in hk()[-1]))
+    cmd('emud.sock', 'SET\thotkey_screenshot\tl2')
     check('menu on sleep off by default', 'menu_on_sleep=0\n' in cmd('emud.sock', 'SETTINGS'))
     check('menu on sleep: launch', launch())
     cmd('emud.sock', 'PRE_POWER\tsleep')
@@ -844,6 +862,19 @@ try:
     check('resume from slot', '--entryslot 1 ' in args() and 'savestate_auto_load = "false"' in session()
           and 'slot=1\n' in cmd('emud.sock', 'STATUS'))
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    # The game's own save newer than its last state (played on with another
+    # emulator, or hardcore): Resume does not go back (TraceFractal).
+    sv = '%s/users/%s/saves/snes/' % (ud, user)
+    for name, age, loaded in (('Mario.srm', 400, False), ('Mario.srm', 60, True), ('Mario.rtc', 400, True),
+                             ('Mario 2.srm', 400, True), ('Mario.srm', -400, True)):
+        os.makedirs(sv, exist_ok=True)
+        open(sv + name, 'w').write('x')
+        newest = max(os.path.getmtime(sdir + x) for x in os.listdir(sdir) if x.startswith('Mario.state'))
+        os.utime(sv + name, (newest + age, newest + age))
+        launch()
+        check('resume with %s %+d s' % (name, age), ('--entryslot' in args()) == loaded)
+        cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+        os.remove(sv + name)
     check('reject missing state', cmd('emud.sock', 'LAUNCH\t%s\tslot:-2' % game).startswith('ERR'))
 
     # Automatic Save off (Discord 2026-12-30), for a game and for a system:
@@ -953,6 +984,27 @@ try:
               and 'video_driver = "%s"' % driver in session())
         cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     os.remove(shaders + '/Dots.glslp')
+    # A .frag made for muOS's players: either driver, converted for it.
+    open(shaders + '/LCD.frag', 'w').write('#pragma parameter DARK "Dark" 0.5 0.0 1.0 0.1\nvoid main() {\n'
+                                           '  gl_FragColor = texture2D(u_tex, v_uv) * DARK;\n}\n')
+    open(shaders + '/Broken.frag', 'wb').write(b'\0\1\2')
+    check('.frag listed for every core', own('snes') == ['Broken', 'crt/Royale', 'LCD', 'Only VK']
+          and own('n64') == ['Broken', 'crt/Royale', 'LCD'])
+    for driver, name in (('vulkan', 'user-shader.slang'), ('gl', 'user-shader.glsl')):
+        cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\tuser:LCD' % game)
+        cmd('emud.sock', 'GAME_SET\t%s\tsnes\tvideo\t%s' % (game, driver))
+        launch('new')
+        check('.frag with %s' % driver, '--set-shader %s/emulation/%sp -L' % (run, name) in args()
+              and 'shader0 = "%s"' % name in open(run + '/emulation/' + name + 'p').read()
+              and 'video_driver = "%s"' % driver in session() and 'DARK' in open(run + '/emulation/' + name).read())
+        cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tvideo\t' % game)
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\tuser:Broken' % game)
+    launch('new')
+    check('a .frag that is none: the default', '--set-shader %s/shaders/global.' % emu_share in args())
+    cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    os.remove(shaders + '/LCD.frag'); os.remove(shaders + '/Broken.frag')
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tfilter\tuser:Dots' % game)
     launch('new')
     check('a shader gone from the card: the default', '--set-shader %s/shaders/global.' % emu_share in args())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
@@ -1063,6 +1115,59 @@ try:
           and len(bz) == 15 and bz[3] == '0' and bz[4] == '-' and bz[5].endswith('/bezel-logo.png'))
     check('no theme bezel by default', not os.path.exists(t + '/theme-bezel'))
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    # The user's own bezels (user, 2027-01-01): images of /userdata/bezels,
+    # also in folders by resolution as muOS's packs, and RetroArch's .cfg.
+    bezels = ud + '/bezels'
+    png = lambda w, h: b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + w.to_bytes(4, 'big') + h.to_bytes(4, 'big')
+    check('the folder is made at the start', os.path.isdir(bezels))
+    for path, w, h in (('640x480/perkele/Grid One.png', 640, 480), ('720x480/perkele/Wide.png', 720, 480),
+                       ('1280x960/perkele/Grid One.png', 1280, 960), ('Mine.png', 1600, 1200), ('Tv.png', 1920, 1080),
+                       ('notes.txt', 1, 1)):
+        os.makedirs(os.path.dirname(bezels + '/' + path), exist_ok=True)
+        open(bezels + '/' + path, 'wb').write(png(w, h))
+    open(bezels + '/Ra.cfg', 'w').write('overlays = 1\n')
+    gset = lambda: cmd('emud.sock', 'GAME_SETTINGS\t%s\tsnes' % game)
+    ownb = lambda: [l[11:] for l in gset().splitlines() if l.startswith('user_bezel=')]
+    check('own bezels of this screen, once', ownb() == ['Mine', 'perkele/Grid One', 'Ra'])
+    check('bezel fields', 'bezel_supported=1\nbezel=\nbezel_default=on\nsystem_bezel=\n' in gset())
+    screen(True); open(t + '/hdmi-enabled', 'w').write('enabled\n')
+    check('own bezels on a TV', ownb() == ['Ra', 'Tv'])
+    screen(False); os.remove(t + '/hdmi-enabled')
+    for bad in ('user:', 'user:../x', 'maybe'):
+        check('bezel refused: %s' % bad, cmd('emud.sock', 'GAME_SET\t%s\tsnes\tbezel\t%s' % (game, bad)).startswith('ERR'))
+    def bezel(value, scope='GAME_SET\t%s\tsnes' % game):
+        for f in ('/bezel', '/theme-bezel'):
+            if os.path.exists(t + f): os.remove(t + f)
+        check('set bezel ' + value, cmd('emud.sock', scope + '\tbezel\t' + value).startswith('OK'))
+        launch('new')
+        s, e = session(), open(t + '/bezel').read().strip()
+        cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+        return s, e
+    for value, target in (('user:perkele/Grid One', '640x480/perkele/Grid One.png'), ('user:Mine', 'Mine.png')):
+        s, e = bezel(value)
+        check("%s: RetroArch's overlay, not nuubOS's" % value, 'input_overlay_enable = "true"' in s and not e
+              and 'input_overlay = "%s/emulation/bezel.cfg"' % run in s
+              and os.readlink(run + '/emulation/bezel.png') == bezels + '/' + target
+              and '"%s/emulation/bezel.png"' % run in open(run + '/emulation/bezel.cfg').read())
+    check("the user's RetroArch file keeps no overlay", 'bezel.cfg' not in open('%s/users/%s/appdata/retroarch/retroarch.cfg' % (ud, user)).read())
+    s, e = bezel('user:Ra')
+    check('own .cfg passed as it is', 'input_overlay = "%s/Ra.cfg"' % bezels in s and not e)
+    s, e = bezel('user:perkele/Wide')
+    check("for another screen: nuubOS's", 'input_overlay' not in s and e)
+    s, e = bezel('off')
+    check('bezel off for the game', 'input_overlay' not in s and not e)
+    cmd('emud.sock', 'SET\tbezels\t0')
+    s, e = bezel('on')
+    check('bezel on for the game', 'input_overlay' not in s and e)
+    cmd('emud.sock', 'GAME_SET\t%s\tsnes\tbezel\t' % game)
+    s, e = bezel('user:Mine', 'SYSTEM_SET\tsnes')
+    check("the game follows its system's bezel", 'input_overlay_enable = "true"' in s and 'system_bezel=user:Mine\n' in gset())
+    os.remove(t + '/render-node')
+    s, e = bezel('user:Mine', 'SYSTEM_SET\tsnes')
+    check("no GPU: drawn as a theme's full image", 'input_overlay' not in s and e
+          and open(t + '/theme-bezel').read() == 'matte solid 0 0 0\nfull 1.3333 %s/emulation/bezel.png\n' % run)
+    open(t + '/render-node', 'w').close()
+    cmd('emud.sock', 'SYSTEM_SET\tsnes\tbezel\t'); cmd('emud.sock', 'SET\tbezels\t1')
     # The theme's game look (games.conf): bezel parts for RetroArch (patch
     # 0019) and its shader where nuubOS's default would be.
     th = ud + '/themes/toy'

@@ -116,6 +116,13 @@ struct Details {
     /* The user's own shader presets (/userdata/shaders), path without
      * extension. */
     user_filters: Vec<String>,
+    bezel_supported: bool,
+    /* "" (inherited), "on", "off" or "user:<image>" (emud). */
+    bezel: String,
+    bezel_default: String,
+    system_bezel: String,
+    /* The user's own images in /userdata/bezels. */
+    user_bezels: Vec<String>,
     /* Emulation accuracy (melonDS-nuubOS only): override and default. */
     accuracy_supported: bool,
     accuracy: String,
@@ -421,6 +428,14 @@ fn parse_game_settings(reply: &str, d: &mut Details) {
                 d.user_filters.clear();
             }
             "user_filter" => d.user_filters.push(value.into()),
+            "bezel_supported" => d.bezel_supported = value == "1",
+            "bezel" => d.bezel = value.into(),
+            "bezel_default" => {
+                d.bezel_default = value.into();
+                d.user_bezels.clear();
+            }
+            "system_bezel" => d.system_bezel = value.into(),
+            "user_bezel" => d.user_bezels.push(value.into()),
             "accuracy_supported" => d.accuracy_supported = value == "1",
             "accuracy" => d.accuracy = value.into(),
             "accuracy_default" => d.accuracy_default = value.into(),
@@ -611,6 +626,14 @@ fn scaling_label(ui: &HomeWindow, v: &str) -> String {
     }
 }
 
+fn bezel_label(ui: &HomeWindow, v: &str) -> String {
+    match v {
+        "on" => tr(ui, 222, "On"),
+        "off" | "" => tr(ui, 54, "Off"),
+        v => v.rsplit([':', '/']).next().unwrap_or(v).to_owned(),
+    }
+}
+
 fn filter_label(ui: &HomeWindow, v: &str) -> String {
     match v {
         "sharp" => tr(ui, 532, "Sharp"),
@@ -733,6 +756,11 @@ fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &
     let filter = if !d.filter.is_empty() { filter_label(ui, &d.filter) }
         else { inherited_label(ui, &d.system_filter, filter_label(ui, &d.system_filter), filter_label(ui, &d.filter_default)) };
     rows.push(("filter".into(), nav(tr(ui, 527, "Video Filter"), filter), true));
+    if d.bezel_supported {
+        let bezel = if !d.bezel.is_empty() { bezel_label(ui, &d.bezel) }
+            else { inherited_label(ui, &d.system_bezel, bezel_label(ui, &d.system_bezel), bezel_label(ui, &d.bezel_default)) };
+        rows.push(("bezel".into(), nav(tr(ui, 775, "Bezels"), bezel), true));
+    }
     if d.accuracy_supported {
         let accuracy = if !d.accuracy.is_empty() { accuracy_label(ui, &d.accuracy) }
             else { inherited_label(ui, &d.system_accuracy, accuracy_label(ui, &d.system_accuracy), accuracy_label(ui, &d.accuracy_default)) };
@@ -818,7 +846,7 @@ fn settings_rows(ui: &HomeWindow, st: &State, d: &Details, system: bool, rows: &
 
 /* The page's order; the sections start at "aspect", SPEED_ROWS, "core" and
  * "pak" or "controls". */
-const GAME_SETTINGS_ORDER: [&str; 15] = ["aspect", "scaling", "filter", "resolution", "frameskip", "accuracy", "core",
+const GAME_SETTINGS_ORDER: [&str; 16] = ["aspect", "scaling", "filter", "bezel", "resolution", "frameskip", "accuracy", "core",
     "video", "autosave", "pak", "controls", "sys-open", "sys-games", "sys-reset", "reset"];
 const SPEED_ROWS: [&str; 3] = ["resolution", "frameskip", "accuracy"];
 
@@ -1061,7 +1089,8 @@ fn build_rows(ui: &HomeWindow, st: &State, view: i32) -> Vec<(String, GenRow, bo
             rows.push(("info".into(), hint, false));
             for (action, idx, fallback) in HOTKEYS {
                 let control = emu_get(st, &format!("hotkey_{action}"));
-                rows.push((format!("hk:{action}"), nav(tr(ui, idx, fallback), crate::control_label(ui, &control)), true));
+                rows.push((format!("hk:{action}"), nav(tr(ui, idx, fallback),
+                    if control == "off" { tr(ui, 54, "Off") } else { crate::control_label(ui, &control) }), true));
             }
         }
         56 => {
@@ -2181,6 +2210,17 @@ fn open_accuracy_choice(ui: &HomeWindow) {
     open_settings_choice(ui, "game-accuracy", &tr(ui, 1314, "Emulation Accuracy"), options, &d.accuracy);
 }
 
+fn open_bezel_choice(ui: &HomeWindow) {
+    let d = scope_details(ui);
+    let mut options = vec![(String::new(), inherited_label(ui, &d.system_bezel,
+        bezel_label(ui, &d.system_bezel), bezel_label(ui, &d.bezel_default)))];
+    for v in ["on", "off"] {
+        options.push((v.to_owned(), bezel_label(ui, v)));
+    }
+    options.extend(d.user_bezels.iter().map(|p| (format!("user:{p}"), p.replace('/', "  •  "))));
+    open_settings_choice(ui, "game-bezel", &tr(ui, 775, "Bezels"), options, &d.bezel);
+}
+
 fn open_filter_choice(ui: &HomeWindow) {
     let d = scope_details(ui);
     let mut options = vec![(String::new(), inherited_label(ui, &d.system_filter,
@@ -2280,6 +2320,7 @@ fn settings_confirm(ui: &HomeWindow, key: &str) -> bool {
         "aspect" => open_aspect_choice(ui),
         "scaling" => open_scaling_choice(ui),
         "filter" => open_filter_choice(ui),
+        "bezel" => open_bezel_choice(ui),
         "accuracy" => open_accuracy_choice(ui),
         "pak" => open_pak_choice(ui),
         "resolution" => open_resolution_choice(ui),
@@ -2323,6 +2364,7 @@ pub fn apply_choice(ui: &HomeWindow, context: &str, value: String) {
         "game-aspect" => game_set(ui, "aspect", value),
         "game-scaling" => game_set(ui, "scaling", value),
         "game-filter" => game_set(ui, "filter", value),
+        "game-bezel" => game_set(ui, "bezel", value),
         "game-accuracy" => game_set(ui, "accuracy", value),
         "game-pak" => game_set(ui, "pak", value),
         "game-resolution" => game_set(ui, "resolution", value),
@@ -3738,7 +3780,8 @@ fn page_confirm(ui: &HomeWindow, view: i32, key: &str) {
                 let label = HOTKEYS.iter().find(|h| h.0 == action).map(|h| tr(ui, h.1, h.2)).unwrap_or_default();
                 (label, emu_get(&st, &format!("hotkey_{action}")))
             });
-            let options = HOTKEY_CONTROLS.iter().map(|c| (c.to_string(), crate::control_label(ui, c))).collect();
+            let mut options = vec![("off".to_owned(), tr(ui, 54, "Off"))];
+            options.extend(HOTKEY_CONTROLS.iter().map(|c| (c.to_string(), crate::control_label(ui, c))));
             open_settings_choice(ui, &format!("emu-hotkey:{action}"), &label, options, &current);
         }
         (56, "ov-on") => {
