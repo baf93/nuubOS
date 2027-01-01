@@ -98,6 +98,10 @@ in the guide.
 - A kids mode, with a simple and safe interface for children.
 - A kiosk mode for events and museums: a locked interface with chosen games that
   runs unattended, managed remotely through an authenticated API.
+- Save conflicts: if you played the same game on two consoles before they could sync, you
+  choose which save to keep. The other one is never thrown away.
+- Books: go on reading from the same page on another console, and keep your books on the
+  second SD card.
 - Raspberry Pi support.
 - Miyoo Mini Flip support, with the systems its hardware can run well.
 - DraStic for Nintendo DS as an optional emulator that you add yourself; melonDS stays
