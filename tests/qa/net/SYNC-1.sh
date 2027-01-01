@@ -3,7 +3,7 @@
 # layer: D
 # needs: qa-profile qa-sock
 # timeout: 120
-# covers: daemon:syncd:EXTRA_ADD daemon:syncd:EXTRA_REMOVE
+# covers: daemon:syncd:GAME daemon:syncd:EXTRA_ADD daemon:syncd:EXTRA_REMOVE
 qa_needs qa-sock
 qa_require_idle
 qa_in_qa_profile || { qa_bad "not in the QA profile"; qa_done; }
@@ -31,6 +31,8 @@ check "in Syncthing's own configuration" in_config
 check "state known ($(s STATUS | sed -n 's/^extra=screenshots\/QA Sync\t[^\t]*\t//p'))" bash -c "qsock syncd STATUS | grep -qE \$'^extra=screenshots/QA Sync\t[^\t]+\t(idle|scanning|syncing)'"
 check "a folder inside it is refused (overlap)" bash -c "s_out=\"\$(qsock syncd 'EXTRA_ADD\tscreenshots/QA Sync/file' 20)\"; [[ \"\$s_out\" == ERR* ]]"
 check "a place outside the user's folders is refused" bash -c "[[ \"\$(qsock syncd 'EXTRA_ADD\t../../etc' 20)\" == ERR* ]]"
+# A game's files with no other device: nothing to say (sync.py has the rest).
+check "GAME without a device: off" bash -c "[[ \"\$(qsock syncd 'GAME\t$real/QA Sync/file' 20)\" == 'OK off'* ]]"
 check "EXTRA_REMOVE" test "$(s 'EXTRA_REMOVE\tscreenshots/QA Sync')" = OK
 check "gone from the list" bash -c "! qsock syncd STATUS | grep -q '^extra=screenshots/QA Sync'"
 check "its files stay" remote "[ -s '$real/QA Sync/file' ]"

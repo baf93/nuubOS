@@ -3407,14 +3407,14 @@ fn fill_slot_options(ui: &QuickMenuWindow) -> i32 {
     let reply = emulation_command("STATES").unwrap_or_default();
     let armed = SLOT_ARMED.load(std::sync::atomic::Ordering::SeqCst);
     let mut slots = 10;
-    let mut saved: Vec<(i32, i64, String)> = Vec::new();
+    let mut saved: Vec<(i32, i64, String, String)> = Vec::new();
     for line in reply.lines() {
         if let Some(v) = line.strip_prefix("slots=") {
             slots = v.parse().unwrap_or(10);
         } else if let Some(v) = line.strip_prefix("state=") {
             let f: Vec<&str> = v.split('\t').collect();
             if let (Some(slot), Some(mtime)) = (f.first().and_then(|x| x.parse().ok()), f.get(1).and_then(|x| x.parse().ok())) {
-                saved.push((slot, mtime, f.get(2).unwrap_or(&"").to_string()));
+                saved.push((slot, mtime, f.get(2).unwrap_or(&"").to_string(), f.get(4).unwrap_or(&"").to_string()));
             }
         }
     }
@@ -3428,14 +3428,16 @@ fn fill_slot_options(ui: &QuickMenuWindow) -> i32 {
             let name = format_arg(&tr(ui, 423, "Slot {0}"), &n.to_string());
             match saved.iter().find(|s| s.0 == n) {
                 Some(_) if armed == n => format!("{name} • {}", tr(ui, 290, "Press again to delete")).into(),
-                Some((_, mtime, hhmm)) => {
+                Some((_, mtime, hhmm, emulator)) => {
                     let days = (now - mtime).max(0) / 86400;
                     let when = match days {
                         0 => tr(ui, 402, "today"),
                         1 => tr(ui, 403, "yesterday"),
                         d => format_arg(&tr(ui, 404, "{0} days ago"), &d.to_string()),
                     };
-                    format!("{name} • {when} {hhmm}").into()
+                    /* Saved with another emulator: not loaded in this game. */
+                    let by = if emulator.is_empty() { String::new() } else { format!(" • {emulator}") };
+                    format!("{name}{by} • {when} {hhmm}").into()
                 }
                 None => format!("{name} • {}", tr(ui, 788, "Empty")).into(),
             }

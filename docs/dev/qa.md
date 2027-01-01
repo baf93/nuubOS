@@ -178,7 +178,7 @@ Level: N = nightly, R = rc, S = stable. Status todo unless noted.
 | SSH-1 | N | SSH with the credential (implicit), SFTP lands in /userdata |
 | SMB-1 | R | SMB enable, `smbclient -L` and a read, restore state |
 | BT-1 | R | bluetoothd up, adapter powered, a scan sees something (or SKIP) |
-| SYNC-1 | R | Syncthing daemon status read-only (no changes) |
+| SYNC-1 | R | Syncthing daemon status and the sync state of a game, read-only (no changes) |
 
 ### Updates (D)
 | ID | Level | Check |
@@ -212,6 +212,7 @@ Open design point: an OTA test BEFORE publishing needs the candidate on a source
 | EMU-24 | N | PICO-8 Splore: the Controls of the PICO-8 System Settings reach the user's own PICO-8 (a stand-in on a tmpfs over `bios/pico-8`, the console's real button) (Discord, 2026-12-29) |
 | EMU-25 | N | Automatic Save off for a game and for a system: a plain start is from the beginning, quitting leaves the save states as they were |
 | EMU-26 | N | The user's own bezel and a muOS `.frag` shader seen on the screen (colours of a screen capture) with Vulkan and OpenGL; the bezel in the standalone PSP emulator |
+| EMU-27 | N | A save state names its emulator: shown with its name, left alone by Resume, opens with the emulator that made it; the automatic ones do not overwrite each other (two real Game Boy cores) |
 | (planned) | S | 1 h soak per heavy core (PSP, N64, NDS, DC): no crash, temperature and fps logged |
 
 ### UI on the device (U)

@@ -1,0 +1,76 @@
+From: nuubOS Project <noreply@nuubos.invalid>
+Subject: [PATCH] nuubos: a state says which core wrote it
+
+The states of two cores for the same system have the same file name and do not
+load in each other. The state now starts with a small block with the core's id
+(NUUBOS_STATE_CORE, set by nuubos-emud), so nuubos-emud can show it and choose
+the right core. It is inside the file: it goes where the file goes (Syncthing,
+another console). RetroArch everywhere skips the blocks it does not know. Not
+in the rewind buffer.
+---
+--- a/tasks/task_save.c
++++ b/tasks/task_save.c
+@@ -72,6 +72,10 @@
+ #define RASTATE_CHEEVOS_BLOCK "ACHV"
+ #define RASTATE_REPLAY_BLOCK "RPLY"
+ #define RASTATE_END_BLOCK "END "
++/* nuubOS: the core that wrote the state (nuubos-emud's id of it, from
++ * NUUBOS_STATE_CORE). Every RetroArch skips blocks it does not know. */
++#define RASTATE_CORE_BLOCK "NCOR"
++#define NUUBOS_STATE_CORE_MAX 64
+ 
+ struct save_state_buf
+ {
+@@ -349,6 +353,19 @@
+ /* Align to 8-byte boundary */
+ #define CONTENT_ALIGN_SIZE(size) ((((size) + 7) & ~7))
+ 
++/* nuubOS: 0 = no name to write (RetroArch not started by nuubos-emud). */
++static size_t nuubos_state_core(const char **name)
++{
++   size_t _len;
++   const char *core = getenv("NUUBOS_STATE_CORE");
++
++   if (!core || !(_len = strlen(core)) || _len > NUUBOS_STATE_CORE_MAX)
++      return 0;
++   if (name)
++      *name = core;
++   return _len;
++}
++
+ static size_t content_get_rastate_size(rastate_size_info_t* size, bool rewind)
+ {
+    size_t info_size = core_serialize_size();
+@@ -357,6 +374,12 @@
+    size->coremem_size = info_size;
+    /* 8-byte identifier, 8-byte block header, content, 8-byte terminator */
+    size->total_size   = 8 + 8 + CONTENT_ALIGN_SIZE(info_size) + 8;
++   if (!rewind)
++   {
++      size_t name_size = nuubos_state_core(NULL);
++      if (name_size)
++         size->total_size += 8 + CONTENT_ALIGN_SIZE(name_size);
++   }
+ #ifdef HAVE_CHEEVOS
+    /* 8-byte block header + content */
+    if ((size->cheevos_size = rcheevos_get_serialize_size()) > 0)
+@@ -408,6 +431,19 @@
+    memcpy(output, "RASTATE", 7);
+    output[7] = RASTATE_VERSION;
+    output   += 8;
++   /* First, so that nuubos-emud reads it without the rest of the file. */
++   if (!rewind)
++   {
++      const char *name = NULL;
++      size_t name_size = nuubos_state_core(&name);
++      if (name_size)
++      {
++         content_write_block_header(output, RASTATE_CORE_BLOCK, name_size);
++         memset(output + 8, 0, CONTENT_ALIGN_SIZE(name_size));
++         memcpy(output + 8, name, name_size);
++         output += 8 + CONTENT_ALIGN_SIZE(name_size);
++      }
++   }
+   /* Replay block---this has to come before the mem block since its
+      contents may prevent the state from loading (e.g., if it's
+      incompatible with the current recording). */

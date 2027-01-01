@@ -80,10 +80,20 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == "/rest/config/folders": self.out(200, list(st["folders"].values()))
         elif p == "/rest/config": self.out(200, {"remoteIgnoredDevices": st["ignored"], "devices": list(st["devices"].values())})
         elif p == "/rest/system/connections":
-            self.out(200, {"connections": {d: {"connected": d == PEER, "address": "192.168.1.20:22000"} for d in st["devices"]}})
+            self.out(200, {"connections": {d: {"connected": d == PEER and not os.path.exists(home + "/gone"), "address": "192.168.1.20:22000"} for d in st["devices"]}})
         elif p == "/rest/cluster/pending/devices": self.out(200, st["pending"])
         elif p == "/rest/system/discovery":
             self.out(200, {NEAR: {"addresses": ["tcp://[fe80::1]:22000", "tcp://192.168.1.30:22000"]}, MY: {"addresses": []}})
+        elif p in ("/rest/db/need", "/rest/db/remoteneed", "/rest/db/completion", "/rest/db/file", "/rest/stats/device"):
+            g = json.load(open(home + "/game.json")); fo = q.get("folder", [""])[0].rpartition("-")[2]
+            if p.endswith("/need"): self.out(200, {"progress": [], "queued": [], "rest": g.get("need", {}).get(fo, [])})
+            elif p.endswith("remoteneed"): self.out(200, {"files": [{"name": n} for n in g.get("lacks", {}).get(fo, [])]})
+            elif p.endswith("completion"):
+                self.out(200, {"completion": 1, "needItems": len(g.get("lacks", {}).get(fo, [])), "needDeletes": 0, "remoteState": g.get("remote", "valid")})
+            elif p.endswith("device"): self.out(200, {PEER: {"lastSeen": g.get("seen", "1970-01-01T00:00:00Z")}})
+            else:
+                m = g.get("files", {}).get(fo + "/" + q["file"][0])
+                self.out(200, {"local": {"modified": m}}) if m else self.out(404)
         elif p == "/rest/db/status":
             need = int(open(home + "/need").read()) if os.path.exists(home + "/need") else 0
             self.out(200, {"state": "idle", "needTotalItems": need})
@@ -265,6 +275,39 @@ try:
     check('request notification dismissed', wait(lambda: any(n.startswith('DISMISS id=sync.PEER222') for n in notes)))
     check('event-driven folder state + completion', wait(lambda: 'folder=saves\t1\tsyncing' in last()
                                                           and '\t1\t42\t192.168.1.20' in last()))
+    # GAME: are a game's files in sync (2027-01-01)? Asked by Game Details
+    # and Start Game with the paths of emud's SAVE_FILES.
+    gdir = users + '/' + U1
+    ghome = gdir + '/appdata/syncthing'
+    def iso(t_): return time.strftime('%Y-%m-%dT%H:%M:%S.123Z', time.gmtime(t_))
+    def game(files=None, gone=False, newer=None, **k):
+        if newer: k['need'] = {'saves': [{'name': n, 'modifiedBy': PEER[:7]} for n in newer]}
+        if files is not None:
+            k['files'] = {n: iso(v) for n, v in files.items()}
+        open(ghome + '/game.json', 'w').write(json.dumps(k)); open(ghome + '/need', 'w').write(str(1 if newer else 0))
+        if gone: open(ghome + '/gone', 'w').close()
+        elif os.path.exists(ghome + '/gone'): os.unlink(ghome + '/gone')
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.connect(run + '/syncd.sock')
+        s.sendall(('GAME\t%s/saves/gba/Zelda\t%s/states/gba/Zelda\n' % (gdir, gdir)).encode())
+        out = s.recv(4096).decode(); s.close(); return out.rstrip('\n').split('\t')
+    os.makedirs(gdir + '/saves/gba', exist_ok=True)
+    srm, now = gdir + '/saves/gba/Zelda.srm', time.time()
+    open(srm, 'w').write('x'); os.utime(srm, (now - 900, now - 900))
+    have = {'saves/gba/Zelda.srm': now - 900}
+    check('game: up to date', game(have) == ['OK ok', '', '0', ''])
+    check('game: another game waiting is not this one', game(have, newer=['gba/Zelda 2.srm'], lacks={'saves': ['gba/Zelda 2.srm']}) == ['OK ok', '', '0', ''])
+    check('game: on its way to a connected device', game(have, lacks={'saves': ['gba/Zelda.srm']})[0] == 'OK syncing')
+    check('game: the device is away and has no copy', game(have, gone=True, lacks={'states': ['gba/Zelda.state1']})[:2] == ['OK waiting', 'Laptop'])
+    r = game(have, gone=True, seen=iso(now - 7200))
+    check('game: the device is away and has it all', r[0] == 'OK last' and abs(int(r[2]) - (now - 7200)) < 2
+          and r[3] == time.strftime('%H:%M', time.localtime(now - 7200)))
+    check('game: a newer save on its way here', game(have, newer=['gba/Zelda.srm'])[0] == 'OK syncing'
+          and game(have, newer=['gba/Zelda.srm'], gone=True, seen=iso(now - 7200))[:2] == ['OK waiting', 'Laptop'])
+    check('game: not looked at by Syncthing yet', game({'saves/gba/Zelda.srm': now - 5000})[0] == 'OK syncing'
+          and game({'saves/gba/Zelda.srm': now - 5000}, gone=True, seen=iso(now - 7200))[:2] == ['OK waiting', 'Laptop'])
+    check('game: a file the user keeps out of Syncthing', game({})[0] == 'OK ok')
+    check('game: no device shares the folder', game(have, remote='notSharing') == ['OK off', '', '0', ''])
+    for n in ('/game.json', '/need'): os.unlink(ghome + n)
     # Wait for Sync After Sleep (user request 2026-12-19).
     home1 = users + '/' + U1 + '/appdata/syncthing'
     def kicks(): return open(home1 + '/kicks').read() if os.path.exists(home1 + '/kicks') else ''

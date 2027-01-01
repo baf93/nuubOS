@@ -1636,3 +1636,7 @@
 1639=Direktes Netzwerk wird geöffnet…
 1640=Dein gewohntes WLAN kommt von selbst zurück
 1641=Weiterspielen, wo du warst
+1642=Spielstände aktuell
+1643=Spielstände zuletzt synchronisiert: {0}
+1644=Spielstände: warten auf {0}
+1645=Der Emulator, der diesen Spielstand erstellt hat, ist nicht installiert

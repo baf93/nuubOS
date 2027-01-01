@@ -136,7 +136,7 @@ done
 exit 0
 ''' % (t, t))
 os.chmod(sa_dir + '/ppsspp_standalone', 0o755)
-import shutil
+import shutil, zlib
 shutil.copy(sa_dir + '/ppsspp_standalone', sa_dir + '/flycast_standalone')
 
 fake = t + '/retroarch'
@@ -151,6 +151,7 @@ while [ $# -gt 0 ]; do
 done
 T="%s"; echo "$core" > "$T/launched-core.part"; mv "$T/launched-core.part" "$T/launched-core"
 echo "${NUUBOS_RA_RENDER_HEIGHT:-}" > "%s/render-height"
+echo "${NUUBOS_STATE_CORE:-}" > "$T/state-core"
 echo "${NUUBOS_RA_BEZEL:-}" > "%s/bezel"
 echo "${NUUBOS_RA_BEZEL_CONSOLE:-}" > "$T/bezel-console"
 if [ -n "${NUUBOS_RA_THEME_BEZEL:-}" ]; then cp "$NUUBOS_RA_THEME_BEZEL" "%s/theme-bezel"; else rm -f "%s/theme-bezel"; fi
@@ -847,11 +848,98 @@ try:
     open(sdir + 'Mario.state.png', 'w').write('png')
     check('STATES lists the picture', ('state=0\t' in cmd('emud.sock', 'STATES\t' + game))
           and ('\t' + sdir + 'Mario.state.png\n') in cmd('emud.sock', 'STATES\t' + game))
+    # Where its files are, for nuubos-syncd's GAME (2027-01-01).
+    check('SAVE_FILES', cmd('emud.sock', 'SAVE_FILES\t' + game) ==
+          'OK %s/users/%s/saves/snes/Mario\t%sMario\n' % (ud, user, sdir))
+    check('SAVE_FILES needs a game', cmd('emud.sock', 'SAVE_FILES').startswith('ERR game')
+          and cmd('emud.sock', 'SAVE_FILES\tnope').startswith('ERR game'))
     check('delete needs a session or a game', cmd('emud.sock', 'DELETE_STATE\t0').startswith('ERR no-session'))
     check('delete by game', cmd('emud.sock', 'DELETE_STATE\t0\t' + game).startswith('OK')
           and not os.path.exists(sdir + 'Mario.state') and not os.path.exists(sdir + 'Mario.state.png')
           and 'state=0\t' not in cmd('emud.sock', 'STATES\t' + game))
     check('delete by unknown game', cmd('emud.sock', 'DELETE_STATE\t0\tnope').startswith('ERR game'))
+    # A state names the emulator that wrote it (RetroArch patch 0024,
+    # 2027-01-01), plain or compressed: another emulator's is shown with its
+    # name, left alone by Resume, and opens with that emulator.
+    def ra_state(core, rzip=False):
+        b = b'RASTATE\x01'
+        if core:
+            b += b'NCOR' + len(core).to_bytes(4, 'little') + core.encode().ljust((len(core) + 7) // 8 * 8, b'\0')
+        b += b'MEM ' + (4096).to_bytes(4, 'little') + os.urandom(4096) + b'END \0\0\0\0'
+        if not rzip: return b
+        z = zlib.compress(b)
+        return b'#RZIPv\x01#' + (1 << 17).to_bytes(4, 'little') + len(b).to_bytes(8, 'little') + len(z).to_bytes(4, 'little') + z
+    def put(name, core, age=0, rzip=False, png=False):
+        open(sdir + name, 'wb').write(ra_state(core, rzip))
+        os.utime(sdir + name, (time.time() - age,) * 2)
+        if png: open(sdir + name + '.png', 'w').write(core)
+    def states():
+        return {l.split('\t')[0][6:] + ('*' if l.count('\t') > 3 and ':' in l.split('\t')[5] else ''): l.split('\t')[3:]
+                for l in cmd('emud.sock', 'STATES\t' + game).splitlines() if l.startswith('state=')}
+    def core_used():
+        return [l[5:] for l in cmd('emud.sock', 'STATUS').splitlines() if l.startswith('core=')][0]
+    def stop():
+        cmd('emud.sock', 'QUIT'); return wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
+    def clean():
+        for f in os.listdir(sdir): os.remove(sdir + f)
+    clean()
+    put('Mario.state', 'snes9x', 300); put('Mario.state1', 'bsnes', 100, rzip=True)
+    put('Mario.state2', None, 400)
+    st = states()
+    check('own and unnamed states without a name', len(st['0']) == 1 and len(st['2']) == 1)
+    check('another emulator\'s state with its name', st['1'][1:] == ['bsnes', '1'])
+    check('resume takes its own state, not the newest', launch() and args().count('--entryslot 0') == 1 and core_used() == 'snes9x')
+    check('the core name goes to RetroArch', open(t + '/state-core').read().strip() == 'snes9x')
+    cmd('emud.sock', 'SLOT\t1'); seen = len(notes)
+    cmd('emud.sock', 'LOAD_STATE')
+    check('another\'s state not loaded in a game', wait(lambda: any('game.state.failed' in n for n in notes[seen:]))
+          and 'state_busy=0' in cmd('emud.sock', 'STATUS'))
+    stop()
+    check('its state starts the game with it', launch('slot:1') and core_used() == 'bsnes'
+          and '--entryslot 1' in args() and open(t + '/launched-core').read().strip().endswith('bsnes_libretro.so'))
+    stop()
+    check('for that session only', launch('new') and core_used() == 'snes9x'); stop()
+    clean(); put('Mario.state', 'bsnes', 50); put('Mario.state1', 'bsnes', 60)
+    check('none of its own: from the beginning', launch() and '--entryslot' not in args()
+          and 'savestate_auto_load = "false"' in session() and core_used() == 'snes9x')
+    check('a save goes to a free slot', cmd('emud.sock', 'SAVE_STATE').startswith('OK') and idle_state()
+          and os.path.exists(sdir + 'Mario.state2'))
+    stop()
+    clean(); put('Mario.state', 'notthere')
+    check('an emulator not installed: shown, not startable', states()['0'][1:] == ['notthere', '0']
+          and cmd('emud.sock', 'LAUNCH\t%s\tslot:0' % game).startswith('ERR state-core'))
+    clean(); put('Mario.state', 'snes9x_nuubos')
+    check('our build and the plain core are one emulator', len(states()['0']) == 1)
+    # With rotation a save passes over the slots of another emulator.
+    cmd('emud.sock', 'SET\tslot_rotation\t1')
+    clean(); put('Mario.state', 'snes9x', 10); put('Mario.state1', 'bsnes', 20)
+    check('rotation skips another\'s slot', launch() and cmd('emud.sock', 'SAVE_STATE').startswith('OK')
+          and idle_state() and os.path.exists(sdir + 'Mario.state2')
+          and open(sdir + 'Mario.state1', 'rb').read(7) == b'RASTATE')
+    stop()
+    cmd('emud.sock', 'SET\tslot_rotation\t0')
+    # The automatic state of another emulator waits aside, and comes back.
+    clean(); put('Mario.state.auto', 'bsnes', 30, png=True)
+    check('another\'s automatic state listed', states()['-1'][1:] == ['bsnes', '-1'])
+    check('not resumed', launch() and 'savestate_auto_load = "false"' in session()); stop()
+    check('kept aside with its picture', open(sdir + 'Mario.state.auto.bsnes', 'rb').read(7) == b'RASTATE'
+          and open(sdir + 'Mario.state.auto.bsnes.png').read() == 'bsnes'
+          and open(sdir + 'Mario.state.auto', 'rb').read(7) != b'RASTATE')
+    put('Mario.state.auto', 'snes9x')
+    st = states()
+    check('both automatic states listed', len(st['-1']) == 1 and st['-1*'][1:] == ['bsnes', '-1:bsnes'])
+    check('the one aside starts its emulator', launch('slot:-1:bsnes') and core_used() == 'bsnes'
+          and 'savestate_auto_load = "true"' in session()
+          and os.path.exists(sdir + 'Mario.state.auto.snes9x') and not os.path.exists(sdir + 'Mario.state.auto.bsnes'))
+    stop()
+    put('Mario.state.auto', 'bsnes')
+    check('and the other comes back', launch() and core_used() == 'snes9x' and 'savestate_auto_load = "true"' in session()
+          and not os.path.exists(sdir + 'Mario.state.auto.snes9x')); stop()
+    check('delete the one aside', cmd('emud.sock', 'DELETE_STATE\t-1:bsnes\t' + game).startswith('OK')
+          and not os.path.exists(sdir + 'Mario.state.auto.bsnes'))
+    check('bad ids refused', cmd('emud.sock', 'DELETE_STATE\t-1:../x\t' + game).startswith('ERR slot')
+          and cmd('emud.sock', 'LAUNCH\t%s\tslot:-1:../x' % game).startswith('ERR state'))
+    clean(); put('Mario.state.auto', None); put('Mario.state1', None, 50); put('Mario.state2', None, 40)
     check('launch resume auto', launch())
     check('resume from auto', 'savestate_auto_load = "true"' in session() and '--entryslot' not in args())
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
@@ -1532,6 +1620,18 @@ try:
     check('standalone state file', os.path.exists(base + '/states/psp/HomeBrew/EBOOT.state'))
     cmd('emud.sock', 'QUIT'); wait(lambda: 'state=idle' in cmd('emud.sock', 'STATUS'))
     os.remove(t + '/sa-env')
+    # Its states (PPSSPP's own file) and the libretro core's (RetroArch's).
+    psp_state = base + '/states/psp/HomeBrew/EBOOT.state'
+    kept = {n: open(psp_state + n, 'rb').read() for n in ('', '1') if os.path.exists(psp_state + n)}
+    open(psp_state, 'wb').write((5).to_bytes(4, 'little') + b'\0' * 60); open(psp_state + '1', 'wb').write(ra_state(None))
+    def psp_states():
+        return [l.split('\t')[4:] for l in cmd('emud.sock', 'STATES\t' + psp).splitlines() if l.startswith(('state=0\t', 'state=1\t'))]
+    check('psp: the core\'s state named for the standalone', psp_states() == [[], ['ppsspp_nuubos', '1']])
+    cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\tppsspp_nuubos' % psp)
+    check('psp: the standalone\'s state named for the core', psp_states() == [['ppsspp_standalone', '0'], []])
+    cmd('emud.sock', 'GAME_SET\t%s\tpsp\tcore\tppsspp_standalone' % psp)
+    os.remove(psp_state + '1')
+    for n in kept: open(psp_state + n, 'wb').write(kept[n])
     check('standalone resume', cmd('emud.sock', 'LAUNCH\t%s' % psp).startswith('OK')
           and wait(lambda: os.path.exists(t + '/sa-env')))
     check('standalone resumes from its state', ('NUUBOS_ENTRY_STATE=%s/states/psp/HomeBrew/EBOOT.state' % base)
@@ -1615,6 +1715,25 @@ try:
     check('dreamcast: core chosen, its state', dc_core('', old, 'flycast_nuubos') == 'flycast_nuubos 0')
     check('dreamcast: core chosen, the standalone\'s state', dc_core('', own, 'flycast_nuubos') == 'flycast_standalone 1')
     check('dreamcast: core chosen, new start', dc_core('\tnew', own, 'flycast_nuubos') == 'flycast_nuubos 0')
+    # The standalone emulators' states, known by their format: shown with the
+    # emulator's id (the two of the pair share the name), Resume keeps to the
+    # emulator in use when it has one of its own.
+    for f in os.listdir(dcst): os.remove(dcst + '/' + f)
+    cmd('emud.sock', 'GAME_RESET\t' + dc)
+    open(dcst + '/Taxi.state', 'wb').write(own); open(dcst + '/Taxi.state1', 'wb').write(ra_state('flycast_nuubos'))
+    os.utime(dcst + '/Taxi.state', (time.time() - 90,) * 2)
+    def dc_states():
+        return [l.split('\t')[4:] for l in cmd('emud.sock', 'STATES\t' + dc).splitlines() if l.startswith('state=')]
+    check('dreamcast: the core\'s state named for the standalone', dc_states() == [[], ['flycast_nuubos', '1']])
+    def dc_launch(how=''):
+        ok = cmd('emud.sock', 'LAUNCH\t%s%s' % (dc, how)).startswith('OK') and \
+            wait(lambda: 'state=running' in cmd('emud.sock', 'STATUS'))
+        core = ok and core_used(); stop(); return core
+    check('dreamcast: resume stays with the standalone', dc_launch() == 'flycast_standalone')
+    check('dreamcast: the core\'s state opens in the core', dc_launch('\tslot:1') == 'flycast_nuubos')
+    cmd('emud.sock', 'GAME_SET\t%s\tdreamcast\tcore\tflycast_nuubos' % dc)
+    check('dreamcast: the standalone\'s state named for the core', ['flycast_standalone', '0'] in dc_states())
+    check('dreamcast: and opens in the standalone', dc_launch('\tslot:0') == 'flycast_standalone')
     cmd('emud.sock', 'GAME_RESET\t' + dc)
     check('dreamcast rows of the standalone', 'accuracy_default=fast\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tdreamcast' % dc)
           and 'frameskip_default=off\n' in cmd('emud.sock', 'GAME_SETTINGS\t%s\tdreamcast' % dc))

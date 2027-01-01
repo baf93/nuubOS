@@ -341,6 +341,41 @@ pub fn waiting_for_sync() -> bool {
     })
 }
 
+/* Is a game's saves' sync worth asking about? */
+pub fn on() -> bool {
+    STATE.with(|st| {
+        let s = &st.borrow().snap;
+        s.enabled && !s.devices.is_empty()
+    })
+}
+
+/* syncd's answer about a game's saves and states (its GAME), for
+ * game_text. Blocking: on a thread. */
+pub fn game_state(id: &str) -> String {
+    let files = crate::gameui::emulation(&format!("SAVE_FILES\t{id}"), false);
+    match files.trim_end().strip_prefix("OK ") {
+        Some(f) => request(&format!("GAME\t{f}")),
+        None => String::new(),
+    }
+}
+
+/* The line for it, "" = nothing to say (the game's saves do not sync), and
+ * whether the newest save may not be here or anywhere else. */
+pub fn game_text(ui: &HomeWindow, state: &str) -> (String, bool) {
+    let f: Vec<&str> = state.strip_prefix("OK ").unwrap_or("").split('\t').collect();
+    let field = |i: usize| f.get(i).copied().unwrap_or("");
+    match field(0) {
+        "ok" => (tr(ui, 1642, "Saves up to date"), false),
+        "syncing" => (tr(ui, 1542, "Syncing your saves…"), false),
+        "waiting" => (tr_arg(ui, 1644, "Saves: waiting for {0}", field(1)), true),
+        "last" => {
+            let when = format!("{} {}", crate::gameui::days_ago(ui, field(2).parse().unwrap_or(0)), field(3));
+            (tr_arg(ui, 1643, "Saves last synced {0}", &when), false)
+        }
+        _ => (String::new(), false),
+    }
+}
+
 /* The user does not wait (Back, or the wait ran out): syncd stops
  * settling, so the next game does not wait either. */
 pub fn skip_wait() {

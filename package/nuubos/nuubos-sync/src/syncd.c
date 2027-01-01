@@ -71,6 +71,14 @@
  *   WAIT_WAKE 0|1                Wait for Sync After Sleep (below)
  *   WAKE                         the console woke up (post-wake hook)
  *   SKIP_WAIT                    the user does not wait for this wake's sync
+ *   GAME <files> [<files>]       are a game's files in sync? <files> = a path
+ *                                without extension (emud SAVE_FILES), or a
+ *                                folder with its final slash. One line:
+ *                                OK <state>\t<device>\t<time>\t<HH:MM>, state =
+ *                                off (they do not sync, or no device), ok,
+ *                                syncing, waiting (for device: it has a newer
+ *                                save, or none has ours yet), last (no device
+ *                                is connected now; in sync at that time)
  * Replies: OK | ERR <reason> (no-user, not-running, device, syncthing,
  * storage, value, overlap, full, unknown).
  *
@@ -130,6 +138,7 @@
  */
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -278,7 +287,7 @@ struct client {
 	int fd;
 	bool sub;
 	size_t used;
-	char buf[512];
+	char buf[2048]; /* GAME: two paths */
 };
 
 static volatile sig_atomic_t stop_requested, reload_requested;
@@ -576,7 +585,7 @@ static size_t collect(char *ptr, size_t size, size_t n, void *userdata)
 static cJSON *rest_with(const char *key, const char *method, const char *path, const char *body,
 			long *status, long timeout)
 {
-	char url[512], header[128];
+	char url[2048], header[128];
 	struct buffer b = { 0 };
 	struct curl_slist *h = NULL;
 	CURL *curl;
@@ -2283,6 +2292,236 @@ static const char *cmd_device(const char *verb, const char *id, const char *name
 	}
 }
 
+/* ---- GAME: are a game's files in sync? ----
+ * Asked when its page opens, never followed. What a device lacks comes from
+ * its index, which Syncthing keeps, so it is known for devices away too. */
+
+/* A file of the game: rel + ".ext" or below rel/; a whole folder: below it. */
+static bool game_file(const char *name, const char *rel)
+{
+	size_t n = strlen(rel);
+
+	if (strncmp(name, rel, n))
+		return false;
+	return !n || rel[n - 1] == '/' || name[n] == '.' || name[n] == '/' || !name[n];
+}
+
+/* The first of the game's files in a list of Syncthing's, NULL = none. */
+static const cJSON *game_in(const cJSON *list, const char *rel)
+{
+	const cJSON *f;
+
+	cJSON_ArrayForEach(f, list)
+		if (game_file(jstr(f, "name"), rel))
+			return f;
+	return NULL;
+}
+
+static cJSON *rest_folder(const char *path, const char *id, const char *more, long *status)
+{
+	char q[FOLDER_ID_MAX * 3 + 160];
+
+	folder_url(q, sizeof(q), path, id);
+	snprintf(q + strlen(q), sizeof(q) - strlen(q), "%s", more);
+	return rest("GET", q, NULL, status);
+}
+
+/* The game's newest file is not in Syncthing's index as it is on the card: it
+ * looks at the folder a few seconds after a change. */
+static bool not_seen_yet(const char *id, const char *dir, const char *rel)
+{
+	char path[PATH_MAX], newest[PATH_MAX] = "", q[2000], *e;
+	const char *slash = strrchr(rel, '/'), *name = slash ? slash + 1 : rel;
+	size_t n = strlen(name);
+	time_t best = 0;
+	struct dirent *de;
+	cJSON *file;
+	long status;
+	bool behind;
+	DIR *d;
+
+	snprintf(path, sizeof(path), "%s/%.*s", dir, slash ? (int)(slash - rel) : 0, rel);
+	d = n ? opendir(path) : NULL;
+	while (d && (de = readdir(d)) != NULL) {
+		size_t l = strlen(de->d_name);
+		struct stat st;
+		char f[PATH_MAX];
+
+		if (strncmp(de->d_name, name, n) || de->d_name[n] != '.' ||
+		    (l > 4 && !strcmp(de->d_name + l - 4, ".tmp")) ||
+		    snprintf(f, sizeof(f), "%s/%s", path, de->d_name) >= (int)sizeof(f) ||
+		    stat(f, &st) != 0 || !S_ISREG(st.st_mode) || st.st_mtime <= best)
+			continue;
+		best = st.st_mtime;
+		snprintf(newest, sizeof(newest), "%.*s%s", slash ? (int)(slash - rel) + 1 : 0, rel, de->d_name);
+	}
+	if (d)
+		closedir(d);
+	if (!newest[0] || !(e = curl_easy_escape(NULL, newest, 0)))
+		return false;
+	folder_url(q, sizeof(q), "/rest/db/file?folder=", id);
+	n = strlen(q);
+	if (snprintf(q + n, sizeof(q) - n, "&file=%s", e) >= (int)(sizeof(q) - n)) {
+		curl_free(e);
+		return false;
+	}
+	curl_free(e);
+	file = rest("GET", q, NULL, &status);
+	if (status == 200)
+		behind = labs((long)(parse_time(jstr(cJSON_GetObjectItemCaseSensitive(file, "local"), "modified")) - best)) > 2;
+	else /* Not in the index: new, or a file the user's own rules leave out. */
+		behind = status == 404 && time(NULL) - best < 300;
+	cJSON_Delete(file);
+	return behind;
+}
+
+static void cmd_game(struct client *c, char *const files[], int count)
+{
+	char reply[256], name[160] = "", hhmm[8] = "";
+	const char *state = "off", *from = "";
+	cJSON *devices = NULL, *conns = NULL, *stats = NULL;
+	const cJSON *d, *map;
+	bool lacks[MAX_DEVICES] = { false }, shares[MAX_DEVICES] = { false };
+	bool newer = false, unsent = false, any = false, kept = false, connected = false;
+	const cJSON *wait_for = NULL;
+	char by[16] = "";
+	time_t when = 0;
+	long status;
+	int k;
+
+	if (child > 0 && ready && cur.enabled) {
+		devices = rest("GET", "/rest/config/devices", NULL, &status);
+		conns = rest("GET", "/rest/system/connections", NULL, &status);
+	}
+	map = cJSON_GetObjectItemCaseSensitive(conns, "connections");
+	for (int f = 0; devices && f < count; f++) {
+		char dir[PATH_MAX];
+		const char *rel = NULL;
+		cJSON *j;
+		int i;
+
+		for (i = 0; i < TOTAL; i++) {
+			size_t n;
+
+			if (!folder_on(&cur, i) || !folder_id[i][0])
+				continue;
+			folder_dir(i, dir, sizeof(dir));
+			n = strlen(dir);
+			if (!strncmp(files[f], dir, n) && files[f][n] == '/') {
+				rel = files[f] + n + 1;
+				break;
+			}
+		}
+		if (!rel)
+			continue;
+		/* Newer on another device, not here yet. */
+		j = rest_folder("/rest/db/status?folder=", folder_id[i], "", &status);
+		d = cJSON_GetObjectItemCaseSensitive(j, "needTotalItems");
+		k = status == 200 && cJSON_IsNumber(d) && d->valuedouble > 0;
+		cJSON_Delete(j);
+		if (k) {
+			static const char *const part[] = { "progress", "queued", "rest" };
+
+			j = rest_folder("/rest/db/need?folder=", folder_id[i], "&perpage=5000", &status);
+			for (k = 0; k < 3; k++)
+				if ((d = game_in(cJSON_GetObjectItemCaseSensitive(j, part[k]), rel))) {
+					newer = true;
+					snprintf(by, sizeof(by), "%s", jstr(d, "modifiedBy"));
+				}
+			cJSON_Delete(j);
+		}
+		unsent = not_seen_yet(folder_id[i], dir, rel) || unsent;
+		/* What each device lacks. */
+		k = -1;
+		cJSON_ArrayForEach(d, devices) {
+			const char *id = jstr(d, "deviceID");
+			char more[ID_MAX + 32];
+			const cJSON *v;
+			double need = 0;
+
+			if (++k >= MAX_DEVICES)
+				break;
+			if (!strcmp(id, my_id) || !valid_device(id) ||
+			    cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "paused")))
+				continue;
+			snprintf(more, sizeof(more), "&device=%s", id);
+			j = rest_folder("/rest/db/completion?folder=", folder_id[i], more, &status);
+			if (status != 200 || !strcmp(jstr(j, "remoteState"), "notSharing")) {
+				cJSON_Delete(j);
+				continue;
+			}
+			shares[k] = true;
+			if (cJSON_IsNumber((v = cJSON_GetObjectItemCaseSensitive(j, "needItems"))))
+				need += v->valuedouble;
+			if (cJSON_IsNumber((v = cJSON_GetObjectItemCaseSensitive(j, "needDeletes"))))
+				need += v->valuedouble;
+			cJSON_Delete(j);
+			if (need <= 0)
+				continue;
+			snprintf(more, sizeof(more), "&device=%s&perpage=5000", id);
+			j = rest_folder("/rest/db/remoteneed?folder=", folder_id[i], more, &status);
+			if (game_in(cJSON_GetObjectItemCaseSensitive(j, "files"), rel))
+				lacks[k] = true;
+			cJSON_Delete(j);
+		}
+	}
+	/* One device with everything is enough: the others get it from there. */
+	k = -1;
+	cJSON_ArrayForEach(d, devices) {
+		const char *id = jstr(d, "deviceID");
+		bool here;
+
+		if (++k >= MAX_DEVICES)
+			break;
+		if (!shares[k])
+			continue;
+		here = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+			cJSON_GetObjectItemCaseSensitive(map, id), "connected"));
+		any = true;
+		connected = connected || here;
+		if (!wait_for || (newer && by[0] && !strncmp(id, by, strlen(by))))
+			wait_for = d;
+		if (lacks[k])
+			continue;
+		if (here) {
+			kept = true;
+		} else {
+			time_t seen;
+
+			if (!stats)
+				stats = rest("GET", "/rest/stats/device", NULL, &status);
+			seen = parse_time(jstr(cJSON_GetObjectItemCaseSensitive(stats, id), "lastSeen"));
+			if (seen > when)
+				when = seen;
+		}
+	}
+	if (any) {
+		if (newer || unsent || (!kept && when <= 0))
+			state = connected ? "syncing" : "waiting";
+		else
+			state = kept ? "ok" : "last";
+		if (!strcmp(state, "waiting"))
+			from = jstr(wait_for, "name");
+		if (strcmp(state, "last"))
+			when = 0;
+	}
+	if (when > 0) {
+		struct tm tm;
+
+		tzset(); /* the time zone may have changed since the start */
+		if (localtime_r(&when, &tm))
+			strftime(hhmm, sizeof(hhmm), "%H:%M", &tm);
+	}
+	snprintf(name, sizeof(name), "%s", from);
+	clean(name);
+	snprintf(reply, sizeof(reply), "OK %s\t%s\t%lld\t%s\n", state, name, (long long)when, hhmm);
+	cJSON_Delete(devices);
+	cJSON_Delete(conns);
+	cJSON_Delete(stats);
+	if (write_all(c->fd, reply, strlen(reply)))
+		drop_client(c);
+}
+
 static void command(struct client *c, char *line)
 {
 	char *f[4] = { 0 };
@@ -2305,6 +2544,10 @@ static void command(struct client *c, char *line)
 		c->sub = c->sub || !strcmp(f[0], "SUBSCRIBE");
 		if (snapshot && write_all(c->fd, snapshot, strlen(snapshot)))
 			drop_client(c);
+		return;
+	}
+	if ((n == 2 || n == 3) && !strcmp(f[0], "GAME")) {
+		cmd_game(c, f + 1, n - 1);
 		return;
 	}
 	if (n == 1 && (!strcmp(f[0], "ENABLE") || !strcmp(f[0], "DISABLE")))

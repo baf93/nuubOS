@@ -1636,3 +1636,7 @@
 1639=Opening the direct network…
 1640=Your usual Wi-Fi comes back by itself
 1641=Resume where you left off
+1642=Saves up to date
+1643=Saves last synced {0}
+1644=Saves: waiting for {0}
+1645=The emulator that made this save is not installed

@@ -200,6 +200,8 @@ struct BiosFile {
 #[derive(Default)]
 struct State {
     details: Details,
+    /* syncd's answer about a game's saves: (game, answer). */
+    sync: (String, String),
     /* System Settings (GitHub #12): the system's page, on its own (77,
      * from Settings → Gaming → System Settings, 76) or inside the Details
      * shell from a game's settings (51 with sys_scope). */
@@ -1219,7 +1221,7 @@ fn details_actions(ui: &HomeWindow, st: &State) -> Vec<(String, DetailAction, St
 }
 
 /* Warnings first, then players, rating and play time. */
-fn details_chips(ui: &HomeWindow, d: &Details) -> Vec<DetailChip> {
+fn details_chips(ui: &HomeWindow, d: &Details, sync: &(String, String)) -> Vec<DetailChip> {
     let mut chips = Vec::new();
     if !d.available {
         chips.push(detail_chip(13, tr(ui, 205, "Unavailable"), true));
@@ -1242,6 +1244,12 @@ fn details_chips(ui: &HomeWindow, d: &Details) -> Vec<DetailChip> {
         tr(ui, 405, "Never played")
     };
     chips.push(detail_chip(12, played, false));
+    if sync.0 == d.id {
+        let (text, warn) = crate::syncui::game_text(ui, &sync.1);
+        if !text.is_empty() {
+            chips.push(detail_chip(5, text, warn));
+        }
+    }
     chips
 }
 
@@ -1291,7 +1299,7 @@ fn open_details_more(ui: &HomeWindow) {
 fn render_details(ui: &HomeWindow) {
     let (items, chips, meta, path) = STATE.with(|st| {
         let st = st.borrow();
-        (details_bar(ui, &st), details_chips(ui, &st.details), details_meta(&st.details), st.details.path.clone())
+        (details_bar(ui, &st), details_chips(ui, &st.details, &st.sync), details_meta(&st.details), st.details.path.clone())
     });
     let count = items.len() as i32;
     let index = ui.get_gen_index().clamp(0, (count - 1).max(0));
@@ -1587,6 +1595,25 @@ fn load_details(ui: &HomeWindow, id: String) {
     load_details_then(ui, id, false);
 }
 
+/* Are the game's saves in sync? One more chip once syncd has answered. */
+fn ask_details_sync(ui: &HomeWindow, id: String) {
+    STATE.with(|st| st.borrow_mut().sync = Default::default());
+    if !crate::syncui::on() {
+        return;
+    }
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let state = crate::syncui::game_state(&id);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            STATE.with(|st| st.borrow_mut().sync = (id.clone(), state));
+            if ui.get_details_active() && STATE.with(|st| st.borrow().details.id == id) {
+                render(&ui);
+            }
+        });
+    });
+}
+
 fn load_details_then(ui: &HomeWindow, id: String, open: bool) {
     let weak = ui.as_weak();
     /* The hero cover is decoded at its on-screen height (physical px). */
@@ -1654,6 +1681,9 @@ fn load_details_then(ui: &HomeWindow, id: String, open: bool) {
             }
             ui.set_details_has_backdrop(backdrop.is_some());
             ui.set_details_backdrop(backdrop.map(Image::from_rgba8_premultiplied).unwrap_or_default());
+            if open && d.system != "ports" {
+                ask_details_sync(&ui, d.id.clone());
+            }
             STATE.with(|st| st.borrow_mut().details = d);
             if open {
                 if ui.get_start_sheet_open() {
@@ -1710,6 +1740,10 @@ pub fn open_details(ui: &HomeWindow, id: &str, title: &str, cover: Option<Image>
 #[derive(Clone)]
 struct SaveState {
     slot: i32,
+    /* Written by another emulator: its name, and the save as LAUNCH and
+     * DELETE_STATE want it ("3", "-1:mgba"). */
+    emulator: String,
+    key: String,
     mtime: i64,
     hhmm: String,
     thumb: String,
@@ -1745,8 +1779,11 @@ fn parse_states(reply: &str) -> (bool, Vec<SaveState>) {
         .filter_map(|l| l.strip_prefix("state="))
         .filter_map(|v| {
             let f: Vec<&str> = v.split('\t').collect();
+            let key = f.get(5).filter(|k| !k.is_empty()).unwrap_or(f.first()?).to_string();
             Some(SaveState {
                 slot: f.first()?.parse().ok()?,
+                emulator: f.get(4).unwrap_or(&"").to_string(),
+                key,
                 mtime: f.get(1)?.parse().ok()?,
                 hhmm: f.get(2).unwrap_or(&"").to_string(),
                 thumb: f.get(3).unwrap_or(&"").to_string(),
@@ -1754,6 +1791,12 @@ fn parse_states(reply: &str) -> (bool, Vec<SaveState>) {
         })
         .collect();
     states.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    /* The first one is Continue: what a plain start takes, the newest of the
+     * emulator in use (another emulator's only when there is no other). */
+    if let Some(own) = states.iter().position(|s| s.emulator.is_empty()) {
+        let first = states.remove(own);
+        states.insert(0, first);
+    }
     (hardcore, states)
 }
 
@@ -1771,14 +1814,20 @@ fn show_start_sheet_items(ui: &HomeWindow) {
     let items: Vec<crate::StartSheetItem> = START.with(|s| {
         START_THUMBS.with(|t| {
             let t = t.borrow();
+            let newest = s.borrow().1.iter().map(|st| st.mtime).max();
             s.borrow()
                 .1
                 .iter()
                 .enumerate()
                 .map(|(i, st)| {
                     let thumb = t.get(i).cloned().flatten();
+                    let mut label = if st.slot < 0 { tr(ui, 765, "Automatic Save") } else { tr_arg(ui, 423, "Slot {0}", &st.slot.to_string()) };
+                    /* Saved with another emulator: it opens with that one. */
+                    if !st.emulator.is_empty() {
+                        label = format!("{label} • {}", st.emulator);
+                    }
                     crate::StartSheetItem {
-                        label: if st.slot < 0 { tr(ui, 765, "Automatic Save") } else { tr_arg(ui, 423, "Slot {0}", &st.slot.to_string()) }.into(),
+                        label: label.into(),
                         detail: if armed == i as i32 {
                             tr(ui, 290, "Press again to delete")
                         } else {
@@ -1787,7 +1836,7 @@ fn show_start_sheet_items(ui: &HomeWindow) {
                         .into(),
                         tile: if st.slot < 0 { String::new() } else { st.slot.to_string() }.into(),
                         short: if armed == i as i32 { tr(ui, 290, "Press again to delete") } else { saved_when(ui, st.mtime, &st.hhmm) }.into(),
-                        latest: i == 0,
+                        latest: Some(st.mtime) == newest,
                         deleting: armed == i as i32,
                         has_thumb: thumb.is_some(),
                         thumb: thumb.unwrap_or_default(),
@@ -1830,6 +1879,7 @@ fn open_start_page(ui: &HomeWindow, game: StartGame, cover: Option<Image>) {
             START_ARMED.with(|a| a.set(-1));
             ui.set_start_sheet_title(game.title.clone().into());
             ui.set_start_sheet_system(game.system.clone().into());
+            ask_start_sync(&ui, &game);
             START.with(|s| s.borrow_mut().0 = game);
             set_start_states(states);
             ui.set_start_sheet_has_cover(cover.is_some());
@@ -1841,6 +1891,24 @@ fn open_start_page(ui: &HomeWindow, game: StartGame, cover: Option<Image>) {
             ui.set_start_sheet_scroll(0);
             ui.set_start_sheet_open(true);
             write_ui_context("start-game");
+        });
+    });
+}
+
+/* Are the game's saves in sync? Said next to the system's name. */
+fn ask_start_sync(ui: &HomeWindow, game: &StartGame) {
+    if !crate::syncui::on() {
+        return;
+    }
+    let (weak, id, system) = (ui.as_weak(), game.id.clone(), game.system.clone());
+    thread::spawn(move || {
+        let state = crate::syncui::game_state(&id);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let (text, _) = crate::syncui::game_text(&ui, &state);
+            if !text.is_empty() && ui.get_start_sheet_open() && START.with(|s| s.borrow().0.id == id) {
+                ui.set_start_sheet_system(format!("{system}  •  {text}").into());
+            }
         });
     });
 }
@@ -1867,7 +1935,7 @@ fn start_sheet_delete(ui: &HomeWindow) {
     let index = ui.get_start_sheet_index();
     let (id, slot) = START.with(|s| {
         let s = s.borrow();
-        (s.0.id.clone(), s.1.get(index.max(0) as usize).map(|st| st.slot))
+        (s.0.id.clone(), s.1.get(index.max(0) as usize).map(|st| st.key.clone()))
     });
     let Some(slot) = slot else { return };
     play_ui_sound("menu_confirm");
@@ -1937,7 +2005,7 @@ pub fn start_sheet_action(ui: &HomeWindow, action: &str) {
             let index = ui.get_start_sheet_index();
             let (game, states) = START.with(|s| s.borrow().clone());
             let mode = match states.get(index.max(0) as usize) {
-                Some(st) => format!("slot:{}", st.slot),
+                Some(st) => format!("slot:{}", st.key),
                 None => "new".to_owned(),
             };
             close_start_sheet(ui);

@@ -2256,6 +2256,7 @@ fn send_launch(ui: &HomeWindow, id: &str, mode: &str) {
             let text = match reason.as_str() {
                 /* A double press while the game is starting. */
                 "busy" => return,
+                "state-core" => tr(&ui, 1645, "The emulator that made this save is not installed"),
                 "no-core" => tr(&ui, 433, "No emulator is installed for this system"),
                 /* portsd: PortMaster is missing or being installed. */
                 "unavailable" if port => tr(&ui, 1357, "Install PortMaster first"),

@@ -24,7 +24,7 @@
  * Protocol (/run/nuubos/emud.sock, one command per line, tab separated
  * arguments): STATUS and SUBSCRIBE return the session snapshot (SUBSCRIBE
  * pushes a new one on every change); LAUNCH <game> [resume|new|slot:N],
- * STATES [game], SETTINGS, SET <key> <value>, PAUSE, RESUME,
+ * STATES [game], SAVE_FILES <game>, SETTINGS, SET <key> <value>, PAUSE, RESUME,
  * SAVE_STATE, LOAD_STATE, SLOT <n|+1|-1>, RESET, FAST_FORWARD, ADVANCED,
  * QUIT, SCREENSHOT, OVERLAY_TEXT <line> reply OK or ERR <reason>; PRE_POWER <sleep|restart|poweroff>
  * replies once the game state is safe. MENU starts RetroArch's own menu
@@ -5874,20 +5874,245 @@ static long long state_mtime(const char *base, int slot)
 	return (long long)st.st_mtime;
 }
 
-/* The most recent state (a slot or AUTO_SLOT), NO_STATE when none; the
- * most recent numbered slot in *manual (0 when none). */
+/* ---- Which emulator wrote a state ----
+ * RetroArch patch 0024 writes the core's id (NUUBOS_STATE_CORE) in the first
+ * block of a state, so it travels with the file. A standalone emulator's
+ * states are known by their first bytes (nuubos_state_magic), or because they
+ * are not RetroArch's. "" = not known (an older state, another console's):
+ * treated as the current emulator's, as before 1.1. */
+struct state_owners {
+	char libretro[64];	/* the system's only libretro core, else "" */
+	char standalone[64];	/* its first standalone emulator, else "" */
+	char magic[16];		/* the first bytes of its states, "" = not declared */
+};
+
+static bool valid_core_id(const char *id)
+{
+	size_t n = strlen(id);
+
+	return n > 0 && n < 64 &&
+	       strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-+") == n;
+}
+
+static void state_owners_of(const char *system, struct state_owners *o)
+{
+	char cores[512], exe[PATH_MAX], *item, *save = NULL;
+	int libretro = 0;
+
+	memset(o, 0, sizeof(*o));
+	available_cores(system, cores, sizeof(cores));
+	for (item = strtok_r(cores, ",", &save); item; item = strtok_r(NULL, ",", &save)) {
+		if (native_core(item) || !strncmp(item, USER_EMU_PREFIX, strlen(USER_EMU_PREFIX)))
+			continue;
+		if (!standalone_core(item, exe, sizeof(exe))) {
+			if (!libretro++)
+				copy_text(o->libretro, sizeof(o->libretro), item);
+		} else if (!o->standalone[0]) {
+			copy_text(o->standalone, sizeof(o->standalone), item);
+			core_info_value(item, "nuubos_state_magic", o->magic, sizeof(o->magic));
+		}
+	}
+	if (libretro != 1)
+		o->libretro[0] = '\0';
+}
+
+/* The id of the emulator that wrote the state at path, "" = not known. */
+static void state_core(const struct state_owners *o, const char *path, char *out, size_t size)
+{
+	unsigned char raw[1024], plain[8 + 8 + 64];
+	const unsigned char *head = raw;
+	char id[64];
+	size_t n, have, len;
+	FILE *fp = fopen(path, "r");
+
+	out[0] = '\0';
+	if (!fp)
+		return;
+	setvbuf(fp, NULL, _IONBF, 0);
+	have = n = fread(raw, 1, sizeof(raw), fp);
+	fclose(fp);
+	if (n < 8)
+		return;
+	/* RetroArch's compressed file: a header of 20 bytes, then chunks, each
+	 * its size (4 bytes) and a zlib stream. */
+	if (!memcmp(raw, "#RZIPv", 6)) {
+		z_stream z = { 0 };
+
+		if (n <= 24 || inflateInit(&z) != Z_OK)
+			return;
+		z.next_in = raw + 24;
+		z.avail_in = (uInt)(n - 24);
+		z.next_out = plain;
+		z.avail_out = sizeof(plain);
+		(void)inflate(&z, Z_SYNC_FLUSH);
+		have = sizeof(plain) - z.avail_out;
+		inflateEnd(&z);
+		head = plain;
+	}
+	if (have >= 8 && !memcmp(head, "RASTATE", 7)) {
+		if (have >= 16 && !memcmp(head + 8, "NCOR", 4)) {
+			len = head[12] | (size_t)head[13] << 8 | (size_t)head[14] << 16 |
+			      (size_t)head[15] << 24;
+			if (len && len < sizeof(id) && 16 + len <= have) {
+				memcpy(id, head + 16, len);
+				id[len] = '\0';
+				if (valid_core_id(id))
+					copy_text(out, size, renamed_core(id));
+			}
+		}
+		if (!out[0])
+			copy_text(out, size, o->libretro);
+	} else if (head == raw && o->standalone[0] &&
+		   (!o->magic[0] || !strncmp((const char *)raw, o->magic, strlen(o->magic)))) {
+		copy_text(out, size, o->standalone);
+	}
+}
+
+/* The same emulator: a core and our patched build of it (_nuubos) read each
+ * other's states. */
+static bool same_emulator(const char *a, const char *b)
+{
+	static const char ours[] = "_nuubos";
+	size_t la = strlen(a), lb = strlen(b), n = sizeof(ours) - 1;
+
+	if (la > n && !strcmp(a + la - n, ours))
+		la -= n;
+	if (lb > n && !strcmp(b + lb - n, ours))
+		lb -= n;
+	return la == lb && !strncmp(a, b, la);
+}
+
+/* The state of a slot was written by another emulator than core (theirs =
+ * its id, may be NULL). */
+static bool foreign_state(const struct state_owners *o, const char *base, int slot,
+			  const char *core, char *theirs, size_t size)
+{
+	char path[PATH_MAX], id[64];
+
+	state_path(base, slot, path, sizeof(path));
+	state_core(o, path, id, sizeof(id));
+	if (theirs)
+		copy_text(theirs, size, id);
+	return id[0] && !same_emulator(id, core);
+}
+
+/* The automatic state has one name for every emulator of the system: the one
+ * of an emulator not in use waits as <base>.state.auto.<its id>. */
+#define MAX_PARKED 8
+static int parked_autos(const char *base, char ids[MAX_PARKED][64])
+{
+	char dir[PATH_MAX], prefix[NAME_MAX + 16];
+	const char *name = strrchr(base, '/');
+	struct dirent *e;
+	size_t plen;
+	DIR *d;
+	int n = 0;
+
+	if (!name || snprintf(prefix, sizeof(prefix), "%s.state.auto.", name + 1) >= (int)sizeof(prefix))
+		return 0;
+	plen = strlen(prefix);
+	snprintf(dir, sizeof(dir), "%.*s", (int)(name - base), base);
+	d = opendir(dir);
+	while (d && n < MAX_PARKED && (e = readdir(d)) != NULL)
+		/* The pictures have a dot more, not valid in an id. */
+		if (!strncmp(e->d_name, prefix, plen) && valid_core_id(e->d_name + plen) &&
+		    strcmp(e->d_name + plen, "png") && strcmp(e->d_name + plen, "tmp"))
+			copy_text(ids[n++], 64, e->d_name + plen);
+	if (d)
+		closedir(d);
+	return n;
+}
+
+static void parked_path(const char *base, const char *id, char *out, size_t size)
+{
+	snprintf(out, size, "%s.state.auto.%s", base, id);
+}
+
+/* A state and its picture under another name. */
+static bool move_state(const char *from, const char *to)
+{
+	char a[PATH_MAX + 8], b[PATH_MAX + 8];
+
+	if (rename(from, to) != 0) {
+		log_msg("emud: %s: %s", to, strerror(errno));
+		return false;
+	}
+	snprintf(a, sizeof(a), "%s.png", from);
+	snprintf(b, sizeof(b), "%s.png", to);
+	if (rename(a, b) != 0)
+		(void)unlink(b);
+	return true;
+}
+
+/* Before a game starts with core: another emulator's automatic state steps
+ * aside (this session's would overwrite it) and core's own comes back. */
+static void swap_auto(const struct state_owners *o, const char *base, const char *core)
+{
+	char path[PATH_MAX], other[PATH_MAX], id[64], ids[MAX_PARKED][64];
+	int n;
+
+	state_path(base, AUTO_SLOT, path, sizeof(path));
+	if (state_mtime(base, AUTO_SLOT) >= 0 &&
+	    foreign_state(o, base, AUTO_SLOT, core, id, sizeof(id))) {
+		parked_path(base, id, other, sizeof(other));
+		if (!move_state(path, other))
+			return;
+		log_msg("emud: the automatic state of %s kept aside", id);
+	}
+	n = parked_autos(base, ids);
+	for (int i = 0; i < n; i++) {
+		struct stat st;
+
+		if (!same_emulator(ids[i], core))
+			continue;
+		parked_path(base, ids[i], other, sizeof(other));
+		/* Both there (two synced consoles): the newer one. */
+		if (stat(other, &st) == 0 && (long long)st.st_mtime > state_mtime(base, AUTO_SLOT))
+			(void)move_state(other, path);
+	}
+}
+
+/* core has a state of its own (or one not known to be another's). */
+static bool has_own_state(const struct state_owners *o, const char *base, int slots, const char *core)
+{
+	char ids[MAX_PARKED][64];
+	int n;
+
+	for (int slot = AUTO_SLOT; slot < slots; slot++)
+		if (state_mtime(base, slot) >= 0 && !foreign_state(o, base, slot, core, NULL, 0))
+			return true;
+	n = parked_autos(base, ids);
+	for (int i = 0; i < n; i++)
+		if (same_emulator(ids[i], core))
+			return true;
+	return false;
+}
+
+/* The most recent state (a slot or AUTO_SLOT) that is not another
+ * emulator's, NO_STATE when none; the most recent numbered slot of those in
+ * *manual (none: the first empty one, else 0). core NULL = anyone's. */
 #define NO_STATE -2
-static int newest_state(const char *base, int slots, int *manual)
+static int newest_state(const struct state_owners *o, const char *base, int slots,
+			const char *core, int *manual)
 {
 	long long best = -1;
 	long long best_manual = -1;
 	int newest = NO_STATE;
+	int empty = -1;
 
 	*manual = 0;
 	for (int slot = AUTO_SLOT; slot < slots; slot++) {
 		long long t = state_mtime(base, slot);
 
-		if (t < 0)
+		if (t < 0) {
+			if (slot != AUTO_SLOT && empty < 0)
+				empty = slot;
+			continue;
+		}
+		/* The file is read only when it could be the one. */
+		if (t <= best && (slot == AUTO_SLOT || t <= best_manual))
+			continue;
+		if (core && foreign_state(o, base, slot, core, NULL, 0))
 			continue;
 		if (t > best) {
 			best = t;
@@ -5898,6 +6123,8 @@ static int newest_state(const char *base, int slots, int *manual)
 			*manual = slot;
 		}
 	}
+	if (best_manual < 0 && empty >= 0)
+		*manual = empty;
 	return newest;
 }
 
@@ -5931,12 +6158,24 @@ static long long battery_mtime(const char *dir, const char *name)
 #define BATTERY_NEWER_S 120
 
 /* Where the next save goes: the selected slot, or with rotation the slot
- * after it once it holds a state (wrapping to 0 after the last). */
+ * after it once it holds a state (wrapping to 0 after the last), passing over
+ * those of another emulator unless all are. */
 static int save_target(void)
 {
+	struct state_owners o;
+	int slots = session.settings.slots;
+
 	if (!session.settings.slot_rotation || state_mtime(session.state_base, session.slot) < 0)
 		return session.slot;
-	return (session.slot + 1) % session.settings.slots;
+	state_owners_of(session.system, &o);
+	for (int i = 1; i <= slots; i++) {
+		int slot = (session.slot + i) % slots;
+
+		if (state_mtime(session.state_base, slot) < 0 ||
+		    !foreign_state(&o, session.state_base, slot, session.core, NULL, 0))
+			return slot;
+	}
+	return (session.slot + 1) % slots;
 }
 
 /* Saves into save_target() and selects that slot. */
@@ -6019,11 +6258,19 @@ static bool begin_save(int slot, bool quiet)
 
 static void begin_load(int slot)
 {
-	char path[PATH_MAX];
+	char path[PATH_MAX], theirs[64];
+	struct state_owners owners;
 
 	state_file_name(slot, path, sizeof(path));
 	if (!file_exists(path)) {
 		notify_state("game.state.empty", slot, NULL);
+		return;
+	}
+	/* Another emulator's: it opens from Start Game, with that emulator. */
+	state_owners_of(session.system, &owners);
+	if (foreign_state(&owners, session.state_base, slot, session.core, theirs, sizeof(theirs))) {
+		log_msg("emud: slot %d is a state of %s", slot, theirs);
+		notify_state("game.state.failed", slot, "load");
 		return;
 	}
 	session.pending = PENDING_LOAD;
@@ -6935,7 +7182,9 @@ static void reset_session(void)
 /*
  * mode: "resume" (default) starts from the most recent state (a slot or the
  * automatic state written when the game last closed), "new" from the
- * beginning, "slot:N" from slot N ("slot:-1" = the automatic state).
+ * beginning, "slot:N" from slot N ("slot:-1" = the automatic state,
+ * "slot:-1:<emulator>" = the one of an emulator not in use, set aside). A
+ * state of another emulator starts the game with that emulator, this time.
  * net: "" alone, "host" hosts a netplay game on the local network,
  * "connect:<address>:<port>:<core>" joins one (from the beginning: the
  * host sends its game; with the host's emulator, NETPLAY_HOSTS).
@@ -6990,6 +7239,9 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
 	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
 	setenv("PIPEWIRE_RUNTIME_DIR", PIPEWIRE_RUNTIME, 1);
 	setenv("LANG", "C.UTF-8", 1);
+	/* Written in its states (RetroArch patch 0024). */
+	if (session.core[0] && !session.menu)
+		setenv("NUUBOS_STATE_CORE", session.core, 1);
 	if (overscan >= 0) {
 		char pct[16];
 
@@ -7110,43 +7362,44 @@ static void exec_session(const char *bin, char **argv, const char *base, const c
  * launch from a state of the other one of the two changes the emulator for
  * this session (Dreamcast, beacon nightly 5: the states of Flycast-nuubOS do
  * not load in the standalone Flycast). path = the state. */
-static void follow_state(const char *path, char *core_path, size_t core_path_size)
+static void follow_state(const struct state_owners *o, const char *path,
+			 char *core_path, size_t core_path_size)
 {
-	char cores[512], exe[PATH_MAX], magic[16], pair[64], head[9] = "";
-	char *item, *save = NULL;
-	FILE *fp = fopen(path, "r");
-	bool theirs;
+	char cores[512], exe[PATH_MAX], pair[64], theirs[64];
 
-	if (!fp)
+	state_core(o, path, theirs, sizeof(theirs));
+	if (!theirs[0] || same_emulator(theirs, session.core))
 		return;
-	if (fread(head, 1, 8, fp) != 8)
-		head[0] = '\0';
-	fclose(fp);
+	/* The standalone one of the two names the other. */
+	core_info_value(session.standalone ? session.core : theirs, "nuubos_state_core",
+			pair, sizeof(pair));
 	available_cores(session.system, cores, sizeof(cores));
-	if (session.standalone) {
-		core_info_value(session.core, "nuubos_state_magic", magic, sizeof(magic));
-		core_info_value(session.core, "nuubos_state_core", pair, sizeof(pair));
-		if (!magic[0] || !strcmp(head, magic) || !list_has(cores, pair))
-			return;
-		theirs = false;
-	} else {
-		for (item = strtok_r(cores, ",", &save); item; item = strtok_r(NULL, ",", &save)) {
-			if (!standalone_core(item, exe, sizeof(exe)))
-				continue;
-			core_info_value(item, "nuubos_state_magic", magic, sizeof(magic));
-			core_info_value(item, "nuubos_state_core", pair, sizeof(pair));
-			if (magic[0] && !strcmp(head, magic) && !strcmp(pair, session.core))
-				break;
-		}
-		if (!item)
-			return;
-		copy_text(pair, sizeof(pair), item);
-		theirs = true;
-	}
-	log_msg("emud: %s wrote the state, not %s", pair, session.core);
-	copy_text(session.core, sizeof(session.core), pair);
+	if (!pair[0] || strcmp(pair, session.standalone ? theirs : session.core) ||
+	    !list_has(cores, theirs))
+		return;
+	log_msg("emud: %s wrote the state, not %s", theirs, session.core);
+	copy_text(session.core, sizeof(session.core), theirs);
 	core_file(session.core, core_path, core_path_size);
-	session.standalone = theirs;
+	session.standalone = standalone_core(theirs, exe, sizeof(exe));
+}
+
+/* The emulator of system that reads the states of id (id itself, or our
+ * build of it / the plain one), false when it is not installed. */
+static bool installed_emulator(const char *system, const char *id, char *out, size_t size)
+{
+	char cores[512], *item, *save = NULL;
+
+	available_cores(system, cores, sizeof(cores));
+	if (list_has(cores, id)) {
+		copy_text(out, size, id);
+		return true;
+	}
+	for (item = strtok_r(cores, ",", &save); item; item = strtok_r(NULL, ",", &save))
+		if (same_emulator(item, id)) {
+			copy_text(out, size, item);
+			return true;
+		}
+	return false;
 }
 
 /* LAUNCH_EMULATOR to nuubos-portsd for the resolved game (session.core
@@ -7415,6 +7668,7 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	char net_port[8] = "";
 	char net_core[64] = "";
 	bool user_emu;
+	struct state_owners owners;
 
 	if (session.state != SESSION_IDLE || ports_running())
 		return "busy";
@@ -7559,10 +7813,14 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		session.standalone = standalone_core(session.core, exe, sizeof(exe));
 	}
 	/* Which state the game starts from is decided further down; which
-	 * emulator reads it, here. The two of a pair have the same corename,
-	 * so the same states folder. */
+	 * emulator reads it, here: a state chosen in Start Game opens in the
+	 * emulator that wrote it, for this session only. Resume goes on with
+	 * the emulator in use; with none of its own, the other one of a pair
+	 * (follow_state: the same corename, so the same states folder). */
+	state_owners_of(session.system, &owners);
 	if (!net[0] && !session.hardcore && strcmp(mode, "new")) {
 		char state_sub[128], dir[PATH_MAX], name[NAME_MAX + 1], from[PATH_MAX];
+		char folder[NAME_MAX + 1], theirs[64] = "";
 		int slot, last = -1;
 
 		snprintf(base, sizeof(base), USERS_DIR "/%s", session.user);
@@ -7570,12 +7828,42 @@ static const char *launch(const char *game, const char *mode, const char *net)
 			    session.content, state_sub, sizeof(state_sub));
 		sorted_dir(dir, sizeof(dir), base, "states", state_sub);
 		content_base_name(session.content, name, sizeof(name));
-		if (snprintf(from, sizeof(from), "%s/%s", dir, name) < (int)sizeof(from)) {
-			slot = strncmp(mode, "slot:", 5) ?
-			       newest_state(from, session.settings.slots, &last) : atoi(mode + 5);
+		if (psp_folder_game(session.system, session.content, folder, sizeof(folder))) {
+			size_t n = strlen(dir);
+
+			snprintf(dir + n, sizeof(dir) - n, "/%s", folder);
+		}
+		if (snprintf(from, sizeof(from), "%s/%s", dir, name) >= (int)sizeof(from)) {
+			/* No state has such a name. */
+		} else if (!strncmp(mode, "slot:", 5)) {
+			const char *id = strchr(mode + 5, ':');
+
+			slot = atoi(mode + 5);
+			if (id) {
+				/* slot:-1:<id>: an automatic state set aside. */
+				parked_path(from, id + 1, path, sizeof(path));
+				if (slot != AUTO_SLOT || !valid_core_id(id + 1) || !file_exists(path))
+					return "state";
+				copy_text(theirs, sizeof(theirs), id + 1);
+			} else if (slot >= AUTO_SLOT && slot < session.settings.slots) {
+				(void)foreign_state(&owners, from, slot, session.core, theirs, sizeof(theirs));
+			}
+			if (theirs[0] && !same_emulator(theirs, session.core)) {
+				char cores[512], exe[PATH_MAX];
+
+				if (!installed_emulator(session.system, theirs, cores, sizeof(cores)))
+					return "state-core";
+				log_msg("emud: the state is of %s, not %s", cores, session.core);
+				copy_text(session.core, sizeof(session.core), cores);
+				core_file(session.core, core_path, sizeof(core_path));
+				session.standalone = standalone_core(session.core, exe, sizeof(exe));
+				user_emu = false;
+			}
+		} else if (!has_own_state(&owners, from, session.settings.slots, session.core)) {
+			slot = newest_state(&owners, from, session.settings.slots, NULL, &last);
 			state_path(from, slot, path, sizeof(path));
 			if (slot >= AUTO_SLOT)
-				follow_state(path, core_path, sizeof(core_path));
+				follow_state(&owners, path, core_path, sizeof(core_path));
 		}
 	}
 	/* A standalone emulator: no netplay, no RetroAchievements (hardcore
@@ -7839,10 +8127,12 @@ static const char *launch(const char *game, const char *mode, const char *net)
 	/* Starting point: RetroArch loads an entry slot (--entryslot) or the
 	 * automatic state (savestate_auto_load). Hardcore always starts from
 	 * the beginning. */
+	if (!session.hardcore)
+		swap_auto(&owners, session.state_base, session.core);
 	if (session.hardcore) {
-		(void)newest_state(session.state_base, session.settings.slots, &manual);
+		(void)newest_state(&owners, session.state_base, session.settings.slots, session.core, &manual);
 	} else if (!strcmp(mode, "resume")) {
-		start = newest_state(session.state_base, session.settings.slots, &manual);
+		start = newest_state(&owners, session.state_base, session.settings.slots, session.core, &manual);
 		/* Played on without leaving a state (another emulator, whose
 		 * states are its own; hardcore): the old state would take the
 		 * player back, and its save with it (TraceFractal, 2026-12-31).
@@ -7857,10 +8147,10 @@ static const char *launch(const char *game, const char *mode, const char *net)
 		if (start < AUTO_SLOT || start >= session.settings.slots ||
 		    state_mtime(session.state_base, start) < 0)
 			return "state";
-		(void)newest_state(session.state_base, session.settings.slots, &manual);
+		(void)newest_state(&owners, session.state_base, session.settings.slots, session.core, &manual);
 	} else if (!session.auto_state || session.settings.slot_rotation) {
 		/* The player's own saves go on from the last one, not from slot 1. */
-		(void)newest_state(session.state_base, session.settings.slots, &manual);
+		(void)newest_state(&owners, session.state_base, session.settings.slots, session.core, &manual);
 	}
 	if (start == AUTO_SLOT)
 		auto_load = true;
@@ -9380,19 +9670,22 @@ static void handle_settings(struct client *c, const char *key, const char *value
 }
 
 /* Where the save states of game live (the running game's when game is
- * empty), with the slot count and hardcore mode: NULL, or the error to
- * reply. */
+ * empty), with the slot count, hardcore mode, the system and the emulator in
+ * use: NULL, or the error to reply. saves (PATH_MAX, may be NULL): the same for
+ * the game's own saves; a folder with its final slash when its files do not
+ * have the game's name (PSP). Only for a game given. */
 static const char *states_base(const char *game, char *base, size_t size, int *slots,
-			       bool *hardcore, bool *native)
+			       bool *hardcore, bool *native, char system[64], char core[64],
+			       char *saves)
 {
 	*native = false;
+	system[0] = core[0] = '\0';
 	if (game && game[0]) {
 		char user[64];
 		char command[64];
 		char answer[2 * PATH_MAX + 128];
 		char name[NAME_MAX + 1];
 		char folder[NAME_MAX + 1];
-		char core[64] = "";
 		char state_sub[128];
 		char *tab;
 		char *rom;
@@ -9416,7 +9709,8 @@ static const char *states_base(const char *game, char *base, size_t size, int *s
 		load_achievements(user, &a);
 		*hardcore = a.enabled && a.hardcore;
 		content_base_name(tab + 1, name, sizeof(name));
-		(void)resolve_effective_core(user, game, answer + 3, core, sizeof(core));
+		(void)resolve_effective_core(user, game, answer + 3, core, 64);
+		copy_text(system, 64, answer + 3);
 		if (native_core(core)) {
 			*native = true;
 			*hardcore = false;
@@ -9428,6 +9722,13 @@ static const char *states_base(const char *game, char *base, size_t size, int *s
 			char user_dir[PATH_MAX], dir[PATH_MAX];
 
 			snprintf(user_dir, sizeof(user_dir), USERS_DIR "/%s", user);
+			if (saves) {
+				char save_sub[128];
+
+				sort_subdir(e.save_sort, answer + 3, core, tab + 1, save_sub, sizeof(save_sub));
+				sorted_dir(dir, sizeof(dir), user_dir, "saves", save_sub);
+				snprintf(saves, PATH_MAX, "%s/%s", dir, strcmp(answer + 3, "psp") ? name : "");
+			}
 			sorted_dir(dir, sizeof(dir), user_dir, "states", state_sub);
 			if (psp_folder_game(answer + 3, tab + 1, folder, sizeof(folder)))
 				snprintf(base, size, "%s/%s/%s", dir, folder, name);
@@ -9441,6 +9742,8 @@ static const char *states_base(const char *game, char *base, size_t size, int *s
 		if (*native)
 			*hardcore = false;
 		copy_text(base, size, session.state_base);
+		copy_text(system, 64, session.system);
+		copy_text(core, 64, session.core);
 	} else {
 		return "ERR no-session\n";
 	}
@@ -9451,16 +9754,67 @@ static const char *states_base(const char *game, char *base, size_t size, int *s
  * it starts (Home's start menu): "slots=N", then "state=<slot>\t<mtime>\t
  * <HH:MM local>\t<picture path or empty>" for each existing state (slot -1
  * = the automatic state; the picture is RetroArch's <state>.png),
- * "end=1". In hardcore mode "hardcore=1" and no states (none can be
+ * "end=1". A state of another emulator has two more fields: that emulator's
+ * name, and what LAUNCH takes after "slot:" and DELETE_STATE as the slot (the
+ * number, "-1:<emulator>" for an automatic state set aside); no name = the emulator in use. In hardcore mode "hardcore=1" and no states (none can be
  * loaded). */
+static void field_safe(char *text);
+
+/* One line of STATES; false when it does not fit. */
+static bool state_line(char *out, size_t size, size_t *len, const char *path, int slot,
+		       const char *core, const char *theirs, bool parked)
+{
+	char thumb[PATH_MAX + 8], line[PATH_MAX + 256], extra[160] = "";
+	struct stat st;
+	struct tm tm;
+	time_t tt;
+	int n;
+
+	if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+		return true;
+	/* Local time of the save, for display. */
+	tt = st.st_mtime;
+	if (!localtime_r(&tt, &tm))
+		memset(&tm, 0, sizeof(tm));
+	snprintf(thumb, sizeof(thumb), "%s.png", path);
+	if (access(thumb, R_OK) != 0)
+		thumb[0] = '\0';
+	if (theirs[0]) {
+		char name[64], ours[64], key[80];
+
+		core_info_value(theirs, "corename", name, sizeof(name));
+		core_info_value(core, "corename", ours, sizeof(ours));
+		/* The two of a pair share the name: the id tells them apart. */
+		if (same_emulator(theirs, core))
+			name[0] = '\0';
+		else if (!name[0] || !strcmp(name, ours))
+			copy_text(name, sizeof(name), theirs);
+		field_safe(name);
+		if (parked)
+			snprintf(key, sizeof(key), "%d:%s", slot, theirs);
+		else
+			snprintf(key, sizeof(key), "%d", slot);
+		snprintf(extra, sizeof(extra), "\t%s\t%s", name, key);
+	}
+	n = snprintf(line, sizeof(line), "state=%d\t%lld\t%02d:%02d\t%s%s\n", slot,
+		     (long long)st.st_mtime, tm.tm_hour, tm.tm_min, thumb, extra);
+	if (n < 0 || (size_t)n >= sizeof(line) || *len + (size_t)n + 8 >= size)
+		return false;
+	memcpy(out + *len, line, (size_t)n + 1);
+	*len += (size_t)n;
+	return true;
+}
+
 static void handle_states(struct client *c, const char *game)
 {
-	char base[PATH_MAX];
+	char base[PATH_MAX], path[PATH_MAX];
 	char out[32768];
-	int slots;
+	char system[64], core[64], theirs[64], ids[MAX_PARKED][64];
+	struct state_owners owners;
+	int slots, parked;
 	bool hardcore, native;
 	size_t len;
-	const char *err = states_base(game, base, sizeof(base), &slots, &hardcore, &native);
+	const char *err = states_base(game, base, sizeof(base), &slots, &hardcore, &native, system, core, NULL);
 
 	if (err) {
 		reply(c, err);
@@ -9474,37 +9828,61 @@ static void handle_states(struct client *c, const char *game)
 	}
 	len = (size_t)snprintf(out, sizeof(out), "slots=%d\n%s", slots,
 			       hardcore ? "hardcore=1\n" : "");
+	state_owners_of(system, &owners);
 	for (int slot = AUTO_SLOT; !hardcore && slot < slots; slot++) {
-		long long t = state_mtime(base, slot);
-
-		time_t tt = (time_t)t;
-		struct tm tm;
-
-		if (t < 0)
+		if (state_mtime(base, slot) < 0)
 			continue;
-		/* Local time of the save, for display. */
-		if (!localtime_r(&tt, &tm))
-			memset(&tm, 0, sizeof(tm));
-		{
-			char thumb[PATH_MAX + 8];
-			char line[PATH_MAX + 64];
-			int n;
+		if (!foreign_state(&owners, base, slot, core, theirs, sizeof(theirs)))
+			theirs[0] = '\0';
+		state_path(base, slot, path, sizeof(path));
+		if (!state_line(out, sizeof(out), &len, path, slot, core, theirs, false))
+			break;
+	}
+	/* Automatic states set aside: only before a game starts. */
+	parked = !hardcore && game && game[0] ? parked_autos(base, ids) : 0;
+	for (int i = 0; i < parked; i++) {
+		parked_path(base, ids[i], path, sizeof(path));
+		/* Its own comes back at the start, unless there is a newer one. */
+		if (same_emulator(ids[i], core)) {
+			struct stat st;
 
-			state_path(base, slot, thumb, sizeof(thumb) - 4);
-			strcat(thumb, ".png");
-			if (access(thumb, R_OK) != 0)
-				thumb[0] = '\0';
-			n = snprintf(line, sizeof(line), "state=%d\t%lld\t%02d:%02d\t%s\n", slot, t,
-				     tm.tm_hour, tm.tm_min, thumb);
-			if (n < 0 || (size_t)n >= sizeof(line) || len + (size_t)n + 8 >= sizeof(out))
-				break;
-			memcpy(out + len, line, (size_t)n + 1);
-			len += (size_t)n;
+			if (state_mtime(base, AUTO_SLOT) >= 0 &&
+			    !foreign_state(&owners, base, AUTO_SLOT, core, NULL, 0) &&
+			    stat(path, &st) == 0 &&
+			    (long long)st.st_mtime <= state_mtime(base, AUTO_SLOT))
+				continue;
 		}
+		if (!state_line(out, sizeof(out), &len, path, AUTO_SLOT, core, ids[i], true))
+			break;
 	}
 	len += (size_t)snprintf(out + len, sizeof(out) - len, "end=1\n");
 	if (write_all(c->fd, out, len) != 0)
 		close_client(c);
+}
+
+/* SAVE_FILES game: where its files are, for nuubos-syncd's GAME:
+ * "OK <saves>\t<states>", each a path without the extension or a folder with
+ * its final slash. ERR native: PICO-8's own player has none of its own. */
+static void handle_save_files(struct client *c, const char *game)
+{
+	char base[PATH_MAX], saves[PATH_MAX], out[2 * PATH_MAX + 8], system[64], core[64];
+	int slots;
+	bool hardcore, native;
+	const char *err;
+
+	if (!game || !game[0]) {
+		reply(c, "ERR game\n");
+		return;
+	}
+	err = states_base(game, base, sizeof(base), &slots, &hardcore, &native, system, core, saves);
+	if (!err && native)
+		err = "ERR native\n";
+	if (err) {
+		reply(c, err);
+		return;
+	}
+	snprintf(out, sizeof(out), "OK %s\t%s\n", saves, base);
+	reply(c, out);
 }
 
 /* DELETE_STATE slot [game]: removes one save state (slot -1 = the
@@ -9515,6 +9893,8 @@ static void handle_delete_state(struct client *c, char *arg)
 {
 	char base[PATH_MAX];
 	char path[PATH_MAX];
+	char system[64], core[64];
+	const char *aside = NULL;
 	char *game = strchr(arg, '\t');
 	char *end;
 	long slot;
@@ -9526,11 +9906,15 @@ static void handle_delete_state(struct client *c, char *arg)
 		*game++ = '\0';
 	errno = 0;
 	slot = strtol(arg, &end, 10);
+	if (slot == AUTO_SLOT && *end == ':' && valid_core_id(end + 1)) {
+		aside = end + 1;
+		end += strlen(end);
+	}
 	if (errno || end == arg || *end || slot < AUTO_SLOT || slot >= MAX_SLOTS) {
 		reply(c, "ERR slot\n");
 		return;
 	}
-	err = states_base(game, base, sizeof(base), &slots, &hardcore, &native);
+	err = states_base(game, base, sizeof(base), &slots, &hardcore, &native, system, core, NULL);
 	if (err) {
 		reply(c, err);
 		return;
@@ -9548,7 +9932,10 @@ static void handle_delete_state(struct client *c, char *arg)
 		reply(c, "ERR busy\n");
 		return;
 	}
-	state_path(base, (int)slot, path, sizeof(path));
+	if (aside)
+		parked_path(base, aside, path, sizeof(path));
+	else
+		state_path(base, (int)slot, path, sizeof(path));
 	if (unlink(path) != 0) {
 		reply(c, errno == ENOENT ? "ERR none\n" : "ERR storage\n");
 		return;
@@ -10058,6 +10445,8 @@ static void handle_command(struct client *c, char *line)
 		handle_settings(c, arg, value ? value : "");
 	} else if (!strcmp(line, "STATES")) {
 		handle_states(c, arg);
+	} else if (!strcmp(line, "SAVE_FILES")) {
+		handle_save_files(c, arg);
 	} else if (!strcmp(line, "DELETE_STATE") && arg) {
 		handle_delete_state(c, arg);
 	} else if (!strcmp(line, "STORAGE_LOST") && arg) {

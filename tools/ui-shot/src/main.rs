@@ -1092,7 +1092,7 @@ fn main() {
             ui.set_details_cover(slint::Image::load_from_path(std::path::Path::new("/shot/covers/tobu-tobu-girl-deluxe.png")).unwrap_or_default()); ui.set_details_has_cover(true);
             ui.set_details_backdrop(art(96, 72, (30, 110, 60), (20, 40, 110), false)); ui.set_details_has_backdrop(true);
             ui.set_details_chips(chips(&[(35, &s(ui, 1233), false), (11, "1", false),
-                (1, &s(ui, 789).replace("{0}", "90"), false), (12, &format!("{}  •  12 h 05 min", s(ui, 403)), false)]));
+                (1, &s(ui, 789).replace("{0}", "90"), false), (12, &format!("{}  •  12 h 05 min", s(ui, 403)), false), (5, &s(ui, 1642), false)]));
             ui.set_details_actions(actions(&[(0, s(ui, 413), true, false, false), (37, s(ui, 764), false, false, false),
                 (38, s(ui, 674), false, false, false), (3, s(ui, 524), false, false, false), (2, s(ui, 537), false, false, false),
                 (35, s(ui, 1230), false, false, false), (39, s(ui, 1131), false, false, false)]));
@@ -1126,7 +1126,7 @@ fn main() {
             ui.set_gen_index(0); ui.set_details_desc_step(0);
             ui.set_details_title("The Curious Adventure : Chapter III : Return of the Cube".into());
             ui.set_details_cover(art(96, 96, (110, 60, 30), (110, 20, 40), false)); ui.set_details_has_cover(true);
-            ui.set_details_chips(chips(&[(35, &s(ui, 1233), false), (11, "2", false), (10, "65%", false), (12, &format!("{}  •  8 h 37 min", s(ui, 403)), false)]));
+            ui.set_details_chips(chips(&[(35, &s(ui, 1233), false), (11, "2", false), (10, "65%", false), (12, &format!("{}  •  8 h 37 min", s(ui, 403)), false), (5, &s(ui, 1644).replace("{0}", "Living Room PC"), true)]));
         })),
         ("game_details_bare", Box::new(|ui| {
             ui.set_gen_index(0);
@@ -1970,7 +1970,7 @@ fn main() {
     })));
     scenes.push(("start_game", Box::new(|ui| {
         ui.set_home_sheet_open(false);
-        ui.set_start_sheet_title("Tobu Tobu Girl Deluxe".into()); ui.set_start_sheet_system("Game Boy Color".into());
+        ui.set_start_sheet_title("Tobu Tobu Girl Deluxe".into()); ui.set_start_sheet_system(format!("Game Boy Color  •  {}", s(ui, 1643).replace("{0}", &format!("{} 21:40", s(ui, 403)))).into());
         ui.set_start_sheet_cover(art(72, 96, (40, 90, 200), (120, 40, 160), true)); ui.set_start_sheet_has_cover(true);
         let saved = |t: &str| s(ui, 766).replace("{0}", t);
         /* Synthetic save pictures (no game art). */
@@ -1981,7 +1981,8 @@ fn main() {
         ui.set_start_sheet_items(ModelRc::from(Rc::new(VecModel::from(vec![
             item(s(ui, 423).replace("{0}", "3"), "today • 21:14", "3", true, Some(pic((60, 140, 220), (20, 40, 90)))),
             item(s(ui, 765), "today • 20:58", "", false, Some(pic((220, 120, 60), (90, 30, 40)))),
-            item(s(ui, 423).replace("{0}", "2"), "today • 20:40", "2", false, Some(pic((90, 200, 120), (20, 70, 50)))),
+            /* Saved with another emulator. */
+            item(s(ui, 423).replace("{0}", "2") + " • mGBA", "today • 20:40", "2", false, Some(pic((90, 200, 120), (20, 70, 50)))),
             item(s(ui, 423).replace("{0}", "1"), "yesterday • 18:02", "1", false, None),
             item(s(ui, 423).replace("{0}", "0"), "3 days ago • 22:31", "0", false, None),
         ]))));
