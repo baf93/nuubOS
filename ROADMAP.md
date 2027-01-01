@@ -116,6 +116,8 @@ in the guide.
   netplay and link cable games on the go.
 - A USB Wi-Fi adapter in place of the built-in Wi-Fi, for a better signal or steadier
   streaming with a Bluetooth controller. Off unless you turn it on.
+- To be evaluated: Bluetooth for external applications, only for the ones that ask for it
+  ([#79](https://github.com/nuubos/nuubOS/issues/79)).
 - To be evaluated: optional support for [retroshelf](https://retroshelf.org), a journal of
   what you play across your handhelds. Off unless you link your own account.
 
