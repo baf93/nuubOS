@@ -79,6 +79,10 @@ on GitHub: the versioned release, then the manifest in the `channel-<channel>`
 release. The payload always goes up before the manifest. Devices on that channel
 see the update at their next check (within a day, or at once with Check).
 
+A test build for a few people goes up as an image only: `NUUBOS_SF_IMAGE_ONLY=1` in
+front of `publish-sf.sh` leaves out the payload and the channel, so no console is offered
+it as an update (first used for `1.1.0-nightly.20270101`, maintainer decision, 2027-01-01).
+
 Space out the GitHub steps (account suspended on 2026-10-30 after a burst of
 automated actions on release day).
 

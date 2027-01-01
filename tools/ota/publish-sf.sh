@@ -4,7 +4,7 @@
 # download and OTA backend of every channel (EPIC-048, maintainer decision
 # 2026-11-10).
 #
-#   NUUBOS_SF_USER=<sourceforge user> [NUUBOS_SF_HOLD_CHANNEL=1] tools/ota/publish-sf.sh OUTDIR
+#   NUUBOS_SF_USER=<sourceforge user> [NUUBOS_SF_HOLD_CHANNEL=1] [NUUBOS_SF_IMAGE_ONLY=1] tools/ota/publish-sf.sh OUTDIR
 #
 # Same layout as the GitHub releases, under /home/frs/project/<project>
 # (NUUBOS_SF_PROJECT, default nuubos), served by downloads.sourceforge.net:
@@ -50,6 +50,15 @@ if [ -s "$OUT/sources.sha256" ]; then
                     !($2 in have) { print $2 }' "$LIST" "$OUT/sources.sha256")"
     rm -f "$LIST"
     [ -z "$MISSING" ] || { echo "[FAIL] listed in SOURCES.txt but not on SourceForge:" >&2; echo "$MISSING" >&2; exit 1; }
+fi
+# NUUBOS_SF_IMAGE_ONLY=1: a test build to flash, never offered as an update:
+# no OTA payload (nor its line in SHA256SUMS), and the channel stays as it is.
+if [ "${NUUBOS_SF_IMAGE_ONLY:-0}" = 1 ]; then
+    sed -i "/ $PAYLOAD\$/d" "$OUT/$TAG/SHA256SUMS" || exit 1
+    echo "Uploading $TAG (image only)..."
+    rsync -rtv --partial --progress --exclude="$PAYLOAD" -e ssh "$OUT/$TAG/" "$DEST/$TAG/" || exit 1
+    echo "[PASS] $TAG on SourceForge to download and flash; channel $CHANNEL NOT changed"
+    exit 0
 fi
 echo "Uploading $TAG..."
 rsync -rtv --partial --progress -e ssh "$OUT/$TAG/" "$DEST/$TAG/" || exit 1
