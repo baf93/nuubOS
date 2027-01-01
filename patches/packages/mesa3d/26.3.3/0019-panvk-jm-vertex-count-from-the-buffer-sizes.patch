@@ -5,6 +5,7 @@ An indexed draw needs the range of its indices, read back from write-combined
 memory: a quarter of a core for a PSP game with 1200 draws a picture. When the
 application gave the size of the vertex buffer (vkCmdBindVertexBuffers2), and
 it is about what the draw uses, the count of vertices comes from there.
+The last vertex may end before its stride does: rounded up (2027-01-01).
 
 ---
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
@@ -36,7 +37,7 @@ it is about what the draw uses, the count of vertices comes from there.
 +      const uint32_t stride = dyns->vi_binding_strides[b];
 +      if (dyns->vi->bindings[b].input_rate == VK_VERTEX_INPUT_RATE_VERTEX &&
 +          cmdbuf->state.gfx.vb.bufs[b].sized && stride)
-+         count = MIN2(count, cmdbuf->state.gfx.vb.bufs[b].size / stride);
++         count = MIN2(count, DIV_ROUND_UP(cmdbuf->state.gfx.vb.bufs[b].size, stride));
 +   }
 +
 +   return count <= (uint64_t)index_count * 2 ? count : 0;
