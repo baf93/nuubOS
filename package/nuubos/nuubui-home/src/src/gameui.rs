@@ -240,6 +240,8 @@ struct State {
     ss_busy: bool,
     /* Scan for New Games: 1 = requested, 2 = libraryd reported it running. */
     lib_scan: u8,
+    /* The library is being read again: Game Details looks again at its end. */
+    details_stale: bool,
     /* Row keys of Settings → Gaming, in order. */
     gaming_keys: Vec<String>,
     /* The user's emulation settings (nuubos-emud SETTINGS). */
@@ -2070,7 +2072,13 @@ fn scrape_game(ui: &HomeWindow, id: String, force: bool) {
         let out = run_tool("/usr/bin/nuubos-jobctl", &args, None);
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
-            STATE.with(|st| st.borrow_mut().busy = false);
+            /* The texts are there now, the cover when the library has read
+             * its files again (library_scan_state). */
+            STATE.with(|st| {
+                let mut st = st.borrow_mut();
+                st.busy = false;
+                st.details_stale = true;
+            });
             let text = scrape_outcome(&ui, out.trim());
             notice(&ui, text);
             reload(&ui);
@@ -3398,8 +3406,14 @@ pub fn scan_asked() -> bool {
 }
 
 /* Every libraryd snapshot: the Scan row follows `scanning`, and the end of a
- * scan the user asked for reports how many games it found. */
+ * scan the user asked for reports how many games it found. An open Game
+ * Details page shows what the scan found: after Get Metadata it kept the old
+ * cover until one left and came back (2027-01-01). */
 pub fn library_scan_state(ui: &HomeWindow, scanning: bool, found: usize) {
+    let again = STATE.with(|st| std::mem::replace(&mut st.borrow_mut().details_stale, scanning)) && !scanning;
+    if again && ui.get_details_active() {
+        reload(ui);
+    }
     let done = STATE.with(|st| {
         let mut st = st.borrow_mut();
         match (st.lib_scan, scanning) {
