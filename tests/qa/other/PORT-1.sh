@@ -114,6 +114,10 @@ g = c.CDLL("libgl_nuubos_shim.so").SDL_GL_GetProcAddress; g.restype = c.c_void_p
 print("sdl_local=" + ("ok" if g(b"glUniform2f") else "missing"))' 2>/dev/null || echo "sdl_local=failed"
   printf 'runtime="pyxel_2.2.8_python_3.11"\necho ${NUUBOS_SHIM_DESKTOP_GL:-unset}\n' > "$d/pyxel.sh"
   [ "$(BASH_ENV=/usr/lib/nuubos/ports/bash-env.sh bash "$d/pyxel.sh")" = "0" ] && echo "pyxel_quirk=ok" || echo "pyxel_quirk=missing"
+  # Pocket Native started as a port: nuubOS's Vulkan answers only when asked
+  # to ("Vulkan failed to start", Discord 2027-01-01); other ports stay without.
+  mkdir -p "$d/engine" && cp /bin/true "$d/engine/pocket-native" && echo 'echo ${PAN_I_WANT_A_BROKEN_VULKAN_DRIVER:-unset}' | tee "$d/engine/run" > "$d/other.sh"
+  echo "pn_vulkan=$(BASH_ENV=/usr/lib/nuubos/ports/bash-env.sh bash "$d/engine/run")/$(BASH_ENV=/usr/lib/nuubos/ports/bash-env.sh bash "$d/other.sh")"
   # Shim quirk: doukutsu-rs keeps the gl4es redirect without the desktop GL identity.
   [ "$(BASH_ENV=/usr/lib/nuubos/ports/bash-env.sh bash "$d/Doukutsu-rs.sh")" = "0" ] && echo "douk_quirk=ok" || echo "douk_quirk=missing"
 } > "$d/result" 2>&1
@@ -147,6 +151,7 @@ check "X11 port: GLX through glvnd's libGLX.so.0 + libOpenGL.so.0 ($(grep -o '^g
 check "GL shim: gl4es libEGL redirected to Mesa's, not found again in LD_LIBRARY_PATH" grep -q '^egl_redirect=mesa' <<<"$res"
 check "GL shim: doukutsu-rs without the desktop GL identity (bash-env.sh)" grep -q '^douk_quirk=ok' <<<"$res"
 check "GL shim: SDL2 loaded for itself only still gives its GL functions ($(grep -o '^sdl_local=.*' <<<"$res"))" grep -q '^sdl_local=ok' <<<"$res"
+check "Pocket Native as a port gets nuubOS's Vulkan, other ports do not ($(grep -o '^pn_vulkan=.*' <<<"$res"))" grep -qx "pn_vulkan=1/unset" <<<"$res"
 check "GL shim: Pyxel ports without the desktop GL identity (bash-env.sh)" grep -q '^pyxel_quirk=ok' <<<"$res"
 remote 'nuubos-portsctl pause' >/dev/null;  check "pause (cgroup frozen)" w paused 1 5
 remote 'nuubos-portsctl resume' >/dev/null; check "resume" w paused 0 5

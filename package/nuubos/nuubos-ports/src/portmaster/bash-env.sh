@@ -52,3 +52,15 @@ if [ -z "${NUUBOS_SHIM_DESKTOP_GL:-}" ] && grep -q '^java_runtime=' "$0" 2>/dev/
    grep -q 'WAYLAND_DISPLAY= ' "$0" 2>/dev/null; then
   export NUUBOS_SHIM_DESKTOP_GL=0
 fi
+# Pocket Native started as a port (its app, or a game's launcher, in
+# roms/ports): its "GPU driver: System" is nuubOS's Vulkan, which answers on
+# this GPU only when asked to (Discord leak, 2027-01-01: "Vulkan failed to
+# start"). The same settings as emulators/pocketnative/launch.sh, minus the
+# driver: that one stays the choice of Pocket Native's menu. Only for its own
+# engine/run, other ports keep OpenGL ES.
+case "$0" in
+  */engine/run)
+    if [ -x "${0%/run}/pocket-native" ]; then
+      export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 PANVK_CPU_INDEX_BOUNDS=1 PANVK_COMPILE_ONCE=1
+    fi ;;
+esac
