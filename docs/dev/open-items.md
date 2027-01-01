@@ -312,5 +312,5 @@ Later (third nightly or after): #48 list view, #49 fresh start, list name separa
 - After RC3, Vulkan: (1) PPSSPP standalone on a still menu (Need for Speed, same picture, 60 both): fragment slot 49 % with Vulkan, 31 % with OpenGL, and 490 against 415 MB in use on the overlay. The GPU clock was not read, so the percentages may not compare: read it first, then time each job alone. (2) Khronos conformance tests (VK-GL-CTS) with and without our patches, if the user wants them.
 - ARQ emulators (user, 2027-01-01: in the stable, never the default): 22 packages, see `package/libretro/README.md` and emulation.md. For 1.2, with new systems of their own: arqJAG (Jaguar), arq3DO, arqAVR (Arduboy, Uzebox), arqWASM, arqMDL (Sega Model 1-3).
 - Website with the stable: the ARQ emulators in the Systems pages and, in simple steps, how to choose another emulator for a game.
-- Coverage (COV-1): arqCMDR, arqNEO, arqPALM and arqSAT have no free test game, like vice/neocd/mu; adding them to debt.txt is the maintainer's choice.
+- Coverage (COV-1): arqCMDR, arqNEO, arqPALM and arqSAT have no free test game, like vice/neocd/mu; in debt.txt since 2027-01-01 (maintainer's decision); arqPALM was never run.
 - Lines at the wake on the RG35XX SP (Lucien): kernel 0143 (platform.md), to be confirmed on that console.

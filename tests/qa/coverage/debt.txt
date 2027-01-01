@@ -1,4 +1,8 @@
 core:a5200_libretro.so
+core:arq_cmdr_libretro.so
+core:arq_neo_libretro.so
+core:arq_palm_libretro.so
+core:arq_sat_libretro.so
 core:freechaf_libretro.so
 core:freeintv_libretro.so
 core:gearcoleco_libretro.so
