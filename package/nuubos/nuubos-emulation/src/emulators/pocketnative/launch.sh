@@ -44,6 +44,28 @@ if [ ! -e "$marker" ]; then
 		if [ -f "$settings" ]; then grep -v '^frame_cap *=' "$settings"; fi
 	} > "$settings.new" && mv "$settings.new" "$settings" && : > "$marker"
 fi
+# Vulkan with nuubOS's driver, not the one in the kit: faster on this GPU
+# (Mesa patches 0024-0027; docs/dev/emulation.md, 2027-01-01). Compile once:
+# a game's first start prepares its shaders in a quarter of the time. A
+# console without our driver keeps the kit's.
+if ls /usr/share/vulkan/icd.d/panfrost*.json >/dev/null 2>&1; then
+	export ZAKURO_VULKAN_DRIVER=system PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 \
+		PANVK_CPU_INDEX_BOUNDS=1 PANVK_COMPILE_ONCE=1
+	# Vulkan is the default (user, 2027-01-01), written once per profile;
+	# a renderer already chosen, here or in Pocket Native's menu, stays.
+	marker="$config/.nuubos-defaults-2"
+	settings="$config/settings.toml"
+	if [ ! -e "$marker" ]; then
+		if grep -q '^renderer *=' "$settings" 2>/dev/null; then
+			: > "$marker"
+		else
+			{
+				echo 'renderer = "vulkan"'
+				if [ -f "$settings" ]; then cat "$settings"; fi
+			} > "$settings.new" && mv "$settings.new" "$settings" && : > "$marker"
+		fi
+	fi
+fi
 # The caches in the console's emulator cache (every profile's): Pocket
 # Native's program binaries ($XDG_CACHE_HOME/zakuro) and Mesa's shader
 # cache ($XDG_CACHE_HOME/mesa_shader_cache). A game's ~1400 programs

@@ -1,0 +1,21 @@
+From: nuubOS
+Subject: [PATCH] panvk: compile each shader once, on request
+
+With PANVK_COMPILE_ONCE=1 a shader is not compiled again for every pipeline
+that pairs it with another one. Pocket Native's first start with a game:
+26 s of shaders instead of 100 s.
+
+---
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -504,6 +504,10 @@
+    device->vk.command_dispatch_table = &device->cmd_dispatch;
+    device->vk.command_buffer_ops = &panvk_per_arch(cmd_buffer_ops);
+    device->vk.shader_ops = &panvk_per_arch(device_shader_ops);
++   /* nuubOS: for a program that pairs few shaders in many pipelines. Each is
++    * then compiled once, not again for every pipeline; the varyings are
++    * matched up at draw time anyway. */
++   device->vk.disable_lto = debug_get_bool_option("PANVK_COMPILE_ONCE", false);
+    device->vk.check_status = panvk_device_check_status;
+    device->vk.get_timestamp = panvk_device_get_timestamp;
+    device->vk.copy_sync_payloads = vk_drm_syncobj_copy_payloads;

@@ -27,6 +27,14 @@ fi
 m="$(sed -n 's/^BR2_PACKAGE_MESA3D_VERSION="\(.*\)"/\1/p' output/h700/.config)"
 [ -n "$m" ] || m="$(ls patches/packages/mesa3d | sort -V | tail -n1)"
 check "Mesa $m: streamed textures that go linear fit (videos 1480 wide, GitHub #35)" bash -c "grep -lq 'linear' patches/packages/mesa3d/$m/0011-panfrost-larger-bo*.patch"
+# The 3DS's RGBA5551 textures (Pocket Native with Vulkan): without these two
+# the GPU stops in the middle of a picture (2027-01-01). In an update they may
+# be in Mesa itself: look at the built source first.
+mf="output/h700/build/mesa3d-$m/src/panfrost/lib/pan_format.c"
+[ -f "$mf" ] || mf="$(grep -l '^+ *FMT(A1B5G5R5_UNORM' patches/packages/mesa3d/$m/*.patch | head -n1)"
+for k in A1B5G5R5 A1R5G5B5; do
+    check "Mesa $m: $k textures have a format" bash -c "[ -n '$mf' ] && grep -qE '^\+? *FMT\(${k}_UNORM,' '$mf'"
+done
 check "Saturn: the US/EU BIOS under the usual name is accepted (GitHub #43)" grep -qx 'md5|saturn_bios.bin|3240872c70984b6cbfda1586cab68dbe' package/nuubos/nuubos-emulation/src/bios.conf
 for k in fceumm_overscan_h_left fceumm_overscan_h_right nestopia_overscan_h_left nestopia_overscan_h_right; do
     check "NES: $k 8 for new and for existing users" bash -c "grep -qx '$k = \"8\"' package/nuubos/nuubos-emulation/src/retroarch-core-options.cfg && grep -q '|$k|0|8' package/nuubos/nuubos-emulation/src/core-option-updates.conf"

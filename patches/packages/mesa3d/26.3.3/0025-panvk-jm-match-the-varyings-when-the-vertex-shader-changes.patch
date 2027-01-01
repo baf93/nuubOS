@@ -1,0 +1,19 @@
+From: nuubOS
+Subject: [PATCH] panvk/jm: match the varyings when the vertex shader changes
+
+The table that joins the outputs of the vertex shader to the inputs of the
+fragment shader was made again only for a new fragment shader: with another
+vertex shader alone, the draw used the table of the one before.
+
+---
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1222,7 +1222,7 @@
+       batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+    }
+ 
+-   if (fs_user_dirty(cmdbuf)) {
++   if (fs_user_dirty(cmdbuf) || gfx_state_dirty(cmdbuf, VS)) {
+       result = panvk_cmd_prepare_draw_link_shaders(cmdbuf);
+       if (result != VK_SUCCESS)
+          return result;

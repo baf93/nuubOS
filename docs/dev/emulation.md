@@ -374,6 +374,21 @@ Why: GitHub #34 (NSMB coin bubbles alternating solid blue / translucent) is in t
 - Not in Game Settings, on purpose: screen layout, which screen is on top, filter and frame cap. Pocket Native's own menu (tap FN, or L3 + R2) keeps them per game in its `settings.toml` and changes them live; rows of ours would be a second copy that fights it. nuubOS only sets the defaults (frame cap 60, OpenGL ES) and the Video Driver row.
 - Multiplayer: the sandbox shares the network, so Pocket Native's local wireless (UDP between Pocket Native devices on the same Wi-Fi, each with its own build of the game, Multiplayer page of its menu) is not blocked; not tested yet (needs a second console with the game). Download Play stays hidden: the child needs the console's full `aes_keys.txt` to build the lent copy, and libraryd lists `Download Play.sh` only when it starts a built game.
 - Vulkan against OpenGL ES in a heavy game (CubeXX, engine 0.7.5, Fire Emblem Awakening, 2027-01-01, for Lucien's report of 21-25 pictures a second with Vulkan on the RG35XX SP). Same still scene (first fight, dialogue), two readings of 5 s or more each, speed 100 % in both: OpenGL ES 281-283 of 300 frames (~56 a second, new 3D pictures ~29 a second), Vulkan 223-231 (~45, ~19); in the fight itself 275-290 against 193-226. GPU at 590-600 MHz in both, so the clock is not the cause; with Vulkan the engine counts the GPU at work only 58 % and the picture still goes through the second, OpenGL ES client. Map and menus hold 60 with both. So the default (OpenGL ES) stays, and the answer for slow heavy scenes is Video Driver = Auto. Not tried: without our `gamewl`, and on the RG35XX SP.
+- Vulkan with nuubOS's own driver (2027-01-01): the launcher gives the engine our PanVK (`ZAKURO_VULKAN_DRIVER=system`, `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, `PANVK_CPU_INDEX_BOUNDS=1`, `PANVK_COMPILE_ONCE=1`) when the console has one, else the kit's stays. Same Fire Emblem scene as above, frames of 300 in 5 s:
+
+  | Driver | Frames | Picture |
+  |---|---|---|
+  | OpenGL ES (default until then) | 281-283 | right |
+  | the kit's PanVK 27.0-devel | 223-231 | right |
+  | ours before | 260-278 | wrong: parts missing |
+  | + Mesa 0024, colour format | 250-257 | right |
+  | + Mesa 0026, push constants up to 4096 bytes | 288-290 | right |
+  | + Mesa 0027, each shader compiled once | 299-300 | right |
+
+  First preparation of the game's shaders: 100 s, with 0027 26 s.
+- Installed version, same day: Fire Emblem 299-300 of 300. Mario Kart 7 (60 new 3D pictures a second), standing on the grid of Toad Circuit: 300 of 300 with both drivers once the shaders are cached; the very first race with Vulkan 222-260 while its pipelines are made. Not measured: a whole race driven. A new Mesa build empties the shader caches, so after an update each game prepares them again once, with either driver.
+- Cause of the missing parts: the 3DS's RGBA5551 textures are `VK_FORMAT_R5G5B5A1_UNORM_PACK16`, absent from Mesa 26.3.3's panfrost table. The engine uses it without asking; the texture got an empty format, the GPU stopped the fragment job there (`panfrost ... js fault, js=0, status=IMPRECISE_FAULT` in dmesg) and the bins after it were never drawn. Half a picture with Vulkan = look for `js fault` in dmesg first, then `PANVK_DEBUG=sync,trace` to read the job that stopped. Mesa 0025 (varyings matched again when only the vertex shader changes) is a fix found on the way, not the cause.
+- Vulkan is the default (user, 2027-01-01): manifest `VIDEO=vulkan`, and the launcher writes `renderer = "vulkan"` once per profile (marker `.nuubos-defaults-2`) when the console has our driver and the profile has no renderer of its own yet; a renderer already chosen stays. Supersedes the OpenGL ES default in the points above.
 - QA EMU-10 (static part always; the launch part with a user-built game on the console, including the shared shader cache). Open: local wireless between two consoles, input latency in ms (no 3DS probe).
 
 ## From birdOS: tilt with the left stick, movies, Flycast's sound CPU (2026-12-29)

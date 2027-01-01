@@ -1,0 +1,449 @@
+From: nuubOS
+Subject: [PATCH] panvk: push constants up to 4096 bytes
+
+256 bytes were all the fast registers could take. The words a shader reads the
+most stay there, the others are read from memory; and a draw uploads its push
+constants only when they changed. Pocket Native passes the constants of its
+draws this way from 4096 bytes on, else through uniform buffers: Fire Emblem's
+fights go from 250-257 to 288-290 pictures of 300 on the CubeXX. From
+github.com/JimVulkan/mali-panvk and Pocket Native's patch for it (MIT).
+
+---
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1389,17 +1389,24 @@
+    draw->info.layer_id = layer;
+    if (draw->info.layer_id > 0) {
+       cmdbuf->state.gfx.sysvals.layer_id = draw->info.layer_id;
++      gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
+       gfx_state_set_dirty(cmdbuf, FS_PUSH_UNIFORMS);
+    }
+ 
+-   struct pan_ptr vs_push_uniforms;
+-   result = panvk_per_arch(cmd_prepare_gfx_push_uniforms)(
+-      cmdbuf, vs, &vs_push_uniforms, 1);
+-   if (result != VK_SUCCESS)
+-      return result;
+-   cmdbuf->state.gfx.vs.push_uniforms = vs_push_uniforms.gpu;
++   /* Uploaded again only when they changed: the ones of the draw before are
++    * still in the pool. */
++   if (!cmdbuf->state.gfx.vs.push_uniforms ||
++       gfx_state_dirty(cmdbuf, VS_PUSH_UNIFORMS)) {
++      struct pan_ptr vs_push_uniforms;
++      result = panvk_per_arch(cmd_prepare_gfx_push_uniforms)(
++         cmdbuf, vs, &vs_push_uniforms, 1);
++      if (result != VK_SUCCESS)
++         return result;
++      cmdbuf->state.gfx.vs.push_uniforms = vs_push_uniforms.gpu;
++   }
+ 
+-   if (fs) {
++   if (fs && (!cmdbuf->state.gfx.fs.push_uniforms || fs_user_dirty(cmdbuf) ||
++              gfx_state_dirty(cmdbuf, FS_PUSH_UNIFORMS))) {
+       struct pan_ptr fs_push_uniforms;
+       result = panvk_per_arch(cmd_prepare_gfx_push_uniforms)(
+          cmdbuf, fs, &fs_push_uniforms, 1);
+@@ -1738,6 +1745,9 @@
+       cmdbuf->state.uses_poly_heap = false;
+    }
+ 
++   /* The GPU writes this draw's sysvals into them: not for another draw. */
++   cmdbuf->state.gfx.vs.push_uniforms = 0;
++
+    clear_dirty_after_draw(cmdbuf);
+ }
+ 
+--- a/src/panfrost/vulkan/panvk_cmd_push_constant.h
++++ b/src/panfrost/vulkan/panvk_cmd_push_constant.h
+@@ -13,7 +13,9 @@
+ struct panvk_cmd_buffer;
+ struct panvk_shader_variant;
+ 
+-#define MAX_PUSH_CONSTANTS_SIZE 256
++/* More than the fast registers hold: the words read the most go there, the
++ * others are read from memory (lower_load_push_consts). */
++#define MAX_PUSH_CONSTANTS_SIZE 4096
+ 
+ struct panvk_push_constant_state {
+    uint64_t data[MAX_PUSH_CONSTANTS_SIZE / sizeof(uint64_t)];
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -285,6 +285,12 @@
+    (((__shader)->fau.sysval_count * FAU_WORD_SIZE) +                     \
+     shader_remapped_fau_offset(__shader, push_consts, __offset))
+ 
++#define shader_cold_push_const_offset(__shader, __offset)                      \
++   (FAU_WORD_COUNT * FAU_WORD_SIZE +                                           \
++    FAU_WORD_SIZE * BITSET_PREFIX_SUM((__shader)->fau.cold_push_consts,        \
++                                      (__offset) / FAU_WORD_SIZE) +            \
++    (__offset) % FAU_WORD_SIZE)
++
+ #define shader_use_sysval(__shader, __ptype, __name)                           \
+    BITSET_SET_RANGE((__shader)->fau.used_sysvals,                              \
+                     sysval_fau_start(__ptype, __name),                         \
+@@ -345,6 +351,9 @@
+ #define COPY_DESC_HANDLE_EXTRACT_INDEX(handle) ((handle) & BITFIELD_MASK(28))
+ #define COPY_DESC_HANDLE_EXTRACT_TABLE(handle) ((handle) >> 28)
+ 
++/* What the hardware holds for a shader. */
++#define FAU_WORD_COUNT 64
++
+ #define MAX_COMPUTE_SYSVAL_FAUS                                                \
+    (sizeof(struct panvk_compute_sysvals) / FAU_WORD_SIZE)
+ #define MAX_GFX_SYSVAL_FAUS                                                    \
+@@ -352,11 +361,27 @@
+ #define MAX_SYSVAL_FAUS     MAX2(MAX_COMPUTE_SYSVAL_FAUS, MAX_GFX_SYSVAL_FAUS)
+ #define MAX_PUSH_CONST_FAUS (MAX_PUSH_CONSTANTS_SIZE / FAU_WORD_SIZE)
+ 
++struct panvk_fau_run {
++   uint16_t src;
++   uint16_t len;
++};
++
++#define PANVK_MAX_FAU_RUNS 64
++
+ struct panvk_shader_fau_info {
+    BITSET_DECLARE(used_sysvals, MAX_SYSVAL_FAUS);
+    BITSET_DECLARE(used_push_consts, MAX_PUSH_CONST_FAUS);
++   /* Push constants read from memory: indirectly, or past what the FAU holds.
++    * They follow the FAU_WORD_COUNT words the FAU can take in the push
++    * uniform buffer. */
++   BITSET_DECLARE(cold_push_consts, MAX_PUSH_CONST_FAUS);
++   uint32_t cold_count;
+    uint32_t sysval_count;
+    uint32_t total_count;
++   /* The three sets above as runs of words, in that order, when they fit. */
++   bool has_runs;
++   uint8_t run_counts[3];
++   struct panvk_fau_run runs[PANVK_MAX_FAU_RUNS];
+ };
+ 
+ struct panvk_shader_desc_info {
+--- a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+@@ -7,6 +7,39 @@
+ #include "panvk_cmd_buffer.h"
+ #include "panvk_entrypoints.h"
+ 
++/* the words of src whose bits are set, in order, a run of set bits at a time */
++static uint32_t
++copy_set_words(uint64_t *dst, const uint64_t *src, const BITSET_WORD *set,
++               uint32_t bits)
++{
++   uint64_t *out = dst;
++   for (uint32_t w = 0; w < bits;) {
++      BITSET_WORD word = set[w / BITSET_WORDBITS] >> (w % BITSET_WORDBITS);
++      if (!word) {
++         w = (w / BITSET_WORDBITS + 1) * BITSET_WORDBITS;
++         continue;
++      }
++      w += ffs(word) - 1;
++      word = set[w / BITSET_WORDBITS] >> (w % BITSET_WORDBITS);
++      uint32_t run = ~word ? ffs(~word) - 1 : BITSET_WORDBITS;
++      memcpy(out, src + w, run * sizeof(*src));
++      out += run;
++      w += run;
++   }
++   return out - dst;
++}
++
++static uint64_t *
++copy_runs(uint64_t *dst, const uint64_t *src, const struct panvk_fau_run *run,
++          const struct panvk_fau_run *end)
++{
++   for (; run < end; run++) {
++      memcpy(dst, src + run->src, run->len * sizeof(*src));
++      dst += run->len;
++   }
++   return dst;
++}
++
+ static VkResult
+ prepare_push_uniforms(struct panvk_cmd_buffer *cmdbuf,
+                       const struct panvk_shader_variant *shader,
+@@ -21,8 +54,12 @@
+       return VK_SUCCESS;
+    }
+ 
++   const uint32_t cold = shader->fau.cold_count;
++   assert(!cold || repeat_count == 1);
++
+    *push_uniforms = panvk_cmd_alloc_dev_mem(
+-      cmdbuf, desc, shader->fau.total_count * sizeof(uint64_t) * repeat_count,
++      cmdbuf, desc,
++      (cold ? FAU_WORD_COUNT + cold : shader->fau.total_count * repeat_count) * sizeof(uint64_t),
+       sizeof(uint64_t));
+ 
+    if (!push_uniforms->gpu)
+@@ -41,6 +78,16 @@
+    const struct pan_fau_layout *fau = &shader->info.fau;
+    uint32_t w;
+ 
++   const struct panvk_fau_run *sys_end = shader->fau.runs + shader->fau.run_counts[0];
++   const struct panvk_fau_run *pc_end = sys_end + shader->fau.run_counts[1];
++
++   if (cold && shader->fau.has_runs)
++      copy_runs(faus + FAU_WORD_COUNT, push_consts, pc_end,
++                pc_end + shader->fau.run_counts[2]);
++   else if (cold)
++      copy_set_words(faus + FAU_WORD_COUNT, push_consts,
++                     shader->fau.cold_push_consts, MAX_PUSH_CONST_FAUS);
++
+    for (uint32_t r = 0; r < repeat_count; r++) {
+       /* Each repeat owns its own contiguous block of total_count slots. */
+       uint64_t *repeat_faus = faus + r * shader->fau.total_count;
+@@ -52,15 +99,28 @@
+       /* After packing, the sysvals come first, followed by the user push
+        * constants. The ordering is encoded shader side, so don't re-order
+        * these loops. */
+-      BITSET_FOREACH_SET(w, shader->fau.used_sysvals, MAX_SYSVAL_FAUS) {
+-         if (w >= SYSVALS_COMMON_START && w < SYSVALS_COMMON_END)
+-            repeat_faus[fau_idx++] = common[w - SYSVALS_COMMON_START];
+-         else
+-            repeat_faus[fau_idx++] = sysvals[w];
++      if (shader->fau.has_runs) {
++         uint64_t *out = repeat_faus;
++         for (const struct panvk_fau_run *run = shader->fau.runs; run < sys_end; run++) {
++            const bool in_common =
++               run->src >= SYSVALS_COMMON_START && run->src < SYSVALS_COMMON_END;
++            memcpy(out, in_common ? common + run->src - SYSVALS_COMMON_START : sysvals + run->src,
++                   run->len * sizeof(*out));
++            out += run->len;
++         }
++         fau_idx = copy_runs(out, push_consts, sys_end, pc_end) - repeat_faus;
++      } else {
++         BITSET_FOREACH_SET(w, shader->fau.used_sysvals, MAX_SYSVAL_FAUS) {
++            if (w >= SYSVALS_COMMON_START && w < SYSVALS_COMMON_END)
++               repeat_faus[fau_idx++] = common[w - SYSVALS_COMMON_START];
++            else
++               repeat_faus[fau_idx++] = sysvals[w];
++         }
++
++         fau_idx += copy_set_words(repeat_faus + fau_idx, push_consts,
++                                   shader->fau.used_push_consts,
++                                   MAX_PUSH_CONST_FAUS);
+       }
+-
+-      BITSET_FOREACH_SET(w, shader->fau.used_push_consts, MAX_PUSH_CONST_FAUS)
+-         repeat_faus[fau_idx++] = push_consts[w];
+       assert(fau_idx <= shader->fau.total_count);
+ 
+       pan_fau_foreach_imm(fau, i) {
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -882,7 +882,7 @@
+        * we'll have to implement push constants in terms of both FAUs and global
+        * loads.
+        */
+-      .maxPushConstantsSize = 256,
++      .maxPushConstantsSize = MAX_PUSH_CONSTANTS_SIZE,
+       /* On our kernel drivers we're limited by the available memory rather
+        * than available allocations. This is better expressed through memory
+        * properties and budget queries, and by returning
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -50,7 +50,6 @@
+ #include "vk_shader.h"
+ #include "vk_util.h"
+ 
+-#define FAU_WORD_COUNT 64
+ 
+ struct panvk_lower_sysvals_context {
+    struct panvk_shader_variant *shader;
+@@ -627,6 +626,13 @@
+    return true;
+ }
+ 
++/* How often each vec4 of the push constants is read. */
++#define PUSH_CONST_VEC4S (MAX_PUSH_CONST_FAUS / 2)
++struct collect_push_constant_ctx {
++   struct panvk_shader_variant *shader;
++   uint32_t reads[PUSH_CONST_VEC4S];
++};
++
+ static bool
+ collect_push_constant(struct nir_builder *b, nir_intrinsic_instr *intr,
+                       void *data)
+@@ -634,7 +640,8 @@
+    if (intr->intrinsic != nir_intrinsic_load_push_constant)
+       return false;
+ 
+-   struct panvk_shader_variant *shader = data;
++   struct collect_push_constant_ctx *ctx = data;
++   struct panvk_shader_variant *shader = ctx->shader;
+    uint32_t base = nir_intrinsic_base(intr);
+    bool is_sysval = base >= SYSVALS_PUSH_CONST_BASE;
+    uint32_t offset, size;
+@@ -656,14 +663,57 @@
+       size = (intr->def.bit_size / 8) * intr->def.num_components;
+    }
+ 
+-   if (is_sysval)
++   if (is_sysval) {
+       shader_use_sysval_range(shader, offset, size);
+-   else
++   } else if (!nir_src_is_const(intr->src[0])) {
++      size = MIN2(size, MAX_PUSH_CONSTANTS_SIZE - offset);
++      BITSET_SET_RANGE(shader->fau.cold_push_consts, offset / FAU_WORD_SIZE,
++                       (offset + size - 1) / FAU_WORD_SIZE);
++   } else {
+       shader_use_push_const_range(shader, offset, size);
++      for (unsigned i = offset / 16; i <= (offset + size - 1) / 16; i++)
++         ctx->reads[i]++;
++   }
+ 
+    return true;
+ }
+ 
++/* The vec4s read the most stay in the FAU, the others move to memory. */
++static void
++spill_push_consts(struct collect_push_constant_ctx *ctx, unsigned capacity)
++{
++   struct panvk_shader_variant *shader = ctx->shader;
++   BITSET_DECLARE(all, MAX_PUSH_CONST_FAUS);
++
++   BITSET_COPY(all, shader->fau.used_push_consts);
++   BITSET_ZERO(shader->fau.used_push_consts);
++
++   unsigned used = 0;
++   while (true) {
++      unsigned best = 0;
++      for (unsigned i = 1; i < PUSH_CONST_VEC4S; i++) {
++         if (ctx->reads[i] > ctx->reads[best])
++            best = i;
++      }
++      if (!ctx->reads[best])
++         break;
++      ctx->reads[best] = 0;
++
++      const unsigned words = BITSET_TEST(all, best * 2) + BITSET_TEST(all, best * 2 + 1);
++      const bool fits = used + words <= capacity;
++      for (unsigned w = best * 2; w < best * 2 + 2; w++) {
++         if (!BITSET_TEST(all, w))
++            continue;
++         if (fits)
++            BITSET_SET(shader->fau.used_push_consts, w);
++         else
++            BITSET_SET(shader->fau.cold_push_consts, w);
++      }
++      if (fits)
++         used += words;
++   }
++}
++
+ static bool
+ move_push_constant(struct nir_builder *b, nir_intrinsic_instr *intr, void *data)
+ {
+@@ -679,7 +729,41 @@
+ 
+    b->cursor = nir_before_instr(&intr->instr);
+ 
+-   if (nir_src_is_const(intr->src[0])) {
++   bool cold = false;
++   if (!is_sysval) {
++      if (nir_src_is_const(intr->src[0])) {
++         unsigned offset = base + nir_src_as_uint(intr->src[0]);
++         unsigned size = (intr->def.bit_size / 8) * intr->def.num_components;
++         for (unsigned w = offset / FAU_WORD_SIZE; w <= (offset + size - 1) / FAU_WORD_SIZE; w++)
++            cold |= !BITSET_TEST(shader->fau.used_push_consts, w);
++      } else {
++         cold = true;
++      }
++   }
++
++   if (cold) {
++      nir_def *buf = nir_load_push_constant(
++         b, 1, 64,
++         nir_imm_int(b, shader_remapped_sysval_offset(
++                           shader, sysval_offset(common, push_uniforms))));
++      nir_def *addr;
++      if (nir_src_is_const(intr->src[0])) {
++         unsigned offset = base + nir_src_as_uint(intr->src[0]);
++         addr = nir_iadd_imm(b, buf, shader_cold_push_const_offset(shader, offset));
++      } else {
++         addr = nir_iadd(
++            b, buf,
++            nir_u2u64(b, nir_iadd_imm(b, intr->src[0].ssa,
++                                      shader_cold_push_const_offset(shader, base))));
++      }
++      unsigned align = MIN2(nir_combined_align(nir_intrinsic_align_mul(intr),
++                                               nir_intrinsic_align_offset(intr)),
++                            FAU_WORD_SIZE);
++      nir_def *value = nir_load_global(
++         b, intr->def.num_components, intr->def.bit_size, addr, .align_mul = align,
++         .access = ACCESS_NON_WRITEABLE | ACCESS_CAN_REORDER);
++      nir_def_replace(&intr->def, value);
++   } else if (nir_src_is_const(intr->src[0])) {
+       unsigned offset = base + nir_src_as_uint(intr->src[0]);
+ 
+       /* We place the sysvals first, and then comes the user push constants.
+@@ -723,6 +807,27 @@
+    return true;
+ }
+ 
++static bool
++fau_runs(struct panvk_shader_fau_info *fau, unsigned *n, unsigned set_idx,
++         const BITSET_WORD *set, unsigned bits)
++{
++   const unsigned first = *n;
++   for (unsigned w = 0; w < bits; w++) {
++      if (!BITSET_TEST(set, w))
++         continue;
++      if (*n > first && fau->runs[*n - 1].src + fau->runs[*n - 1].len == w &&
++          w != SYSVALS_COMMON_START && w != SYSVALS_COMMON_END) {
++         fau->runs[*n - 1].len++;
++         continue;
++      }
++      if (*n == PANVK_MAX_FAU_RUNS)
++         return false;
++      fau->runs[(*n)++] = (struct panvk_fau_run){.src = w, .len = 1};
++   }
++   fau->run_counts[set_idx] = *n - first;
++   return true;
++}
++
+ static void
+ lower_load_push_consts(nir_shader *nir, struct panvk_shader_variant *shader)
+ {
+@@ -761,8 +866,18 @@
+    }
+ 
+    progress = false;
++   struct collect_push_constant_ctx ctx = {.shader = shader};
+    NIR_PASS(progress, nir, nir_shader_intrinsics_pass, collect_push_constant,
+-            nir_metadata_all, shader);
++            nir_metadata_all, &ctx);
++
++   /* A few words are left for the immediates the compiler promotes. */
++   const unsigned capacity = FAU_WORD_COUNT - 4;
++   if (BITSET_COUNT(shader->fau.used_sysvals) + BITSET_COUNT(shader->fau.used_push_consts) >
++       capacity) {
++      shader_use_sysval(shader, common, push_uniforms);
++      spill_push_consts(&ctx, capacity - BITSET_COUNT(shader->fau.used_sysvals));
++   }
++   shader->fau.cold_count = BITSET_COUNT(shader->fau.cold_push_consts);
+ 
+    /* Some load_push_constant instructions might be eliminated after
+     * scalarization+dead-code-elimination. Since these pass happen in
+@@ -774,14 +889,18 @@
+     * blend constants are never loaded from the fragment shader, but might be
+     * needed in the blend shader. */
+    shader->fau.sysval_count = BITSET_COUNT(shader->fau.used_sysvals);
+-   /* 32 FAUs (256 bytes) are reserved for API push constants */
+-   assert(shader->fau.sysval_count <= FAU_WORD_COUNT - 32 &&
+-          "too many sysval FAUs");
++   assert(shader->fau.sysval_count <= capacity && "too many sysval FAUs");
+    shader->fau.total_count =
+       shader->fau.sysval_count + BITSET_COUNT(shader->fau.used_push_consts);
+    assert(shader->fau.total_count <= FAU_WORD_COUNT &&
+           "asking for more FAUs than the hardware has to offer");
+ 
++   unsigned nruns = 0;
++   shader->fau.has_runs =
++      fau_runs(&shader->fau, &nruns, 0, shader->fau.used_sysvals, MAX_SYSVAL_FAUS) &&
++      fau_runs(&shader->fau, &nruns, 1, shader->fau.used_push_consts, MAX_PUSH_CONST_FAUS) &&
++      fau_runs(&shader->fau, &nruns, 2, shader->fau.cold_push_consts, MAX_PUSH_CONST_FAUS);
++
+    if (!progress)
+       return;
+ 

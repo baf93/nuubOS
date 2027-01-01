@@ -1,0 +1,84 @@
+From: nuubOS
+Subject: [PATCH] panfrost: 16-bit colours with alpha in the low bit
+
+R5G5B5A1_UNORM_PACK16 and B5G5R5A1_UNORM_PACK16 had no hardware format: a
+texture of theirs got an empty one, the fragment job that read it stopped with
+IMPRECISE_FAULT and the rest of the picture was never drawn. Pocket Native
+(Nintendo 3DS) uses the first for the console's RGBA5551 textures without
+asking if it is there. Format table and writeback swizzle as in
+github.com/JimVulkan/mali-panvk (MIT).
+
+---
+--- a/src/panfrost/lib/pan_desc.c
++++ b/src/panfrost/lib/pan_desc.c
+@@ -23,6 +23,23 @@
+ /* Forward declaration — defined after pan_bytes_per_pixel_tib */
+ static unsigned pan_cbuf_bytes_per_pixel(const struct pan_fb_info *fb);
+ 
++/* The A1B5G5R5 writeback format names its channels by place (A in bit 0, R in
++ * the top bits), so the inverted format swizzle would move them a second time:
++ * R5G5B5A1_UNORM_PACK16 wants them as they are, B5G5R5A1_UNORM_PACK16 with R
++ * and B swapped. */
++static inline void
++rt_swizzle_a1_bgr5(enum pipe_format pfmt, unsigned char *swizzle)
++{
++   if (pfmt != PIPE_FORMAT_A1B5G5R5_UNORM && pfmt != PIPE_FORMAT_A1R5G5B5_UNORM)
++      return;
++
++   const bool bgr = pfmt == PIPE_FORMAT_A1R5G5B5_UNORM;
++   swizzle[0] = bgr ? PIPE_SWIZZLE_Z : PIPE_SWIZZLE_X;
++   swizzle[1] = PIPE_SWIZZLE_Y;
++   swizzle[2] = bgr ? PIPE_SWIZZLE_X : PIPE_SWIZZLE_Z;
++   swizzle[3] = PIPE_SWIZZLE_W;
++}
++
+ static enum mali_msaa
+ mali_sampling_mode(const struct pan_image_view *view)
+ {
+@@ -711,6 +728,7 @@
+       *internal = bfmt->internal;
+       *writeback = bfmt->writeback;
+       pan_invert_swizzle(desc->swizzle, swizzle);
++      rt_swizzle_a1_bgr5(pfmt, swizzle);
+    } else {
+       /* Construct RAW internal/writeback, where internal is
+        * specified logarithmically (round to next power-of-two).
+@@ -1706,6 +1724,7 @@
+          /* The swizzle for rendering is inverted from texturing */
+          unsigned char swizzle[4];
+          pan_invert_swizzle(desc->swizzle, swizzle);
++         rt_swizzle_a1_bgr5(rt->format, swizzle);
+          cfg.swizzle = pan_translate_swizzle_4(swizzle);
+ 
+          struct pan_blendable_format fmt =
+--- a/src/panfrost/lib/pan_format.c
++++ b/src/panfrost/lib/pan_format.c
+@@ -113,6 +113,10 @@
+       BFMT(B5G5R5A1_UNORM, R5G5B5A1),
+       BFMT(R5G5B5A1_UNORM, R5G5B5A1),
+       BFMT(B5G5R5X1_UNORM, R5G5B5A1),
++      /* R or B in the top bits, A in bit 0: blended as R5G5B5A1, written back
++       * as A1B5G5R5. */
++      BFMT2(A1B5G5R5_UNORM, R5G5B5A1, A1B5G5R5, 0),
++      BFMT2(A1R5G5B5_UNORM, R5G5B5A1, A1B5G5R5, 0),
+ 
+ #if PAN_ARCH >= 9
+       BFMT_FLOAT(R16_FLOAT, R16F),
+@@ -134,6 +138,7 @@
+ 
+ #define FLAGS_V_____ (_V)
+ #define FLAGS__T____ (_T)
++#define FLAGS__TR___ (_T | _R)
+ #define FLAGS_VTR___ (_V | _T | _R)
+ #define FLAGS_VTR_IB (_V | _T | _R | _I | _B)
+ #define FLAGS_VT____ (_V | _T)
+@@ -332,6 +337,9 @@
+    FMT(B5G5R5X1_UNORM,          RGB5_A1_UNORM,   BGR1, L, VT__IB),
+    FMT(R5G5B5A1_UNORM,          RGB5_A1_UNORM,   RGBA, L, VTR_IB),
+    FMT(B5G5R5A1_UNORM,          RGB5_A1_UNORM,   BGRA, L, VTR_IB),
++   /* VK_FORMAT_R5G5B5A1_UNORM_PACK16 and VK_FORMAT_B5G5R5A1_UNORM_PACK16 */
++   FMT(A1B5G5R5_UNORM,          A1_BGR5_UNORM,   RGBA, L, _TR___),
++   FMT(A1R5G5B5_UNORM,          A1_BGR5_UNORM,   BGRA, L, _TR___),
+    FMT(R10G10B10X2_UNORM,       RGB10_A2_UNORM,  RGB1, L, VTR_IB),
+    FMT(B10G10R10X2_UNORM,       RGB10_A2_UNORM,  BGR1, L, VTR_IB),
+    FMT(R10G10B10A2_UNORM,       RGB10_A2_UNORM,  RGBA, L, VTR_IB),
