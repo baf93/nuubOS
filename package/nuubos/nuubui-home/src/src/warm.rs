@@ -47,11 +47,24 @@ fn user_of(now: &str, last: &str, users: &[&str]) -> (String, bool) {
 }
 
 /* Home is up before the services (S05nuubos-ui-first): what needs one waits
- * for it while the system starts. Not on the UI's thread. */
+ * until it answers. "booting" goes away while the last services are still
+ * coming up (S47/S49 start in the background), so a few seconds more after it.
+ * Not on the UI's thread. */
 pub fn wait_for(socket: &str) {
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    if !std::path::Path::new("/run/nuubos/booting").exists() { return; }
-    while !std::path::Path::new(socket).exists() && std::time::Instant::now() < end {
+    use std::time::Duration;
+    let booting = || std::path::Path::new("/run/nuubos/booting").exists();
+    wait_answer(socket, booting, Duration::from_secs(20), Duration::from_secs(5));
+}
+
+fn wait_answer(socket: &str, booting: impl Fn() -> bool, most: std::time::Duration, after: std::time::Duration) -> bool {
+    use std::time::Instant;
+    let start = Instant::now();
+    let mut end = start + after;
+    loop {
+        if std::os::unix::net::UnixStream::connect(socket).is_ok() { return true; }
+        let now = Instant::now();
+        if booting() { end = now + after; }
+        if now >= end || now >= start + most { return false; }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
@@ -97,7 +110,7 @@ pub fn storage() {
 
 #[cfg(test)]
 mod tests {
-    use super::{card_awaited, library_of, on_userdata, start_files, theme_of, user_of};
+    use super::{avatar_of, card_awaited, keep_avatar_in, library_of, on_userdata, start_files, theme_of, user_of, wait_answer};
     #[test]
     fn a_launch_waits_for_the_games_card() {
         let (checking, ready) = ("SD2_SLOT=1\nSD2_STATE=checking\n", "SD2_SLOT=1\nSD2_STATE=ready\n");
@@ -108,6 +121,27 @@ mod tests {
         assert!(card_awaited(false, ready, away, true) && !card_awaited(false, ready, here, true));
         /* Another card, or none: told at once. */
         assert!(!card_awaited(true, ready, away, false) && !card_awaited(true, "SD2_STATE=empty\n", away, true));
+    }
+    /* A game opened right after the start was refused: its service came up a
+     * moment after "booting" was gone. */
+    #[test]
+    fn a_launch_waits_for_its_service() {
+        use std::{os::unix::net::UnixListener, thread, time::{Duration, Instant}};
+        let ms = Duration::from_millis;
+        let path = std::env::temp_dir().join(format!("nuubos-wait-{}", std::process::id()));
+        let socket = path.to_str().unwrap().to_owned();
+        let _ = std::fs::remove_file(&path);
+        assert!(!wait_answer(&socket, || false, ms(2000), ms(100)), "never there: told after a moment");
+        let start = Instant::now();
+        assert!(!wait_answer(&socket, || true, ms(300), ms(100)) && start.elapsed() >= ms(300), "the longest wait");
+        /* Left behind by a service that is gone: the file alone is not enough. */
+        drop(UnixListener::bind(&path).unwrap());
+        assert!(path.exists() && !wait_answer(&socket, || false, ms(2000), ms(100)));
+        std::fs::remove_file(&path).unwrap();
+        let late = { let path = path.clone(); thread::spawn(move || { thread::sleep(ms(300)); UnixListener::bind(path).unwrap() }) };
+        assert!(wait_answer(&socket, || false, ms(5000), ms(3000)), "after the start, still coming up");
+        drop(late.join().unwrap());
+        let _ = std::fs::remove_file(&path);
     }
     #[test]
     fn what_waits_for_the_card() {
@@ -131,6 +165,21 @@ mod tests {
         assert_eq!(theme_of("tokens=/t/x.conf\nname=A = B\n"), Some(("/t/x.conf".into(), "A = B".into())));
         assert_eq!(theme_of("name=A\n"), None);
         assert_eq!(theme_of("tokens=\nname=A\n"), None);
+    }
+    #[test]
+    fn an_own_avatar_has_a_copy() {
+        let dir = std::env::temp_dir().join(format!("nuubos-avatar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = || { let mut n: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect(); n.sort(); n };
+        assert_eq!(avatar_of("a-1", "/userdata/users/a-1/profile/avatars/me.png").as_deref(), Some("avatar-a-1.png"));
+        assert_eq!(avatar_of("a-1", "/usr/share/nuubos/avatars/1.png"), None); // the system's: there at once
+        assert_eq!(avatar_of("../x", "/userdata/me.png"), None);
+        /* Back to one of the system's, or another format: the old copy goes, other users' stay. */
+        for n in ["avatar-a.png", "avatar-b.jpg", "theme-a"] { std::fs::write(dir.join(n), n).unwrap(); }
+        keep_avatar_in(&dir, "a", "/usr/share/nuubos/avatars/1.png");
+        assert_eq!(names(), ["avatar-b.jpg", "theme-a"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn a_library_for_each_user() {
@@ -228,12 +277,56 @@ pub fn save_library(user: &str, block: &str) {
     if keep(folder, &name, block) { *last = block.to_owned(); }
 }
 
+/* A user's own picture (on USERDATA) has a copy here: waiting for the card with
+ * it held the first screen 0.6 s, whoever signed in (2027-01-02). */
+const AVATAR_MAX: u64 = 1 << 20;
+
+fn avatar_of(user: &str, path: &str) -> Option<String> {
+    /* The ending says the format. */
+    let ext = std::path::Path::new(path).extension()?.to_str()?;
+    (on_userdata(path) && ext.chars().all(|c| c.is_ascii_alphanumeric())).then(|| of_user("avatar", user))?.map(|n| format!("{n}.{ext}"))
+}
+
+/* The picture to read now: the copy only while the card is not there yet. */
+pub fn avatar(user: &str, path: &str) -> String {
+    let there = |f: &str| std::path::Path::new("/run/nuubos").join(f).exists();
+    if there("booting") && !there("storage/ready") {
+        if let Some(copy) = folder().zip(avatar_of(user, path)).map(|(f, n)| f.join(n)).filter(|c| c.exists()) {
+            return copy.to_string_lossy().into_owned();
+        }
+    }
+    path.to_owned()
+}
+
+/* Not on the UI's thread. Written only when it changed. */
+pub fn keep_avatar(user: &str, path: &str) {
+    let Some(folder) = folder() else { return };
+    if on_userdata(path) { storage(); }
+    keep_avatar_in(folder, user, path);
+}
+
+fn keep_avatar_in(folder: &std::path::Path, user: &str, path: &str) {
+    let now = avatar_of(user, path);
+    for f in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        if avatar_user(&name) == Some(user) && Some(&name) != now.as_ref() { let _ = std::fs::remove_file(f.path()); }
+    }
+    let Some(name) = now else { return };
+    if std::fs::metadata(path).map_or(true, |m| m.len() > AVATAR_MAX) { return; }
+    let Ok(picture) = std::fs::read(path) else { return };
+    let (file, tmp) = (folder.join(&name), folder.join("avatar.tmp"));
+    if std::fs::read(&file).is_ok_and(|b| b == picture) { return; }
+    if std::fs::write(&tmp, picture).and_then(|_| std::fs::rename(&tmp, &file)).is_err() { let _ = std::fs::remove_file(&tmp); }
+}
+
+fn avatar_user(name: &str) -> Option<&str> { name.strip_prefix("avatar-")?.split('.').next() }
+
 /* Users who are no longer there. */
 pub fn forget_others(users: &[&str]) {
     let Some(folder) = folder() else { return };
     for f in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = f.file_name();
         let name = name.to_string_lossy();
-        if name == "library" || name == "home.qoi" || name.strip_prefix("library-").or(name.strip_prefix("covers-")).or(name.strip_prefix("theme-")).is_some_and(|u| !users.contains(&u)) { let _ = std::fs::remove_file(f.path()); }
+        if name == "library" || name == "home.qoi" || name.strip_prefix("library-").or(name.strip_prefix("covers-")).or(name.strip_prefix("theme-")).or(avatar_user(&name)).is_some_and(|u| !users.contains(&u)) { let _ = std::fs::remove_file(f.path()); }
     }
 }

@@ -4260,7 +4260,8 @@ struct PortState {
     running: bool,
     /* PortMaster's own interface, not a port */
     portmaster: bool,
-    /* A PortMaster port: its pads have the guide button (Game Menu row) */
+    /* A PortMaster port, or an emulator with a menu of its own (Pocket
+     * Native): its pads have the guide button (Game Menu row) */
     game_menu: bool,
     menu_key: bool,
 }
@@ -4270,7 +4271,7 @@ fn port_state_from(reply: &str) -> PortState {
     PortState {
         running,
         portmaster: running && reply.lines().any(|line| line == "session=portmaster"),
-        game_menu: running && reply.lines().any(|line| line == "session=port"),
+        game_menu: running && reply.lines().any(|line| line == "game_menu=1"),
         menu_key: reply.lines().any(|line| line == "menu_key=1"),
     }
 }
@@ -7653,7 +7654,17 @@ pub fn start_inside(card: std::os::fd::OwnedFd) {
 
 #[cfg(test)]
 mod tests {
-    use super::{context_takes_switch_user, power_press_of, PowerPress};
+    use super::{context_takes_switch_user, port_state_from, power_press_of, PowerPress};
+    /* Pocket Native's own menu was out of reach without sticks (report
+     * 2027-01-01): an emulator that has one gets a port's rows. */
+    #[test]
+    fn game_menu_rows() {
+        let state = |s: &str| port_state_from(&format!("state=running\n{s}end=1\n"));
+        assert!(state("session=port\ngame_menu=1\nmenu_key=1\n").menu_key);
+        assert!(state("session=emulator\ngame_menu=1\n").game_menu && !state("session=emulator\ngame_menu=0\n").game_menu);
+        assert!(!state("session=app\ngame_menu=0\n").game_menu && !port_state_from("state=idle\ngame_menu=1\n").game_menu);
+        assert!(state("session=portmaster\ngame_menu=0\n").portmaster);
+    }
     #[test]
     fn switch_user_on_every_page() {
         for c in ["home\n", "settings", "koreader", "portmaster", "moonlight", "steamlink", "netplay"] {

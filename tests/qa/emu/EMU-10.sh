@@ -1,12 +1,13 @@
 # title: Nintendo 3DS through Pocket Native: nuubOS's emulator definition, a user-built game launches in the ports sandbox with the game's Video Driver, commit-first swap and the profile's folders, quits clean (QA profile)
 # level: nightly
 # layer: D
-# needs: qa-profile
+# needs: qa-profile qa-sock
 # covers: system:3ds
 # timeout: 300
 # 2026-12-22 (open-items 4.13). Pocket Native is never shipped: the launch
 # part runs only when the console has a game the user built with the kit
 # (roms/3ds/<kit folder>/<Game>.sh); the static part always runs.
+qa_needs qa-sock
 qa_require_idle
 portsd_idle() { remote 'nuubos-portsctl status' | grep -qx state=idle; }
 no_engine() { ! remote 'pidof pocket-native' >/dev/null; }
@@ -36,6 +37,17 @@ check "an emulator session of portsd" has "$st" '^session=emulator$'
 check "its emulator is Pocket Native" has "$st" '^session_app=user_pocketnative$'
 check "play time for the game" has "$st" "^session_game=$game\$"
 check "emud stays idle" qa_idle
+# Its own menu without sticks (Discord, 2027-01-01): the rows a port has.
+check "Game Menu offered (GAME_MENU=1)" has "$st" '^game_menu=1$'
+pads() { qsock inputd STATUS | kv menu_key; }
+wait_key() { local i; for i in $(seq 1 10); do [ "$(pads)" = "$1" ] && return 0; sleep 0.5; done; return 1; }
+was="$(printf '%s\n' "$st" | kv menu_key)"
+check "Hold Menu for Quick Menu on" test "$(qsock portsd 'MENU_KEY\t1')" = OK
+check "Menu is the game's" wait_key game
+check "and off" test "$(qsock portsd 'MENU_KEY\t0')" = OK
+check "Menu is the Quick Menu's" wait_key system
+[ "$was" = 1 ] && qsock portsd 'MENU_KEY\t1' >/dev/null
+check "the Game Menu row's press is taken" test "$(qsock portsd GAME_MENU)" = OK
 envs="$(remote 'p=$(pidof pocket-native); tr "\0" "\n" < /proc/$p/environ')"
 check "commit-first swap in its env" has "$envs" '^NUUBOS_SWAP_WAIT_AFTER=1$'
 check "the game's Video Driver in its env" has "$envs" '^NUUBOS_VIDEO=gl$'

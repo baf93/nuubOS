@@ -49,6 +49,7 @@ start() {
     return 1
 }
 check "test port runs and sees a controller" start || { qa_log "$(remote "cat '$log'; tail -5 /run/nuubos/ports.log" 2>&1)"; qa_done; }
+check "a port has the Game Menu row" test "$(ps game_menu)" = 1
 check "at first Menu is the Quick Menu's (menu_key=0)" test "$(ps menu_key)" = 0
 press 100
 check "a press opens the Quick Menu" wait_for 1 in_menu menu_open

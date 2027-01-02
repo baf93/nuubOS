@@ -508,6 +508,8 @@ fn round_avatar(src:&Image)->Option<Image>{
     Some(Image::from_rgba8_premultiplied(out))
 }
 fn avatar_image(p:&str)->Image{if p.is_empty(){return Image::default();}warm::reach(p);let img=Image::load_from_path(Path::new(p)).unwrap_or_default();round_avatar(&img).unwrap_or(img)}
+/* A picture of the user's own is on USERDATA, which a start reaches late. */
+fn user_avatar(u: &UEntry) -> Image { avatar_image(&warm::avatar(&u.id, &u.path)) }
 fn parse_users(r:&str)->USnap{let mut o=USnap{mode:"select".into(),setup:true,..Default::default()};for l in r.lines(){if let Some(v)=l.strip_prefix("active="){o.active=v.into();}else if let Some(v)=l.strip_prefix("login_mode="){o.mode=v.into();}else if let Some(v)=l.strip_prefix("default_user="){o.default_user=v.into();}else if let Some(v)=l.strip_prefix("last_user="){o.last_user=v.into();}else if let Some(v)=l.strip_prefix("setup_complete="){o.setup=v!="0";}else if let Some(v)=l.strip_prefix("selection_required="){o.selection=v=="1";}else if let Some(v)=l.strip_prefix("switch_requested="){o.switch_requested=v=="1";}else if let Some(v)=l.strip_prefix("user="){let f:Vec<&str>=v.split('\t').collect();if f.len()>=6{o.users.push(UEntry{id:f[0].into(),name:f[1].into(),spec:f[2].into(),path:f[3].into(),active:f[4]=="1",default_user:f[5]=="1"});}}}o}
 /* Who uses the console, or that it still has to be set up, is known: from the
  * kept block or from usersd. */
@@ -531,7 +533,7 @@ fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
         name:u.name.clone().into(),
         avatar_spec:u.spec.clone().into(),
         avatar_path:u.path.clone().into(),
-        avatar:avatar_image(&u.path),
+        avatar:user_avatar(u),
         active:u.active,
         default_user:u.default_user
     }).collect();
@@ -557,7 +559,7 @@ fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
 
     if let Some(a)=s.users.iter().find(|u|u.id==s.active){
         ui.set_current_user_name(a.name.clone().into());
-        ui.set_current_user_avatar(avatar_image(&a.path));
+        ui.set_current_user_avatar(user_avatar(a));
         ui.set_current_user_avatar_available(!a.path.is_empty());
         if ui.get_profile_edit_user_id().as_str().is_empty()
             || ui.get_profile_edit_user_id().as_str()==a.id
@@ -565,7 +567,7 @@ fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
             ui.set_profile_edit_user_id(a.id.clone().into());
             ui.set_profile_edit_name(a.name.clone().into());
             ui.set_profile_edit_avatar_spec(a.spec.clone().into());
-            ui.set_profile_edit_avatar(avatar_image(&a.path));
+            ui.set_profile_edit_avatar(user_avatar(a));
         }
     } else {
         ui.set_current_user_avatar(Image::default());
@@ -577,7 +579,7 @@ fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
         if let Some(u)=s.users.iter().find(|u|u.id==edit){
             ui.set_profile_edit_name(u.name.clone().into());
             ui.set_profile_edit_avatar_spec(u.spec.clone().into());
-            ui.set_profile_edit_avatar(avatar_image(&u.path));
+            ui.set_profile_edit_avatar(user_avatar(u));
         }
     }
 
@@ -617,7 +619,7 @@ fn apply_users(ui:&HomeWindow,s:&USnap,picker:&Arc<AtomicBool>){
     ui.set_user_picker_open(open);
 }
 fn refresh_users(ui:&HomeWindow,p:&Arc<AtomicBool>){if let Ok(r)=users_command("STATUS"){apply_users(ui,&parse_users(&r),p);}}
-fn start_users_listener(ui:&HomeWindow,picker:Arc<AtomicBool>){let weak=ui.as_weak();thread::spawn(move||loop{match UnixStream::connect(USERS_SOCKET){Ok(mut x)=>{if x.write_all(b"SUBSCRIBE\n").is_err(){thread::sleep(Duration::from_millis(500));continue;}let mut b=String::new();for l in BufReader::new(x).lines(){let Ok(l)=l else{break};b.push_str(&l);b.push('\n');if l=="end=1"{let snap=parse_users(&b);warm::save("users",&b);if !snap.users.is_empty(){warm::forget_others(&snap.users.iter().map(|u|u.id.as_str()).collect::<Vec<_>>());}b.clear();let w=weak.clone();let p=picker.clone();let _=slint::invoke_from_event_loop(move||if let Some(ui)=w.upgrade(){apply_users(&ui,&snap,&p);});}}}Err(_)=>thread::sleep(Duration::from_millis(500))}});}
+fn start_users_listener(ui:&HomeWindow,picker:Arc<AtomicBool>){let weak=ui.as_weak();thread::spawn(move||loop{match UnixStream::connect(USERS_SOCKET){Ok(mut x)=>{if x.write_all(b"SUBSCRIBE\n").is_err(){thread::sleep(Duration::from_millis(500));continue;}let mut b=String::new();for l in BufReader::new(x).lines(){let Ok(l)=l else{break};b.push_str(&l);b.push('\n');if l=="end=1"{let snap=parse_users(&b);warm::save("users",&b);for u in &snap.users{warm::keep_avatar(&u.id,&u.path);}if !snap.users.is_empty(){warm::forget_others(&snap.users.iter().map(|u|u.id.as_str()).collect::<Vec<_>>());}b.clear();let w=weak.clone();let p=picker.clone();let _=slint::invoke_from_event_loop(move||if let Some(ui)=w.upgrade(){apply_users(&ui,&snap,&p);});}}}Err(_)=>thread::sleep(Duration::from_millis(500))}});}
 fn parse_regional(r:&str)->RSnap{let mut o=RSnap{timezone:"UTC".into(),auto_time:true,keyboard:"us".into(),last_sync:0,local_date:"---- -- --".into(),local_time:"--:--".into()};for l in r.lines(){let Some((k,v))=l.split_once('=') else{continue};match k{"timezone"=>o.timezone=v.into(),"automatic_time"=>o.auto_time=v=="1","keyboard_layout"=>o.keyboard=v.into(),"last_sync"=>o.last_sync=v.parse().unwrap_or(0),"local_date"=>o.local_date=v.into(),"local_time"=>o.local_time=v.into(),_=>{}}}o}
 fn keyboard_label(c:&str)->&'static str{match c{"uk"=>"English (UK)","it"=>"Italiano","fr"=>"Français","de"=>"Deutsch","es"=>"Español","pt-latin1"=>"Português",_=>"English (US)"}}fn virtual_layout(c:&str)->&'static str{match c{"fr"=>"azerty","de"=>"qwertz",_=>"qwerty"}}
 fn apply_regional(ui:&HomeWindow,s:&RSnap){ui.set_timezone(s.timezone.clone().into());ui.set_automatic_time(s.auto_time);ui.set_manual_date_label(datetime::date_label(ui,&s.local_date).into());ui.set_manual_time_label(s.local_time.clone().into());ui.set_keyboard_layout_code(s.keyboard.clone().into());ui.set_keyboard_layout_label(keyboard_label(&s.keyboard).into());ui.set_keyboard_layout(virtual_layout(&s.keyboard).into());ui.set_last_time_sync_label(if s.last_sync>0{tr(ui,299,"Time synchronized").into()}else{tr(ui,302,"Never").into()});}

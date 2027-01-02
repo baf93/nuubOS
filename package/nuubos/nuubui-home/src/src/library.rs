@@ -2231,6 +2231,8 @@ fn send_launch(ui: &HomeWindow, id: &str, mode: &str) {
     let weak = ui.as_weak();
     thread::spawn(move || {
         crate::warm::wait_for(if port { PORTS_SOCKET } else { EMULATION_SOCKET });
+        /* Both ask libraryd what the game is, and it may be the last one up. */
+        crate::warm::wait_for(LIBRARY_SOCKET);
         crate::warm::wait_for_card(on_card);
         let reply = if port { ports_command(&command) } else { emulation_command(&command) };
         let reason = match reply {
@@ -2277,6 +2279,7 @@ fn launch_external_app(ui: &HomeWindow, id: String) {
     let weak = ui.as_weak();
     thread::spawn(move || {
         crate::warm::wait_for(PORTS_SOCKET);
+        crate::warm::wait_for(LIBRARY_SOCKET);
         let reason = match ports_command(&format!("LAUNCH_APP\t{id}")) {
             Ok(reply) if reply.trim() == "OK" => return,
             Ok(reply) => reply.trim().strip_prefix("ERR ").unwrap_or("").to_owned(),

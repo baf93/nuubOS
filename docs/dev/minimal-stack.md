@@ -528,8 +528,12 @@ add 1.58 before Linux with Fast Startup:
   the cached block, which is of the last session. Another user than the cached
   library's: the splash stays until libraryd answers.
 - Games and applications started before their service is there wait for it on
-  their loading screen (`warm::wait_for`, only while `/run/nuubos/booting` exists,
-  20 s at most).
+  their loading screen (`warm::wait_for`): until it answers (a connection, not the
+  socket's file), 20 s at most and 5 s after `/run/nuubos/booting` is gone. S50
+  removes that file while S47/S49 services are still coming up in the background:
+  measured 2027-01-02 on the CubeXX, `booting` gone at 5.6 s, emud at 5.4-6.1,
+  libraryd at up to 7.2. A launch waits for libraryd too: emud and portsd ask it
+  what the game is and refuse at once without it ("The game could not be started").
 - The program compressed (EROFS since 2026-12-25, `nuubui-home.erofs`, no loop device): `/usr/lib/nuubos/nuubui-home.sqfs` (post-build.sh, zstd,
   64 KiB blocks: 23.1 -> 9.4 MB), loop-mounted by `nuubos-ui-direct binary`. Unlike
   the copy unpacked to RAM of the prototype its pages can be dropped. A plain
@@ -592,6 +596,11 @@ PROGRAM P > order.ld` and `order.py libraries NM PROGRAM P > libraries.hot`.
   written only when they change): USERDATA answers late. Since RC2 `kept_wait()`
   writes them 1 s after a change (8 s while starting) and `whole()` never a partial file: a
   start without them took 0.55 s more (the 2.67 s of BOOT-7 after the RC1 update).
+- A user's own picture (profile avatar, on USERDATA): Home waited for the card to
+  show it, 0.6 s, whoever signed in (every user's picture is loaded). Found 2027-01-02
+  on the CubeXX: BOOT-7 2.6-2.7 s since a user had one. A copy of up to 1 MB is kept on
+  STATE (`avatar-<user>.<ext>`, `warm::keep_avatar`, written only when it changes) and
+  read only until the card is there.
 - The kernel's text console lit the display before the root was mounted, 0.2 s:
   `fbcon=map:1`. `nuubos-splash` lights it, beside Home's start.
 - fontconfig, 0.25 s in the display's opening: its files are read ahead.

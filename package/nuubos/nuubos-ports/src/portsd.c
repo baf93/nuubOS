@@ -81,7 +81,9 @@
  * (emu_load()). A 7th field is the game's Video Driver (gl|vulkan, empty =
  * the emulator's own), NUUBOS_VIDEO. nuubOS-defined emulators
  * (/usr/share/nuubos/emulators/<id>, e.g. Pocket Native for 3DS) work the
- * same with their folder read-only at /app.
+ * same with their folder read-only at /app. GAME_MENU=1 in the manifest: the
+ * emulator has a menu of its own on the guide button, so its session gets
+ * what a port has (GAME_MENU, MENU_KEY; game_menu=1 in the snapshot).
  *
  * Protocol (/run/nuubos/portsd.sock, one command per line, tab separated
  * arguments): STATUS and SUBSCRIBE return the snapshot (SUBSCRIBE pushes a
@@ -348,6 +350,7 @@ struct session {
 	char port[256];     /* script name of the port */
 	char game[17];      /* its library game id, "" for LAUNCH by name */
 	bool paused;
+	bool game_menu;     /* it has a menu of its own on the guide button */
 	bool menu_key;      /* the Menu button is the port's (MENU_KEY) */
 	bool user_quit;
 	long long kill_ms;  /* cgroup.kill after SIGTERM, 0 when none */
@@ -377,6 +380,7 @@ struct ext_app {
 	/* A user emulator (LAUNCH_EMULATOR): the game and emud's folders. */
 	bool emulator;
 	bool builtin;         /* its manifest is nuubOS's (SYS_EMULATORS_DIR) */
+	bool game_menu;       /* GAME_MENU=1: its own menu on the guide button */
 	char video[8];        /* "gl", "vulkan" or "" (the emulator's own), NUUBOS_VIDEO */
 	char system[64];
 	char game_dir[PATH_MAX];       /* the game file's folder, at /game */
@@ -985,6 +989,7 @@ static char *build_status(size_t *len_out)
 	APPEND("session_port=%s\n", session.state == SESSION_IDLE ? "" : session.port);
 	APPEND("session_game=%s\n", session.state == SESSION_IDLE ? "" : session.game);
 	APPEND("paused=%d\n", session.paused ? 1 : 0);
+	APPEND("game_menu=%d\n", session.state != SESSION_IDLE && session.game_menu ? 1 : 0);
 	APPEND("menu_key=%d\n", session.state != SESSION_IDLE && session.menu_key ? 1 : 0);
 	APPEND("portmaster=%s\n", pm_version[0] ? "installed" : "absent");
 	APPEND("portmaster_version=%s\n", pm_version);
@@ -1167,8 +1172,9 @@ static int connect_socket(const char *path, int timeout_ms)
  * guide: PortMaster's sessions get pads with the guide button (BTN_MODE,
  * "GAMEPADS ON menu"; mod_nuubOS.txt maps it), which the Quick Menu's
  * Game Menu row taps (GAME_MENU): the physical Menu button stays the
- * Quick Menu's (user decision 2026-12-23). Emulators and apps keep the
- * pads without it (it renumbers L3/R3 in SDL's button order). */
+ * Quick Menu's (user decision 2026-12-23). Apps and emulators keep
+ * the pads without it (it renumbers L3/R3 in SDL's button order), except an
+ * emulator that asks for it (GAME_MENU=1). */
 static bool input_guide;
 
 static int input_gamepads_on(bool guide)
@@ -2381,6 +2387,7 @@ static const char *launch_session(const char *port)
 	}
 	session.portmaster = port == NULL;
 	copy_text(session.port, sizeof(session.port), port ? port : "");
+	session.game_menu = port != NULL;
 	session.menu_key = port && menu_key_get(port);
 	if (session.menu_key)
 		input_menu_key();
@@ -2569,6 +2576,8 @@ static const char *emu_load(const char *id, const char *system, const char *cont
 			copy_text(exec, sizeof(exec), eq);
 		else if (!strcmp(line, "SYSTEMS"))
 			copy_text(systems, sizeof(systems), eq);
+		else if (!strcmp(line, "GAME_MENU"))
+			a->game_menu = !strcmp(eq, "1");
 	}
 	fclose(fp);
 	for (word = strtok_r(systems, ", ", &save); word; word = strtok_r(NULL, ", ", &save))
@@ -2669,7 +2678,7 @@ static const char *start_app_session(void)
 	slot = free_job();
 	if (slot < 0)
 		return "busy";
-	session.input_fd = input_gamepads_on(false);
+	session.input_fd = input_gamepads_on(app_run.game_menu);
 	if (session.input_fd < 0)
 		log_msg("portsd: inputd game gamepads unavailable");
 	battery_refresh();
@@ -2727,6 +2736,10 @@ static const char *start_app_session(void)
 	snprintf(label, sizeof(label), "%s%s", app_run.emulator ? "user_" : "", app_run.id);
 	copy_text(session.app, sizeof(session.app), label);
 	session.emulator = app_run.emulator;
+	session.game_menu = app_run.game_menu;
+	session.menu_key = session.game_menu && menu_key_get(session.app);
+	if (session.menu_key)
+		input_menu_key();
 	log_msg("portsd: session %s %s pid=%d", app_run.emulator ? "emulator" : "app", app_run.id, (int)pid);
 	return NULL;
 }
@@ -3724,11 +3737,11 @@ static void handle_command(struct client *c, char *line)
 		/* The running port's Menu button: 1 a short press is the game's
 		 * own menu button and holding opens the Quick Menu, 0 the Quick
 		 * Menu as everywhere. Kept for the port, on its card. */
-		if (session.state != SESSION_RUNNING || !session.port[0]) {
+		if (session.state != SESSION_RUNNING || !session.game_menu) {
 			reply(c, "ERR no-session\n");
 			return;
 		}
-		if (menu_key_set(session.port, args[0][0] == '1') != 0) {
+		if (menu_key_set(session.port[0] ? session.port : session.app, args[0][0] == '1') != 0) {
 			reply(c, "ERR write\n");
 			return;
 		}
