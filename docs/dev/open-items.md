@@ -320,4 +320,5 @@ Later (third nightly or after): #48 list view, #49 fresh start, list name separa
 - ARQ emulators (user, 2027-01-01: in the stable, never the default): 22 packages, see `package/libretro/README.md` and emulation.md. For 1.2, with new systems of their own: arqJAG (Jaguar), arq3DO, arqAVR (Arduboy, Uzebox), arqWASM, arqMDL (Sega Model 1-3).
 - Website with the stable: the ARQ emulators in the Systems pages and, in simple steps, how to choose another emulator for a game.
 - Coverage (COV-1): arqCMDR, arqNEO, arqPALM and arqSAT have no free test game, like vice/neocd/mu; in debt.txt since 2027-01-01 (maintainer's decision); arqPALM was never run.
-- Lines at the wake on the RG35XX SP (Lucien): kernel 0143 (platform.md), to be confirmed on that console.
+- Lines at the wake on the RG35XX SP (Lucien): kernel 0143 (platform.md), CONFIRMED by Lucien on that console 2027-01-02 (repeated lid and power key sleeps, no lines).
+- Turned on with the lid closed, the RG35XX SP stayed on at Home (Lucien, 2027-01-02): DONE in nuubos-systemd (system.md "Lid"), host test `lid-start.sh`; to try on a console with a virtual lid, then by Lucien.

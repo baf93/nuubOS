@@ -125,6 +125,8 @@ struct runtime_state {
     bool lid_closed;
     bool lid_music;             /* lid closed with music playing: screen off, awake */
     long long lid_music_quiet_ms; /* since when nothing plays (0 = playing) */
+    bool lid_start;             /* started with the lid closed: lid_start_tick() */
+    long long lid_start_ms;     /* since when Home is there (0 = not yet) */
 
     bool notifications_ready;
 };
@@ -950,6 +952,8 @@ static bool set_wake_alarm(long long seconds)
  */
 #define MEDIA_PLAYING "/run/nuubos/media-playing"
 #define LID_SCREEN_OFF "/run/nuubos/lid-screen-off"
+#define UI_READY "/run/nuubos/ui-ready"
+#define LID_START_MS 3000
 #define LID_MUSIC_QUIET_MS 3000LL
 #define LID_MUSIC_POLL_MS 1000
 
@@ -1033,6 +1037,30 @@ static void lid_music_tick(struct runtime_state *st)
         return;
     /* enter_sleep_mode clears lid music and wakes with the screen on. */
     lid_sleep(st);
+}
+
+/* Started with the lid closed (the power key pressed in a bag): no lid event
+ * ever comes, so the console stayed on. Once Home has been there for
+ * LID_START_MS it does what closing the lid does; opened before, nothing. */
+static void lid_start_tick(struct runtime_state *st)
+{
+    if (!st->lid_start)
+        return;
+    refresh_lid(st);
+    if (!st->lid_closed || st->idle_stage != IDLE_ACTIVE) {
+        st->lid_start = false;
+        return;
+    }
+    if (!st->lid_start_ms) {
+        if (access(UI_READY, F_OK) == 0)
+            st->lid_start_ms = boottime_ms();
+        return;
+    }
+    if (boottime_ms() - st->lid_start_ms < LID_START_MS)
+        return;
+    st->lid_start = false;
+    st->lid_closed = false; /* lid_policy() reads it as just closed */
+    lid_policy(st);
 }
 
 static void lid_sleep(struct runtime_state *st)
@@ -1935,7 +1963,7 @@ static int next_policy_timeout_ms(const struct runtime_state *st)
 
     if (st->idle_stage == IDLE_ACTIVE && st->cfg.sleep_after_min > 0)
         target = timeout_ms(st->cfg.sleep_after_min);
-    if (st->lid_music)
+    if (st->lid_music || st->lid_start)
         timeout = LID_MUSIC_POLL_MS;
 
     if (target >= 0) {
@@ -1989,6 +2017,8 @@ int main(void)
     st.last_sleep_elapsed_ms=0;
     st.lid_closed=false;
     st.lid_fd=open_lid_switch(&st.lid_closed);
+    st.lid_start=st.lid_closed;
+    st.lid_start_ms=0;
     lighting_wake(); /* Lights back on if a previous instance died asleep (no-op when awake). */
     refresh_battery(&st);
     (void)steer_hdmi_5v(&st);
@@ -2022,6 +2052,7 @@ int main(void)
         if(rc<0){if(errno==EINTR)continue;break;}
         /* Every wake, not only timeouts: other sockets may keep poll busy. */
         lid_music_tick(&st);
+        lid_start_tick(&st);
         if(st.hdmi_look_ms && boottime_ms()>=st.hdmi_look_ms){
             hdmi_look(&st);
             (void)steer_hdmi_5v(&st);
