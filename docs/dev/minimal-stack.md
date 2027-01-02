@@ -857,3 +857,9 @@ unpack + all patches, for every file they touch.
   keyboard focus, and the seat announced a keyboard only with one attached.
   `gameinput.c` always announces it. Tests: `tests/screen.sh`, PORT-3.
 - The short green flash at the start of the CubeXX: fixed 2026-12-28 (open-items.md).
+
+## Left on labwc by charging (2027-01-02, user's CubeXX on 1.1.0-rc.3+)
+
+- Seen as "the start has become slow" with Fast Startup on: labwc was running, `/state/recovery/ui-direct-tries` was 2. `nuubos-first` counted the start (`prepare_home`) before asking whether the charger had switched the console on, so each charge from off left a failed start behind; the second one meant labwc for good. In 1.1.0-rc.1 to rc.3.
+- Now the charger is asked first (`only_charging`, host test `first.sh`), and an update that is kept clears the count (`nuubos-update-apply confirm`, `update.sh`), which also frees the consoles already left there. By hand: `nuubos-ui-direct on`.
+- First thing to look at for a slow start: `nuubos-ui-direct status` (`tries=2`) and `pidof labwc`.

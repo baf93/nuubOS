@@ -487,6 +487,13 @@ static const char *program(void)
 	return IMAGE_FOLDER "/nuubui-home";
 }
 
+static int only_charging(void)
+{
+	if (*root)
+		return getenv("NUUBOS_TEST_CHARGING") != NULL;
+	return maybe_charger() && system("/usr/bin/nuubos-charge --check >/dev/null 2>&1") != 0;
+}
+
 /* What nuubos-ui-direct run does before nuubUI. */
 static int prepare_home(void)
 {
@@ -703,9 +710,12 @@ static int first(void)
 		write_text(governor, "performance");
 	seed_random();
 	binary = program();
-	prepared = prepare_home() == 0;
-	if (!*root && maybe_charger() && system("/usr/bin/nuubos-charge --check >/dev/null 2>&1"))
+	/* Before the start is counted: charging is not a start that failed. Two
+	 * of them left the console on labwc, the slow start, for good (1.1.0-rc.3,
+	 * user 2027-01-02). */
+	if (only_charging())
 		return 1;
+	prepared = prepare_home() == 0;
 	mkdir(at("/run/nuubos/user"), 0755);
 	if (*user && write_text("/run/nuubos/user/active", user))
 		return 1;

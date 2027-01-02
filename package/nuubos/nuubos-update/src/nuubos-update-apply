@@ -391,6 +391,9 @@ confirm()
         write_slot_cfg "$running" none 0 || { echo "ERR boot"; return 1; }
         state_clear trying
         state_set result ok
+        # A new version gets Home's quick start again, whatever the old one
+        # counted (nuubos-ui-direct: two failed starts, labwc for good).
+        rm -f "$R/state/recovery/ui-direct-tries"
         state_set announce installed
         rm -f "$UPDATE_DIR/payload" "$UPDATE_DIR/payload.part" "$UPDATE_DIR/payload.part.clean"
         sync

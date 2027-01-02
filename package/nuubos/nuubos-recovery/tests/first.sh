@@ -33,6 +33,9 @@ new AUTO $A; echo a > "$T/r/state/update/trying"; ck "update on trial" "$(go)" n
 new AUTO $A; mkdir -p "$T/r/var/lib/nuubos-update"; : > "$T/r/var/lib/nuubos-update/restoring"; ck "rollback" "$(go)" no
 new AUTO $A; echo 1 > "$T/r/state/recovery/ui-direct-tries"; ck "one failed start" "$(go)" yes
 new AUTO $A; echo 2 > "$T/r/state/recovery/ui-direct-tries"; ck "two failed starts" "$(go)" no
+# Switched on by the charger, only to charge: not a start, however often.
+new AUTO $A; for i in 1 2 3; do ck "charging $i" "$(NUUBOS_TEST_CHARGING=1 go)" no; done
+ck "charging is not a failed start" "$(cat "$T/r/state/recovery/ui-direct-tries" 2>/dev/null)" ""; ck "and Home after it" "$(go)" yes
 new AUTO $A; : > "$T/r/state/ui-labwc"; ck "labwc" "$(go)" no
 new AUTO $A; echo "root=/dev/sda1" > "$T/r/proc/cmdline"; ck "other disk" "$(go)" no
 # e2fsck has work to do: the usual way.

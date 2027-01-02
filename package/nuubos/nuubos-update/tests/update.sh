@@ -181,8 +181,10 @@ echo "root=/dev/mmcblk0p5 nuubos.slot=b rootwait" > "$T/cmdline"
 echo migrated > "$R/state/settings"
 A boot
 ck "trial boot keeps STATE" '[ "$(cat "$R/state/settings")" = migrated ] && A status | grep -q "trying=b"'
+mkdir -p "$R/state/recovery"; echo 2 > "$R/state/recovery/ui-direct-tries"
 ck "confirm keeps B" '[ "$(A confirm)" = OK ] && grep -qx "nuubos_slot=b" "$T/boot/nuubos-slot.cfg" && grep -qx "nuubos_try=none" "$T/boot/nuubos-slot.cfg" && A status | grep -q "result=ok" && [ ! -f "$U/payload" ]'
 ck "installed announced once" 'grep -qx "post update.result update.installed version=0.5" "$T/notified.log" && [ "$(wc -l < "$T/notified.log")" = 1 ]'
+ck "a kept update gives the quick start back" '[ ! -e "$R/state/recovery/ui-direct-tries" ]'
 ck "confirm again is a no-op" '[ "$(A confirm)" = OK ] && [ "$(wc -l < "$T/notified.log")" = 1 ]'
 # Bootloader: written to SD1 (a file here, behind p1-like data) by confirm
 # when it differs, never past its own bytes, not with a low battery.
