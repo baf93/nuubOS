@@ -322,4 +322,9 @@ Later (third nightly or after): #48 list view, #49 fresh start, list name separa
 - Coverage (COV-1): arqCMDR, arqNEO, arqPALM and arqSAT have no free test game, like vice/neocd/mu; in debt.txt since 2027-01-01 (maintainer's decision); arqPALM was never run.
 - Lines at the wake on the RG35XX SP (Lucien): kernel 0143 (platform.md), CONFIRMED by Lucien on that console 2027-01-02 (repeated lid and power key sleeps, no lines).
 - Slow start for good after the console charged twice from off (user's CubeXX, 2027-01-02): DONE (minimal-stack.md "Left on labwc by charging"). For the 1.1.0 notes, FIXED.
+- arqDC against Flycast (user's wish: optimise it, patches upstream, default). State on 2027-01-02, files in `~/nuubos-diag/2027-01-02-arqdc` (`PUNTO.md`, `current.patch`):
+  - Our patches: GPU work down by 88 % in Crazy Taxi's drive, texture conversion 1.5-6.6 times faster, FPU code of the recompiler tested (1008 programs on the CubeXX, 0 differ). To send upstream in small pieces.
+  - Same fight of DoA2 (same stage and opponent, 60 Hz): both about 43 pictures a second, arqDC with 250 % of a core, Flycast 96 %. Power Stone in play: 51-60 against 58-60, 200 % against 110 %. So not the default yet: as fast at best, and more than twice the processor (battery, not measured).
+  - Where it goes in that fight: main thread 86 % of a core, GL thread 73 %, tile accelerator's thread 67 % (`coreSceneRun`, `taStoreStrip`, `taLaterStore`), sound 16 %. Waits for memory spread over all of them: no single culprit.
+  - RetroArch's NEON resampler is off on 64 bit (`__ARM_NEON__`): on, it saves 0.02 ms a picture. Not worth a patch.
 - Turned on with the lid closed, the RG35XX SP stayed on at Home (Lucien, 2027-01-02): DONE in nuubos-systemd (system.md "Lid"), host test `lid-start.sh`, CubeXX with a virtual lid fine; then by Lucien.
